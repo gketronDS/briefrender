@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import type { FixtureRole, Observation, ObservationPacket, SettingsResponse } from './contracts.ts';
 
 import { prepareDemonstrationDecision, type DemonstrationDecisionRequest } from './decision.ts';
+import { loadReplay, type BatchReplay } from './replay.ts';
 import exampleScene from './fixtures/example-scene.json' with { type: 'json' };
 
 type Route = [file: string, type: string];
@@ -45,10 +46,15 @@ const APP = 'controlled-settings-app@1';
 const json = (res: ServerResponse, status: number, body: unknown) =>
   res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body));
 
-export interface DemoServerOptions { port?: number; mediaDir?: string; fault?: string | null }
+export interface DemoServerOptions {
+  port?: number;
+  mediaDir?: string;
+  fault?: string | null;
+  replay?: BatchReplay;
+}
 
 export function startDemoServer(
-  { port = 4173, mediaDir = here('./media/'), fault = process.env.DEMO_FAULT }: DemoServerOptions = {},
+  { port = 4173, mediaDir = here('./media/'), fault = process.env.DEMO_FAULT, replay = null }: DemoServerOptions = {},
 ): Promise<Server> {
   const routes: Record<string, Route> = { ...ROUTES, '/media/example.mp4': [join(mediaDir, 'example.mp4'), 'video/mp4'] };
   let run: { id: string; role: FixtureRole; observations: Observation[] } | null = null;
@@ -59,6 +65,7 @@ export function startDemoServer(
   let preparedRequest: DemonstrationDecisionRequest | null = null;
   let runCount = 0;
   const api: Record<string, (url: URL, res: ServerResponse) => void> = {
+    'GET /scene/replay': (_url, res) => json(res, 200, replay),
     'POST /app/reset': (url, res) => {
       const role = url.searchParams.get('role');
       if (role !== 'viewer' && role !== 'editor') return json(res, 400, { error: 'role must be viewer or editor' });
@@ -130,6 +137,7 @@ export function startDemoServer(
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const server = await startDemoServer();
+  const replay = await loadReplay(process.argv.slice(2));
+  const server = await startDemoServer({ replay });
   console.log(`Example scene: http://localhost:${(server.address() as AddressInfo).port}/scene`);
 }
