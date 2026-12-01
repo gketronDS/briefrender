@@ -7,7 +7,7 @@
   <style>
     body { font: 16px/1.5 system-ui, sans-serif; max-width: 60rem; margin: 2rem auto; padding: 0 1rem; }
     main { display: grid; grid-template-columns: 3fr 2fr; gap: 1.5rem; align-items: start; }
-    #request-json, #replay-record { white-space: pre-wrap; overflow-wrap: anywhere; }
+    #request-json, #batch-body, #replay-record { white-space: pre-wrap; overflow-wrap: anywhere; }
     video { width: 100%; background: #111; aspect-ratio: 16 / 9; }
     .tag { background: #fde68a; color: #422006; padding: .1rem .5rem; border-radius: .25rem; font-weight: 600; }
     [data-state="error"] { color: #b91c1c; font-weight: 600; }
@@ -51,6 +51,12 @@
     <p>Prepare a request from the sample goal and your selected attempts. Model dispatch is pending.</p>
     <button type="button" id="prepare-request" disabled>Prepare demonstration request</button>
     <p id="request-status" role="status"></p>
+    <p id="batch-estimate" role="status"></p>
+    <details id="batch-details" hidden>
+      <summary>Inspect exact Claude batch payload</summary>
+      <pre id="batch-body"></pre>
+      <a id="download-preview" download="workspace-preview.json">Save preview with pricing and request IDs</a>
+    </details>
     <details><summary>Inspect last prepared request</summary><pre id="request-json"></pre></details>
   </section>
   <section id="batch-replay" aria-labelledby="replay-heading">
@@ -166,7 +172,36 @@
     const prepareButton = $('prepare-request');
     const requestUrl = '/scene/demonstration-request';
 
-    function showPreparedRequest(request) {
+    let previewDownloadUrl;
+    async function showBatchPreview(requestId) {
+      const query = new URLSearchParams({ requestId });
+      const url = `/scene/claude-preview?${query}`;
+      const status = $('batch-estimate');
+      try {
+        const response = await fetch(url);
+        const preview = await response.json();
+        if (!response.ok) throw new Error(preview.error);
+        const { estimate, batch } = preview;
+        const { model, max_tokens } = batch.requests[0].params;
+        status.textContent = `1 batch request · ${model} · Estimated $${estimate.totalUsd.toFixed(4)} USD. `
+          + `About ${estimate.estimatedInputTokens} input tokens and ${estimate.assumedOutputTokensPerTrial} assumed output tokens. `
+          + `Planning rates per million tokens: $${estimate.inputUsdPerMillion} input, $${estimate.outputUsdPerMillion} output. `
+          + `Output cap: ${max_tokens} tokens ($${estimate.maxOutputUsd.toFixed(2)} for output alone).`;
+        $('batch-body').textContent = JSON.stringify(batch, null, 2);
+        // Save the preview just displayed, even if another tab later replaces the request.
+        const file = new Blob([JSON.stringify(preview, null, 2)], { type: 'application/json' });
+        previewDownloadUrl = URL.createObjectURL(file);
+        $('download-preview').href = previewDownloadUrl;
+        $('batch-details').hidden = false;
+      } catch (error) {
+        status.textContent = `Preview unavailable. ${error.message}`;
+      }
+    }
+
+    async function showPreparedRequest(request) {
+      if (previewDownloadUrl) URL.revokeObjectURL(previewDownloadUrl);
+      $('batch-estimate').textContent = '';
+      $('batch-details').hidden = true;
       const output = $('request-json');
       if (!request) {
         output.textContent = '';
@@ -175,6 +210,7 @@
       }
       output.textContent = JSON.stringify(request, null, 2);
       $('request-status').textContent = 'Request prepared. No model call has been made.';
+      await showBatchPreview(request.id);
     }
 
     async function loadPreparedRequest() {
@@ -182,7 +218,7 @@
         const response = await fetch(requestUrl);
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         const request = await response.json();
-        showPreparedRequest(request);
+        await showPreparedRequest(request);
       } catch {
         $('request-status').textContent = 'Could not load the prepared request.';
       }
@@ -194,7 +230,7 @@
         const response = await fetch(requestUrl, { method: 'POST' });
         const result = await response.json();
         if (!response.ok) throw new Error(result.error);
-        showPreparedRequest(result);
+        await showPreparedRequest(result);
       } catch (error) {
         $('request-status').textContent = `Could not confirm request. ${error.message}`;
       } finally {

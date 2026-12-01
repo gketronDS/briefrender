@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import type { FixtureRole, Observation, ObservationPacket, SettingsResponse } from './contracts.ts';
 
 import { prepareDemonstrationDecision, type DemonstrationDecisionRequest } from './decision.ts';
+import { buildBatchPreview } from './message-batch.ts';
 import { loadReplay, type BatchReplay } from './replay.ts';
 import exampleScene from './fixtures/example-scene.json' with { type: 'json' };
 
@@ -89,6 +90,19 @@ export function startDemoServer(
       const status = body.allowed ? 200 : 403;
       obs.outcome = { kind: 'observed', response: { status, body } };
       json(res, status, body);
+    },
+    'GET /scene/claude-preview': async (url, res) => {
+      // Bind the preview to the snapshot on this tab, even if another tab prepares again.
+      const request = preparedRequest;
+      if (!request || url.searchParams.get('requestId') !== request.id) {
+        return json(res, 409, { error: 'Reload the scene and inspect the current prepared request.' });
+      }
+      try {
+        const preview = await buildBatchPreview({ workspace: request }, 1);
+        json(res, 200, preview);
+      } catch {
+        json(res, 500, { error: 'Could not build the Claude preview.' });
+      }
     },
     'GET /scene/demonstration-request': (url, res) => {
       json(res, 200, preparedRequest);
