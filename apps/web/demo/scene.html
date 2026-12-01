@@ -7,17 +7,19 @@
   <style>
     body { font: 16px/1.5 system-ui, sans-serif; max-width: 60rem; margin: 2rem auto; padding: 0 1rem; }
     main { display: grid; grid-template-columns: 3fr 2fr; gap: 1.5rem; align-items: start; }
-    #request-json { white-space: pre-wrap; overflow-wrap: anywhere; }
+    #request-json, #replay-record { white-space: pre-wrap; overflow-wrap: anywhere; }
     video { width: 100%; background: #111; aspect-ratio: 16 / 9; }
     .tag { background: #fde68a; color: #422006; padding: .1rem .5rem; border-radius: .25rem; font-weight: 600; }
     [data-state="error"] { color: #b91c1c; font-weight: 600; }
+    #batch-replay { border-top: 1px solid #ccc; margin-top: 2rem; }
+    #batch-replay li { margin-bottom: .45rem; }
     dt { font-weight: 600; margin-top: .75rem; }
     dd { margin: 0; }
   </style>
 </head>
 <body>
   <h1>Scene preview <span class="tag">Example</span></h1>
-  <p>Sample content only: nothing on this page was generated from your material.</p>
+  <p>The example player shows the sample clip and its fixture description.</p>
   <button id="preview" type="button">Preview example</button>
   <p id="status" role="status" aria-live="polite" data-state="idle">Nothing loaded.</p>
   <main hidden>
@@ -50,6 +52,26 @@
     <button type="button" id="prepare-request" disabled>Prepare demonstration request</button>
     <p id="request-status" role="status"></p>
     <details><summary>Inspect last prepared request</summary><pre id="request-json"></pre></details>
+  </section>
+  <section id="batch-replay" aria-labelledby="replay-heading">
+    <h2 id="replay-heading">Recorded batch replay</h2>
+    <p id="replay-status" role="status">Loading reviewed decisions…</p>
+    <div id="replay-controls" hidden>
+      <label for="replay-choice">Review case</label>
+      <select id="replay-choice">
+        <option value="proposal">Viewer and Editor proposal</option>
+        <option value="needsEvidence">More evidence needed</option>
+        <option value="mismatch">Deliberately mismatched request</option>
+      </select>
+      <p id="replay-goal"></p>
+      <h3>Evidence in the stored request</h3>
+      <ul id="replay-evidence"></ul>
+      <h3 id="replay-verdict" aria-live="polite"></h3>
+      <ul id="replay-output"></ul>
+      <details><summary>Inspect original request, reply identity and validation</summary>
+        <pre id="replay-record"></pre>
+      </details>
+    </div>
   </section>
   <script type="module">
     const $ = (id) => document.getElementById(id);
@@ -180,6 +202,70 @@
       }
     }
 
+    function showReplay(pair) {
+      const { request, checked } = pair;
+      $('replay-goal').textContent = request.assignment.goal;
+      const evidence = request.assignment.observations.map(attempt => {
+        const row = createListItem(describeAttempt(attempt));
+        row.id = `replay-${attempt.probeId}`;
+        return row;
+      });
+      $('replay-evidence').replaceChildren(...evidence);
+      $('replay-record').textContent = JSON.stringify(pair, null, 2);
+      const verdict = $('replay-verdict');
+      const output = $('replay-output');
+      output.replaceChildren();
+      if (!checked.ok) {
+        verdict.textContent = 'Rejected by the validator';
+        output.append(createListItem(checked.reason));
+        output.append(createListItem('This check pairs the Viewer and Editor reply with the failed-probe request.'));
+        return;
+      }
+      const result = checked.result;
+      if (result.kind === 'needs_evidence') {
+        verdict.textContent = 'More evidence needed';
+        output.replaceChildren(...result.requirements.map(createListItem));
+        return;
+      }
+      verdict.textContent = 'Validated demonstration proposal';
+      const design = result.payload.design;
+      for (const entry of design.cases) {
+        const row = createListItem(`${entry.purpose} ${entry.actionOrChange} ${entry.resultToShow}`);
+        for (const ref of entry.material.evidence ?? []) {
+          const link = document.createElement('a');
+          link.textContent = ref;
+          link.href = `#replay-${ref}`;
+          row.append(' ', link);
+        }
+        output.append(row);
+      }
+      for (const relation of design.relations) {
+        if (relation.kind === 'compare') output.append(createListItem(relation.relationshipToExplain));
+      }
+    }
+
+    async function loadBatchReplay() {
+      const status = $('replay-status');
+      try {
+        const response = await fetch('/scene/replay');
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const batch = await response.json();
+        if (!batch) {
+          status.textContent = 'To replay this batch, start the server with npm run demo:scene -- /path/to/preview.json /path/to/results.json';
+          return;
+        }
+        status.textContent = `Saved replies from ${batch.proposal.model} · ${batch.batchId}. The current selection is separate.`;
+        const choice = $('replay-choice');
+        const update = () => showReplay(batch[choice.value]);
+        choice.addEventListener('change', update);
+        update();
+        $('replay-controls').hidden = false;
+      } catch (error) {
+        status.textContent = `Could not load batch replay. ${error.message}`;
+      }
+    }
+
+    loadBatchReplay();
     await loadPreparedRequest();
     prepareButton.addEventListener('click', prepareRequest);
     prepareButton.disabled = false;
