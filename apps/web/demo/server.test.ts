@@ -162,6 +162,9 @@ test('selecting a failed attempt preserves its failure through reset', async () 
 test('prepare freezes the selected evidence until the creator prepares again', async () => {
   await withServer(await tmp(), async (base) => {
     const url = `${base}/scene/demonstration-request`;
+    const previewUrl = new URL('/scene/claude-preview', base);
+    const emptyPreview = await fetch(previewUrl);
+    assert.equal(emptyPreview.status, 409);
     const prepare = () => fetch(url, { method: 'POST' });
     const initial = await fetch(url);
     assert.equal(await initial.json(), null);
@@ -193,11 +196,26 @@ test('prepare freezes the selected evidence until the creator prepares again', a
     const stored = await fetch(url);
     assert.deepEqual(await stored.json(), viewerRequest);
 
+    previewUrl.searchParams.set('requestId', viewerRequest.id);
+    const previewResponse = await fetch(previewUrl);
+    const preview = await previewResponse.json();
+    assert.equal(previewResponse.status, 200);
+    assert.equal(preview.batch.requests.length, 1);
+    const [entry] = preview.batch.requests;
+    assert.deepEqual(JSON.parse(entry.params.messages[0].content), viewerRequest);
+    assert.equal(preview.trials[0].customId, entry.custom_id);
+    assert.equal(preview.trials[0].requestId, viewerRequest.id);
+    const inputTokens = Math.ceil(Buffer.byteLength(JSON.stringify(entry.params)) / 4);
+    const expectedCost = inputTokens * 2 / 1_000_000 + 2000 * (10 / 1_000_000);
+    assert.equal(preview.estimate.totalUsd, expectedCost);
+
     const comparisonResponse = await prepare();
     const comparison = await comparisonResponse.json();
     assert.deepEqual(comparison.assignment.observations, [viewer, editor]);
     assert.equal(comparison.basis.brief, viewerRequest.basis.brief);
     assert.notEqual(comparison.basis.evidence, viewerRequest.basis.evidence);
     assert.notEqual(comparison.id, viewerRequest.id);
+    const stalePreview = await fetch(previewUrl);
+    assert.equal(stalePreview.status, 409);
   });
 });
