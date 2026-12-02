@@ -166,6 +166,11 @@ test('prepare freezes the selected evidence until the creator prepares again', a
     const emptyPreview = await fetch(previewUrl);
     assert.equal(emptyPreview.status, 409);
     const prepare = () => fetch(url, { method: 'POST' });
+    const submission = `${base}/scene/submission?hash=${'f'.repeat(64)}`;
+    const crossOrigin = await fetch(submission, { method: 'POST', headers: { origin: 'https://example.org' } });
+    assert.equal(crossOrigin.status, 403);
+    const unprepared = await fetch(submission, { method: 'POST', headers: { origin: base } });
+    assert.equal(unprepared.status, 409);
     const initial = await fetch(url);
     assert.equal(await initial.json(), null);
     await reset(base, 'viewer');

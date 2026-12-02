@@ -9,6 +9,8 @@ Needs Node 22+ and ffmpeg. Run `npm run demo:sample` (writes a git-ignored label
 
 Keep a workspace attempt, then select **Prepare demonstration request** on `/scene`. Inspect the one-request Claude payload and estimated batch cost, or save the preview locally. This step runs offline.
 
+To submit, start the local server with `ANTHROPIC_API_KEY` in its environment. Review the one-request estimate and click **Approve cost and submit to Claude**. Leave the scene open for automatic collection every 30 seconds, or reopen its submission URL to resume. The repo-local `.scene-batches.sqlite` holds the frozen request, receipt and decision across restarts. Launch from the same directory each time.
+
 ## Replay the reviewed FAC-103 batch
 
 Use Node 22.18+ and run `npm ci`. Extract `preview.json` from [preview run 46117830674](https://github.com/gketronDS/briefrender/actions/runs/46117830674) and `results.json` from the [collected scorecard](https://github.com/gketronDS/briefrender/actions/runs/46752888175) for batch `msgbatch_01NacvSDPHcQoSYWbN2dQKPe`. The replay checks both files against their reviewed SHA-256 digests.

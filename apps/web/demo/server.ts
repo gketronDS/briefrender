@@ -10,6 +10,7 @@ import type { FixtureRole, Observation, ObservationPacket, SettingsResponse } fr
 
 import { prepareDemonstrationDecision, type DemonstrationDecisionRequest } from './decision.ts';
 import { buildBatchPreview } from './message-batch.ts';
+import { collectSubmission, submitApproved } from './live-batch.ts';
 import { loadReplay, type BatchReplay } from './replay.ts';
 import exampleScene from './fixtures/example-scene.json' with { type: 'json' };
 
@@ -139,8 +140,41 @@ export function startDemoServer(
       json(res, 200, packet);
     },
   };
-  const server = createServer((req, res) => {
+  const server = createServer(async (req, res) => {
+    res.setHeader('X-Frame-Options', 'DENY');
     const url = new URL(req.url ?? '/', 'http://localhost');
+    if (url.pathname === '/scene/submission') {
+      const port = req.socket.localPort;
+      const localHosts = [`localhost:${port}`, `127.0.0.1:${port}`];
+      if (!localHosts.includes(req.headers.host ?? '')) return json(res, 403, { error: 'Use the local scene.' });
+      const hash = url.searchParams.get('hash') ?? '';
+      if (!/^[a-f0-9]{64}$/.test(hash)) return json(res, 400, { error: 'Invalid preview digest.' });
+      res.setHeader('Cache-Control', 'no-store');
+      if (req.method === 'GET') {
+        try {
+          const state = await collectSubmission(hash);
+          return json(res, 200, state);
+        } catch {
+          return json(res, 503, { error: 'Could not collect the batch. Check the server key and connection.' });
+        }
+      }
+      if (req.method !== 'POST' || req.headers.origin !== `http://${req.headers.host}`) {
+        return json(res, 403, { error: 'Approve the submission on this scene.' });
+      }
+      const request = preparedRequest;
+      if (!request) return json(res, 409, { error: 'Prepare the request again.' });
+      if (!process.env.ANTHROPIC_API_KEY) return json(res, 503, { error: 'Set ANTHROPIC_API_KEY and restart the server.' });
+      try {
+        const preview = await buildBatchPreview({ workspace: request }, 1);
+        if (preparedRequest !== request || preview.trials[0].paramsHash !== hash) {
+          return json(res, 409, { error: 'The preview changed. Review the current request.' });
+        }
+        await submitApproved(request, preview);
+        return json(res, 200, { hash });
+      } catch {
+        return json(res, 500, { error: 'Could not confirm submission. Inspect the receipt and provider history.' });
+      }
+    }
     const handler = api[`${req.method} ${url.pathname}`];
     if (handler) return handler(url, res);
     const route = routes[url.pathname];

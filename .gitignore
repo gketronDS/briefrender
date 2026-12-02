@@ -10,3 +10,5 @@ redis-data/
 .ty_cache/
 node_modules/
 apps/web/demo/media/
+
+.scene-batches.sqlite*

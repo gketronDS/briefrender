@@ -7,7 +7,7 @@
   <style>
     body { font: 16px/1.5 system-ui, sans-serif; max-width: 60rem; margin: 2rem auto; padding: 0 1rem; }
     main { display: grid; grid-template-columns: 3fr 2fr; gap: 1.5rem; align-items: start; }
-    #request-json, #batch-body, #replay-record { white-space: pre-wrap; overflow-wrap: anywhere; }
+    #live-record, #request-json, #batch-body, #replay-record { white-space: pre-wrap; overflow-wrap: anywhere; }
     video { width: 100%; background: #111; aspect-ratio: 16 / 9; }
     .tag { background: #fde68a; color: #422006; padding: .1rem .5rem; border-radius: .25rem; font-weight: 600; }
     [data-state="error"] { color: #b91c1c; font-weight: 600; }
@@ -48,16 +48,23 @@
   </section>
   <section aria-labelledby="request-heading">
     <h2 id="request-heading">Demonstration request</h2>
-    <p>Prepare a request from the sample goal and your selected attempts. Model dispatch is pending.</p>
+    <p>Prepare a request from the sample goal and your selected attempts.</p>
     <button type="button" id="prepare-request" disabled>Prepare demonstration request</button>
     <p id="request-status" role="status"></p>
     <p id="batch-estimate" role="status"></p>
+    <button id="submit-batch" type="button" hidden>Approve cost and submit to Claude</button>
     <details id="batch-details" hidden>
       <summary>Inspect exact Claude batch payload</summary>
       <pre id="batch-body"></pre>
       <a id="download-preview" download="workspace-preview.json">Save preview with pricing and request IDs</a>
     </details>
     <details><summary>Inspect last prepared request</summary><pre id="request-json"></pre></details>
+  </section>
+  <section id="live-submission" hidden>
+    <h2>Submitted demonstration</h2>
+    <p id="live-status" role="status"></p>
+    <ul id="live-answer"></ul>
+    <details><summary>Submitted evidence and receipt</summary><pre id="live-record"></pre></details>
   </section>
   <section id="batch-replay" aria-labelledby="replay-heading">
     <h2 id="replay-heading">Recorded batch replay</h2>
@@ -172,6 +179,61 @@
     const prepareButton = $('prepare-request');
     const requestUrl = '/scene/demonstration-request';
 
+    const submitButton = $('submit-batch');
+    let trackedHash = new URL(location.href).searchParams.get('submission') ?? localStorage.getItem('lastSubmission');
+    let pollTimer;
+
+    async function collect(hash) {
+      if (hash !== trackedHash) return;
+      $('live-submission').hidden = false;
+      try {
+        const response = await fetch(`/scene/submission?hash=${hash}`);
+        const state = await response.json();
+        if (hash !== trackedHash) return;
+        if (!response.ok) throw new Error(state.error);
+        $('live-status').textContent = [state.summary, state.batchId].filter(Boolean).join(' · ');
+        $('live-record').textContent = JSON.stringify(state, null, 2);
+        const result = state.result;
+        if (result?.kind === 'proposal') {
+          const cases = result.payload.design.cases;
+          $('live-answer').replaceChildren(...cases.map(item => createListItem(`${item.actionOrChange} → ${item.resultToShow}`)));
+        } else if (result) {
+          const reasons = result.requirements ?? result.gaps ?? [result.question];
+          $('live-answer').replaceChildren(...reasons.map(createListItem));
+        }
+        if (state.done) return;
+      } catch (error) {
+        if (hash !== trackedHash) return;
+        $('live-status').textContent = `${error.message} Checking again in 30 seconds.`;
+      }
+      pollTimer = setTimeout(() => collect(hash), 30000);
+    }
+
+    async function submit(hash) {
+      submitButton.disabled = true;
+      try {
+        clearTimeout(pollTimer);
+        trackedHash = hash;
+        const url = new URL(location.href);
+        url.searchParams.set('submission', hash);
+        history.replaceState(null, '', url);
+        $('live-answer').replaceChildren();
+        $('live-record').textContent = '';
+        localStorage.setItem('lastSubmission', hash);
+        $('live-submission').hidden = false;
+        $('live-status').textContent = 'Submitting the approved request…';
+        const response = await fetch(`/scene/submission?hash=${hash}`, { method: 'POST' });
+        const state = await response.json();
+        if (!response.ok) throw new Error(state.error);
+        await collect(hash);
+      } catch (error) {
+        $('live-status').textContent = error.message;
+      } finally {
+        submitButton.disabled = false;
+      }
+    }
+
+    if (trackedHash) collect(trackedHash);
     let previewDownloadUrl;
     async function showBatchPreview(requestId) {
       const query = new URLSearchParams({ requestId });
@@ -193,6 +255,8 @@
         previewDownloadUrl = URL.createObjectURL(file);
         $('download-preview').href = previewDownloadUrl;
         $('batch-details').hidden = false;
+        submitButton.onclick = () => submit(preview.trials[0].paramsHash);
+        submitButton.hidden = false;
       } catch (error) {
         status.textContent = `Preview unavailable. ${error.message}`;
       }
@@ -202,6 +266,7 @@
       if (previewDownloadUrl) URL.revokeObjectURL(previewDownloadUrl);
       $('batch-estimate').textContent = '';
       $('batch-details').hidden = true;
+      submitButton.hidden = true;
       const output = $('request-json');
       if (!request) {
         output.textContent = '';
@@ -209,7 +274,7 @@
         return;
       }
       output.textContent = JSON.stringify(request, null, 2);
-      $('request-status').textContent = 'Request prepared. No model call has been made.';
+      $('request-status').textContent = 'Request prepared. Review the cost and payload before submitting.';
       await showBatchPreview(request.id);
     }
 
