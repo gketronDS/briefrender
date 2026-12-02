@@ -19,14 +19,19 @@
   <p id="run" role="status">Checking for a run…</p>
   <button id="open" type="button" disabled>Open workspace settings</button>
   <p id="result" role="status" aria-live="polite"></p>
-  <p><a href="/scene">Back to scene</a></p>
+  <p><a id="back" hidden>Back to scene</a></p>
   <script type="module">
     const $ = (id) => document.getElementById(id);
+    const scenePort = new URLSearchParams(location.search).get('scenePort');
+    if (scenePort && /^\d{1,5}$/.test(scenePort) && Number(scenePort) <= 65535) {
+      $('back').href = `http://${location.hostname}:${scenePort}/scene`;
+      $('back').hidden = false;
+    }
     const show = (run) => {
       $('run').textContent = run ? `Run ${run.id} as ${run.role}.` : 'No run yet. Choose a role and reset.';
       $('open').disabled = !run;
     };
-    show((await (await fetch('/scene/observations')).json()).run);
+    show((await (await fetch('/app/observations')).json()).run);
 
     $('reset').addEventListener('click', async () => {
       const res = await fetch(`/app/reset?role=${$('role').value}`, { method: 'POST' });

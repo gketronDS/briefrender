@@ -159,6 +159,7 @@
       let packet;
       try {
         const response = await fetch('/scene/observations');
+        if (!response.ok) throw new Error('Source unavailable');
         packet = await response.json();
       } catch {
         packet = null;
