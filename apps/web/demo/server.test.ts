@@ -18,6 +18,12 @@ test('serves the scene page and its labeled example fixture', async () => {
     const page = await fetch(`${base}/scene`);
     assert.equal(page.status, 200);
     assert.match(await page.text(), /Preview example/);
+    const sourcePage = await fetch(`${base}/app`);
+    const source = new URL(sourcePage.url);
+    assert.notEqual(source.origin, base);
+    assert.equal(source.searchParams.get('scenePort'), new URL(base).port);
+    const sourceDecision = await fetch(`${source.origin}/scene/demonstration-request`);
+    assert.equal(sourceDecision.status, 404);
     const fixture = await (await fetch(`${base}/scene/example.json`)).json();
     assert.equal(fixture.provenance, 'fixture');
     assert.equal(fixture.renderedArtifact.generated, false);

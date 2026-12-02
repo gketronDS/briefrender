@@ -8,6 +8,7 @@
   "scripts": {
     "demo:batch-preview": "node apps/web/demo/batch-preview.ts",
     "demo:sample": "node apps/web/demo/make-sample.ts",
+    "demo:source": "node apps/settings-demo/server.ts",
     "demo:scene": "node apps/web/demo/server.ts",
     "test:demo": "node --test apps/web/demo/*.test.ts",
     "typecheck": "tsc -p ."

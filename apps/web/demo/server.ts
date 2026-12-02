@@ -6,8 +6,10 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { FixtureRole, Observation, ObservationPacket, SettingsResponse } from './contracts.ts';
+import type { FixtureRole, Observation, ObservationPacket } from './contracts.ts';
 
+import { sourcePacket } from './source-packet.ts';
+import { startSettingsApp } from '../../settings-demo/server.ts';
 import { prepareDemonstrationDecision, type DemonstrationDecisionRequest } from './decision.ts';
 import { buildBatchPreview } from './message-batch.ts';
 import { collectSubmission, submitApproved } from './live-batch.ts';
@@ -19,7 +21,6 @@ const here = (p: string) => fileURLToPath(new URL(p, import.meta.url));
 const ROUTES: Record<string, Route> = {
   '/scene': [here('./scene.html'), 'text/html; charset=utf-8'],
   '/scene/example.json': [here('./fixtures/example-scene.json'), 'application/json'],
-  '/app': [here('./app.html'), 'text/html; charset=utf-8'],
 };
 
 async function send(req: IncomingMessage, res: ServerResponse, file: string, type: string) {
@@ -41,10 +42,6 @@ async function send(req: IncomingMessage, res: ServerResponse, file: string, typ
   createReadStream(file, { start, end }).pipe(res);
 }
 
-// Controlled source app (synthetic settings app with seeded fixture roles, not Briefrender accounts).
-// The server, not the page, enforces the role and records each attempt. Observations map to the
-// FAC-65 R04 ProbeResult shape: a returned response is "observed"; an app error is "failed".
-const APP = 'controlled-settings-app@1';
 const json = (res: ServerResponse, status: number, body: unknown) =>
   res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body));
 
@@ -53,45 +50,34 @@ export interface DemoServerOptions {
   mediaDir?: string;
   fault?: string | null;
   replay?: BatchReplay;
+  sourcePort?: number;
 }
 
-export function startDemoServer(
-  { port = 4173, mediaDir = here('./media/'), fault = process.env.DEMO_FAULT, replay = null }: DemoServerOptions = {},
+export async function startDemoServer(
+  { port = 4173, mediaDir = here('./media/'), fault = process.env.DEMO_FAULT, replay = null, sourcePort }: DemoServerOptions = {},
 ): Promise<Server> {
   const routes: Record<string, Route> = { ...ROUTES, '/media/example.mp4': [join(mediaDir, 'example.mp4'), 'video/mp4'] };
-  let run: { id: string; role: FixtureRole; observations: Observation[] } | null = null;
+  // Tests and the one-command demo get an isolated source. An external source owns its own lifetime.
+  let ownedSource: Server | undefined;
+  if (sourcePort === undefined) {
+    ownedSource = await startSettingsApp(0, fault);
+    sourcePort = (ownedSource.address() as AddressInfo).port;
+  }
+  if (!Number.isInteger(sourcePort) || sourcePort < 1 || sourcePort > 65535) throw new Error('Invalid source port.');
+  const sourceOrigin = `http://127.0.0.1:${sourcePort}`;
+  async function readSourcePacket(): Promise<ObservationPacket> {
+    const response = await fetch(sourceOrigin + '/app/observations', { redirect: 'error', signal: AbortSignal.timeout(5000) });
+    if (!response.ok) throw new Error('Source observations unavailable.');
+    const packet = await response.json();
+    return sourcePacket.parse(packet);
+  }
   // This single-scene demo keeps at most one creator-selected attempt per fixture role.
   // Reset starts a new probe run; selected records live until replacement or server restart.
   const selectedByRole = new Map<FixtureRole, Observation>();
   // Only an explicit prepare replaces this scene's request. Restart clears it.
   let preparedRequest: DemonstrationDecisionRequest | null = null;
-  let runCount = 0;
   const api: Record<string, (url: URL, res: ServerResponse) => void> = {
     'GET /scene/replay': (_url, res) => json(res, 200, replay),
-    'POST /app/reset': (url, res) => {
-      const role = url.searchParams.get('role');
-      if (role !== 'viewer' && role !== 'editor') return json(res, 400, { error: 'role must be viewer or editor' });
-      run = { id: `run-${++runCount}`, role, observations: [] };
-      json(res, 200, { run: { id: run.id, role } });
-    },
-    'GET /app/settings': (url, res) => {
-      if (!run) return json(res, 409, { error: 'No run. Reset with a role first.' });
-      const obs: Observation = {
-        probeId: `${run.id}/obs-${run.observations.length + 1}`, runId: run.id, at: new Date().toISOString(),
-        environment: { app: APP, actorRole: run.role }, action: 'open_workspace_settings',
-      };
-      run.observations.push(obs);
-      if (fault === 'settings') {
-        obs.outcome = { kind: 'failed', reason: 'tool_error' };
-        return json(res, 500, { error: 'Injected settings failure' });
-      }
-      const body: SettingsResponse = run.role === 'editor'
-        ? { allowed: true, control: 'Workspace name can be edited.' }
-        : { allowed: false, reason: 'Viewers cannot open workspace settings.' };
-      const status = body.allowed ? 200 : 403;
-      obs.outcome = { kind: 'observed', response: { status, body } };
-      json(res, status, body);
-    },
     'GET /scene/claude-preview': async (url, res) => {
       // Bind the preview to the snapshot on this tab, even if another tab prepares again.
       const request = preparedRequest;
@@ -120,12 +106,13 @@ export function startDemoServer(
     'GET /scene/selected-observations': (url, res) => {
       json(res, 200, Array.from(selectedByRole.values()));
     },
-    'POST /scene/selected-observations': (url, res) => {
+    'POST /scene/selected-observations': async (url, res) => {
       // Resolve the selection against a server record. The timestamp also distinguishes
       // a stale tab's probe from a reused run/probe number after a server restart.
       const probeId = url.searchParams.get('probeId');
       const recordedAt = url.searchParams.get('at');
-      const observation = run?.observations.find((attempt) =>
+      const packet = await readSourcePacket();
+      const observation = packet.observations.find((attempt) =>
         attempt.probeId === probeId && attempt.at === recordedAt
       );
       if (!observation?.outcome) {
@@ -135,9 +122,8 @@ export function startDemoServer(
       selectedByRole.set(role, observation);
       json(res, 200, Array.from(selectedByRole.values()));
     },
-    'GET /scene/observations': (url, res) => {
-      const packet: ObservationPacket = { run: run && { id: run.id, role: run.role }, observations: run?.observations ?? [] };
-      json(res, 200, packet);
+    'GET /scene/observations': async (_url, res) => {
+      json(res, 200, await readSourcePacket());
     },
   };
   const server = createServer(async (req, res) => {
@@ -176,16 +162,43 @@ export function startDemoServer(
       }
     }
     const handler = api[`${req.method} ${url.pathname}`];
-    if (handler) return handler(url, res);
+    try {
+      if (handler) return await handler(url, res);
+      if (req.method === 'GET' && url.pathname === '/app') {
+        const host = req.headers.host?.split(':')[0] === 'localhost' ? 'localhost' : '127.0.0.1';
+        const location = `http://${host}:${sourcePort}/app?scenePort=${req.socket.localPort}`;
+        return res.writeHead(302, { location }).end();
+      }
+      // Keep existing scripted callers on the two controlled actions; no arbitrary forwarding.
+      const routeKey = `${req.method} ${url.pathname}`;
+      if (routeKey === 'POST /app/reset' || routeKey === 'GET /app/settings') {
+        const actionUrl = sourceOrigin + url.pathname + url.search;
+        const response = await fetch(actionUrl, {
+          method: req.method, redirect: 'error', signal: AbortSignal.timeout(5000),
+        });
+        return json(res, response.status, await response.json());
+      }
+    } catch {
+      return json(res, 502, { error: 'Settings workspace unavailable.' });
+    }
     const route = routes[url.pathname];
     if (req.method !== 'GET' || !route) return res.writeHead(404).end('Not found');
     send(req, res, ...route).catch(() => res.writeHead(500).end('Server error'));
   });
-  return new Promise((resolve) => server.listen(port, '127.0.0.1', () => resolve(server)));
+  server.once('close', () => ownedSource?.close());
+  return new Promise((resolve, reject) => {
+    server.once('error', error => {
+      ownedSource?.close();
+      reject(error);
+    });
+    server.listen(port, '127.0.0.1', () => resolve(server));
+  });
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const replay = await loadReplay(process.argv.slice(2));
-  const server = await startDemoServer({ replay });
+  const configuredPort = process.env.DEMO_SOURCE_PORT;
+  const sourcePort = configuredPort === undefined ? undefined : Number(configuredPort);
+  const server = await startDemoServer({ replay, sourcePort });
   console.log(`Example scene: http://localhost:${(server.address() as AddressInfo).port}/scene`);
 }
