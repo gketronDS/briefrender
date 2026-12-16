@@ -87,6 +87,8 @@ These are reproduced, not fixed: the TypeScript decomposer must give the same ou
 - A slide with no layout, or with two layout relationships, fails the whole deck only when one of its
   placeholders has to inherit its position; so does a master whose placeholders are searched and
   include a picture placeholder before the one that matches.
+- Hidden slides get a slide image like any other slide (the reference renders them too), so
+  slide image N always belongs to slide N.
 
 ## Known differences from the reference
 
@@ -104,3 +106,9 @@ These are the places where the TypeScript decomposer does not do what the refere
   when the layout placeholder has no position of its own.
 - Pictures are written to `assets/` only after the whole deck has been read and checked, so a deck
   that is refused leaves no files behind; the reference writes each picture as it meets it.
+- Slide images are a separate stage with a typed result and no substitute picture: one LibreOffice
+  run makes a PDF of the whole deck and pdftoppm turns each page into a 1920-pixel-wide PNG, and if
+  any step fails, every background stays null and the result says why. The reference renders each
+  slide on its own with `--convert-to png` at LibreOffice's own size (960x720 for a 4:3 deck),
+  leaves only a failed slide's background null, and by default fills it with a picture built from
+  the slide's elements.

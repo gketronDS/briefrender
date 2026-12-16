@@ -1,0 +1,193 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { chmod, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { readFixtureDeck } from './testing/fixture-decks.ts';
+import type { FixtureDeckName } from './testing/fixture-decks.ts';
+import { expectedSlideImageSize, readPngSize, renderSlideImages } from './slide-images.ts';
+import type { SlideImagesInput, SlideImagesResult } from './slide-images.ts';
+
+// Slide sizes in EMU (914400 EMU to the inch).
+const FOUR_BY_THREE = { slideWidthEmu: 9144000, slideHeightEmu: 6858000 };
+const TEN_INCH_SIXTEEN_BY_NINE = { slideWidthEmu: 9144000, slideHeightEmu: 5143500 };
+
+function sha256(bytes: Uint8Array): string {
+  return createHash('sha256').update(bytes).digest('hex');
+}
+
+// Runs `body` with a fresh temporary folder, removed afterwards even when the test fails.
+async function withTempDir<T>(body: (dir: string) => Promise<T>): Promise<T> {
+  const dir = await mkdtemp(join(tmpdir(), 'slide-images-test-'));
+  try {
+    return await body(dir);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+// Writes an executable shell script standing in for soffice or pdftoppm.
+async function writeFakeProgram(dir: string, name: string, script: string): Promise<string> {
+  const programPath = join(dir, name);
+  await writeFile(programPath, `#!/bin/sh\n${script}\n`);
+  await chmod(programPath, 0o755);
+  return programPath;
+}
+
+// Every .png file anywhere under `dir`.
+async function pngFilesUnder(dir: string): Promise<string[]> {
+  const entries = await readdir(dir, { recursive: true });
+  return entries.filter((entry) => entry.endsWith('.png'));
+}
+
+async function inputFor(
+  name: FixtureDeckName,
+  slideCount: number,
+  slideSize: { slideWidthEmu: number | null; slideHeightEmu: number | null },
+  outputDir: string,
+): Promise<SlideImagesInput> {
+  const pptxBytes = await readFixtureDeck(name);
+  return { pptxBytes, slideCount, ...slideSize, outputDir };
+}
+
+function assertUnavailable(result: SlideImagesResult, reason: string, detail: RegExp): void {
+  assert.equal(result.status, 'unavailable', `expected unavailable, got ${JSON.stringify(result)}`);
+  if (result.status !== 'unavailable') {
+    return;
+  }
+  assert.equal(result.reason, reason);
+  assert.match(result.detail, detail);
+}
+
+// The 24 bytes a PNG starts with: signature, IHDR length and type, width, height.
+function pngHeader(width: number, height: number): Uint8Array {
+  const bytes = new Uint8Array(24);
+  bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
+  bytes.set([0, 0, 0, 13], 8);
+  bytes.set(new TextEncoder().encode('IHDR'), 12);
+  const view = new DataView(bytes.buffer);
+  view.setUint32(16, width);
+  view.setUint32(20, height);
+  return bytes;
+}
+
+test('expectedSlideImageSize keeps 1920 wide and rounds the height', () => {
+  assert.deepEqual(expectedSlideImageSize(12192000, 6858000), { width: 1920, height: 1080 });
+  assert.deepEqual(expectedSlideImageSize(9144000, 6858000), { width: 1920, height: 1440 });
+  assert.deepEqual(expectedSlideImageSize(9144000, 5143500), { width: 1920, height: 1080 });
+  assert.deepEqual(expectedSlideImageSize(10692000, 7560000), { width: 1920, height: 1358 });
+  assert.deepEqual(expectedSlideImageSize(6858000, 9144000), { width: 1920, height: 2560 });
+});
+
+test('readPngSize reads the IHDR size and returns null for other bytes', () => {
+  assert.deepEqual(readPngSize(pngHeader(1920, 1080)), { width: 1920, height: 1080 });
+  assert.deepEqual(readPngSize(pngHeader(1, 70000)), { width: 1, height: 70000 });
+  assert.equal(readPngSize(pngHeader(1920, 1080).subarray(0, 23)), null);
+  assert.equal(readPngSize(new Uint8Array([0xff, 0xd8, 0xff, 0xe0, ...new Array(30).fill(0)])), null);
+  assert.equal(readPngSize(new Uint8Array(0)), null);
+});
+
+test('renders one PNG per slide, hidden slide included, at 1920x1440 for a 4:3 deck', async () => {
+  await withTempDir(async (outputDir) => {
+    const result = await renderSlideImages(await inputFor('basic-shapes', 3, FOUR_BY_THREE, outputDir));
+    assert.equal(result.status, 'rendered', JSON.stringify(result));
+    if (result.status !== 'rendered') {
+      return;
+    }
+    assert.equal(result.widthPx, 1920);
+    assert.equal(result.heightPx, 1440);
+    assert.equal(result.images.length, 3);
+    for (const image of result.images) {
+      assert.equal(image.media_type, 'image/png');
+      const stored = new Uint8Array(await readFile(join(outputDir, image.path as string)));
+      assert.deepEqual(readPngSize(stored), { width: 1920, height: 1440 });
+      assert.equal(sha256(stored), image.sha256);
+    }
+  });
+});
+
+test('renders a 10-inch 16:9 deck at exactly 1920x1080', async () => {
+  await withTempDir(async (outputDir) => {
+    const result = await renderSlideImages(
+      await inputFor('real-world-quirks', 2, TEN_INCH_SIXTEEN_BY_NINE, outputDir),
+    );
+    assert.equal(result.status, 'rendered', JSON.stringify(result));
+    if (result.status !== 'rendered') {
+      return;
+    }
+    assert.equal(result.images.length, 2);
+    for (const image of result.images) {
+      const stored = new Uint8Array(await readFile(join(outputDir, image.path as string)));
+      assert.deepEqual(readPngSize(stored), { width: 1920, height: 1080 });
+    }
+  });
+});
+
+test('missing soffice is reported, not substituted', async () => {
+  await withTempDir(async (outputDir) => {
+    const input = await inputFor('basic-shapes', 3, FOUR_BY_THREE, outputDir);
+    const result = await renderSlideImages(input, { soffice: '/nonexistent/soffice' });
+    assertUnavailable(result, 'soffice_missing', /^LibreOffice \(soffice\) was not found; install LibreOffice or put soffice on PATH$/);
+    assert.deepEqual(await pngFilesUnder(outputDir), []);
+  });
+});
+
+test('missing pdftoppm is reported', async () => {
+  await withTempDir(async (outputDir) => {
+    const input = await inputFor('basic-shapes', 3, FOUR_BY_THREE, outputDir);
+    const result = await renderSlideImages(input, { pdftoppm: '/nonexistent/pdftoppm' });
+    assertUnavailable(result, 'pdftoppm_missing', /^pdftoppm was not found; install poppler-utils$/);
+    assert.deepEqual(await pngFilesUnder(outputDir), []);
+  });
+});
+
+test('soffice exiting non-zero reports soffice_failed with its code and stderr', async () => {
+  await withTempDir(async (dir) => {
+    const soffice = await writeFakeProgram(dir, 'fake-soffice', 'echo boom >&2; exit 3');
+    const input = await inputFor('basic-shapes', 3, FOUR_BY_THREE, dir);
+    const result = await renderSlideImages(input, { soffice });
+    assertUnavailable(result, 'soffice_failed', /^soffice exited with code 3: boom/);
+  });
+});
+
+test('fewer pages than slides is page_count_mismatch', async () => {
+  await withTempDir(async (dir) => {
+    const outputDir = join(dir, 'out');
+    // The fake soffice writes an (empty) deck.pdf into the folder after --outdir.
+    const soffice = await writeFakeProgram(
+      dir,
+      'fake-soffice',
+      'while [ "$#" -gt 0 ]; do if [ "$1" = "--outdir" ]; then : > "$2/deck.pdf"; fi; shift; done',
+    );
+    // The fake pdftoppm writes only page 1, at the expected size, for the prefix (its last argument).
+    const onePage = join(dir, 'page.png');
+    await writeFile(onePage, pngHeader(1920, 1440));
+    const pdftoppm = await writeFakeProgram(dir, 'fake-pdftoppm', `for last; do :; done; cp "${onePage}" "$last-1.png"`);
+    const input = await inputFor('basic-shapes', 3, FOUR_BY_THREE, outputDir);
+    const result = await renderSlideImages(input, { soffice, pdftoppm });
+    assertUnavailable(result, 'page_count_mismatch', /^1 pages for 3 slides$/);
+  });
+});
+
+test('an unknown slide size is reported without running anything', async () => {
+  await withTempDir(async (outputDir) => {
+    const input = await inputFor('basic-shapes', 3, { slideWidthEmu: null, slideHeightEmu: 6858000 }, outputDir);
+    const result = await renderSlideImages(input, { soffice: '/nonexistent/soffice' });
+    assertUnavailable(result, 'slide_size_unknown', /^the deck has no slide size \(p:sldSz\)$/);
+  });
+});
+
+test('a program that runs past its timeout is stopped and reported as failed', async () => {
+  await withTempDir(async (dir) => {
+    const soffice = await writeFakeProgram(dir, 'slow-soffice', 'exec sleep 30');
+    const outputDir = join(dir, 'out');
+    const input = await inputFor('basic-shapes', 3, FOUR_BY_THREE, outputDir);
+    const startedAt = Date.now();
+    const result = await renderSlideImages(input, { soffice, sofficeTimeoutMs: 300 });
+    const elapsedMs = Date.now() - startedAt;
+    assertUnavailable(result, 'soffice_failed', /soffice timed out after 0\.3 s/);
+    assert.ok(elapsedMs < 5000, `took ${elapsedMs} ms`);
+    assert.deepEqual(await pngFilesUnder(dir), []);
+  });
+});
