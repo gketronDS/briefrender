@@ -18,6 +18,8 @@ export const NS = {
 
 // Node.nodeType values (there is no DOM lib, so they are spelled out).
 const ELEMENT_NODE = 1;
+const TEXT_NODE = 3;
+const CDATA_SECTION_NODE = 4;
 const DOCUMENT_TYPE_NODE = 10;
 
 export function parseXmlBytes(bytes: Uint8Array, partName: string): Document {
@@ -79,6 +81,45 @@ export function childElements(parent: Element, ns: string, localName: string): E
 
 export function firstChildElement(parent: Element, ns: string, localName: string): Element | null {
   return childElements(parent, ns, localName)[0] ?? null;
+}
+
+// Every direct child element, whatever its name, in document order.
+export function allChildElements(parent: Element): Element[] {
+  const children: Element[] = [];
+  for (let node = parent.firstChild; node !== null; node = node.nextSibling) {
+    if (node.nodeType === ELEMENT_NODE) {
+      children.push(node as Element);
+    }
+  }
+  return children;
+}
+
+// Descendants (children, grandchildren and so on, not `parent` itself) with
+// this namespace and local name, in document order: XPath's `.//ns:name`.
+export function descendantElements(parent: Element, ns: string, localName: string): Element[] {
+  const matches: Element[] = [];
+  for (const child of allChildElements(parent)) {
+    if (child.namespaceURI === ns && child.localName === localName) {
+      matches.push(child);
+    }
+    matches.push(...descendantElements(child, ns, localName));
+  }
+  return matches;
+}
+
+// An element's text as lxml's `element.text` gives it, which is what
+// python-pptx reads: only the text before the first child node of any other
+// kind (an element or a comment), and null when there is none at all.
+// lxml merges CDATA into text, so CDATA sections count as text here.
+export function lxmlText(element: Element): string | null {
+  let text: string | null = null;
+  for (let node = element.firstChild; node !== null; node = node.nextSibling) {
+    if (node.nodeType !== TEXT_NODE && node.nodeType !== CDATA_SECTION_NODE) {
+      break;
+    }
+    text = (text ?? '') + (node.nodeValue ?? '');
+  }
+  return text === '' ? null : text;
 }
 
 // Package parts are UTF-8 in practice (python-pptx writes them so, and so do
