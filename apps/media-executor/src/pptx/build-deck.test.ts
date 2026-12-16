@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -196,7 +196,7 @@ interface RefusedCase {
   name: string;
   edits: PartEdits;
   code: string;
-  // Names the slide, and the shape where the failure belongs to one.
+  // Names the slide, the shape where the failure belongs to one, and the cause.
   message: RegExp;
 }
 
@@ -205,25 +205,25 @@ const REFUSED_CASES: RefusedCase[] = [
     name: 'a slide with no p:spTree',
     edits: { [BASIC_SHAPES_SLIDE_2]: (xml) => xml.replaceAll('p:spTree>', 'p:spTreeX>') },
     code: 'invalid_xml',
-    message: /slide 2\b/,
+    message: /slide 2 \(ppt\/slides\/slide2\.xml\): no p:cSld\/p:spTree/,
   },
   {
     name: 'a placeholder type that does not exist',
     edits: { [SLIDE_1]: (xml) => xml.replace('type="ctrTitle"', 'type="bogus"') },
     code: 'invalid_xml',
-    message: /slide 1 shape 1/,
+    message: /slide 1 shape 1: placeholder type "bogus"/,
   },
   {
     name: 'a placeholder idx that is not a number',
     edits: { [SLIDE_1]: (xml) => xml.replace('<p:ph type="ctrTitle"/>', '<p:ph type="ctrTitle" idx="x"/>') },
     code: 'invalid_xml',
-    message: /slide 1 shape 1/,
+    message: /slide 1 shape 1: placeholder idx "x"/,
   },
   {
     name: 'inheriting through a layout placeholder of type hdr',
     edits: { [LAYOUT_1]: (xml) => xml.replace('type="ctrTitle"', 'type="hdr"').replace(LAYOUT_1_TITLE_XFRM, '') },
     code: 'unsupported_content',
-    message: /slide 1 shape 1/,
+    message: /slide 1 shape 1: .*type "hdr"/,
   },
   {
     name: 'a master whose first placeholder is a picture',
@@ -232,55 +232,55 @@ const REFUSED_CASES: RefusedCase[] = [
       [MASTER_1]: (xml) => xml.replace('</p:grpSpPr>', `</p:grpSpPr>${MASTER_PICTURE_PLACEHOLDER}`),
     },
     code: 'unsupported_content',
-    message: /slide 1 shape 1/,
+    message: /slide 1 shape 1: the slide master has a p:pic placeholder/,
   },
   {
     name: 'a shape with no p:spPr',
     edits: { [BASIC_SHAPES_SLIDE_2]: (xml) => xml.replace(/<p:spPr>.*?<\/p:spPr>/, '') },
     code: 'invalid_xml',
-    message: /slide 2 shape 1/,
+    message: /slide 2 shape 1: p:sp has no spPr/,
   },
   {
     name: 'a graphic frame with no p:xfrm',
     edits: { [BASIC_SHAPES_SLIDE_2]: (xml) => xml.replace(/<p:xfrm>.*?<\/p:xfrm>/, '') },
     code: 'invalid_xml',
-    message: /slide 2 shape 3/,
+    message: /slide 2 shape 3: p:graphicFrame has no xfrm/,
   },
   {
     name: 'an a:off with no x',
     edits: { [BASIC_SHAPES_SLIDE_2]: (xml) => xml.replace('<a:off x="914400" y="914400"/>', '<a:off y="914400"/>') },
     code: 'invalid_xml',
-    message: /slide 2 shape 1/,
+    message: /slide 2 shape 1: a:off has no x/,
   },
   {
     name: 'a position that is not a number',
     edits: { [BASIC_SHAPES_SLIDE_2]: (xml) => xml.replace('<a:off x="914400"', '<a:off x="abc"') },
     code: 'invalid_xml',
-    message: /slide 2 shape 1/,
+    message: /slide 2 shape 1: a:off x="abc"/,
   },
   {
     name: 'ink (p:contentPart)',
     edits: { [BASIC_SHAPES_SLIDE_2]: (xml) => xml.replace('<p:grpSpPr/>', '<p:grpSpPr/><p:contentPart r:id="rId2"/>') },
     code: 'unsupported_content',
-    message: /slide 2 shape 1/,
+    message: /slide 2 shape 1: ink \(p:contentPart\)/,
   },
   {
     name: 'a shape id that is not a number',
     edits: { [BASIC_SHAPES_SLIDE_2]: (xml) => xml.replace('id="2" name="TextBox 1"', 'id="x" name="TextBox 1"') },
     code: 'invalid_xml',
-    message: /slide 2 shape 1/,
+    message: /slide 2 shape 1: shape id "x"/,
   },
   {
     name: 'a graphic frame with no a:graphicData',
     edits: { [BASIC_SHAPES_SLIDE_2]: (xml) => xml.replaceAll('a:graphicData', 'a:graphicDataX') },
     code: 'invalid_xml',
-    message: /slide 2 shape 3/,
+    message: /slide 2 shape 3: graphic frame has no a:graphic\/a:graphicData/,
   },
   {
     name: 'a table graphic frame with no a:tbl',
     edits: { [BASIC_SHAPES_SLIDE_2]: (xml) => xml.replace('<a:tbl>', '<a:tblX>').replace('</a:tbl>', '</a:tblX>') },
     code: 'invalid_xml',
-    message: /slide 2 shape 3/,
+    message: /slide 2 shape 3: table graphic frame has no a:tbl/,
   },
   {
     name: 'a picture whose relationship is external',
@@ -289,19 +289,19 @@ const REFUSED_CASES: RefusedCase[] = [
         xml.replace('Target="../media/image1.png"', 'Target="https://example.com/image1.png" TargetMode="External"'),
     },
     code: 'unembedded_picture',
-    message: /slide 2 shape 2/,
+    message: /slide 2 shape 2: picture has no embedded image/,
   },
   {
     name: 'a shape with no geometry and no p:cNvSpPr',
     edits: { [BASIC_SHAPES_SLIDE_2]: (xml) => xml.replace('<p:cNvSpPr txBox="1"/>', '').replace(TEXT_BOX_GEOMETRY, '') },
     code: 'invalid_xml',
-    message: /slide 2 shape 1/,
+    message: /slide 2 shape 1: .*cNvSpPr/,
   },
   {
     name: 'a shape with no geometry and a txBox that is not a boolean',
     edits: { [BASIC_SHAPES_SLIDE_2]: (xml) => xml.replace('txBox="1"', 'txBox="yes"').replace(TEXT_BOX_GEOMETRY, '') },
     code: 'invalid_xml',
-    message: /slide 2 shape 1/,
+    message: /slide 2 shape 1: txBox="yes"/,
   },
   {
     name: 'two layout relationships on a slide whose placeholder inherits',
@@ -311,13 +311,13 @@ const REFUSED_CASES: RefusedCase[] = [
       ),
     },
     code: 'unsupported_content',
-    message: /slide 1 shape 1/,
+    message: /slide 1 shape 1: .*more than one slide layout/,
   },
   {
     name: 'no layout relationship on a slide whose placeholder inherits',
     edits: { [SLIDE_1_RELS]: (xml) => xml.replace(/<Relationship [^>]*slideLayout"[^>]*\/>/, '') },
     code: 'missing_part',
-    message: /slide 1 shape 1/,
+    message: /slide 1 shape 1: .*has no slide layout/,
   },
   {
     name: 'two notes slide relationships',
@@ -327,7 +327,7 @@ const REFUSED_CASES: RefusedCase[] = [
       ),
     },
     code: 'unsupported_content',
-    message: /slide 2\b/,
+    message: /slide 2 has more than one notes slide/,
   },
   {
     name: 'an external notes slide relationship',
@@ -336,26 +336,54 @@ const REFUSED_CASES: RefusedCase[] = [
         xml.replace('Target="../notesSlides/notesSlide1.xml"', 'Target="https://example.com/notes.xml" TargetMode="External"'),
     },
     code: 'missing_part',
-    message: /slide 2\b/,
+    message: /slide 2: the notes slide is outside the deck/,
   },
   {
     name: 'a notes slide with no body placeholder',
     edits: { [NOTES_1]: (xml) => xml.replace('type="body"', 'type="dt"') },
     code: 'unsupported_content',
-    message: /slide 2\b/,
+    message: /slide 2: the notes slide has no body/,
+  },
+  {
+    name: 'a graphic frame whose a:graphicData has no uri',
+    edits: {
+      [BASIC_SHAPES_SLIDE_2]: (xml) => xml.replace(' uri="http://schemas.openxmlformats.org/drawingml/2006/table"', ''),
+    },
+    code: 'invalid_xml',
+    message: /slide 2 shape 3: graphic frame has no a:graphicData@uri/,
+  },
+  {
+    name: 'a notes slide placeholder type that does not exist',
+    edits: { [NOTES_1]: (xml) => xml.replace('type="sldImg"', 'type="bogus"') },
+    code: 'invalid_xml',
+    message: /slide 2: .*placeholder type "bogus"/,
   },
 ];
 
-test('hand-broken decks that the reference refuses are refused here with a DeckReadError', async () => {
+test('hand-broken decks that the reference refuses are refused here with a DeckReadError', async (t) => {
+  // One subtest per deck, so one failure does not hide the others.
   for (const refusedCase of REFUSED_CASES) {
-    const bytes = await editedBasicShapes(refusedCase.edits);
-    await assert.rejects(build(bytes, 'edited.pptx'), (error: unknown) => {
-      assert.ok(error instanceof DeckReadError, `${refusedCase.name}: expected a DeckReadError, got ${String(error)}`);
-      assert.equal(error.code, refusedCase.code, refusedCase.name);
-      assert.match(error.message, refusedCase.message, refusedCase.name);
-      return true;
+    await t.test(refusedCase.name, async () => {
+      const bytes = await editedBasicShapes(refusedCase.edits);
+      await assert.rejects(build(bytes, 'edited.pptx'), (error: unknown) => {
+        assert.ok(error instanceof DeckReadError, `expected a DeckReadError, got ${String(error)}`);
+        assert.equal(error.code, refusedCase.code);
+        assert.match(error.message, refusedCase.message);
+        return true;
+      });
     });
   }
+});
+
+test('a deck that is refused leaves no files behind', async () => {
+  // Slide 2's picture (shape 2) comes before its table (shape 3), which is refused.
+  const refusedAfterPicture = await editedBasicShapes({
+    [BASIC_SHAPES_SLIDE_2]: (xml) => xml.replace('<a:tbl>', '<a:tblX>').replace('</a:tbl>', '</a:tblX>'),
+  });
+  await withOutputDir(async (outputDir) => {
+    await assert.rejects(buildDeck(refusedAfterPicture, 'edited.pptx', { outputDir }), DeckReadError);
+    assert.deepEqual(await readdir(outputDir), []);
+  });
 });
 
 test('hand-broken decks that the reference reads are read the same way', async () => {

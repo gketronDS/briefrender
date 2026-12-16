@@ -81,16 +81,22 @@ export function sha256Hex(data: Uint8Array | string): string {
   return hash.digest('hex');
 }
 
+// The reference to a stored picture, worked out without touching the disk:
+// the hash, the media type and the path relative to the output folder.
+export function assetRefFor(bytes: Uint8Array, mediaType: string): AssetRef {
+  const sha256 = sha256Hex(bytes);
+  const fileName = `${sha256}${extensionForMediaType(mediaType)}`;
+  return { sha256, media_type: mediaType, path: `${ASSETS_DIR_NAME}/${fileName}`, url: null };
+}
+
 // Writes `<outputDir>/assets/<sha256><ext>` unless it already exists (the same
 // bytes always give the same name), and returns a reference whose path is
 // relative to the output folder.
 export async function storeAsset(outputDir: string, bytes: Uint8Array, mediaType: string): Promise<AssetRef> {
-  const sha256 = sha256Hex(bytes);
-  const fileName = `${sha256}${extensionForMediaType(mediaType)}`;
-  const assetsDir = join(outputDir, ASSETS_DIR_NAME);
-  await mkdir(assetsDir, { recursive: true });
-  await writeIfAbsent(join(assetsDir, fileName), bytes);
-  return { sha256, media_type: mediaType, path: `${ASSETS_DIR_NAME}/${fileName}`, url: null };
+  const assetRef = assetRefFor(bytes, mediaType);
+  await mkdir(join(outputDir, ASSETS_DIR_NAME), { recursive: true });
+  await writeIfAbsent(join(outputDir, assetRef.path as string), bytes);
+  return assetRef;
 }
 
 // The `wx` flag makes "create only if absent" one step, so there is no gap

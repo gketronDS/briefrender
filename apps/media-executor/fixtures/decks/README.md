@@ -77,7 +77,7 @@ These are reproduced, not fixed: the TypeScript decomposer must give the same ou
 - A slide placeholder that has to inherit its position from a layout placeholder of type `hdr` or
   `sldImg` with no position of its own fails the whole deck.
 - XML that python-pptx cannot read fails the whole deck: a shape with no `p:spPr`, a graphic frame
-  with no `p:xfrm` or no `a:graphicData`, a table frame with no `a:tbl`, a slide with no `p:spTree`,
+  with no `p:xfrm`, no `a:graphicData` or no `a:graphicData@uri`, a table frame with no `a:tbl`, a slide with no `p:spTree`,
   an `a:off` with no `x`, a position, shape id or placeholder `idx` that is not a number, an unknown
   placeholder type, or (on a shape with no geometry) a missing `p:cNvSpPr` or a `txBox` that is not
   `0`, `1`, `true` or `false`.
@@ -102,3 +102,5 @@ These are the places where the TypeScript decomposer does not do what the refere
 - When a slide placeholder inherits its position, the slide's layout and that layout's master are
   both required (`missing_part` if either is absent), where the reference needs the master only
   when the layout placeholder has no position of its own.
+- Pictures are written to `assets/` only after the whole deck has been read and checked, so a deck
+  that is refused leaves no files behind; the reference writes each picture as it meets it.

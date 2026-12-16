@@ -5,13 +5,13 @@ import type { Document, Element } from '@xmldom/xmldom';
 import { DeckSchema } from '../../../../packages/contracts/src/deck.ts';
 import type { Deck } from '../../../../packages/contracts/src/deck.ts';
 import { DeckReadError } from '../errors.ts';
-import { sha256Hex } from './assets.ts';
+import { sha256Hex, storeAsset } from './assets.ts';
 import { placeholderOf, placeholderType, shapeTreeOf, topLevelShapes } from './geometry.ts';
 import { readPresentation } from './presentation.ts';
 import { readRelationships, RELATIONSHIP_TYPES } from './relationships.ts';
 import type { Relationship } from './relationships.ts';
 import { elementForShape, shapeText } from './shapes.ts';
-import type { ElementInput, SlideContext } from './shapes.ts';
+import type { ElementInput, PendingAsset, SlideContext } from './shapes.ts';
 import { parseXmlPart } from './xml.ts';
 import { openPptxPackage } from './zip.ts';
 import type { PptxPackage } from './zip.ts';
@@ -44,8 +44,10 @@ export async function buildDeck(pptxBytes: Uint8Array, filename: string, options
 
   const units: UnitInput[] = [];
   const elements = new Map<string, ElementInput>();
-  // Shared by every slide: the deck-wide limit on chart data points.
+  // Shared by every slide: the deck-wide limit on chart data points, and the
+  // pictures to write once the whole deck is known to be good.
   const chartPoints = { declaredSoFar: 0 };
+  const assetsToWrite = new Map<string, PendingAsset>();
 
   // Slides are read one after another: element ids and the chart total
   // depend on the order.
@@ -60,10 +62,10 @@ export async function buildDeck(pptxBytes: Uint8Array, filename: string, options
       // The reference uses `int(prs.slide_width or 0)`: an unknown size is 0.
       slideWidthEmu: presentation.slideWidthEmu ?? 0,
       slideHeightEmu: presentation.slideHeightEmu ?? 0,
-      outputDir: options.outputDir,
+      assetsToWrite,
       chartPoints,
     };
-    const unit = await readSlide(pkg, slidePartName, context, relationships, elements);
+    const unit = readSlide(pkg, slidePartName, context, relationships, elements);
     units.push(unit);
   }
 
@@ -73,16 +75,20 @@ export async function buildDeck(pptxBytes: Uint8Array, filename: string, options
     units,
     elements: Object.fromEntries(elements),
   });
+
+  // Only now, with every slide read and checked and the Deck parsed, does
+  // anything touch the output folder.
+  await writeAssets(options.outputDir, assetsToWrite);
   return { deck, slideWidthEmu: presentation.slideWidthEmu, slideHeightEmu: presentation.slideHeightEmu };
 }
 
-async function readSlide(
+function readSlide(
   pkg: PptxPackage,
   slidePartName: string,
   context: SlideContext,
   relationships: Relationship[],
   elements: Map<string, ElementInput>,
-): Promise<UnitInput> {
+): UnitInput {
   const slide = parseXmlPart(pkg, slidePartName);
   const shapes = topLevelShapes(shapeTreeOf(slide, `slide ${context.slideNumber} (${slidePartName})`));
 
@@ -99,7 +105,7 @@ async function readSlide(
         texts.push(text);
       }
     }
-    const element = await elementForShape(shape, shapeIndex, context);
+    const element = elementForShape(shape, shapeIndex, context);
     if (element !== null) {
       elements.set(element.id, element);
       elementIds.push(element.id);
@@ -114,6 +120,13 @@ async function readSlide(
     text_context: texts.join('\n'),
     speaker_notes: speakerNotes(pkg, context.slideNumber, relationships),
   };
+}
+
+// One write per distinct picture, in the order the pictures were met.
+async function writeAssets(outputDir: string, assetsToWrite: Map<string, PendingAsset>): Promise<void> {
+  for (const asset of assetsToWrite.values()) {
+    await storeAsset(outputDir, asset.bytes, asset.mediaType);
+  }
 }
 
 // --- relationships ---------------------------------------------------------------
@@ -191,7 +204,9 @@ function speakerNotes(pkg: PptxPackage, slideNumber: number, slideRelationships:
     return '';
   }
   const notes = parseXmlPart(pkg, notesPartName);
-  const bodyPlaceholder = findBodyPlaceholder(shapeTreeOf(notes, `the notes slide of ${owner} (${notesPartName})`));
+  const bodyPlaceholder = withOwnerLabel(owner, () =>
+    findBodyPlaceholder(shapeTreeOf(notes, `the notes slide of ${owner} (${notesPartName})`)),
+  );
   if (bodyPlaceholder === null || bodyPlaceholder.localName !== 'sp') {
     throw new DeckReadError('unsupported_content', `${owner}: the notes slide has no body text placeholder`);
   }
@@ -206,4 +221,17 @@ function findBodyPlaceholder(spTree: Element): Element | null {
     }
   }
   return null;
+}
+
+// Puts `slide N` in front of the message of a DeckReadError that does not
+// name the slide yet, keeping the code and the original error as cause.
+function withOwnerLabel<T>(owner: string, read: () => T): T {
+  try {
+    return read();
+  } catch (error) {
+    if (error instanceof DeckReadError && !error.message.includes(owner)) {
+      throw new DeckReadError(error.code, `${owner}: ${error.message}`, { cause: error });
+    }
+    throw error;
+  }
 }

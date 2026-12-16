@@ -5,7 +5,7 @@
 import type { Document, Element } from '@xmldom/xmldom';
 import type { AssetRef, BBox } from '../../../../packages/contracts/src/deck.ts';
 import { DeckReadError } from '../errors.ts';
-import { isRecognisedImage, sha256Hex, sniffMediaType, storeAsset } from './assets.ts';
+import { assetRefFor, isRecognisedImage, sha256Hex, sniffMediaType } from './assets.ts';
 import { chartPartContentHash, MAX_CHART_POINTS, readChartDigest } from './chart.ts';
 import type { NativeChartDigest } from './chart.ts';
 import { effectiveEmuBox, normalizedBBox, ownEmuBox, placeholderOf, placeholderType } from './geometry.ts';
@@ -31,9 +31,16 @@ export interface SlideContext {
   placeholderParents: () => { layout: Document; master: Document };
   slideWidthEmu: number;
   slideHeightEmu: number;
-  outputDir: string;
+  // Pictures to write once the whole deck has been read, by their asset path.
+  // Nothing is written while the deck is read, so a refused deck leaves no files.
+  assetsToWrite: Map<string, PendingAsset>;
   // Data points declared by the deck's charts so far (see countChartPoints).
   chartPoints: { declaredSoFar: number };
+}
+
+export interface PendingAsset {
+  bytes: Uint8Array;
+  mediaType: string;
 }
 
 // An element as handed to DeckSchema.parse, which fills in every other field.
@@ -58,7 +65,7 @@ export function shapeText(sp: Element): string {
   return textFrameText(firstChildElement(sp, NS.p, 'txBody'));
 }
 
-export async function elementForShape(shape: Element, shapeIndex: number, context: SlideContext): Promise<ElementInput | null> {
+export function elementForShape(shape: Element, shapeIndex: number, context: SlideContext): ElementInput | null {
   const shapeLabel = `slide ${context.slideNumber} shape ${shapeIndex}`;
   const tag = shape.localName ?? '';
   if (tag === 'contentPart') {
@@ -129,6 +136,10 @@ function graphicFrameElement(
 ): ElementInput | null {
   const graphicData = graphicDataOf(frame);
   const uri = graphicData.getAttribute('uri');
+  if (uri === null) {
+    // python-pptx requires the attribute; without it the reference fails.
+    throw new DeckReadError('invalid_xml', 'graphic frame has no a:graphicData@uri');
+  }
   if (uri === CHART_GRAPHIC_DATA_URI) {
     return chartElement(graphicData, base, shapeLabel, context);
   }
@@ -193,12 +204,7 @@ function tableElement(graphicData: Element, base: ElementBase): ElementInput {
 
 // --- pictures --------------------------------------------------------------------
 
-async function pictureElement(
-  picture: Element,
-  base: ElementBase,
-  shapeLabel: string,
-  context: SlideContext,
-): Promise<ElementInput | null> {
+function pictureElement(picture: Element, base: ElementBase, shapeLabel: string, context: SlideContext): ElementInput | null {
   // python-pptx reports a picture in a placeholder as PLACEHOLDER and a video
   // as MEDIA, not PICTURE, so the reference makes no element for either.
   if (placeholderOf(picture) !== null || isVideo(picture)) {
@@ -211,7 +217,9 @@ async function pictureElement(
   if (imageBytes === null || !isRecognisedImage(imageBytes)) {
     return null;
   }
-  const raster = await storeAsset(context.outputDir, imageBytes, sniffMediaType(imageBytes));
+  const mediaType = sniffMediaType(imageBytes);
+  const raster = assetRefFor(imageBytes, mediaType);
+  context.assetsToWrite.set(raster.path as string, { bytes: imageBytes, mediaType });
   return { ...base, kind: 'image', content_hash: sha256Hex(imageBytes), raster };
 }
 
@@ -255,8 +263,12 @@ function checkShapeKind(sp: Element): void {
     placeholderType(ph);
     return;
   }
-  // ownEmuBox, which runs first, has already refused a p:sp with no p:spPr.
-  const shapeProperties = firstChildElement(sp, NS.p, 'spPr') as Element;
+  const shapeProperties = firstChildElement(sp, NS.p, 'spPr');
+  if (shapeProperties === null) {
+    // ownEmuBox, which runs first, already refuses this; checked again so
+    // this function does not depend on that order.
+    throw new DeckReadError('invalid_xml', 'p:sp has no spPr');
+  }
   const hasCustomGeometry = firstChildElement(shapeProperties, NS.a, 'custGeom') !== null;
   const hasPresetGeometry = firstChildElement(shapeProperties, NS.a, 'prstGeom') !== null;
   if (hasCustomGeometry || hasPresetGeometry || isTextBox(sp)) {
