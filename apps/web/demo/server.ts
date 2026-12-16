@@ -84,6 +84,20 @@ export async function startDemoServer(
     selectedAttempts: () => Array.from(selectedByRole.values()),
     adoptRequest: (request) => { preparedRequest = request; },
   };
+  // Validation and receipts stay with the collector in live-batch.ts; the thread only learns
+  // the outcome that was already validated against the stored request.
+  async function deliverToThread(state: Awaited<ReturnType<typeof collectSubmission>>) {
+    if (!state.done || !('request' in state)) return;
+    const delivery = { requestId: state.request.id, summary: state.summary, result: state.result };
+    try {
+      // A refusal (ok: false) is normal and ignored: the thread already has this outcome,
+      // or it is waiting for a different request.
+      await sceneAccess.director.deliverDecision(delivery);
+    } catch (error) {
+      // The collection itself succeeded, so its answer must not become a 503.
+      console.error('Could not deliver the collected decision to the Director thread:', error);
+    }
+  }
   const api: Record<string, (url: URL, res: ServerResponse) => void> = {
     'GET /scene/replay': (_url, res) => json(res, 200, replay),
     'GET /scene/claude-preview': async (url, res) => {
@@ -149,6 +163,7 @@ export async function startDemoServer(
       if (req.method === 'GET') {
         try {
           const state = await collectSubmission(hash);
+          await deliverToThread(state);
           return json(res, 200, state);
         } catch {
           return json(res, 503, { error: 'Could not collect the batch. Check the server key and connection.' });
