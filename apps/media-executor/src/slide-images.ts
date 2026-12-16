@@ -3,9 +3,17 @@
 // own with a typed result. When a program is missing or fails, the result says
 // so; there is never a substitute picture (design decision 5).
 //
-// The deck is untrusted input. The only things handed to a program are paths
-// created here, inside a fresh temporary folder; nothing named by the deck is
-// ever passed on. Programs run through `execFile` (no shell) with a timeout.
+// The deck is untrusted input. The only things handed to a program on its
+// command line are paths created here, inside a fresh temporary folder;
+// nothing named by the deck reaches the command line. Programs run through
+// `execFile` (no shell) with a timeout.
+//
+// LibreOffice, however, opens the deck as it is, so the deck's own content
+// (a picture linked rather than embedded, inside a group, a fill or a
+// background) can make it read local files and possibly reach the network.
+// A setting written into the run's own profile (LIBREOFFICE_SETTINGS_XCU)
+// blocks links to outside content, which narrows this but does not remove
+// it. This stage is not a sandbox: only use it on decks you trust, for now.
 import { execFile } from 'node:child_process';
 import type { ExecFileException } from 'node:child_process';
 import { access, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -65,6 +73,19 @@ const DEFAULT_TOOLS: SlideImageTools = {
 // then page N would no longer be slide N. The reference counts hidden slides
 // as ordinary units, so they are exported too.
 const PDF_EXPORT_FILTER = 'pdf:impress_pdf_Export:{"ExportHiddenSlides":{"type":"boolean","value":"true"}}';
+
+// LibreOffice's user settings for this run, written as
+// `user/registrymodifications.xcu` in the run's own profile folder before
+// soffice starts. BlockUntrustedRefererLinks makes LibreOffice refuse to load
+// content (such as a linked picture) from outside the document, so a deck
+// cannot pull a local file into its slide pictures through such a link. This
+// narrows what a deck can make LibreOffice do; it does not remove it (other
+// kinds of link, or other features, may still read outside the deck).
+const LIBREOFFICE_SETTINGS_XCU = `<?xml version="1.0" encoding="UTF-8"?>
+<oor:items xmlns:oor="http://openoffice.org/2001/registry" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+<item oor:path="/org.openoffice.Office.Common/Security/Scripting"><prop oor:name="BlockUntrustedRefererLinks" oor:op="fuse"><value>true</value></prop></item>
+</oor:items>
+`;
 
 // How much of a failing program's stderr goes into the detail string.
 const STDERR_TAIL_CHARS = 500;
@@ -180,6 +201,7 @@ async function renderInWorkDir(
   await writeFile(deckPath, input.pptxBytes);
   await mkdir(pdfDir);
   await mkdir(pngDir);
+  await writeLibreOfficeSettings(profileDir);
 
   // 1. Deck to PDF. A profile of its own (dp:149-155) keeps this run from
   // fighting over a lock with any other LibreOffice on the machine.
@@ -241,6 +263,14 @@ async function renderInWorkDir(
   }
 
   return { pages };
+}
+
+// Creates the profile folder's `user` folder with the settings file in it, so
+// LibreOffice starts with links to outside content blocked.
+async function writeLibreOfficeSettings(profileDir: string): Promise<void> {
+  const userDir = join(profileDir, 'user');
+  await mkdir(userDir, { recursive: true });
+  await writeFile(join(userDir, 'registrymodifications.xcu'), LIBREOFFICE_SETTINGS_XCU);
 }
 
 // pdftoppm's PNGs, sorted by page number as a number (not as text).
