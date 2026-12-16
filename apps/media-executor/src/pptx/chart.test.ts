@@ -225,7 +225,7 @@ test('hashes the chart part the way python-pptx re-serialises its XML declaratio
   const variants = [
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n${body}`,
     pythonPptxDeclaration + body,
-    `﻿<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n${body}`,
+    `\ufeff<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n${body}`,
     body,
   ];
   for (const variant of variants) {

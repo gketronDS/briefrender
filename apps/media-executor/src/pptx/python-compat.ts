@@ -3,14 +3,14 @@
 
 // The characters for which Python's `str.isspace()` is true. `str.strip()`,
 // `int()` and `float()` all trim exactly these. JavaScript's `trim()` differs:
-// it leaves \x1c-\x1f and \x85 in place and removes ﻿, which Python keeps.
+// it leaves \x1c-\x1f and \x85 in place and removes \ufeff, which Python keeps.
 const PYTHON_WHITESPACE = new Set<string>([
   '\t', '\n', '\v', '\f', '\r',
   '\x1c', '\x1d', '\x1e', '\x1f',
-  ' ', '\x85', '\xa0', ' ',
-  ' ', ' ', ' ', ' ', ' ', ' ',
-  ' ', ' ', ' ', ' ', ' ',
-  ' ', ' ', ' ', ' ', '　',
+  ' ', '\x85', '\xa0', '\u1680',
+  '\u2000', '\u2001', '\u2002', '\u2003', '\u2004', '\u2005',
+  '\u2006', '\u2007', '\u2008', '\u2009', '\u200a',
+  '\u2028', '\u2029', '\u202f', '\u205f', '\u3000',
 ]);
 
 // Python's `value.strip()` with no argument. Every character above is a
