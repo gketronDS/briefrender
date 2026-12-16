@@ -45,6 +45,12 @@ function parseDecomposeArguments(argv: string[]): DecomposeArguments | null {
     if (parsed.positionals.length !== 1 || outputDir === undefined) {
       return null;
     }
+    // An empty or blank --out (often an unset shell variable) would otherwise
+    // mean the current folder, so it is bad usage rather than a place to write.
+    const outputDirIsBlank = outputDir.trim() === '';
+    if (outputDirIsBlank) {
+      return null;
+    }
     return {
       deckPath: parsed.positionals[0] as string,
       outputDir,

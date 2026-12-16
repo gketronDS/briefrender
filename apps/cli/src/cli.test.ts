@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -22,9 +22,11 @@ interface CliRun {
 }
 
 // Starts the command as its own process. A non-zero exit is a normal result here.
-function runCommand(args: string[], env?: NodeJS.ProcessEnv): Promise<CliRun> {
+// `cwd` is the folder the command runs in (by default this process's own).
+function runCommand(args: string[], env?: NodeJS.ProcessEnv, cwd?: string): Promise<CliRun> {
   return new Promise((resolve, reject) => {
-    execFile(process.execPath, [MAIN_TS_PATH, ...args], { env: env ?? process.env, timeout: 180_000 }, (error, stdout, stderr) => {
+    const options = { env: env ?? process.env, cwd: cwd ?? process.cwd(), timeout: 180_000 };
+    execFile(process.execPath, [MAIN_TS_PATH, ...args], options, (error, stdout, stderr) => {
       if (error === null) {
         resolve({ exitCode: 0, stdout, stderr });
       } else if (typeof error.code === 'number') {
@@ -172,6 +174,18 @@ test('usage errors exit 2 and print the usage line', async () => {
     const unknownCommand = await runCommand(['frobnicate', fixtureDeckPath('basic-shapes'), '--out', join(tempDir, 'out')]);
     assert.equal(unknownCommand.exitCode, 2);
     assert.ok(unknownCommand.stderr.startsWith(USAGE_LINE), unknownCommand.stderr);
+
+    // An empty or blank --out (an unset shell variable, say) is bad usage too.
+    // It runs in an empty folder of its own, which must stay empty: nothing
+    // may land in the current folder instead.
+    const workingFolder = join(tempDir, 'working-folder');
+    await mkdir(workingFolder);
+    for (const blankOut of ['', '   ']) {
+      const blankOutRun = await runCommand(['decompose', fixtureDeckPath('basic-shapes'), '--out', blankOut], process.env, workingFolder);
+      assert.equal(blankOutRun.exitCode, 2, JSON.stringify(blankOut));
+      assert.ok(blankOutRun.stderr.startsWith(USAGE_LINE), blankOutRun.stderr);
+      assert.deepEqual(await readdir(workingFolder), [], JSON.stringify(blankOut));
+    }
   });
 });
 
