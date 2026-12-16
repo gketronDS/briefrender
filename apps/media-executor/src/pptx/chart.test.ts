@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { readFixtureDeck, readReferenceDeck } from '../testing/fixture-decks.ts';
 import type { FixtureDeckName } from '../testing/fixture-decks.ts';
@@ -38,6 +39,18 @@ function series(order: number, values: (number | null)[] = [], extraXml = ''): s
 
 const CHART_PART_NAME = /^ppt\/charts\/chart\d+\.xml$/;
 
+// One recorded case from fixtures/charts/chart-cases.json (see its README).
+interface ReferenceChartCase {
+  name: string;
+  chart_xml: string;
+  reference: { digest: unknown } | { raises: string };
+}
+
+async function readReferenceChartCases(): Promise<ReferenceChartCase[]> {
+  const casesUrl = new URL('../../fixtures/charts/chart-cases.json', import.meta.url);
+  return JSON.parse(await readFile(casesUrl, 'utf8')) as ReferenceChartCase[];
+}
+
 test('every native chart in the fixtures matches its reference digest, found by content hash', async () => {
   const deckNames: FixtureDeckName[] = ['charts', 'real-world-quirks'];
   for (const deckName of deckNames) {
@@ -53,6 +66,22 @@ test('every native chart in the fixtures matches its reference digest, found by 
       const referenceChart = referenceCharts.find((element) => element.content_hash === contentHash);
       assert.ok(referenceChart !== undefined, `${deckName}: no reference chart with the hash of ${partName}`);
       assert.deepEqual(readChartDigest(parseXmlBytes(bytes, partName), partName), referenceChart.native_chart);
+    }
+  }
+});
+
+test("every reference chart case gives the reference's digest, or fails the deck where the reference raises", async () => {
+  const cases = await readReferenceChartCases();
+  assert.ok(cases.length >= 27, `expected at least 27 reference chart cases, found ${cases.length}`);
+  for (const chartCase of cases) {
+    const label = `chart case "${chartCase.name}"`;
+    const read = () => readChartDigest(parseXmlBytes(new TextEncoder().encode(chartCase.chart_xml), 'case.xml'), label);
+    if ('digest' in chartCase.reference) {
+      // Through JSON, as the decomposer's output is: inf and nan become null.
+      const digestAsJson: unknown = JSON.parse(JSON.stringify(read()));
+      assert.deepEqual(digestAsJson, chartCase.reference.digest, label);
+    } else {
+      assert.throws(read, { code: 'unsupported_chart' }, `${label}: the reference raises ${chartCase.reference.raises}`);
     }
   }
 });
