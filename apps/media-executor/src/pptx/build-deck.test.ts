@@ -156,3 +156,230 @@ test('refuses a deck whose charts together declare more data points than the lim
 
   await assertDeckFails(twoLargeCharts, 'too_large', /together declare more than 1,048,576/);
 });
+
+// --- hand-broken decks (round 1) ---------------------------------------------------
+// Each deck below was also run through the Python reference (see the
+// task5-edge README outside the repository): the reference fails on every
+// deck in the first list and reads both decks in the second one.
+
+const SLIDE_1 = 'ppt/slides/slide1.xml';
+const SLIDE_1_RELS = 'ppt/slides/_rels/slide1.xml.rels';
+const SLIDE_2_RELS = 'ppt/slides/_rels/slide2.xml.rels';
+const LAYOUT_1 = 'ppt/slideLayouts/slideLayout1.xml';
+const MASTER_1 = 'ppt/slideMasters/slideMaster1.xml';
+const NOTES_1 = 'ppt/notesSlides/notesSlide1.xml';
+const RELATIONSHIP_TYPE = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+const TEXT_BOX_GEOMETRY = '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>';
+// The position of layout 1's title placeholder; without it, slide 1's title
+// has to inherit from the master.
+const LAYOUT_1_TITLE_XFRM = '<a:xfrm><a:off x="685800" y="2130425"/><a:ext cx="7772400" cy="1470025"/></a:xfrm>';
+const MASTER_PICTURE_PLACEHOLDER =
+  '<p:pic><p:nvPicPr><p:cNvPr id="99" name="Picture Placeholder"/><p:cNvPicPr/><p:nvPr><p:ph type="pic" idx="99"/></p:nvPr></p:nvPicPr>' +
+  '<p:blipFill/><p:spPr/></p:pic>';
+
+type PartEdits = Record<string, (xml: string) => string>;
+
+// basic-shapes with the given text edits, part by part.
+async function editedBasicShapes(edits: PartEdits): Promise<Uint8Array> {
+  const basicShapes = await readFixtureDeck('basic-shapes');
+  return rezipWith(basicShapes, (name, data) => {
+    const edit = edits[name];
+    return edit === undefined ? data : edit(new TextDecoder().decode(data));
+  });
+}
+
+function withRelationship(relationshipXml: string): (xml: string) => string {
+  return (xml) => xml.replace('</Relationships>', `${relationshipXml}</Relationships>`);
+}
+
+interface RefusedCase {
+  name: string;
+  edits: PartEdits;
+  code: string;
+  // Names the slide, and the shape where the failure belongs to one.
+  message: RegExp;
+}
+
+const REFUSED_CASES: RefusedCase[] = [
+  {
+    name: 'a slide with no p:spTree',
+    edits: { [BASIC_SHAPES_SLIDE_2]: (xml) => xml.replaceAll('p:spTree>', 'p:spTreeX>') },
+    code: 'invalid_xml',
+    message: /slide 2\b/,
+  },
+  {
+    name: 'a placeholder type that does not exist',
+    edits: { [SLIDE_1]: (xml) => xml.replace('type="ctrTitle"', 'type="bogus"') },
+    code: 'invalid_xml',
+    message: /slide 1 shape 1/,
+  },
+  {
+    name: 'a placeholder idx that is not a number',
+    edits: { [SLIDE_1]: (xml) => xml.replace('<p:ph type="ctrTitle"/>', '<p:ph type="ctrTitle" idx="x"/>') },
+    code: 'invalid_xml',
+    message: /slide 1 shape 1/,
+  },
+  {
+    name: 'inheriting through a layout placeholder of type hdr',
+    edits: { [LAYOUT_1]: (xml) => xml.replace('type="ctrTitle"', 'type="hdr"').replace(LAYOUT_1_TITLE_XFRM, '') },
+    code: 'unsupported_content',
+    message: /slide 1 shape 1/,
+  },
+  {
+    name: 'a master whose first placeholder is a picture',
+    edits: {
+      [LAYOUT_1]: (xml) => xml.replace(LAYOUT_1_TITLE_XFRM, ''),
+      [MASTER_1]: (xml) => xml.replace('</p:grpSpPr>', `</p:grpSpPr>${MASTER_PICTURE_PLACEHOLDER}`),
+    },
+    code: 'unsupported_content',
+    message: /slide 1 shape 1/,
+  },
+  {
+    name: 'a shape with no p:spPr',
+    edits: { [BASIC_SHAPES_SLIDE_2]: (xml) => xml.replace(/<p:spPr>.*?<\/p:spPr>/, '') },
+    code: 'invalid_xml',
+    message: /slide 2 shape 1/,
+  },
+  {
+    name: 'a graphic frame with no p:xfrm',
+    edits: { [BASIC_SHAPES_SLIDE_2]: (xml) => xml.replace(/<p:xfrm>.*?<\/p:xfrm>/, '') },
+    code: 'invalid_xml',
+    message: /slide 2 shape 3/,
+  },
+  {
+    name: 'an a:off with no x',
+    edits: { [BASIC_SHAPES_SLIDE_2]: (xml) => xml.replace('<a:off x="914400" y="914400"/>', '<a:off y="914400"/>') },
+    code: 'invalid_xml',
+    message: /slide 2 shape 1/,
+  },
+  {
+    name: 'a position that is not a number',
+    edits: { [BASIC_SHAPES_SLIDE_2]: (xml) => xml.replace('<a:off x="914400"', '<a:off x="abc"') },
+    code: 'invalid_xml',
+    message: /slide 2 shape 1/,
+  },
+  {
+    name: 'ink (p:contentPart)',
+    edits: { [BASIC_SHAPES_SLIDE_2]: (xml) => xml.replace('<p:grpSpPr/>', '<p:grpSpPr/><p:contentPart r:id="rId2"/>') },
+    code: 'unsupported_content',
+    message: /slide 2 shape 1/,
+  },
+  {
+    name: 'a shape id that is not a number',
+    edits: { [BASIC_SHAPES_SLIDE_2]: (xml) => xml.replace('id="2" name="TextBox 1"', 'id="x" name="TextBox 1"') },
+    code: 'invalid_xml',
+    message: /slide 2 shape 1/,
+  },
+  {
+    name: 'a graphic frame with no a:graphicData',
+    edits: { [BASIC_SHAPES_SLIDE_2]: (xml) => xml.replaceAll('a:graphicData', 'a:graphicDataX') },
+    code: 'invalid_xml',
+    message: /slide 2 shape 3/,
+  },
+  {
+    name: 'a table graphic frame with no a:tbl',
+    edits: { [BASIC_SHAPES_SLIDE_2]: (xml) => xml.replace('<a:tbl>', '<a:tblX>').replace('</a:tbl>', '</a:tblX>') },
+    code: 'invalid_xml',
+    message: /slide 2 shape 3/,
+  },
+  {
+    name: 'a picture whose relationship is external',
+    edits: {
+      [SLIDE_2_RELS]: (xml) =>
+        xml.replace('Target="../media/image1.png"', 'Target="https://example.com/image1.png" TargetMode="External"'),
+    },
+    code: 'unembedded_picture',
+    message: /slide 2 shape 2/,
+  },
+  {
+    name: 'a shape with no geometry and no p:cNvSpPr',
+    edits: { [BASIC_SHAPES_SLIDE_2]: (xml) => xml.replace('<p:cNvSpPr txBox="1"/>', '').replace(TEXT_BOX_GEOMETRY, '') },
+    code: 'invalid_xml',
+    message: /slide 2 shape 1/,
+  },
+  {
+    name: 'a shape with no geometry and a txBox that is not a boolean',
+    edits: { [BASIC_SHAPES_SLIDE_2]: (xml) => xml.replace('txBox="1"', 'txBox="yes"').replace(TEXT_BOX_GEOMETRY, '') },
+    code: 'invalid_xml',
+    message: /slide 2 shape 1/,
+  },
+  {
+    name: 'two layout relationships on a slide whose placeholder inherits',
+    edits: {
+      [SLIDE_1_RELS]: withRelationship(
+        `<Relationship Id="rId9" Type="${RELATIONSHIP_TYPE}/slideLayout" Target="../slideLayouts/slideLayout2.xml"/>`,
+      ),
+    },
+    code: 'unsupported_content',
+    message: /slide 1 shape 1/,
+  },
+  {
+    name: 'no layout relationship on a slide whose placeholder inherits',
+    edits: { [SLIDE_1_RELS]: (xml) => xml.replace(/<Relationship [^>]*slideLayout"[^>]*\/>/, '') },
+    code: 'missing_part',
+    message: /slide 1 shape 1/,
+  },
+  {
+    name: 'two notes slide relationships',
+    edits: {
+      [SLIDE_2_RELS]: withRelationship(
+        `<Relationship Id="rId9" Type="${RELATIONSHIP_TYPE}/notesSlide" Target="../notesSlides/notesSlide2.xml"/>`,
+      ),
+    },
+    code: 'unsupported_content',
+    message: /slide 2\b/,
+  },
+  {
+    name: 'an external notes slide relationship',
+    edits: {
+      [SLIDE_2_RELS]: (xml) =>
+        xml.replace('Target="../notesSlides/notesSlide1.xml"', 'Target="https://example.com/notes.xml" TargetMode="External"'),
+    },
+    code: 'missing_part',
+    message: /slide 2\b/,
+  },
+  {
+    name: 'a notes slide with no body placeholder',
+    edits: { [NOTES_1]: (xml) => xml.replace('type="body"', 'type="dt"') },
+    code: 'unsupported_content',
+    message: /slide 2\b/,
+  },
+];
+
+test('hand-broken decks that the reference refuses are refused here with a DeckReadError', async () => {
+  for (const refusedCase of REFUSED_CASES) {
+    const bytes = await editedBasicShapes(refusedCase.edits);
+    await assert.rejects(build(bytes, 'edited.pptx'), (error: unknown) => {
+      assert.ok(error instanceof DeckReadError, `${refusedCase.name}: expected a DeckReadError, got ${String(error)}`);
+      assert.equal(error.code, refusedCase.code, refusedCase.name);
+      assert.match(error.message, refusedCase.message, refusedCase.name);
+      return true;
+    });
+  }
+});
+
+test('hand-broken decks that the reference reads are read the same way', async () => {
+  // The reference gives exactly the committed basic-shapes units and elements
+  // for both decks: `1in` is 914400 EMU, and a second layout relationship
+  // does not matter on a slide with no placeholder.
+  const readCases: { name: string; edits: PartEdits }[] = [
+    {
+      name: 'a position written as a universal measure (1in)',
+      edits: { [BASIC_SHAPES_SLIDE_2]: (xml) => xml.replace('<a:off x="914400"', '<a:off x="1in"') },
+    },
+    {
+      name: 'two layout relationships on a slide with no placeholder',
+      edits: {
+        [SLIDE_2_RELS]: withRelationship(
+          `<Relationship Id="rId9" Type="${RELATIONSHIP_TYPE}/slideLayout" Target="../slideLayouts/slideLayout2.xml"/>`,
+        ),
+      },
+    },
+  ];
+  const reference = (await readReferenceDeckJson('basic-shapes')) as { units: unknown; elements: unknown };
+  for (const readCase of readCases) {
+    const built = asJson(await build(await editedBasicShapes(readCase.edits), 'edited.pptx')) as typeof reference;
+    assert.deepEqual(built.units, reference.units, readCase.name);
+    assert.deepEqual(built.elements, reference.elements, readCase.name);
+  }
+});

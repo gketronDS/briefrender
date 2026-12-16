@@ -57,12 +57,13 @@ export function topLevelShapes(spTree: Element): Element[] {
 }
 
 // The `p:spTree` of a slide, layout, master or notes part: `p:cSld/p:spTree`.
-export function shapeTreeOf(part: Document, partName: string): Element {
+// `partDescription` names the part in the message, for example `slide 2 (ppt/slides/slide2.xml)`.
+export function shapeTreeOf(part: Document, partDescription: string): Element {
   const root = part.documentElement;
   const commonSlideData = root === null ? null : firstChildElement(root, NS.p, 'cSld');
   const spTree = commonSlideData === null ? null : firstChildElement(commonSlideData, NS.p, 'spTree');
   if (spTree === null) {
-    throw new DeckReadError('invalid_xml', `Invalid XML in ${partName}: no p:cSld/p:spTree`);
+    throw new DeckReadError('invalid_xml', `Invalid XML in ${partDescription}: no p:cSld/p:spTree`);
   }
   return spTree;
 }

@@ -76,6 +76,17 @@ These are reproduced, not fixed: the TypeScript decomposer must give the same ou
 - A notes slide without a body placeholder fails the whole deck.
 - A slide placeholder that has to inherit its position from a layout placeholder of type `hdr` or
   `sldImg` with no position of its own fails the whole deck.
+- XML that python-pptx cannot read fails the whole deck: a shape with no `p:spPr`, a graphic frame
+  with no `p:xfrm` or no `a:graphicData`, a table frame with no `a:tbl`, a slide with no `p:spTree`,
+  an `a:off` with no `x`, a position, shape id or placeholder `idx` that is not a number, an unknown
+  placeholder type, or (on a shape with no geometry) a missing `p:cNvSpPr` or a `txBox` that is not
+  `0`, `1`, `true` or `false`.
+- A position may be a universal measure such as `1in` (914400 EMU).
+- A picture or notes slide behind an external relationship, and a slide with two notes slides, fail
+  the whole deck.
+- A slide with no layout, or with two layout relationships, fails the whole deck only when one of its
+  placeholders has to inherit its position; so does a master whose placeholders are searched and
+  include a picture placeholder before the one that matches.
 
 ## Known differences from the reference
 

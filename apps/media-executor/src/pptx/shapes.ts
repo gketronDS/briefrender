@@ -255,10 +255,8 @@ function checkShapeKind(sp: Element): void {
     placeholderType(ph);
     return;
   }
-  const shapeProperties = firstChildElement(sp, NS.p, 'spPr');
-  if (shapeProperties === null) {
-    throw new DeckReadError('invalid_xml', 'p:sp has no spPr');
-  }
+  // ownEmuBox, which runs first, has already refused a p:sp with no p:spPr.
+  const shapeProperties = firstChildElement(sp, NS.p, 'spPr') as Element;
   const hasCustomGeometry = firstChildElement(shapeProperties, NS.a, 'custGeom') !== null;
   const hasPresetGeometry = firstChildElement(shapeProperties, NS.a, 'prstGeom') !== null;
   if (hasCustomGeometry || hasPresetGeometry || isTextBox(sp)) {

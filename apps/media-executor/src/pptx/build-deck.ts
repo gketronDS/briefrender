@@ -84,7 +84,7 @@ async function readSlide(
   elements: Map<string, ElementInput>,
 ): Promise<UnitInput> {
   const slide = parseXmlPart(pkg, slidePartName);
-  const shapes = topLevelShapes(shapeTreeOf(slide, slidePartName));
+  const shapes = topLevelShapes(shapeTreeOf(slide, `slide ${context.slideNumber} (${slidePartName})`));
 
   const texts: string[] = [];
   const elementIds: string[] = [];
@@ -191,7 +191,7 @@ function speakerNotes(pkg: PptxPackage, slideNumber: number, slideRelationships:
     return '';
   }
   const notes = parseXmlPart(pkg, notesPartName);
-  const bodyPlaceholder = findBodyPlaceholder(shapeTreeOf(notes, notesPartName));
+  const bodyPlaceholder = findBodyPlaceholder(shapeTreeOf(notes, `the notes slide of ${owner} (${notesPartName})`));
   if (bodyPlaceholder === null || bodyPlaceholder.localName !== 'sp') {
     throw new DeckReadError('unsupported_content', `${owner}: the notes slide has no body text placeholder`);
   }
