@@ -46,6 +46,8 @@ export const demonstrationResultSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('unsupported'), gaps: requirements }),
 ]);
 
+export type DemonstrationResult = z.infer<typeof demonstrationResultSchema>;
+
 type Validation =
   | { ok: true; result: z.infer<typeof demonstrationResultSchema> }
   | { ok: false; reason: string };

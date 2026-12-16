@@ -1,11 +1,13 @@
 // The Director thread: a small LangGraph that freezes a creator-written goal with the kept
-// evidence and then waits for a decision. The graph only sequences waits. Approval, batch
-// receipts, evidence selection and result validation stay in the server code outside it.
-import { Annotation, END, MemorySaver, START, StateGraph, interrupt } from '@langchain/langgraph';
+// evidence, waits for a decision, then waits for the creator. The graph only sequences waits.
+// Approval, batch receipts, evidence selection and result validation stay in the server code
+// outside it.
+import { Annotation, Command, END, MemorySaver, START, StateGraph, interrupt } from '@langchain/langgraph';
 import { z } from 'zod';
 import type { Observation } from './contracts.ts';
 import { prepareDemonstrationDecision } from './decision.ts';
 import type { DemonstrationDecisionRequest } from './decision.ts';
+import type { DemonstrationResult } from './demonstration-result.ts';
 import { decisionModel } from './message-batch.ts';
 
 export const creatorGoalSchema = z.string().trim().min(1).max(500);
@@ -23,13 +25,22 @@ export const selectedRuntime = {
 
 export const threadLimits = { maxRevisions: 5, paidRequests: 'one creator approval per request' } as const;
 
+export interface DecisionDelivery {
+  requestId: string; // the stored request this outcome was validated against
+  summary: string; // e.g. 'Validated: proposal' or 'Rejected: …'
+  result?: DemonstrationResult; // present only when validation passed
+}
+
 export interface DirectorRevision {
   number: number;
   request: DemonstrationDecisionRequest;
   reply: string | null;
+  outcome: DecisionDelivery | null;
 }
 
-export type DirectorWait = { kind: 'decision'; revision: number; requestId: string };
+export type DirectorWait =
+  | { kind: 'decision'; revision: number; requestId: string }
+  | { kind: 'creator'; revision: number; question: string };
 
 export interface DirectorThreadView {
   threadId: string;
@@ -41,7 +52,7 @@ export interface DirectorThreadView {
   waitingFor: DirectorWait | null;
 }
 
-// 'out_of_turn' and 'revision_limit' are used by the reply and decision steps that follow.
+// 'revision_limit' is used by the reply step that follows.
 export type StepRefusal = 'invalid_input' | 'missing_evidence' | 'out_of_turn' | 'revision_limit';
 
 export type StepOutcome =
@@ -51,6 +62,7 @@ export type StepOutcome =
 export interface Director {
   start(goal: string, evidence: Observation[]): Promise<StepOutcome>;
   read(): Promise<DirectorThreadView | null>;
+  deliverDecision(delivery: DecisionDelivery): Promise<StepOutcome>;
 }
 
 // Every field is last-write-wins: a node returns the whole new value for what it changes.
@@ -73,15 +85,42 @@ function freezeRevision(state: DirectorStateValues): Partial<DirectorStateValues
     number: state.revisions.length + 1,
     request,
     reply: state.replies.at(-1) ?? null,
+    outcome: null,
   };
   return { revisions: [...state.revisions, revision] };
 }
 
+function latestRevision(state: DirectorStateValues): DirectorRevision {
+  return state.revisions[state.revisions.length - 1];
+}
+
 function awaitDecision(state: DirectorStateValues): Partial<DirectorStateValues> {
-  // LangGraph re-runs a resumed node from its first line, so nothing happens before the
-  // interrupt. The decision step that follows records the delivered decision after it.
-  const latest = state.revisions[state.revisions.length - 1];
+  // LangGraph re-runs a resumed node from its first line, so nothing changes state before
+  // the interrupt. On resume, interrupt() returns the delivery that deliverDecision checked.
+  const latest = latestRevision(state);
   const wait: DirectorWait = { kind: 'decision', revision: latest.number, requestId: latest.request.id };
+  const delivered = interrupt(wait) as DecisionDelivery;
+  const decided: DirectorRevision = { ...latest, outcome: delivered };
+  const earlier = state.revisions.slice(0, -1);
+  return { revisions: [...earlier, decided] };
+}
+
+// The question the creator sees depends only on the validated outcome of the latest revision.
+function scopedQuestionFor(outcome: DecisionDelivery | null): string {
+  const result = outcome?.result;
+  if (result === undefined) return 'No validated decision arrived. Reply to prepare another request.';
+  switch (result.kind) {
+    case 'needs_input': return result.question;
+    case 'proposal': return 'Reply to change this demonstration, or keep it as the recommendation for capture.';
+    case 'needs_evidence': return 'The Director needs more evidence. Keep the missing attempts, then reply to continue.';
+    case 'unsupported': return 'The Director cannot support this goal from the observed evidence. Reply to narrow it.';
+  }
+}
+
+function awaitCreator(state: DirectorStateValues): Partial<DirectorStateValues> {
+  // Only waits for now: Task 4b gives the creator's resumed reply a meaning.
+  const latest = latestRevision(state);
+  const wait: DirectorWait = { kind: 'creator', revision: latest.number, question: scopedQuestionFor(latest.outcome) };
   interrupt(wait);
   return {};
 }
@@ -92,9 +131,11 @@ function buildDirectorGraph() {
   return new StateGraph(DirectorState)
     .addNode('freeze_revision', freezeRevision)
     .addNode('await_decision', awaitDecision)
+    .addNode('await_creator', awaitCreator)
     .addEdge(START, 'freeze_revision')
     .addEdge('freeze_revision', 'await_decision')
-    .addEdge('await_decision', END)
+    .addEdge('await_decision', 'await_creator')
+    .addEdge('await_creator', END)
     .compile({ checkpointer: new MemorySaver() });
 }
 
@@ -112,7 +153,7 @@ export function createDirector(): Director {
     if (currentThreadId === null) return null;
     const snapshot = await graph.getState(configFor(currentThreadId));
     const values = snapshot.values as DirectorStateValues;
-    // The only interrupt this graph raises is the DirectorWait built in awaitDecision,
+    // Every interrupt this graph raises is a DirectorWait (awaitDecision or awaitCreator),
     // so the loosely typed interrupt value is narrowed here, in one place.
     const pendingWait = snapshot.tasks[0]?.interrupts[0]?.value as DirectorWait | undefined;
     return {
@@ -148,5 +189,24 @@ export function createDirector(): Director {
     return { ok: true, view };
   }
 
-  return { start, read };
+  // The outcome was validated against the stored request by the collector (live-batch.ts)
+  // before it reaches the graph; the graph never parses provider text. This step only checks
+  // that the thread is waiting for exactly this request, so the resumed node can trust its input.
+  async function deliverDecision(delivery: DecisionDelivery): Promise<StepOutcome> {
+    const outOfTurn: StepOutcome = { ok: false, code: 'out_of_turn', reason: 'The thread is not waiting for this decision.' };
+    const current = await read();
+    if (current === null) return outOfTurn;
+    const wait = current.waitingFor;
+    if (wait?.kind !== 'decision' || wait.requestId !== delivery.requestId) return outOfTurn;
+
+    // The graph keeps its own copy, so later changes to the caller's object cannot reach it.
+    const resumeValue = structuredClone(delivery);
+    await graph.invoke(new Command({ resume: resumeValue }), configFor(current.threadId));
+
+    const view = await read();
+    if (view === null) throw new Error('A resumed thread must have a view.');
+    return { ok: true, view };
+  }
+
+  return { start, read, deliverDecision };
 }

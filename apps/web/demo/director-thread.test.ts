@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Annotation, Command, MemorySaver, START, StateGraph, interrupt } from '@langchain/langgraph';
 import { prepareDemonstrationDecision } from './decision.ts';
+import type { DemonstrationDecisionRequest } from './decision.ts';
+import type { DemonstrationResult } from './demonstration-result.ts';
 import { createDirector, selectedRuntime, threadLimits } from './director-thread.ts';
 import { attempt } from './test-attempts.ts';
 
@@ -52,7 +54,7 @@ test('a thread freezes the creator goal, evidence, runtime and limits and waits 
   const [revision] = started.view.revisions;
   assert.equal(started.view.threadId, 'thread-1');
   assert.equal(started.view.goal, goal);
-  assert.deepEqual(revision, { number: 1, request: expectedRequest, reply: null });
+  assert.deepEqual(revision, { number: 1, request: expectedRequest, reply: null, outcome: null });
   assert.deepEqual(started.view.waitingFor, { kind: 'decision', revision: 1, requestId: expectedRequest?.id });
   assert.deepEqual(started.view.runtime, selectedRuntime);
   assert.deepEqual(started.view.limits, threadLimits);
@@ -80,4 +82,58 @@ test('starting again replaces the current thread and leaves a new frozen request
   assert.equal(second.view.threadId, 'thread-2');
   assert.notEqual(second.view.revisions[0].request.id, first.view.revisions[0].request.id);
   assert.deepEqual(await director.read(), second.view);
+});
+
+// A valid single-case proposal for the given stored request: it names the request's basis
+// and cites the first observation, as the collector's validation requires.
+function proposalFor(request: DemonstrationDecisionRequest): DemonstrationResult {
+  const firstProbeId = request.assignment.observations[0].probeId;
+  const viewerCase = {
+    id: 'viewer', purpose: 'Show the access limit', setup: 'Viewer role',
+    actionOrChange: 'Open workspace settings', resultToShow: 'Access denied', dataOrigin: 'observed' as const,
+    material: { kind: 'available' as const, evidence: [firstProbeId] },
+  };
+  const design = { basis: request.basis, cases: [viewerCase], relations: [], qualifications: [], omissions: [] };
+  return { kind: 'proposal', evidenceRefs: [firstProbeId], payload: { kind: 'demonstration_design', design } };
+}
+
+test('a delivered decision becomes the revision outcome and opens a scoped question', async () => {
+  const director = createDirector();
+  const started = await director.start('Compare the roles.', [attempt('viewer', 1), attempt('editor', 2)]);
+  assert.ok(started.ok);
+  const request = started.view.revisions[0].request;
+  const stale = await director.deliverDecision({ requestId: 'sha256:another-request', summary: 'Validated: proposal' });
+  assert.deepEqual(stale, { ok: false, code: 'out_of_turn', reason: 'The thread is not waiting for this decision.' });
+  assert.deepEqual(await director.read(), started.view);
+
+  const delivery = { requestId: request.id, summary: 'Validated: proposal', result: proposalFor(request) };
+  const decided = await director.deliverDecision(delivery);
+  assert.ok(decided.ok);
+  assert.deepEqual(decided.view.revisions[0].outcome, delivery);
+  assert.deepEqual(decided.view.waitingFor, { kind: 'creator', revision: 1,
+    question: 'Reply to change this demonstration, or keep it as the recommendation for capture.' });
+  // A second poll of the same finished submission must not change the thread.
+  const repeated = await director.deliverDecision(delivery);
+  assert.deepEqual(repeated, { ok: false, code: 'out_of_turn', reason: 'The thread is not waiting for this decision.' });
+  assert.deepEqual(await director.read(), decided.view);
+});
+
+test('the question comes from the outcome, including the runtime asking for input', async () => {
+  const cases: [DemonstrationResult | undefined, string][] = [
+    [{ kind: 'needs_input', question: 'Which role matters most to this viewer?' }, 'Which role matters most to this viewer?'],
+    [{ kind: 'needs_evidence', requirements: ['Observe an editor attempt.'] }, 'The Director needs more evidence. Keep the missing attempts, then reply to continue.'],
+    [{ kind: 'unsupported', gaps: ['No billing behavior was observed.'] }, 'The Director cannot support this goal from the observed evidence. Reply to narrow it.'],
+    [undefined, 'No validated decision arrived. Reply to prepare another request.'],
+  ];
+  for (const [result, question] of cases) {
+    const director = createDirector();
+    const started = await director.start('Compare the roles.', [attempt('viewer', 1)]);
+    assert.ok(started.ok);
+    const requestId = started.view.revisions[0].request.id;
+    const decided = await director.deliverDecision({ requestId, summary: 'Checked', result });
+    assert.ok(decided.ok);
+    assert.deepEqual(decided.view.waitingFor, { kind: 'creator', revision: 1, question });
+  }
+  const idle = await createDirector().deliverDecision({ requestId: 'sha256:any', summary: 'Checked' });
+  assert.deepEqual(idle, { ok: false, code: 'out_of_turn', reason: 'The thread is not waiting for this decision.' });
 });
