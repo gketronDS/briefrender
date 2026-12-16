@@ -17,8 +17,15 @@ const workDirectory = await mkdtemp(join(tmpdir(), 'fac-103-roundtrip-'));
 process.chdir(workDirectory);
 
 // Scripted stand-in decision: one case per observed attempt, compared when there are two.
+// A creator reply asking for only the viewer narrows the cases to the viewer's attempt.
 function decide(request: DemonstrationDecisionRequest) {
-  const observedAttempts = request.assignment.observations.filter((attempt) => attempt.outcome?.kind === 'observed');
+  const replies = request.assignment.creatorReplies ?? [];
+  const onlyViewer = replies.some((reply) => /only the viewer/i.test(reply));
+  const observedAttempts = request.assignment.observations.filter((attempt) => {
+    const observed = attempt.outcome?.kind === 'observed';
+    const wanted = !onlyViewer || attempt.environment.actorRole === 'viewer';
+    return observed && wanted;
+  });
   const cases = observedAttempts.map((attempt) => ({
     id: attempt.environment.actorRole,
     purpose: 'Show what this role can open',
@@ -117,4 +124,41 @@ test('an approved request returns a validated recommendation to the waiting thre
   await getJson(`/scene/submission?hash=${hash}`);
   assert.deepEqual(await getJson('/scene/director/thread'), decided);
   assert.equal(provider.batchPosts.length, postsBefore + 1);
+});
+
+test('a reply makes a new revision that needs its own approval before Claude is asked again', async () => {
+  await keep('viewer');
+  await keep('editor');
+  const started = await startThread('Compare what viewers and editors can open.');
+  const first = await approveAndCollect(started.revisions[0].request.id);
+  const postsAfterFirst = provider.batchPosts.length;
+  // A new viewer attempt replaces the kept one; the reply must freeze the evidence kept now.
+  await keep('viewer');
+
+  assert.equal((await postJson('/scene/director/reply', { text: 7 })).status, 400);
+  const replied = await postJson('/scene/director/reply', { text: 'Show only the Viewer.' });
+  assert.equal(replied.status, 200);
+  const view = await replied.json();
+  assert.equal(view.threadId, started.threadId);
+  assert.equal(view.revisions.length, 2);
+  const second = view.revisions[1];
+  assert.deepEqual(view.waitingFor, { kind: 'decision', revision: 2, requestId: second.request.id });
+  assert.deepEqual(await getJson('/scene/demonstration-request'), second.request);
+  assert.notEqual(second.request.basis.evidence, started.revisions[0].request.basis.evidence);
+  assert.deepEqual(second.request.assignment.observations, await getJson('/scene/selected-observations'));
+
+  // The earlier approval does not carry over, and a reply cannot jump the queue.
+  const stale = await fetch(`${base}/scene/submission?hash=${first.hash}`, { method: 'POST', headers: { origin: base } });
+  assert.equal(stale.status, 409);
+  assert.equal((await postJson('/scene/director/reply', { text: 'And the editor.' })).status, 409);
+  assert.equal(provider.batchPosts.length, postsAfterFirst);
+
+  const again = await approveAndCollect(second.request.id);
+  assert.notEqual(again.hash, first.hash);
+  assert.equal(provider.batchPosts.length, postsAfterFirst + 1);
+  const decided = await getJson('/scene/director/thread');
+  const caseIds = (revision: { outcome: { result: { payload: { design: { cases: { id: string }[] } } } } }) =>
+    revision.outcome.result.payload.design.cases.map(entry => entry.id);
+  assert.deepEqual(caseIds(decided.revisions[0]), ['viewer', 'editor']);
+  assert.deepEqual(caseIds(decided.revisions[1]), ['viewer']);
 });
