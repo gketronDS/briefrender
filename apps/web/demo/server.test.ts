@@ -230,3 +230,44 @@ test('prepare freezes the selected evidence until the creator prepares again', a
     assert.equal(stalePreview.status, 409);
   });
 });
+
+test('a creator goal starts a Director thread whose frozen request drives the Claude preview', async () => {
+  await withServer(await tmp(), async (base) => {
+    const threadUrl = `${base}/scene/director/thread`;
+    const start = (body: string, origin = base) =>
+      fetch(threadUrl, { method: 'POST', body, headers: { origin, 'content-type': 'application/json' } });
+    const goal = 'Show a new teammate why settings are locked for viewers.';
+    assert.equal(await (await fetch(threadUrl)).json(), null);
+    assert.equal((await start(JSON.stringify({ goal }), 'https://example.org')).status, 403);
+    for (const body of ['not json', JSON.stringify({ goal: 7 }), JSON.stringify({ goal: 'g'.repeat(5000) })]) {
+      assert.equal((await start(body)).status, 400);
+    }
+    assert.equal((await start(JSON.stringify({ goal: ' ' }))).status, 400);
+    assert.equal((await start(JSON.stringify({ goal }))).status, 409); // nothing kept yet
+    assert.equal(await (await fetch(threadUrl)).json(), null);
+
+    await reset(base, 'viewer');
+    await fetch(`${base}/app/settings`);
+    const [viewer] = (await observed(base)).observations;
+    await selectProbe(base, viewer);
+    const started = await start(JSON.stringify({ goal }));
+    assert.equal(started.status, 200);
+    const view = await started.json();
+    const [revision] = view.revisions;
+    assert.equal(revision.request.assignment.goal, goal);
+    assert.deepEqual(revision.request.assignment.observations, [viewer]);
+    assert.deepEqual(view.waitingFor, { kind: 'decision', revision: 1, requestId: revision.request.id });
+
+    // Keeping another attempt later must not change the frozen request.
+    await reset(base, 'editor');
+    await fetch(`${base}/app/settings`);
+    const [editor] = (await observed(base)).observations;
+    await selectProbe(base, editor);
+    assert.deepEqual(await (await fetch(threadUrl)).json(), view);
+    assert.deepEqual(await (await fetch(`${base}/scene/demonstration-request`)).json(), revision.request);
+    const preview = await fetch(`${base}/scene/claude-preview?requestId=${encodeURIComponent(revision.request.id)}`);
+    assert.equal(preview.status, 200);
+    const [entry] = (await preview.json()).batch.requests;
+    assert.deepEqual(JSON.parse(entry.params.messages[0].content), revision.request);
+  });
+});

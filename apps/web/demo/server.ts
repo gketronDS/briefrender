@@ -14,6 +14,8 @@ import { prepareDemonstrationDecision, type DemonstrationDecisionRequest } from 
 import { buildBatchPreview } from './message-batch.ts';
 import { collectSubmission, submitApproved } from './live-batch.ts';
 import { loadReplay, type BatchReplay } from './replay.ts';
+import { createDirector } from './director-thread.ts';
+import { handleDirectorRoute, type SceneAccess } from './director-routes.ts';
 import exampleScene from './fixtures/example-scene.json' with { type: 'json' };
 
 type Route = [file: string, type: string];
@@ -76,6 +78,12 @@ export async function startDemoServer(
   const selectedByRole = new Map<FixtureRole, Observation>();
   // Only an explicit prepare replaces this scene's request. Restart clears it.
   let preparedRequest: DemonstrationDecisionRequest | null = null;
+  // One Director thread per server process, with the same lifetime as the selection above.
+  const sceneAccess: SceneAccess = {
+    director: createDirector(),
+    selectedAttempts: () => Array.from(selectedByRole.values()),
+    adoptRequest: (request) => { preparedRequest = request; },
+  };
   const api: Record<string, (url: URL, res: ServerResponse) => void> = {
     'GET /scene/replay': (_url, res) => json(res, 200, replay),
     'GET /scene/claude-preview': async (url, res) => {
@@ -129,6 +137,8 @@ export async function startDemoServer(
   const server = createServer(async (req, res) => {
     res.setHeader('X-Frame-Options', 'DENY');
     const url = new URL(req.url ?? '/', 'http://localhost');
+    // Director routes answer their own failures, so they stay outside the 502 below.
+    if (await handleDirectorRoute(req, res, url, sceneAccess)) return;
     if (url.pathname === '/scene/submission') {
       const port = req.socket.localPort;
       const localHosts = [`localhost:${port}`, `127.0.0.1:${port}`];
