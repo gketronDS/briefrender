@@ -1,0 +1,108 @@
+// XML parsing for package parts. xmldom never fetches anything and never
+// expands entities declared in a document; on top of that any document type
+// node is refused here, as defence in depth beyond the 2048-byte header scan
+// in zip.ts (a DOCTYPE can sit after a long comment).
+import { DOMParser } from '@xmldom/xmldom';
+import type { Document, Element } from '@xmldom/xmldom';
+import { DeckReadError } from '../errors.ts';
+import type { PptxPackage } from './zip.ts';
+
+export const NS = {
+  p: 'http://schemas.openxmlformats.org/presentationml/2006/main',
+  a: 'http://schemas.openxmlformats.org/drawingml/2006/main',
+  r: 'http://schemas.openxmlformats.org/officeDocument/2006/relationships',
+  c: 'http://schemas.openxmlformats.org/drawingml/2006/chart',
+  mc: 'http://schemas.openxmlformats.org/markup-compatibility/2006',
+  rels: 'http://schemas.openxmlformats.org/package/2006/relationships',
+} as const;
+
+// Node.nodeType values (there is no DOM lib, so they are spelled out).
+const ELEMENT_NODE = 1;
+const DOCUMENT_TYPE_NODE = 10;
+
+export function parseXmlBytes(bytes: Uint8Array, partName: string): Document {
+  const text = decodeUtf8(bytes, partName);
+
+  // xmldom reports problems through onError with a level. Warnings (an
+  // unusual but harmless construct) are ignored. Errors and fatal errors (for
+  // example a mismatched tag, or a reference to an undeclared entity) stop
+  // parsing: throwing from onError makes xmldom abandon the document with a
+  // ParseError, and the first reported problem becomes the message.
+  let firstProblem: string | null = null;
+  const parser = new DOMParser({
+    onError: (level, message) => {
+      if (level === 'warning') {
+        return;
+      }
+      firstProblem ??= message;
+      throw new Error(message);
+    },
+  });
+
+  let document: Document;
+  try {
+    document = parser.parseFromString(text, 'application/xml');
+  } catch (error) {
+    const reason = firstProblem ?? (error instanceof Error ? error.message : String(error));
+    throw new DeckReadError('invalid_xml', `Invalid XML in ${partName}: ${reason}`);
+  }
+
+  if (hasDocumentTypeNode(document)) {
+    throw new DeckReadError('invalid_xml', `Invalid XML in ${partName}: a document type declaration is not allowed`);
+  }
+  if (document.documentElement === null) {
+    throw new DeckReadError('invalid_xml', `Invalid XML in ${partName}: no root element`);
+  }
+  return document;
+}
+
+export function parseXmlPart(pkg: PptxPackage, partName: string): Document {
+  const bytes = pkg.parts.get(partName);
+  if (bytes === undefined) {
+    throw new DeckReadError('missing_part', `Missing part ${partName}`);
+  }
+  return parseXmlBytes(bytes, partName);
+}
+
+// Direct children only (not descendants) with this namespace and local name,
+// in document order.
+export function childElements(parent: Element, ns: string, localName: string): Element[] {
+  const matches: Element[] = [];
+  for (let node = parent.firstChild; node !== null; node = node.nextSibling) {
+    if (node.nodeType !== ELEMENT_NODE) {
+      continue;
+    }
+    const element = node as Element;
+    if (element.namespaceURI === ns && element.localName === localName) {
+      matches.push(element);
+    }
+  }
+  return matches;
+}
+
+export function firstChildElement(parent: Element, ns: string, localName: string): Element | null {
+  return childElements(parent, ns, localName)[0] ?? null;
+}
+
+// Package parts are UTF-8 in practice (python-pptx writes them so, and so do
+// PowerPoint and Google Slides). Bytes that are not valid UTF-8 are refused
+// rather than silently replaced. A leading byte-order mark is dropped.
+function decodeUtf8(bytes: Uint8Array, partName: string): string {
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    throw new DeckReadError('invalid_xml', `Invalid XML in ${partName}: not valid UTF-8`);
+  }
+}
+
+function hasDocumentTypeNode(document: Document): boolean {
+  if (document.doctype !== null) {
+    return true;
+  }
+  for (let node = document.firstChild; node !== null; node = node.nextSibling) {
+    if (node.nodeType === DOCUMENT_TYPE_NODE) {
+      return true;
+    }
+  }
+  return false;
+}
