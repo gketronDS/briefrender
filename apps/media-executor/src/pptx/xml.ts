@@ -22,7 +22,20 @@ const TEXT_NODE = 3;
 const CDATA_SECTION_NODE = 4;
 const DOCUMENT_TYPE_NODE = 10;
 
+// The largest XML part this reader will parse, in bytes. xmldom needs about
+// 65 to 70 MB of memory for each MB of XML, so one 62 MB slide part (in a
+// 1.7 MB deck) ran the process out of memory with a raw crash. 16 MB of XML
+// costs about 1.1 GB here, which still fits; anything larger is refused with
+// a plain too_large error before the parser sees it. Real slides, layouts
+// and charts are far smaller (kilobytes to a few hundred kilobytes).
+export const MAX_XML_PART_BYTES = 16 * 1024 * 1024;
+
 export function parseXmlBytes(bytes: Uint8Array, partName: string): Document {
+  // The size check comes first, before decoding or parsing touches the bytes.
+  if (bytes.length > MAX_XML_PART_BYTES) {
+    throw new DeckReadError('too_large', `${partName} holds more than 16 MB of XML`);
+  }
+
   const text = decodeUtf8(bytes, partName);
 
   // xmldom reports problems through onError with a level. Warnings (an

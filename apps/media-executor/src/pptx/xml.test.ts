@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { DeckReadError } from '../errors.ts';
-import { NS, descendantElements, parseXmlBytes } from './xml.ts';
+import { MAX_XML_PART_BYTES, NS, descendantElements, parseXmlBytes } from './xml.ts';
 
 test('walks very wide and very deep XML without overflowing the stack', () => {
   // (a) Wide: one child holding 300000 empty c:pt elements, each with its index.
@@ -33,4 +33,17 @@ test('walks very wide and very deep XML without overflowing the stack', () => {
   }
   assert.ok(deepRoot !== null);
   assert.equal(descendantElements(deepRoot, NS.c, 'lvl').length, depth);
+});
+
+test('refuses an XML part larger than the limit before parsing it', () => {
+  // One byte over the limit. The bytes are all zero, which is not XML at all:
+  // if the size check did not come first, the error would be invalid_xml.
+  const oversized = new Uint8Array(MAX_XML_PART_BYTES + 1);
+  const startedAt = Date.now();
+  assert.throws(() => parseXmlBytes(oversized, 'ppt/slides/slide1.xml'), {
+    code: 'too_large',
+    message: /ppt\/slides\/slide1\.xml.*16 MB/,
+  });
+  // Refused at once: well under the time it takes to parse 16 MB.
+  assert.ok(Date.now() - startedAt < 1000);
 });
