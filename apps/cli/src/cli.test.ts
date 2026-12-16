@@ -4,9 +4,9 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { rezipWith } from '../../media-executor/src/testing/stored-zip.ts';
@@ -100,8 +100,12 @@ test('decompose with slide images gives every unit a background file', async () 
 test('without LibreOffice on PATH the deck is still written and the reason is printed', async () => {
   await withTempDir(async (tempDir) => {
     const outputDir = join(tempDir, 'out');
-    // Only the folder holding node itself, so neither soffice nor pdftoppm is found.
-    const run = await runCommand(['decompose', fixtureDeckPath('charts'), '--out', outputDir], { PATH: dirname(process.execPath) });
+    // PATH is one empty folder, so neither soffice nor pdftoppm can be found
+    // wherever they are installed. The command itself still starts, because
+    // runCommand starts node by its absolute path, not through PATH.
+    const emptyFolder = join(tempDir, 'empty-path');
+    await mkdir(emptyFolder);
+    const run = await runCommand(['decompose', fixtureDeckPath('charts'), '--out', outputDir], { PATH: emptyFolder });
 
     assert.equal(run.exitCode, 0, run.stderr);
     assert.ok(existsSync(join(outputDir, 'deck.json')));
