@@ -2,8 +2,8 @@
 // and stores them (ing:10, ing:41-61, dp:35-63, dp:314-320). A stored file's
 // name comes only from its content hash and its media type, never from a part
 // name in the zip, so nothing in the deck chooses where a file is written.
-import { createHash } from 'node:crypto';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import { access, mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { AssetRef } from '../../../../packages/contracts/src/deck.ts';
 
@@ -99,16 +99,38 @@ export async function storeAsset(outputDir: string, bytes: Uint8Array, mediaType
   return assetRef;
 }
 
-// The `wx` flag makes "create only if absent" one step, so there is no gap
-// between checking and writing.
+// Writes the bytes under a temporary name in the same folder first, then
+// renames that file to its final name. On one file system a rename is a
+// single step, so the final name only ever holds a complete file: if a write
+// is cut short (Ctrl-C, a full disk), what is left is a temporary file, never
+// a truncated picture that later runs would take as already stored.
+// When the final name already exists, the same bytes are already there (the
+// name is their hash), so it is left alone and the temporary file removed.
 async function writeIfAbsent(filePath: string, bytes: Uint8Array): Promise<void> {
+  // Unique to this process and this call, so two writers never share it.
+  const temporaryPath = `${filePath}.${process.pid}-${randomUUID()}.tmp`;
+  let renamed = false;
   try {
-    await writeFile(filePath, bytes, { flag: 'wx' });
-  } catch (error) {
-    const alreadyExists = error instanceof Error && (error as NodeJS.ErrnoException).code === 'EEXIST';
-    if (!alreadyExists) {
-      throw error;
+    await writeFile(temporaryPath, bytes, { flag: 'wx' });
+    const alreadyStored = await fileExists(filePath);
+    if (!alreadyStored) {
+      await rename(temporaryPath, filePath);
+      renamed = true;
     }
+  } finally {
+    if (!renamed) {
+      // Also runs when writing failed part way; a missing file is fine.
+      await rm(temporaryPath, { force: true });
+    }
+  }
+}
+
+async function fileExists(filePath: string): Promise<boolean> {
+  try {
+    await access(filePath);
+    return true;
+  } catch {
+    return false;
   }
 }
 

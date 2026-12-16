@@ -45,14 +45,23 @@ test('stores each asset once under assets/<sha256><ext> with a path relative to 
     const bytes = withPadding([0x89, 0x50, 0x4e, 0x47]);
     const sha = sha256Hex(bytes);
 
-    const first = await storeAsset(outputDir, bytes, 'image/png');
-    const second = await storeAsset(outputDir, bytes, 'image/png');
+    const assetsDir = join(outputDir, 'assets');
+    const expectedFiles = [`${sha}.png`];
 
-    assert.deepEqual(first, second);
+    // The first store creates the file. The folder then holds exactly that one
+    // file: the temporary name used while writing is gone.
+    const first = await storeAsset(outputDir, bytes, 'image/png');
     assert.deepEqual(first, { sha256: sha, media_type: 'image/png', path: `assets/${sha}.png`, url: null });
+    assert.deepEqual(await readdir(assetsDir), expectedFiles);
+
+    // Storing the same bytes again, when the file already exists, still works,
+    // gives the same reference, and leaves no temporary file either.
+    const second = await storeAsset(outputDir, bytes, 'image/png');
+    assert.deepEqual(second, first);
+    assert.deepEqual(await readdir(assetsDir), expectedFiles);
+
     const stored = await readFile(join(outputDir, first.path as string));
     assert.deepEqual(new Uint8Array(stored), bytes);
-    assert.deepEqual(await readdir(join(outputDir, 'assets')), [`${sha}.png`]);
   } finally {
     await rm(outputDir, { recursive: true, force: true });
   }
