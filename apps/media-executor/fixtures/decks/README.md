@@ -46,6 +46,10 @@ These are reproduced, not fixed: the TypeScript decomposer must give the same ou
   bytes in the zip: a PowerPoint-style declaration
   (`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n`) hashes as python-pptx's
   `<?xml version='1.0' encoding='UTF-8' standalone='yes'?>\n`.
+- That re-serialisation also turns single-quoted attributes into double-quoted ones, character
+  references such as `&#65;` into the characters, and `<x></x>` into `<x/>`, and drops whitespace
+  between elements. So a chart written by a tool other than python-pptx or PowerPoint can get a
+  `content_hash` here that differs from the reference's.
 - Any file starting with `RIFF` counts as an image; a RIFF file that is not WebP is stored as
   `application/octet-stream` with the extension `.bin`.
 - A chart that contains a 3D bar, 3D line, 3D pie, bar-of-pie or pie-of-pie, stock, surface or

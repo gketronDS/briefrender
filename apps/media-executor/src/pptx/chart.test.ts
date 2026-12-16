@@ -61,12 +61,16 @@ test('every native chart in the fixtures matches its reference digest, found by 
 
     assert.ok(chartParts.length > 0, `${deckName} should contain chart parts`);
     assert.equal(chartParts.length, referenceCharts.length, `${deckName}: chart part count`);
+    // Each part must match a different reference element, not the same one twice.
+    const matchedReferenceIds = new Set<string>();
     for (const [partName, bytes] of chartParts) {
       const contentHash = chartPartContentHash(bytes);
       const referenceChart = referenceCharts.find((element) => element.content_hash === contentHash);
       assert.ok(referenceChart !== undefined, `${deckName}: no reference chart with the hash of ${partName}`);
+      matchedReferenceIds.add(referenceChart.id);
       assert.deepEqual(readChartDigest(parseXmlBytes(bytes, partName), partName), referenceChart.native_chart);
     }
+    assert.equal(matchedReferenceIds.size, chartParts.length, `${deckName}: every chart part matches its own reference element`);
   }
 });
 
