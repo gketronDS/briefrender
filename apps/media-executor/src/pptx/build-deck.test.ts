@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { DeckReadError } from '../errors.ts';
 import { FIXTURE_DECK_NAMES, readFixtureDeck, readReferenceDeckJson } from '../testing/fixture-decks.ts';
-import { rezipWith } from '../testing/stored-zip.ts';
+import { makeStoredZip, rezipWith } from '../testing/stored-zip.ts';
 import { buildDeck } from './build-deck.ts';
 import type { BuiltDeck } from './build-deck.ts';
 import { openPptxPackage } from './zip.ts';
@@ -382,6 +382,47 @@ test('a deck that is refused leaves no files behind', async () => {
   });
   await withOutputDir(async (outputDir) => {
     await assert.rejects(buildDeck(refusedAfterPicture, 'edited.pptx', { outputDir }), DeckReadError);
+    assert.deepEqual(await readdir(outputDir), []);
+  });
+});
+
+test('a package whose main part is not a presentation is refused', async () => {
+  // A Word document's parts under a .pptx name: the package relationship
+  // points at word/document.xml, whose root is w:document. The reference
+  // (python-pptx) refuses it because the main part is not a presentation.
+  const wordAsPptx = makeStoredZip([
+    {
+      name: '[Content_Types].xml',
+      data:
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
+        '<Default Extension="xml" ContentType="application/xml"/>' +
+        '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>' +
+        '</Types>',
+    },
+    {
+      name: '_rels/.rels',
+      data:
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>' +
+        '</Relationships>',
+    },
+    {
+      name: 'word/document.xml',
+      data:
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">' +
+        '<w:body><w:p><w:r><w:t>Quarterly report</w:t></w:r></w:p></w:body></w:document>',
+    },
+  ]);
+
+  await withOutputDir(async (outputDir) => {
+    await assert.rejects(buildDeck(wordAsPptx, 'report.pptx', { outputDir }), {
+      code: 'unsupported_content',
+      message: 'Invalid PPTX file: the main part is not a presentation',
+    });
     assert.deepEqual(await readdir(outputDir), []);
   });
 });

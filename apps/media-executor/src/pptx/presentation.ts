@@ -24,6 +24,13 @@ export function readPresentation(pkg: PptxPackage): PresentationInfo {
   if (root === null) {
     throw new DeckReadError('invalid_xml', `Invalid XML in ${partName}: no root element`);
   }
+  // A package whose main part is something else (a Word document renamed
+  // .pptx, say) is refused, as the reference refuses it, rather than read
+  // as a deck with no slides.
+  const isPresentation = root.namespaceURI === NS.p && root.localName === 'presentation';
+  if (!isPresentation) {
+    throw new DeckReadError('unsupported_content', 'Invalid PPTX file: the main part is not a presentation');
+  }
 
   const slideSize = firstChildElement(root, NS.p, 'sldSz');
   const slideWidthEmu = readEmuAttribute(slideSize, 'cx', partName);
