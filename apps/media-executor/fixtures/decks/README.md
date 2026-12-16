@@ -68,6 +68,14 @@ These are reproduced, not fixed: the TypeScript decomposer must give the same ou
 - A picture with no embedded image (no `a:blip@r:embed`, for example a linked `r:link`
   picture) fails the whole deck.
 - Hidden slides (`show="0"`) are ordinary units.
+- A picture is judged by its first bytes only: a truncated PNG is kept, byte for byte, as an image.
+- A picture whose image part is missing is skipped, and a missing notes part gives empty speaker
+  notes, but a chart whose part is missing fails the whole deck.
+- A shape with no geometry that is neither a placeholder nor a text box, and any ink
+  (`p:contentPart`), fails the whole deck.
+- A notes slide without a body placeholder fails the whole deck.
+- A slide placeholder that has to inherit its position from a layout placeholder of type `hdr` or
+  `sldImg` with no position of its own fails the whole deck.
 
 ## Known differences from the reference
 
@@ -78,3 +86,8 @@ These are the places where the TypeScript decomposer does not do what the refere
   the reference would try to build them all.
 - A chart number written with non-ASCII digits is refused, where Python's `float()` accepts it.
 - A cached chart value of -0.0 is written as `0`, where the reference writes `-0.0`.
+- The charts of one deck together may declare at most 1,048,576 data points; more is refused with
+  `too_large`, where the reference has no such limit.
+- When a slide placeholder inherits its position, the slide's layout and that layout's master are
+  both required (`missing_part` if either is absent), where the reference needs the master only
+  when the layout placeholder has no position of its own.
