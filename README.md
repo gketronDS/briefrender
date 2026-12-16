@@ -11,6 +11,8 @@ Keep a workspace attempt, then write a goal under **Director thread** on `/scene
 
 To submit, start the local server with `ANTHROPIC_API_KEY` in its environment. Review the one-request estimate and click **Approve cost and submit to Claude**. Leave the scene open for automatic collection every 30 seconds, or reopen its submission URL to resume. The repo-local `.scene-batches.sqlite` holds the frozen request, receipt and decision across restarts. Launch from the same directory each time.
 
+After Claude's validated recommendation appears, reply under **Director thread** to change it. Each reply freezes a new revision with the attempts kept at that moment, and that revision gets its own estimate and needs its own **Approve cost and submit to Claude**. A thread stops at 5 revisions; start a new thread to go on.
+
 The test workspace runs on a separate loopback origin. For two independent processes, run `npm run demo:source` in one terminal. In a second PowerShell terminal, set `$env:DEMO_SOURCE_PORT = "4174"` and run `npm run demo:scene`. On macOS/Linux use `DEMO_SOURCE_PORT=4174 npm run demo:scene`. **Try source behavior** opens the source, and **Back to scene** returns to Briefrender with the observation available to keep. With no source port configured, the scene starts an isolated fixture on a free port.
 
 ## Replay the reviewed FAC-103 batch
