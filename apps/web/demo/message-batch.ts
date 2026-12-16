@@ -7,6 +7,8 @@ import { z } from 'zod';
 import type { DemonstrationDecisionRequest } from './decision.ts';
 import { demonstrationResultSchema } from './demonstration-result.ts';
 
+export const decisionModel = 'claude-opus-5-5';
+
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
 
 export async function buildBatchPreview(
@@ -27,7 +29,7 @@ export async function buildBatchPreview(
   for (const [caseName, request] of Object.entries(cases)) {
     const storedRequest = JSON.stringify(request);
     const params: BatchCreateParams.Request['params'] = {
-      model: 'claude-opus-5-5',
+      model: decisionModel,
       max_tokens: maxTokensPerTrial,
       system: prompt,
       messages: [{ role: 'user', content: storedRequest }],
