@@ -144,6 +144,17 @@ export function createDirector(): Director {
   let threadsStarted = 0;
   let currentThreadId: string | null = null;
 
+  // Each step reads the pending wait and then resumes the graph. Those two awaits must not
+  // interleave with another step, or one decision could be taken twice, or a late resume
+  // could be read as the creator's reply. So steps run one at a time, in call order.
+  let previousStep: Promise<unknown> = Promise.resolve();
+  function runInTurn<T>(step: () => Promise<T>): Promise<T> {
+    const thisStep = previousStep.then(step);
+    // A step that throws still rejects for its caller, but must not block later steps.
+    previousStep = thisStep.catch(() => undefined);
+    return thisStep;
+  }
+
   function configFor(threadId: string) {
     return { configurable: { thread_id: threadId } };
   }
@@ -208,5 +219,9 @@ export function createDirector(): Director {
     return { ok: true, view };
   }
 
-  return { start, read, deliverDecision };
+  return {
+    start: (goal, evidence) => runInTurn(() => start(goal, evidence)),
+    read,
+    deliverDecision: (delivery) => runInTurn(() => deliverDecision(delivery)),
+  };
 }

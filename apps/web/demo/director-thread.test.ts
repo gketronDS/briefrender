@@ -137,3 +137,29 @@ test('the question comes from the outcome, including the runtime asking for inpu
   const idle = await createDirector().deliverDecision({ requestId: 'sha256:any', summary: 'Checked' });
   assert.deepEqual(idle, { ok: false, code: 'out_of_turn', reason: 'The thread is not waiting for this decision.' });
 });
+
+test('two overlapping deliveries of the same decision are taken exactly once', async () => {
+  const director = createDirector();
+  const started = await director.start('Compare the roles.', [attempt('viewer', 1)]);
+  assert.ok(started.ok);
+  const requestId = started.view.revisions[0].request.id;
+  const outcomes = await Promise.all([
+    director.deliverDecision({ requestId, summary: 'A' }),
+    director.deliverDecision({ requestId, summary: 'B' }),
+  ]);
+  const taken = outcomes.filter((outcome) => outcome.ok);
+  const refused = outcomes.filter((outcome) => !outcome.ok);
+  assert.equal(taken.length, 1);
+  assert.deepEqual(refused, [{ ok: false, code: 'out_of_turn', reason: 'The thread is not waiting for this decision.' }]);
+  const takenSummary = outcomes[0].ok ? 'A' : 'B';
+  const current = await director.read();
+  assert.equal(current?.revisions[0].outcome?.summary, takenSummary);
+
+  // Overlapping starts also run in call order: the later call's thread is the current one.
+  const [, later] = await Promise.all([
+    director.start('Show the viewer boundary.', [attempt('viewer', 1)]),
+    director.start('Show what editors can change.', [attempt('editor', 2)]),
+  ]);
+  assert.ok(later.ok);
+  assert.deepEqual(await director.read(), later.view);
+});
