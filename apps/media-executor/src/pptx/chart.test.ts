@@ -162,6 +162,28 @@ test('unsupported plots, unknown grouping, a missing plot and non-numeric points
   }
 });
 
+test('refuses a chart that declares more data points than the limit, without building them', () => {
+  const label = 'slide 9, shape 3';
+  const tooLarge = { code: 'too_large', message: /slide 9, shape 3.*1,048,576/ };
+  // A series that declares `declared` points but caches only the one at idx 0.
+  const declaredSeries = (order: number, declared: number) =>
+    `<c:ser><c:idx val="${order}"/><c:order val="${order}"/><c:val><c:numRef><c:numCache>` +
+    `<c:ptCount val="${declared}"/><c:pt idx="0"><c:v>1</c:v></c:pt></c:numCache></c:numRef></c:val></c:ser>`;
+  const bar = (inner: string) => `<c:barChart><c:barDir val="col"/>${inner}</c:barChart>`;
+
+  // (b) runs first: the two declared counts are only too large together, so
+  // without the guard this fails on the assertion instead of exhausting memory.
+  assert.throws(() => digestOf(bar(declaredSeries(0, 600_000) + declaredSeries(1, 600_000)), label), tooLarge);
+  // (a) One series declaring four billion points.
+  assert.throws(() => digestOf(bar(declaredSeries(0, 4_000_000_000)), label), tooLarge);
+  // (c) A category cache declaring four billion points.
+  const hugeCategories = '<c:cat><c:strRef><c:strCache><c:ptCount val="4000000000"/></c:strCache></c:strRef></c:cat>';
+  assert.throws(() => digestOf(bar(series(0, [1], hugeCategories)), label), tooLarge);
+  // (d) Exactly the limit is accepted: the limit is "greater than", not "at least".
+  const atLimit = digestOf(bar(declaredSeries(0, 1_048_576)), label);
+  assert.equal(atLimit.series[0]?.values.length, 1_048_576);
+});
+
 test('hashes the chart part the way python-pptx re-serialises its XML declaration', () => {
   const body = chartXml(`<c:pieChart>${series(0, [1])}</c:pieChart>`);
   const pythonPptxDeclaration = "<?xml version='1.0' encoding='UTF-8' standalone='yes'?>\n";

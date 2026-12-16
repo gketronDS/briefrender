@@ -53,6 +53,20 @@ const Y_VALUE_PLOT_TAGS = new Set<string>(['scatterChart', 'bubbleChart']);
 const TEXT_NODE = 3;
 const CDATA_SECTION_NODE = 4;
 
+// The most data points one chart may declare, counting every series' value
+// count plus the category count. c:ptCount is a bare number that costs nothing
+// to write, so without a limit one attribute in an untrusted deck could make
+// the reader build billions of entries. 1,048,576 is the number of rows in one
+// Excel worksheet column, far above any real slide chart. The reference has no
+// such limit (it would try to build them); this is a known difference.
+export const MAX_CHART_POINTS = 1_048_576;
+
+// A running total of the points one chart declares, checked each time a count
+// is read and before anything of that length is built.
+interface PointBudget {
+  declaredSoFar: number;
+}
+
 // python-pptx writes this declaration when it re-serialises a part.
 const PYTHON_PPTX_XML_DECLARATION = "<?xml version='1.0' encoding='UTF-8' standalone='yes'?>\n";
 
@@ -60,9 +74,11 @@ export function readChartDigest(chart: Document, shapeLabel: string): NativeChar
   const plotArea = findPlotArea(chart, shapeLabel);
   const plots = plotElements(plotArea);
 
+  const pointBudget: PointBudget = { declaredSoFar: 0 };
+
   const chartType = readChartType(plots, shapeLabel);
-  const series = readSeries(plots, shapeLabel);
-  const categories = readCategories(plots, shapeLabel);
+  const series = readSeries(plots, shapeLabel, pointBudget);
+  const categories = readCategories(plots, shapeLabel, pointBudget);
   const axisTitles = {
     category: axisTitle(categoryAxis(plotArea)),
     value: axisTitle(valueAxis(plotArea)),
@@ -132,7 +148,7 @@ interface PlotSeries {
 
 // Series come plot by plot in document order, and within a plot sorted by
 // c:order/@val (ppx:oxml/chart/plot.py:83-100; the sort is stable, like Python's).
-function readSeries(plots: Element[], shapeLabel: string): DigestSeries[] {
+function readSeries(plots: Element[], shapeLabel: string, pointBudget: PointBudget): DigestSeries[] {
   const orderedSeries: PlotSeries[] = [];
   for (const plot of plots) {
     // python-pptx lists the series of every plot element before reading any.
@@ -151,7 +167,7 @@ function readSeries(plots: Element[], shapeLabel: string): DigestSeries[] {
     if (!SERIES_SUPPORTED_TAGS.has(tagOf(plot))) {
       throw unsupportedChart(shapeLabel, plot);
     }
-    return { name: seriesName(ser), values: seriesValues(ser, plot, shapeLabel) };
+    return { name: seriesName(ser), values: seriesValues(ser, plot, shapeLabel, pointBudget) };
   });
 }
 
@@ -183,7 +199,7 @@ function seriesName(ser: Element): string {
 // One value per index 0..ptCount-1 (ppx:oxml/chart/series.py:86-103). An index
 // with no c:pt is null. A value that is not finite is null too: the reference
 // stores inf and nan, and its JSON output writes them as null.
-function seriesValues(ser: Element, plot: Element, shapeLabel: string): (number | null)[] {
+function seriesValues(ser: Element, plot: Element, shapeLabel: string, pointBudget: PointBudget): (number | null)[] {
   const valuesTag = Y_VALUE_PLOT_TAGS.has(tagOf(plot)) ? 'yVal' : 'val';
   const valuesElement = firstChildElement(ser, NS.c, valuesTag);
   if (valuesElement === null) {
@@ -191,6 +207,7 @@ function seriesValues(ser: Element, plot: Element, shapeLabel: string): (number 
   }
 
   const pointCount = cachedValueCount(valuesElement, plot, shapeLabel);
+  reserveChartPoints(pointBudget, pointCount, shapeLabel);
   const pointsByIndex = pointsByXPathIndex(valuesElement);
   const values: (number | null)[] = [];
   for (let idx = 0; idx < pointCount; idx += 1) {
@@ -252,7 +269,7 @@ function pointValue(point: Element, plot: Element, shapeLabel: string): number {
 // The categories of the first plot (ppx:oxml/chart/plot.py:28-67). The
 // reference catches ValueError here, so a plot kind python-pptx cannot read or
 // an index or count that int() refuses gives [] rather than failing the deck.
-function readCategories(plots: Element[], shapeLabel: string): string[] {
+function readCategories(plots: Element[], shapeLabel: string, pointBudget: PointBudget): string[] {
   if (plots.some((plot) => !PLOT_SUPPORTED_TAGS.has(tagOf(plot)))) {
     return [];
   }
@@ -269,6 +286,7 @@ function readCategories(plots: Element[], shapeLabel: string): string[] {
   if (count === 'not_an_int') {
     return [];
   }
+  reserveChartPoints(pointBudget, count, shapeLabel);
 
   const labels: string[] = [];
   for (let idx = 0; idx < count; idx += 1) {
@@ -375,6 +393,18 @@ function axisTitle(axis: Element | null): string | null {
     return '';
   }
   return textFrameText(rich);
+}
+
+// --- the point limit ----------------------------------------------------------
+
+// Adds a declared count to the chart's running total and refuses the chart as
+// soon as the total passes MAX_CHART_POINTS. A negative count adds nothing,
+// as it builds nothing (Python's range() of a negative number is empty).
+function reserveChartPoints(pointBudget: PointBudget, declaredCount: number, shapeLabel: string): void {
+  pointBudget.declaredSoFar += Math.max(declaredCount, 0);
+  if (pointBudget.declaredSoFar > MAX_CHART_POINTS) {
+    throw new DeckReadError('too_large', `${shapeLabel}: chart declares more than 1,048,576 data points`);
+  }
 }
 
 // --- small helpers ------------------------------------------------------------

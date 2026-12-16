@@ -48,7 +48,29 @@ These are reproduced, not fixed: the TypeScript decomposer must give the same ou
   `<?xml version='1.0' encoding='UTF-8' standalone='yes'?>\n`.
 - Any file starting with `RIFF` counts as an image; a RIFF file that is not WebP is stored as
   `application/octet-stream` with the extension `.bin`.
-- Chart kinds python-pptx cannot read (3D, stock, surface, bar-of-pie) fail the whole deck.
+- A chart that contains a 3D bar, 3D line, 3D pie, bar-of-pie or pie-of-pie, stock, surface or
+  3D surface plot (`bar3DChart`, `line3DChart`, `pie3DChart`, `ofPieChart`, `stockChart`,
+  `surfaceChart`, `surface3DChart`) fails the whole deck, even when that plot has no series.
+  A 3D area chart (`area3DChart`) fails the deck only when it has a series.
+- An empty category label (`<c:v/>`) reads as the text `None`.
+- Chart numbers are read the way Python's `float()` reads them: `1_000`, `inf` and `nan` are
+  numbers, and inf and nan are written as `null`.
+- A chart value point with no number fails the whole deck.
+- A chart series without `c:order` fails the whole deck.
+- A bar chart without `c:barDir` fails the whole deck.
+- A `c:bubble3D` value that is not `0`, `1`, `true` or `false` fails the whole deck.
+- A category count (`c:ptCount`) without a value fails the whole deck.
+- A category point without an index or without a value fails the whole deck.
 - A picture with no embedded image (no `a:blip@r:embed`, for example a linked `r:link`
   picture) fails the whole deck.
 - Hidden slides (`show="0"`) are ordinary units.
+
+## Known differences from the reference
+
+These are the places where the TypeScript decomposer does not do what the reference does.
+
+- A text run with no `a:t` reads as empty text, where the reference fails the deck.
+- A chart that declares more than 1,048,576 data points is refused with `too_large`, where
+  the reference would try to build them all.
+- A chart number written with non-ASCII digits is refused, where Python's `float()` accepts it.
+- A cached chart value of -0.0 is written as `0`, where the reference writes `-0.0`.
