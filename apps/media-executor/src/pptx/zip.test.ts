@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { readFixtureDeck } from '../testing/fixture-decks.ts';
 import { makeStoredZip } from '../testing/stored-zip.ts';
 import { readRelationships, relationshipsPartName, resolveTarget } from './relationships.ts';
+import { parseXmlBytes } from './xml.ts';
 import { openPptxPackage } from './zip.ts';
 
 test('rejects bytes that are not a zip archive', async () => {
@@ -103,4 +104,48 @@ test('resolves relative, absolute and external relationship targets', async () =
     },
   ]);
   assert.deepEqual(readRelationships(pkg, 'ppt/slides/slide2.xml'), []);
+});
+
+test('a damaged central directory is not a zip archive, as in the reference', async () => {
+  const zip = makeStoredZip([
+    { name: 'a.xml', data: '<a/>' },
+    { name: 'b.xml', data: '<b/>' },
+  ]);
+  // The second central-directory record starts after the first one (46-byte
+  // header plus its 5-byte name). Break its signature `PK\x01\x02`.
+  const directoryOffset = Buffer.from(zip).readUInt32LE(zip.length - 22 + 16);
+  const secondRecordOffset = directoryOffset + 46 + 'a.xml'.length;
+  zip[secondRecordOffset + 2] = 0x09;
+  await assert.rejects(openPptxPackage(zip), {
+    code: 'not_a_zip',
+    message: 'Invalid PPTX file: not a valid ZIP archive',
+  });
+});
+
+test('rejects an entry whose bytes do not match its checksum', async () => {
+  const zip = makeStoredZip([{ name: 'ppt/media/a.bin', data: 'hello' }]);
+  // Flip one bit in the stored data (30-byte local header, then the name).
+  zip[30 + 'ppt/media/a.bin'.length] ^= 0x01;
+  await assert.rejects(openPptxPackage(zip), {
+    code: 'corrupt_zip',
+    message: 'Invalid PPTX file: ppt/media/a.bin is damaged',
+  });
+});
+
+test('rejects a backslash in an entry name', async () => {
+  const zip = makeStoredZip([{ name: 'ppt\\x.xml', data: '<x/>' }]);
+  await assert.rejects(openPptxPackage(zip), { code: 'unsafe_path' });
+});
+
+test('refuses malformed XML and a DOCTYPE the 2048-byte scan cannot see', () => {
+  const encode = (text: string): Uint8Array => new TextEncoder().encode(text);
+  assert.throws(() => parseXmlBytes(encode('<a><b></a>'), 'ppt/slides/slide1.xml'), {
+    code: 'invalid_xml',
+    message: 'Invalid XML in ppt/slides/slide1.xml',
+  });
+  const lateDoctype = `<!--${'x'.repeat(3000)}--><!DOCTYPE x><x/>`;
+  assert.throws(() => parseXmlBytes(encode(lateDoctype), 'a.xml'), {
+    code: 'invalid_xml',
+    message: 'Invalid XML in a.xml: a document type declaration is not allowed',
+  });
 });

@@ -56,7 +56,8 @@ function looksLikeNotebook(bytes: Uint8Array, filename: string): boolean {
 }
 
 // Only the central directory is read: names, no entry data. Names are taken
-// without yauzl's path checks, like Python's zipfile.namelist(); the guarded
+// verbatim (strictFileNames on, so a backslash is kept) and without yauzl's path
+// checks, like Python's zipfile.namelist() on POSIX; the guarded
 // reading happens later in openPptxPackage.
 async function listZipEntryNames(bytes: Uint8Array): Promise<string[]> {
   const buffer = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -64,7 +65,7 @@ async function listZipEntryNames(bytes: Uint8Array): Promise<string[]> {
   const names: string[] = [];
   try {
     for await (const entry of zipFile.eachEntry()) {
-      names.push(yauzl.getFileNameLowLevel(entry.generalPurposeBitFlag, entry.fileNameRaw, entry.extraFields, false));
+      names.push(yauzl.getFileNameLowLevel(entry.generalPurposeBitFlag, entry.fileNameRaw, entry.extraFields, true));
     }
   } finally {
     zipFile.close();

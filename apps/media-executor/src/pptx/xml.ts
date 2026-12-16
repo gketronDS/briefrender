@@ -27,15 +27,13 @@ export function parseXmlBytes(bytes: Uint8Array, partName: string): Document {
   // unusual but harmless construct) are ignored. Errors and fatal errors (for
   // example a mismatched tag, or a reference to an undeclared entity) stop
   // parsing: throwing from onError makes xmldom abandon the document with a
-  // ParseError, and the first reported problem becomes the message.
-  let firstProblem: string | null = null;
+  // ParseError. The message stays plain (it names the part); xmldom's own
+  // wording is kept on `cause`.
   const parser = new DOMParser({
     onError: (level, message) => {
-      if (level === 'warning') {
-        return;
+      if (level !== 'warning') {
+        throw new Error(message);
       }
-      firstProblem ??= message;
-      throw new Error(message);
     },
   });
 
@@ -43,8 +41,7 @@ export function parseXmlBytes(bytes: Uint8Array, partName: string): Document {
   try {
     document = parser.parseFromString(text, 'application/xml');
   } catch (error) {
-    const reason = firstProblem ?? (error instanceof Error ? error.message : String(error));
-    throw new DeckReadError('invalid_xml', `Invalid XML in ${partName}: ${reason}`);
+    throw new DeckReadError('invalid_xml', `Invalid XML in ${partName}`, { cause: error });
   }
 
   if (hasDocumentTypeNode(document)) {

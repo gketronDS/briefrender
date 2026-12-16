@@ -17,8 +17,10 @@ export type DeckReadErrorCode =
 export class DeckReadError extends Error {
   readonly code: DeckReadErrorCode;
 
-  constructor(code: DeckReadErrorCode, message: string) {
-    super(message);
+  // `options.cause` carries a library's technical reason (yauzl, zlib,
+  // xmldom), so `message` can stay plain enough to show to a person.
+  constructor(code: DeckReadErrorCode, message: string, options?: ErrorOptions) {
+    super(message, options);
     this.name = 'DeckReadError';
     this.code = code;
   }

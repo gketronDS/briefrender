@@ -74,16 +74,20 @@ async function openZip(bytes: Uint8Array): Promise<ZipFile> {
 }
 
 // Reads the central directory only; no entry data is touched here.
+// Python's ZipFile constructor reads the whole central directory, so a damaged
+// directory record fails there and the reference reports it as "not a valid
+// ZIP archive" (ing:16-18). Listing the entries is that same step here.
 async function listEntries(zipFile: ZipFile): Promise<ListedEntry[]> {
   const listedEntries: ListedEntry[] = [];
   try {
     for await (const entry of zipFile.eachEntry()) {
-      // yauzl's default name handling (strictFileNames off: `\` becomes `/`).
-      const name = yauzl.getFileNameLowLevel(entry.generalPurposeBitFlag, entry.fileNameRaw, entry.extraFields, false);
+      // strictFileNames on: a `\` stays in the name, as in Python's zipfile on
+      // POSIX, and yauzl's name check then refuses it (see checkEntryName).
+      const name = yauzl.getFileNameLowLevel(entry.generalPurposeBitFlag, entry.fileNameRaw, entry.extraFields, true);
       listedEntries.push({ name, entry });
     }
   } catch (error) {
-    throw new DeckReadError('corrupt_zip', `Invalid PPTX file: the zip directory is damaged (${errorMessage(error)})`);
+    throw new DeckReadError('not_a_zip', 'Invalid PPTX file: not a valid ZIP archive', { cause: error });
   }
   return listedEntries;
 }
@@ -106,7 +110,7 @@ function checkEntryName(name: string): void {
   if (name.startsWith('/')) {
     throw new DeckReadError('unsafe_path', `Absolute path in zip: ${name}`);
   }
-  // yauzl's own rules on top (for example a drive letter such as `C:`).
+  // yauzl's own rules on top: a backslash, or a drive letter such as `C:`.
   const yauzlRejection = yauzl.validateFileName(name);
   if (yauzlRejection !== null) {
     throw new DeckReadError('unsafe_path', `Unsafe path in zip: ${yauzlRejection}`);
@@ -133,23 +137,22 @@ function checkXmlHeader(name: string, data: Uint8Array): void {
 // the stream as soon as inflation passes the declared size, so a lying entry
 // cannot balloon. The CRC is checked too, as Python's zipfile does on read.
 async function readEntry(zipFile: ZipFile, entry: Entry, name: string): Promise<Uint8Array> {
-  let data: Uint8Array;
+  // The plain message names the part; yauzl's or zlib's technical reason is
+  // kept on `cause` for logs.
+  const damagedMessage = `Invalid PPTX file: ${name} is damaged`;
+  let data: Buffer;
   try {
     const stream = await zipFile.openReadStreamPromise(entry);
     const chunks: Buffer[] = [];
     for await (const chunk of stream) {
       chunks.push(chunk as Buffer);
     }
-    data = new Uint8Array(Buffer.concat(chunks));
+    data = Buffer.concat(chunks);
   } catch (error) {
-    throw new DeckReadError('corrupt_zip', `Invalid PPTX file: ${name} is damaged (${errorMessage(error)})`);
+    throw new DeckReadError('corrupt_zip', damagedMessage, { cause: error });
   }
   if (crc32(data) !== entry.crc32) {
-    throw new DeckReadError('corrupt_zip', `Invalid PPTX file: ${name} is damaged (checksum mismatch)`);
+    throw new DeckReadError('corrupt_zip', damagedMessage, { cause: new Error('checksum mismatch') });
   }
   return data;
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
