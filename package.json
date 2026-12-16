@@ -11,6 +11,7 @@
     "demo:source": "node apps/settings-demo/server.ts",
     "demo:scene": "node apps/web/demo/server.ts",
     "test:demo": "node --test apps/web/demo/*.test.ts",
+    "test:pipeline": "node --test \"packages/contracts/src/**/*.test.ts\" \"apps/media-executor/src/**/*.test.ts\" \"apps/cli/src/**/*.test.ts\"",
     "typecheck": "tsc -p ."
   },
   "devDependencies": {
