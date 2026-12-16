@@ -50,6 +50,8 @@ These are reproduced, not fixed: the TypeScript decomposer must give the same ou
   references such as `&#65;` into the characters, and `<x></x>` into `<x/>`, and drops whitespace
   between elements. So a chart written by a tool other than python-pptx or PowerPoint can get a
   `content_hash` here that differs from the reference's.
+- Pictures that are not PNG, JPEG, GIF, BMP or WebP (for example EMF, WMF and TIFF, which real
+  Office decks carry) are skipped, with no note in `deck.json` that a picture was there.
 - Any file starting with `RIFF` counts as an image; a RIFF file that is not WebP is stored as
   `application/octet-stream` with the extension `.bin`.
 - A chart that contains a 3D bar, 3D line, 3D pie, bar-of-pie or pie-of-pie, stock, surface or
@@ -79,8 +81,9 @@ These are reproduced, not fixed: the TypeScript decomposer must give the same ou
 - XML that python-pptx cannot read fails the whole deck: a shape with no `p:spPr`, a graphic frame
   with no `p:xfrm`, no `a:graphicData` or no `a:graphicData@uri`, a table frame with no `a:tbl`, a slide with no `p:spTree`,
   an `a:off` with no `x`, a position, shape id or placeholder `idx` that is not a number, an unknown
-  placeholder type, or (on a shape with no geometry) a missing `p:cNvSpPr` or a `txBox` that is not
-  `0`, `1`, `true` or `false`.
+  placeholder type, or a missing `p:cNvSpPr` or a `txBox` that is not `0`, `1`, `true` or `false`
+  (on a shape with no geometry here; the reference refuses these on a shape with preset geometry
+  too, see the differences below).
 - A position may be a universal measure such as `1in` (914400 EMU).
 - A picture or notes slide behind an external relationship, and a slide with two notes slides, fail
   the whole deck.
@@ -89,6 +92,8 @@ These are reproduced, not fixed: the TypeScript decomposer must give the same ou
   include a picture placeholder before the one that matches.
 - Hidden slides get a slide image like any other slide (the reference renders them too), so
   slide image N always belongs to slide N.
+- The `a:fld` in the `real-world-quirks` fixture has no `id` on purpose. Adding one would change
+  the deck's bytes and so every hash in its `.deck.json`.
 
 ## Known differences from the reference
 
@@ -100,7 +105,8 @@ These are the places where the TypeScript decomposer does not do what the refere
 - A chart number written with non-ASCII digits is refused, where Python's `float()` accepts it.
 - A cached chart value of -0.0 is written as `0`, where the reference writes `-0.0`.
 - The charts of one deck together may declare at most 1,048,576 data points; more is refused with
-  `too_large`, where the reference has no such limit.
+  `too_large`, where the reference has no such limit. This bounds how much chart data one deck can
+  put into `deck.json`; it does not bound the work of parsing (see Known limits).
 - When a slide placeholder inherits its position, the slide's layout and that layout's master are
   both required (`missing_part` if either is absent), where the reference needs the master only
   when the layout placeholder has no position of its own.
@@ -112,3 +118,43 @@ These are the places where the TypeScript decomposer does not do what the refere
   slide on its own with `--convert-to png` at LibreOffice's own size (960x720 for a 4:3 deck),
   leaves only a failed slide's background null, and by default fills it with a picture built from
   the slide's elements.
+- A slide show (`.ppsx` content type), or a package with no `[Content_Types].xml`: the reference
+  refuses it, this code reads it (content types are never read).
+- A malformed part that no slide uses: the reference refuses the deck when it opens it, this code
+  reads it (parts are parsed only when needed).
+- A `.rels` file that lists the same `Id` twice: the reference reads it and the later one wins; this
+  code refuses the deck when that gives a slide two layouts or two notes slides.
+- A shape with preset geometry whose `p:cNvSpPr` is missing or whose `txBox` is not a boolean: the
+  reference refuses the deck, this code reads it.
+- `p:sldSz` with `cx="+9144000"` or with spaces around the number: the reference reads it, this
+  code refuses it. `p:sldSz` with no `cx`: the reference refuses it, this code reads the deck with
+  the slide size unknown.
+- A `Relationship` with no `Id`, `Type` or `Target`, or a relationships part whose root has the
+  wrong name: the reference refuses the deck, this code reads it.
+- A part written in UTF-16: the reference reads it, this code refuses it.
+- A DOCTYPE after the first 2,048 bytes of a part, and a backslash in a zip entry name: this code
+  refuses both, where the reference reads both (checked by running both readers).
+- An XML part larger than 16 MB is refused with `too_large` before it is parsed; the reference has
+  no such limit.
+- LibreOffice is started with links to content outside the deck blocked
+  (`BlockUntrustedRefererLinks`), where the reference starts it with its defaults.
+- Whole numbers in `deck.json` are written as `25` where the reference writes `25.0`; they are
+  equal as JSON numbers.
+
+## Known limits
+
+- A crafted deck can keep the reader busy for minutes: every reference to a part parses that part
+  again, and nothing caps the number of slides. An 88 KB deck that lists one slide 20,000 times took
+  about a minute; 200 frames pointing at one 2 MB chart took three. The bound for this belongs to
+  the service's time limit for each job.
+- Several large XML parts alive at once can still use a lot of memory: each is at most 16 MB of XML,
+  which costs about 1.1 GB.
+- LibreOffice opens the deck as it is, so the deck's own content can make it read local files and
+  possibly reach the network; blocking links narrows this but does not remove it.
+- LibreOffice and pdftoppm each have a 120-second timeout, whatever the number of slides. It stops
+  the launcher that was started, which stopped the real process in every trial, but it is not a
+  hard bound.
+- An interrupted run leaves its temporary work folder, with a copy of the deck, in the system
+  temporary folder.
+- Only these four fixture decks, made with python-pptx, are compared in the repository; no deck
+  written by PowerPoint, Keynote or Google Slides is in yet.

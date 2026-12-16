@@ -23,13 +23,15 @@ Run `npm run demo:scene -- /path/to/preview.json /path/to/results.json` and open
 
 This turns a PowerPoint deck (`.pptx`) into a `deck.json` file that lists its slides and the pictures, charts, tables and text on them. Only `.pptx` files work for now.
 
-You need Node 22.18+ (run `npm ci` once). For the slide pictures you also need LibreOffice (the `soffice` program) and poppler-utils (the `pdftoppm` program). Without them the deck is still read, only the slide pictures are missing.
+You need Node 22.18+ (run `npm ci` once). For the slide pictures you also need LibreOffice (the `soffice` program) and poppler (the `pdftoppm` program; the package is `poppler-utils` on Debian and Ubuntu, `poppler` on Homebrew). Without them the deck is still read, only the slide pictures are missing. This step was tested with LibreOffice 24.2 and pdftoppm 24.02.
 
 ```
 npm run cli -- decompose path/to/deck.pptx --out path/to/output-folder [--skip-slide-images]
 ```
 
-The output folder holds `deck.json` and an `assets/` folder with the pictures taken out of the deck and one 1920-pixel-wide PNG per slide. A deck that cannot be read leaves no output folder behind.
+The output folder holds `deck.json` and an `assets/` folder with the pictures taken out of the deck and one 1920-pixel-wide PNG per slide. Files are named by their content, so slides that look exactly alike share one picture file. A deck that cannot be read leaves no output folder behind. Running again into the same folder overwrites `deck.json` and keeps the pictures from earlier runs.
+
+The command exits with 0 when it wrote the output, 1 when the deck or the output could not be read or written, and 2 for bad usage or a file that is not a `.pptx`.
 
 The command prints three lines. The first says how many slides and elements it found, the second where it wrote `deck.json`, and the third is one of:
 
@@ -37,4 +39,17 @@ The command prints three lines. The first says how many slides and elements it f
 - `Slide images: skipped`: you passed `--skip-slide-images`, so no slide pictures were made.
 - `Slide images: unavailable (<reason>): <detail>`: the slide pictures could not be made, for example because LibreOffice is not installed. `deck.json` is still written, with no slide pictures, and the command still succeeds.
 
-Where this step copies the quirks of the earlier Python version instead of fixing them, they are listed in [the fixture decks README](apps/media-executor/fixtures/decks/README.md).
+### Only use it on decks you trust, for now
+
+Nothing named inside the deck reaches a command line, but LibreOffice opens the deck as it is. A deck's own content, such as a picture linked to a file instead of embedded, can make LibreOffice read local files from this machine into the slide pictures, and possibly reach the network. LibreOffice is started with links to outside content blocked, which narrows this but does not remove it. This step is not a sandbox; putting one around LibreOffice belongs to a later step.
+
+### Checks
+
+```
+npm run typecheck
+npm run test:pipeline
+```
+
+The tests need both `soffice` and `pdftoppm` installed: the slide-picture tests run the real programs and are not allowed to skip.
+
+[The fixture decks README](apps/media-executor/fixtures/decks/README.md) has three lists: the quirks of the earlier Python version that this step copies instead of fixing, the places where it differs from that version, and its known limits.
