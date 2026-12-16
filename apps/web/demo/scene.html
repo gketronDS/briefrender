@@ -15,7 +15,7 @@
     #batch-replay li { margin-bottom: .45rem; }
     dt { font-weight: 600; margin-top: .75rem; }
     dd { margin: 0; }
-    label[for="creator-goal"] { display: block; font-weight: 600; }
+    label[for="creator-goal"], label[for="creator-reply"] { display: block; font-weight: 600; }
     textarea { display: block; width: 100%; box-sizing: border-box; margin: .25rem 0 .5rem; font: inherit; }
   </style>
 </head>
@@ -59,6 +59,11 @@
       <p>Declared configuration for this scene, not a report from the provider.</p>
       <pre id="thread-basis"></pre>
     </details>
+    <ol id="thread-revisions"></ol>
+    <p id="thread-question" role="status"></p>
+    <label for="creator-reply">Your reply to the Director</label>
+    <textarea id="creator-reply" rows="2" maxlength="300"></textarea>
+    <button type="button" id="send-reply" disabled>Send reply to Director</button>
     <p id="request-status" role="status"></p>
     <p id="batch-estimate" role="status"></p>
     <button id="submit-batch" type="button" hidden>Approve cost and submit to Claude</button>
@@ -190,10 +195,18 @@
     const requestUrl = '/scene/demonstration-request';
     const threadUrl = '/scene/director/thread';
     const goalInput = $('creator-goal');
+    const replyUrl = '/scene/director/reply';
+    const replyInput = $('creator-reply');
+    const replyButton = $('send-reply');
 
     const submitButton = $('submit-batch');
     let trackedHash = new URL(location.href).searchParams.get('submission') ?? localStorage.getItem('lastSubmission');
     let pollTimer;
+    // What the approve control is decided from; see showApproveControl.
+    let threadWaitsForCreator = false;
+    let previewReady = false;
+    let preparedRequestStatus = '';
+    const decidedRequestStatus = "This revision's request was submitted and decided. Reply to prepare another.";
 
     async function collect(hash) {
       if (hash !== trackedHash) return;
@@ -213,7 +226,11 @@
           const reasons = result.requirements ?? result.gaps ?? [result.question];
           $('live-answer').replaceChildren(...reasons.map(createListItem));
         }
-        if (state.done) return;
+        if (state.done) {
+          // The server delivered this decision to the thread; show its outcome and question.
+          await loadThread();
+          return;
+        }
       } catch (error) {
         if (hash !== trackedHash) return;
         $('live-status').textContent = `${error.message} Checking again in 30 seconds.`;
@@ -221,28 +238,58 @@
       pollTimer = setTimeout(() => collect(hash), 30000);
     }
 
+    // Only a submission the server accepted becomes the tracked one. A refused approval, for
+    // example from a stale tab still holding an earlier revision's hash, must not replace it
+    // here or in localStorage, which every tab of this scene reads when it loads.
+    function trackSubmission(hash) {
+      clearTimeout(pollTimer);
+      trackedHash = hash;
+      const url = new URL(location.href);
+      url.searchParams.set('submission', hash);
+      history.replaceState(null, '', url);
+      localStorage.setItem('lastSubmission', hash);
+      $('live-answer').replaceChildren();
+      $('live-record').textContent = '';
+      $('live-submission').hidden = false;
+    }
+
+    // A 409 means the scene moved on, for example another tab replied and the server adopted
+    // a new request. Show what is current, then keep the server's reason visible.
+    async function showRefusedApproval(status, message) {
+      if (status === 409) {
+        await loadPreparedRequest();
+        await loadThread();
+      }
+      $('request-status').textContent = message;
+    }
+
     async function submit(hash) {
       submitButton.disabled = true;
+      $('request-status').textContent = 'Submitting the approved request…';
       try {
-        clearTimeout(pollTimer);
-        trackedHash = hash;
-        const url = new URL(location.href);
-        url.searchParams.set('submission', hash);
-        history.replaceState(null, '', url);
-        $('live-answer').replaceChildren();
-        $('live-record').textContent = '';
-        localStorage.setItem('lastSubmission', hash);
-        $('live-submission').hidden = false;
-        $('live-status').textContent = 'Submitting the approved request…';
         const response = await fetch(`/scene/submission?hash=${hash}`, { method: 'POST' });
         const state = await response.json();
-        if (!response.ok) throw new Error(state.error);
+        if (!response.ok) {
+          await showRefusedApproval(response.status, state.error);
+          return;
+        }
+        trackSubmission(hash);
+        showApproveControl(); // replaces 'Submitting…' until the decision arrives
         await collect(hash);
       } catch (error) {
-        $('live-status').textContent = error.message;
+        $('request-status').textContent = error.message;
       } finally {
         submitButton.disabled = false;
       }
+    }
+
+    // The approve control follows the thread's wait. Once the latest revision has a decision,
+    // its request was already submitted and paid for; only a reply prepares a new one.
+    // The thread view and the preview arrive in either order, so each records its part
+    // in the variables above and then calls this, which decides from both.
+    function showApproveControl() {
+      submitButton.hidden = threadWaitsForCreator || !previewReady;
+      $('request-status').textContent = threadWaitsForCreator ? decidedRequestStatus : preparedRequestStatus;
     }
 
     if (trackedHash) collect(trackedHash);
@@ -268,7 +315,8 @@
         $('download-preview').href = previewDownloadUrl;
         $('batch-details').hidden = false;
         submitButton.onclick = () => submit(preview.trials[0].paramsHash);
-        submitButton.hidden = false;
+        previewReady = true;
+        showApproveControl();
       } catch (error) {
         status.textContent = `Preview unavailable. ${error.message}`;
       }
@@ -278,15 +326,17 @@
       if (previewDownloadUrl) URL.revokeObjectURL(previewDownloadUrl);
       $('batch-estimate').textContent = '';
       $('batch-details').hidden = true;
-      submitButton.hidden = true;
+      previewReady = false;
       const output = $('request-json');
       if (!request) {
         output.textContent = '';
-        $('request-status').textContent = 'No request prepared yet.';
+        preparedRequestStatus = 'No request prepared yet.';
+        showApproveControl();
         return;
       }
       output.textContent = JSON.stringify(request, null, 2);
-      $('request-status').textContent = 'Request prepared. Review the cost and payload before submitting.';
+      preparedRequestStatus = 'Request prepared. Review the cost and payload before submitting.';
+      showApproveControl();
       await showBatchPreview(request.id);
     }
 
@@ -297,20 +347,65 @@
         const request = await response.json();
         await showPreparedRequest(request);
       } catch {
-        $('request-status').textContent = 'Could not load the prepared request.';
+        preparedRequestStatus = 'Could not load the prepared request.';
+        showApproveControl();
       }
+    }
+
+    // The lines that explain a validated result: each case of a proposal, otherwise
+    // the requirements, gaps or question the result carries.
+    function describeResult(result) {
+      if (result.kind === 'proposal') {
+        return result.payload.design.cases.map(item => `${item.actionOrChange} → ${item.resultToShow}`);
+      }
+      return result.requirements ?? result.gaps ?? [result.question];
+    }
+
+    function createRevisionItem(revision) {
+      let heading = `Revision ${revision.number}`;
+      if (revision.reply !== null) heading += ` after your reply: "${revision.reply}"`;
+      const item = createListItem(heading);
+      const outcome = document.createElement('p');
+      outcome.textContent = revision.outcome?.summary ?? 'Waiting for an approved Claude decision.';
+      item.append(outcome);
+      const result = revision.outcome?.result;
+      if (result) {
+        const details = document.createElement('ul');
+        details.replaceChildren(...describeResult(result).map(createListItem));
+        item.append(details);
+      }
+      return item;
+    }
+
+    // The status names what the thread actually waits for: a paid decision or the creator.
+    function describeWait(view) {
+      const wait = view.waitingFor;
+      const prefix = `Thread ${view.threadId} · revision ${wait?.revision ?? view.revisions.length}`;
+      if (wait?.kind === 'decision') return `${prefix} · waiting for an approved Claude decision.`;
+      if (wait?.kind === 'creator') return `${prefix} · waiting for your reply.`;
+      return `${prefix}.`;
     }
 
     function showThread(view) {
       if (!view) {
         $('thread-status').textContent = 'No thread yet.';
         $('thread-basis').textContent = '';
+        $('thread-revisions').replaceChildren();
+        $('thread-question').textContent = '';
+        replyButton.disabled = true;
+        threadWaitsForCreator = false;
+        showApproveControl();
         return;
       }
-      const latest = view.revisions.at(-1);
+      const waitsForCreator = view.waitingFor?.kind === 'creator';
+      threadWaitsForCreator = waitsForCreator;
+      showApproveControl();
       goalInput.value = view.goal;
-      $('thread-status').textContent = `Thread ${view.threadId} · revision ${latest.number} · waiting for an approved Claude decision.`;
+      $('thread-status').textContent = describeWait(view);
       $('thread-basis').textContent = JSON.stringify({ runtime: view.runtime, limits: view.limits }, null, 2);
+      $('thread-revisions').replaceChildren(...view.revisions.map(createRevisionItem));
+      $('thread-question').textContent = waitsForCreator ? view.waitingFor.question : '';
+      replyButton.disabled = !waitsForCreator;
     }
 
     async function loadThread() {
@@ -338,6 +433,42 @@
         $('request-status').textContent = `Could not start the thread. ${error.message}`;
       } finally {
         prepareButton.disabled = false;
+      }
+    }
+
+    // The previous revision's submission is listed under Director thread with its outcome.
+    // Stop tracking and showing it here, so it is not read as the new revision's decision.
+    function forgetSubmission() {
+      clearTimeout(pollTimer);
+      trackedHash = null;
+      localStorage.removeItem('lastSubmission');
+      const url = new URL(location.href);
+      url.searchParams.delete('submission');
+      history.replaceState(null, '', url);
+      $('live-answer').replaceChildren();
+      $('live-record').textContent = '';
+      $('live-status').textContent = '';
+      $('live-submission').hidden = true;
+    }
+
+    async function sendReply() {
+      replyButton.disabled = true;
+      try {
+        const body = JSON.stringify({ text: replyInput.value });
+        const response = await fetch(replyUrl, { method: 'POST', headers: { 'content-type': 'application/json' }, body });
+        const view = await response.json();
+        if (!response.ok) throw new Error(view.error);
+        forgetSubmission();
+        showThread(view);
+        replyInput.value = '';
+        // The server adopted the new revision's request; it needs its own estimate and approval.
+        await showPreparedRequest(view.revisions.at(-1).request);
+      } catch (error) {
+        // Another tab may have replied first: show the thread as it is now, which also sets
+        // the reply button, then keep the reason visible.
+        const message = `Could not send the reply. ${error.message}`;
+        await loadThread();
+        $('thread-question').textContent = message;
       }
     }
 
@@ -408,6 +539,7 @@
     await loadPreparedRequest();
     await loadThread();
     prepareButton.addEventListener('click', startThread);
+    replyButton.addEventListener('click', sendReply);
     prepareButton.disabled = false;
     await loadSelection();
     await loadCurrentAttempts();
