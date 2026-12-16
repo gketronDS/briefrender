@@ -15,6 +15,8 @@
     #batch-replay li { margin-bottom: .45rem; }
     dt { font-weight: 600; margin-top: .75rem; }
     dd { margin: 0; }
+    label[for="creator-goal"] { display: block; font-weight: 600; }
+    textarea { display: block; width: 100%; box-sizing: border-box; margin: .25rem 0 .5rem; font: inherit; }
   </style>
 </head>
 <body>
@@ -47,9 +49,16 @@
     <a href="/scene/selected-observations">Inspect full selected records (JSON)</a>
   </section>
   <section aria-labelledby="request-heading">
-    <h2 id="request-heading">Demonstration request</h2>
-    <p>Prepare a request from the sample goal and your selected attempts.</p>
-    <button type="button" id="prepare-request" disabled>Prepare demonstration request</button>
+    <h2 id="request-heading">Director thread</h2>
+    <p>Write the goal in your own words. Starting a thread freezes it with your selected attempts.</p>
+    <label for="creator-goal">Your goal for the viewer</label>
+    <textarea id="creator-goal" rows="2" maxlength="500" placeholder="Example: Show a teammate what changes when they have viewer access."></textarea>
+    <button type="button" id="prepare-request" disabled>Start Director thread</button>
+    <p id="thread-status" role="status"></p>
+    <details><summary>Inspect frozen runtime and limits</summary>
+      <p>Declared configuration for this scene, not a report from the provider.</p>
+      <pre id="thread-basis"></pre>
+    </details>
     <p id="request-status" role="status"></p>
     <p id="batch-estimate" role="status"></p>
     <button id="submit-batch" type="button" hidden>Approve cost and submit to Claude</button>
@@ -179,6 +188,8 @@
 
     const prepareButton = $('prepare-request');
     const requestUrl = '/scene/demonstration-request';
+    const threadUrl = '/scene/director/thread';
+    const goalInput = $('creator-goal');
 
     const submitButton = $('submit-batch');
     let trackedHash = new URL(location.href).searchParams.get('submission') ?? localStorage.getItem('lastSubmission');
@@ -290,15 +301,41 @@
       }
     }
 
-    async function prepareRequest() {
+    function showThread(view) {
+      if (!view) {
+        $('thread-status').textContent = 'No thread yet.';
+        $('thread-basis').textContent = '';
+        return;
+      }
+      const latest = view.revisions.at(-1);
+      goalInput.value = view.goal;
+      $('thread-status').textContent = `Thread ${view.threadId} · revision ${latest.number} · waiting for an approved Claude decision.`;
+      $('thread-basis').textContent = JSON.stringify({ runtime: view.runtime, limits: view.limits }, null, 2);
+    }
+
+    async function loadThread() {
+      try {
+        const response = await fetch(threadUrl);
+        const view = await response.json();
+        if (!response.ok) throw new Error(view.error);
+        showThread(view);
+      } catch (error) {
+        $('request-status').textContent = `Could not load the Director thread. ${error.message}`;
+      }
+    }
+
+    async function startThread() {
       prepareButton.disabled = true;
       try {
-        const response = await fetch(requestUrl, { method: 'POST' });
-        const result = await response.json();
-        if (!response.ok) throw new Error(result.error);
-        await showPreparedRequest(result);
+        const body = JSON.stringify({ goal: goalInput.value });
+        const response = await fetch(threadUrl, { method: 'POST', headers: { 'content-type': 'application/json' }, body });
+        const view = await response.json();
+        if (!response.ok) throw new Error(view.error);
+        showThread(view);
+        // The server adopted this revision's request as the scene's prepared request.
+        await showPreparedRequest(view.revisions.at(-1).request);
       } catch (error) {
-        $('request-status').textContent = `Could not confirm request. ${error.message}`;
+        $('request-status').textContent = `Could not start the thread. ${error.message}`;
       } finally {
         prepareButton.disabled = false;
       }
@@ -369,7 +406,8 @@
 
     loadBatchReplay();
     await loadPreparedRequest();
-    prepareButton.addEventListener('click', prepareRequest);
+    await loadThread();
+    prepareButton.addEventListener('click', startThread);
     prepareButton.disabled = false;
     await loadSelection();
     await loadCurrentAttempts();

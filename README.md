@@ -7,7 +7,7 @@ briefrender turns slide decks, PDFs, and Jupyter notebooks into short narrated e
 
 Needs Node 22+ and ffmpeg. Run `npm run demo:sample` (writes a git-ignored labeled test clip), then `npm run demo:scene` and open http://localhost:4173/scene. `npm run test:demo` runs the checks and `npm run typecheck` type-checks the TypeScript (Node 22.18+ runs `.ts` directly; run `npm install` once for the type checker). On /scene, **Try source behavior** opens a controlled test app with seeded Viewer/Editor roles; the server records each attempt for the current run. Set `DEMO_FAULT=settings` to inject an app failure. The example video and its accompanying sample text are fixtures.
 
-Keep a workspace attempt, then select **Prepare demonstration request** on `/scene`. Inspect the one-request Claude payload and estimated batch cost, or save the preview locally. This step runs offline.
+Keep a workspace attempt, then write a goal under **Director thread** on `/scene` and select **Start Director thread**. The thread lives in the server process and a restart clears it, while submitted requests and decisions stay in `.scene-batches.sqlite`. Inspect the one-request Claude payload and estimated batch cost, or save the preview locally. This step runs offline.
 
 To submit, start the local server with `ANTHROPIC_API_KEY` in its environment. Review the one-request estimate and click **Approve cost and submit to Claude**. Leave the scene open for automatic collection every 30 seconds, or reopen its submission URL to resume. The repo-local `.scene-batches.sqlite` holds the frozen request, receipt and decision across restarts. Launch from the same directory each time.
 
