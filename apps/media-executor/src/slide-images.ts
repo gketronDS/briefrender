@@ -242,6 +242,8 @@ async function renderInWorkDir(
   }
 
   // 3. Check every page before storing any, so a failure stores nothing.
+  // Because both scales were passed to pdftoppm, this confirms each picture's
+  // pixel size; it cannot notice a PDF page whose proportions were wrong.
   const pngPaths = await pagePngPaths(pngDir);
   if (pngPaths.length !== input.slideCount) {
     return unavailable('page_count_mismatch', `${pngPaths.length} pages for ${input.slideCount} slides`);
@@ -296,8 +298,10 @@ type ProgramRun =
   | { outcome: 'signalled'; signal: string; stderr: string }
   | { outcome: 'not_started'; reason: string };
 
-// Runs a program with no shell. `execFile` stops the program (SIGTERM) when the
-// timeout passes, and its callback runs only once the program has ended.
+// Runs a program with no shell. When the timeout passes, `execFile` asks the
+// program to stop (SIGTERM) and waits for it to exit; its callback runs only
+// once the program has ended. A program that ignored the signal would keep
+// this call waiting, so the timeout is not a hard upper bound.
 function runProgram(program: string, args: string[], timeoutMs: number): Promise<ProgramRun> {
   return new Promise((resolve) => {
     execFile(program, args, { timeout: timeoutMs, encoding: 'utf8' }, (error, _stdout, stderr) => {

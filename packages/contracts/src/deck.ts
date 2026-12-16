@@ -12,6 +12,7 @@ export const BBoxSchema = z.looseObject({ x: z.number(), y: z.number(), w: z.num
 export const AssetRefSchema = z.looseObject({
   sha256: z.string(),
   media_type: z.string(),
+  // Relative to the folder that holds deck.json, for example `assets/<sha256>.png`.
   path: z.string().nullable().default(null),
   url: z.string().nullable().default(null),
 });
