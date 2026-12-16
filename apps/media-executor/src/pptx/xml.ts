@@ -96,15 +96,36 @@ export function allChildElements(parent: Element): Element[] {
 
 // Descendants (children, grandchildren and so on, not `parent` itself) with
 // this namespace and local name, in document order: XPath's `.//ns:name`.
+// A deck is untrusted input, so this is one iterative pre-order walk with its
+// own stack: neither a very wide element (hundreds of thousands of children)
+// nor a very deeply nested one can overflow the call stack.
 export function descendantElements(parent: Element, ns: string, localName: string): Element[] {
-  const matches: Element[] = [];
-  for (const child of allChildElements(parent)) {
-    if (child.namespaceURI === ns && child.localName === localName) {
-      matches.push(child);
-    }
-    matches.push(...descendantElements(child, ns, localName));
+  return allDescendantElements(parent).filter(
+    (element) => element.namespaceURI === ns && element.localName === localName,
+  );
+}
+
+// Every descendant element, whatever its name, in document order.
+export function allDescendantElements(parent: Element): Element[] {
+  const descendants: Element[] = [];
+  // Elements still to visit; the next one in document order is on top.
+  const toVisit: Element[] = [];
+  pushChildElementsInReverse(parent, toVisit);
+  while (toVisit.length > 0) {
+    const element = toVisit.pop() as Element;
+    descendants.push(element);
+    pushChildElementsInReverse(element, toVisit);
   }
-  return matches;
+  return descendants;
+}
+
+// Pushes the element children last to first, so they pop off first to last.
+function pushChildElementsInReverse(parent: Element, stack: Element[]): void {
+  for (let node = parent.lastChild; node !== null; node = node.previousSibling) {
+    if (node.nodeType === ELEMENT_NODE) {
+      stack.push(node as Element);
+    }
+  }
 }
 
 // An element's text as lxml's `element.text` gives it, which is what
@@ -120,6 +141,22 @@ export function lxmlText(element: Element): string | null {
     text = (text ?? '') + (node.nodeValue ?? '');
   }
   return text === '' ? null : text;
+}
+
+// The first run of text (text and CDATA nodes) directly inside an element,
+// as the first result of XPath `text()`; null when the element holds no text.
+// Unlike lxmlText, text after a comment still counts.
+export function firstTextRun(element: Element): string | null {
+  let run = '';
+  for (let node = element.firstChild; node !== null; node = node.nextSibling) {
+    const isText = node.nodeType === TEXT_NODE || node.nodeType === CDATA_SECTION_NODE;
+    if (isText) {
+      run += node.nodeValue ?? '';
+    } else if (run !== '') {
+      return run;
+    }
+  }
+  return run === '' ? null : run;
 }
 
 // Package parts are UTF-8 in practice (python-pptx writes them so, and so do

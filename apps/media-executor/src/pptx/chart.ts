@@ -12,7 +12,16 @@ import { DeckReadError } from '../errors.ts';
 import { pythonPptxChartTypeName } from './chart-type.ts';
 import { parsePythonFloat, parsePythonInt } from './python-compat.ts';
 import { textFrameText } from './text.ts';
-import { NS, allChildElements, childElements, descendantElements, firstChildElement, lxmlText } from './xml.ts';
+import {
+  NS,
+  allChildElements,
+  allDescendantElements,
+  childElements,
+  descendantElements,
+  firstChildElement,
+  firstTextRun,
+  lxmlText,
+} from './xml.ts';
 
 export interface NativeChartDigest {
   chart_type: string | null;
@@ -48,10 +57,6 @@ const SERIES_SUPPORTED_TAGS = new Set<string>([
 
 // XY and bubble series keep their values in c:yVal; all others in c:val.
 const Y_VALUE_PLOT_TAGS = new Set<string>(['scatterChart', 'bubbleChart']);
-
-// Node.nodeType values (there is no DOM lib).
-const TEXT_NODE = 3;
-const CDATA_SECTION_NODE = 4;
 
 // The most data points one chart may declare, counting every series' value
 // count plus the category count. c:ptCount is a bare number that costs nothing
@@ -159,7 +164,10 @@ function readSeries(plots: Element[], shapeLabel: string, pointBudget: PointBudg
     }
     const sers = childElements(plot, NS.c, 'ser');
     const sorted = sortBySeriesOrder(sers, plot, shapeLabel);
-    orderedSeries.push(...sorted.map((ser) => ({ plot, ser })));
+    // A plain loop, not push(...spread): a plot can hold any number of c:ser.
+    for (const ser of sorted) {
+      orderedSeries.push({ plot, ser });
+    }
   }
 
   return orderedSeries.map(({ plot, ser }) => {
@@ -323,7 +331,7 @@ function categoryPointsByIndex(plot: Element, shapeLabel: string): Map<number, E
 // XPath `c:cat//c:lvl[1]/c:pt`: under c:cat and each of its descendants, the
 // first c:lvl child, and that level's c:pt children, in document order.
 function firstLevelPoints(cat: Element): Element[] {
-  const holders = [cat, ...allDescendants(cat)];
+  const holders = [cat].concat(allDescendantElements(cat));
   return holders.flatMap((holder) => {
     const firstLevel = firstChildElement(holder, NS.c, 'lvl');
     return firstLevel === null ? [] : childElements(firstLevel, NS.c, 'pt');
@@ -462,28 +470,9 @@ function xpathNumber(text: string): number {
   return Number(trimmed);
 }
 
-// The first run of text (text and CDATA nodes) directly inside an element,
-// as XPath `text()` gives it; null when the element holds no text.
-function firstTextRun(element: Element): string | null {
-  let run = '';
-  for (let node = element.firstChild; node !== null; node = node.nextSibling) {
-    const isText = node.nodeType === TEXT_NODE || node.nodeType === CDATA_SECTION_NODE;
-    if (isText) {
-      run += node.nodeValue ?? '';
-    } else if (run !== '') {
-      return run;
-    }
-  }
-  return run === '' ? null : run;
-}
-
 // xmldom types localName as nullable; every element read here has one.
 function tagOf(element: Element): string {
   return element.localName ?? '';
-}
-
-function allDescendants(element: Element): Element[] {
-  return allChildElements(element).flatMap((child) => [child, ...allDescendants(child)]);
 }
 
 function unsupportedChart(shapeLabel: string, plot: Element): DeckReadError {
