@@ -163,3 +163,67 @@ test('two overlapping deliveries of the same decision are taken exactly once', a
   assert.ok(later.ok);
   assert.deepEqual(await director.read(), later.view);
 });
+
+test('a reply on the same thread freezes a new revision with a changed basis', async () => {
+  const director = createDirector();
+  const evidence = [attempt('viewer', 1), attempt('editor', 2)];
+  const started = await director.start('Compare the roles.', evidence);
+  assert.ok(started.ok);
+  const first = started.view.revisions[0];
+  await director.deliverDecision({ requestId: first.request.id, summary: 'Validated: proposal', result: proposalFor(first.request) });
+  const replied = await director.reply('  Show only the Viewer.  ', evidence);
+  assert.ok(replied.ok);
+  const [kept, second] = replied.view.revisions;
+  assert.equal(replied.view.threadId, started.view.threadId);
+  assert.deepEqual(replied.view.replies, ['Show only the Viewer.']);
+  assert.equal(kept.outcome?.summary, 'Validated: proposal');
+  assert.deepEqual(kept.request, first.request);
+  assert.equal(second.number, 2);
+  assert.equal(second.reply, 'Show only the Viewer.');
+  assert.equal(second.outcome, null);
+  assert.deepEqual(second.request, prepareDemonstrationDecision(evidence, 'Compare the roles.', ['Show only the Viewer.']));
+  assert.notEqual(second.request.id, first.request.id);
+  assert.notEqual(second.request.basis.brief, first.request.basis.brief);
+  assert.equal(second.request.basis.evidence, first.request.basis.evidence);
+  assert.deepEqual(replied.view.waitingFor, { kind: 'decision', revision: 2, requestId: second.request.id });
+});
+
+test('the thread refuses out-of-turn, unbounded and over-limit replies without changing', async () => {
+  const director = createDirector();
+  const evidence = [attempt('viewer', 1)];
+  const started = await director.start('Show the viewer boundary.', evidence);
+  assert.ok(started.ok);
+  const early = await director.reply('Show only the Viewer.', evidence);
+  assert.deepEqual(early, { ok: false, code: 'out_of_turn', reason: 'The thread is not waiting for your reply.' });
+  assert.deepEqual(await director.read(), started.view);
+
+  const requestId = () => director.read().then(view => view!.revisions.at(-1)!.request.id);
+  await director.deliverDecision({ requestId: await requestId(), summary: 'Rejected: Unknown evidence: run-9/obs-1' });
+  for (const text of ['', '   ', 'r'.repeat(301)]) {
+    const refused = await director.reply(text, evidence);
+    assert.deepEqual(refused, { ok: false, code: 'invalid_input', reason: 'Write a reply of 1 to 300 characters.' });
+  }
+  const noEvidence = await director.reply('Try again.', []);
+  assert.deepEqual(noEvidence, { ok: false, code: 'missing_evidence', reason: 'Keep at least one attempt before replying.' });
+  for (let revision = 2; revision <= 5; revision++) {
+    assert.ok((await director.reply(`Reply ${revision}`, evidence)).ok);
+    await director.deliverDecision({ requestId: await requestId(), summary: 'Checked' });
+  }
+  const sixth = await director.reply('One more.', evidence);
+  assert.deepEqual(sixth, { ok: false, code: 'revision_limit', reason: 'This thread reached its limit of 5 revisions. Start a new thread.' });
+});
+
+test('replies change the brief basis and a reply-free request keeps its exact bytes', () => {
+  const evidence = [attempt('viewer', 1)];
+  const plain = prepareDemonstrationDecision(evidence, 'Show the viewer boundary.');
+  const explicit = prepareDemonstrationDecision(evidence, 'Show the viewer boundary.', []);
+  assert.equal(JSON.stringify(explicit), JSON.stringify(plain));
+  assert.equal(JSON.stringify(plain).includes('creatorReplies'), false);
+  const revised = prepareDemonstrationDecision(evidence, 'Show the viewer boundary.', ['Add the editor.']);
+  assert.deepEqual(revised?.assignment.creatorReplies, ['Add the editor.']);
+  assert.equal(revised?.assignment.limits.at(-1),
+    'Apply creatorReplies in order. A later reply overrides the goal and earlier replies where they conflict.');
+  assert.notEqual(revised?.basis.brief, plain?.basis.brief);
+  assert.equal(revised?.basis.evidence, plain?.basis.evidence);
+  assert.notEqual(revised?.id, plain?.id);
+});

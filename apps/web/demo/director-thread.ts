@@ -1,8 +1,9 @@
 // The Director thread: a small LangGraph that freezes a creator-written goal with the kept
-// evidence, waits for a decision, then waits for the creator. The graph only sequences waits.
+// evidence, waits for a decision, then waits for the creator, whose reply freezes the next
+// revision of the same thread. The graph only sequences waits.
 // Approval, batch receipts, evidence selection and result validation stay in the server code
 // outside it.
-import { Annotation, Command, END, MemorySaver, START, StateGraph, interrupt } from '@langchain/langgraph';
+import { Annotation, Command, MemorySaver, START, StateGraph, interrupt } from '@langchain/langgraph';
 import { z } from 'zod';
 import type { Observation } from './contracts.ts';
 import { prepareDemonstrationDecision } from './decision.ts';
@@ -11,6 +12,7 @@ import type { DemonstrationResult } from './demonstration-result.ts';
 import { decisionModel } from './message-batch.ts';
 
 export const creatorGoalSchema = z.string().trim().min(1).max(500);
+export const creatorReplySchema = z.string().trim().min(1).max(300);
 
 // Declared configuration, not a provider report (FAC-65 C09): this is the runtime the scene
 // is set up to ask. The model a reply actually reports is recorded with the collected decision.
@@ -52,7 +54,6 @@ export interface DirectorThreadView {
   waitingFor: DirectorWait | null;
 }
 
-// 'revision_limit' is used by the reply step that follows.
 export type StepRefusal = 'invalid_input' | 'missing_evidence' | 'out_of_turn' | 'revision_limit';
 
 export type StepOutcome =
@@ -63,6 +64,13 @@ export interface Director {
   start(goal: string, evidence: Observation[]): Promise<StepOutcome>;
   read(): Promise<DirectorThreadView | null>;
   deliverDecision(delivery: DecisionDelivery): Promise<StepOutcome>;
+  reply(text: string, evidence: Observation[]): Promise<StepOutcome>;
+}
+
+// What reply() resumes await_creator with: already validated text and a cloned evidence snapshot.
+interface CreatorReply {
+  text: string;
+  evidence: Observation[];
 }
 
 // Every field is last-write-wins: a node returns the whole new value for what it changes.
@@ -76,9 +84,9 @@ const DirectorState = Annotation.Root({
 type DirectorStateValues = typeof DirectorState.State;
 
 function freezeRevision(state: DirectorStateValues): Partial<DirectorStateValues> {
-  const request = prepareDemonstrationDecision(state.evidence, state.goal);
+  const request = prepareDemonstrationDecision(state.evidence, state.goal, state.replies);
   if (request === null) {
-    // start() refuses empty evidence before the graph runs, so this is a programming error.
+    // start() and reply() refuse empty evidence before the graph runs, so this is a programming error.
     throw new Error('freeze_revision needs at least one kept attempt.');
   }
   const revision: DirectorRevision = {
@@ -118,11 +126,14 @@ function scopedQuestionFor(outcome: DecisionDelivery | null): string {
 }
 
 function awaitCreator(state: DirectorStateValues): Partial<DirectorStateValues> {
-  // Only waits for now: Task 4b gives the creator's resumed reply a meaning.
+  // As in awaitDecision, nothing changes state before the interrupt. On resume, interrupt()
+  // returns the reply that reply() validated, and the evidence snapshot it cloned.
   const latest = latestRevision(state);
   const wait: DirectorWait = { kind: 'creator', revision: latest.number, question: scopedQuestionFor(latest.outcome) };
-  interrupt(wait);
-  return {};
+  const reply = interrupt(wait) as CreatorReply;
+  // The reply replaces the evidence snapshot: the next revision freezes what the creator
+  // kept when replying. Earlier revisions keep the requests they already froze.
+  return { replies: [...state.replies, reply.text], evidence: reply.evidence };
 }
 
 function buildDirectorGraph() {
@@ -135,7 +146,9 @@ function buildDirectorGraph() {
     .addEdge(START, 'freeze_revision')
     .addEdge('freeze_revision', 'await_decision')
     .addEdge('await_decision', 'await_creator')
-    .addEdge('await_creator', END)
+    // A cycle: a reply freezes the next revision. Each invoke stops at the next interrupt,
+    // so one resumed reply runs await_creator, then freeze_revision, then waits for a decision.
+    .addEdge('await_creator', 'freeze_revision')
     .compile({ checkpointer: new MemorySaver() });
 }
 
@@ -219,9 +232,38 @@ export function createDirector(): Director {
     return { ok: true, view };
   }
 
+  // Refusals are checked in a fixed order, and all before the graph resumes, so a refused
+  // reply leaves the thread exactly as it was.
+  async function reply(text: string, evidence: Observation[]): Promise<StepOutcome> {
+    const current = await read();
+    if (current === null || current.waitingFor?.kind !== 'creator') {
+      return { ok: false, code: 'out_of_turn', reason: 'The thread is not waiting for your reply.' };
+    }
+    const parsedReply = creatorReplySchema.safeParse(text);
+    if (!parsedReply.success) {
+      return { ok: false, code: 'invalid_input', reason: 'Write a reply of 1 to 300 characters.' };
+    }
+    if (evidence.length === 0) {
+      return { ok: false, code: 'missing_evidence', reason: 'Keep at least one attempt before replying.' };
+    }
+    if (current.revisions.length >= threadLimits.maxRevisions) {
+      const reason = `This thread reached its limit of ${threadLimits.maxRevisions} revisions. Start a new thread.`;
+      return { ok: false, code: 'revision_limit', reason };
+    }
+
+    // As in start(), the graph gets its own copy of the evidence.
+    const resumeValue: CreatorReply = { text: parsedReply.data, evidence: structuredClone(evidence) };
+    await graph.invoke(new Command({ resume: resumeValue }), configFor(current.threadId));
+
+    const view = await read();
+    if (view === null) throw new Error('A resumed thread must have a view.');
+    return { ok: true, view };
+  }
+
   return {
     start: (goal, evidence) => runInTurn(() => start(goal, evidence)),
     read,
     deliverDecision: (delivery) => runInTurn(() => deliverDecision(delivery)),
+    reply: (text, evidence) => runInTurn(() => reply(text, evidence)),
   };
 }
