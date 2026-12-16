@@ -109,6 +109,22 @@ test('without LibreOffice on PATH the deck is still written and the reason is pr
   });
 });
 
+test('a temporary folder that cannot be used does not stop the deck being written', async () => {
+  await withTempDir(async (tempDir) => {
+    const outputDir = join(tempDir, 'out');
+    const missingTmpdir = join(tempDir, 'no-such-temporary-folder');
+    const run = await runCommand(['decompose', fixtureDeckPath('basic-shapes'), '--out', outputDir], {
+      ...process.env,
+      TMPDIR: missingTmpdir,
+    });
+
+    assert.equal(run.exitCode, 0, run.stderr);
+    assert.ok(existsSync(join(outputDir, 'deck.json')));
+    assert.match(run.stdout, /Slide images: unavailable \(work_folder_failed\): cannot use the temporary folder /);
+    assert.ok(!run.stderr.includes('Cannot write output'), run.stderr);
+  });
+});
+
 test('a damaged zip exits 1 with a plain message and no output folder; a PDF exits 2', async () => {
   await withTempDir(async (tempDir) => {
     const basicShapes = await readFixtureDeck('basic-shapes');

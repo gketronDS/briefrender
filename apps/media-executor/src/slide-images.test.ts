@@ -133,6 +133,26 @@ test('missing soffice is reported, not substituted', async () => {
   });
 });
 
+test('a temporary folder that cannot be used is reported, not thrown', async () => {
+  await withTempDir(async (outputDir) => {
+    const input = await inputFor('basic-shapes', 3, FOUR_BY_THREE, outputDir);
+    const originalTmpdir = process.env.TMPDIR;
+    // os.tmpdir() reads TMPDIR each time it is called, so this folder is used for the work folder.
+    process.env.TMPDIR = join(outputDir, 'no-such-temporary-folder');
+    try {
+      const result = await renderSlideImages(input);
+      assertUnavailable(result, 'work_folder_failed', /^cannot use the temporary folder .+ \(ENOENT\)$/);
+    } finally {
+      if (originalTmpdir === undefined) {
+        delete process.env.TMPDIR;
+      } else {
+        process.env.TMPDIR = originalTmpdir;
+      }
+    }
+    assert.deepEqual(await pngFilesUnder(outputDir), []);
+  });
+});
+
 test('missing pdftoppm is reported', async () => {
   await withTempDir(async (outputDir) => {
     const input = await inputFor('basic-shapes', 3, FOUR_BY_THREE, outputDir);

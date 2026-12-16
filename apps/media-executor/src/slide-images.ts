@@ -27,7 +27,8 @@ export type SlideImagesUnavailableReason =
   | 'pdftoppm_failed'
   | 'page_count_mismatch'
   | 'image_size_mismatch'
-  | 'slide_size_unknown';
+  | 'slide_size_unknown'
+  | 'work_folder_failed';
 
 export type SlideImagesResult =
   | { status: 'rendered'; images: AssetRef[]; widthPx: number; heightPx: number }
@@ -120,14 +121,50 @@ export async function renderSlideImages(
   const expectedSize = expectedSlideImageSize(input.slideWidthEmu, input.slideHeightEmu);
   const resolvedTools: SlideImageTools = { ...DEFAULT_TOOLS, ...tools };
 
-  // Everything the programs read and write lives in this folder, which is
-  // removed whatever happens. Only checked PNGs are copied out, at the end.
-  const workDir = await mkdtemp(join(tmpdir(), 'briefrender-slides-'));
+  // Everything the programs read and write lives in a temporary folder, which
+  // is removed whatever happens. Only checked PNGs are copied out, at the end.
+  // A file-system error while using that folder is a typed result, not a throw:
+  // it says nothing about the output folder, so it must not look like a failure
+  // to write the output.
+  let workDir: string | null = null;
+  let checkedPages: CheckedPages | SlideImagesResult;
   try {
-    return await renderInWorkDir(input, expectedSize, resolvedTools, workDir);
+    workDir = await mkdtemp(join(tmpdir(), 'briefrender-slides-'));
+    checkedPages = await renderInWorkDir(input, expectedSize, resolvedTools, workDir);
+  } catch (error) {
+    if (!isFileSystemError(error)) {
+      throw error;
+    }
+    const failedPath = error.path ?? workDir ?? tmpdir();
+    return unavailable('work_folder_failed', `cannot use the temporary folder ${failedPath} (${error.code})`);
   } finally {
-    await rm(workDir, { recursive: true, force: true });
+    if (workDir !== null) {
+      // Cleaning up must never hide the result, or throw when the folder is already gone.
+      await rm(workDir, { recursive: true, force: true }).catch(() => undefined);
+    }
   }
+  if ('status' in checkedPages) {
+    return checkedPages;
+  }
+
+  // 4. Store them, in slide order. This is the output folder, not the work
+  // folder: a file-system error here is thrown, and the command reports it as
+  // "Cannot write output".
+  const images: AssetRef[] = [];
+  for (const pageBytes of checkedPages.pages) {
+    images.push(await storeAsset(input.outputDir, pageBytes, 'image/png'));
+  }
+  return { status: 'rendered', images, widthPx: expectedSize.width, heightPx: expectedSize.height };
+}
+
+// The pages that passed every check, in slide order, still only in memory.
+interface CheckedPages {
+  pages: Uint8Array[];
+}
+
+// A Node file-system error: it has a `code` such as ENOENT and the `syscall` that failed.
+function isFileSystemError(error: unknown): error is NodeJS.ErrnoException {
+  return error instanceof Error && 'code' in error && typeof error.code === 'string' && 'syscall' in error && typeof error.syscall === 'string';
 }
 
 async function renderInWorkDir(
@@ -135,7 +172,7 @@ async function renderInWorkDir(
   expectedSize: { width: number; height: number },
   tools: SlideImageTools,
   workDir: string,
-): Promise<SlideImagesResult> {
+): Promise<CheckedPages | SlideImagesResult> {
   const deckPath = join(workDir, DECK_FILE_NAME);
   const profileDir = join(workDir, 'profile');
   const pdfDir = join(workDir, 'pdf');
@@ -203,12 +240,7 @@ async function renderInWorkDir(
     pages.push(pageBytes);
   }
 
-  // 4. Store them, in slide order.
-  const images: AssetRef[] = [];
-  for (const pageBytes of pages) {
-    images.push(await storeAsset(input.outputDir, pageBytes, 'image/png'));
-  }
-  return { status: 'rendered', images, widthPx: expectedSize.width, heightPx: expectedSize.height };
+  return { pages };
 }
 
 // pdftoppm's PNGs, sorted by page number as a number (not as text).

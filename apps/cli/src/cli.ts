@@ -82,7 +82,9 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
   try {
     deckBytes = new Uint8Array(await readFile(args.deckPath));
   } catch (error) {
-    if (isFileSystemError(error)) {
+    // Any Node error with a code counts, also ones with no syscall such as
+    // ERR_FS_FILE_TOO_LARGE for a file too big to read into memory.
+    if (error instanceof Error && 'code' in error && typeof error.code === 'string') {
       io.stderr.write(`Cannot read deck: cannot open ${args.deckPath} (${error.code})\n`);
       return EXIT_FAILED;
     }
