@@ -173,8 +173,10 @@ export interface FfmpegInvocation {
 export function buildFfmpegInvocation(plan: FfmpegRunPlan, paths: InvocationPaths, graphOption: GraphFileOption = '-filter_complex_script'): FfmpegInvocation {
   const filterGraph = buildFilterGraph(plan, paths.fontPath, paths.textDir);
   // 'file:' makes FFmpeg read each path as a plain file, even one that starts with a
-  // protocol name or a dash.
-  const inputs = paths.picturePaths.flatMap((picturePath) => ['-i', `file:${picturePath}`]);
+  // protocol name or a dash. '-f image2 -pattern_type none' makes the image reader open that
+  // one file: by default it reads '%d' in a name as a numbered pattern (job%d -> job1), so it
+  // could open a file the job-folder check never saw. `loop` still repeats the one frame.
+  const inputs = paths.picturePaths.flatMap((picturePath) => ['-f', 'image2', '-pattern_type', 'none', '-i', `file:${picturePath}`]);
   const encoder = plan.encoder;
   const args = [
     // No reading from standard input, errors only, never overwrite.

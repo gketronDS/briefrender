@@ -51,7 +51,8 @@ test('the argument list is exactly this', () => {
   const invocation = buildFfmpegInvocation(plan, SAMPLE_PATHS);
   assert.deepStrictEqual(invocation.args, [
     '-nostdin', '-hide_banner', '-loglevel', 'error', '-n',
-    '-i', 'file:/job/assets/a.png', '-i', 'file:/job/assets/b.png',
+    '-f', 'image2', '-pattern_type', 'none', '-i', 'file:/job/assets/a.png',
+    '-f', 'image2', '-pattern_type', 'none', '-i', 'file:/job/assets/b.png',
     '-filter_complex_script', '/work/graph.txt',
     '-map', '[video]', '-an',
     '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-tune', 'stillimage', '-pix_fmt', 'yuv420p',
@@ -65,7 +66,7 @@ test('FFmpeg 7 and later read the graph file with -/filter_complex', () => {
   assert.equal(graphFileOptionFor('8.0'), '-/filter_complex');
   const plan = lowerManifest(sampleRenderManifest(), OUTPUT_SIZES['1080p']);
   const args = buildFfmpegInvocation(plan, SAMPLE_PATHS, '-/filter_complex').args;
-  assert.deepStrictEqual(args.slice(9, 11), ['-/filter_complex', '/work/graph.txt']);
+  assert.deepStrictEqual(args.slice(17, 19), ['-/filter_complex', '/work/graph.txt']);
 });
 
 test('text files and the graph are returned as files', () => {
