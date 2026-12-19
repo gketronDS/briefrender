@@ -260,6 +260,18 @@ test('narration the font cannot draw is refused when captions are burned in', ()
   assert.ok(issue.message.endsWith('cannot draw: U+1F600 😀, U+4E2D 中; edit the narration, or render with --no-burned-captions.'), issue.message);
 });
 
+test('narration with 100,000 characters the font lacks is refused quickly in a short sentence', () => {
+  const characters = Array.from({ length: 100_000 }, (_, index) => String.fromCodePoint(0x20000 + index));
+  const startedAt = performance.now();
+  const issue = onlyIssue(compile({ ...charts, plan: withNarration(characters.join('')) }));
+  const elapsedMs = performance.now() - startedAt;
+  assert.equal(issue.code, 'uncovered_characters');
+  assert.ok(issue.message.endsWith('U+20009 \u{20009} and 99990 more; edit the narration, or render with --no-burned-captions.'), issue.message.slice(0, 500));
+  assert.ok(issue.message.length < 400, `${issue.message.length} characters`);
+  // A generous bound so a slow, shared machine does not fail it.
+  assert.ok(elapsedMs < 2000, `took ${elapsedMs} ms`);
+});
+
 test('narration the font cannot draw is accepted when captions are sidecar files only', () => {
   const manifest = readyManifest(compile({ ...charts, plan: withNarration('Up 😀 中') }, { burnedCaptions: false, watermarkText: null }));
   assert.equal(manifest.captions.cues[0]?.lines[0]?.text, 'Up 😀 中');
