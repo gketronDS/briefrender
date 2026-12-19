@@ -84,6 +84,20 @@ export class GatewayError extends Error {
   }
 }
 
+// Errors raised before a request is handed to a provider: the request cost
+// nothing and used no tokens. Every other error may have reached the provider.
+const CODES_RAISED_BEFORE_SENDING: readonly GatewayErrorCode[] = [
+  'no_scripted_reply',
+  'cache_corrupt',
+  'over_approved_budget',
+  'too_large',
+  'unknown_model',
+];
+
+export function failedBeforeSending(error: unknown): boolean {
+  return error instanceof GatewayError && CODES_RAISED_BEFORE_SENDING.includes(error.code);
+}
+
 // The exact Messages API body this code sends for a request.
 export interface MessagesRequestBody {
   model: string;

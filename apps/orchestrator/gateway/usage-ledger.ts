@@ -3,6 +3,7 @@
 import {
   GatewayError,
   ZERO_USAGE,
+  failedBeforeSending,
   type JsonRequest,
   type ModelGateway,
   type ModelReply,
@@ -33,7 +34,9 @@ export function createUsageLedger(): UsageLedger {
   return { records: [] };
 }
 
-// Writes one record per request, answered or failed. A failed request that
+// Writes one record per request that was sent, answered or failed. A request
+// refused before it left the machine (see `failedBeforeSending`) cost nothing
+// and leaves no record. A failed request that
 // carries usage (a reply arrived but could not be used) is recorded with it.
 // One that carries none is recorded with zero usage and `usageKnown: false`.
 // Errors are rethrown unchanged.
@@ -58,6 +61,7 @@ export function withUsageLedger(
   }
 
   function recordFailure(request: TextRequest, error: unknown): void {
+    if (failedBeforeSending(error)) return;
     const billedUsage = error instanceof GatewayError ? error.usage : null;
     ledger.records.push({
       stage: request.stage,
@@ -103,7 +107,7 @@ export function withUsageLedger(
 export interface StageCostRow {
   stage: PlanStage;
   model: string;
-  // Includes failed requests: they were sent.
+  // Includes failed requests that may have reached the provider; requests refused before sending are not recorded.
   requestsSent: number;
   failedRequests: number;
   // Failed requests that reported no usage, so their cost is missing from `costUsd`.

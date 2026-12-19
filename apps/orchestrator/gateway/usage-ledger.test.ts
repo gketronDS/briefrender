@@ -1,5 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { withBudgetGuard } from './budget-guard.ts';
+import { withReplyCache } from './reply-cache.ts';
+import { createScriptedGateway } from './scripted-gateway.ts';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { GatewayError, ZERO_USAGE, type ModelGateway, type ModelReply, type TextRequest, type TokenUsage } from './model-gateway.ts';
 import { PRICE_TABLE } from './model-prices.ts';
 import {
@@ -191,4 +197,52 @@ test('formatCostTable adds one line for failed requests of unknown cost', () => 
   const knownFailure = record({ outcome: 'failed', usageKnown: true });
   const noWarning = formatCostTable(stageCostRows([knownFailure]), PRICE_TABLE);
   assert.equal(noWarning.length, 4);
+});
+
+test('a request refused before sending leaves no record', async () => {
+  const error = new GatewayError('over_approved_budget', 'Not approved.');
+  const ledger = createUsageLedger();
+
+  await assert.rejects(withUsageLedger(gatewayFailingWith(error), ledger).sendText(request), (thrown) => thrown === error);
+
+  assert.deepEqual(ledger.records, []);
+});
+
+test('a failed send that may have reached the provider is still recorded', async () => {
+  const ledger = createUsageLedger();
+
+  await assert.rejects(
+    withUsageLedger(gatewayFailingWith(new GatewayError('provider_error', 'HTTP 529.')), ledger).sendText(request),
+  );
+
+  assert.equal(ledger.records.length, 1);
+  assert.equal(ledger.records[0]?.outcome, 'failed');
+  assert.equal(ledger.records[0]?.usageKnown, false);
+});
+
+test('ledger over cache over guard: a refused second request is not counted as sent or as possibly billed', async (t) => {
+  const cacheDir = await mkdtemp(join(tmpdir(), 'ledger-composition-test-'));
+  t.after(() => rm(cacheDir, { recursive: true, force: true }));
+  const otherRequest: TextRequest = { ...request, label: 'scn_03', prompt: 'Say something else.' };
+  const scripted = createScriptedGateway([
+    { prompt: request.prompt, reply: 'one' },
+    { prompt: otherRequest.prompt, reply: 'two' },
+  ]);
+  const ledger = createUsageLedger();
+  const gateway = withUsageLedger(
+    withReplyCache(withBudgetGuard(scripted, { maxRequests: 1, maxCostUsd: 100 }), cacheDir),
+    ledger,
+  );
+
+  await gateway.sendText(request);
+  await assert.rejects(
+    gateway.sendText(otherRequest),
+    (error) => error instanceof GatewayError && error.code === 'over_approved_budget',
+  );
+
+  assert.equal(ledger.records.length, 1);
+  const lines = formatCostTable(stageCostRows(ledger.records), PRICE_TABLE);
+  assert.equal(lines.some((line) => line.includes('may have been billed')), false);
+  assert.equal(stageCostRows(ledger.records)[0]?.requestsSent, 1);
+  assert.match(lines[2] ?? '', /^Total {26}1 /);
 });

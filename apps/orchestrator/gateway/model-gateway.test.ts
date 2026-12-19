@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import * as z from 'zod';
 import {
   GatewayError,
+  failedBeforeSending,
   canonicalJson,
   parseJsonReply,
   requestBody,
@@ -96,4 +97,24 @@ test('canonicalJson refuses values that are not plain JSON data', () => {
   assert.throws(() => canonicalJson({ toJSON: () => 1 }));
   assert.throws(() => canonicalJson([1, , 3]));
   assert.equal(canonicalJson(Object.create(null)), '{}');
+});
+
+test('failedBeforeSending is true only for the five codes raised before sending', () => {
+  const beforeSending = ['no_scripted_reply', 'cache_corrupt', 'over_approved_budget', 'too_large', 'unknown_model'] as const;
+  for (const code of beforeSending) {
+    assert.equal(failedBeforeSending(new GatewayError(code, 'Refused.')), true, code);
+  }
+  const mayHaveReachedProvider = [
+    'invalid_reply',
+    'refused',
+    'provider_error',
+    'timeout',
+    'network_error',
+    'cache_write_failed',
+  ] as const;
+  for (const code of mayHaveReachedProvider) {
+    assert.equal(failedBeforeSending(new GatewayError(code, 'Failed.')), false, code);
+  }
+  assert.equal(failedBeforeSending(new Error('boom')), false);
+  assert.equal(failedBeforeSending('not an error'), false);
 });
