@@ -57,6 +57,7 @@ export type GatewayErrorCode =
   | 'timeout'
   | 'network_error'
   | 'cache_corrupt'
+  | 'cache_write_failed'
   | 'over_approved_budget'
   | 'too_large'
   | 'unknown_model';
@@ -66,16 +67,20 @@ export type GatewayErrorCode =
 export class GatewayError extends Error {
   readonly code: GatewayErrorCode;
   readonly requestLabel: string | null;
+  // Set when a reply arrived and was billed before the failure: the tokens it
+  // used. Null when nothing is known about what the failed request cost.
+  readonly usage: TokenUsage | null;
 
   constructor(
     code: GatewayErrorCode,
     message: string,
-    options?: ErrorOptions & { requestLabel?: string },
+    options?: ErrorOptions & { requestLabel?: string; usage?: TokenUsage | null },
   ) {
     super(message, options);
     this.name = 'GatewayError';
     this.code = code;
     this.requestLabel = options?.requestLabel ?? null;
+    this.usage = options?.usage ?? null;
   }
 }
 

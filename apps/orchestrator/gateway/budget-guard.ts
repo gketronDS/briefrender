@@ -9,13 +9,29 @@ import {
   type ModelGateway,
   type ModelReply,
   type TextRequest,
+  type TokenUsage,
 } from './model-gateway.ts';
 import { PRICE_TABLE, costUsd, type PriceTable } from './model-prices.ts';
-import { MAX_REQUEST_INPUT_TOKENS, ceilingCostUsd, estimateInputTokens } from './token-estimate.ts';
+import { MAX_REQUEST_INPUT_TOKENS, ceilingCostUsd, maxInputTokens } from './token-estimate.ts';
 
 export interface ApprovedBudget {
   maxRequests: number;
   maxCostUsd: number;
+}
+
+function isUsableCost(amount: number): boolean {
+  return Number.isFinite(amount) && amount >= 0;
+}
+
+// Every limit below is checked as "x > limit", and any comparison with NaN is
+// false, so a limit that is not a real number would let everything through.
+function assertUsableBudget(budget: ApprovedBudget): void {
+  if (!Number.isInteger(budget.maxRequests) || budget.maxRequests < 0) {
+    throw new Error(`The approved number of requests must be a whole number of 0 or more, not ${budget.maxRequests}.`);
+  }
+  if (!isUsableCost(budget.maxCostUsd)) {
+    throw new Error(`The approved cost must be a finite number of dollars, 0 or more, not ${budget.maxCostUsd}.`);
+  }
 }
 
 export function withBudgetGuard(
@@ -23,24 +39,31 @@ export function withBudgetGuard(
   budget: ApprovedBudget,
   table: PriceTable = PRICE_TABLE,
 ): ModelGateway {
+  assertUsableBudget(budget);
+
   let requestsSent = 0;
-  // Dollars paid for replies that have arrived.
+  // Dollars for requests that have finished, whether they succeeded or failed.
   let spentUsd = 0;
   // The ceiling of each request still waiting for its reply. Narration calls
   // can run at the same time, so without this a second request would not see
   // the first one's cost and both could pass a budget that fits only one.
   let reservedUsd = 0;
+  // Set when a reply cost more than its ceiling; every later send is refused.
+  let stoppedBecause: string | null = null;
 
   // Throws if the request must not go out; otherwise reserves its place in the
-  // budget. Returns the reserved ceiling so the caller can release it.
+  // budget. Returns the reserved ceiling so the caller can settle it.
   function reserveBudgetFor(request: TextRequest): number {
+    if (stoppedBecause !== null) {
+      throw new GatewayError('over_approved_budget', stoppedBecause, { requestLabel: request.label });
+    }
     const body = requestBody(request);
 
-    const estimatedInputTokens = estimateInputTokens(body);
-    if (estimatedInputTokens > MAX_REQUEST_INPUT_TOKENS) {
+    const largestPossibleInputTokens = maxInputTokens(body);
+    if (largestPossibleInputTokens > MAX_REQUEST_INPUT_TOKENS) {
       throw new GatewayError(
         'too_large',
-        `The request "${request.label}" is about ${estimatedInputTokens} tokens, over the limit of ${MAX_REQUEST_INPUT_TOKENS}. Split the deck into smaller decks and run each one.`,
+        `The request "${request.label}" could be up to ${largestPossibleInputTokens} tokens, over the limit of ${MAX_REQUEST_INPUT_TOKENS}. Split the deck into smaller decks and run each one.`,
         { requestLabel: request.label },
       );
     }
@@ -55,10 +78,11 @@ export function withBudgetGuard(
         { requestLabel: request.label },
       );
     }
-    if (spentUsd + reservedUsd + ceilingUsd > budget.maxCostUsd) {
+    const possibleTotalUsd = spentUsd + reservedUsd + ceilingUsd;
+    if (possibleTotalUsd > budget.maxCostUsd) {
       throw new GatewayError(
         'over_approved_budget',
-        `Sending "${request.label}" could bring the cost to $${(spentUsd + reservedUsd + ceilingUsd).toFixed(4)}, past the approved $${budget.maxCostUsd.toFixed(4)}. Nothing was sent.`,
+        `Sending "${request.label}" could bring the cost to $${possibleTotalUsd.toFixed(4)}, past the approved $${budget.maxCostUsd.toFixed(4)}. Nothing was sent.`,
         { requestLabel: request.label },
       );
     }
@@ -68,21 +92,53 @@ export function withBudgetGuard(
     return ceilingUsd;
   }
 
-  // Runs one request: check and reserve, send, then swap the reservation for
-  // the actual cost. A failed send still counts as sent, since the provider
-  // may have started work, but its reservation is released.
+  // Turns the reservation into money spent. `usage` is what the request
+  // really used; without it the request may still have been billed, so the
+  // whole ceiling is counted as spent. Stops the run if the real cost passed
+  // the ceiling, since the estimate behind the ceiling was then wrong.
+  function settle(request: TextRequest, reservedCeilingUsd: number, usage: TokenUsage | null): number {
+    const actualUsd = usage === null ? Number.NaN : costUsd(request.model, usage, table);
+    const costIsKnown = isUsableCost(actualUsd);
+
+    spentUsd += costIsKnown ? actualUsd : reservedCeilingUsd;
+    reservedUsd -= reservedCeilingUsd;
+
+    if (costIsKnown && actualUsd > reservedCeilingUsd && stoppedBecause === null) {
+      stoppedBecause =
+        `A reply for ${request.label} cost more than its estimated maximum ` +
+        `($${actualUsd.toFixed(4)} against $${reservedCeilingUsd.toFixed(4)}), ` +
+        'so the run was stopped before sending anything else.';
+    }
+    return actualUsd;
+  }
+
+  // Runs one request: check and reserve, send, then settle. A failed send
+  // still counts as sent and as spent: the provider may have billed it.
   async function guarded<Reply>(
     request: TextRequest,
     send: () => Promise<ModelReply<Reply>>,
   ): Promise<ModelReply<Reply>> {
-    const reservedForThisRequest = reserveBudgetFor(request);
+    const reservedCeilingUsd = reserveBudgetFor(request);
+
+    let reply: ModelReply<Reply>;
     try {
-      const reply = await send();
-      spentUsd += costUsd(request.model, reply.usage, table);
-      return reply;
-    } finally {
-      reservedUsd -= reservedForThisRequest;
+      reply = await send();
+    } catch (error) {
+      const billedUsage = error instanceof GatewayError ? error.usage : null;
+      settle(request, reservedCeilingUsd, billedUsage);
+      throw error;
     }
+
+    const actualUsd = settle(request, reservedCeilingUsd, reply.usage);
+    if (!isUsableCost(actualUsd)) {
+      // settle() has already counted the whole ceiling as spent.
+      throw new GatewayError(
+        'invalid_reply',
+        `The reply to request "${request.label}" reported token counts that are not usable numbers, so its cost is unknown.`,
+        { requestLabel: request.label },
+      );
+    }
+    return reply;
   }
 
   return {

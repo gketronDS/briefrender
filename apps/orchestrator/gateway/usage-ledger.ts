@@ -1,6 +1,15 @@
 // A record of every model call a run makes, and the cost table printed from it.
 
-import type { JsonRequest, ModelGateway, ModelReply, PlanStage, TextRequest, TokenUsage } from './model-gateway.ts';
+import {
+  GatewayError,
+  ZERO_USAGE,
+  type JsonRequest,
+  type ModelGateway,
+  type ModelReply,
+  type PlanStage,
+  type TextRequest,
+  type TokenUsage,
+} from './model-gateway.ts';
 import { PRICE_TABLE, costUsd, type PriceTable } from './model-prices.ts';
 
 export interface ModelCallRecord {
@@ -8,6 +17,10 @@ export interface ModelCallRecord {
   label: string;
   model: string;
   fromCache: boolean;
+  // A failed call may still have been billed.
+  outcome: 'ok' | 'failed';
+  // False for a failed call that reported no usage: its real cost is unknown and recorded as 0.
+  usageKnown: boolean;
   usage: TokenUsage;
   costUsd: number;
 }
@@ -20,8 +33,10 @@ export function createUsageLedger(): UsageLedger {
   return { records: [] };
 }
 
-// Writes one record per answered request. A request that fails is not
-// recorded here: nothing is known about what it cost.
+// Writes one record per request, answered or failed. A failed request that
+// carries usage (a reply arrived but could not be used) is recorded with it.
+// One that carries none is recorded with zero usage and `usageKnown: false`.
+// Errors are rethrown unchanged.
 export function withUsageLedger(
   inner: ModelGateway,
   ledger: UsageLedger,
@@ -35,8 +50,24 @@ export function withUsageLedger(
       label: request.label,
       model: request.model,
       fromCache: reply.fromCache,
+      outcome: 'ok',
+      usageKnown: true,
       usage: reply.usage,
       costUsd: cost,
+    });
+  }
+
+  function recordFailure(request: TextRequest, error: unknown): void {
+    const billedUsage = error instanceof GatewayError ? error.usage : null;
+    ledger.records.push({
+      stage: request.stage,
+      label: request.label,
+      model: request.model,
+      fromCache: false,
+      outcome: 'failed',
+      usageKnown: billedUsage !== null,
+      usage: billedUsage ?? ZERO_USAGE,
+      costUsd: billedUsage === null ? 0 : costUsd(request.model, billedUsage, table),
     });
   }
 
@@ -44,13 +75,25 @@ export function withUsageLedger(
     name: inner.name,
 
     async sendText(request: TextRequest): Promise<ModelReply<string>> {
-      const reply = await inner.sendText(request);
+      let reply: ModelReply<string>;
+      try {
+        reply = await inner.sendText(request);
+      } catch (error) {
+        recordFailure(request, error);
+        throw error;
+      }
       recordReply(request, reply);
       return reply;
     },
 
     async sendJson<T>(request: JsonRequest<T>): Promise<ModelReply<T>> {
-      const reply = await inner.sendJson(request);
+      let reply: ModelReply<T>;
+      try {
+        reply = await inner.sendJson(request);
+      } catch (error) {
+        recordFailure(request, error);
+        throw error;
+      }
       recordReply(request, reply);
       return reply;
     },
@@ -60,7 +103,11 @@ export function withUsageLedger(
 export interface StageCostRow {
   stage: PlanStage;
   model: string;
+  // Includes failed requests: they were sent.
   requestsSent: number;
+  failedRequests: number;
+  // Failed requests that reported no usage, so their cost is missing from `costUsd`.
+  failedRequestsOfUnknownCost: number;
   repliesFromCache: number;
   inputTokens: number;
   outputTokens: number;
@@ -84,6 +131,10 @@ export function stageCostRows(records: ModelCallRecord[]): StageCostRow[] {
       stage,
       model: firstRecord.model, // one model per stage in a run
       requestsSent: sentRecords.length,
+      failedRequests: stageRecords.filter((record) => record.outcome === 'failed').length,
+      failedRequestsOfUnknownCost: stageRecords.filter(
+        (record) => record.outcome === 'failed' && !record.usageKnown,
+      ).length,
       repliesFromCache: stageRecords.length - sentRecords.length,
       inputTokens: sum(sentRecords.map((record) => record.usage.inputTokens)),
       outputTokens: sum(sentRecords.map((record) => record.usage.outputTokens)),
@@ -137,5 +188,12 @@ export function formatCostTable(rows: StageCostRow[], table: PriceTable): string
     String(sum(rows.map((row) => row.outputTokens))),
     dollars(sum(rows.map((row) => row.costUsd))),
   ]);
-  return [tableLine(COLUMN_TITLES), ...rowLines, totalLine, `Prices: ${table.source}.`];
+  const unknownCostCount = sum(rows.map((row) => row.failedRequestsOfUnknownCost));
+  const warningLines = unknownCostCount === 0 ? [] : [unknownCostWarning(unknownCostCount)];
+  return [tableLine(COLUMN_TITLES), ...rowLines, totalLine, ...warningLines, `Prices: ${table.source}.`];
+}
+
+function unknownCostWarning(count: number): string {
+  if (count === 1) return '1 failed request may have been billed; its cost is not included.';
+  return `${count} failed requests may have been billed; their cost is not included.`;
 }

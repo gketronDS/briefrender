@@ -1,10 +1,18 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import * as z from 'zod';
-import { GatewayError, requestBody, type JsonRequest, type TextRequest } from './model-gateway.ts';
+import {
+  GatewayError,
+  ZERO_USAGE,
+  requestBody,
+  type JsonRequest,
+  type ModelGateway,
+  type TextRequest,
+  type TokenUsage,
+} from './model-gateway.ts';
 import { REPLY_CACHE_FORMAT, replyCacheKey, withReplyCache } from './reply-cache.ts';
 import { createScriptedGateway, type ScriptedCall } from './scripted-gateway.ts';
 
@@ -219,4 +227,95 @@ test('no temporary file is left after a write', async (t) => {
   const files = names.filter((name) => name.endsWith('.json') || name.endsWith('.tmp'));
   assert.equal(files.length, 1);
   assert.ok(files[0]?.endsWith('.json'));
+});
+
+test('a failed cache write is cache_write_failed, names the file, carries the usage and leaves no partial file', async (t) => {
+  const cacheDir = await freshCacheDir(t);
+  const billedUsage: TokenUsage = { inputTokens: 12, outputTokens: 3, cacheReadTokens: 0, cacheWriteTokens: 0 };
+  const inner: ModelGateway = {
+    name: 'scripted',
+    async sendText() {
+      return { value: 'A chart.', usage: billedUsage, fromCache: false };
+    },
+    async sendJson() {
+      throw new Error('not used');
+    },
+  };
+  const diskFull = new Error('ENOSPC: no space left on device');
+  // The seam: a writer that leaves half a file behind and then fails.
+  async function failingWriter(path: string): Promise<void> {
+    await writeFile(path, '{"format": "half');
+    throw diskFull;
+  }
+  const gateway = withReplyCache(inner, cacheDir, failingWriter);
+  const path = entryPath(cacheDir, 'scripted', textRequest);
+
+  await assert.rejects(gateway.sendText(textRequest), (error) => {
+    assert.ok(error instanceof GatewayError);
+    assert.equal(error.code, 'cache_write_failed');
+    assert.ok(error.message.includes(path));
+    assert.match(error.message, /received and paid for but could not be saved/);
+    assert.match(error.message, /ask for it again/);
+    assert.deepEqual(error.usage, billedUsage);
+    assert.equal(error.cause, diskFull);
+    return true;
+  });
+
+  const leftovers = (await readdir(cacheDir, { recursive: true })).filter((name) => name.endsWith('.json') || name.endsWith('.tmp'));
+  assert.deepEqual(leftovers, []);
+});
+
+test('a reply of the wrong kind from the inner gateway is invalid_reply and is not written', async (t) => {
+  const cacheDir = await freshCacheDir(t);
+  const brokenText: ModelGateway = {
+    name: 'scripted',
+    async sendText() {
+      return { value: 42 as unknown as string, usage: ZERO_USAGE, fromCache: false };
+    },
+    async sendJson<T>() {
+      return { value: { sentences: 'no' } as unknown as T, usage: ZERO_USAGE, fromCache: false };
+    },
+  };
+  const gateway = withReplyCache(brokenText, cacheDir);
+
+  await assert.rejects(gateway.sendText(textRequest), (error) => {
+    return error instanceof GatewayError && error.code === 'invalid_reply' && error.message.includes('el_1_2');
+  });
+  await assert.rejects(gateway.sendJson(jsonRequest), (error) => {
+    return error instanceof GatewayError && error.code === 'invalid_reply' && error.message.includes('scn_02');
+  });
+  assert.deepEqual(await readdir(cacheDir, { recursive: true }), []);
+});
+
+test('a cache folder that is really a file says so instead of advising to delete an entry', async (t) => {
+  const parent = await freshCacheDir(t);
+  const cacheDir = join(parent, 'cache');
+  await writeFile(cacheDir, 'not a folder');
+  const gateway = withReplyCache(scriptedFor([textRequest.prompt]), cacheDir);
+
+  await assert.rejects(gateway.sendText(textRequest), (error) => {
+    return (
+      error instanceof GatewayError &&
+      error.code === 'cache_corrupt' &&
+      /folder/.test(error.message) &&
+      !error.message.includes('delete it and run again')
+    );
+  });
+});
+
+test('an entry path that is a folder says so instead of advising to delete an entry file', async (t) => {
+  const cacheDir = await freshCacheDir(t);
+  const path = entryPath(cacheDir, 'scripted', textRequest);
+  await mkdir(path, { recursive: true });
+  const gateway = withReplyCache(scriptedFor([textRequest.prompt]), cacheDir);
+
+  await assert.rejects(gateway.sendText(textRequest), (error) => {
+    return (
+      error instanceof GatewayError &&
+      error.code === 'cache_corrupt' &&
+      error.message.includes(path) &&
+      /folder/.test(error.message) &&
+      !error.message.includes('delete it and run again')
+    );
+  });
 });

@@ -81,16 +81,27 @@ export function createAnthropicGateway(options: AnthropicGatewayOptions): ModelG
       );
     }
 
+    // From here on a message has arrived, so it has been billed: every
+    // failure below carries this usage, and the budget guard counts it.
+    // The API reports cache counts as null when caching was not used.
+    const usage: TokenUsage = {
+      inputTokens: message.usage.input_tokens,
+      outputTokens: message.usage.output_tokens,
+      cacheReadTokens: message.usage.cache_read_input_tokens ?? 0,
+      cacheWriteTokens: message.usage.cache_creation_input_tokens ?? 0,
+    };
+
     if (message.stop_reason === 'refusal') {
       throw new GatewayError('refused', `The model refused request "${request.label}".`, {
         requestLabel: request.label,
+        usage,
       });
     }
     if (message.stop_reason === 'max_tokens') {
       throw new GatewayError(
         'invalid_reply',
         `The reply to request "${request.label}" was cut off at ${request.maxTokens} tokens.`,
-        { requestLabel: request.label },
+        { requestLabel: request.label, usage },
       );
     }
 
@@ -99,17 +110,9 @@ export function createAnthropicGateway(options: AnthropicGatewayOptions): ModelG
       throw new GatewayError(
         'invalid_reply',
         `The reply to request "${request.label}" did not start with text.`,
-        { requestLabel: request.label },
+        { requestLabel: request.label, usage },
       );
     }
-
-    // The API reports cache counts as null when caching was not used.
-    const usage: TokenUsage = {
-      inputTokens: message.usage.input_tokens,
-      outputTokens: message.usage.output_tokens,
-      cacheReadTokens: message.usage.cache_read_input_tokens ?? 0,
-      cacheWriteTokens: message.usage.cache_creation_input_tokens ?? 0,
-    };
     return { text: firstBlock.text, usage };
   }
 
@@ -123,10 +126,24 @@ export function createAnthropicGateway(options: AnthropicGatewayOptions): ModelG
 
     async sendJson<T>(request: JsonRequest<T>): Promise<ModelReply<T>> {
       const { text, usage } = await sendOnce(request);
-      const value = parseJsonReply(request, text);
-      return { value, usage, fromCache: false };
+      return { value: parseBilledJsonReply(request, text, usage), usage, fromCache: false };
     },
   };
+}
+
+// `parseJsonReply` knows nothing about billing. A reply that arrived but cannot
+// be used was still paid for, so the error is rebuilt with the usage attached.
+function parseBilledJsonReply<T>(request: JsonRequest<T>, replyText: string, usage: TokenUsage): T {
+  try {
+    return parseJsonReply(request, replyText);
+  } catch (error) {
+    if (!(error instanceof GatewayError)) throw error;
+    throw new GatewayError(error.code, error.message, {
+      cause: error.cause,
+      requestLabel: request.label,
+      usage,
+    });
+  }
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {

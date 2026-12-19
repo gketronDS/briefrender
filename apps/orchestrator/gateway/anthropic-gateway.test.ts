@@ -279,3 +279,48 @@ test('a base URL that is empty or not http(s) is refused at construction', () =>
   assert.throws(make('ftp://127.0.0.1:9'), /base URL/);
   assert.throws(make('127.0.0.1:9'), /base URL/);
 });
+
+// A failure after a message arrived has been billed, so the error carries the usage.
+const BILLED_USAGE = { inputTokens: 10, outputTokens: 5, cacheReadTokens: 0, cacheWriteTokens: 0 };
+
+test('a reply cut off at max_tokens carries its usage', async () => {
+  const { gateway } = gatewayAnswering({ text: '{"sentences":["Cut', stopReason: 'max_tokens' });
+  const error = await rejection(gateway.sendJson(jsonRequest));
+  assert.deepEqual(error.usage, BILLED_USAGE);
+});
+
+test('a refusal carries its usage', async () => {
+  const { gateway } = gatewayAnswering({ text: '', stopReason: 'refusal' });
+  const error = await rejection(gateway.sendText(request));
+  assert.deepEqual(error.usage, BILLED_USAGE);
+});
+
+test('a first block that is not text carries its usage', async () => {
+  const fake = createFakeAnthropicFetch(() => ({ text: '', contentType: 'tool_use' }));
+  const gateway = createAnthropicGateway({ apiKey: FAKE_KEY, baseURL: FAKE_BASE_URL, fetch: fake.fetch });
+  const error = await rejection(gateway.sendText(request));
+  assert.deepEqual(error.usage, BILLED_USAGE);
+});
+
+test('a JSON reply that cannot be parsed or fails the schema carries its usage', async () => {
+  const notJson = gatewayAnswering({ text: 'not json at all' });
+  const notJsonError = await rejection(notJson.gateway.sendJson(jsonRequest));
+  assert.equal(notJsonError.code, 'invalid_reply');
+  assert.equal(notJsonError.requestLabel, 'scn_02');
+  assert.deepEqual(notJsonError.usage, BILLED_USAGE);
+
+  const wrongShape = gatewayAnswering({ text: '{"sentences":5}' });
+  const wrongShapeError = await rejection(wrongShape.gateway.sendJson(jsonRequest));
+  assert.equal(wrongShapeError.code, 'invalid_reply');
+  assert.deepEqual(wrongShapeError.usage, BILLED_USAGE);
+});
+
+test('failures with no usable message carry no usage', async () => {
+  const httpError = await rejection(gatewayAnswering({ status: 529 }).gateway.sendText(request));
+  assert.equal(httpError.usage, null);
+
+  const failing = (): Promise<Response> => Promise.reject(new TypeError('fetch failed'));
+  const gateway = createAnthropicGateway({ apiKey: FAKE_KEY, baseURL: FAKE_BASE_URL, fetch: failing });
+  const networkError = await rejection(gateway.sendText(request));
+  assert.equal(networkError.usage, null);
+});

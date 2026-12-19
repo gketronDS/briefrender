@@ -4,12 +4,13 @@ import { withBudgetGuard } from './budget-guard.ts';
 import {
   GatewayError,
   requestBody,
+  type GatewayErrorCode,
   type ModelGateway,
   type ModelReply,
   type TextRequest,
   type TokenUsage,
 } from './model-gateway.ts';
-import { MAX_REQUEST_INPUT_TOKENS, ceilingCostUsd } from './token-estimate.ts';
+import { MAX_REQUEST_INPUT_TOKENS, PROVIDER_OVERHEAD_TOKENS, ceilingCostUsd } from './token-estimate.ts';
 
 // A counting gateway that answers every request with the given usage.
 function countingGateway(usage: TokenUsage) {
@@ -22,6 +23,17 @@ function countingGateway(usage: TokenUsage) {
   return { gateway, counter };
 }
 
+// A counting gateway whose every request fails, with usage on the error or without.
+function failingGateway(code: GatewayErrorCode, usage: TokenUsage | null) {
+  const counter = { sent: 0 };
+  async function fail(): Promise<never> {
+    counter.sent += 1;
+    throw new GatewayError(code, 'The send failed.', { usage });
+  }
+  const gateway: ModelGateway = { name: 'scripted', sendText: fail, sendJson: fail };
+  return { gateway, counter };
+}
+
 const request: TextRequest = {
   stage: 'narration',
   label: 'scn_01',
@@ -31,6 +43,7 @@ const request: TextRequest = {
 };
 
 const smallUsage: TokenUsage = { inputTokens: 100, outputTokens: 50, cacheReadTokens: 0, cacheWriteTokens: 0 };
+const smallUsageCostUsd = (100 * 2 + 50 * 10) / 1e6;
 
 function isGatewayError(code: string) {
   return (error: unknown) => error instanceof GatewayError && error.code === code;
@@ -50,9 +63,8 @@ test('refuses the request past maxRequests before sending', async () => {
 test("refuses when spent plus this request's ceiling passes maxCostUsd", async () => {
   const { gateway, counter } = countingGateway(smallUsage);
   const ceiling = ceilingCostUsd(requestBody(request));
-  const actualCostOfOneReply = (100 * 2 + 50 * 10) / 1e6;
   // Room for one ceiling on its own, but not for a ceiling on top of one paid reply.
-  const maxCostUsd = ceiling + actualCostOfOneReply / 2;
+  const maxCostUsd = ceiling + smallUsageCostUsd / 2;
   const guarded = withBudgetGuard(gateway, { maxRequests: 10, maxCostUsd });
 
   await guarded.sendText(request);
@@ -61,18 +73,32 @@ test("refuses when spent plus this request's ceiling passes maxCostUsd", async (
   assert.equal(counter.sent, 1);
 });
 
+test('a budget equal to the ceiling allows the request, one cent less refuses it', async () => {
+  const ceiling = ceilingCostUsd(requestBody(request));
+
+  const exact = countingGateway(smallUsage);
+  await withBudgetGuard(exact.gateway, { maxRequests: 1, maxCostUsd: ceiling }).sendText(request);
+  assert.equal(exact.counter.sent, 1);
+
+  const short = countingGateway(smallUsage);
+  const guarded = withBudgetGuard(short.gateway, { maxRequests: 1, maxCostUsd: ceiling - 0.01 });
+  await assert.rejects(guarded.sendText(request), isGatewayError('over_approved_budget'));
+  assert.equal(short.counter.sent, 0);
+});
+
 test('counts the actual usage of sent requests', async () => {
-  const usage: TokenUsage = { inputTokens: 100_000, outputTokens: 10_000, cacheReadTokens: 0, cacheWriteTokens: 0 };
-  const actualCostOfOneReply = (100_000 * 2 + 10_000 * 10) / 1e6; // $0.30
+  // Below the request's ceiling (about $0.0215), so the tripwire stays quiet.
+  const usage: TokenUsage = { inputTokens: 500, outputTokens: 1500, cacheReadTokens: 0, cacheWriteTokens: 0 };
+  const actualCostOfOneReply = (500 * 2 + 1500 * 10) / 1e6; // $0.016
   const ceiling = ceilingCostUsd(requestBody(request));
   const { gateway, counter } = countingGateway(usage);
   // Enough for two replies' actual cost plus one ceiling, but not for three replies plus a ceiling.
-  const maxCostUsd = 2 * actualCostOfOneReply + ceiling + 0.01;
+  const maxCostUsd = 2 * actualCostOfOneReply + ceiling + 0.001;
   const guarded = withBudgetGuard(gateway, { maxRequests: 10, maxCostUsd });
 
-  await guarded.sendText(request); // spent 0.30
-  await guarded.sendText(request); // 0.30 + ceiling passes; spent 0.60
-  await guarded.sendText(request); // 0.60 + ceiling passes; spent 0.90
+  await guarded.sendText(request); // spent 0.016
+  await guarded.sendText(request); // 0.016 + ceiling passes; spent 0.032
+  await guarded.sendText(request); // 0.032 + ceiling passes; spent 0.048
   await assert.rejects(guarded.sendText(request), isGatewayError('over_approved_budget'));
 
   assert.equal(counter.sent, 3);
@@ -81,12 +107,15 @@ test('counts the actual usage of sent requests', async () => {
 test('a request over MAX_REQUEST_INPUT_TOKENS is too_large', async () => {
   const { gateway, counter } = countingGateway(smallUsage);
   const guarded = withBudgetGuard(gateway, { maxRequests: 10, maxCostUsd: 1000 });
-  // 300,001 bytes / 3 rounds up to 100,001 tokens, plus overhead.
-  const hugeRequest = { ...request, prompt: 'a'.repeat(3 * MAX_REQUEST_INPUT_TOKENS + 1) };
+  // The bound is one token per byte plus the provider allowance.
+  const largestAllowedBytes = MAX_REQUEST_INPUT_TOKENS - PROVIDER_OVERHEAD_TOKENS; // 99,500
+  const hugeRequest = { ...request, prompt: 'a'.repeat(largestAllowedBytes + 1) };
 
   await assert.rejects(guarded.sendText(hugeRequest), isGatewayError('too_large'));
-
   assert.equal(counter.sent, 0);
+
+  await guarded.sendText({ ...request, prompt: 'a'.repeat(largestAllowedBytes) });
+  assert.equal(counter.sent, 1);
 });
 
 test('an unknown model is refused before sending', async () => {
@@ -103,6 +132,8 @@ test('requests started together cannot all pass a budget that fits one', async (
   const ceiling = ceilingCostUsd(requestBody(request));
   const guarded = withBudgetGuard(gateway, { maxRequests: 10, maxCostUsd: ceiling * 1.5 });
 
+  // This relies on the guard taking its reservation before its first `await`:
+  // the second call starts while the first is still waiting for its reply.
   const outcomes = await Promise.allSettled([guarded.sendText(request), guarded.sendText(request)]);
 
   assert.deepEqual(
@@ -115,4 +146,95 @@ test('requests started together cannot all pass a budget that fits one', async (
 test('the guard reports the name of the gateway it wraps', () => {
   const { gateway } = countingGateway(smallUsage);
   assert.equal(withBudgetGuard(gateway, { maxRequests: 1, maxCostUsd: 1 }).name, 'scripted');
+});
+
+test('a failed send keeps its ceiling counted', async () => {
+  const { gateway, counter } = failingGateway('invalid_reply', null);
+  const ceiling = ceilingCostUsd(requestBody(request));
+  // A budget of 2.5 ceilings: after two failed sends, a third ceiling no longer fits.
+  const guarded = withBudgetGuard(gateway, { maxRequests: 10, maxCostUsd: ceiling * 2.5 });
+
+  await assert.rejects(guarded.sendText(request), isGatewayError('invalid_reply'));
+  await assert.rejects(guarded.sendText(request), isGatewayError('invalid_reply'));
+  await assert.rejects(guarded.sendText(request), isGatewayError('over_approved_budget'));
+
+  assert.equal(counter.sent, 2);
+});
+
+test('a failed send that reports usage counts its actual cost', async () => {
+  const { gateway, counter } = failingGateway('invalid_reply', smallUsage);
+  const ceiling = ceilingCostUsd(requestBody(request));
+  // Each failed send costs $0.0007 in fact, so many fit; counting the whole
+  // ceiling instead would stop the run after the first.
+  const guarded = withBudgetGuard(gateway, { maxRequests: 10, maxCostUsd: ceiling * 1.5 });
+
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    await assert.rejects(guarded.sendText(request), isGatewayError('invalid_reply'));
+  }
+
+  assert.equal(counter.sent, 5);
+});
+
+test('a failed send counts toward maxRequests', async () => {
+  const { gateway, counter } = failingGateway('timeout', null);
+  const guarded = withBudgetGuard(gateway, { maxRequests: 2, maxCostUsd: 1000 });
+
+  await assert.rejects(guarded.sendText(request), isGatewayError('timeout'));
+  await assert.rejects(guarded.sendText(request), isGatewayError('timeout'));
+  await assert.rejects(guarded.sendText(request), isGatewayError('over_approved_budget'));
+
+  assert.equal(counter.sent, 2);
+});
+
+test('a budget that is not a usable number is refused up front', () => {
+  const { gateway } = countingGateway(smallUsage);
+  const badBudgets = [
+    { maxRequests: Number.NaN, maxCostUsd: 1 },
+    { maxRequests: 1.5, maxCostUsd: 1 },
+    { maxRequests: -1, maxCostUsd: 1 },
+    { maxRequests: 1, maxCostUsd: Number.NaN },
+    { maxRequests: 1, maxCostUsd: Number.POSITIVE_INFINITY },
+    { maxRequests: 1, maxCostUsd: -0.5 },
+  ];
+  for (const badBudget of badBudgets) {
+    assert.throws(() => withBudgetGuard(gateway, badBudget), /approved|budget/i, JSON.stringify(badBudget));
+  }
+  // Zero is a number a person may mean ("send nothing").
+  assert.doesNotThrow(() => withBudgetGuard(gateway, { maxRequests: 0, maxCostUsd: 0 }));
+});
+
+test('a reply whose cost is not a number is invalid_reply and its ceiling stays counted', async () => {
+  const nanUsage: TokenUsage = { ...smallUsage, inputTokens: Number.NaN };
+  const { gateway, counter } = countingGateway(nanUsage);
+  const ceiling = ceilingCostUsd(requestBody(request));
+  const guarded = withBudgetGuard(gateway, { maxRequests: 10, maxCostUsd: ceiling * 1.5 });
+
+  await assert.rejects(guarded.sendText(request), (error) => {
+    return error instanceof GatewayError && error.code === 'invalid_reply' && error.message.includes('scn_01');
+  });
+  // The ceiling was moved into spent, so a second ceiling no longer fits.
+  await assert.rejects(guarded.sendText(request), isGatewayError('over_approved_budget'));
+
+  assert.equal(counter.sent, 1);
+});
+
+test('a reply that costs more than its ceiling stops every later send', async () => {
+  const expensiveUsage: TokenUsage = { ...smallUsage, inputTokens: 1_000_000 }; // $2 against a ceiling of about $0.03
+  const { gateway, counter } = countingGateway(expensiveUsage);
+  // The money budget is generous, so only the tripwire can stop the run.
+  const guarded = withBudgetGuard(gateway, { maxRequests: 10, maxCostUsd: 1000 });
+
+  const reply = await guarded.sendText(request);
+  assert.equal(reply.value, 'ok'); // the reply itself is still returned
+
+  await assert.rejects(guarded.sendText(request), (error) => {
+    return (
+      error instanceof GatewayError &&
+      error.code === 'over_approved_budget' &&
+      /A reply for scn_01 cost more than its estimated maximum \(\$2\.\d+ against \$0\.\d+\), so the run was stopped before sending anything else\./.test(
+        error.message,
+      )
+    );
+  });
+  assert.equal(counter.sent, 1);
 });

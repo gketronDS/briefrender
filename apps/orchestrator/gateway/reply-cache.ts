@@ -48,7 +48,19 @@ const cacheEntrySchema = z.object({
   }),
 });
 
-export function withReplyCache(inner: ModelGateway, cacheDir: string): ModelGateway {
+// How a file is written. A parameter only so a test can make a write fail;
+// the real command always uses the default.
+export type WriteTextFile = (path: string, text: string) => Promise<void>;
+
+function writeUtf8File(path: string, text: string): Promise<void> {
+  return writeFile(path, text, 'utf8');
+}
+
+export function withReplyCache(
+  inner: ModelGateway,
+  cacheDir: string,
+  writeTextFile: WriteTextFile = writeUtf8File,
+): ModelGateway {
   function entryPathFor(key: string): string {
     return join(cacheDir, key.slice(0, 2), `${key}.json`);
   }
@@ -57,6 +69,15 @@ export function withReplyCache(inner: ModelGateway, cacheDir: string): ModelGate
     return new GatewayError(
       'cache_corrupt',
       `The saved reply at ${path} is not usable (${reason}); delete it and run again.`,
+      { requestLabel: request.label },
+    );
+  }
+
+  // A folder where a file should be, or a file where a folder should be.
+  function blockedPath(path: string, request: TextRequest): GatewayError {
+    return new GatewayError(
+      'cache_corrupt',
+      `The saved-reply location ${path} cannot be used: part of that path is a file where a folder is needed, or a folder where a file is needed. Move it out of the way and run again.`,
       { requestLabel: request.label },
     );
   }
@@ -72,6 +93,7 @@ export function withReplyCache(inner: ModelGateway, cacheDir: string): ModelGate
       fileText = await readFile(path, 'utf8');
     } catch (error) {
       if (isMissingFile(error)) return null;
+      if (isFolderMixUp(error)) throw blockedPath(path, request);
       throw corrupt(path, request, 'it could not be read');
     }
 
@@ -95,22 +117,27 @@ export function withReplyCache(inner: ModelGateway, cacheDir: string): ModelGate
   }
 
   // Write to a temporary name in the same folder, then rename: a reader sees
-  // either no file or the whole file, never half of one.
+  // either no file or the whole file, never half of one. By now the reply has
+  // been received and billed, so a failure here says so and carries the usage.
   async function writeEntry(
     path: string,
+    request: TextRequest,
     body: MessagesRequestBody,
-    value: unknown,
-    usage: TokenUsage,
+    reply: ModelReply<unknown>,
   ): Promise<void> {
-    const entry = { format: REPLY_CACHE_FORMAT, gateway: inner.name, request: body, value, usage };
+    const entry = { format: REPLY_CACHE_FORMAT, gateway: inner.name, request: body, value: reply.value, usage: reply.usage };
     const temporaryPath = `${path}.${randomUUID()}.tmp`;
-    await mkdir(dirname(path), { recursive: true });
     try {
-      await writeFile(temporaryPath, JSON.stringify(entry), 'utf8');
+      await mkdir(dirname(path), { recursive: true });
+      await writeTextFile(temporaryPath, JSON.stringify(entry));
       await rename(temporaryPath, path);
     } catch (error) {
       await rm(temporaryPath, { force: true });
-      throw error;
+      throw new GatewayError(
+        'cache_write_failed',
+        `The reply to request "${request.label}" was received and paid for but could not be saved to ${path}, so running again will ask for it again.`,
+        { cause: error, requestLabel: request.label, usage: reply.usage },
+      );
     }
   }
 
@@ -128,7 +155,8 @@ export function withReplyCache(inner: ModelGateway, cacheDir: string): ModelGate
       }
 
       const reply = await inner.sendText(request);
-      await writeEntry(path, body, reply.value, reply.usage);
+      if (typeof reply.value !== 'string') throw unusableReply(request, 'it is not text', reply.usage);
+      await writeEntry(path, request, body, reply);
       return { ...reply, fromCache: false };
     },
 
@@ -146,7 +174,10 @@ export function withReplyCache(inner: ModelGateway, cacheDir: string): ModelGate
       }
 
       const reply = await inner.sendJson(request);
-      await writeEntry(path, body, reply.value, reply.usage);
+      if (!request.schema.safeParse(reply.value).success) {
+        throw unusableReply(request, `it does not match the shape ${request.schemaName}`, reply.usage);
+      }
+      await writeEntry(path, request, body, reply);
       return { ...reply, fromCache: false };
     },
   };
@@ -154,4 +185,17 @@ export function withReplyCache(inner: ModelGateway, cacheDir: string): ModelGate
 
 function isMissingFile(error: unknown): boolean {
   return error instanceof Error && 'code' in error && error.code === 'ENOENT';
+}
+
+function isFolderMixUp(error: unknown): boolean {
+  return error instanceof Error && 'code' in error && (error.code === 'ENOTDIR' || error.code === 'EISDIR');
+}
+
+// The inner gateway answered, but with something that must not be saved:
+// writing it would plant a corrupt entry. The reply was billed, so usage is kept.
+function unusableReply(request: TextRequest, reason: string, usage: TokenUsage): GatewayError {
+  return new GatewayError('invalid_reply', `The reply to request "${request.label}" was not saved: ${reason}.`, {
+    requestLabel: request.label,
+    usage,
+  });
 }

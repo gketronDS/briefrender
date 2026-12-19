@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { ModelGateway, ModelReply, TextRequest, TokenUsage } from './model-gateway.ts';
+import { GatewayError, ZERO_USAGE, type ModelGateway, type ModelReply, type TextRequest, type TokenUsage } from './model-gateway.ts';
 import { PRICE_TABLE } from './model-prices.ts';
 import {
   createUsageLedger,
@@ -41,6 +41,8 @@ test('records one call with its cost', async () => {
   assert.equal(record?.label, 'scn_02');
   assert.equal(record?.model, 'claude-sonnet-5-5');
   assert.equal(record?.fromCache, false);
+  assert.equal(record?.outcome, 'ok');
+  assert.equal(record?.usageKnown, true);
   assert.deepEqual(record?.usage, usage);
   assert.equal(record?.costUsd, (1000 * 2 + 500 * 10) / 1e6);
 });
@@ -55,19 +57,49 @@ test('a reply from the cache costs 0 and is marked', async () => {
   assert.equal(ledger.records[0]?.costUsd, 0);
 });
 
-test('a failed call records nothing', async () => {
-  const failing: ModelGateway = {
+function gatewayFailingWith(error: Error): ModelGateway {
+  return {
     name: 'scripted',
     async sendText() {
-      throw new Error('boom');
+      throw error;
     },
     async sendJson() {
-      throw new Error('boom');
+      throw error;
     },
   };
+}
+
+test('a failed call with usage is recorded with that usage and its cost, and rethrown unchanged', async () => {
+  const error = new GatewayError('invalid_reply', 'Bad JSON.', { usage });
   const ledger = createUsageLedger();
-  await assert.rejects(withUsageLedger(failing, ledger).sendText(request), /boom/);
-  assert.equal(ledger.records.length, 0);
+
+  await assert.rejects(withUsageLedger(gatewayFailingWith(error), ledger).sendText(request), (thrown) => thrown === error);
+
+  assert.equal(ledger.records.length, 1);
+  const [failed] = ledger.records;
+  assert.equal(failed?.outcome, 'failed');
+  assert.equal(failed?.usageKnown, true);
+  assert.deepEqual(failed?.usage, usage);
+  assert.equal(failed?.costUsd, (1000 * 2 + 500 * 10) / 1e6);
+});
+
+test('a failed call without usage is recorded with zero usage, cost 0 and usageKnown false', async () => {
+  const error = new GatewayError('timeout', 'No answer.');
+  const ledger = createUsageLedger();
+
+  await assert.rejects(withUsageLedger(gatewayFailingWith(error), ledger).sendText(request), (thrown) => thrown === error);
+
+  const [failed] = ledger.records;
+  assert.equal(failed?.outcome, 'failed');
+  assert.equal(failed?.usageKnown, false);
+  assert.deepEqual(failed?.usage, ZERO_USAGE);
+  assert.equal(failed?.costUsd, 0);
+});
+
+test('an error that is not a GatewayError is recorded as a failure with unknown usage', async () => {
+  const ledger = createUsageLedger();
+  await assert.rejects(withUsageLedger(gatewayFailingWith(new Error('boom')), ledger).sendText(request), /boom/);
+  assert.equal(ledger.records[0]?.usageKnown, false);
 });
 
 function record(overrides: Partial<ModelCallRecord>): ModelCallRecord {
@@ -76,6 +108,8 @@ function record(overrides: Partial<ModelCallRecord>): ModelCallRecord {
     label: 'scn_01',
     model: 'claude-sonnet-5-5',
     fromCache: false,
+    outcome: 'ok',
+    usageKnown: true,
     usage,
     costUsd: 0.007,
     ...overrides,
@@ -125,4 +159,36 @@ test('formatCostTable prints the header, one row per stage, the total and the pr
     'Total                          2     1       3000       800         $0.0073',
     'Prices: Anthropic documentation (pricing), read 2026-12-18.',
   ]);
+});
+
+test('stageCostRows counts failed calls as sent and separately as failed', () => {
+  const rows = stageCostRows([
+    record({ label: 'scn_01' }),
+    record({ label: 'scn_02', outcome: 'failed', usageKnown: false, usage: ZERO_USAGE, costUsd: 0 }),
+    record({ label: 'scn_03', outcome: 'failed', usageKnown: true, costUsd: 0.007 }),
+  ]);
+
+  assert.equal(rows[0]?.requestsSent, 3);
+  assert.equal(rows[0]?.failedRequests, 2);
+  assert.equal(rows[0]?.failedRequestsOfUnknownCost, 1);
+});
+
+test('formatCostTable adds one line for failed requests of unknown cost', () => {
+  const failedUnknown = record({ outcome: 'failed', usageKnown: false, usage: ZERO_USAGE, costUsd: 0 });
+  const oneFailed = formatCostTable(stageCostRows([record({}), failedUnknown]), PRICE_TABLE);
+  assert.deepEqual(oneFailed, [
+    'Stage      Model               Sent  Cached  Input tok  Output tok  Cost',
+    'narration  claude-sonnet-5-5   2     0       1000       500         $0.0070',
+    'Total                          2     0       1000       500         $0.0070',
+    '1 failed request may have been billed; its cost is not included.',
+    'Prices: Anthropic documentation (pricing), read 2026-12-18.',
+  ]);
+
+  const twoFailed = formatCostTable(stageCostRows([failedUnknown, failedUnknown]), PRICE_TABLE);
+  assert.ok(twoFailed.includes('2 failed requests may have been billed; their cost is not included.'));
+
+  // A failed call whose usage is known adds no line: its cost is in the table.
+  const knownFailure = record({ outcome: 'failed', usageKnown: true });
+  const noWarning = formatCostTable(stageCostRows([knownFailure]), PRICE_TABLE);
+  assert.equal(noWarning.length, 4);
 });
