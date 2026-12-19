@@ -137,7 +137,8 @@ export function buildNarrationPrompt(
   });
 }
 
-// An unknown id echoed back is cut to this many code points.
+// An unknown id echoed back is cut to this many code points. The cut happens before tags
+// are neutralised, so an id that holds tags can come out a few characters longer.
 const ECHOED_ID_MAX_LENGTH = 100;
 
 // The first prompt plus the retry suffix. The unknown ids come from the model's own reply,
