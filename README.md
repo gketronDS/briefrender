@@ -148,3 +148,63 @@ The Python reference is `aacc` `dev` at 6b93724. This step keeps its rules, cons
 - Prompts keep the reference's Python formatting (`{'x_axis': None, ...}`, `10.0`, evidence text `None` for a missing value).
 - Pictures of charts are refused: reading them is not built yet.
 - LangGraph is used only to run the steps in order and report progress.
+
+## Render a video (pipeline step 3a)
+
+This turns a folder holding step 1's `deck.json` (with slide pictures) and step 2's `plan.json` into a video. It makes no model call and no network call, and it costs nothing.
+
+```
+npm run cli -- render <folder> [--size 1080p|720p] [--no-burned-captions] [--watermark <text>]
+```
+
+For example, from a deck to a video with the free stand-in plan:
+
+```
+npm run cli -- decompose path/to/deck.pptx --out path/to/job
+npm run cli -- plan path/to/job --stand-in
+npm run cli -- render path/to/job
+```
+
+It writes into the same folder, and never changes `deck.json` or `plan.json`:
+
+- `manifest.json`: everything the video shows, decided once in whole frames at 30 frames a second: each scene's first frame and frame count, its slide picture and where it sits in the frame, its camera segments (a start and an end view, in a straight line), and the caption cues with their exact line breaks and frames. The export reads only this file; the browser preview will read the same file through the same frame function.
+- `captions.vtt` and `captions.srt`: the same cues as sidecar files.
+- `video.mp4`: H.264, `yuv420p`, 30 frames a second, 1920x1080 (or 1280x720 with `--size 720p`), index at the front for web playback, no audio track. Made by exactly one FFmpeg run, then checked with ffprobe (frame count, size, rate, codec, pixel format) before it is kept.
+- `render-report.json`: the FFmpeg version and build configuration, the encoder and its settings, frames, length, wall-clock time and file size.
+
+Captions are cut from each scene's narration: at most 2 lines a cue, at most 42 characters and 35 em (measured with the font) a line, breaks between words, and a line that ends a sentence ends its cue. A word too long for one line is cut at the line's limit and continues on the next line, with no hyphen. Cues share the scene's frames by word count and fill it exactly; a scene with no narration has no captions. Captions are burned into the picture by default, because the video has no sound yet; `--no-burned-captions` keeps them in the sidecar files only. `--watermark <text>` draws the text in the bottom-right corner.
+
+Captions and the watermark use one committed font, Inter SemiBold (SIL Open Font License; see `packages/render/fonts/README.md`). There is no fallback font: drawn text with a character Inter lacks (an emoji, CJK) is refused, naming the characters. With `--no-burned-captions` the narration is not drawn, so it is not checked.
+
+You need FFmpeg 6.1 or later (`ffmpeg` and `ffprobe` on PATH) built with `libx264` and the filters `scale`, `pad`, `setsar`, `format`, `split`, `perspective`, `loop`, `settb`, `setpts`, `concat`, `drawbox` and `drawtext` (`sudo apt-get install ffmpeg`, or `brew install ffmpeg`). Nothing else is used in its place: a missing tool, encoder or filter is reported by name. The tests that export video need FFmpeg too, and fail with a plain sentence when it is absent.
+
+### Exit codes and refusals
+
+0 when the video was written, 1 when an input could not be read, the plan was refused, or the export failed, and 2 for bad usage.
+
+A refused plan prints `Cannot render: <n> problem(s) found. Nothing was written.` and one line per problem: a scene with no usable duration, a slide with no picture (run `decompose` with LibreOffice installed), a picture path that is not inside the folder, a picture that is missing or not a PNG, a plan made from another deck, characters the font cannot draw, a narration with more cues than its scene has frames, a watermark wider than its corner, or a video over the limits (60 scenes, 600 seconds, 1,000 camera segments). A failed export prints `Export failed: <reason> No video was written.`; the manifest and caption files stay, as they are correct without a video.
+
+### Known differences from the reference (step 3)
+
+The Python reference is `aacc` `dev` at 6b93724.
+
+- A slide that is not 16:9 is fitted and centred on `#1a1a2e`; the reference squashes it to 16:9.
+- No flat-colour stand-in: a scene whose slide has no picture is refused; the reference draws the canvas colour.
+- Render never changes `plan.json`; the reference overwrites durations and rescales moves from measured audio.
+- No voice and no audio track; the reference adds AAC audio or silence.
+- Captions exist (the reference has none): cut once by the compiler, burned in by default, also written as VTT and SRT.
+- Watermark only on request (`--watermark <text>`), in the pinned font, inside the bottom-right margin; the reference draws a fixed text with FFmpeg's default font on the free tier.
+- One FFmpeg run per video: no per-scene `.ts` segments, no segment cache, no concat demuxer.
+- The camera uses the reference's viewport and timeline rules exactly, but draws them with `perspective` to sub-pixel accuracy; `zoompan` rounds the window to whole input pixels (up to 7.5 px off at zoom 3.3 and 21.8 px at zoom 10, measured).
+- Each scene is exactly its frame count; the reference cut each segment with `-t <seconds>`.
+- Encoder settings are pinned (`veryfast`, crf 20, `stillimage`, `+faststart`, `-r 30`); the reference used libx264 defaults with `stillimage` into MPEG-TS.
+- Picture paths must be plain relative paths whose real path is inside the job folder; the reference falls back to finding a file by content hash.
+- The video is `video.mp4` in the job folder (the reference: `output.mp4`), with `manifest.json`, `captions.vtt`, `captions.srt` and `render-report.json` beside it.
+
+### Known limits (step 3a)
+
+- libx264 is GPL, and codec patents are a separate open question. Which FFmpeg build and codec the hosted service uses is the owner's decision before deploy.
+- FFmpeg kerns when it draws but lines are broken by unkerned widths, so a drawn line is up to 3.4 % narrower than measured (on the safe side).
+- The camera relies on `perspective` counting frames from 1. The marker export test pins this, so a new FFmpeg version must pass that test before it is used. On FFmpeg 7 and later the filter graph file is passed with `-/filter_complex`; this was tested only on FFmpeg 6.1.1.
+- Every drawn caption line is a filter, so long videos with many cues are slower: a 300 s video with 542 drawn lines took 94 s at 720p on 2 cores.
+- No audio.
