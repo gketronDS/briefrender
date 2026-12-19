@@ -3,6 +3,7 @@
 import { randomUUID } from 'node:crypto';
 import { appendFile, mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import type { BudgetGuardCount } from '../../orchestrator/gateway/budget-guard.ts';
 import type { ModelGateway } from '../../orchestrator/gateway/model-gateway.ts';
 import { PRICE_TABLE } from '../../orchestrator/gateway/model-prices.ts';
 import { stageCostRows } from '../../orchestrator/gateway/usage-ledger.ts';
@@ -72,7 +73,25 @@ function callRecordJson(record: ModelCallRecord) {
   };
 }
 
-export function costFileJson(gatewayName: ModelGateway['name'], approved: ApprovedRun | null, records: ModelCallRecord[]) {
+// What the budget guard counted against the approval. total_cost_usd adds up only the
+// costs that are known; this also counts the whole ceiling of every request whose cost
+// is not known (it failed without a usage report, or it was still in flight), so it is
+// never below what the provider can bill.
+function countedJson(counted: BudgetGuardCount) {
+  return {
+    requests_sent: counted.requestsSent,
+    requests_in_flight: counted.requestsInFlight,
+    cost_usd: counted.countedCostUsd,
+  };
+}
+
+// `approved` and `counted` are null for the free stand-in, which has no approval and no guard.
+export function costFileJson(
+  gatewayName: ModelGateway['name'],
+  approved: ApprovedRun | null,
+  counted: BudgetGuardCount | null,
+  records: ModelCallRecord[],
+) {
   const approvedJson =
     approved === null ? null : { digest: approved.digest, max_requests: approved.maxRequests, max_cost_usd: approved.maxCostUsd };
   return {
@@ -81,6 +100,7 @@ export function costFileJson(gatewayName: ModelGateway['name'], approved: Approv
     approved: approvedJson,
     stages: stageCostRows(records).map((row) => stageRowJson(row)),
     total_cost_usd: totalCostUsd(records),
+    counted_against_approval: counted === null ? null : countedJson(counted),
     calls: records.map((record) => callRecordJson(record)),
   };
 }

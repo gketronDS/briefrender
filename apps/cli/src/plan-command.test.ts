@@ -3,6 +3,7 @@
 // reach a model provider: the fake never calls the real fetch, and the key is not real.
 import assert from 'node:assert/strict';
 import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -19,12 +20,13 @@ import type { ReferenceRun } from '../../orchestrator/director/testing/reference
 import { createAnthropicGateway } from '../../orchestrator/gateway/anthropic-gateway.ts';
 import { withBudgetGuard } from '../../orchestrator/gateway/budget-guard.ts';
 import { GatewayError } from '../../orchestrator/gateway/model-gateway.ts';
+import { ceilingCostUsd } from '../../orchestrator/gateway/token-estimate.ts';
 import type { MessagesRequestBody } from '../../orchestrator/gateway/model-gateway.ts';
 import { createFakeAnthropicFetch } from '../../orchestrator/gateway/testing/fake-anthropic.ts';
 import type { FakeAnswer } from '../../orchestrator/gateway/testing/fake-anthropic.ts';
 import type { CliIo } from './cli.ts';
 import { runPlanCommand } from './plan-command.ts';
-import type { PlanEnvironment } from './plan-command.ts';
+import type { InterruptSignal, PlanEnvironment } from './plan-command.ts';
 
 const TEST_KEY = 'test-key-not-real';
 const KEY_ENV = { ANTHROPIC_API_KEY: TEST_KEY };
@@ -96,8 +98,18 @@ interface CostFile {
   approved: { digest: string; max_requests: number; max_cost_usd: number } | null;
   stages: { stage: string; replies_from_cache: number; requests_sent: number }[];
   total_cost_usd: number;
-  calls: { stage: string; outcome: string; usage_known: boolean; cost_usd: number; from_cache: boolean }[];
+  counted_against_approval: { requests_sent: number; requests_in_flight: number; cost_usd: number } | null;
+  calls: { stage: string; label: string; outcome: string; usage_known: boolean; cost_usd: number; from_cache: boolean }[];
 }
+
+type HistoryLine = CostFile & { outcome: string };
+
+async function readHistory(folder: string): Promise<HistoryLine[]> {
+  const historyText = await readFile(join(folder, 'plan-cost-history.jsonl'), 'utf8');
+  return historyText.trimEnd().split('\n').map((line) => JSON.parse(line) as HistoryLine);
+}
+
+const COUNTED_LINE_PATTERN = /^Counted against the approved limit: \$\d+\.\d{4} \(includes requests whose cost is not known\)$/m;
 
 async function readCostFile(folder: string): Promise<CostFile> {
   return JSON.parse(await readFile(join(folder, 'plan-cost.json'), 'utf8')) as CostFile;
@@ -304,6 +316,8 @@ test('--stand-in writes a labelled plan with no key and no network', async () =>
     assert.equal(costFile.gateway, 'free-stand-in');
     assert.equal(costFile.approved, null);
     assert.equal(costFile.total_cost_usd, 0);
+    // The stand-in has no budget guard, so nothing was counted against an approval.
+    assert.equal(costFile.counted_against_approval, null);
     assert.ok(captured.stdout().includes('not by a model'), captured.stdout());
     assert.ok(captured.stdout().includes('Cost: $0.0000'), captured.stdout());
   });
@@ -457,5 +471,268 @@ test('a deck whose id holds terminal control codes is refused before anything is
       assert.ok(!everythingPrinted.includes('HIDDEN'), `${modeArgs[0]} printed the deck id`);
       assert.equal(captured.stdout(), '', `${modeArgs[0]} printed to stdout before refusing`);
     }
+  });
+});
+
+test('a request of unknown cost is counted at its ceiling in both cost files and in one extra printed line', async () => {
+  await withDeckFolder(async (folder) => {
+    const run = await readReferenceRun('charts', 'standard');
+    const sceneTwoPrompt = run.calls.filter((call) => call.stage === 'narration')[1]?.prompt;
+    const failSceneTwo = (body: MessagesRequestBody): FakeAnswer | null => (promptOf(body) === sceneTwoPrompt ? { status: 529 } : null);
+    const digest = await previewDigest(folder);
+    const { fetch } = referenceFetch(run, failSceneTwo);
+    const captured = captureIo();
+
+    const exitCode = await runPlanCommand(['plan', folder, '--confirm-cost', digest], captured.io, environment(KEY_ENV, fetch));
+
+    assert.equal(exitCode, 1);
+    const costFile = await readCostFile(folder);
+    const counted = costFile.counted_against_approval;
+    assert.ok(counted !== null);
+    assert.equal(counted.requests_sent, 11);
+    assert.equal(counted.requests_in_flight, 0);
+    // The failed request is recorded at $0 in the total, and at its whole ceiling here.
+    assert.ok(counted.cost_usd > costFile.total_cost_usd, JSON.stringify(costFile));
+    const [historyLine] = await readHistory(folder);
+    assert.deepEqual(historyLine?.counted_against_approval, counted);
+    assert.match(captured.stdout(), COUNTED_LINE_PATTERN);
+  });
+});
+
+test('a clean real run counts what it spent and prints no extra line', async () => {
+  await withDeckFolder(async (folder) => {
+    const run = await readReferenceRun('charts', 'standard');
+    const digest = await previewDigest(folder);
+    const { fetch } = referenceFetch(run);
+    const captured = captureIo();
+
+    const exitCode = await runPlanCommand(['plan', folder, '--confirm-cost', digest], captured.io, environment(KEY_ENV, fetch));
+
+    assert.equal(exitCode, 0, captured.stderr());
+    const costFile = await readCostFile(folder);
+    assert.deepEqual(costFile.counted_against_approval, {
+      requests_sent: 11,
+      requests_in_flight: 0,
+      cost_usd: costFile.total_cost_usd,
+    });
+    assert.doesNotMatch(captured.stdout(), /Counted against/);
+  });
+});
+
+// Stands in for the process's signal handling: the test fires an interruption itself, so
+// no real signal is ever sent to the test process.
+// `whenRemoved`, if given, runs at the moment the command removes its listener.
+function fakeInterrupts(whenRemoved?: () => void) {
+  let listener: ((signal: InterruptSignal) => void) | null = null;
+  let removals = 0;
+  const onInterrupt: NonNullable<PlanEnvironment['onInterrupt']> = (newListener) => {
+    listener = newListener;
+    return () => {
+      removals += 1;
+      listener = null;
+      whenRemoved?.();
+    };
+  };
+  return {
+    onInterrupt,
+    // Returns false when no listener was registered: on a real process the signal would
+    // then have had Node's default effect and ended the process.
+    fire: (signal: InterruptSignal): boolean => {
+      if (listener === null) return false;
+      listener(signal);
+      return true;
+    },
+    isListening: () => listener !== null,
+    removals: () => removals,
+  };
+}
+
+// Answers from the reference run, except that the second request waits until the test
+// releases it. Counts every request that reaches it.
+function fetchHoldingSecondRequest(run: ReferenceRun) {
+  const reference = referenceFetch(run);
+  let releaseSecond = () => {};
+  const secondReleased = new Promise<void>((resolve) => (releaseSecond = resolve));
+  let reportSecondStarted = () => {};
+  const secondStarted = new Promise<void>((resolve) => (reportSecondStarted = resolve));
+  const bodies: MessagesRequestBody[] = [];
+
+  const heldFetch = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    bodies.push(JSON.parse(String(init?.body)) as MessagesRequestBody);
+    const requestCount = bodies.length;
+    if (requestCount === 2) {
+      reportSecondStarted();
+      await secondReleased;
+    }
+    return reference.fetch(input, init);
+  };
+  return {
+    fetch: heldFetch as typeof fetch,
+    bodies,
+    requestCount: () => bodies.length,
+    secondStarted,
+    releaseSecond: () => releaseSecond(),
+  };
+}
+
+// Lets every pending callback and timer of this turn run, so work that the released reply
+// would start has a chance to happen before the test looks.
+async function letPendingWorkRun(): Promise<void> {
+  for (let turn = 0; turn < 20; turn += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 1));
+  }
+}
+
+// The command's exit code, or a failure if it has not returned within a few seconds: an
+// interruption the command ignores would otherwise hang the test. On a failure the held
+// request is released so the test process can still end.
+async function exitCodeSoonAfterInterrupt(commandDone: Promise<number>, releaseHeldRequest: () => void): Promise<number> {
+  let timer: NodeJS.Timeout | undefined;
+  const tooLate = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      releaseHeldRequest();
+      reject(new Error('the command did not return after the interruption'));
+    }, 5_000);
+  });
+  try {
+    return await Promise.race([commandDone, tooLate]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function interruptDuringSecondRequest(folder: string, signal: InterruptSignal) {
+  const run = await readReferenceRun('charts', 'standard');
+  const digest = await previewDigest(folder);
+  const held = fetchHoldingSecondRequest(run);
+  const interrupts = fakeInterrupts();
+  const captured = captureIo();
+  const planEnvironment: PlanEnvironment = { env: KEY_ENV, fetch: held.fetch, onInterrupt: interrupts.onInterrupt };
+
+  const commandDone = runPlanCommand(['plan', folder, '--confirm-cost', digest], captured.io, planEnvironment);
+  await held.secondStarted;
+  interrupts.fire(signal);
+  const exitCode = await exitCodeSoonAfterInterrupt(commandDone, held.releaseSecond);
+  return { exitCode, captured, held, interrupts };
+}
+
+test('an interrupted paid run records what was sent, sends nothing more and exits 130', async () => {
+  await withDeckFolder(async (folder) => {
+    const { exitCode, captured, held, interrupts } = await interruptDuringSecondRequest(folder, 'SIGINT');
+
+    assert.equal(exitCode, 130, captured.stderr());
+    assert.equal(interrupts.removals(), 1);
+    assert.equal(interrupts.isListening(), false);
+    await assert.rejects(readFile(join(folder, 'plan.json')), { code: 'ENOENT' });
+
+    const costFile = await readCostFile(folder);
+    assert.equal(costFile.calls.length, 1);
+    assert.equal(costFile.calls[0]?.outcome, 'ok');
+    const counted = costFile.counted_against_approval;
+    assert.ok(counted !== null && counted !== undefined);
+    assert.equal(counted.requests_sent, 2);
+    assert.equal(counted.requests_in_flight, 1);
+    const secondCeilingUsd = ceilingCostUsd(held.bodies[1]!);
+    assert.ok(counted.cost_usd >= costFile.total_cost_usd + secondCeilingUsd - 1e-12, JSON.stringify(counted));
+
+    const history = await readHistory(folder);
+    assert.equal(history.length, 1);
+    assert.equal(history[0]?.outcome, 'interrupted');
+    assert.deepEqual(history[0], { ...costFile, outcome: 'interrupted' });
+
+    assert.equal(
+      captured.stderr(),
+      `Interrupted by SIGINT. What was sent so far is recorded in ${join(folder, 'plan-cost.json')}.\n`,
+    );
+    assert.match(captured.stdout(), /^Total: \$\d+\.\d{4} \(approved at most \$\d+\.\d{4}\)$/m);
+    assert.match(captured.stdout(), COUNTED_LINE_PATTERN);
+
+    // The reply that was in flight arrives after the interruption: nothing else is sent.
+    held.releaseSecond();
+    await letPendingWorkRun();
+    assert.equal(held.requestCount(), 2);
+    await assert.rejects(readFile(join(folder, 'plan.json')), { code: 'ENOENT' });
+  });
+});
+
+test('SIGTERM and SIGHUP exit with 128 plus the signal number', async () => {
+  for (const [signal, expectedExitCode] of [['SIGTERM', 143], ['SIGHUP', 129]] as const) {
+    await withDeckFolder(async (folder) => {
+      const { exitCode, held } = await interruptDuringSecondRequest(folder, signal);
+      assert.equal(exitCode, expectedExitCode, signal);
+      held.releaseSecond();
+      await letPendingWorkRun();
+      assert.equal(held.requestCount(), 2, signal);
+    });
+  }
+});
+
+test('a paid run that ends normally stops listening for interruptions once', async () => {
+  await withDeckFolder(async (folder) => {
+    const run = await readReferenceRun('charts', 'standard');
+    const digest = await previewDigest(folder);
+    const { fetch } = referenceFetch(run);
+    const interrupts = fakeInterrupts();
+    const captured = captureIo();
+    const planEnvironment: PlanEnvironment = { env: KEY_ENV, fetch, onInterrupt: interrupts.onInterrupt };
+
+    const exitCode = await runPlanCommand(['plan', folder, '--confirm-cost', digest], captured.io, planEnvironment);
+
+    assert.equal(exitCode, 0, captured.stderr());
+    assert.equal(interrupts.removals(), 1);
+    assert.equal(interrupts.isListening(), false);
+    await readFile(join(folder, 'plan.json'));
+    const history = await readHistory(folder);
+    assert.deepEqual(history.map((line) => line.outcome), ['ok']);
+  });
+});
+
+test('preview and stand-in never listen for interruptions', async () => {
+  await withDeckFolder(async (folder) => {
+    const interrupts = fakeInterrupts();
+    for (const modeArgs of [['--preview'], ['--stand-in']]) {
+      const captured = captureIo();
+      const planEnvironment: PlanEnvironment = { env: {}, fetch: refusingFetch, onInterrupt: interrupts.onInterrupt };
+      assert.equal(await runPlanCommand(['plan', folder, ...modeArgs], captured.io, planEnvironment), 0, captured.stderr());
+    }
+    assert.equal(interrupts.removals(), 0);
+    assert.equal(interrupts.isListening(), false);
+  });
+});
+
+test('a second signal while the cost files are written is caught, and both files are complete', async () => {
+  await withDeckFolder(async (folder) => {
+    const run = await readReferenceRun('charts', 'standard');
+    const digest = await previewDigest(folder);
+    const held = fetchHoldingSecondRequest(run);
+    const costPath = join(folder, 'plan-cost.json');
+    const historyPath = join(folder, 'plan-cost-history.jsonl');
+    let filesExistedAtRemoval = false;
+    const interrupts = fakeInterrupts(() => {
+      filesExistedAtRemoval = existsSync(costPath) && existsSync(historyPath);
+    });
+    const captured = captureIo();
+    const planEnvironment: PlanEnvironment = { env: KEY_ENV, fetch: held.fetch, onInterrupt: interrupts.onInterrupt };
+
+    const commandDone = runPlanCommand(['plan', folder, '--confirm-cost', digest], captured.io, planEnvironment);
+    await held.secondStarted;
+    // A closed terminal often sends SIGHUP and SIGTERM together. The second one arrives on
+    // a later turn of the event loop, once the command has begun writing the cost files.
+    assert.equal(interrupts.fire('SIGHUP'), true);
+    const secondSignalCaught = new Promise<boolean>((resolve) => setImmediate(() => resolve(interrupts.fire('SIGTERM'))));
+    const exitCode = await exitCodeSoonAfterInterrupt(commandDone, held.releaseSecond);
+
+    assert.equal(await secondSignalCaught, true, 'the second signal arrived with no listener registered');
+    assert.equal(filesExistedAtRemoval, true, 'the listener was removed before both cost files were written');
+    assert.equal(exitCode, 129);
+    assert.equal(interrupts.removals(), 1);
+    const costFile = await readCostFile(folder);
+    const history = await readHistory(folder);
+    assert.equal(history.length, 1);
+    assert.deepEqual(history[0], { ...costFile, outcome: 'interrupted' });
+
+    held.releaseSecond();
+    await letPendingWorkRun();
+    assert.equal(held.requestCount(), 2);
   });
 });
