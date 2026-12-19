@@ -11,10 +11,15 @@ import { normalizeSceneGroups, requestOutline } from './outline.ts';
 import type { PlanSettings } from './plan-settings.ts';
 import { assertPromptSafeDeck } from './prompt-safety.ts';
 
-export async function planDeck(deck: Deck, gateway: ModelGateway, settings: PlanSettings): Promise<VideoPlan> {
-  // Checks that need no model come first, so a bad deck or setting costs nothing.
+// The checks that need no model. Every way of running the planner (planDeck here, and
+// runDirector in director-graph.ts) calls this first, so a bad deck or setting costs nothing.
+export function checkPlanInputs(deck: Deck, settings: PlanSettings): void {
   checkNarrationConcurrency(settings.narrationConcurrency);
   assertPromptSafeDeck(deck);
+}
+
+export async function planDeck(deck: Deck, gateway: ModelGateway, settings: PlanSettings): Promise<VideoPlan> {
+  checkPlanInputs(deck, settings);
 
   const annotatedDeck = await annotateDeck(deck, gateway, settings.annotate);
   const outlineReply = await requestOutline(annotatedDeck, gateway, settings.outline);
