@@ -1,0 +1,103 @@
+// The typed description of one FFmpeg run (D17). The lowering (lower.ts) fills it from the
+// manifest; the builder (filter-graph.ts) turns it into arguments and a filter graph. Nothing
+// here knows the manifest, and nothing here is a free-form FFmpeg string.
+import type { Viewport } from '../../../contracts/src/render-manifest.ts';
+
+export type OutputSizeName = '1080p' | '720p';
+
+export const OUTPUT_SIZES: Readonly<Record<OutputSizeName, { width: number; height: number }>> = {
+  '1080p': { width: 1920, height: 1080 },
+  '720p': { width: 1280, height: 720 },
+};
+
+export interface EncoderSettings {
+  encoder: string;
+  preset: string;
+  crf: number;
+  tune: string;
+  pixelFormat: 'yuv420p';
+}
+
+// Chosen by measurement on a 2-core machine (see the pull request): the filters, not the
+// encoder, take most of the time, so a slower preset buys nothing; crf 20 keeps slide text
+// crisp when zoomed; `stillimage` suits pictures that do not change between frames.
+export const DEFAULT_ENCODER_SETTINGS: EncoderSettings = {
+  encoder: 'libx264',
+  preset: 'veryfast',
+  crf: 20,
+  tune: 'stillimage',
+  pixelFormat: 'yuv420p',
+};
+
+// Every filter the graph uses; the export checks the installed FFmpeg has them all first.
+export const REQUIRED_FILTERS: readonly string[] = [
+  'scale',
+  'pad',
+  'setsar',
+  'format',
+  'split',
+  'perspective',
+  'loop',
+  'settb',
+  'setpts',
+  'concat',
+  'drawbox',
+  'drawtext',
+];
+
+// The four corners of the source region a camera window shows, in canvas pixels:
+// 0 top-left, 1 top-right, 2 bottom-left, 3 bottom-right.
+export interface Corners {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  x3: number;
+  y3: number;
+}
+
+// A still camera segment is drawn once and repeated; a moving one is computed per frame.
+export type CameraStep = { kind: 'still'; frames: number; corners: Corners } | { kind: 'move'; frames: number; from: Viewport; to: Viewport };
+
+// One scene: where its picture is scaled to on the canvas (whole pixels), then its camera steps.
+export interface SceneSteps {
+  fit: { x: number; y: number; width: number; height: number };
+  steps: CameraStep[];
+}
+
+// Something drawn on top of the joined video. Frames are of the whole video, inclusive;
+// null means every frame. Colours are FFmpeg's '0xRRGGBB'.
+export type Overlay =
+  | { kind: 'band'; x: number; y: number; width: number; height: number; color: string; opacity: number; firstFrame: number | null; lastFrame: number | null }
+  | {
+      kind: 'text';
+      // The name of the file in the run's text folder that holds the line.
+      textFile: string;
+      fontSizePx: number;
+      anchor: 'center' | 'right';
+      anchorX: number;
+      baselineY: number;
+      color: string;
+      opacity: number;
+      firstFrame: number | null;
+      lastFrame: number | null;
+    };
+
+export interface FfmpegRunPlan {
+  width: number;
+  height: number;
+  fps: 30;
+  totalFrames: number;
+  // '0x1a1a2e'
+  canvasColor: string;
+  // Job-relative; one per scene, so input i is scene i.
+  picturePaths: string[];
+  scenes: SceneSteps[];
+  // In drawing order.
+  overlays: Overlay[];
+  // One per drawn line. A text never contains a line break (it would start a new line).
+  textFiles: { name: string; text: string }[];
+  encoder: EncoderSettings;
+}
