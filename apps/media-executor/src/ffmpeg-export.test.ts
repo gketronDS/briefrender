@@ -1,7 +1,7 @@
 // Real exports of a small marker job at 720p, with and without burned-in captions, and the
 // ways an export can fail. Needs FFmpeg; says so plainly when it is absent (D21).
 import assert from 'node:assert/strict';
-import { cp, mkdir, mkdtemp, readdir, readFile, rm, symlink } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
@@ -314,4 +314,24 @@ test('a folder named video.mp4 in the way is export_write_failed, and cleanup st
   });
   assert.deepStrictEqual(await listing(folder), before);
   assert.deepStrictEqual(await readdir(ownTmp), []);
+});
+
+// A render stopped with Ctrl-C can leave its partial video behind; the next export removes
+// such files (they are ours by name) and nothing else, even when it then fails.
+test('an export first removes partial videos left by an earlier, interrupted export', async () => {
+  const folder = await copyOfJob();
+  const leftovers = ['.video.mp4.0123456789ab.partial', '.video.mp4.e8776a757670.partial'];
+  const notOurs = ['.video.mp4.notours.partial', '.other.mp4.0123456789ab.partial', 'video.mp4.0123456789ab.partial'];
+  for (const name of [...leftovers, ...notOurs]) {
+    await writeFile(join(folder, name), 'partial');
+  }
+  const result = await exportVideo(request(folder, plainManifest), { tools: { ffmpeg: join(scratch, 'no-such-ffmpeg') } });
+  assert.equal(result.status === 'failed' ? result.code : result.status, 'ffmpeg_missing');
+  const names = await readdir(folder);
+  for (const name of leftovers) {
+    assert.ok(!names.includes(name), `${name} was not removed`);
+  }
+  for (const name of notOurs) {
+    assert.ok(names.includes(name), `${name} was removed`);
+  }
 });

@@ -3,7 +3,7 @@
 // against the manifest. The video is written under a temporary name and renamed into place
 // only when it passed; whatever happens, no partial file and no temporary folder are left.
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdtemp, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve, sep } from 'node:path';
 import { performance } from 'node:perf_hooks';
@@ -221,7 +221,37 @@ export async function exportVideo(request: ExportRequest, options: ExportOptions
   }
 }
 
+// The partial file's name: '.<output name>.<12 hex digits>.partial'. The random part keeps two
+// exports in the same folder from writing the same partial file.
+function partialFileName(outputFileName: string): string {
+  return `.${outputFileName}.${randomBytes(6).toString('hex')}.partial`;
+}
+
+function isPartialFileName(name: string, outputFileName: string): boolean {
+  const prefix = `.${outputFileName}.`;
+  const suffix = '.partial';
+  if (!name.startsWith(prefix) || !name.endsWith(suffix)) {
+    return false;
+  }
+  const randomPart = name.slice(prefix.length, name.length - suffix.length);
+  return /^[0-9a-f]{12}$/.test(randomPart);
+}
+
+// A render stopped with Ctrl-C ends before its cleanup runs, so its partial video can stay in
+// the job folder. Such files are ours by name, and the next export removes them first. (Two
+// renders of one folder at the same time are not supported: the later one would remove the
+// earlier one's partial file.) Only plain files are removed.
+async function removeLeftoverPartialFiles(jobFolder: string, outputFileName: string): Promise<void> {
+  const entries = await readdir(jobFolder, { withFileTypes: true });
+  for (const entry of entries) {
+    if (entry.isFile() && isPartialFileName(entry.name, outputFileName)) {
+      await rm(join(jobFolder, entry.name), { force: true });
+    }
+  }
+}
+
 async function checkAndExport(request: ExportRequest, options: ExportOptions): Promise<ExportResult> {
+  await removeLeftoverPartialFiles(request.jobFolder, request.outputFileName);
   const startedAt = performance.now();
   const tools: FfmpegTools = { ...DEFAULT_FFMPEG_TOOLS, ...options.tools };
 
@@ -248,8 +278,7 @@ async function checkAndExport(request: ExportRequest, options: ExportOptions): P
   } catch (error) {
     return exportFailure('work_folder_failed', `Cannot use a temporary folder for the export (${errorCode(error)}).`);
   }
-  // A random part keeps two exports in the same folder from writing the same partial file.
-  const partialPath = join(request.jobFolder, `.${request.outputFileName}.${randomBytes(6).toString('hex')}.partial`);
+  const partialPath = join(request.jobFolder, partialFileName(request.outputFileName));
   try {
     const context: RunContext = {
       request,

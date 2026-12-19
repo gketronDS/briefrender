@@ -210,3 +210,4 @@ The Python reference is `aacc` `dev` at 6b93724.
 - The camera relies on `perspective` counting frames from 1. The marker export test pins this, so a new FFmpeg version must pass that test before it is used. On FFmpeg 7 and later the filter graph file is passed with `-/filter_complex`; this was tested only on FFmpeg 6.1.1. Builds from git (`n7.1.1`, `N-…`, or a version with `git` in it) count as 7 or later, and an FFmpeg whose version cannot be read is refused by name rather than guessed.
 - Every drawn caption line is a filter, so long videos with many cues are slower: a 300 s video with 542 drawn lines took 94 s at 720p on 2 cores.
 - No audio.
+- A render stopped with Ctrl-C can leave a `.video.mp4.<hex>.partial` file in the job folder, which the next render removes, and a temporary folder holding the filter graph and the narration text files in the system's temporary directory.
