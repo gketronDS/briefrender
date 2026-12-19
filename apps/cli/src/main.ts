@@ -30,11 +30,20 @@ function onInterrupt(listener: (signal: InterruptSignal) => void): () => void {
 const io = { stdout: process.stdout, stderr: process.stderr };
 const planEnvironment: PlanEnvironment = { env: process.env, fetch: globalThis.fetch, onInterrupt };
 const exitCode = await runCli(process.argv.slice(2), io, planEnvironment);
+process.exitCode = exitCode;
+
+// Resolves once everything written to the stream so far has been handed to the system.
+// A write's callback runs after that write and every earlier one have been flushed.
+function flushed(stream: NodeJS.WriteStream): Promise<void> {
+  return new Promise((resolve) => stream.write('', () => resolve()));
+}
 
 if (heardInterruption) {
   // An interrupted run returns without waiting for the requests still in flight. Their
   // open connections and timeout timers would keep Node running until each reply arrived
   // or timed out, so the process is ended here, now that the cost record is written.
-  process.exit(exitCode);
+  // It waits for stdout and stderr to drain first: on macOS a pipe (`| tee`) is written
+  // asynchronously, and ending at once could cut off the last cost lines.
+  await Promise.all([flushed(process.stdout), flushed(process.stderr)]);
+  process.exit();
 }
-process.exitCode = exitCode;
