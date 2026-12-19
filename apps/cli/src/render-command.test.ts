@@ -1,7 +1,7 @@
 // Runs the render command in-process on a marker job folder, always at 720p to stay quick.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { cp, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -116,6 +116,43 @@ test('render without FFmpeg says so and writes no video', async () => {
   const files = await readdir(folder);
   assert.ok(!files.includes('video.mp4'));
   assert.ok(files.includes('manifest.json'));
+});
+
+// The old video and report would not match the new manifest and captions, so a rerun removes
+// them before it exports; when that export fails, neither is left behind.
+test('a failed rerun leaves no video.mp4 and no render-report.json from the earlier render', async () => {
+  const folder = await freshJob();
+  const first = await render([folder, '--size', '720p']);
+  assert.equal(first.exitCode, 0, first.stderr);
+  assert.ok((await readdir(folder)).includes('video.mp4'));
+  const rerun = await render([folder, '--size', '720p', '--watermark', 'Second try'], { tools: { ffmpeg: join(scratch, 'no-such-ffmpeg') } });
+  assert.equal(rerun.exitCode, 1);
+  assert.ok(rerun.stderr.startsWith('Export failed: FFmpeg was not found; '), rerun.stderr);
+  const files = await readdir(folder);
+  assert.ok(!files.includes('video.mp4'), files.join(', '));
+  assert.ok(!files.includes('render-report.json'), files.join(', '));
+  const manifest = parseRenderManifest(await readJson(join(folder, 'manifest.json')));
+  assert.equal(manifest.watermark?.text, 'Second try');
+});
+
+test('a refused rerun removes nothing', async () => {
+  const folder = await freshJob();
+  const first = await render([folder, '--size', '720p', '--no-burned-captions']);
+  assert.equal(first.exitCode, 0, first.stderr);
+  const before = (await readdir(folder)).sort();
+  const refused = await render([folder, '--size', '720p', '--watermark', 'x'.repeat(80)]);
+  assert.equal(refused.exitCode, 1);
+  assert.ok(refused.stderr.startsWith('Cannot render: 1 problem(s) found. Nothing was written.\n'), refused.stderr);
+  assert.deepStrictEqual((await readdir(folder)).sort(), before);
+});
+
+test('a folder named video.mp4 in the way ends in one plain line, not a stack trace', async () => {
+  const folder = await freshJob();
+  await mkdir(join(folder, 'video.mp4'));
+  const run = await render([folder, '--size', '720p']);
+  assert.equal(run.exitCode, 1);
+  assert.match(run.stderr, /^Cannot write output: .+ \([A-Z_]+\)\n$/);
+  assert.ok((await readdir(folder)).includes('video.mp4'));
 });
 
 test('--no-burned-captions and --watermark are recorded', async () => {
