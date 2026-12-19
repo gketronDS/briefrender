@@ -41,10 +41,10 @@ The command prints three lines. The first says how many slides and elements it f
 
 ### A shape that cannot be read is left out
 
-If one shape on a slide cannot be understood (for example ink, a chart type that is not supported, or a picture linked instead of embedded), the rest of the deck is still read. The shape is left out of `deck.json` and listed in `source.skipped_shapes` (`slide`, `shape_index`, `code`, `reason`); the key is absent when nothing was skipped. The command then prints, after the three lines above, one more line and one indented line per shape, and still exits with 0:
+If one shape on a slide cannot be understood (for example ink, a chart type that is not supported, or a picture linked instead of embedded), the rest of the deck is still read. The shape is left out of `deck.json` and listed in `source.skipped_shapes` (`slide`, `shape_index`, `code`, `reason`); the key is absent when nothing was skipped. The command then prints, after the three lines above, one more line (`Skipped 1 shape:`, or `Skipped N shapes:` for more) and one indented line per shape, and still exits with 0:
 
 ```
-Skipped 1 shapes:
+Skipped 1 shape:
   slide 2 shape 1: ink (p:contentPart) is not supported
 ```
 

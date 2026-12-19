@@ -60,7 +60,7 @@ export async function buildDeck(pptxBytes: Uint8Array, filename: string, options
   const chartPoints = { declaredSoFar: 0 };
   const assetsToWrite = new Map<string, PendingAsset>();
   // The shapes left out because they could not be read, in slide then shape order.
-  const skippedShapes: SkippedShape[] = [];
+  const skippedSoFar: SkippedShape[] = [];
 
   // Slides are read one after another: element ids and the chart total
   // depend on the order.
@@ -78,13 +78,13 @@ export async function buildDeck(pptxBytes: Uint8Array, filename: string, options
       assetsToWrite,
       chartPoints,
     };
-    const unit = readSlide(pkg, slidePartName, context, relationships, elements, skippedShapes);
+    const unit = readSlide(pkg, slidePartName, context, relationships, elements, skippedSoFar);
     units.push(unit);
   }
 
   const deck = DeckSchema.parse({
     id: `deck_${fileSha.slice(0, 16)}`,
-    source: sourceOf(filename, fileSha, skippedShapes),
+    source: sourceOf(filename, fileSha, skippedSoFar),
     units,
     elements: Object.fromEntries(elements),
   });
@@ -97,10 +97,10 @@ export async function buildDeck(pptxBytes: Uint8Array, filename: string, options
 
 // `skipped_shapes` is written only when a shape was skipped, so a deck that
 // was read in full has the same `source` as the Python reference writes.
-function sourceOf(filename: string, fileSha: string, skippedShapes: SkippedShape[]): Record<string, unknown> {
+function sourceOf(filename: string, fileSha: string, skippedSoFar: SkippedShape[]): Record<string, unknown> {
   const source: Record<string, unknown> = { format: 'pptx', filename, sha256: fileSha };
-  if (skippedShapes.length > 0) {
-    source.skipped_shapes = skippedShapes;
+  if (skippedSoFar.length > 0) {
+    source.skipped_shapes = skippedSoFar;
   }
   return source;
 }
@@ -111,7 +111,7 @@ function readSlide(
   context: SlideContext,
   relationships: Relationship[],
   elements: Map<string, ElementInput>,
-  skippedShapes: SkippedShape[],
+  skippedSoFar: SkippedShape[],
 ): UnitInput {
   const slide = parseXmlPart(pkg, slidePartName);
   const shapes = topLevelShapes(shapeTreeOf(slide, `slide ${context.slideNumber} (${slidePartName})`));
@@ -129,7 +129,7 @@ function readSlide(
         texts.push(text);
       }
     }
-    const element = readShapeOrSkip(shape, shapeIndex, context, skippedShapes);
+    const element = readShapeOrSkip(shape, shapeIndex, context, skippedSoFar);
     if (element !== null) {
       elements.set(element.id, element);
       elementIds.push(element.id);
@@ -155,7 +155,7 @@ function readShapeOrSkip(
   shape: Element,
   shapeIndex: number,
   context: SlideContext,
-  skippedShapes: SkippedShape[],
+  skippedSoFar: SkippedShape[],
 ): ElementInput | null {
   try {
     return elementForShape(shape, shapeIndex, context);
@@ -164,7 +164,7 @@ function readShapeOrSkip(
     if (!isSkippable) {
       throw error;
     }
-    skippedShapes.push({
+    skippedSoFar.push({
       slide: context.slideNumber,
       shape_index: shapeIndex,
       code: error.code,

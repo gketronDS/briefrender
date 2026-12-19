@@ -185,9 +185,32 @@ test('prints the skipped shapes after the three lines', async () => {
     assert.match(lines[0] ?? '', /^Deck deck_[0-9a-f]{16}: 3 slides, \d+ elements$/);
     assert.equal(lines[1], `Wrote ${join(outputDir, 'deck.json')}`);
     assert.equal(lines[2], 'Slide images: skipped');
-    assert.equal(lines[3], 'Skipped 1 shapes:');
+    assert.equal(lines[3], 'Skipped 1 shape:');
     assert.equal(lines[4], '  slide 2 shape 1: ink (p:contentPart) is not supported');
     assert.equal(lines[5], '');
+  });
+});
+
+test('says "shapes" when more than one shape was skipped', async () => {
+  await withTempDir(async (tempDir) => {
+    const basicShapes = await readFixtureDeck('basic-shapes');
+    // Slide 2 gets two ink shapes, which cannot be read.
+    const withTwoInks = await rezipWith(basicShapes, (name, data) => {
+      if (name !== 'ppt/slides/slide2.xml') {
+        return data;
+      }
+      const twoInks = '<p:contentPart r:id="rId2"/><p:contentPart r:id="rId2"/>';
+      return new TextDecoder().decode(data).replace('<p:grpSpPr/>', `<p:grpSpPr/>${twoInks}`);
+    });
+    const deckPath = join(tempDir, 'two-inks.pptx');
+    await writeFile(deckPath, withTwoInks);
+    const run = await runCommand(['decompose', deckPath, '--out', join(tempDir, 'out'), '--skip-slide-images']);
+
+    assert.equal(run.exitCode, 0, run.stderr);
+    const lines = run.stdout.split('\n');
+    assert.equal(lines[3], 'Skipped 2 shapes:');
+    assert.equal(lines[4], '  slide 2 shape 1: ink (p:contentPart) is not supported');
+    assert.equal(lines[5], '  slide 2 shape 2: ink (p:contentPart) is not supported');
   });
 });
 

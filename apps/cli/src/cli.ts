@@ -134,7 +134,8 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
   io.stdout.write(`${describeSlideImages(result.slideImages)}\n`);
   const leftOut = skippedShapes(result.deck);
   if (leftOut.length > 0) {
-    io.stdout.write(`Skipped ${leftOut.length} shapes:\n`);
+    const shapeWord = leftOut.length === 1 ? 'shape' : 'shapes';
+    io.stdout.write(`Skipped ${leftOut.length} ${shapeWord}:\n`);
     for (const shape of leftOut) {
       io.stdout.write(`  ${shape.reason}\n`);
     }
