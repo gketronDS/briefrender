@@ -23,10 +23,17 @@ import { formatPreview, previewPlanRun } from '../../orchestrator/director/previ
 import type { RunPreview } from '../../orchestrator/director/preview.ts';
 import { createAnthropicGateway } from '../../orchestrator/gateway/anthropic-gateway.ts';
 import { withBudgetGuard } from '../../orchestrator/gateway/budget-guard.ts';
+import type { BudgetGuardCount } from '../../orchestrator/gateway/budget-guard.ts';
 import { GatewayError } from '../../orchestrator/gateway/model-gateway.ts';
 import { PRICE_TABLE } from '../../orchestrator/gateway/model-prices.ts';
 import { withReplyCache } from '../../orchestrator/gateway/reply-cache.ts';
-import { createUsageLedger, formatCostTable, stageCostRows, withUsageLedger } from '../../orchestrator/gateway/usage-ledger.ts';
+import {
+  createUsageLedger,
+  dollarsRoundedUp,
+  formatCostTable,
+  stageCostRows,
+  withUsageLedger,
+} from '../../orchestrator/gateway/usage-ledger.ts';
 import type { UsageLedger } from '../../orchestrator/gateway/usage-ledger.ts';
 import type { CliIo } from './cli.ts';
 import { PLAN_USAGE_LINE, firstUnpricedModel, parsePlanArguments } from './plan-arguments.ts';
@@ -159,11 +166,28 @@ function planLine(plan: VideoPlan): string {
   return `Plan ${plan.id}: ${plan.scenes.length} scenes, ${plan.total_duration.toFixed(1)} s`;
 }
 
-function costLines(ledger: UsageLedger, approved: ApprovedRun): string[] {
+// The guard adds the same costs as the ledger, but not always in the same order when
+// requests run at the same time, so the two sums can differ in their last binary digits.
+// A difference this small is that noise, not a request of unknown cost: the smallest
+// ceiling is far larger.
+const SUM_ORDER_NOISE_USD = 1e-9;
+
+// The line shown only when the guard counted more than the known costs: a request failed
+// without a usage report, or was still in flight. A normal run prints no such line.
+function countedLines(spentUsd: number, counted: BudgetGuardCount): string[] {
+  const countedMoreThanSpent = counted.countedCostUsd - spentUsd > SUM_ORDER_NOISE_USD;
+  if (!countedMoreThanSpent) {
+    return [];
+  }
+  return [`Counted against the approved limit: ${dollarsRoundedUp(counted.countedCostUsd)} (includes requests whose cost is not known)`];
+}
+
+function costLines(ledger: UsageLedger, approved: ApprovedRun, counted: BudgetGuardCount): string[] {
   const spentUsd = totalCostUsd(ledger.records);
   return [
     ...formatCostTable(stageCostRows(ledger.records), PRICE_TABLE),
     `Total: $${spentUsd.toFixed(4)} (approved at most $${approved.maxCostUsd.toFixed(4)})`,
+    ...countedLines(spentUsd, counted),
   ];
 }
 
@@ -215,7 +239,7 @@ async function runStandInMode(args: PlanArguments, deck: Deck, settings: PlanSet
   if (!wrotePlan) {
     return EXIT_FAILED;
   }
-  const costFile = costFileJson(gateway.name, null, ledger.records);
+  const costFile = costFileJson(gateway.name, null, null, ledger.records);
   const wroteCost = await writeOutputFile(io, planCostJsonPath(args.folder), costFile);
   if (!wroteCost) {
     return EXIT_FAILED;
@@ -285,19 +309,20 @@ async function runConfirmedMode(
 
   // Money spent is always recorded, whether the run succeeded or not: plan-cost.json for
   // this run, and one more line in the history, which keeps every earlier run too.
-  const costFile = costFileJson(gateway.name, approved, ledger.records);
+  const counted = guarded.readCount();
+  const costFile = costFileJson(gateway.name, approved, counted, ledger.records);
   const runOutcome = failure === null && plan !== null ? 'ok' : 'failed';
   const wroteCostFile = await writeOutputFile(io, planCostJsonPath(args.folder), costFile);
   const wroteHistory = await writeOutputFile(io, planCostHistoryPath(args.folder), { ...costFile, outcome: runOutcome }, 'append');
   const wroteCost = wroteCostFile && wroteHistory;
   if (failure !== null || plan === null) {
     io.stderr.write(`Plan failed: ${failure ?? 'no plan was made'}\n`);
-    printLines(io.stdout, costLines(ledger, approved));
+    printLines(io.stdout, costLines(ledger, approved, counted));
     return EXIT_FAILED;
   }
 
   const wrotePlan = await writeOutputFile(io, planJsonPath(args.folder), plan);
-  printLines(io.stdout, [planLine(plan), ...(wrotePlan ? [`Wrote ${planJsonPath(args.folder)}`] : []), ...costLines(ledger, approved)]);
+  printLines(io.stdout, [planLine(plan), ...(wrotePlan ? [`Wrote ${planJsonPath(args.folder)}`] : []), ...costLines(ledger, approved, counted)]);
   return wroteCost && wrotePlan ? EXIT_OK : EXIT_FAILED;
 }
 

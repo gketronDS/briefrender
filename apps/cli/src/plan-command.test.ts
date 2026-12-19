@@ -96,8 +96,18 @@ interface CostFile {
   approved: { digest: string; max_requests: number; max_cost_usd: number } | null;
   stages: { stage: string; replies_from_cache: number; requests_sent: number }[];
   total_cost_usd: number;
-  calls: { stage: string; outcome: string; usage_known: boolean; cost_usd: number; from_cache: boolean }[];
+  counted_against_approval: { requests_sent: number; requests_in_flight: number; cost_usd: number } | null;
+  calls: { stage: string; label: string; outcome: string; usage_known: boolean; cost_usd: number; from_cache: boolean }[];
 }
+
+type HistoryLine = CostFile & { outcome: string };
+
+async function readHistory(folder: string): Promise<HistoryLine[]> {
+  const historyText = await readFile(join(folder, 'plan-cost-history.jsonl'), 'utf8');
+  return historyText.trimEnd().split('\n').map((line) => JSON.parse(line) as HistoryLine);
+}
+
+const COUNTED_LINE_PATTERN = /^Counted against the approved limit: \$\d+\.\d{4} \(includes requests whose cost is not known\)$/m;
 
 async function readCostFile(folder: string): Promise<CostFile> {
   return JSON.parse(await readFile(join(folder, 'plan-cost.json'), 'utf8')) as CostFile;
@@ -304,6 +314,8 @@ test('--stand-in writes a labelled plan with no key and no network', async () =>
     assert.equal(costFile.gateway, 'free-stand-in');
     assert.equal(costFile.approved, null);
     assert.equal(costFile.total_cost_usd, 0);
+    // The stand-in has no budget guard, so nothing was counted against an approval.
+    assert.equal(costFile.counted_against_approval, null);
     assert.ok(captured.stdout().includes('not by a model'), captured.stdout());
     assert.ok(captured.stdout().includes('Cost: $0.0000'), captured.stdout());
   });
@@ -457,5 +469,50 @@ test('a deck whose id holds terminal control codes is refused before anything is
       assert.ok(!everythingPrinted.includes('HIDDEN'), `${modeArgs[0]} printed the deck id`);
       assert.equal(captured.stdout(), '', `${modeArgs[0]} printed to stdout before refusing`);
     }
+  });
+});
+
+test('a request of unknown cost is counted at its ceiling in both cost files and in one extra printed line', async () => {
+  await withDeckFolder(async (folder) => {
+    const run = await readReferenceRun('charts', 'standard');
+    const sceneTwoPrompt = run.calls.filter((call) => call.stage === 'narration')[1]?.prompt;
+    const failSceneTwo = (body: MessagesRequestBody): FakeAnswer | null => (promptOf(body) === sceneTwoPrompt ? { status: 529 } : null);
+    const digest = await previewDigest(folder);
+    const { fetch } = referenceFetch(run, failSceneTwo);
+    const captured = captureIo();
+
+    const exitCode = await runPlanCommand(['plan', folder, '--confirm-cost', digest], captured.io, environment(KEY_ENV, fetch));
+
+    assert.equal(exitCode, 1);
+    const costFile = await readCostFile(folder);
+    const counted = costFile.counted_against_approval;
+    assert.ok(counted !== null);
+    assert.equal(counted.requests_sent, 11);
+    assert.equal(counted.requests_in_flight, 0);
+    // The failed request is recorded at $0 in the total, and at its whole ceiling here.
+    assert.ok(counted.cost_usd > costFile.total_cost_usd, JSON.stringify(costFile));
+    const [historyLine] = await readHistory(folder);
+    assert.deepEqual(historyLine?.counted_against_approval, counted);
+    assert.match(captured.stdout(), COUNTED_LINE_PATTERN);
+  });
+});
+
+test('a clean real run counts what it spent and prints no extra line', async () => {
+  await withDeckFolder(async (folder) => {
+    const run = await readReferenceRun('charts', 'standard');
+    const digest = await previewDigest(folder);
+    const { fetch } = referenceFetch(run);
+    const captured = captureIo();
+
+    const exitCode = await runPlanCommand(['plan', folder, '--confirm-cost', digest], captured.io, environment(KEY_ENV, fetch));
+
+    assert.equal(exitCode, 0, captured.stderr());
+    const costFile = await readCostFile(folder);
+    assert.deepEqual(costFile.counted_against_approval, {
+      requests_sent: 11,
+      requests_in_flight: 0,
+      cost_usd: costFile.total_cost_usd,
+    });
+    assert.doesNotMatch(captured.stdout(), /Counted against/);
   });
 });

@@ -10,6 +10,7 @@ import { GatewayError, ZERO_USAGE, type ModelGateway, type ModelReply, type Text
 import { PRICE_TABLE } from './model-prices.ts';
 import {
   createUsageLedger,
+  dollarsRoundedUp,
   formatCostTable,
   stageCostRows,
   withUsageLedger,
@@ -259,4 +260,11 @@ test('a failure whose usage is not usable is recorded with unknown cost', async 
     assert.equal(failed?.usageKnown, false);
     assert.deepEqual(failed?.usage, ZERO_USAGE);
   }
+});
+
+test('dollarsRoundedUp never shows less than the amount', () => {
+  assert.equal(dollarsRoundedUp(0.0412), '$0.0412');
+  assert.equal(dollarsRoundedUp(0.04121), '$0.0413');
+  assert.equal(dollarsRoundedUp(0.0000001), '$0.0001');
+  assert.equal(dollarsRoundedUp(0), '$0.0000');
 });

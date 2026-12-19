@@ -170,8 +170,20 @@ function tableLine(cells: string[]): string {
   return paddedCells.join(COLUMN_GAP);
 }
 
-function dollars(amount: number): string {
+export function dollars(amount: number): string {
   return `$${amount.toFixed(4)}`;
+}
+
+// For a figure that must not be shown as less than it is: rounded up (never down) to 4
+// decimals, the same way the preview rounds its "At most" figure. Multiplying by 10,000 can
+// land a hair below a whole number in floating point, so the result is checked and stepped
+// up once if it came out low.
+export function dollarsRoundedUp(amount: number): string {
+  let rounded = Number((Math.ceil(amount * 10_000) / 10_000).toFixed(4));
+  if (rounded < amount) {
+    rounded = Number((rounded + 0.0001).toFixed(4));
+  }
+  return `$${rounded.toFixed(4)}`;
 }
 
 export function formatCostTable(rows: StageCostRow[], table: PriceTable): string[] {
