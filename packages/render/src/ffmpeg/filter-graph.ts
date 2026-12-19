@@ -225,6 +225,13 @@ export function buildFfmpegInvocation(plan: FfmpegRunPlan, paths: InvocationPath
     'mp4',
     `file:${paths.outputPath}`,
   ];
+  // drawtext starts a new line at a line break, so each file must hold exactly one line. The
+  // compiler already guarantees it; checking here keeps the rule true where it matters.
+  for (const textFile of plan.textFiles) {
+    if (/[\n\r]/.test(textFile.text)) {
+      throw new Error(`the text file ${textFile.name} holds a line break; each drawn text must be one line`);
+    }
+  }
   const textFiles = plan.textFiles.map((textFile) => ({ path: join(paths.textDir, textFile.name), content: textFile.text }));
   const files = [...textFiles, { path: paths.graphPath, content: filterGraph }];
   return { args, filterGraph, files };

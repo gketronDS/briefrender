@@ -114,6 +114,18 @@ test('no manifest text reaches the graph or the arguments', () => {
   assert.ok(contents.includes(watermarkText));
 });
 
+// The compiler never makes such a text; the builder checks anyway, so the rule holds here too.
+test('a text with a line break is refused by the builder', () => {
+  const plan = lowerManifest(sampleRenderManifest(), OUTPUT_SIZES['720p']);
+  for (const lineBreak of ['\n', '\r']) {
+    const broken = structuredClone(plan);
+    const firstText = broken.textFiles[0];
+    assert.ok(firstText !== undefined);
+    firstText.text = `first${lineBreak}second`;
+    assert.throws(() => buildFfmpegInvocation(broken, SAMPLE_PATHS), /cue-0001-1\.txt holds a line break/);
+  }
+});
+
 // 60 scenes, each of 10 camera segments of 10 frames and one cue.
 function sixtySceneManifest(): RenderManifest {
   const manifest = sampleRenderManifest();
