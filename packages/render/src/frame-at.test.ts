@@ -75,18 +75,62 @@ test('watermarkLayout of Made with Briefrender', () => {
     width_em: 10.79248046875,
     font_size: 1 / 45,
     padding_em: 0.3,
-    right_edge: 0.985,
-    bottom_edge: 0.985,
     text_opacity: 0.8,
     band_opacity: 0.4,
   };
   const view = watermarkLayout(manifest);
   assert.ok(view !== null);
-  assertBandPixels(view.band, { x: 1617.78046875, y: 1020.3609375, w: 273.41953125, h: 43.4390625 });
-  near(view.rightX * WIDTH, 1884, 'right x');
-  near(view.baselineY * HEIGHT, 1050.8109375, 'baseline');
+  // Right edge on the side margin (0.95 x 1920 = 1824 px); top 0.005 below the caption band's
+  // bottom (0.955 x 1080 = 1031.4 px); the band ends at 1074.84 px, inside the frame.
+  assertBandPixels(view.band, { x: 1550.58046875, y: 1031.4, w: 273.41953125, h: 43.4390625 });
+  near(view.rightX * WIDTH, 1816.8, 'right x');
+  near(view.baselineY * HEIGHT, 1061.85, 'baseline');
 });
 
 test('no watermark gives null', () => {
   assert.equal(watermarkLayout(sampleRenderManifest()), null);
+});
+
+// Pixels as the lowering makes them: each of x, y, width and height rounded on its own.
+function pixelRect(rect: Rect, width: number, height: number) {
+  return {
+    left: Math.round(rect.x * width),
+    top: Math.round(rect.y * height),
+    right: Math.round(rect.x * width) + Math.round(rect.w * width),
+    bottom: Math.round(rect.y * height) + Math.round(rect.h * height),
+  };
+}
+
+test('the caption band and the watermark band never intersect', () => {
+  const manifest = sampleRenderManifest();
+  // The longest watermark the compiler accepts (24 em).
+  manifest.watermark = {
+    text: 'W',
+    width_em: 24,
+    font_size: 1 / 45,
+    padding_em: 0.3,
+    text_opacity: 0.8,
+    band_opacity: 0.4,
+  };
+  const style = manifest.captions.style;
+  const widestLine = { text: 'W', width_em: style.max_line_width_em };
+  const oneLineCue = { index: 1, scene_id: 'scn_01', start_frame: 0, end_frame: 45, lines: [widestLine] };
+  const twoLineCue = { ...oneLineCue, lines: [widestLine, widestLine] };
+  const watermark = watermarkLayout(manifest);
+  assert.ok(watermark !== null);
+  for (const cueToDraw of [oneLineCue, twoLineCue]) {
+    const caption = captionLayout(manifest, cueToDraw);
+    // In fractions: the watermark band starts below the caption band, which ends on the margin.
+    assert.ok(watermark.band.y > caption.band.y + caption.band.h, `${watermark.band.y} is not below ${caption.band.y + caption.band.h}`);
+    for (const [width, height] of [[1920, 1080], [1280, 720]] as const) {
+      const captionPixels = pixelRect(caption.band, width, height);
+      const watermarkPixels = pixelRect(watermark.band, width, height);
+      const label = `${height}p, ${cueToDraw.lines.length} line(s): caption ${JSON.stringify(captionPixels)}, watermark ${JSON.stringify(watermarkPixels)}`;
+      // Wholly below the caption band, inside the side margin and inside the frame.
+      assert.ok(watermarkPixels.top > captionPixels.bottom, label);
+      assert.ok(watermarkPixels.right <= Math.round((1 - style.safe_margin) * width), label);
+      assert.ok(watermarkPixels.bottom <= height, label);
+      assert.ok(watermarkPixels.left >= 0, label);
+    }
+  }
 });

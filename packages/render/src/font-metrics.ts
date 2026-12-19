@@ -68,24 +68,36 @@ function isDrawable(codePoint: number, metrics: FontMetrics): boolean {
 // The characters the font cannot draw, each once, in order of first appearance.
 export function uncoveredCharacters(text: string, metrics: FontMetrics): string[] {
   const found: string[] = [];
+  // A Set answers "seen already?" at once; searching the array instead made 100,000 distinct
+  // characters take about 16 seconds (the time grew with the square of the count).
+  const foundCodePoints = new Set<number>();
   // for...of walks code points, so an emoji (two UTF-16 units) is one character.
   for (const character of text) {
     const codePoint = character.codePointAt(0) as number;
-    if (!isDrawable(codePoint, metrics) && !found.includes(character)) {
+    if (!isDrawable(codePoint, metrics) && !foundCodePoints.has(codePoint)) {
+      foundCodePoints.add(codePoint);
       found.push(character);
     }
   }
   return found;
 }
 
+// A refusal names at most this many characters, so its sentence stays short however many
+// characters the text has.
+const MAX_DESCRIBED_CHARACTERS = 10;
+
 // 'U+1F600 😀, U+4E2D 中'. A control character is named by its number alone (it has no picture).
+// Past the first 10, the rest are counted: '… U+4E2D 中 and 3 more'.
 export function describeCharacters(characters: string[]): string {
-  const described = characters.map((character) => {
+  const named = characters.slice(0, MAX_DESCRIBED_CHARACTERS);
+  const described = named.map((character) => {
     const codePoint = character.codePointAt(0) as number;
     const name = `U+${codePoint.toString(16).toUpperCase().padStart(4, '0')}`;
     return isControlCharacter(codePoint) ? name : `${name} ${character}`;
   });
-  return described.join(', ');
+  const list = described.join(', ');
+  const notNamedCount = characters.length - named.length;
+  return notNamedCount > 0 ? `${list} and ${notNamedCount} more` : list;
 }
 
 // Sums advances in font units (whole numbers) and divides once, so the result is exact.

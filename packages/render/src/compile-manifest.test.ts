@@ -10,7 +10,7 @@ import { readReferenceRun, REFERENCE_SCENARIOS } from '../../../apps/orchestrato
 import type { ReferenceScenario } from '../../../apps/orchestrator/director/testing/reference-runs.ts';
 import { FIXTURE_DECK_NAMES } from '../../../apps/media-executor/src/testing/fixture-decks.ts';
 import type { FixtureDeckName } from '../../../apps/media-executor/src/testing/fixture-decks.ts';
-import { compileManifest, scenePicturePaths } from './compile-manifest.ts';
+import { checkCompiledManifest, compileManifest, scenePicturePaths } from './compile-manifest.ts';
 import type { CompileOptions, CompileResult, PictureSize } from './compile-manifest.ts';
 import { loadCaptionFontMetrics } from './font-metrics.ts';
 import type { RenderIssue } from './render-issues.ts';
@@ -183,6 +183,48 @@ test('a picture that could not be measured is picture_unreadable', () => {
   });
 });
 
+test('a picture whose header says 0 wide or 0 high is picture_unreadable', () => {
+  for (const size of [{ width: 0, height: 1080 }, { width: 1920, height: 0 }, { width: 0, height: 0 }]) {
+    const pictureSizes = new Map(charts.pictureSizes);
+    pictureSizes.set('assets/unit_1.png', size);
+    const issue = onlyIssue(compile({ ...charts, pictureSizes }));
+    assert.deepStrictEqual(issue, {
+      code: 'picture_unreadable',
+      sceneId: 'scn_01',
+      message: 'The picture of slide unit_1 (assets/unit_1.png) is missing or is not a PNG file; run decompose again.',
+    });
+  }
+});
+
+test('the self-check refuses a manifest the contract refuses', () => {
+  const manifest = readyManifest(compile(charts));
+  checkCompiledManifest(manifest);
+  for (const badNumber of [Number.NaN, Number.POSITIVE_INFINITY]) {
+    const broken = structuredClone(manifest);
+    const scene = broken.scenes[0];
+    assert.ok(scene !== undefined);
+    scene.picture_rect.y = badNumber;
+    assert.throws(() => checkCompiledManifest(broken), /picture_rect/);
+  }
+  const zeroWide = structuredClone(manifest);
+  const firstScene = zeroWide.scenes[0];
+  assert.ok(firstScene !== undefined);
+  firstScene.picture.width_px = 0;
+  assert.throws(() => checkCompiledManifest(zeroWide), /width_px/);
+});
+
+test('a slide picture whose sha256 is not 64 hex digits is picture_unreadable', () => {
+  const deck = structuredClone(charts.deck);
+  const unit = deck.units[0];
+  assert.ok(unit !== undefined && unit.background !== null);
+  unit.background = { ...unit.background, sha256: 'xyz' };
+  assert.deepStrictEqual(onlyIssue(compile({ ...charts, deck })), {
+    code: 'picture_unreadable',
+    sceneId: 'scn_01',
+    message: 'The picture of slide unit_1 (assets/unit_1.png) is missing or is not a PNG file; run decompose again.',
+  });
+});
+
 test('a scene showing a unit not in the deck is unknown_unit', () => {
   const issue = onlyIssue(compile({ ...charts, plan: planWithScene(charts.plan, 0, { source_unit_id: 'unit_404' }) }));
   assert.deepStrictEqual(issue, {
@@ -190,6 +232,24 @@ test('a scene showing a unit not in the deck is unknown_unit', () => {
     sceneId: 'scn_01',
     message: 'Scene scn_01 shows unit_404, which is not in deck.json; run the plan step again on this folder.',
   });
+});
+
+test('two scenes with the same id are duplicate_scene_id, named once', () => {
+  const twice = planWithScene(charts.plan, 1, { id: 'scn_01' });
+  const thrice = planWithScene(twice, 2, { id: 'scn_01' });
+  for (const plan of [twice, thrice]) {
+    assert.deepStrictEqual(onlyIssue(compile({ ...charts, plan })), {
+      code: 'duplicate_scene_id',
+      sceneId: 'scn_01',
+      message: 'Scene "scn_01" appears more than once in plan.json; run the plan step again.',
+    });
+  }
+});
+
+test('a duplicate scene id with a line break is printed on one line', () => {
+  const plan = planWithScene(planWithScene(charts.plan, 0, { id: 'a\nb' }), 1, { id: 'a\nb' });
+  const issue = onlyIssue(compile({ ...charts, plan }));
+  assert.equal(issue.message, 'Scene "a\\nb" appears more than once in plan.json; run the plan step again.');
 });
 
 test('a plan made from another deck is deck_mismatch', () => {
@@ -210,6 +270,18 @@ test('narration the font cannot draw is refused when captions are burned in', ()
   assert.equal(issue.code, 'uncovered_characters');
   assert.equal(issue.sceneId, 'scn_01');
   assert.ok(issue.message.endsWith('cannot draw: U+1F600 😀, U+4E2D 中; edit the narration, or render with --no-burned-captions.'), issue.message);
+});
+
+test('narration with 100,000 characters the font lacks is refused quickly in a short sentence', () => {
+  const characters = Array.from({ length: 100_000 }, (_, index) => String.fromCodePoint(0x20000 + index));
+  const startedAt = performance.now();
+  const issue = onlyIssue(compile({ ...charts, plan: withNarration(characters.join('')) }));
+  const elapsedMs = performance.now() - startedAt;
+  assert.equal(issue.code, 'uncovered_characters');
+  assert.ok(issue.message.endsWith('U+20009 \u{20009} and 99990 more; edit the narration, or render with --no-burned-captions.'), issue.message.slice(0, 500));
+  assert.ok(issue.message.length < 400, `${issue.message.length} characters`);
+  // A generous bound so a slow, shared machine does not fail it.
+  assert.ok(elapsedMs < 2000, `took ${elapsedMs} ms`);
 });
 
 test('narration the font cannot draw is accepted when captions are sidecar files only', () => {
@@ -244,6 +316,16 @@ test('61 scenes is too_many_scenes and nothing else', () => {
     sceneId: null,
     message: 'The plan has 61 scenes; at most 60 can be rendered in one video. Split the deck into smaller decks.',
   });
+});
+
+test('exactly 60 scenes is accepted', () => {
+  const plan = planOfScenes(charts.plan, 60, 1, { source_unit_id: 'unit_1' });
+  assert.equal(readyManifest(compile({ ...charts, plan })).scenes.length, 60);
+});
+
+test('exactly 600 seconds is accepted', () => {
+  const plan = planOfScenes(charts.plan, 20, 30, { source_unit_id: 'unit_1' });
+  assert.equal(readyManifest(compile({ ...charts, plan })).total_frames, 18_000);
 });
 
 test('14 scenes of 45 seconds is too_long', () => {

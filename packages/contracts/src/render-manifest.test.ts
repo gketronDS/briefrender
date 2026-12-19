@@ -103,5 +103,6 @@ test('checkManifestSpans refuses a cue naming an unknown scene', () => {
 test('checkManifestSpans refuses duplicate scene ids', () => {
   const manifest = sampleRenderManifest();
   sceneAt(manifest, 1).id = 'scn_01';
-  assert.throws(() => checkManifestSpans(manifest), SPANS_ERROR);
+  // The exact message: a cue pointing at the second scn_01 would also throw, for another reason.
+  assert.throws(() => checkManifestSpans(manifest), /^Error: manifest: scene id scn_01 is used twice$/);
 });

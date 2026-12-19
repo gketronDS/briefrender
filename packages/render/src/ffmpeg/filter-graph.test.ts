@@ -51,7 +51,8 @@ test('the argument list is exactly this', () => {
   const invocation = buildFfmpegInvocation(plan, SAMPLE_PATHS);
   assert.deepStrictEqual(invocation.args, [
     '-nostdin', '-hide_banner', '-loglevel', 'error', '-n',
-    '-i', 'file:/job/assets/a.png', '-i', 'file:/job/assets/b.png',
+    '-f', 'image2', '-pattern_type', 'none', '-i', 'file:/job/assets/a.png',
+    '-f', 'image2', '-pattern_type', 'none', '-i', 'file:/job/assets/b.png',
     '-filter_complex_script', '/work/graph.txt',
     '-map', '[video]', '-an',
     '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-tune', 'stillimage', '-pix_fmt', 'yuv420p',
@@ -63,9 +64,23 @@ test('FFmpeg 7 and later read the graph file with -/filter_complex', () => {
   assert.equal(graphFileOptionFor('6.1.1-3ubuntu5'), '-filter_complex_script');
   assert.equal(graphFileOptionFor('7.1'), '-/filter_complex');
   assert.equal(graphFileOptionFor('8.0'), '-/filter_complex');
+  assert.equal(graphFileOptionFor('7.1.1-static'), '-/filter_complex');
   const plan = lowerManifest(sampleRenderManifest(), OUTPUT_SIZES['1080p']);
   const args = buildFfmpegInvocation(plan, SAMPLE_PATHS, '-/filter_complex').args;
-  assert.deepStrictEqual(args.slice(9, 11), ['-/filter_complex', '/work/graph.txt']);
+  assert.deepStrictEqual(args.slice(17, 19), ['-/filter_complex', '/work/graph.txt']);
+});
+
+test('builds from git tags (n7.1.1) and from git master are read as FFmpeg 7 or later', () => {
+  assert.equal(graphFileOptionFor('n7.1.1'), '-/filter_complex');
+  assert.equal(graphFileOptionFor('n6.1.2'), '-filter_complex_script');
+  assert.equal(graphFileOptionFor('N-121000-g1234abcd'), '-/filter_complex');
+  assert.equal(graphFileOptionFor('2025-01-15-git-4f3c9f2f03-full_build'), '-/filter_complex');
+});
+
+test('a version that cannot be read gives no option, rather than a guess', () => {
+  assert.equal(graphFileOptionFor('unknown'), null);
+  assert.equal(graphFileOptionFor(''), null);
+  assert.equal(graphFileOptionFor('custom_build'), null);
 });
 
 test('text files and the graph are returned as files', () => {
@@ -86,7 +101,7 @@ test('no manifest text reaches the graph or the arguments', () => {
   const firstCue = manifest.captions.cues[0];
   assert.ok(firstCue !== undefined);
   firstCue.lines = [{ text: cueText, width_em: 8 }];
-  manifest.watermark = { text: watermarkText, width_em: 6, font_size: 1 / 45, padding_em: 0.3, right_edge: 0.985, bottom_edge: 0.985, text_opacity: 0.8, band_opacity: 0.4 };
+  manifest.watermark = { text: watermarkText, width_em: 6, font_size: 1 / 45, padding_em: 0.3, text_opacity: 0.8, band_opacity: 0.4 };
   const invocation = buildFfmpegInvocation(lowerManifest(manifest, OUTPUT_SIZES['720p']), SAMPLE_PATHS);
   // `pts` alone is in `setpts`, a filter name; what must never appear is the text itself or
   // FFmpeg's expansion syntax `%{`.
@@ -97,6 +112,18 @@ test('no manifest text reaches the graph or the arguments', () => {
   const contents = invocation.files.map((file) => file.content);
   assert.ok(contents.includes(cueText));
   assert.ok(contents.includes(watermarkText));
+});
+
+// The compiler never makes such a text; the builder checks anyway, so the rule holds here too.
+test('a text with a line break is refused by the builder', () => {
+  const plan = lowerManifest(sampleRenderManifest(), OUTPUT_SIZES['720p']);
+  for (const lineBreak of ['\n', '\r']) {
+    const broken = structuredClone(plan);
+    const firstText = broken.textFiles[0];
+    assert.ok(firstText !== undefined);
+    firstText.text = `first${lineBreak}second`;
+    assert.throws(() => buildFfmpegInvocation(broken, SAMPLE_PATHS), /cue-0001-1\.txt holds a line break/);
+  }
 });
 
 // 60 scenes, each of 10 camera segments of 10 frames and one cue.

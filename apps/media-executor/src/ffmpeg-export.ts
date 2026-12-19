@@ -3,12 +3,13 @@
 // against the manifest. The video is written under a temporary name and renamed into place
 // only when it passed; whatever happens, no partial file and no temporary folder are left.
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdtemp, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve, sep } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import type { RenderManifest } from '../../../packages/contracts/src/render-manifest.ts';
 import { buildFfmpegInvocation, graphFileOptionFor } from '../../../packages/render/src/ffmpeg/filter-graph.ts';
+import type { GraphFileOption } from '../../../packages/render/src/ffmpeg/filter-graph.ts';
 import { lowerManifest } from '../../../packages/render/src/ffmpeg/lower.ts';
 import type { EncoderSettings } from '../../../packages/render/src/ffmpeg/run-plan.ts';
 import { checkFfmpeg, DEFAULT_FFMPEG_TOOLS, exportFailure, ffmpegRunFailure, probeVideo } from './ffmpeg-tools.ts';
@@ -31,7 +32,8 @@ export interface ExportOptions {
 }
 
 export type ExportResult =
-  | { status: 'exported'; videoPath: string; build: FfmpegBuild; probe: VideoProbe; fileSizeBytes: number; wallClockMs: number }
+  // `encoder` is the request's, as used for this video, so the build record cannot drift from it.
+  | { status: 'exported'; videoPath: string; encoder: EncoderSettings; build: FfmpegBuild; probe: VideoProbe; fileSizeBytes: number; wallClockMs: number }
   | ExportFailure;
 
 // The time limit grows with the video: 60 s plus 2 s per second of video (a 300 s video with
@@ -49,6 +51,22 @@ function errorCode(error: unknown): string {
     return error.code;
   }
   return String(error);
+}
+
+// How the graph file is handed to this FFmpeg, chosen from its version; an unreadable version
+// is refused, because the wrong option fails only after the work folder is made.
+function chooseGraphOption(build: FfmpegBuild): { option: GraphFileOption } | ExportFailure {
+  const option = graphFileOptionFor(build.version);
+  if (option !== null) {
+    return { option };
+  }
+  // JSON.stringify shows the string exactly, quotes and odd characters included; it is cut to
+  // 100 characters so a strange build cannot fill the terminal.
+  const shownVersion = JSON.stringify(build.version.slice(0, 100));
+  const sentence =
+    `The installed FFmpeg gives its version as ${shownVersion}, which cannot be read, so the way to pass it the filter graph cannot be chosen; ` +
+    'install a release build of FFmpeg 6.1 or later.';
+  return exportFailure('ffmpeg_version_unreadable', sentence);
 }
 
 async function checkFont(fontPath: string, manifest: RenderManifest): Promise<ExportFailure | null> {
@@ -115,6 +133,7 @@ interface RunContext {
   request: ExportRequest;
   tools: FfmpegTools;
   build: FfmpegBuild;
+  graphOption: GraphFileOption;
   picturePaths: string[];
   workDir: string;
   partialPath: string;
@@ -132,7 +151,7 @@ async function runAndKeep(context: RunContext, startedAt: number): Promise<Expor
     graphPath: join(workDir, 'graph.txt'),
     outputPath: partialPath,
   };
-  const invocation = buildFfmpegInvocation(plan, paths, graphFileOptionFor(build.version));
+  const invocation = buildFfmpegInvocation(plan, paths, context.graphOption);
   for (const file of invocation.files) {
     await writeFile(file.path, file.content);
   }
@@ -155,7 +174,34 @@ async function runAndKeep(context: RunContext, startedAt: number): Promise<Expor
   await rename(partialPath, videoPath);
   const fileSizeBytes = (await stat(videoPath)).size;
   const wallClockMs = performance.now() - startedAt;
-  return { status: 'exported', videoPath, build, probe: probed.probe, fileSizeBytes, wallClockMs };
+  return { status: 'exported', videoPath, encoder: request.encoder, build, probe: probed.probe, fileSizeBytes, wallClockMs };
+}
+
+// A file-system error (a full disk, a folder where the video should go, a file that vanished)
+// carries an errno code such as 'ENOSPC' or 'EISDIR'. Anything else is a bug and is not caught.
+interface FileSystemError {
+  code: string;
+  syscall?: string;
+  path?: string;
+  dest?: string;
+}
+
+function asFileSystemError(error: unknown): FileSystemError | null {
+  if (error instanceof Error && 'code' in error && typeof error.code === 'string' && /^E[A-Z0-9]+$/.test(error.code)) {
+    return error as Error & FileSystemError;
+  }
+  return null;
+}
+
+function exportWriteFailed(problem: FileSystemError, outputFileName: string): ExportFailure {
+  // For a rename, the destination is the file the user cares about.
+  const target = problem.dest ?? problem.path;
+  const operation = problem.syscall === 'rename' ? 'rename to' : (problem.syscall ?? 'use');
+  const where = target === undefined ? '' : `, ${operation} ${target}`;
+  const sentence =
+    `The export could not finish a file operation (${problem.code}${where}); ` +
+    `check that the disk has room and that nothing else named ${outputFileName} is in the way.`;
+  return exportFailure('export_write_failed', sentence);
 }
 
 export async function exportVideo(request: ExportRequest, options: ExportOptions = {}): Promise<ExportResult> {
@@ -163,12 +209,60 @@ export async function exportVideo(request: ExportRequest, options: ExportOptions
   if (basename(request.outputFileName) !== request.outputFileName || request.outputFileName.startsWith('.')) {
     throw new Error(`outputFileName must be a plain file name, not ${JSON.stringify(request.outputFileName)}`);
   }
+  // The steps clean up after themselves (their finally block runs first); a file-system error
+  // that escapes them becomes one plain sentence instead of a stack trace.
+  try {
+    return await checkAndExport(request, options);
+  } catch (error) {
+    const problem = asFileSystemError(error);
+    if (problem === null) {
+      throw error;
+    }
+    return exportWriteFailed(problem, request.outputFileName);
+  }
+}
+
+// The partial file's name: '.<output name>.<12 hex digits>.partial'. The random part keeps two
+// exports in the same folder from writing the same partial file.
+function partialFileName(outputFileName: string): string {
+  return `.${outputFileName}.${randomBytes(6).toString('hex')}.partial`;
+}
+
+function isPartialFileName(name: string, outputFileName: string): boolean {
+  const prefix = `.${outputFileName}.`;
+  const suffix = '.partial';
+  if (!name.startsWith(prefix) || !name.endsWith(suffix)) {
+    return false;
+  }
+  const randomPart = name.slice(prefix.length, name.length - suffix.length);
+  return /^[0-9a-f]{12}$/.test(randomPart);
+}
+
+// A render stopped with Ctrl-C ends before its cleanup runs, so its partial video can stay in
+// the job folder. Such files are ours by name, and the next export removes them first. (Two
+// renders of one folder at the same time are not supported: the later one would remove the
+// earlier one's partial file.) Only plain files are removed.
+async function removeLeftoverPartialFiles(jobFolder: string, outputFileName: string): Promise<void> {
+  const entries = await readdir(jobFolder, { withFileTypes: true });
+  for (const entry of entries) {
+    if (entry.isFile() && isPartialFileName(entry.name, outputFileName)) {
+      await rm(join(jobFolder, entry.name), { force: true });
+    }
+  }
+}
+
+async function checkAndExport(request: ExportRequest, options: ExportOptions): Promise<ExportResult> {
+  await removeLeftoverPartialFiles(request.jobFolder, request.outputFileName);
   const startedAt = performance.now();
   const tools: FfmpegTools = { ...DEFAULT_FFMPEG_TOOLS, ...options.tools };
 
   const checked = await checkFfmpeg(tools, request.encoder.encoder);
   if (checked.status === 'failed') {
     return checked;
+  }
+  const graphOption = chooseGraphOption(checked.build);
+  if ('status' in graphOption) {
+    return graphOption;
   }
   const fontProblem = await checkFont(request.fontPath, request.manifest);
   if (fontProblem !== null) {
@@ -185,13 +279,13 @@ export async function exportVideo(request: ExportRequest, options: ExportOptions
   } catch (error) {
     return exportFailure('work_folder_failed', `Cannot use a temporary folder for the export (${errorCode(error)}).`);
   }
-  // A random part keeps two exports in the same folder from writing the same partial file.
-  const partialPath = join(request.jobFolder, `.${request.outputFileName}.${randomBytes(6).toString('hex')}.partial`);
+  const partialPath = join(request.jobFolder, partialFileName(request.outputFileName));
   try {
     const context: RunContext = {
       request,
       tools,
       build: checked.build,
+      graphOption: graphOption.option,
       picturePaths: pictures.paths,
       workDir,
       partialPath,

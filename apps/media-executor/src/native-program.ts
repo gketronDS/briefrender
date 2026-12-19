@@ -35,8 +35,11 @@ export function runNativeProgram(program: string, args: string[], options: RunOp
       }
     };
 
-    // stdin 'ignore' gives the program an empty, closed standard input.
-    const child = spawn(program, args, { stdio: ['ignore', 'pipe', 'pipe'], shell: false });
+    // stdin 'ignore' gives the program an empty, closed standard input. The environment is
+    // PATH alone: FFmpeg reads pictures it cannot trust, so it must not inherit a provider key
+    // set for the plan step, nor variables such as FFREPORT that change what FFmpeg does.
+    const environment = { PATH: process.env.PATH ?? '' };
+    const child = spawn(program, args, { stdio: ['ignore', 'pipe', 'pipe'], shell: false, env: environment });
 
     const stdoutChunks: Buffer[] = [];
     let stdoutBytes = 0;

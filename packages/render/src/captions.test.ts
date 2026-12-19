@@ -60,6 +60,15 @@ test('cues share frames by word count and fill the scene', () => {
   assert.equal(cues[0]?.lines.length, 2);
 });
 
+// Cue 1 holds 2 of the 4 words (each long word fills a line), so on 5 frames it ends at
+// 5 * 2 / 4 = 2.5 frames. Python rounds a half to the even neighbour (2); Math.round gives 3.
+test('a cue end that lands exactly on a half frame is rounded to even', () => {
+  const narration = `${'x'.repeat(42)} ${'y'.repeat(42)} a b`;
+  const cues = cuesOf(cut(narration, 5));
+  assert.deepStrictEqual(lineTexts(cues), [['x'.repeat(42), 'y'.repeat(42)], ['a b']]);
+  assert.deepStrictEqual(frames(cues), [[0, 2], [2, 5]]);
+});
+
 test('a blank narration has no cues', () => {
   assert.deepStrictEqual(cuesOf(cut('  \n\t ', 30)), []);
 });

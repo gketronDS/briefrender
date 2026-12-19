@@ -149,9 +149,23 @@ export function buildFilterGraph(plan: FfmpegRunPlan, fontPath: string, textDir:
 // deprecated the old name, so the form is chosen from the installed version.
 export type GraphFileOption = '-filter_complex_script' | '-/filter_complex';
 
-export function graphFileOptionFor(ffmpegVersion: string): GraphFileOption {
-  const majorVersion = Number.parseInt(ffmpegVersion, 10);
-  return Number.isFinite(majorVersion) && majorVersion >= 7 ? '-/filter_complex' : '-filter_complex_script';
+// The version as `ffmpeg -version` prints it. Release builds print '6.1.1-3ubuntu5', '7.1' or
+// '7.1.1-static'; builds from a git tag add an 'n' ('n7.1.1'). Builds from git master print
+// 'N-121000-g1234abcd' or a date with 'git' in it; master is later than 7.x, so those read as 7.
+// Anything else gives null: the caller refuses rather than guessing.
+const RELEASE_VERSION = /^n?(\d+)\./;
+
+export function graphFileOptionFor(ffmpegVersion: string): GraphFileOption | null {
+  const releaseMatch = RELEASE_VERSION.exec(ffmpegVersion);
+  if (releaseMatch?.[1] !== undefined) {
+    const majorVersion = Number(releaseMatch[1]);
+    return majorVersion >= 7 ? '-/filter_complex' : '-filter_complex_script';
+  }
+  const isGitMasterBuild = ffmpegVersion.startsWith('N-') || ffmpegVersion.includes('git');
+  if (isGitMasterBuild) {
+    return '-/filter_complex';
+  }
+  return null;
 }
 
 export interface InvocationPaths {
@@ -173,8 +187,10 @@ export interface FfmpegInvocation {
 export function buildFfmpegInvocation(plan: FfmpegRunPlan, paths: InvocationPaths, graphOption: GraphFileOption = '-filter_complex_script'): FfmpegInvocation {
   const filterGraph = buildFilterGraph(plan, paths.fontPath, paths.textDir);
   // 'file:' makes FFmpeg read each path as a plain file, even one that starts with a
-  // protocol name or a dash.
-  const inputs = paths.picturePaths.flatMap((picturePath) => ['-i', `file:${picturePath}`]);
+  // protocol name or a dash. '-f image2 -pattern_type none' makes the image reader open that
+  // one file: by default it reads '%d' in a name as a numbered pattern (job%d -> job1), so it
+  // could open a file the job-folder check never saw. `loop` still repeats the one frame.
+  const inputs = paths.picturePaths.flatMap((picturePath) => ['-f', 'image2', '-pattern_type', 'none', '-i', `file:${picturePath}`]);
   const encoder = plan.encoder;
   const args = [
     // No reading from standard input, errors only, never overwrite.
@@ -209,6 +225,13 @@ export function buildFfmpegInvocation(plan: FfmpegRunPlan, paths: InvocationPath
     'mp4',
     `file:${paths.outputPath}`,
   ];
+  // drawtext starts a new line at a line break, so each file must hold exactly one line. The
+  // compiler already guarantees it; checking here keeps the rule true where it matters.
+  for (const textFile of plan.textFiles) {
+    if (/[\n\r]/.test(textFile.text)) {
+      throw new Error(`the text file ${textFile.name} holds a line break; each drawn text must be one line`);
+    }
+  }
   const textFiles = plan.textFiles.map((textFile) => ({ path: join(paths.textDir, textFile.name), content: textFile.text }));
   const files = [...textFiles, { path: paths.graphPath, content: filterGraph }];
   return { args, filterGraph, files };

@@ -2,7 +2,7 @@
 // (the command measures the pictures and passes their sizes in) and changes neither input.
 // Every time is turned into whole frames here, once (D5); nothing downstream rounds again.
 import type { Deck, SourceUnit } from '../../contracts/src/deck.ts';
-import { checkManifestSpans, RENDER_MANIFEST_FORMAT } from '../../contracts/src/render-manifest.ts';
+import { parseRenderManifest, RENDER_MANIFEST_FORMAT } from '../../contracts/src/render-manifest.ts';
 import type { CameraSegment, Cue, Rect, RenderManifest, ScenePicture, Watermark } from '../../contracts/src/render-manifest.ts';
 import type { Scene, VideoPlan } from '../../contracts/src/video-plan.ts';
 import { cameraTimeline } from './camera.ts';
@@ -79,6 +79,14 @@ export function scenePicturePaths(deck: Deck, plan: VideoPlan): string[] {
   return paths;
 }
 
+// A PNG header can say any 32-bit width and height, 0 included. A picture must be at least
+// 1 x 1 pixel, or fitting it divides by zero (fitPictureRect) and the manifest holds NaN.
+function isUsablePictureSize(size: PictureSize): boolean {
+  const widthIsUsable = Number.isInteger(size.width) && size.width >= 1;
+  const heightIsUsable = Number.isInteger(size.height) && size.height >= 1;
+  return widthIsUsable && heightIsUsable;
+}
+
 function hasUsableDuration(scene: Scene): boolean {
   return Number.isFinite(scene.duration) && scene.duration > 0;
 }
@@ -101,6 +109,19 @@ function checkBounds(plan: VideoPlan): RenderIssue[] {
   return found;
 }
 
+// Stage 2 (with the deck check): every scene id is used once. A repeated id is reported once, where it first repeats.
+function checkSceneIds(plan: VideoPlan): RenderIssue[] {
+  const seenIds = new Set<string>();
+  const repeatedIds = new Set<string>();
+  for (const scene of plan.scenes) {
+    if (seenIds.has(scene.id)) {
+      repeatedIds.add(scene.id);
+    }
+    seenIds.add(scene.id);
+  }
+  return [...repeatedIds].map((sceneId) => issues.duplicateSceneId(sceneId));
+}
+
 // Stage 3a: the scene's picture, from its deck unit's background (D6: no stand-in).
 function resolvePicture(scene: Scene, unit: SourceUnit, input: CompileInput, found: RenderIssue[]): { picture: ScenePicture; pictureRect: Rect } | null {
   const background = unit.background;
@@ -117,7 +138,7 @@ function resolvePicture(scene: Scene, unit: SourceUnit, input: CompileInput, fou
   // A sha256 that is not 64 hex digits did not come from step 1; it is treated like a picture
   // that cannot be read, since the manifest pins pictures by it.
   const hasValidSha = /^[0-9a-f]{64}$/.test(background.sha256);
-  if (size === undefined || !hasValidSha) {
+  if (size === undefined || !isUsablePictureSize(size) || !hasValidSha) {
     found.push(issues.pictureUnreadable(scene.id, unit.id, path));
     return null;
   }
@@ -176,7 +197,8 @@ function resolveScene(scene: Scene, unitsById: ReadonlyMap<string, SourceUnit>, 
   return { scene, frameCount, picture: placed.picture, pictureRect: placed.pictureRect, segments, cues };
 }
 
-// Stage 4: the watermark, drawn in the pinned font inside the bottom-right margin (D14).
+// Stage 4: the watermark, drawn in the pinned font in the bottom-right margin (D14); frameAt
+// decides its place.
 function resolveWatermark(watermarkText: string | null, metrics: FontMetrics, found: RenderIssue[]): Watermark | null {
   const text = normalizeCaptionText(watermarkText ?? '');
   if (text === '') {
@@ -198,8 +220,6 @@ function resolveWatermark(watermarkText: string | null, metrics: FontMetrics, fo
     // 1/45 of the frame height: 24 px at 1080p.
     font_size: 1 / 45,
     padding_em: 0.3,
-    right_edge: 0.985,
-    bottom_edge: 0.985,
     text_opacity: 0.8,
     band_opacity: 0.4,
   };
@@ -255,10 +275,12 @@ export function compileManifest(input: CompileInput): CompileResult {
     return { status: 'refused', issues: boundIssues };
   }
 
+  // Stage 2: the plan as a whole fits the deck and names each scene once.
   const found: RenderIssue[] = [];
   if (input.plan.deck_id !== input.deck.id) {
     found.push(issues.deckMismatch(input.plan.deck_id, input.deck.id));
   }
+  found.push(...checkSceneIds(input.plan));
 
   const unitsById = new Map(input.deck.units.map((unit) => [unit.id, unit]));
   const resolved: ResolvedScene[] = [];
@@ -281,7 +303,14 @@ export function compileManifest(input: CompileInput): CompileResult {
     return { status: 'refused', issues: found };
   }
   const manifest = assembleManifest(input, resolved, watermark);
-  // A self-check: the spans are filled by construction, so a throw here is a bug in this file.
-  checkManifestSpans(manifest);
+  checkCompiledManifest(manifest);
   return { status: 'ready', manifest };
+}
+
+// A self-check before the manifest leaves this file: the full contract (the schema, which
+// refuses NaN, Infinity and a zero picture size, and then the span rules). Every input
+// problem is refused above with a typed issue, so a throw here is a bug in this file; it keeps
+// such a manifest from ever being written or handed to the lowering.
+export function checkCompiledManifest(manifest: RenderManifest): void {
+  parseRenderManifest(manifest);
 }

@@ -1,7 +1,7 @@
 // Real exports of a small marker job at 720p, with and without burned-in captions, and the
 // ways an export can fail. Needs FFmpeg; says so plainly when it is absent (D21).
 import assert from 'node:assert/strict';
-import { cp, mkdtemp, readdir, readFile, rm, symlink } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
@@ -13,7 +13,7 @@ import { exportTimeoutMs, exportVideo } from './ffmpeg-export.ts';
 import type { ExportOptions, ExportRequest, ExportResult } from './ffmpeg-export.ts';
 import { runNativeProgram } from './native-program.ts';
 import { writeFakeFfmpeg } from './testing/fake-ffmpeg.ts';
-import { compileMarkerJob, MARKER_PICTURE_4X3, writeMarkerJob } from './testing/marker-job.ts';
+import { compileMarkerJob, MARKER_PICTURE_16X9, MARKER_PICTURE_4X3, writeMarkerJob } from './testing/marker-job.ts';
 import { assertFfmpegInstalled, decodeGrayFrames, markerEdgeError } from './testing/markers.ts';
 
 await assertFfmpegInstalled();
@@ -214,3 +214,124 @@ test('exportTimeoutMs gives 60 seconds plus 2 per second of video', () => {
   assert.equal(exportTimeoutMs(2076), 200_000);
 });
 
+
+// A plain red picture, made by FFmpeg, to stand in for a file FFmpeg must never read.
+async function writeRedDecoy(path: string, width: number, height: number): Promise<void> {
+  await mkdir(dirname(path), { recursive: true });
+  const made = await runNativeProgram(
+    'ffmpeg',
+    ['-nostdin', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', `color=red:s=${width}x${height}`, '-frames:v', '1', `file:${path}`],
+    { timeoutMs: 120_000 },
+  );
+  assert.equal(made.outcome, 'finished');
+}
+
+// The mean gray value of a frame: about 230 for the white marker picture, about 80 for red.
+function meanGray(gray: Uint8Array): number {
+  let sum = 0;
+  for (const value of gray) {
+    sum += value;
+  }
+  return sum / gray.length;
+}
+
+async function assertFirstFrameIsTheSlide(videoPath: string): Promise<void> {
+  const frames = await decodeGrayFrames(videoPath, SIZE.width, SIZE.height, 1000);
+  const firstFrame = frames.get(0);
+  assert.ok(firstFrame !== undefined);
+  const mean = meanGray(firstFrame);
+  assert.ok(mean > 150, `frame 0 has mean gray ${mean.toFixed(1)}: FFmpeg read the red decoy, not the slide`);
+}
+
+// FFmpeg's image reader takes '%d' in a file name as a numbered pattern (x%d.png -> x1.png),
+// so without '-pattern_type none' it would open a file the containment check never saw.
+test('a job folder named job%d is read as itself, not as the sibling job1', async () => {
+  const parent = await mkdtemp(join(scratch, 'percent-'));
+  const folder = join(parent, 'job%d');
+  await cp(markerJob, folder, { recursive: true });
+  await writeRedDecoy(join(parent, 'job1', MARKER_PICTURE_16X9), 1920, 1080);
+  await writeRedDecoy(join(parent, 'job1', MARKER_PICTURE_4X3), 1920, 1440);
+  const result = await exported(await exportVideo(request(folder, plainManifest)));
+  await assertFirstFrameIsTheSlide(result.videoPath);
+});
+
+test('a picture named assets/x%d.png is read as itself, not as assets/x1.png', async () => {
+  const folder = await copyOfJob();
+  const percentPicture = 'assets/x%d.png';
+  await cp(join(folder, MARKER_PICTURE_16X9), join(folder, percentPicture));
+  await writeRedDecoy(join(folder, 'assets/x1.png'), 1920, 1080);
+  const manifest = structuredClone(plainManifest);
+  const firstScene = manifest.scenes[0];
+  assert.ok(firstScene !== undefined);
+  firstScene.picture.path = percentPicture;
+  const result = await exported(await exportVideo(request(folder, manifest)));
+  await assertFirstFrameIsTheSlide(result.videoPath);
+});
+
+// The version decides how the graph file is handed over; an FFmpeg whose version cannot be read
+// is refused by name before anything is written, instead of being guessed to be FFmpeg 6.
+test('an FFmpeg whose version cannot be read is ffmpeg_version_unreadable', async () => {
+  const folder = await copyOfJob();
+  const before = await listing(folder);
+  const versionLine = "echo 'ffmpeg version custom_build Copyright the FFmpeg developers'; echo 'configuration: --enable-libx264'";
+  const checks = `case "$*" in *-version*) ${versionLine}; exit 0 ;; *) exec "$REAL" "$@" ;; esac`;
+  const fake = await writeFakeFfmpeg('exit 99', checks);
+  try {
+    const result = await exportVideo(request(folder, plainManifest), { tools: { ffmpeg: fake } });
+    assert.deepStrictEqual(result, {
+      status: 'failed',
+      code: 'ffmpeg_version_unreadable',
+      message:
+        'The installed FFmpeg gives its version as "custom_build", which cannot be read, so the way to pass it the filter graph cannot be chosen; ' +
+        'install a release build of FFmpeg 6.1 or later. No video was written.',
+    });
+  } finally {
+    await rm(dirname(fake), { recursive: true, force: true });
+  }
+  assert.deepStrictEqual(await listing(folder), before);
+});
+
+// A folder where the video should go makes the final rename fail (EISDIR). That ends in one
+// typed sentence, not a thrown error, and the partial file and temporary folder are still removed.
+test('a folder named video.mp4 in the way is export_write_failed, and cleanup still runs', async () => {
+  const folder = await copyOfJob();
+  await mkdir(join(folder, 'video.mp4'));
+  const before = await listing(folder);
+  const ownTmp = await mkdtemp(join(scratch, 'tmp-'));
+  const savedTmpdir = process.env.TMPDIR;
+  process.env.TMPDIR = ownTmp;
+  let result: ExportResult;
+  try {
+    result = await exportVideo(request(folder, plainManifest));
+  } finally {
+    process.env.TMPDIR = savedTmpdir;
+  }
+  const target = join(folder, 'video.mp4');
+  assert.deepStrictEqual(result, {
+    status: 'failed',
+    code: 'export_write_failed',
+    message: `The export could not finish a file operation (EISDIR, rename to ${target}); check that the disk has room and that nothing else named video.mp4 is in the way. No video was written.`,
+  });
+  assert.deepStrictEqual(await listing(folder), before);
+  assert.deepStrictEqual(await readdir(ownTmp), []);
+});
+
+// A render stopped with Ctrl-C can leave its partial video behind; the next export removes
+// such files (they are ours by name) and nothing else, even when it then fails.
+test('an export first removes partial videos left by an earlier, interrupted export', async () => {
+  const folder = await copyOfJob();
+  const leftovers = ['.video.mp4.0123456789ab.partial', '.video.mp4.e8776a757670.partial'];
+  const notOurs = ['.video.mp4.notours.partial', '.other.mp4.0123456789ab.partial', 'video.mp4.0123456789ab.partial'];
+  for (const name of [...leftovers, ...notOurs]) {
+    await writeFile(join(folder, name), 'partial');
+  }
+  const result = await exportVideo(request(folder, plainManifest), { tools: { ffmpeg: join(scratch, 'no-such-ffmpeg') } });
+  assert.equal(result.status === 'failed' ? result.code : result.status, 'ffmpeg_missing');
+  const names = await readdir(folder);
+  for (const name of leftovers) {
+    assert.ok(!names.includes(name), `${name} was not removed`);
+  }
+  for (const name of notOurs) {
+    assert.ok(names.includes(name), `${name} was removed`);
+  }
+});
