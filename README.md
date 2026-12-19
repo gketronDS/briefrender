@@ -119,13 +119,21 @@ A real run is stopped before it can pass "At most": a budget guard checks every 
 
 Each real run needs its own `--confirm-cost`. The digest covers the deck, the settings, the prompts, the reply formats, the requests that can be listed in advance and the ceiling, so a confirmation is for exactly what was previewed. A stand-in or real run is refused while LangSmith tracing is turned on (it would send the deck's text to LangSmith); a real run is also refused while `ANTHROPIC_CUSTOM_HEADERS` is set. The command also checks that the folder can be written before the first request.
 
-Every reply is saved in `model-replies/`, so running again after a failure reuses the replies already received at no cost and asks only for what is missing. Running again is a new approval: it needs `--confirm-cost` again. A failed run still writes `plan-cost.json`, because money spent is always recorded. `plan-cost.json` describes the latest run; every real run also adds its record as one line to `plan-cost-history.jsonl`, so what an earlier, failed run spent stays on record after a rerun. The saved replies contain the deck's text; treat the folder like the deck itself.
+Every reply is saved in `model-replies/`, so running again after a failure reuses the replies already received at no cost and asks only for what is missing. Running again is a new approval: it needs `--confirm-cost` again. A failed or interrupted run still writes `plan-cost.json`. `plan-cost.json` describes the latest run; every real run also adds its record as one line to `plan-cost-history.jsonl`, with its `outcome` (`ok`, `failed` or `interrupted`), so what an earlier run spent stays on record after a rerun. The saved replies contain the deck's text; treat the folder like the deck itself.
+
+### The cost record
+
+`plan-cost.json` and each history line give two figures. `total_cost_usd` adds up the calls whose cost is known. `counted_against_approval` (`requests_sent`, `requests_in_flight`, `cost_usd`) is what the budget guard counted: the known costs plus the whole ceiling of every request whose cost is not known, because it failed without a usage report or was still waiting for its reply. That second figure is never below what can be billed. It is `null` for the stand-in, which has no guard. When the two figures differ, the cost table printed at the end gains one line, `Counted against the approved limit: …`, rounded up.
+
+Ctrl-C (SIGINT), SIGTERM or a closed terminal (SIGHUP) during a real run stops the run: no further request is sent, `plan-cost.json` and the history line are written with `outcome` `interrupted` from the calls finished so far and the guard's count, and `plan.json` is not written. The command prints where the record is and the usual cost lines. A reply still in flight is not waited for. A second Ctrl-C after that ends the process the usual way.
+
+What is not recorded: a crash, a power loss or `kill -9` during a real run leaves no cost record for that run, because the record is written when the run ends. The replies already paid for are still in `model-replies/`, and the next run reuses them at no cost.
 
 A spending limit set in the Anthropic console is the final stop behind all of this.
 
 ### Exit codes
 
-0 when the plan was written (or the preview printed), 1 when the deck could not be read, was refused, the environment was refused, the digest did not match, or the run failed, and 2 for bad usage or a model with no price.
+0 when the plan was written (or the preview printed), 1 when the deck could not be read, was refused, the environment was refused, the digest did not match, or the run failed, and 2 for bad usage or a model with no price. An interrupted real run exits with 128 plus the signal's number: 130 for Ctrl-C (SIGINT), 143 for SIGTERM and 129 for SIGHUP.
 
 ### Known differences from the reference (step 2)
 
