@@ -62,11 +62,23 @@ export interface RunPreview {
   stages: StagePreview[];
   maxRequests: number;
   expectedCostUsd: number;
+  // The approved ceiling: the sum of the stages' ceilings rounded up to 4 decimals, exactly
+  // as printed and as written into the digest.
   maxCostUsd: number;
   // The annotation requests, exactly as a run sends them (they depend only on the deck).
   knownRequests: MessagesRequestBody[];
   // 64 hex characters; a paid run must be confirmed with it.
   digest: string;
+}
+
+// The amount rounded up to 4 decimals. Multiplying by 10,000 can land a hair below a whole
+// number in floating point, so the result is checked and stepped up once if it came out low.
+function roundUpToFourDecimals(amountUsd: number): number {
+  const rounded = Number((Math.ceil(amountUsd * 10_000) / 10_000).toFixed(4));
+  if (rounded >= amountUsd) {
+    return rounded;
+  }
+  return Number((rounded + 0.0001).toFixed(4));
 }
 
 // Every request the planner sends when the sizing stand-in answers with this filler.
@@ -167,7 +179,7 @@ function previewDigest(
     reply_schemas: { OutlineResponse: jsonSchemaOf(OutlineReplySchema), NarrationResponse: jsonSchemaOf(NarrationReplySchema) },
     known_requests: knownRequests,
     max_requests: maxRequests,
-    // A fixed number of decimals, so the digest does not depend on how the sum rounds last.
+    // Already rounded to 4 decimals (previewPlanRun); written as that text.
     max_cost_usd: maxCostUsd.toFixed(4),
     prices: { read_on: table.readOn, models: pricesOfModelsUsed(settings, table) },
   };
@@ -188,7 +200,10 @@ export async function previewPlanRun(deck: Deck, settings: PlanSettings, table: 
   const stages = PLAN_STAGES.map((stage) => previewStage(stage, settings, ordinaryRequests, widestRequests, table));
   const maxRequests = widestRequests.length;
   const expectedCostUsd = stages.reduce((sum, stage) => sum + stage.expectedCostUsd, 0);
-  const maxCostUsd = stages.reduce((sum, stage) => sum + stage.maxCostUsd, 0);
+  const sumOfCeilingsUsd = stages.reduce((sum, stage) => sum + stage.maxCostUsd, 0);
+  // The approved ceiling is the number the owner sees: rounded up (never down) to the 4
+  // decimals the preview prints, then used unchanged in the digest and by the budget guard.
+  const maxCostUsd = roundUpToFourDecimals(sumOfCeilingsUsd);
   // Annotation prompts are built from the deck alone, so they are the same in both runs.
   const knownRequests = widestRequests.filter((request) => request.stage === 'annotate').map((request) => request.body);
 

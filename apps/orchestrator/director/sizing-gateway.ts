@@ -12,6 +12,7 @@ import type {
   PlanStage,
   TextRequest,
 } from '../gateway/model-gateway.ts';
+import { isRetryLabel } from './narrate.ts';
 import type { NarrationReply } from './narrate.ts';
 import type { OutlineReply } from './outline.ts';
 
@@ -42,11 +43,6 @@ export interface SizedRequest {
 export interface SizingGateway extends ModelGateway {
   // Every request, in the order received, as the Messages API body a real run would send.
   readonly sent: SizedRequest[];
-}
-
-// narrate.ts labels a scene's second request '<scene id> retry'.
-function isRetryLabel(label: string): boolean {
-  return label.endsWith(' retry');
 }
 
 // One scene per unit, featuring all of the unit's elements: the most scenes and the most

@@ -42,6 +42,14 @@ export const NARRATION_RETRY_SUFFIX_TEMPLATE: string =
   'Valid span ids are: {valid_refs}. Rewrite the narration citing only ' +
   'valid span ids (or none for transitional sentences).';
 
+// A scene's second request is labelled '<scene id> retry'. Exported so the preview's sizing
+// stand-in recognises a retry by the same text.
+export const RETRY_LABEL_SUFFIX = ' retry';
+
+export function isRetryLabel(label: string): boolean {
+  return label.endsWith(RETRY_LABEL_SUFFIX);
+}
+
 // The evidence block when the scene's elements have no evidence (plan.py:409).
 const NO_EVIDENCE_TEXT = '(no evidence spans — narrate transitions only)';
 
@@ -215,7 +223,7 @@ export async function narrateScene(
   }
 
   const secondPrompt = retryPrompt(prompt, firstResult.unknown, knownRefs);
-  const secondReply = await requestNarration(gateway, `${sceneId} retry`, secondPrompt, settings);
+  const secondReply = await requestNarration(gateway, `${sceneId}${RETRY_LABEL_SUFFIX}`, secondPrompt, settings);
   const secondResult = collectRefs(secondReply, knownRefs);
   if (secondResult.unknown.length === 0) {
     return { text: secondResult.text, evidenceRefs: secondResult.refs, note: null };

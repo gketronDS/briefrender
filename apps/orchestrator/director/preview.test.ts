@@ -67,6 +67,16 @@ test('the estimate for the charts deck is under 5 cents and the ceiling under 50
   assert.ok(preview.maxCostUsd > preview.expectedCostUsd && preview.maxCostUsd < 0.5, `ceiling ${preview.maxCostUsd}`);
 });
 
+test('the approved ceiling is the number shown', async () => {
+  const { preview } = await chartsPreview();
+  const sumOfStageCeilings = preview.stages.reduce((sum, stage) => sum + stage.maxCostUsd, 0);
+
+  assert.equal(Number(preview.maxCostUsd.toFixed(4)), preview.maxCostUsd);
+  assert.ok(preview.maxCostUsd >= sumOfStageCeilings, `${preview.maxCostUsd} is below ${sumOfStageCeilings}`);
+  const totalLine = formatPreview(preview, '/tmp/charts-deck').find((line) => line.startsWith('Total'));
+  assert.ok(totalLine?.endsWith(`$${preview.maxCostUsd.toFixed(4)}`));
+});
+
 test('the preview is deterministic', async () => {
   const first = await chartsPreview();
   const second = await chartsPreview();
@@ -94,6 +104,10 @@ test('the digest changes when the deck, a model, max tokens, the job id or the p
   });
   await t.test('the job id', async () => {
     const changed = await previewPlanRun(deck, { ...settings, jobId: 'another-job' });
+    assert.notEqual(changed.digest, original.digest);
+  });
+  await t.test('the narration concurrency', async () => {
+    const changed = await previewPlanRun(deck, { ...settings, narrationConcurrency: 2 });
     assert.notEqual(changed.digest, original.digest);
   });
   await t.test('the price date', async () => {

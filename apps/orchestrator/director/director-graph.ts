@@ -40,6 +40,12 @@ export function tracingVariablesSet(env: Readonly<Record<string, string | undefi
 
 export type DirectorStep = 'annotate' | 'outline' | 'narrate' | 'assemble';
 
+const DIRECTOR_STEPS: readonly DirectorStep[] = ['annotate', 'outline', 'narrate', 'assemble'];
+
+function isDirectorStep(name: string): name is DirectorStep {
+  return (DIRECTOR_STEPS as readonly string[]).includes(name);
+}
+
 // The graph's state. Each node returns the fields it fills; LangGraph keeps the last value
 // of each. Every field but `deck` is null until its node has run.
 const DirectorState = Annotation.Root({
@@ -132,8 +138,11 @@ export async function runDirector(
   for await (const update of updates) {
     // The last node's update carries the plan.
     plan = update.assemble?.plan ?? plan;
-    for (const step of Object.keys(update)) {
-      onStepDone?.(step as DirectorStep);
+    // Only the four steps are reported; any other key LangGraph might add is ignored.
+    for (const name of Object.keys(update)) {
+      if (isDirectorStep(name)) {
+        onStepDone?.(name);
+      }
     }
   }
   return filled(plan, 'plan');

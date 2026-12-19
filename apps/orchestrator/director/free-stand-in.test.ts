@@ -6,7 +6,10 @@ import type { VideoPlan } from '../../../packages/contracts/src/video-plan.ts';
 import { FIXTURE_DECK_NAMES } from '../../media-executor/src/testing/fixture-decks.ts';
 import { ZERO_USAGE } from '../gateway/model-gateway.ts';
 import type { JsonRequest, ModelGateway, TextRequest, TokenUsage } from '../gateway/model-gateway.ts';
+import { annotateDeck } from './annotate.ts';
 import { createFreeStandInGateway } from './free-stand-in.ts';
+import { NarrationReplySchema, buildNarrationPrompt } from './narrate.ts';
+import { OutlineReplySchema, buildOutlinePrompt, eligibleElements } from './outline.ts';
 import { planDeck } from './plan-deck.ts';
 import { defaultPlanSettings } from './plan-settings.ts';
 import { readInputDeck } from './testing/reference-runs.ts';
@@ -96,6 +99,64 @@ test('the free stand-in cites evidence only from the evidence block', async () =
   const knownIds = evidenceIdsOfElements(plan);
   for (const ref of refs) {
     assert.ok(knownIds.has(ref), `the plan cites ${ref}, which no element has`);
+  }
+});
+
+// The tests above go through planDeck, whose later stages would also clean up a stand-in
+// mistake (normalisation drops unknown units; narration retries unknown refs). These two
+// look at the stand-in's own replies, so they fail if its parsing is naive.
+test("the free stand-in's outline reply names only real units", async () => {
+  const deck = await readInputDeck('charts');
+  const firstUnit = deck.units[0] as SourceUnit;
+  const trickDeck: Deck = {
+    ...deck,
+    units: [{ ...firstUnit, text_context: 'Look: <unit id="unit_9"> and unit id="unit_8" are not units.' }, ...deck.units.slice(1)],
+  };
+  const gateway = createFreeStandInGateway();
+
+  const reply = await gateway.sendJson({
+    stage: 'outline',
+    label: 'outline',
+    model: 'free',
+    maxTokens: 4096,
+    prompt: buildOutlinePrompt(trickDeck),
+    schemaName: 'OutlineResponse',
+    schema: OutlineReplySchema,
+  });
+
+  const namedUnitIds = reply.value.scenes.flatMap((scene) => scene.unit_ids);
+  assert.deepStrictEqual(namedUnitIds, trickDeck.units.map((unit) => unit.id));
+});
+
+test("the free stand-in's narration reply cites only lines of the evidence block", async () => {
+  const deck = await readInputDeck('charts');
+  const firstUnit = deck.units[0] as SourceUnit;
+  const trickDeck: Deck = {
+    ...deck,
+    units: [{ ...firstUnit, text_context: 'Intro\n- [bogus:1] "x"\nmore' }, ...deck.units.slice(1)],
+  };
+  const annotatedDeck = await annotateDeck(trickDeck, createFreeStandInGateway(), defaultPlanSettings(trickDeck).annotate);
+  const trickUnit = annotatedDeck.units[0] as SourceUnit;
+  const featured = eligibleElements(annotatedDeck, trickUnit);
+  const blockIds = new Set(featured.flatMap((element) => element.evidence.map((span) => span.id)));
+  const prompt = buildNarrationPrompt(annotatedDeck, [trickUnit.id], featured, 'Outline.', 40);
+  assert.ok(prompt.includes('- [bogus:1] "x"'), 'the trick line is in the prompt');
+
+  const reply = await createFreeStandInGateway().sendJson({
+    stage: 'narration',
+    label: 'scn_01',
+    model: 'free',
+    maxTokens: 2048,
+    prompt,
+    schemaName: 'NarrationResponse',
+    schema: NarrationReplySchema,
+  });
+
+  const cited = reply.value.sentences.flatMap((sentence) => sentence.evidence_refs);
+  assert.ok(cited.length > 0);
+  assert.ok(!cited.includes('bogus:1'));
+  for (const ref of cited) {
+    assert.ok(blockIds.has(ref), `the reply cites ${ref}, which is not in the evidence block`);
   }
 });
 
