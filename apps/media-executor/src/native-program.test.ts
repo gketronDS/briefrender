@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { runNativeProgram } from './native-program.ts';
 
@@ -52,5 +55,35 @@ test('the program sees PATH and no other variable of the parent', async () => {
     assert.ok(names.includes('PATH'));
   } finally {
     delete process.env[sentinelName];
+  }
+});
+
+// SIGTERM first, then SIGKILL 2 s later for a program that ignores it. The test's own limit
+// (10 s) turns a missing SIGKILL into a failure rather than a hang; the shell is then killed by
+// its process id (when the test ends, or when its limit aborts it), so a failure leaves nothing.
+test('a program that ignores SIGTERM is killed after the time limit', { timeout: 10_000 }, async (context) => {
+  const scratch = await mkdtemp(join(tmpdir(), 'briefrender-native-test-'));
+  const pidFile = join(scratch, 'pid');
+  const killShell = async (): Promise<void> => {
+    const pid = Number((await readFile(pidFile, 'utf8').catch(() => '')).trim());
+    if (pid > 0) {
+      try {
+        process.kill(pid, 'SIGKILL');
+      } catch {
+        // Already gone: the expected case.
+      }
+    }
+    await rm(scratch, { recursive: true, force: true });
+  };
+  context.signal.addEventListener('abort', () => void killShell());
+
+  const script = `trap '' TERM; echo $$ > '${pidFile}'; while :; do sleep 0.1; done`;
+  const startedAt = Date.now();
+  try {
+    const run = await runNativeProgram('sh', ['-c', script], { timeoutMs: 300 });
+    assert.deepStrictEqual(run, { outcome: 'timed_out', timeoutMs: 300 });
+    assert.ok(Date.now() - startedAt < 5000, `took ${Date.now() - startedAt} ms`);
+  } finally {
+    await killShell();
   }
 });
