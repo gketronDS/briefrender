@@ -223,6 +223,8 @@ test('usage errors exit 2 and print the usage line', async () => {
     const unknownCommand = await runCommand(['frobnicate', fixtureDeckPath('basic-shapes'), '--out', join(tempDir, 'out')]);
     assert.equal(unknownCommand.exitCode, 2);
     assert.ok(unknownCommand.stderr.startsWith(USAGE_LINE), unknownCommand.stderr);
+    // The usage text shows both commands.
+    assert.ok(unknownCommand.stderr.includes('npm run cli -- plan <folder>'), unknownCommand.stderr);
 
     // An empty or blank --out (an unset shell variable, say) is bad usage too.
     // It runs in an empty folder of its own, which must stay empty: nothing
@@ -254,5 +256,37 @@ test('an unreadable deck path or an unwritable output folder exits 1 with one pl
     assert.equal(unwritableRun.exitCode, 1);
     assert.ok(unwritableRun.stderr.startsWith('Cannot write output: '), unwritableRun.stderr);
     assert.equal(unwritableRun.stderr.trimEnd().split('\n').length, 1, unwritableRun.stderr);
+  });
+});
+
+// The plan command in a child process. Its environment holds PATH only: no key, no
+// tracing variable, nothing from this process's own environment.
+async function withChartsDeckFolder(run: (folder: string) => Promise<void>): Promise<void> {
+  await withTempDir(async (tempDir) => {
+    const folder = join(tempDir, 'charts');
+    await mkdir(folder);
+    const deckJson = await readReferenceDeckJson('charts');
+    await writeFile(join(folder, 'deck.json'), JSON.stringify(deckJson, null, 2) + '\n');
+    await run(folder);
+  });
+}
+
+test('plan --preview runs as a command', async () => {
+  await withChartsDeckFolder(async (folder) => {
+    const run = await runCommand(['plan', folder, '--preview'], { PATH: process.env.PATH });
+
+    assert.equal(run.exitCode, 0, run.stderr);
+    assert.ok(run.stdout.includes('Nothing has been sent.'), run.stdout);
+    assert.deepEqual(await readdir(folder), ['deck.json']);
+  });
+});
+
+test('plan with no mode prints the usage and exits 2', async () => {
+  await withChartsDeckFolder(async (folder) => {
+    const run = await runCommand(['plan', folder], { PATH: process.env.PATH });
+
+    assert.equal(run.exitCode, 2);
+    assert.ok(run.stderr.startsWith('Usage: npm run cli -- plan <folder> (--preview | --stand-in | --confirm-cost <digest>)'), run.stderr);
+    assert.ok(run.stderr.includes('npm run cli -- plan <folder> (--preview | --stand-in | --confirm-cost <digest>)'), run.stderr);
   });
 });

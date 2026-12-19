@@ -1,0 +1,409 @@
+// These tests run the `plan` command in this process, with an environment written in the
+// test and a fake fetch that answers from the recorded reference run. Nothing here can
+// reach a model provider: the fake never calls the real fetch, and the key is not real.
+import assert from 'node:assert/strict';
+import { copyFile, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { parseDeck } from '../../../packages/contracts/src/deck.ts';
+import type { Deck } from '../../../packages/contracts/src/deck.ts';
+import { parseVideoPlan, planNotes } from '../../../packages/contracts/src/video-plan.ts';
+import { FIXTURE_DECKS_DIR } from '../../media-executor/src/testing/fixture-decks.ts';
+import { runDirector } from '../../orchestrator/director/director-graph.ts';
+import { FREE_STAND_IN_NOTE } from '../../orchestrator/director/free-stand-in.ts';
+import { defaultPlanSettings } from '../../orchestrator/director/plan-settings.ts';
+import { previewPlanRun } from '../../orchestrator/director/preview.ts';
+import { readReferenceRun } from '../../orchestrator/director/testing/reference-runs.ts';
+import type { ReferenceRun } from '../../orchestrator/director/testing/reference-runs.ts';
+import { createAnthropicGateway } from '../../orchestrator/gateway/anthropic-gateway.ts';
+import { withBudgetGuard } from '../../orchestrator/gateway/budget-guard.ts';
+import { GatewayError } from '../../orchestrator/gateway/model-gateway.ts';
+import type { MessagesRequestBody } from '../../orchestrator/gateway/model-gateway.ts';
+import { createFakeAnthropicFetch } from '../../orchestrator/gateway/testing/fake-anthropic.ts';
+import type { FakeAnswer } from '../../orchestrator/gateway/testing/fake-anthropic.ts';
+import type { CliIo } from './cli.ts';
+import { runPlanCommand } from './plan-command.ts';
+import type { PlanEnvironment } from './plan-command.ts';
+
+const TEST_KEY = 'test-key-not-real';
+const KEY_ENV = { ANTHROPIC_API_KEY: TEST_KEY };
+
+interface CapturedIo {
+  io: CliIo;
+  stdout: () => string;
+  stderr: () => string;
+}
+
+function captureIo(): CapturedIo {
+  let stdoutText = '';
+  let stderrText = '';
+  const io: CliIo = {
+    stdout: { write: (text: string) => (stdoutText += text) },
+    stderr: { write: (text: string) => (stderrText += text) },
+  };
+  return { io, stdout: () => stdoutText, stderr: () => stderrText };
+}
+
+// Gives the test a fresh folder holding the charts deck.json, as step 1 would have written it.
+async function withDeckFolder(run: (folder: string, deck: Deck) => Promise<void>): Promise<void> {
+  const folder = await mkdtemp(join(tmpdir(), 'briefrender-plan-'));
+  try {
+    await copyFile(join(FIXTURE_DECKS_DIR, 'charts.deck.json'), join(folder, 'deck.json'));
+    const deck = parseDeck(JSON.parse(await readFile(join(folder, 'deck.json'), 'utf8')));
+    await run(folder, deck);
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
+}
+
+function promptOf(body: MessagesRequestBody): string {
+  return body.messages[0].content[0].text;
+}
+
+// Answers each request with the reference's recorded reply to the same prompt.
+function referenceAnswer(run: ReferenceRun, body: MessagesRequestBody): FakeAnswer {
+  const call = run.calls.find((recorded) => recorded.prompt === promptOf(body));
+  assert.ok(call !== undefined, 'the fake was asked something the reference never sent');
+  const text = call.stage === 'annotate' ? (call.reply_text ?? '') : JSON.stringify(call.reply);
+  return { text, usage: { input_tokens: 100, output_tokens: 20 } };
+}
+
+function referenceFetch(run: ReferenceRun, override?: (body: MessagesRequestBody) => FakeAnswer | null) {
+  return createFakeAnthropicFetch((body) => override?.(body) ?? referenceAnswer(run, body));
+}
+
+// A fetch for runs that must send nothing: it fails the test if it is ever called.
+const refusingFetch: typeof fetch = async () => {
+  throw new Error('this test must not send any request');
+};
+
+function environment(env: Record<string, string>, fetchFunction: typeof fetch): PlanEnvironment {
+  return { env, fetch: fetchFunction };
+}
+
+async function previewDigest(folder: string, extraArgs: string[] = []): Promise<string> {
+  const captured = captureIo();
+  const exitCode = await runPlanCommand(['plan', folder, '--preview', ...extraArgs], captured.io, environment({}, refusingFetch));
+  assert.equal(exitCode, 0, captured.stderr());
+  const digestLine = captured.stdout().split('\n').find((line) => line.startsWith('Digest: '));
+  assert.ok(digestLine !== undefined, captured.stdout());
+  return digestLine.slice('Digest: '.length);
+}
+
+interface CostFile {
+  gateway: string;
+  approved: { digest: string; max_requests: number; max_cost_usd: number } | null;
+  stages: { stage: string; replies_from_cache: number; requests_sent: number }[];
+  total_cost_usd: number;
+  calls: { stage: string; outcome: string; usage_known: boolean; cost_usd: number; from_cache: boolean }[];
+}
+
+async function readCostFile(folder: string): Promise<CostFile> {
+  return JSON.parse(await readFile(join(folder, 'plan-cost.json'), 'utf8')) as CostFile;
+}
+
+test('--preview prints the cost and the digest and writes nothing', async () => {
+  await withDeckFolder(async (folder) => {
+    const before = await readdir(folder);
+    const { fetch, requests } = createFakeAnthropicFetch(() => ({ status: 500 }));
+    const captured = captureIo();
+
+    const exitCode = await runPlanCommand(['plan', folder, '--preview'], captured.io, environment(KEY_ENV, fetch));
+
+    assert.equal(exitCode, 0, captured.stderr());
+    assert.deepEqual(await readdir(folder), before);
+    assert.equal(requests.length, 0);
+    assert.ok(captured.stdout().includes('Nothing has been sent.'), captured.stdout());
+    assert.match(captured.stdout(), /^Digest: [0-9a-f]{64}$/m);
+  });
+});
+
+test('a real run without ANTHROPIC_API_KEY sends nothing', async () => {
+  await withDeckFolder(async (folder) => {
+    const digest = await previewDigest(folder);
+    const { fetch, requests } = createFakeAnthropicFetch(() => ({ status: 500 }));
+    const captured = captureIo();
+
+    const exitCode = await runPlanCommand(['plan', folder, '--confirm-cost', digest], captured.io, environment({}, fetch));
+
+    assert.equal(exitCode, 1);
+    assert.equal(captured.stderr(), 'ANTHROPIC_API_KEY is not set. Nothing was sent.\n');
+    assert.equal(requests.length, 0);
+  });
+});
+
+test('a real run with a digest that does not match sends nothing', async () => {
+  await withDeckFolder(async (folder) => {
+    const digest = await previewDigest(folder);
+    const otherDigest = digest.startsWith('0') ? `1${digest.slice(1)}` : `0${digest.slice(1)}`;
+    for (const wrongDigest of [otherDigest, digest.slice(1)]) {
+      const { fetch, requests } = createFakeAnthropicFetch(() => ({ status: 500 }));
+      const captured = captureIo();
+
+      const exitCode = await runPlanCommand(['plan', folder, '--confirm-cost', wrongDigest], captured.io, environment(KEY_ENV, fetch));
+
+      assert.equal(exitCode, 1);
+      assert.equal(
+        captured.stderr(),
+        'The cost confirmation does not match what this run would send. Nothing was sent. Run with --preview and confirm the digest it prints.\n',
+      );
+      assert.ok(!captured.stderr().includes(digest));
+      assert.equal(requests.length, 0);
+    }
+  });
+});
+
+test('a real run with the previewed digest sends the previewed annotation requests and writes plan.json and plan-cost.json', async () => {
+  await withDeckFolder(async (folder, deck) => {
+    const run = await readReferenceRun('charts', 'standard');
+    const preview = await previewPlanRun(deck, defaultPlanSettings(deck));
+    const digest = await previewDigest(folder);
+    assert.equal(digest, preview.digest);
+    const { fetch, requests } = referenceFetch(run);
+    const captured = captureIo();
+
+    const exitCode = await runPlanCommand(['plan', folder, '--confirm-cost', digest], captured.io, environment(KEY_ENV, fetch));
+
+    assert.equal(exitCode, 0, captured.stderr());
+    assert.deepEqual(
+      requests.slice(0, 7).map((request) => request.body),
+      preview.knownRequests,
+    );
+    assert.equal(requests.length, 11);
+
+    const plan = JSON.parse(await readFile(join(folder, 'plan.json'), 'utf8')) as unknown;
+    const expectedPlan = { ...(run.video_plan as Record<string, unknown>), id: `plan_${deck.id}`, job_id: deck.id };
+    assert.deepStrictEqual(plan, expectedPlan);
+
+    const costFile = await readCostFile(folder);
+    assert.equal(costFile.gateway, 'anthropic');
+    assert.equal(costFile.approved?.digest, digest);
+    const callsTotal = costFile.calls.reduce((sum, call) => sum + call.cost_usd, 0);
+    assert.equal(costFile.total_cost_usd, callsTotal);
+    assert.ok(costFile.total_cost_usd > 0);
+
+    const stdout = captured.stdout();
+    assert.ok(stdout.includes('Done: annotate\n'), stdout);
+    assert.ok(stdout.includes(`Plan plan_${deck.id}: `), stdout);
+    assert.ok(stdout.includes(`Wrote ${join(folder, 'plan.json')}\n`), stdout);
+    assert.match(stdout, /^Total: \$\d+\.\d{4} \(approved at most \$\d+\.\d{4}\)$/m);
+  });
+});
+
+test('a second real run is answered from the cache and costs nothing', async () => {
+  await withDeckFolder(async (folder) => {
+    const run = await readReferenceRun('charts', 'standard');
+    const digest = await previewDigest(folder);
+    const first = referenceFetch(run);
+    assert.equal(await runPlanCommand(['plan', folder, '--confirm-cost', digest], captureIo().io, environment(KEY_ENV, first.fetch)), 0);
+
+    const second = referenceFetch(run);
+    const captured = captureIo();
+    const exitCode = await runPlanCommand(['plan', folder, '--confirm-cost', digest], captured.io, environment(KEY_ENV, second.fetch));
+
+    assert.equal(exitCode, 0, captured.stderr());
+    assert.equal(second.requests.length, 0);
+    const costFile = await readCostFile(folder);
+    assert.equal(costFile.total_cost_usd, 0);
+    for (const row of costFile.stages) {
+      const stageCalls = costFile.calls.filter((call) => call.stage === row.stage);
+      assert.equal(row.replies_from_cache, stageCalls.length, row.stage);
+      assert.equal(row.requests_sent, 0, row.stage);
+    }
+  });
+});
+
+test('one failed narration call fails the run, records what was spent, and the next run asks only for that scene', async () => {
+  await withDeckFolder(async (folder) => {
+    const run = await readReferenceRun('charts', 'standard');
+    // The reference narrates scn_01, scn_02, scn_03 in order: the second narration prompt is scn_02's.
+    const narrationPrompts = run.calls.filter((call) => call.stage === 'narration').map((call) => call.prompt);
+    const sceneTwoPrompt = narrationPrompts[1];
+    let sceneTwoFailed = false;
+    const failSceneTwoOnce = (body: MessagesRequestBody): FakeAnswer | null => {
+      if (promptOf(body) === sceneTwoPrompt && !sceneTwoFailed) {
+        sceneTwoFailed = true;
+        return { status: 529 };
+      }
+      return null;
+    };
+    const digest = await previewDigest(folder);
+
+    const first = referenceFetch(run, failSceneTwoOnce);
+    const firstIo = captureIo();
+    const firstExit = await runPlanCommand(['plan', folder, '--confirm-cost', digest], firstIo.io, environment(KEY_ENV, first.fetch));
+
+    assert.equal(firstExit, 1);
+    assert.ok(firstIo.stderr().startsWith('Plan failed: Narration for scene scn_02 failed'), firstIo.stderr());
+    const costFile = await readCostFile(folder);
+    assert.equal(costFile.calls.length, 11);
+    assert.equal(costFile.calls.filter((call) => call.outcome === 'ok').length, 10);
+    const failedCalls = costFile.calls.filter((call) => call.outcome === 'failed');
+    assert.equal(failedCalls.length, 1);
+    assert.equal(failedCalls[0]?.usage_known, false);
+    assert.ok(firstIo.stdout().includes('1 failed request may have been billed; its cost is not included.'), firstIo.stdout());
+
+    // Errors are shown as their message only: no key, no stack trace, no cause.
+    for (const printed of [firstIo.stderr(), firstIo.stdout()]) {
+      assert.ok(!printed.includes(TEST_KEY), printed);
+      assert.ok(!printed.split('\n').some((line) => line.startsWith('    at ')), printed);
+    }
+
+    const second = referenceFetch(run);
+    const secondIo = captureIo();
+    const secondExit = await runPlanCommand(['plan', folder, '--confirm-cost', digest], secondIo.io, environment(KEY_ENV, second.fetch));
+
+    assert.equal(secondExit, 0, secondIo.stderr());
+    assert.equal(second.requests.length, 1);
+    assert.equal(promptOf(second.requests[0]!.body), sceneTwoPrompt);
+  });
+});
+
+test('the budget guard stops a run that needs more than was approved', async () => {
+  const run = await readReferenceRun('charts', 'standard');
+  const deck = parseDeck(JSON.parse(await readFile(join(FIXTURE_DECKS_DIR, 'charts.deck.json'), 'utf8')));
+  const { fetch, requests } = referenceFetch(run);
+  const anthropic = createAnthropicGateway({ apiKey: TEST_KEY, fetch, baseURL: 'http://127.0.0.1:9/fake' });
+  const gateway = withBudgetGuard(anthropic, { maxRequests: 9, maxCostUsd: 1 });
+
+  await assert.rejects(runDirector(deck, gateway, defaultPlanSettings(deck)), (error: unknown) => {
+    assert.ok(error instanceof Error);
+    // A narration failure is reported as the scene's PlanError, with the guard's error as its cause.
+    const gatewayError = error instanceof GatewayError ? error : error.cause;
+    assert.ok(gatewayError instanceof GatewayError, String(error));
+    assert.equal(gatewayError.code, 'over_approved_budget');
+    return true;
+  });
+  assert.equal(requests.length, 9);
+});
+
+test('--stand-in writes a labelled plan with no key and no network', async () => {
+  await withDeckFolder(async (folder, deck) => {
+    const captured = captureIo();
+
+    const exitCode = await runPlanCommand(['plan', folder, '--stand-in'], captured.io, environment({}, refusingFetch));
+
+    assert.equal(exitCode, 0, captured.stderr());
+    const plan = parseVideoPlan(JSON.parse(await readFile(join(folder, 'plan.json'), 'utf8')));
+    assert.ok(planNotes(plan).includes(FREE_STAND_IN_NOTE));
+    assert.equal(plan.id, `plan_${deck.id}`);
+    const costFile = await readCostFile(folder);
+    assert.equal(costFile.gateway, 'free-stand-in');
+    assert.equal(costFile.approved, null);
+    assert.equal(costFile.total_cost_usd, 0);
+    assert.ok(captured.stdout().includes('not by a model'), captured.stdout());
+    assert.ok(captured.stdout().includes('Cost: $0.0000'), captured.stdout());
+  });
+});
+
+test('tracing turned on is refused', async () => {
+  await withDeckFolder(async (folder) => {
+    const digest = await previewDigest(folder);
+    const env = { LANGSMITH_TRACING: 'true', ANTHROPIC_API_KEY: TEST_KEY };
+    for (const modeArgs of [['--stand-in'], ['--confirm-cost', digest]]) {
+      const { fetch, requests } = createFakeAnthropicFetch(() => ({ status: 500 }));
+      const captured = captureIo();
+
+      const exitCode = await runPlanCommand(['plan', folder, ...modeArgs], captured.io, environment(env, fetch));
+
+      assert.equal(exitCode, 1, modeArgs[0]);
+      assert.equal(
+        captured.stderr(),
+        'LangSmith tracing is turned on (LANGSMITH_TRACING), which would send the deck\'s text to LangSmith. Unset it and run again.\n',
+      );
+      assert.equal(requests.length, 0);
+    }
+  });
+});
+
+test('ANTHROPIC_CUSTOM_HEADERS set is refused for a real run', async () => {
+  await withDeckFolder(async (folder) => {
+    const digest = await previewDigest(folder);
+    const env = { ANTHROPIC_CUSTOM_HEADERS: 'X-Extra: 1', ANTHROPIC_API_KEY: TEST_KEY };
+    const { fetch, requests } = createFakeAnthropicFetch(() => ({ status: 500 }));
+    const captured = captureIo();
+
+    const exitCode = await runPlanCommand(['plan', folder, '--confirm-cost', digest], captured.io, environment(env, fetch));
+
+    assert.equal(exitCode, 1);
+    assert.equal(
+      captured.stderr(),
+      'ANTHROPIC_CUSTOM_HEADERS is set, which would add headers to every request. Unset it and run again. Nothing was sent.\n',
+    );
+    assert.equal(requests.length, 0);
+  });
+});
+
+test('a folder that cannot hold the reply cache is refused before anything is sent', async () => {
+  await withDeckFolder(async (folder) => {
+    const digest = await previewDigest(folder);
+    // A plain file where the cache folder must go (tests may run as root, so permissions cannot be used).
+    await writeFile(join(folder, 'model-replies'), 'in the way');
+    const { fetch, requests } = createFakeAnthropicFetch(() => ({ status: 500 }));
+    const captured = captureIo();
+
+    const exitCode = await runPlanCommand(['plan', folder, '--confirm-cost', digest], captured.io, environment(KEY_ENV, fetch));
+
+    assert.equal(exitCode, 1);
+    assert.match(captured.stderr(), /^Cannot write to .*model-replies \([A-Z]+\)\. Nothing was sent\.\n$/);
+    assert.equal(requests.length, 0);
+  });
+});
+
+test('an unknown model is refused before anything else', async () => {
+  const captured = captureIo();
+
+  // The folder does not exist: the model is checked first.
+  const exitCode = await runPlanCommand(
+    ['plan', join(tmpdir(), 'briefrender-no-such-folder'), '--preview', '--outline-model', 'claude-imaginary-1'],
+    captured.io,
+    environment({}, refusingFetch),
+  );
+
+  assert.equal(exitCode, 2);
+  assert.equal(
+    captured.stderr(),
+    'No price is known for model claude-imaginary-1. Add it to apps/orchestrator/gateway/model-prices.ts with its source before using it.\n',
+  );
+});
+
+test('--outline-model changes the preview\'s digest and the model it shows', async () => {
+  await withDeckFolder(async (folder) => {
+    const defaultDigest = await previewDigest(folder);
+    const captured = captureIo();
+
+    const exitCode = await runPlanCommand(['plan', folder, '--preview', '--outline-model', 'claude-opus-5-5'], captured.io, environment({}, refusingFetch));
+
+    assert.equal(exitCode, 0, captured.stderr());
+    const stdout = captured.stdout();
+    assert.match(stdout, /^outline +claude-opus-5-5 /m);
+    assert.ok(stdout.includes('--outline-model claude-opus-5-5'), stdout);
+    const digestLine = stdout.split('\n').find((line) => line.startsWith('Digest: '));
+    assert.ok(digestLine !== undefined && digestLine !== `Digest: ${defaultDigest}`);
+  });
+});
+
+test('a missing deck, a file that is not a deck, and no mode are each refused plainly', async () => {
+  await withDeckFolder(async (folder) => {
+    const empty = await mkdtemp(join(tmpdir(), 'briefrender-plan-empty-'));
+    try {
+      const missing = captureIo();
+      assert.equal(await runPlanCommand(['plan', empty, '--preview'], missing.io, environment({}, refusingFetch)), 1);
+      assert.equal(missing.stderr(), `Cannot read deck: ${join(empty, 'deck.json')} (ENOENT)\n`);
+    } finally {
+      await rm(empty, { recursive: true, force: true });
+    }
+
+    await writeFile(join(folder, 'deck.json'), JSON.stringify({ id: 'x' }));
+    const notADeck = captureIo();
+    assert.equal(await runPlanCommand(['plan', folder, '--preview'], notADeck.io, environment({}, refusingFetch)), 1);
+    assert.ok(notADeck.stderr().startsWith(`Cannot read deck: ${join(folder, 'deck.json')} is not a deck (`), notADeck.stderr());
+
+    for (const badArgs of [['plan', folder], ['plan', folder, '--preview', '--stand-in'], ['plan', '--preview']]) {
+      const usage = captureIo();
+      assert.equal(await runPlanCommand(badArgs, usage.io, environment({}, refusingFetch)), 2, badArgs.join(' '));
+      assert.ok(usage.stderr().includes('plan <folder> (--preview | --stand-in | --confirm-cost <digest>)'), usage.stderr());
+    }
+  });
+});
