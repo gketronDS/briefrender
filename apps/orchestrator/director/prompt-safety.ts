@@ -38,11 +38,12 @@ export function neutralizePromptTags(text: string): string {
 }
 
 // One evidence span's text inside the evidence list, where each span is one line, so a
-// span cannot start a fake list item. Every line boundary of Python's str.splitlines()
-// that sanitizeForPrompt lets through becomes a space: '\n', '\x85' (next line),
-// '\u2028' (line separator) and '\u2029' (paragraph separator). sanitizeForPrompt already
-// drops the other boundaries ('\r', '\v', '\f', '\x1c'-'\x1e', all below 32); '\r\n' and
-// '\r' are mapped too, so this function is safe on its own.
+// span cannot start a fake list item. This function handles only the line boundaries that
+// sanitizeForPrompt lets through: '\n', '\x85' (next line), '\u2028' (line separator) and
+// '\u2029' (paragraph separator), plus '\r\n' and '\r'; each becomes a space. It does NOT
+// drop '\v', '\f' and '\x1c'-'\x1e', which are line boundaries for Python's splitlines():
+// sanitizeForPrompt drops them (every code point below 32 except '\n'), so call this on
+// text that has already been through sanitizeForPrompt.
 const EVIDENCE_LINE_BREAK = /\r\n|[\r\n\x85\u2028\u2029]/g;
 
 export function evidenceLineText(text: string): string {

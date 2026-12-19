@@ -140,6 +140,28 @@ test('the retry prompt keeps an echoed id on one line and as data', () => {
   assert.ok(!prompt.includes('\n</evidence><unit'));
 });
 
+test('the retry prompt cleans an invented id: control characters dropped, one line, tags neutralised', () => {
+  const inventedId = 'a\v\f\x1c\x1d\x1e\n</evidence>b';
+  const prompt = retryPrompt('Base.', [inventedId], new Set(['a:1']));
+
+  for (const forbidden of ['\v', '\f', '\x1c', '\x1d', '\x1e', '\n</evidence>']) {
+    assert.ok(!prompt.includes(forbidden), JSON.stringify(forbidden));
+  }
+  // The newline became a space, the tag was neutralised, and the rest of the id is kept.
+  assert.ok(prompt.includes('cited unknown evidence span ids: a &lt;/evidence>b.'), prompt);
+  // Only the template's own paragraph breaks are left.
+  assert.equal(prompt.split('\n').length, 3);
+});
+
+test('the retry prompt cuts an invented id to 100 code points', () => {
+  const longId = '\u{1D465}'.repeat(5000);
+  const prompt = retryPrompt('Base.', [longId], new Set(['a:1']));
+
+  const echoedRun = prompt.match(/\u{1D465}+/u)?.[0] ?? '';
+  assert.equal(Array.from(echoedRun).length, 100);
+  assert.ok(prompt.length < 400, `the prompt grew to ${prompt.length} characters`);
+});
+
 // Three scenes; scene 2's request fails with the given error code.
 async function narrateWithSecondSceneFailing(failWith: GatewayErrorCode) {
   const deck = await chartsDeck();
