@@ -1,5 +1,6 @@
 // The command-line entry point: it only connects runCli to the real process.
 import { runCli } from './cli.ts';
+import { flushed, ignoreWriteErrors } from './output-drain.ts';
 import type { InterruptSignal, PlanEnvironment } from './plan-command.ts';
 
 const INTERRUPT_SIGNALS: readonly InterruptSignal[] = ['SIGINT', 'SIGTERM', 'SIGHUP'];
@@ -12,6 +13,12 @@ let heardInterruption = false;
 // by itself; the plan command removes it as soon as the paid run ends, normally or not.
 function onInterrupt(listener: (signal: InterruptSignal) => void): () => void {
   const handleSignal = (signal: InterruptSignal) => {
+    if (!heardInterruption) {
+      // From here on the cost lines may go to a pipe whose reader died with the same
+      // signal; see output-drain.ts.
+      ignoreWriteErrors(process.stdout);
+      ignoreWriteErrors(process.stderr);
+    }
     heardInterruption = true;
     listener(signal);
   };
@@ -32,18 +39,13 @@ const planEnvironment: PlanEnvironment = { env: process.env, fetch: globalThis.f
 const exitCode = await runCli(process.argv.slice(2), io, planEnvironment);
 process.exitCode = exitCode;
 
-// Resolves once everything written to the stream so far has been handed to the system.
-// A write's callback runs after that write and every earlier one have been flushed.
-function flushed(stream: NodeJS.WriteStream): Promise<void> {
-  return new Promise((resolve) => stream.write('', () => resolve()));
-}
-
 if (heardInterruption) {
   // An interrupted run returns without waiting for the requests still in flight. Their
   // open connections and timeout timers would keep Node running until each reply arrived
   // or timed out, so the process is ended here, now that the cost record is written.
   // It waits for stdout and stderr to drain first: on macOS a pipe (`| tee`) is written
-  // asynchronously, and ending at once could cut off the last cost lines.
+  // asynchronously, and ending at once could cut off the last cost lines. If the reader
+  // has gone, the drain ends at the write error instead, and the exit code stays 128 + n.
   await Promise.all([flushed(process.stdout), flushed(process.stderr)]);
   process.exit();
 }
