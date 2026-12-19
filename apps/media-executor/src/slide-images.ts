@@ -223,7 +223,9 @@ interface CheckedPages {
 
 // A Node file-system error: it has a `code` such as ENOENT and the `syscall` that failed.
 function isFileSystemError(error: unknown): error is NodeJS.ErrnoException {
-  return error instanceof Error && 'code' in error && typeof error.code === 'string' && 'syscall' in error && typeof error.syscall === 'string';
+  const hasCode = error instanceof Error && 'code' in error && typeof error.code === 'string';
+  const hasSyscall = error instanceof Error && 'syscall' in error && typeof error.syscall === 'string';
+  return hasCode && hasSyscall;
 }
 
 async function renderInWorkDir(
