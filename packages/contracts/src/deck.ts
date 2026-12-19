@@ -84,8 +84,9 @@ export function parseDeck(raw: unknown): Deck {
   return DeckSchema.parse(raw);
 }
 
-// A shape the reader could not understand and left out of the deck.
-export const SkippedShapeSchema = z.object({
+// A shape the reader could not understand and left out of the deck. Loose like
+// every other object here, so a field added by a later writer is kept.
+export const SkippedShapeSchema = z.looseObject({
   // 1-based slide number.
   slide: z.number().int(),
   // 1-based; counts every top-level shape on the slide, kept or not.
