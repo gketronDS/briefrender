@@ -117,10 +117,20 @@ export function canonicalJson(value: unknown): string {
     return JSON.stringify(value);
   }
   if (Array.isArray(value)) {
-    const items = value.map((item) => canonicalJson(item));
+    // `.map` skips holes, which would hide a sparse array, so check each index.
+    const items: string[] = [];
+    for (let index = 0; index < value.length; index += 1) {
+      if (!(index in value)) throw new Error('canonicalJson cannot write a sparse array');
+      items.push(canonicalJson(value[index]));
+    }
     return `[${items.join(',')}]`;
   }
   if (typeof value === 'object') {
+    // A Date, Map or class instance would silently become {} or lose data.
+    const prototype = Object.getPrototypeOf(value);
+    if (prototype !== Object.prototype && prototype !== null) {
+      throw new Error('canonicalJson only writes plain objects and arrays');
+    }
     const sortedKeys = Object.keys(value).sort();
     const members = sortedKeys.map((key) => {
       const memberValue = (value as Record<string, unknown>)[key];

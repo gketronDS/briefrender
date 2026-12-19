@@ -135,7 +135,7 @@ test('a fetch that fails is network_error', async () => {
   assert.equal(error.code, 'network_error');
 });
 
-test('an empty content list is invalid_reply', async () => {
+test('a first block that is not text is invalid_reply', async () => {
   const fake = createFakeAnthropicFetch(() => ({ text: '', contentType: 'tool_use' }));
   const gateway = createAnthropicGateway({ apiKey: FAKE_KEY, baseURL: FAKE_BASE_URL, fetch: fake.fetch });
 
@@ -161,4 +161,121 @@ test('ignores ANTHROPIC_BASE_URL in the environment', async (t) => {
 test("the default base URL is Anthropic's", () => {
   // Only the constant is checked. Nothing is sent.
   assert.equal(ANTHROPIC_BASE_URL_DEFAULT, 'https://api.anthropic.com');
+});
+
+function fetchReturning(bodyText: string): typeof fetch {
+  const answer = async (): Promise<Response> =>
+    new Response(bodyText, { status: 200, headers: { 'content-type': 'application/json' } });
+  return answer as typeof fetch;
+}
+
+function gatewayWithFetch(fakeFetch: typeof fetch) {
+  return createAnthropicGateway({ apiKey: FAKE_KEY, baseURL: FAKE_BASE_URL, fetch: fakeFetch });
+}
+
+test('an empty content list is invalid_reply', async () => {
+  const reply = { id: 'm', type: 'message', role: 'assistant', model: 'x', content: [], stop_reason: 'end_turn', stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } };
+  const gateway = gatewayWithFetch(fetchReturning(JSON.stringify(reply)));
+
+  const error = await rejection(gateway.sendText(request));
+
+  assert.equal(error.code, 'invalid_reply');
+  assert.equal(error.requestLabel, 'el_1_2');
+});
+
+test('a 200 whose body is not JSON is invalid_reply and names the request', async () => {
+  const gateway = gatewayWithFetch(fetchReturning('SECRET-BODY <html>not json'));
+
+  const error = await rejection(gateway.sendText(request));
+
+  assert.equal(error.code, 'invalid_reply');
+  assert.match(error.message, /el_1_2/);
+  assert.doesNotMatch(error.message, /SECRET-BODY/);
+  assert.ok(error.cause !== undefined);
+});
+
+test('a reply without usage is invalid_reply', async () => {
+  const reply = { id: 'm', type: 'message', role: 'assistant', model: 'x', content: [{ type: 'text', text: 'hi' }], stop_reason: 'end_turn', stop_sequence: null };
+  const gateway = gatewayWithFetch(fetchReturning(JSON.stringify(reply)));
+
+  const error = await rejection(gateway.sendText(request));
+
+  assert.equal(error.code, 'invalid_reply');
+  assert.match(error.message, /el_1_2/);
+});
+
+test('a fetch that throws a plain Error is network_error (the SDK reports it as a connection error)', async () => {
+  const boom = (): Promise<Response> => Promise.reject(new Error('boom'));
+  const gateway = gatewayWithFetch(boom as typeof fetch);
+
+  const error = await rejection(gateway.sendText(request));
+
+  assert.equal(error.code, 'network_error');
+  assert.match(error.message, /el_1_2/);
+  assert.ok(error.cause !== undefined);
+});
+
+test('an unexpected error from fetch is provider_error with the request label', async () => {
+  // Not a Response: the SDK fails on it with a TypeError, which is not one of its own errors.
+  const notAResponse = async () => ({});
+  const gateway = gatewayWithFetch(notAResponse as unknown as typeof fetch);
+
+  const error = await rejection(gateway.sendText(request));
+
+  assert.equal(error.code, 'provider_error');
+  assert.match(error.message, /el_1_2/);
+  assert.ok(error.cause instanceof TypeError);
+});
+
+test('the environment cannot replace the key or add headers beyond what the SDK merges', async (t) => {
+  const names = ['ANTHROPIC_CUSTOM_HEADERS', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_API_KEY'] as const;
+  const saved = names.map((name) => process.env[name]);
+  t.after(() => {
+    names.forEach((name, index) => {
+      const value = saved[index];
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    });
+  });
+  process.env.ANTHROPIC_CUSTOM_HEADERS = 'Authorization: Bearer env-custom-header-FAKE\nX-Probe: from-env';
+  process.env.ANTHROPIC_AUTH_TOKEN = 'env-auth-token-FAKE';
+  process.env.ANTHROPIC_API_KEY = 'env-api-key-FAKE';
+  const { gateway, requests } = gatewayAnswering({ text: 'ok' });
+
+  await gateway.sendText(request);
+
+  assert.equal(requests[0].headers.get('authorization'), `Bearer ${FAKE_KEY}`);
+  // The SDK reads ANTHROPIC_CUSTOM_HEADERS itself and offers no option to
+  // leave it out, so other headers from it still reach the request. The
+  // command refuses to run while that variable is set (a later task).
+  assert.equal(requests[0].headers.get('x-probe'), 'from-env');
+});
+
+test('ANTHROPIC_LOG=debug prints nothing', async (t) => {
+  const saved = process.env.ANTHROPIC_LOG;
+  const methods = ['log', 'debug', 'info', 'warn', 'error'] as const;
+  const printed: string[] = [];
+  for (const method of methods) {
+    t.mock.method(console, method, (...args: unknown[]) => {
+      printed.push(`${method}: ${args.map(String).join(' ')}`);
+    });
+  }
+  t.after(() => {
+    if (saved === undefined) delete process.env.ANTHROPIC_LOG;
+    else process.env.ANTHROPIC_LOG = saved;
+  });
+  process.env.ANTHROPIC_LOG = 'debug';
+  const { gateway } = gatewayAnswering({ text: 'ok' });
+
+  await gateway.sendText(request);
+
+  assert.deepEqual(printed, []);
+});
+
+test('a base URL that is empty or not http(s) is refused at construction', () => {
+  const make = (baseURL: string) => () =>
+    createAnthropicGateway({ apiKey: FAKE_KEY, baseURL, fetch: createFakeAnthropicFetch(() => ({ text: '' })).fetch });
+  assert.throws(make(''), /base URL/);
+  assert.throws(make('ftp://127.0.0.1:9'), /base URL/);
+  assert.throws(make('127.0.0.1:9'), /base URL/);
 });

@@ -101,3 +101,13 @@ test('unusedCalls lists what was never asked', async () => {
 
   assert.deepEqual(gateway.unusedCalls(), [unused]);
 });
+
+test('received keeps a copy, so changing a request afterwards cannot rewrite it', async () => {
+  const gateway = createScriptedGateway([{ prompt: 'a', reply: 'x' }]);
+  const sent = textRequest('a', 'one');
+
+  await gateway.sendText(sent);
+  sent.prompt = 'changed';
+
+  assert.equal(gateway.received[0].prompt, 'a');
+});

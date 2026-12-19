@@ -85,3 +85,15 @@ test('parseJsonReply refuses text that is not JSON', () => {
 test('parseJsonReply refuses JSON that fails the schema', () => {
   assertInvalidReply(() => parseJsonReply(jsonRequest, '{"sentences":"nope"}'));
 });
+
+test('canonicalJson refuses values that are not plain JSON data', () => {
+  class Point {
+    x = 1;
+  }
+  assert.throws(() => canonicalJson(new Date(0)));
+  assert.throws(() => canonicalJson(new Map([['a', 1]])));
+  assert.throws(() => canonicalJson(new Point()));
+  assert.throws(() => canonicalJson({ toJSON: () => 1 }));
+  assert.throws(() => canonicalJson([1, , 3]));
+  assert.equal(canonicalJson(Object.create(null)), '{}');
+});

@@ -19,7 +19,9 @@ import {
 } from './model-gateway.ts';
 
 export const ANTHROPIC_BASE_URL_DEFAULT = 'https://api.anthropic.com';
-export const REQUEST_TIMEOUT_MS = 60_000;
+// Two minutes: with no retries, a long reply that times out has been paid for
+// and is lost, so the limit leaves room for a slow answer.
+export const REQUEST_TIMEOUT_MS = 120_000;
 
 export interface AnthropicGatewayOptions {
   apiKey: string;
@@ -34,9 +36,23 @@ interface TextAndUsage {
 }
 
 export function createAnthropicGateway(options: AnthropicGatewayOptions): ModelGateway {
+  // The SDK silently turns an empty base URL into the real default, so a
+  // configuration mistake would send the deck to the provider. Refuse it here.
+  const baseURL = options.baseURL ?? ANTHROPIC_BASE_URL_DEFAULT;
+  if (!baseURL.startsWith('http://') && !baseURL.startsWith('https://')) {
+    throw new Error('The model base URL must start with http:// or https://.');
+  }
+
   const client = new Anthropic({
     apiKey: options.apiKey,
-    baseURL: options.baseURL ?? ANTHROPIC_BASE_URL_DEFAULT,
+    baseURL,
+    // The SDK merges headers from ANTHROPIC_CUSTOM_HEADERS first and explicit
+    // defaultHeaders after them, so this line makes our key win over an
+    // Authorization line in the environment. Other environment headers still
+    // get through; the SDK has no option to leave them out.
+    defaultHeaders: { Authorization: `Bearer ${options.apiKey}` },
+    // Off, so ANTHROPIC_LOG=debug cannot print request options or reply bodies.
+    logLevel: 'off',
     fetch: options.fetch,
     timeout: options.timeoutMs ?? REQUEST_TIMEOUT_MS,
     // One approved request is one HTTP request. A failed call is retried by
@@ -52,7 +68,17 @@ export function createAnthropicGateway(options: AnthropicGatewayOptions): ModelG
     try {
       message = await client.messages.create(body);
     } catch (error) {
-      throw gatewayErrorFromSdkError(error, request);
+      throw gatewayErrorFromSendFailure(error, request);
+    }
+
+    // Check the shape before reading it: a reply body that parsed but is not
+    // a message must not die with a TypeError.
+    if (!hasMessageShape(message)) {
+      throw new GatewayError(
+        'invalid_reply',
+        `The reply to request "${request.label}" did not have the expected content and usage.`,
+        { requestLabel: request.label },
+      );
     }
 
     if (message.stop_reason === 'refusal') {
@@ -103,12 +129,24 @@ export function createAnthropicGateway(options: AnthropicGatewayOptions): ModelG
   };
 }
 
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+function hasMessageShape(message: unknown): boolean {
+  if (!isObject(message)) return false;
+  if (!Array.isArray(message.content) || message.content.length === 0) return false;
+  const usage = message.usage;
+  return isObject(usage) && typeof usage.input_tokens === 'number' && typeof usage.output_tokens === 'number';
+}
+
 // Order matters: a timeout is a kind of connection error, and a connection
 // error is a kind of API error, so the most specific check comes first.
 // Messages never include the SDK's text, which can echo a response body;
 // the SDK error travels in `cause` instead.
-function gatewayErrorFromSdkError(error: unknown, request: TextRequest): unknown {
+function gatewayErrorFromSendFailure(error: unknown, request: TextRequest): GatewayError {
   const label = request.label;
+  if (error instanceof GatewayError) return error;
   if (error instanceof APIConnectionTimeoutError) {
     return new GatewayError('timeout', `Request "${label}" got no answer in time.`, {
       cause: error,
@@ -122,11 +160,21 @@ function gatewayErrorFromSdkError(error: unknown, request: TextRequest): unknown
     });
   }
   if (error instanceof APIError) {
-    return new GatewayError(
-      'provider_error',
-      `The model service answered request "${label}" with HTTP ${error.status}.`,
-      { cause: error, requestLabel: label },
-    );
+    const statusText = error.status === undefined ? 'no HTTP status' : `HTTP ${error.status}`;
+    return new GatewayError('provider_error', `The model service answered request "${label}" with ${statusText}.`, {
+      cause: error,
+      requestLabel: label,
+    });
   }
-  return error;
+  // A 200 whose body is not JSON surfaces as a SyntaxError from the SDK.
+  if (error instanceof SyntaxError) {
+    return new GatewayError('invalid_reply', `The reply to request "${label}" could not be read as JSON.`, {
+      cause: error,
+      requestLabel: label,
+    });
+  }
+  return new GatewayError('provider_error', `Request "${label}" failed in an unexpected way.`, {
+    cause: error,
+    requestLabel: label,
+  });
 }

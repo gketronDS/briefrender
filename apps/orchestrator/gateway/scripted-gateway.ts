@@ -42,7 +42,8 @@ export function createScriptedGateway(calls: ScriptedCall[]): ScriptedGateway {
   }
 
   function replyOf(request: TextRequest): unknown {
-    received.push(request);
+    // A copy, so a caller changing the request afterwards cannot rewrite the record.
+    received.push({ ...request });
     const call = takeCallFor(request);
     if ('failWith' in call) {
       throw new GatewayError(
