@@ -134,6 +134,10 @@ function pythonStringRepr(text: string): string {
 
 const REPR_SIMPLE_ESCAPES: Readonly<Record<string, string>> = { '\t': '\\t', '\n': '\\n', '\r': '\\r' };
 
+// Which characters are in these categories comes from a Unicode database: Python's own
+// for the reference (parity recorded with Python 3.13.18), Node's ICU for this code.
+// A character assigned in a newer Unicode version than one of them knows can be escaped
+// differently from that Python, and differently between Node versions.
 const PYTHON_NON_PRINTABLE = /^[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\p{Zl}\p{Zp}\p{Zs}]$/u;
 
 function reprCharacter(character: string, quote: string): string {
@@ -265,6 +269,34 @@ export function pythonTruthy(value: unknown): boolean {
     return Object.keys(value).length > 0;
   }
   return true;
+}
+
+// Python's `dict.get(key)`: the value, or None (null) when the key is missing.
+// `Object.hasOwn`, so a key such as 'toString' is not read from Object.prototype.
+export function pythonGet(record: Record<string, unknown>, key: string): unknown {
+  return Object.hasOwn(record, key) ? record[key] : null;
+}
+
+// Python's `a or b or c`: the first truthy operand, else the last one.
+export function pythonOr(...operands: unknown[]): unknown {
+  for (const operand of operands) {
+    if (pythonTruthy(operand)) {
+      return operand;
+    }
+  }
+  return operands[operands.length - 1];
+}
+
+// `isinstance(v, int | float)` as a number: a bool counts too (True is 1, False is 0),
+// because Python's bool is a kind of int. Anything else is not a number (null).
+export function pythonNumber(value: unknown): number | null {
+  if (typeof value === 'number') {
+    return value;
+  }
+  if (typeof value === 'boolean') {
+    return value ? 1 : 0;
+  }
+  return null;
 }
 
 // Python's `round(x, n)`: the double's exact decimal value rounded to n digits, ties to
@@ -424,7 +456,8 @@ export function fillPromptTemplate(template: string, values: Readonly<Record<str
   });
 }
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
+// A plain JSON-style object (a Python dict): not null, not an array, not a class instance.
+export function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     return false;
   }

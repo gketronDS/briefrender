@@ -5,7 +5,7 @@
 // reference (step 2)"). At every insertion point the order is: the reference's
 // sanitizeForPrompt (same cap, same characters), then neutralizePromptTags.
 // The recorded fixture decks contain none of these patterns, so parity is unaffected.
-import type { Deck } from '../../../packages/contracts/src/deck.ts';
+import type { Deck, EvidenceSpan } from '../../../packages/contracts/src/deck.ts';
 import { PlanError } from './plan-errors.ts';
 
 // The tag names the step 2 prompts use.
@@ -37,24 +37,41 @@ export function neutralizePromptTags(text: string): string {
   return text.replace(PROMPT_TAG_START, '&lt;');
 }
 
-// One evidence span's text inside the evidence list, where each span is one line:
-// each '\r\n', '\n' or '\r' becomes a space, so a span cannot start a fake list item.
+// One evidence span's text inside the evidence list, where each span is one line, so a
+// span cannot start a fake list item. Every line boundary of Python's str.splitlines()
+// that sanitizeForPrompt lets through becomes a space: '\n', '\x85' (next line),
+// '\u2028' (line separator) and '\u2029' (paragraph separator). sanitizeForPrompt already
+// drops the other boundaries ('\r', '\v', '\f', '\x1c'-'\x1e', all below 32); '\r\n' and
+// '\r' are mapped too, so this function is safe on its own.
+const EVIDENCE_LINE_BREAK = /\r\n|[\r\n\x85\u2028\u2029]/g;
+
 export function evidenceLineText(text: string): string {
-  return text.replace(/\r\n|\r|\n/g, ' ');
+  return text.replace(EVIDENCE_LINE_BREAK, ' ');
 }
 
-// Ids and kinds are written into prompt attributes (`<unit id="...">`) unescaped, as the
-// reference does, so they must not contain a quote, a '<' or a space.
+// Ids and kinds are written into prompts unescaped, as the reference does: unit and
+// element ids and kinds in tag attributes (`<unit id="...">`), evidence span ids in the
+// evidence list (`- [id] "text"`, plan.py:371). So none may contain a quote, a bracket,
+// a '<', a space or a line break.
 const UNSAFE_ID_CHARACTER = /[^A-Za-z0-9_.:-]/;
 
-// Refuses the deck (PlanError 'invalid_deck') when a unit or element id, or a unit or
-// element kind, has a character outside [A-Za-z0-9_.:-].
+// A key such as "12" or "0". JavaScript lists an object's whole-number keys first, in
+// numeric order, so such an element would be walked out of the order deck.json wrote.
+const WHOLE_NUMBER_KEY = /^(0|[1-9]\d*)$/;
+
+// Refuses the deck (PlanError 'invalid_deck') when:
+// - a unit or element id, or a unit or element kind, has a character outside [A-Za-z0-9_.:-];
+// - an evidence span the deck already carries has such an id (annotation replaces the
+//   evidence of charts, tables, text and code output, but an image keeps its own);
+// - a key of deck.elements is a whole number.
 export function assertPromptSafeDeck(deck: Deck): void {
   for (const unit of deck.units) {
     assertSafeIdAndKind('unit', unit.id, unit.kind);
   }
-  for (const element of Object.values(deck.elements)) {
+  for (const [elementKey, element] of Object.entries(deck.elements)) {
+    assertNotWholeNumberKey(elementKey);
     assertSafeIdAndKind('element', element.id, element.kind);
+    assertSafeEvidenceIds(element.id, element.evidence);
   }
 }
 
@@ -65,6 +82,27 @@ function assertSafeIdAndKind(what: 'unit' | 'element', id: string, kind: string)
       'invalid_deck',
       `The deck has a ${what} (${JSON.stringify(id)}, kind ${JSON.stringify(kind)}) whose id or kind uses a character ` +
         'outside letters, digits and _ . : -, so it cannot be put into a prompt safely.',
+    );
+  }
+}
+
+function assertSafeEvidenceIds(elementId: string, evidence: readonly EvidenceSpan[]): void {
+  const hasUnsafeId = evidence.some((span) => UNSAFE_ID_CHARACTER.test(span.id));
+  if (hasUnsafeId) {
+    throw new PlanError(
+      'invalid_deck',
+      `The deck's element ${JSON.stringify(elementId)} has an evidence id that uses a character ` +
+        'outside letters, digits and _ . : -, so it cannot be put into a prompt safely.',
+    );
+  }
+}
+
+function assertNotWholeNumberKey(elementKey: string): void {
+  if (WHOLE_NUMBER_KEY.test(elementKey)) {
+    throw new PlanError(
+      'invalid_deck',
+      `The deck has an element whose id ${JSON.stringify(elementKey)} is a whole number; such ids would be read ` +
+        `out of the deck's order, so rename it (for example el_${elementKey}).`,
     );
   }
 }

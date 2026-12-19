@@ -16,15 +16,23 @@ export interface PlanSettings {
   narrationConcurrency: number;
 }
 
-export const DEFAULT_STAGE_MODELS: { annotate: StageSettings; outline: StageSettings; narration: StageSettings } = {
-  // One sentence restating chart or table data: the smallest model is enough.
-  annotate: { model: 'claude-haiku-5-5', maxTokens: 256 },
-  // One call per video that decides scene grouping and focus: judgment matters, cost is small.
-  outline: { model: 'claude-sonnet-5-5', maxTokens: 4096 },
-  // The words the viewer hears, which must cite only real evidence ids.
-  narration: { model: 'claude-sonnet-5-5', maxTokens: 2048 },
-};
+interface DefaultStageModels {
+  readonly annotate: Readonly<StageSettings>;
+  readonly outline: Readonly<StageSettings>;
+  readonly narration: Readonly<StageSettings>;
+}
 
+// Frozen, object and each stage, so no caller can change the defaults for everyone else.
+export const DEFAULT_STAGE_MODELS: DefaultStageModels = Object.freeze({
+  // One sentence restating chart or table data: the smallest model is enough.
+  annotate: Object.freeze({ model: 'claude-haiku-5-5', maxTokens: 256 }),
+  // One call per video that decides scene grouping and focus: judgment matters, cost is small.
+  outline: Object.freeze({ model: 'claude-sonnet-5-5', maxTokens: 4096 }),
+  // The words the viewer hears, which must cite only real evidence ids.
+  narration: Object.freeze({ model: 'claude-sonnet-5-5', maxTokens: 2048 }),
+});
+
+// New objects each call (copies of the defaults), which the caller may change.
 export function defaultPlanSettings(deck: Deck): PlanSettings {
   return {
     annotate: { ...DEFAULT_STAGE_MODELS.annotate },

@@ -155,3 +155,40 @@ test('the input deck is not changed', async () => {
     assert.deepStrictEqual(inputDeck, before, deckName);
   }
 });
+
+test('a malformed chart later in the deck refuses the deck before any request is sent', async () => {
+  const goodChart = elementOf('chart', {
+    id: 'el_1_1',
+    native_chart: { chart_type: 'BAR', series: [{ name: 'A', values: [1, 2] }], categories: ['x', 'y'] },
+  });
+  const malformedChart = elementOf('chart', {
+    id: 'el_1_2',
+    native_chart: { chart_type: 'BAR', series: [{ name: 'A', values: [1] }, { name: 'B', values: '123' }], categories: ['x'] },
+  });
+  const deck = deckWith(goodChart);
+  deck.elements[malformedChart.id] = malformedChart;
+  const gateway = createScriptedGateway([]);
+  await assert.rejects(
+    annotateDeck(deck, gateway, ANNOTATE_SETTINGS),
+    (error: unknown) => error instanceof PlanError && error.code === 'invalid_deck',
+  );
+  assert.equal(gateway.received.length, 0);
+});
+
+test("annotateDeck writes analysis in the reference's key order", async () => {
+  for (const deckName of FIXTURE_DECK_NAMES) {
+    for (const scenario of REFERENCE_SCENARIOS) {
+      const run = await readReferenceRun(deckName, scenario);
+      const gateway = createScriptedGateway(annotateCallsOf(run));
+      const annotated = await annotateDeck(await readInputDeck(deckName), gateway, ANNOTATE_SETTINGS);
+      const recordedElements = (run.annotated_deck as { elements: Record<string, { analysis: unknown }> }).elements;
+      for (const [elementId, element] of Object.entries(annotated.elements)) {
+        if (element.analysis === null) {
+          continue;
+        }
+        const recordedAnalysis = recordedElements[elementId]?.analysis;
+        assert.equal(JSON.stringify(element.analysis), JSON.stringify(recordedAnalysis), `${deckName} ${scenario} ${elementId}`);
+      }
+    }
+  }
+});
