@@ -64,9 +64,23 @@ test('FFmpeg 7 and later read the graph file with -/filter_complex', () => {
   assert.equal(graphFileOptionFor('6.1.1-3ubuntu5'), '-filter_complex_script');
   assert.equal(graphFileOptionFor('7.1'), '-/filter_complex');
   assert.equal(graphFileOptionFor('8.0'), '-/filter_complex');
+  assert.equal(graphFileOptionFor('7.1.1-static'), '-/filter_complex');
   const plan = lowerManifest(sampleRenderManifest(), OUTPUT_SIZES['1080p']);
   const args = buildFfmpegInvocation(plan, SAMPLE_PATHS, '-/filter_complex').args;
   assert.deepStrictEqual(args.slice(17, 19), ['-/filter_complex', '/work/graph.txt']);
+});
+
+test('builds from git tags (n7.1.1) and from git master are read as FFmpeg 7 or later', () => {
+  assert.equal(graphFileOptionFor('n7.1.1'), '-/filter_complex');
+  assert.equal(graphFileOptionFor('n6.1.2'), '-filter_complex_script');
+  assert.equal(graphFileOptionFor('N-121000-g1234abcd'), '-/filter_complex');
+  assert.equal(graphFileOptionFor('2025-01-15-git-4f3c9f2f03-full_build'), '-/filter_complex');
+});
+
+test('a version that cannot be read gives no option, rather than a guess', () => {
+  assert.equal(graphFileOptionFor('unknown'), null);
+  assert.equal(graphFileOptionFor(''), null);
+  assert.equal(graphFileOptionFor('custom_build'), null);
 });
 
 test('text files and the graph are returned as files', () => {

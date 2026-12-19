@@ -207,6 +207,6 @@ The Python reference is `aacc` `dev` at 6b93724.
 
 - libx264 is GPL, and codec patents are a separate open question. Which FFmpeg build and codec the hosted service uses is the owner's decision before deploy.
 - FFmpeg kerns when it draws but lines are broken by unkerned widths, so a drawn line is up to 3.4 % narrower than measured (on the safe side).
-- The camera relies on `perspective` counting frames from 1. The marker export test pins this, so a new FFmpeg version must pass that test before it is used. On FFmpeg 7 and later the filter graph file is passed with `-/filter_complex`; this was tested only on FFmpeg 6.1.1.
+- The camera relies on `perspective` counting frames from 1. The marker export test pins this, so a new FFmpeg version must pass that test before it is used. On FFmpeg 7 and later the filter graph file is passed with `-/filter_complex`; this was tested only on FFmpeg 6.1.1. Builds from git (`n7.1.1`, `N-…`, or a version with `git` in it) count as 7 or later, and an FFmpeg whose version cannot be read is refused by name rather than guessed.
 - Every drawn caption line is a filter, so long videos with many cues are slower: a 300 s video with 542 drawn lines took 94 s at 720p on 2 cores.
 - No audio.

@@ -27,6 +27,7 @@ export type ExportFailureCode =
   | 'picture_missing'
   | 'picture_outside_job_folder'
   | 'work_folder_failed'
+  | 'ffmpeg_version_unreadable'
   | 'ffmpeg_failed'
   | 'ffmpeg_timed_out'
   | 'output_check_failed';

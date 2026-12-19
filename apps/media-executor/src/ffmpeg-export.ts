@@ -9,6 +9,7 @@ import { basename, join, resolve, sep } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import type { RenderManifest } from '../../../packages/contracts/src/render-manifest.ts';
 import { buildFfmpegInvocation, graphFileOptionFor } from '../../../packages/render/src/ffmpeg/filter-graph.ts';
+import type { GraphFileOption } from '../../../packages/render/src/ffmpeg/filter-graph.ts';
 import { lowerManifest } from '../../../packages/render/src/ffmpeg/lower.ts';
 import type { EncoderSettings } from '../../../packages/render/src/ffmpeg/run-plan.ts';
 import { checkFfmpeg, DEFAULT_FFMPEG_TOOLS, exportFailure, ffmpegRunFailure, probeVideo } from './ffmpeg-tools.ts';
@@ -49,6 +50,22 @@ function errorCode(error: unknown): string {
     return error.code;
   }
   return String(error);
+}
+
+// How the graph file is handed to this FFmpeg, chosen from its version; an unreadable version
+// is refused, because the wrong option fails only after the work folder is made.
+function chooseGraphOption(build: FfmpegBuild): { option: GraphFileOption } | ExportFailure {
+  const option = graphFileOptionFor(build.version);
+  if (option !== null) {
+    return { option };
+  }
+  // JSON.stringify shows the string exactly, quotes and odd characters included; it is cut to
+  // 100 characters so a strange build cannot fill the terminal.
+  const shownVersion = JSON.stringify(build.version.slice(0, 100));
+  const sentence =
+    `The installed FFmpeg gives its version as ${shownVersion}, which cannot be read, so the way to pass it the filter graph cannot be chosen; ` +
+    'install a release build of FFmpeg 6.1 or later.';
+  return exportFailure('ffmpeg_version_unreadable', sentence);
 }
 
 async function checkFont(fontPath: string, manifest: RenderManifest): Promise<ExportFailure | null> {
@@ -115,6 +132,7 @@ interface RunContext {
   request: ExportRequest;
   tools: FfmpegTools;
   build: FfmpegBuild;
+  graphOption: GraphFileOption;
   picturePaths: string[];
   workDir: string;
   partialPath: string;
@@ -132,7 +150,7 @@ async function runAndKeep(context: RunContext, startedAt: number): Promise<Expor
     graphPath: join(workDir, 'graph.txt'),
     outputPath: partialPath,
   };
-  const invocation = buildFfmpegInvocation(plan, paths, graphFileOptionFor(build.version));
+  const invocation = buildFfmpegInvocation(plan, paths, context.graphOption);
   for (const file of invocation.files) {
     await writeFile(file.path, file.content);
   }
@@ -170,6 +188,10 @@ export async function exportVideo(request: ExportRequest, options: ExportOptions
   if (checked.status === 'failed') {
     return checked;
   }
+  const graphOption = chooseGraphOption(checked.build);
+  if ('status' in graphOption) {
+    return graphOption;
+  }
   const fontProblem = await checkFont(request.fontPath, request.manifest);
   if (fontProblem !== null) {
     return fontProblem;
@@ -192,6 +214,7 @@ export async function exportVideo(request: ExportRequest, options: ExportOptions
       request,
       tools,
       build: checked.build,
+      graphOption: graphOption.option,
       picturePaths: pictures.paths,
       workDir,
       partialPath,

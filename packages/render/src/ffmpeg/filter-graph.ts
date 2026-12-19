@@ -149,9 +149,23 @@ export function buildFilterGraph(plan: FfmpegRunPlan, fontPath: string, textDir:
 // deprecated the old name, so the form is chosen from the installed version.
 export type GraphFileOption = '-filter_complex_script' | '-/filter_complex';
 
-export function graphFileOptionFor(ffmpegVersion: string): GraphFileOption {
-  const majorVersion = Number.parseInt(ffmpegVersion, 10);
-  return Number.isFinite(majorVersion) && majorVersion >= 7 ? '-/filter_complex' : '-filter_complex_script';
+// The version as `ffmpeg -version` prints it. Release builds print '6.1.1-3ubuntu5', '7.1' or
+// '7.1.1-static'; builds from a git tag add an 'n' ('n7.1.1'). Builds from git master print
+// 'N-121000-g1234abcd' or a date with 'git' in it; master is later than 7.x, so those read as 7.
+// Anything else gives null: the caller refuses rather than guessing.
+const RELEASE_VERSION = /^n?(\d+)\./;
+
+export function graphFileOptionFor(ffmpegVersion: string): GraphFileOption | null {
+  const releaseMatch = RELEASE_VERSION.exec(ffmpegVersion);
+  if (releaseMatch?.[1] !== undefined) {
+    const majorVersion = Number(releaseMatch[1]);
+    return majorVersion >= 7 ? '-/filter_complex' : '-filter_complex_script';
+  }
+  const isGitMasterBuild = ffmpegVersion.startsWith('N-') || ffmpegVersion.includes('git');
+  if (isGitMasterBuild) {
+    return '-/filter_complex';
+  }
+  return null;
 }
 
 export interface InvocationPaths {

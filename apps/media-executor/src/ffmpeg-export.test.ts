@@ -267,3 +267,26 @@ test('a picture named assets/x%d.png is read as itself, not as assets/x1.png', a
   const result = await exported(await exportVideo(request(folder, manifest)));
   await assertFirstFrameIsTheSlide(result.videoPath);
 });
+
+// The version decides how the graph file is handed over; an FFmpeg whose version cannot be read
+// is refused by name before anything is written, instead of being guessed to be FFmpeg 6.
+test('an FFmpeg whose version cannot be read is ffmpeg_version_unreadable', async () => {
+  const folder = await copyOfJob();
+  const before = await listing(folder);
+  const versionLine = "echo 'ffmpeg version custom_build Copyright the FFmpeg developers'; echo 'configuration: --enable-libx264'";
+  const checks = `case "$*" in *-version*) ${versionLine}; exit 0 ;; *) exec "$REAL" "$@" ;; esac`;
+  const fake = await writeFakeFfmpeg('exit 99', checks);
+  try {
+    const result = await exportVideo(request(folder, plainManifest), { tools: { ffmpeg: fake } });
+    assert.deepStrictEqual(result, {
+      status: 'failed',
+      code: 'ffmpeg_version_unreadable',
+      message:
+        'The installed FFmpeg gives its version as "custom_build", which cannot be read, so the way to pass it the filter graph cannot be chosen; ' +
+        'install a release build of FFmpeg 6.1 or later. No video was written.',
+    });
+  } finally {
+    await rm(dirname(fake), { recursive: true, force: true });
+  }
+  assert.deepStrictEqual(await listing(folder), before);
+});
