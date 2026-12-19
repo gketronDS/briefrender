@@ -290,3 +290,28 @@ test('an FFmpeg whose version cannot be read is ffmpeg_version_unreadable', asyn
   }
   assert.deepStrictEqual(await listing(folder), before);
 });
+
+// A folder where the video should go makes the final rename fail (EISDIR). That ends in one
+// typed sentence, not a thrown error, and the partial file and temporary folder are still removed.
+test('a folder named video.mp4 in the way is export_write_failed, and cleanup still runs', async () => {
+  const folder = await copyOfJob();
+  await mkdir(join(folder, 'video.mp4'));
+  const before = await listing(folder);
+  const ownTmp = await mkdtemp(join(scratch, 'tmp-'));
+  const savedTmpdir = process.env.TMPDIR;
+  process.env.TMPDIR = ownTmp;
+  let result: ExportResult;
+  try {
+    result = await exportVideo(request(folder, plainManifest));
+  } finally {
+    process.env.TMPDIR = savedTmpdir;
+  }
+  const target = join(folder, 'video.mp4');
+  assert.deepStrictEqual(result, {
+    status: 'failed',
+    code: 'export_write_failed',
+    message: `The export could not finish a file operation (EISDIR, rename to ${target}); check that the disk has room and that nothing else named video.mp4 is in the way. No video was written.`,
+  });
+  assert.deepStrictEqual(await listing(folder), before);
+  assert.deepStrictEqual(await readdir(ownTmp), []);
+});

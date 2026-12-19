@@ -176,11 +176,52 @@ async function runAndKeep(context: RunContext, startedAt: number): Promise<Expor
   return { status: 'exported', videoPath, build, probe: probed.probe, fileSizeBytes, wallClockMs };
 }
 
+// A file-system error (a full disk, a folder where the video should go, a file that vanished)
+// carries an errno code such as 'ENOSPC' or 'EISDIR'. Anything else is a bug and is not caught.
+interface FileSystemError {
+  code: string;
+  syscall?: string;
+  path?: string;
+  dest?: string;
+}
+
+function asFileSystemError(error: unknown): FileSystemError | null {
+  if (error instanceof Error && 'code' in error && typeof error.code === 'string' && /^E[A-Z0-9]+$/.test(error.code)) {
+    return error as Error & FileSystemError;
+  }
+  return null;
+}
+
+function exportWriteFailed(problem: FileSystemError, outputFileName: string): ExportFailure {
+  // For a rename, the destination is the file the user cares about.
+  const target = problem.dest ?? problem.path;
+  const operation = problem.syscall === 'rename' ? 'rename to' : (problem.syscall ?? 'use');
+  const where = target === undefined ? '' : `, ${operation} ${target}`;
+  const sentence =
+    `The export could not finish a file operation (${problem.code}${where}); ` +
+    `check that the disk has room and that nothing else named ${outputFileName} is in the way.`;
+  return exportFailure('export_write_failed', sentence);
+}
+
 export async function exportVideo(request: ExportRequest, options: ExportOptions = {}): Promise<ExportResult> {
   // A name with a folder in it would write outside the job folder; that is a caller's bug.
   if (basename(request.outputFileName) !== request.outputFileName || request.outputFileName.startsWith('.')) {
     throw new Error(`outputFileName must be a plain file name, not ${JSON.stringify(request.outputFileName)}`);
   }
+  // The steps clean up after themselves (their finally block runs first); a file-system error
+  // that escapes them becomes one plain sentence instead of a stack trace.
+  try {
+    return await checkAndExport(request, options);
+  } catch (error) {
+    const problem = asFileSystemError(error);
+    if (problem === null) {
+      throw error;
+    }
+    return exportWriteFailed(problem, request.outputFileName);
+  }
+}
+
+async function checkAndExport(request: ExportRequest, options: ExportOptions): Promise<ExportResult> {
   const startedAt = performance.now();
   const tools: FfmpegTools = { ...DEFAULT_FFMPEG_TOOLS, ...options.tools };
 
