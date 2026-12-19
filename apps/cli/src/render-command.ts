@@ -151,9 +151,10 @@ function sha256Hex(text: string): string {
   return createHash('sha256').update(text).digest('hex');
 }
 
-// The build record (D19): which FFmpeg, which settings, and what came out.
-function reportJson(manifest: RenderManifest, manifestSha256: string, exported: Extract<ExportResult, { status: 'exported' }>) {
-  const encoder = DEFAULT_ENCODER_SETTINGS;
+// The build record (D19): which FFmpeg, which settings, and what came out. The encoder settings
+// are the ones the export reports it used. Exported for its test.
+export function reportJson(manifest: RenderManifest, manifestSha256: string, exported: Extract<ExportResult, { status: 'exported' }>) {
+  const encoder = exported.encoder;
   return {
     format: 'briefrender-render-report/1',
     video: VIDEO_FILE,
@@ -256,7 +257,7 @@ export async function runRenderCommand(argv: string[], io: CliIo, options: { too
     io.stderr.write(`Cannot write output: ${reportPath} (${code})\n`);
     return EXIT_FAILED;
   }
-  const encoder = DEFAULT_ENCODER_SETTINGS;
+  const encoder = exported.encoder;
   const megabytes = (exported.fileSizeBytes / 1_000_000).toFixed(1);
   const seconds = (exported.wallClockMs / 1000).toFixed(1);
   io.stdout.write(`Exported ${exported.videoPath}: ${size.width}x${size.height}, ${encoder.encoder} ${encoder.preset} crf ${encoder.crf}, ${megabytes} MB in ${seconds} s\n`);

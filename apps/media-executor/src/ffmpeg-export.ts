@@ -32,7 +32,8 @@ export interface ExportOptions {
 }
 
 export type ExportResult =
-  | { status: 'exported'; videoPath: string; build: FfmpegBuild; probe: VideoProbe; fileSizeBytes: number; wallClockMs: number }
+  // `encoder` is the request's, as used for this video, so the build record cannot drift from it.
+  | { status: 'exported'; videoPath: string; encoder: EncoderSettings; build: FfmpegBuild; probe: VideoProbe; fileSizeBytes: number; wallClockMs: number }
   | ExportFailure;
 
 // The time limit grows with the video: 60 s plus 2 s per second of video (a 300 s video with
@@ -173,7 +174,7 @@ async function runAndKeep(context: RunContext, startedAt: number): Promise<Expor
   await rename(partialPath, videoPath);
   const fileSizeBytes = (await stat(videoPath)).size;
   const wallClockMs = performance.now() - startedAt;
-  return { status: 'exported', videoPath, build, probe: probed.probe, fileSizeBytes, wallClockMs };
+  return { status: 'exported', videoPath, encoder: request.encoder, build, probe: probed.probe, fileSizeBytes, wallClockMs };
 }
 
 // A file-system error (a full disk, a folder where the video should go, a file that vanished)

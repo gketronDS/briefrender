@@ -8,7 +8,8 @@ import { after, test } from 'node:test';
 import { parseRenderManifest } from '../../../packages/contracts/src/render-manifest.ts';
 import { writeMarkerJob } from '../../media-executor/src/testing/marker-job.ts';
 import { assertFfmpegInstalled } from '../../media-executor/src/testing/markers.ts';
-import { parseRenderArguments, RENDER_USAGE_LINE, runRenderCommand } from './render-command.ts';
+import { parseRenderArguments, RENDER_USAGE_LINE, reportJson, runRenderCommand } from './render-command.ts';
+import { sampleRenderManifest } from '../../../packages/contracts/src/testing/sample-render-manifest.ts';
 import type { CliIo } from './cli.ts';
 
 await assertFfmpegInstalled();
@@ -196,4 +197,21 @@ test('a plan with no duration is not a video plan', async () => {
   const run = await render([folder]);
   assert.equal(run.exitCode, 1);
   assert.ok(run.stderr.startsWith(`Cannot read plan: ${join(folder, 'plan.json')} is not a video plan (scenes.0.duration: `), run.stderr);
+});
+
+// The report records the encoder settings the export was given, not the defaults.
+test('the report records the encoder the export used', () => {
+  const manifest = sampleRenderManifest();
+  const encoder = { encoder: 'libx264', preset: 'ultrafast', crf: 28, tune: 'film', pixelFormat: 'yuv420p' as const };
+  const exported = {
+    status: 'exported' as const,
+    videoPath: 'video.mp4',
+    encoder,
+    build: { version: '6.1.1', configuration: '--enable-libx264' },
+    probe: { codec: 'h264', width: 1280, height: 720, pixelFormat: 'yuv420p', frameRate: '30/1', frames: 240, durationSeconds: 8 },
+    fileSizeBytes: 1000,
+    wallClockMs: 1500,
+  };
+  const report = reportJson(manifest, 'abc', exported);
+  assert.deepStrictEqual(report.encoder, { name: 'libx264', preset: 'ultrafast', crf: 28, tune: 'film', pixel_format: 'yuv420p' });
 });
