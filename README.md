@@ -74,7 +74,7 @@ npm run cli -- plan <folder> (--preview | --stand-in | --confirm-cost <digest>)
     [--annotate-model <id>] [--outline-model <id>] [--narration-model <id>]
 ```
 
-`<folder>` is the folder step 1 wrote. The command reads `deck.json` from it and writes `plan.json`, `plan-cost.json` and the reply cache `model-replies/` into it, so the plan's paths to the deck's pictures stay valid. The plan id is `plan_<deck id>`.
+`<folder>` is the folder step 1 wrote. The command reads `deck.json` from it and writes `plan.json`, `plan-cost.json`, `plan-cost-history.jsonl` (real runs only) and the reply cache `model-replies/` into it, so the plan's paths to the deck's pictures stay valid. The plan id is `plan_<deck id>`.
 
 ### The three modes
 
@@ -119,7 +119,7 @@ A real run is stopped before it can pass "At most": a budget guard checks every 
 
 Each real run needs its own `--confirm-cost`. The digest covers the deck, the settings, the prompts, the reply formats, the requests that can be listed in advance and the ceiling, so a confirmation is for exactly what was previewed. The command also refuses to run while LangSmith tracing is turned on (it would send the deck's text to LangSmith) or while `ANTHROPIC_CUSTOM_HEADERS` is set, and it checks that the folder can be written before the first request.
 
-Every reply is saved in `model-replies/`, so running again after a failure reuses the replies already received at no cost and asks only for what is missing. Running again is a new approval: it needs `--confirm-cost` again. A failed run still writes `plan-cost.json`, because money spent is always recorded. The saved replies contain the deck's text; treat the folder like the deck itself.
+Every reply is saved in `model-replies/`, so running again after a failure reuses the replies already received at no cost and asks only for what is missing. Running again is a new approval: it needs `--confirm-cost` again. A failed run still writes `plan-cost.json`, because money spent is always recorded. `plan-cost.json` describes the latest run; every real run also adds its record as one line to `plan-cost-history.jsonl`, so what an earlier, failed run spent stays on record after a rerun. The saved replies contain the deck's text; treat the folder like the deck itself.
 
 A spending limit set in the Anthropic console is the final stop behind all of this.
 
@@ -133,7 +133,7 @@ The Python reference is `aacc` `dev` at 6b93724. This step keeps its rules, cons
 
 - (a) No JSON-schema text is appended to prompts. Replies are requested as structured output (`output_config.format`, built from the reply's zod schema).
 - (b) The model is configurable per stage.
-- (c) Every call records its token usage and cost, in `plan-cost.json`.
+- (c) Every call records its token usage and cost, in `plan-cost.json` (and, for real runs, `plan-cost-history.jsonl`).
 - (d) Replies are cached on disk, keyed by a hash of the full request.
 - (e) No fallback hides a failure: errors are typed, with a code and a plain sentence.
 - (f) Deck text that looks like one of the prompt's own tags is neutralised, and a line break inside one evidence span is shown as a space (so are the line breaks `\x85`, `\u2028` and `\u2029`). Ids or kinds outside `[A-Za-z0-9_.:-]` refuse the deck; evidence ids already in the deck are checked the same way, and an element whose id is a whole number is refused. Ids the model cites that do not exist are treated as data when they are repeated in the retry prompt.
