@@ -436,3 +436,23 @@ test('a missing deck, a file that is not a deck, and no mode are each refused pl
     }
   });
 });
+
+test('a deck whose id holds terminal control codes is refused before anything is printed, in every mode', async () => {
+  await withDeckFolder(async (folder, deck) => {
+    const hiddenId = 'deck_\u001b[8mHIDDEN';
+    await writeFile(join(folder, 'deck.json'), JSON.stringify({ ...deck, id: hiddenId }));
+    const aValidLookingDigest = 'a'.repeat(64);
+
+    const modeArguments = [['--preview'], ['--stand-in'], ['--confirm-cost', aValidLookingDigest]];
+    for (const modeArgs of modeArguments) {
+      const captured = captureIo();
+      const exitCode = await runPlanCommand(['plan', folder, ...modeArgs], captured.io, environment(KEY_ENV, refusingFetch));
+
+      const everythingPrinted = captured.stdout() + captured.stderr();
+      assert.equal(exitCode, 1, modeArgs[0]);
+      assert.ok(!everythingPrinted.includes('\u001b'), `${modeArgs[0]} printed an ESC character`);
+      assert.ok(!everythingPrinted.includes('HIDDEN'), `${modeArgs[0]} printed the deck id`);
+      assert.equal(captured.stdout(), '', `${modeArgs[0]} printed to stdout before refusing`);
+    }
+  });
+});

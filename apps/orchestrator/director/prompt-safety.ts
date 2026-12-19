@@ -60,6 +60,8 @@ const UNSAFE_ID_CHARACTER = /[^A-Za-z0-9_.:-]/;
 const WHOLE_NUMBER_KEY = /^(0|[1-9]\d*)$/;
 
 // Refuses the deck (PlanError 'invalid_deck') when:
+// - the deck's own id has such a character (the command prints it, so it could carry
+//   terminal control codes; step 1 writes ids like deck_<hex>);
 // - a unit or element id, or a unit or element kind, has a character outside [A-Za-z0-9_.:-];
 // - an evidence span the deck already carries has such an id (annotation replaces the
 //   evidence of charts, tables, text and code output, but an image keeps its own);
@@ -67,6 +69,7 @@ const WHOLE_NUMBER_KEY = /^(0|[1-9]\d*)$/;
 // - a key of deck.elements is not the id of the element listed under it (lookups go by
 //   id, and the plan's elements are written under their ids, so the two must agree).
 export function assertPromptSafeDeck(deck: Deck): void {
+  assertSafeDeckId(deck.id);
   for (const unit of deck.units) {
     assertSafeIdAndKind('unit', unit.id, unit.kind);
   }
@@ -75,6 +78,16 @@ export function assertPromptSafeDeck(deck: Deck): void {
     assertKeyIsOwnId(elementKey, element.id);
     assertSafeIdAndKind('element', element.id, element.kind);
     assertSafeEvidenceIds(element.id, element.evidence);
+  }
+}
+
+// The message does not repeat the id: it may hold the very control codes being refused.
+function assertSafeDeckId(deckId: string): void {
+  if (UNSAFE_ID_CHARACTER.test(deckId)) {
+    throw new PlanError(
+      'invalid_deck',
+      'The deck has an id that uses a character outside letters, digits and _ . : -, so it cannot be shown or put into a prompt safely.',
+    );
   }
 }
 
