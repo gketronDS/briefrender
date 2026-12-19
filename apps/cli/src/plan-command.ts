@@ -52,10 +52,12 @@ import {
 } from './plan-files.ts';
 import type { ApprovedRun } from './plan-files.ts';
 
-// What the command may read from the outside world. main.ts passes the real environment
-// and the real fetch; tests pass their own, so no test can reach a model provider.
+// The signals that interrupt a paid run.
 export type InterruptSignal = 'SIGINT' | 'SIGTERM' | 'SIGHUP';
 
+// What the command may read from the outside world. main.ts passes the real environment
+// and the real fetch; tests pass their own, so no test can reach a model provider.
+//
 // The command checks the key, tracing and custom headers in `env`, but the Anthropic SDK
 // and LangChain read `process.env` themselves. In real use `env` must therefore be the
 // process's own environment (main.ts passes it), or those checks would not cover what
