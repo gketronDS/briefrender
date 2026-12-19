@@ -2,7 +2,7 @@
 // (the command measures the pictures and passes their sizes in) and changes neither input.
 // Every time is turned into whole frames here, once (D5); nothing downstream rounds again.
 import type { Deck, SourceUnit } from '../../contracts/src/deck.ts';
-import { checkManifestSpans, RENDER_MANIFEST_FORMAT } from '../../contracts/src/render-manifest.ts';
+import { parseRenderManifest, RENDER_MANIFEST_FORMAT } from '../../contracts/src/render-manifest.ts';
 import type { CameraSegment, Cue, Rect, RenderManifest, ScenePicture, Watermark } from '../../contracts/src/render-manifest.ts';
 import type { Scene, VideoPlan } from '../../contracts/src/video-plan.ts';
 import { cameraTimeline } from './camera.ts';
@@ -79,6 +79,14 @@ export function scenePicturePaths(deck: Deck, plan: VideoPlan): string[] {
   return paths;
 }
 
+// A PNG header can say any 32-bit width and height, 0 included. A picture must be at least
+// 1 x 1 pixel, or fitting it divides by zero (fitPictureRect) and the manifest holds NaN.
+function isUsablePictureSize(size: PictureSize): boolean {
+  const widthIsUsable = Number.isInteger(size.width) && size.width >= 1;
+  const heightIsUsable = Number.isInteger(size.height) && size.height >= 1;
+  return widthIsUsable && heightIsUsable;
+}
+
 function hasUsableDuration(scene: Scene): boolean {
   return Number.isFinite(scene.duration) && scene.duration > 0;
 }
@@ -117,7 +125,7 @@ function resolvePicture(scene: Scene, unit: SourceUnit, input: CompileInput, fou
   // A sha256 that is not 64 hex digits did not come from step 1; it is treated like a picture
   // that cannot be read, since the manifest pins pictures by it.
   const hasValidSha = /^[0-9a-f]{64}$/.test(background.sha256);
-  if (size === undefined || !hasValidSha) {
+  if (size === undefined || !isUsablePictureSize(size) || !hasValidSha) {
     found.push(issues.pictureUnreadable(scene.id, unit.id, path));
     return null;
   }
@@ -281,7 +289,14 @@ export function compileManifest(input: CompileInput): CompileResult {
     return { status: 'refused', issues: found };
   }
   const manifest = assembleManifest(input, resolved, watermark);
-  // A self-check: the spans are filled by construction, so a throw here is a bug in this file.
-  checkManifestSpans(manifest);
+  checkCompiledManifest(manifest);
   return { status: 'ready', manifest };
+}
+
+// A self-check before the manifest leaves this file: the full contract (the schema, which
+// refuses NaN, Infinity and a zero picture size, and then the span rules). Every input
+// problem is refused above with a typed issue, so a throw here is a bug in this file; it keeps
+// such a manifest from ever being written or handed to the lowering.
+export function checkCompiledManifest(manifest: RenderManifest): void {
+  parseRenderManifest(manifest);
 }

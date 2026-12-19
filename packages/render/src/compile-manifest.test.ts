@@ -10,7 +10,7 @@ import { readReferenceRun, REFERENCE_SCENARIOS } from '../../../apps/orchestrato
 import type { ReferenceScenario } from '../../../apps/orchestrator/director/testing/reference-runs.ts';
 import { FIXTURE_DECK_NAMES } from '../../../apps/media-executor/src/testing/fixture-decks.ts';
 import type { FixtureDeckName } from '../../../apps/media-executor/src/testing/fixture-decks.ts';
-import { compileManifest, scenePicturePaths } from './compile-manifest.ts';
+import { checkCompiledManifest, compileManifest, scenePicturePaths } from './compile-manifest.ts';
 import type { CompileOptions, CompileResult, PictureSize } from './compile-manifest.ts';
 import { loadCaptionFontMetrics } from './font-metrics.ts';
 import type { RenderIssue } from './render-issues.ts';
@@ -181,6 +181,36 @@ test('a picture that could not be measured is picture_unreadable', () => {
     sceneId: 'scn_01',
     message: 'The picture of slide unit_1 (assets/unit_1.png) is missing or is not a PNG file; run decompose again.',
   });
+});
+
+test('a picture whose header says 0 wide or 0 high is picture_unreadable', () => {
+  for (const size of [{ width: 0, height: 1080 }, { width: 1920, height: 0 }, { width: 0, height: 0 }]) {
+    const pictureSizes = new Map(charts.pictureSizes);
+    pictureSizes.set('assets/unit_1.png', size);
+    const issue = onlyIssue(compile({ ...charts, pictureSizes }));
+    assert.deepStrictEqual(issue, {
+      code: 'picture_unreadable',
+      sceneId: 'scn_01',
+      message: 'The picture of slide unit_1 (assets/unit_1.png) is missing or is not a PNG file; run decompose again.',
+    });
+  }
+});
+
+test('the self-check refuses a manifest the contract refuses', () => {
+  const manifest = readyManifest(compile(charts));
+  checkCompiledManifest(manifest);
+  for (const badNumber of [Number.NaN, Number.POSITIVE_INFINITY]) {
+    const broken = structuredClone(manifest);
+    const scene = broken.scenes[0];
+    assert.ok(scene !== undefined);
+    scene.picture_rect.y = badNumber;
+    assert.throws(() => checkCompiledManifest(broken), /picture_rect/);
+  }
+  const zeroWide = structuredClone(manifest);
+  const firstScene = zeroWide.scenes[0];
+  assert.ok(firstScene !== undefined);
+  firstScene.picture.width_px = 0;
+  assert.throws(() => checkCompiledManifest(zeroWide), /width_px/);
 });
 
 test('a scene showing a unit not in the deck is unknown_unit', () => {
