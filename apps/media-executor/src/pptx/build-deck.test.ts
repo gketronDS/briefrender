@@ -206,7 +206,7 @@ function withRelationship(relationshipXml: string): (xml: string) => string {
   return (xml) => xml.replace('</Relationships>', `${relationshipXml}</Relationships>`);
 }
 
-interface RefusedCase {
+interface BrokenDeckCase {
   name: string;
   edits: PartEdits;
   code: string;
@@ -219,7 +219,7 @@ interface RefusedCase {
   skippedCount?: number;
 }
 
-const BROKEN_DECK_CASES: RefusedCase[] = [
+const BROKEN_DECK_CASES: BrokenDeckCase[] = [
   {
     name: 'a slide with no p:spTree',
     edits: { [BASIC_SHAPES_SLIDE_2]: (xml) => xml.replaceAll('p:spTree>', 'p:spTreeX>') },
@@ -280,7 +280,9 @@ const BROKEN_DECK_CASES: RefusedCase[] = [
   },
   {
     name: 'ink (p:contentPart)',
-    edits: { [BASIC_SHAPES_SLIDE_2]: (xml) => xml.replace('<p:grpSpPr/>', '<p:grpSpPr/><p:contentPart r:id="rId2"/>') },
+    // The ink takes the place of the first shape (the text box), so the other
+    // shapes keep their positions and can be compared with the unbroken deck.
+    edits: { [BASIC_SHAPES_SLIDE_2]: (xml) => xml.replace(/<p:sp>.*?<\/p:sp>/, '<p:contentPart r:id="rId2"/>') },
     code: 'unsupported_content',
     message: /slide 2 shape 1: ink \(p:contentPart\)/,
   },
@@ -388,6 +390,28 @@ const BROKEN_DECK_CASES: RefusedCase[] = [
   },
 ];
 
+// basic-shapes as committed, read once and shared by the cases below.
+let unbrokenBasicShapesDeck: Promise<BuiltDeck> | null = null;
+function unbrokenBasicShapes(): Promise<BuiltDeck> {
+  unbrokenBasicShapesDeck ??= readFixtureDeck('basic-shapes').then((bytes) => build(bytes, 'basic-shapes.pptx'));
+  return unbrokenBasicShapesDeck;
+}
+
+// A skipped shape must not disturb the rest of its slide: every element that
+// is not on a skipped shape is exactly as in the unbroken deck (same id, so
+// nothing was renumbered), and each slide lists the same elements less the
+// skipped ones.
+function assertOnlySkippedShapesChanged(built: BuiltDeck, unbroken: BuiltDeck): void {
+  const skippedIds = new Set(
+    skippedShapes(built.deck).map((shape) => `el_${shape.slide}_${shape.shape_index}`),
+  );
+  const keptElements = Object.entries(unbroken.deck.elements).filter(([id]) => !skippedIds.has(id));
+  assert.deepEqual(built.deck.elements, Object.fromEntries(keptElements));
+  const expectedElementIds = unbroken.deck.units.map((unit) => unit.element_ids.filter((id) => !skippedIds.has(id)));
+  const actualElementIds = built.deck.units.map((unit) => unit.element_ids);
+  assert.deepEqual(actualElementIds, expectedElementIds);
+}
+
 test('hand-broken decks that the reference refuses are refused here with a DeckReadError, or the broken shape is skipped', async (t) => {
   // One subtest per deck, so one failure does not hide the others.
   for (const brokenCase of BROKEN_DECK_CASES) {
@@ -407,6 +431,7 @@ test('hand-broken decks that the reference refuses are refused here with a DeckR
       assert.equal(skipped.length, brokenCase.skippedCount ?? 1, JSON.stringify(skipped));
       assert.equal(skipped[0]?.code, brokenCase.code);
       assert.match(skipped[0]?.reason ?? '', brokenCase.message);
+      assertOnlySkippedShapesChanged(built, await unbrokenBasicShapes());
     });
   }
 });

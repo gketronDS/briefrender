@@ -346,3 +346,26 @@ test('the LibreOffice settings for the run turn macros off', async () => {
     assert.match(settings, /oor:name="BlockUntrustedRefererLinks" oor:op="fuse"><value>true<\/value>/);
   });
 });
+
+test('a page of the wrong pixel size is image_size_mismatch and nothing is stored', async () => {
+  await withTempDir(async (dir) => {
+    const outputDir = join(dir, 'out');
+    const soffice = await writeFakeProgram(
+      dir,
+      'fake-soffice',
+      'while [ "$#" -gt 0 ]; do if [ "$1" = "--outdir" ]; then : > "$2/deck.pdf"; fi; shift; done',
+    );
+    // Three pages, one pixel narrower than the 1920x1440 expected for 4:3.
+    const narrowPage = join(dir, 'narrow.png');
+    await writeFile(narrowPage, pngHeader(1919, 1440));
+    const pdftoppm = await writeFakeProgram(
+      dir,
+      'fake-pdftoppm',
+      `for last; do :; done; for page in 1 2 3; do cp "${narrowPage}" "$last-$page.png"; done`,
+    );
+    const input = await inputFor('basic-shapes', 3, FOUR_BY_THREE, outputDir);
+    const result = await renderSlideImages(input, { soffice, pdftoppm });
+    assertUnavailable(result, 'image_size_mismatch', /^slide 1 is 1919x1440, expected 1920x1440$/);
+    assert.deepEqual(await pngFilesUnder(dir), ['narrow.png']);
+  });
+});
