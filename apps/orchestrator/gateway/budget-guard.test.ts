@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import * as z from 'zod';
 import { withBudgetGuard } from './budget-guard.ts';
 import {
   GatewayError,
@@ -273,4 +274,95 @@ test('a ceiling that cannot be worked out refuses the request', async () => {
     );
   });
   assert.equal(counter.sent, 0);
+});
+
+// A gateway whose replies wait until the test releases them, so a request can be
+// observed while it is still in flight.
+function heldGateway(usage: TokenUsage) {
+  const counter = { sent: 0 };
+  const releases: (() => void)[] = [];
+  async function reply(): Promise<ModelReply<string>> {
+    counter.sent += 1;
+    await new Promise<void>((resolve) => releases.push(resolve));
+    return { value: 'ok', usage, fromCache: false };
+  }
+  const gateway: ModelGateway = { name: 'scripted', sendText: reply, sendJson: reply as ModelGateway['sendJson'] };
+  return { gateway, counter, releaseAll: () => releases.splice(0).forEach((release) => release()) };
+}
+
+test('readCount starts at zero', () => {
+  const { gateway } = countingGateway(smallUsage);
+  const guarded = withBudgetGuard(gateway, { maxRequests: 10, maxCostUsd: 100 });
+
+  assert.deepEqual(guarded.readCount(), { requestsSent: 0, requestsInFlight: 0, countedCostUsd: 0 });
+});
+
+test('readCount after a successful send counts its actual cost', async () => {
+  const { gateway } = countingGateway(smallUsage);
+  const guarded = withBudgetGuard(gateway, { maxRequests: 10, maxCostUsd: 100 });
+
+  await guarded.sendText(request);
+
+  assert.deepEqual(guarded.readCount(), { requestsSent: 1, requestsInFlight: 0, countedCostUsd: smallUsageCostUsd });
+});
+
+test('readCount after a failed send of unknown cost counts its whole ceiling', async () => {
+  const { gateway } = failingGateway('timeout', null);
+  const ceiling = ceilingCostUsd(requestBody(request));
+  const guarded = withBudgetGuard(gateway, { maxRequests: 10, maxCostUsd: 100 });
+
+  await assert.rejects(guarded.sendText(request), isGatewayError('timeout'));
+
+  assert.deepEqual(guarded.readCount(), { requestsSent: 1, requestsInFlight: 0, countedCostUsd: ceiling });
+});
+
+test('readCount after a failed send that reported usage counts its actual cost', async () => {
+  const { gateway } = failingGateway('invalid_reply', smallUsage);
+  const guarded = withBudgetGuard(gateway, { maxRequests: 10, maxCostUsd: 100 });
+
+  await assert.rejects(guarded.sendText(request), isGatewayError('invalid_reply'));
+
+  assert.deepEqual(guarded.readCount(), { requestsSent: 1, requestsInFlight: 0, countedCostUsd: smallUsageCostUsd });
+});
+
+test('readCount counts the whole ceiling of a request still in flight', async () => {
+  const { gateway, releaseAll } = heldGateway(smallUsage);
+  const ceiling = ceilingCostUsd(requestBody(request));
+  const guarded = withBudgetGuard(gateway, { maxRequests: 10, maxCostUsd: 100 });
+
+  const pending = guarded.sendText(request);
+  assert.deepEqual(guarded.readCount(), { requestsSent: 1, requestsInFlight: 1, countedCostUsd: ceiling });
+
+  releaseAll();
+  await pending;
+  assert.deepEqual(guarded.readCount(), { requestsSent: 1, requestsInFlight: 0, countedCostUsd: smallUsageCostUsd });
+});
+
+test('readCount is unchanged by a request refused before sending', async () => {
+  const { gateway, counter } = countingGateway(smallUsage);
+  const guarded = withBudgetGuard(gateway, { maxRequests: 1, maxCostUsd: 100 });
+  await guarded.sendText(request);
+  const before = guarded.readCount();
+
+  await assert.rejects(guarded.sendText(request), isGatewayError('over_approved_budget'));
+  await assert.rejects(guarded.sendText({ ...request, model: 'claude-made-up' }), isGatewayError('unknown_model'));
+
+  assert.deepEqual(guarded.readCount(), before);
+  assert.equal(counter.sent, 1);
+});
+
+test('after stop, every send is refused before sending and the count is unchanged', async () => {
+  const { gateway, counter } = countingGateway(smallUsage);
+  const guarded = withBudgetGuard(gateway, { maxRequests: 10, maxCostUsd: 100 });
+  await guarded.sendText(request);
+  const before = guarded.readCount();
+
+  guarded.stop('The run was interrupted.');
+
+  await assert.rejects(guarded.sendText(request), (error) => {
+    return error instanceof GatewayError && error.code === 'over_approved_budget' && error.message === 'The run was interrupted.';
+  });
+  await assert.rejects(guarded.sendJson({ ...request, schemaName: 'reply', schema: z.string() }), isGatewayError('over_approved_budget'));
+  assert.equal(counter.sent, 1);
+  assert.deepEqual(guarded.readCount(), before);
 });
