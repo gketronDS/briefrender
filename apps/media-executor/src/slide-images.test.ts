@@ -323,6 +323,34 @@ test('a variable in this process is not passed to the programs it starts', async
   });
 });
 
+test('the programs get a HOME inside the run\'s work folder, not this process\'s HOME', async () => {
+  await withTempDir(async (dir) => {
+    // The fake soffice writes the HOME it was given, then fails. The work
+    // folder is the one that holds the profile folder passed as -env:UserInstallation.
+    const seenFile = join(dir, 'seen-home.txt');
+    const profileFile = join(dir, 'seen-profile.txt');
+    const soffice = await writeFakeProgram(
+      dir,
+      'fake-soffice',
+      [
+        `echo "\${HOME-unset}" > "${seenFile}"`,
+        'for arg; do case "$arg" in -env:UserInstallation=file://*)',
+        `  echo "\${arg#-env:UserInstallation=file://}" > "${profileFile}";;`,
+        'esac; done; exit 3',
+      ].join('\n'),
+    );
+    const input = await inputFor('basic-shapes', 3, FOUR_BY_THREE, join(dir, 'out'));
+    const parentHome = process.env.HOME;
+    assert.ok(parentHome !== undefined && parentHome !== '', 'this test needs HOME set in the test process');
+    await renderSlideImages(input, { soffice });
+    const seenHome = (await readFile(seenFile, 'utf8')).trim();
+    const profileDir = (await readFile(profileFile, 'utf8')).trim();
+    assert.notEqual(seenHome, parentHome);
+    assert.equal(join(seenHome, 'profile'), profileDir, 'HOME is not the folder that holds the run\'s profile');
+    assert.ok(seenHome.startsWith(tmpdir()), `HOME ${seenHome} is not under the temporary folder`);
+  });
+});
+
 test('the LibreOffice settings for the run turn macros off', async () => {
   await withTempDir(async (dir) => {
     // The fake soffice copies the settings file out of the run's profile

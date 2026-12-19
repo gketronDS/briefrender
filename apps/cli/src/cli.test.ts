@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -243,6 +243,29 @@ test('deck text in a skip reason is printed with its control characters shown as
     assert.equal(lines[3], 'Skipped 1 shape:');
     assert.equal(lines[4], `  slide 1 shape 1: placeholder type "x${HOSTILE_TEXT_AS_PRINTED}" is not a placeholder type`);
     assert.equal(lines[5], '');
+  });
+});
+
+test('a slide-picture detail with control characters is printed as visible text on one line', async () => {
+  await withTempDir(async (tempDir) => {
+    // A stand-in soffice that fails with ESC and a newline in its error text,
+    // which ends up in the detail of the "Slide images: unavailable" line.
+    const programDir = join(tempDir, 'bin');
+    await mkdir(programDir);
+    const soffice = join(programDir, 'soffice');
+    await writeFile(soffice, "#!/bin/sh\nprintf '\\033[31mRED\\nSkipped 0 shapes' >&2\nexit 3\n");
+    await chmod(soffice, 0o755);
+    const outputDir = join(tempDir, 'out');
+    const run = await runCommand(['decompose', fixtureDeckPath('basic-shapes'), '--out', outputDir], { PATH: programDir });
+
+    assert.equal(run.exitCode, 0, run.stderr);
+    assert.equal(run.stdout.includes('\u001b'), false, 'a raw ESC reached stdout');
+    const lines = run.stdout.split('\n');
+    assert.equal(lines.filter((line) => line.startsWith('Skipped 0 shapes')).length, 0, 'the newline started a line');
+    assert.ok(
+      lines.includes(`Slide images: unavailable (soffice_failed): soffice exited with code 3: ${HOSTILE_TEXT_AS_PRINTED}`),
+      run.stdout,
+    );
   });
 });
 
