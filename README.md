@@ -13,6 +13,16 @@ To submit, start the local server with `ANTHROPIC_API_KEY` in its environment. R
 
 The test workspace runs on a separate loopback origin. For two independent processes, run `npm run demo:source` in one terminal. In a second PowerShell terminal, set `$env:DEMO_SOURCE_PORT = "4174"` and run `npm run demo:scene`. On macOS/Linux use `DEMO_SOURCE_PORT=4174 npm run demo:scene`. **Try source behavior** opens the source, and **Back to scene** returns to Briefrender with the observation available to keep. With no source port configured, the scene starts an isolated fixture on a free port.
 
+## Checks on every pull request
+
+GitHub runs `.github/workflows/ci.yml` on every pull request and on pushes to `main`. It runs on Node 22.18.0 (the oldest version `package.json` allows) and Node 24. Each run installs LibreOffice, poppler and a font (the slide-picture tests need them), then runs `npm ci`, the typecheck and the tests. A test script such as `test:pipeline` or `test:web` runs only on branches that have it. The workflow uses no secrets and has read-only access, so it is safe for pull requests from forks.
+
+To run the same checks on your machine (install LibreOffice and poppler first if the slide-picture tests need them):
+
+```
+npm ci && npm run typecheck && npm run --if-present test:pipeline && npm run --if-present test:web && npm run test:demo
+```
+
 ## Replay the reviewed FAC-103 batch
 
 Use Node 22.18+ and run `npm ci`. Extract `preview.json` from [preview run 46117830674](https://github.com/gketronDS/briefrender/actions/runs/46117830674) and `results.json` from the [collected scorecard](https://github.com/gketronDS/briefrender/actions/runs/46752888175) for batch `msgbatch_01NacvSDPHcQoSYWbN2dQKPe`. The replay checks both files against their reviewed SHA-256 digests.
