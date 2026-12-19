@@ -8,6 +8,7 @@ import type { DecomposeResult } from '../../media-executor/src/decompose-pptx.ts
 import { skippedShapes } from '../../../packages/contracts/src/deck.ts';
 import { DeckReadError } from '../../media-executor/src/errors.ts';
 import { sniffDeckFormat } from '../../media-executor/src/sniff.ts';
+import { printable } from './printable.ts';
 import type { SlideImagesResult } from '../../media-executor/src/slide-images.ts';
 
 export interface CliIo {
@@ -65,7 +66,9 @@ function parseDecomposeArguments(argv: string[]): DecomposeArguments | null {
 
 // A Node file-system error: it has a `code` such as ENOENT and the `syscall` that failed.
 function isFileSystemError(error: unknown): error is NodeJS.ErrnoException {
-  return error instanceof Error && 'code' in error && typeof error.code === 'string' && 'syscall' in error && typeof error.syscall === 'string';
+  const hasCode = error instanceof Error && 'code' in error && typeof error.code === 'string';
+  const hasSyscall = error instanceof Error && 'syscall' in error && typeof error.syscall === 'string';
+  return hasCode && hasSyscall;
 }
 
 function describeSlideImages(slideImages: SlideImagesResult): string {
@@ -75,7 +78,8 @@ function describeSlideImages(slideImages: SlideImagesResult): string {
   if (slideImages.status === 'skipped') {
     return 'Slide images: skipped';
   }
-  return `Slide images: unavailable (${slideImages.reason}): ${slideImages.detail}`;
+  // The detail can quote a program's stderr, which may repeat text from the deck.
+  return `Slide images: unavailable (${slideImages.reason}): ${printable(slideImages.detail)}`;
 }
 
 export async function runCli(argv: string[], io: CliIo): Promise<number> {
@@ -118,7 +122,8 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
     await writeFile(deckJsonPath, JSON.stringify(result.deck, null, 2) + '\n');
   } catch (error) {
     if (error instanceof DeckReadError) {
-      io.stderr.write(`Cannot read deck: ${error.message}\n`);
+      // The message can quote the deck (a zip entry name, an attribute value).
+      io.stderr.write(`Cannot read deck: ${printable(error.message)}\n`);
       return EXIT_FAILED;
     }
     if (isFileSystemError(error)) {
@@ -137,7 +142,8 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
     const shapeWord = leftOut.length === 1 ? 'shape' : 'shapes';
     io.stdout.write(`Skipped ${leftOut.length} ${shapeWord}:\n`);
     for (const shape of leftOut) {
-      io.stdout.write(`  ${shape.reason}\n`);
+      // A skip reason can quote the deck, for example a placeholder type.
+      io.stdout.write(`  ${printable(shape.reason)}\n`);
     }
   }
   return EXIT_OK;
