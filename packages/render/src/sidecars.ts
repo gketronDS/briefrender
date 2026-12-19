@@ -51,8 +51,15 @@ export function toWebVtt(manifest: RenderManifest): string {
   return 'WEBVTT\n\n' + blocks.join('\n');
 }
 
-// SRT has no markup rules to escape; text is written as it is. No cues gives an empty file.
+// SRT has no markup and no escapes, but a simple reader takes any line holding '-->' for a
+// timing line. So an arrow in the text (two or more hyphens and '>') is written as '->';
+// one pattern catches '--->' too, which a plain replace of '-->' would turn back into '-->'.
+function srtText(text: string): string {
+  return text.replace(/-{2,}>/g, '->');
+}
+
+// Text is otherwise written as it is. No cues gives an empty file.
 export function toSrt(manifest: RenderManifest): string {
-  const blocks = manifest.captions.cues.map((cue) => cueBlock(cue, formatSrtTime, (text) => text));
+  const blocks = manifest.captions.cues.map((cue) => cueBlock(cue, formatSrtTime, srtText));
   return blocks.join('\n');
 }
