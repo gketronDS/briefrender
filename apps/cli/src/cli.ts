@@ -1,6 +1,7 @@
 // The command line: `decompose` (step 1) reads a .pptx deck and writes deck.json, its
 // pictures and (unless skipped) one picture per slide into a folder; `plan` (step 2,
-// in plan-command.ts) turns that folder's deck.json into plan.json.
+// in plan-command.ts) turns that folder's deck.json into plan.json; `render` (step 3a,
+// in render-command.ts) turns deck.json and plan.json into the manifest and the video.
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -13,15 +14,17 @@ import type { SlideImagesResult } from '../../media-executor/src/slide-images.ts
 import { PLAN_USAGE_LINE } from './plan-arguments.ts';
 import { runPlanCommand } from './plan-command.ts';
 import type { PlanEnvironment } from './plan-command.ts';
+import { RENDER_USAGE_LINE, runRenderCommand } from './render-command.ts';
 
 export interface CliIo {
   stdout: { write(text: string): unknown };
   stderr: { write(text: string): unknown };
 }
 
-// The first line is the decompose usage, the second the plan usage, lined up under it.
+// The first line is the decompose usage; the plan and render usages are lined up under it.
 const USAGE_LINE = 'Usage: npm run cli -- decompose <deck.pptx> --out <folder> [--skip-slide-images]';
-const USAGE_TEXT = `${USAGE_LINE}\n       ${PLAN_USAGE_LINE}\n`;
+const RENDER_USAGE_WITHOUT_PREFIX = RENDER_USAGE_LINE.slice('Usage: '.length);
+const USAGE_TEXT = `${USAGE_LINE}\n       ${PLAN_USAGE_LINE}\n       ${RENDER_USAGE_WITHOUT_PREFIX}\n`;
 
 // Used when the caller passes no environment: no key and a fetch that refuses, so a
 // plan run started this way can preview or use the stand-in but never send anything.
@@ -96,6 +99,9 @@ function describeSlideImages(slideImages: SlideImagesResult): string {
 export async function runCli(argv: string[], io: CliIo, planEnvironment?: PlanEnvironment): Promise<number> {
   if (argv[0] === 'plan') {
     return runPlanCommand(argv, io, planEnvironment ?? NO_NETWORK_ENVIRONMENT);
+  }
+  if (argv[0] === 'render') {
+    return runRenderCommand(argv.slice(1), io);
   }
 
   const args = parseDecomposeArguments(argv);

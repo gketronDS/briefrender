@@ -1,0 +1,217 @@
+// Runs the render command in-process on a marker job folder, always at 720p to stay quick.
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, test } from 'node:test';
+import { parseRenderManifest } from '../../../packages/contracts/src/render-manifest.ts';
+import { writeMarkerJob } from '../../media-executor/src/testing/marker-job.ts';
+import { assertFfmpegInstalled } from '../../media-executor/src/testing/markers.ts';
+import { parseRenderArguments, RENDER_USAGE_LINE, reportJson, runRenderCommand } from './render-command.ts';
+import { sampleRenderManifest } from '../../../packages/contracts/src/testing/sample-render-manifest.ts';
+import type { CliIo } from './cli.ts';
+
+await assertFfmpegInstalled();
+
+const scratch = await mkdtemp(join(tmpdir(), 'briefrender-render-test-'));
+after(() => rm(scratch, { recursive: true, force: true }));
+const markerJob = join(scratch, 'job');
+await writeMarkerJob(markerJob);
+
+let copyCount = 0;
+async function freshJob(): Promise<string> {
+  copyCount += 1;
+  const folder = join(scratch, `copy-${copyCount}`);
+  await cp(markerJob, folder, { recursive: true });
+  return folder;
+}
+
+interface CommandRun {
+  exitCode: number;
+  stdout: string;
+  stderr: string;
+}
+
+async function render(argv: string[], options: Parameters<typeof runRenderCommand>[2] = {}): Promise<CommandRun> {
+  let stdout = '';
+  let stderr = '';
+  const io: CliIo = { stdout: { write: (text: string) => (stdout += text) }, stderr: { write: (text: string) => (stderr += text) } };
+  const exitCode = await runRenderCommand(argv, io, options);
+  return { exitCode, stdout, stderr };
+}
+
+async function readJson(path: string): Promise<unknown> {
+  return JSON.parse(await readFile(path, 'utf8')) as unknown;
+}
+
+test('render writes the manifest, the video, both caption files and the report', async () => {
+  const folder = await freshJob();
+  const run = await render([folder, '--size', '720p']);
+  assert.equal(run.exitCode, 0, run.stderr);
+  const manifest = parseRenderManifest(await readJson(join(folder, 'manifest.json')));
+  assert.equal(manifest.total_frames, 240);
+  assert.ok((await readFile(join(folder, 'captions.vtt'), 'utf8')).startsWith('WEBVTT\n\n1\n00:00:00.000 --> '));
+  assert.ok((await readFile(join(folder, 'captions.srt'), 'utf8')).startsWith('1\n00:00:00,000 --> '));
+  const report = (await readJson(join(folder, 'render-report.json'))) as Record<string, unknown>;
+  assert.equal(report.frames, 240);
+  assert.equal(report.width, 1280);
+  assert.equal((report.encoder as { name: string }).name, 'libx264');
+  assert.equal(report.burned_captions, true);
+  const manifestSha256 = createHash('sha256').update(await readFile(join(folder, 'manifest.json'))).digest('hex');
+  assert.equal(report.manifest_sha256, manifestSha256);
+  assert.ok(run.stdout.includes('Exported '), run.stdout);
+  assert.ok(run.stdout.includes('Captions: 2 cues, burned in'), run.stdout);
+  assert.ok(run.stdout.startsWith('Manifest plan_markers: 3 scenes, 240 frames (8.00 s) at 30 fps\n'), run.stdout);
+  const files = await readdir(folder);
+  assert.ok(files.includes('video.mp4'));
+  assert.ok(files.every((name) => !name.endsWith('.tmp') && !name.endsWith('.partial')), files.join(', '));
+});
+
+test('render changes neither deck.json nor plan.json', async () => {
+  const folder = await freshJob();
+  const deckBefore = await readFile(join(folder, 'deck.json'));
+  const planBefore = await readFile(join(folder, 'plan.json'));
+  const run = await render([folder, '--size', '720p', '--no-burned-captions']);
+  assert.equal(run.exitCode, 0, run.stderr);
+  assert.deepStrictEqual(await readFile(join(folder, 'deck.json')), deckBefore);
+  assert.deepStrictEqual(await readFile(join(folder, 'plan.json')), planBefore);
+});
+
+test('render refuses slides with no pictures and writes nothing', async () => {
+  const folder = await freshJob();
+  const deck = (await readJson(join(folder, 'deck.json'))) as { units: { background: unknown }[] };
+  for (const unit of deck.units) {
+    unit.background = null;
+  }
+  await writeFile(join(folder, 'deck.json'), JSON.stringify(deck));
+  const before = (await readdir(folder)).sort();
+  const run = await render([folder, '--size', '720p']);
+  assert.equal(run.exitCode, 1);
+  assert.ok(run.stderr.startsWith('Cannot render: 3 problem(s) found. Nothing was written.\n'), run.stderr);
+  assert.ok(run.stderr.includes('  Scene scn_01 needs the picture of slide unit_1'), run.stderr);
+  assert.deepStrictEqual((await readdir(folder)).sort(), before);
+});
+
+test('render refuses two scenes with the same id in one plain line and writes nothing', async () => {
+  const folder = await freshJob();
+  const plan = (await readJson(join(folder, 'plan.json'))) as { scenes: { id: string }[] };
+  const [first, second] = plan.scenes;
+  assert.ok(first !== undefined && second !== undefined);
+  second.id = first.id;
+  await writeFile(join(folder, 'plan.json'), JSON.stringify(plan));
+  const before = (await readdir(folder)).sort();
+  const run = await render([folder, '--size', '720p']);
+  assert.equal(run.exitCode, 1);
+  const expected = `Cannot render: 1 problem(s) found. Nothing was written.\n  Scene ${JSON.stringify(first.id)} appears more than once in plan.json; run the plan step again.\n`;
+  assert.equal(run.stderr, expected);
+  assert.equal(run.stdout, '');
+  assert.deepStrictEqual((await readdir(folder)).sort(), before);
+});
+
+test('render without FFmpeg says so and writes no video', async () => {
+  const folder = await freshJob();
+  const run = await render([folder, '--size', '720p'], { tools: { ffmpeg: join(scratch, 'no-such-ffmpeg') } });
+  assert.equal(run.exitCode, 1);
+  assert.ok(run.stderr.startsWith('Export failed: FFmpeg was not found; '), run.stderr);
+  const files = await readdir(folder);
+  assert.ok(!files.includes('video.mp4'));
+  assert.ok(files.includes('manifest.json'));
+});
+
+// The old video and report would not match the new manifest and captions, so a rerun removes
+// them before it exports; when that export fails, neither is left behind.
+test('a failed rerun leaves no video.mp4 and no render-report.json from the earlier render', async () => {
+  const folder = await freshJob();
+  const first = await render([folder, '--size', '720p']);
+  assert.equal(first.exitCode, 0, first.stderr);
+  assert.ok((await readdir(folder)).includes('video.mp4'));
+  const rerun = await render([folder, '--size', '720p', '--watermark', 'Second try'], { tools: { ffmpeg: join(scratch, 'no-such-ffmpeg') } });
+  assert.equal(rerun.exitCode, 1);
+  assert.ok(rerun.stderr.startsWith('Export failed: FFmpeg was not found; '), rerun.stderr);
+  const files = await readdir(folder);
+  assert.ok(!files.includes('video.mp4'), files.join(', '));
+  assert.ok(!files.includes('render-report.json'), files.join(', '));
+  const manifest = parseRenderManifest(await readJson(join(folder, 'manifest.json')));
+  assert.equal(manifest.watermark?.text, 'Second try');
+});
+
+test('a refused rerun removes nothing', async () => {
+  const folder = await freshJob();
+  const first = await render([folder, '--size', '720p', '--no-burned-captions']);
+  assert.equal(first.exitCode, 0, first.stderr);
+  const before = (await readdir(folder)).sort();
+  const refused = await render([folder, '--size', '720p', '--watermark', 'x'.repeat(80)]);
+  assert.equal(refused.exitCode, 1);
+  assert.ok(refused.stderr.startsWith('Cannot render: 1 problem(s) found. Nothing was written.\n'), refused.stderr);
+  assert.deepStrictEqual((await readdir(folder)).sort(), before);
+});
+
+test('a folder named video.mp4 in the way ends in one plain line, not a stack trace', async () => {
+  const folder = await freshJob();
+  await mkdir(join(folder, 'video.mp4'));
+  const run = await render([folder, '--size', '720p']);
+  assert.equal(run.exitCode, 1);
+  assert.match(run.stderr, /^Cannot write output: .+ \([A-Z_]+\)\n$/);
+  assert.ok((await readdir(folder)).includes('video.mp4'));
+});
+
+test('--no-burned-captions and --watermark are recorded', async () => {
+  const folder = await freshJob();
+  const run = await render([folder, '--size', '720p', '--no-burned-captions', '--watermark', 'Made with Briefrender']);
+  assert.equal(run.exitCode, 0, run.stderr);
+  const manifest = parseRenderManifest(await readJson(join(folder, 'manifest.json')));
+  assert.equal(manifest.captions.burned_in, false);
+  assert.equal(manifest.watermark?.text, 'Made with Briefrender');
+  const report = (await readJson(join(folder, 'render-report.json'))) as Record<string, unknown>;
+  assert.equal(report.burned_captions, false);
+  assert.equal(report.watermark, 'Made with Briefrender');
+  assert.ok(run.stdout.includes('Captions: 2 cues, sidecar files only'), run.stdout);
+});
+
+test('usage errors exit 2', async () => {
+  for (const argv of [[], [markerJob, '--watermark', '  '], [markerJob, '--size', '4k'], [markerJob, '--colour']]) {
+    const run = await render(argv);
+    assert.equal(run.exitCode, 2, JSON.stringify(argv));
+    assert.equal(run.stderr, `${RENDER_USAGE_LINE}\n`);
+  }
+});
+
+test('parseRenderArguments defaults to 1080p with captions burned in', () => {
+  assert.deepStrictEqual(parseRenderArguments(['job']), { folder: 'job', size: '1080p', burnedCaptions: true, watermarkText: null });
+});
+
+test('a missing plan.json is Cannot read plan', async () => {
+  const folder = await freshJob();
+  await rm(join(folder, 'plan.json'));
+  const run = await render([folder]);
+  assert.equal(run.exitCode, 1);
+  assert.equal(run.stderr, `Cannot read plan: ${join(folder, 'plan.json')} (ENOENT)\n`);
+});
+
+test('a plan with no duration is not a video plan', async () => {
+  const folder = await freshJob();
+  const plan = (await readJson(join(folder, 'plan.json'))) as { scenes: Record<string, unknown>[] };
+  delete plan.scenes[0]?.duration;
+  await writeFile(join(folder, 'plan.json'), JSON.stringify(plan));
+  const run = await render([folder]);
+  assert.equal(run.exitCode, 1);
+  assert.ok(run.stderr.startsWith(`Cannot read plan: ${join(folder, 'plan.json')} is not a video plan (scenes.0.duration: `), run.stderr);
+});
+
+// The report records the encoder settings the export was given, not the defaults.
+test('the report records the encoder the export used', () => {
+  const manifest = sampleRenderManifest();
+  const encoder = { encoder: 'libx264', preset: 'ultrafast', crf: 28, tune: 'film', pixelFormat: 'yuv420p' as const };
+  const exported = {
+    status: 'exported' as const,
+    videoPath: 'video.mp4',
+    encoder,
+    build: { version: '6.1.1', configuration: '--enable-libx264' },
+    probe: { codec: 'h264', width: 1280, height: 720, pixelFormat: 'yuv420p', frameRate: '30/1', frames: 240, durationSeconds: 8 },
+    fileSizeBytes: 1000,
+    wallClockMs: 1500,
+  };
+  const report = reportJson(manifest, 'abc', exported);
+  assert.deepStrictEqual(report.encoder, { name: 'libx264', preset: 'ultrafast', crf: 28, tune: 'film', pixel_format: 'yuv420p' });
+});
