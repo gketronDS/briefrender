@@ -1,0 +1,101 @@
+{
+  "schema_version": 1,
+  "revision": 0,
+  "id": "deck-01HZX3V9K7Q8R2T4W6Y8A0C2E4",
+  "source": {
+    "format": "pptx",
+    "filename": "amyloid-deck.pptx",
+    "sha256": "3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855a"
+  },
+  "units": [
+    {
+      "id": "unit-1",
+      "index": 1,
+      "kind": "slide",
+      "background": {
+        "sha256": "aa8f6e1c2d3b4a5968778695a4b3c2d1e0f9a8b7c6d5e4f3a2b1c0d9e8f7a6b5",
+        "media_type": "image/png",
+        "path": "/data/jobs/j1/assets/aa8f6e1c.png",
+        "url": null
+      },
+      "element_ids": ["el-chart-1", "el-text-1"],
+      "text_context": "Quarterly revenue overview",
+      "speaker_notes": "Emphasize the APAC growth."
+    },
+    {
+      "id": "unit-2",
+      "index": 2,
+      "kind": "slide",
+      "background": null,
+      "element_ids": ["el-table-1"],
+      "text_context": "Detailed figures",
+      "speaker_notes": ""
+    }
+  ],
+  "elements": {
+    "el-chart-1": {
+      "id": "el-chart-1",
+      "kind": "chart",
+      "bbox": {"x": 0.1, "y": 0.2, "w": 0.6, "h": 0.5},
+      "z_order": 1,
+      "source_ref": {"slide": 1, "shape_id": 7},
+      "content_hash": "c1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2",
+      "raster": {
+        "sha256": "d4c3b2a1f0e9d8c7b6a5948382716059f4e3d2c1b0a9988776655443322110ff",
+        "media_type": "image/webp",
+        "path": null,
+        "url": "https://assets.example.com/d4c3b2a1.webp"
+      },
+      "text": null,
+      "table": null,
+      "native_chart": {"type": "bar", "series": ["Q1", "Q2", "Q3"], "axes": {"y": "Revenue ($M)"}},
+      "analysis": null,
+      "evidence": [
+        {
+          "id": "ev-1",
+          "kind": "axis",
+          "text": "Revenue ($M)",
+          "locator": {"axis": "y"}
+        }
+      ],
+      "featurability": 0.92
+    },
+    "el-text-1": {
+      "id": "el-text-1",
+      "kind": "text",
+      "bbox": {"x": 0.05, "y": 0.02, "w": 0.9, "h": 0.1},
+      "z_order": 0,
+      "source_ref": {"slide": 1, "shape_id": 2},
+      "content_hash": "1111111111111111111111111111111111111111111111111111111111111111",
+      "raster": null,
+      "text": "Q4 Revenue by Region",
+      "table": null,
+      "native_chart": null,
+      "analysis": null,
+      "evidence": [],
+      "featurability": 0.15
+    },
+    "el-table-1": {
+      "id": "el-table-1",
+      "kind": "table",
+      "bbox": {"x": 0.1, "y": 0.15, "w": 0.8, "h": 0.7},
+      "z_order": 0,
+      "source_ref": {"slide": 2, "shape_id": 4},
+      "content_hash": "2222222222222222222222222222222222222222222222222222222222222222",
+      "raster": null,
+      "text": null,
+      "table": [["Region", "Revenue"], ["APAC", "42"], ["EMEA", "31"]],
+      "native_chart": null,
+      "analysis": null,
+      "evidence": [
+        {
+          "id": "ev-2",
+          "kind": "table_cell",
+          "text": "42",
+          "locator": {"row": 1, "col": "Revenue"}
+        }
+      ],
+      "featurability": 0.6
+    }
+  }
+}

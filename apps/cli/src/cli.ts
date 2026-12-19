@@ -1,0 +1,144 @@
+// The `decompose` command: read a .pptx deck, write deck.json, its pictures and
+// (unless skipped) one picture per slide into a folder, and say what happened.
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { basename, join } from 'node:path';
+import { parseArgs } from 'node:util';
+import { decomposePptx } from '../../media-executor/src/decompose-pptx.ts';
+import type { DecomposeResult } from '../../media-executor/src/decompose-pptx.ts';
+import { skippedShapes } from '../../../packages/contracts/src/deck.ts';
+import { DeckReadError } from '../../media-executor/src/errors.ts';
+import { sniffDeckFormat } from '../../media-executor/src/sniff.ts';
+import type { SlideImagesResult } from '../../media-executor/src/slide-images.ts';
+
+export interface CliIo {
+  stdout: { write(text: string): unknown };
+  stderr: { write(text: string): unknown };
+}
+
+const USAGE_LINE = 'Usage: npm run cli -- decompose <deck.pptx> --out <folder> [--skip-slide-images]';
+
+const EXIT_OK = 0;
+const EXIT_FAILED = 1;
+const EXIT_USAGE = 2;
+
+interface DecomposeArguments {
+  deckPath: string;
+  outputDir: string;
+  skipSlideImages: boolean;
+}
+
+// Returns null for anything that is not `decompose <deck> --out <folder>`.
+function parseDecomposeArguments(argv: string[]): DecomposeArguments | null {
+  const [command, ...rest] = argv;
+  if (command !== 'decompose') {
+    return null;
+  }
+  try {
+    const parsed = parseArgs({
+      args: rest,
+      allowPositionals: true,
+      options: {
+        out: { type: 'string' },
+        'skip-slide-images': { type: 'boolean' },
+      },
+    });
+    const outputDir = parsed.values.out;
+    if (parsed.positionals.length !== 1 || outputDir === undefined) {
+      return null;
+    }
+    // An empty or blank --out (often an unset shell variable) would otherwise
+    // mean the current folder, so it is bad usage rather than a place to write.
+    const outputDirIsBlank = outputDir.trim() === '';
+    if (outputDirIsBlank) {
+      return null;
+    }
+    return {
+      deckPath: parsed.positionals[0] as string,
+      outputDir,
+      skipSlideImages: parsed.values['skip-slide-images'] === true,
+    };
+  } catch {
+    // parseArgs throws on an unknown option or a missing option value.
+    return null;
+  }
+}
+
+// A Node file-system error: it has a `code` such as ENOENT and the `syscall` that failed.
+function isFileSystemError(error: unknown): error is NodeJS.ErrnoException {
+  return error instanceof Error && 'code' in error && typeof error.code === 'string' && 'syscall' in error && typeof error.syscall === 'string';
+}
+
+function describeSlideImages(slideImages: SlideImagesResult): string {
+  if (slideImages.status === 'rendered') {
+    return `Slide images: rendered ${slideImages.images.length} at ${slideImages.widthPx}x${slideImages.heightPx}`;
+  }
+  if (slideImages.status === 'skipped') {
+    return 'Slide images: skipped';
+  }
+  return `Slide images: unavailable (${slideImages.reason}): ${slideImages.detail}`;
+}
+
+export async function runCli(argv: string[], io: CliIo): Promise<number> {
+  const args = parseDecomposeArguments(argv);
+  if (args === null) {
+    io.stderr.write(`${USAGE_LINE}\n`);
+    return EXIT_USAGE;
+  }
+
+  let deckBytes: Uint8Array;
+  try {
+    deckBytes = new Uint8Array(await readFile(args.deckPath));
+  } catch (error) {
+    // Any Node error with a code counts, also ones with no syscall such as
+    // ERR_FS_FILE_TOO_LARGE for a file too big to read into memory.
+    if (error instanceof Error && 'code' in error && typeof error.code === 'string') {
+      io.stderr.write(`Cannot read deck: cannot open ${args.deckPath} (${error.code})\n`);
+      return EXIT_FAILED;
+    }
+    throw error;
+  }
+
+  const filename = basename(args.deckPath);
+  const format = await sniffDeckFormat(deckBytes, filename);
+  if (format !== 'pptx') {
+    io.stderr.write(`Only .pptx decks are supported in this step (detected: ${format ?? 'unknown'})\n`);
+    return EXIT_USAGE;
+  }
+
+  // The output folder is not created here: decomposePptx writes pictures only
+  // after the whole deck has been read and checked, so a refused deck leaves nothing.
+  let result: DecomposeResult;
+  try {
+    result = await decomposePptx(deckBytes, filename, {
+      outputDir: args.outputDir,
+      renderSlideImages: !args.skipSlideImages,
+    });
+    await mkdir(args.outputDir, { recursive: true });
+    const deckJsonPath = join(args.outputDir, 'deck.json');
+    await writeFile(deckJsonPath, JSON.stringify(result.deck, null, 2) + '\n');
+  } catch (error) {
+    if (error instanceof DeckReadError) {
+      io.stderr.write(`Cannot read deck: ${error.message}\n`);
+      return EXIT_FAILED;
+    }
+    if (isFileSystemError(error)) {
+      io.stderr.write(`Cannot write output: ${error.path ?? args.outputDir} (${error.code})\n`);
+      return EXIT_FAILED;
+    }
+    throw error;
+  }
+
+  const elementCount = Object.keys(result.deck.elements).length;
+  io.stdout.write(`Deck ${result.deck.id}: ${result.deck.units.length} slides, ${elementCount} elements\n`);
+  io.stdout.write(`Wrote ${join(args.outputDir, 'deck.json')}\n`);
+  io.stdout.write(`${describeSlideImages(result.slideImages)}\n`);
+  const leftOut = skippedShapes(result.deck);
+  if (leftOut.length > 0) {
+    const shapeWord = leftOut.length === 1 ? 'shape' : 'shapes';
+    io.stdout.write(`Skipped ${leftOut.length} ${shapeWord}:\n`);
+    for (const shape of leftOut) {
+      io.stdout.write(`  ${shape.reason}\n`);
+    }
+  }
+  return EXIT_OK;
+}

@@ -1,0 +1,209 @@
+{
+  "schema_version": 1,
+  "revision": 0,
+  "id": "deck_7a11d20a815b8274",
+  "source": {
+    "format": "pptx",
+    "filename": "basic-shapes.pptx",
+    "sha256": "7a11d20a815b82748f78fa8cdb9201885555c6f7c9214e0eb7cc267836e1c3f4"
+  },
+  "units": [
+    {
+      "id": "unit_1",
+      "index": 1,
+      "kind": "slide",
+      "background": null,
+      "element_ids": [
+        "el_1_1",
+        "el_1_3"
+      ],
+      "text_context": "Résultats trimestriels — 2026\nFirst line\u000bsoft break\nSecond paragraph\n   ",
+      "speaker_notes": ""
+    },
+    {
+      "id": "unit_2",
+      "index": 2,
+      "kind": "slide",
+      "background": null,
+      "element_ids": [
+        "el_2_1",
+        "el_2_2",
+        "el_2_3"
+      ],
+      "text_context": "Quarterly results",
+      "speaker_notes": "Wrap up — merci"
+    },
+    {
+      "id": "unit_3",
+      "index": 3,
+      "kind": "slide",
+      "background": null,
+      "element_ids": [
+        "el_3_1"
+      ],
+      "text_context": "Hidden appendix",
+      "speaker_notes": "Only for Q&A"
+    }
+  ],
+  "elements": {
+    "el_1_1": {
+      "id": "el_1_1",
+      "kind": "text",
+      "bbox": {
+        "x": 0.075,
+        "y": 0.3106481481481482,
+        "w": 0.85,
+        "h": 0.21435185185185185
+      },
+      "z_order": 0,
+      "source_ref": {
+        "slide": 1,
+        "shape_id": 2
+      },
+      "content_hash": "c83f941c7cc91c47342ddd9fa626277e04863ed9ed0a69397b6b5023eae65b4f",
+      "raster": null,
+      "text": "Résultats trimestriels — 2026",
+      "table": null,
+      "native_chart": null,
+      "analysis": null,
+      "evidence": [],
+      "featurability": null
+    },
+    "el_1_3": {
+      "id": "el_1_3",
+      "kind": "text",
+      "bbox": {
+        "x": 0.1,
+        "y": 0.6666666666666666,
+        "w": 0.8,
+        "h": 0.13333333333333333
+      },
+      "z_order": 2,
+      "source_ref": {
+        "slide": 1,
+        "shape_id": 4
+      },
+      "content_hash": "aa0f038695f0c7d828902cce6f2d9ac912fb6af16113fb1924a259040c162e86",
+      "raster": null,
+      "text": "First line\u000bsoft break\nSecond paragraph",
+      "table": null,
+      "native_chart": null,
+      "analysis": null,
+      "evidence": [],
+      "featurability": null
+    },
+    "el_2_1": {
+      "id": "el_2_1",
+      "kind": "text",
+      "bbox": {
+        "x": 0.1,
+        "y": 0.13333333333333333,
+        "w": 0.4,
+        "h": 0.13333333333333333
+      },
+      "z_order": 0,
+      "source_ref": {
+        "slide": 2,
+        "shape_id": 2
+      },
+      "content_hash": "1d809cf070cec50893116131be1eaa346edb77851500b9842490818063a7c47c",
+      "raster": null,
+      "text": "Quarterly results",
+      "table": null,
+      "native_chart": null,
+      "analysis": null,
+      "evidence": [],
+      "featurability": null
+    },
+    "el_2_2": {
+      "id": "el_2_2",
+      "kind": "image",
+      "bbox": {
+        "x": 0.5,
+        "y": 0.13333333333333333,
+        "w": 0.2,
+        "h": 0.26666666666666666
+      },
+      "z_order": 1,
+      "source_ref": {
+        "slide": 2,
+        "shape_id": 3
+      },
+      "content_hash": "64abf93fb4c16b4258aa6eff5660a6b97b013a1b9c0cc877fcceb14c6764680f",
+      "raster": {
+        "sha256": "64abf93fb4c16b4258aa6eff5660a6b97b013a1b9c0cc877fcceb14c6764680f",
+        "media_type": "image/png",
+        "path": "assets/64abf93fb4c16b4258aa6eff5660a6b97b013a1b9c0cc877fcceb14c6764680f.png",
+        "url": null
+      },
+      "text": null,
+      "table": null,
+      "native_chart": null,
+      "analysis": null,
+      "evidence": [],
+      "featurability": null
+    },
+    "el_2_3": {
+      "id": "el_2_3",
+      "kind": "table",
+      "bbox": {
+        "x": 0.1,
+        "y": 0.4666666666666667,
+        "w": 0.8,
+        "h": 0.26666666666666666
+      },
+      "z_order": 2,
+      "source_ref": {
+        "slide": 2,
+        "shape_id": 4
+      },
+      "content_hash": "9ec36cbd9840dc92e896f57aaacbc8c63612146a1f94dcc5f1a4165021737b69",
+      "raster": null,
+      "text": null,
+      "table": [
+        [
+          "Region",
+          "Sales Q1–Q2",
+          ""
+        ],
+        [
+          "EMEA",
+          "42",
+          "Zürich"
+        ],
+        [
+          "APAC",
+          "31",
+          "—"
+        ]
+      ],
+      "native_chart": null,
+      "analysis": null,
+      "evidence": [],
+      "featurability": null
+    },
+    "el_3_1": {
+      "id": "el_3_1",
+      "kind": "text",
+      "bbox": {
+        "x": 0.1,
+        "y": 0.13333333333333333,
+        "w": 0.4,
+        "h": 0.13333333333333333
+      },
+      "z_order": 0,
+      "source_ref": {
+        "slide": 3,
+        "shape_id": 2
+      },
+      "content_hash": "4c537ddeff1f4dd6c798820fcc9ae28764fe6b6544a53157c985b395336bb266",
+      "raster": null,
+      "text": "Hidden appendix",
+      "table": null,
+      "native_chart": null,
+      "analysis": null,
+      "evidence": [],
+      "featurability": null
+    }
+  }
+}
