@@ -11,6 +11,7 @@ import {
   pythonRoundToInt,
   pythonSplitWhitespace,
   pythonStrip,
+  pythonSum,
   pythonVerbatim,
   roundHalfEven,
   sanitizeForPrompt,
@@ -107,4 +108,12 @@ test('fillPromptTemplate fills each field once', () => {
 
 test('fillPromptTemplate refuses a field it has no value for', () => {
   assert.throws(() => fillPromptTemplate('{missing}', {}), /missing/);
+});
+
+test('pythonSum adds floats as Python 3.12 and later do (compensated)', () => {
+  // Checked against Python 3.13.18: sum([0.1] * 10) and sum([1e16, 1.0, -1e16]).
+  // Adding left to right would give 0.9999999999999999 and 0.0.
+  assert.equal(pythonSum(Array.from({ length: 10 }, () => 0.1)), 1.0);
+  assert.equal(pythonSum([1e16, 1.0, -1e16]), 1.0);
+  assert.equal(pythonSum([]), 0);
 });

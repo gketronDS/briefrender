@@ -1,0 +1,33 @@
+// The whole planning step: deck.json in, VideoPlan out. The stages run in the reference's
+// order (aacc dev@6b93724: annotate_deck, then plan_deck), each a plain function that takes
+// the gateway as an argument.
+import type { Deck } from '../../../packages/contracts/src/deck.ts';
+import type { VideoPlan } from '../../../packages/contracts/src/video-plan.ts';
+import type { ModelGateway } from '../gateway/model-gateway.ts';
+import { annotateDeck } from './annotate.ts';
+import { assembleVideoPlan } from './assemble.ts';
+import { checkNarrationConcurrency, narrateScenes } from './narrate.ts';
+import { normalizeSceneGroups, requestOutline } from './outline.ts';
+import type { PlanSettings } from './plan-settings.ts';
+import { assertPromptSafeDeck } from './prompt-safety.ts';
+
+export async function planDeck(deck: Deck, gateway: ModelGateway, settings: PlanSettings): Promise<VideoPlan> {
+  // Checks that need no model come first, so a bad deck or setting costs nothing.
+  checkNarrationConcurrency(settings.narrationConcurrency);
+  assertPromptSafeDeck(deck);
+
+  const annotatedDeck = await annotateDeck(deck, gateway, settings.annotate);
+  const outlineReply = await requestOutline(annotatedDeck, gateway, settings.outline);
+  const groups = normalizeSceneGroups(annotatedDeck, outlineReply);
+  const narrations = await narrateScenes(gateway, annotatedDeck, groups, outlineReply.outline, settings);
+
+  return assembleVideoPlan({
+    deck: annotatedDeck,
+    groups,
+    outline: outlineReply.outline,
+    narrations,
+    jobId: settings.jobId,
+    // Voice is chosen in a later step.
+    voiceId: null,
+  });
+}

@@ -299,6 +299,33 @@ export function pythonNumber(value: unknown): number | null {
   return null;
 }
 
+// Python's `sum(floats)` since Python 3.12: compensated (Neumaier) summation, which keeps
+// the rounding error of each addition in `compensation` and adds it back at the end. So
+// sum([0.1] * 10) is 1.0 in Python, where adding left to right gives 0.9999999999999999.
+// The reference sums seconds with it (derive_target_duration and the plan's total_duration),
+// and those sums reach plan.json. Copied from CPython's builtin_sum_impl.
+export function pythonSum(values: readonly number[]): number {
+  let total = 0.0;
+  let compensation = 0.0;
+  for (const value of values) {
+    const newTotal = total + value;
+    // Whichever operand is larger keeps its digits; the lost low digits of the other are
+    // recovered exactly by this subtraction.
+    if (Math.abs(total) >= Math.abs(value)) {
+      compensation += total - newTotal + value;
+    } else {
+      compensation += value - newTotal + total;
+    }
+    total = newTotal;
+  }
+  // CPython adds the compensation only when it is non-zero and finite, so an infinite or
+  // overflowed sum does not turn into NaN.
+  if (compensation !== 0 && Number.isFinite(compensation)) {
+    total += compensation;
+  }
+  return total;
+}
+
 // Python's `round(x, n)`: the double's exact decimal value rounded to n digits, ties to
 // even, read back as a double. JavaScript's toFixed rounds exact ties up instead
 // (0.125 -> '0.13'), so the rounding is done here on the exact digits. audit.py rounds the

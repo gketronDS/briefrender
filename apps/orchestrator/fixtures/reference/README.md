@@ -39,14 +39,14 @@ All files are written together by one run of the script. To change one, change t
 
 ## Case shapes
 
-The case files are lists of `{function, input, output}`. **Number rule: every JSON number in a case is a Python float, so a consumer must treat it as one (`1` in the file means `1.0`; JSON cannot tell them apart), except the integer fields marked "int" below.** The case outputs assume the featurability threshold 0.45 (the reference's `plan.py` takes it from `annotate.py`).
+The case files are lists of `{function, input, output}`. **Number rule: every JSON number in a case is a Python float, so a consumer must treat it as one (`1` in the file means `1.0`; JSON cannot tell them apart), except the integer fields marked "int" below and two outputs that are integers: `round(x)` with no digits, and `derive_target_duration([])`, which is `[0, 0]`.** The case outputs assume the featurability threshold 0.45 (the reference's `plan.py` takes it from `annotate.py`).
 
 `function-cases.json` (the reference's own functions):
 
 | function | cases | input | output |
 |---|---|---|---|
 | `scene_target_seconds` | 8 | int: number of featured elements (0 to 7) | float |
-| `derive_target_duration` | 4 | list of int featured counts | `[lo, hi]`, floats |
+| `derive_target_duration` | 4 | list of int featured counts | `[lo, hi]`, floats; for `[]` it is `[0, 0]`, ints (Python's `sum([])` is the int 0) |
 | `trim_to_word_budget` | 6 | `{text: string, max_words: int}` | string |
 | `padded_bbox` | 5 | `{x, y, w, h}`, floats | `{x, y, w, h}`, floats |
 | `build_focus_order` | 7 | `{elements: [{id, bbox: {x, y, w, h}}], duration: float}` | list of CameraMove dumps (`kind`, `element_id`, `bbox`, `start`, `duration`) |
