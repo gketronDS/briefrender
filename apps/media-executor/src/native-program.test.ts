@@ -37,3 +37,20 @@ test('stdout beyond the limit is dropped', async () => {
   const run = await runNativeProgram(NODE, ['-e', "process.stdout.write('x'.repeat(100))"], { timeoutMs: 60_000, maxStdoutBytes: 10 });
   assert.ok(run.outcome === 'finished' && run.stdout === 'x'.repeat(10));
 });
+
+// FFmpeg reads untrusted pictures, so it must not see a provider key set for the plan step.
+test('the program sees PATH and no other variable of the parent', async () => {
+  const sentinelName = 'BRIEFRENDER_TEST_SENTINEL';
+  process.env[sentinelName] = 'must-not-reach-the-child';
+  try {
+    const run = await runNativeProgram(NODE, ['-e', 'process.stdout.write(JSON.stringify(Object.keys(process.env)))'], { timeoutMs: 60_000 });
+    assert.ok(run.outcome === 'finished', JSON.stringify(run));
+    const names = JSON.parse(run.stdout) as string[];
+    // Only counts and the sentinel's presence are printed on failure, never the parent's names.
+    assert.ok(!names.includes(sentinelName), `the sentinel reached the child, with ${names.length} variables in all`);
+    assert.deepStrictEqual(names.length, 1, `the child saw ${names.length} variables`);
+    assert.ok(names.includes('PATH'));
+  } finally {
+    delete process.env[sentinelName];
+  }
+});

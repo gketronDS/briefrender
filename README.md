@@ -178,6 +178,8 @@ Captions and the watermark use one committed font, Inter SemiBold (SIL Open Font
 
 You need FFmpeg 6.1 or later (`ffmpeg` and `ffprobe` on PATH) built with `libx264` and the filters `scale`, `pad`, `setsar`, `format`, `split`, `perspective`, `loop`, `settb`, `setpts`, `concat`, `drawbox` and `drawtext` (`sudo apt-get install ffmpeg`, or `brew install ffmpeg`). Nothing else is used in its place: a missing tool, encoder or filter is reported by name. The tests that export video need FFmpeg too, and fail with a plain sentence when it is absent.
 
+FFmpeg and ffprobe are started with `PATH` as their only environment variable, so a provider key set for the `plan` step never reaches a program that reads the slide pictures.
+
 ### Exit codes and refusals
 
 0 when the video was written, 1 when an input could not be read, the plan was refused, or the export failed, and 2 for bad usage.
