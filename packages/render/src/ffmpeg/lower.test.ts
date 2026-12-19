@@ -13,8 +13,6 @@ function withWatermark(): RenderManifest {
     width_em: 10.79248046875,
     font_size: 1 / 45,
     padding_em: 0.3,
-    right_edge: 0.985,
-    bottom_edge: 0.985,
     text_opacity: 0.8,
     band_opacity: 0.4,
   };
@@ -102,11 +100,11 @@ test('the watermark is a band and right-aligned text', () => {
   const band = bands(plan).at(-1);
   const text = texts(plan).at(-1);
   assert.ok(band !== undefined && text !== undefined);
-  assert.deepStrictEqual({ x: band.x, y: band.y, width: band.width, height: band.height }, { x: 1618, y: 1020, width: 273, height: 43 });
+  assert.deepStrictEqual({ x: band.x, y: band.y, width: band.width, height: band.height }, { x: 1551, y: 1031, width: 273, height: 43 });
   assert.equal(band.firstFrame, null);
   assert.equal(text.anchor, 'right');
-  assert.equal(text.anchorX, 1884);
-  assert.equal(text.baselineY, 1051);
+  assert.equal(text.anchorX, 1817);
+  assert.equal(text.baselineY, 1062);
   assert.equal(text.fontSizePx, 24);
   assert.equal(text.opacity, 0.8);
   assert.deepStrictEqual(plan.textFiles.at(-1), { name: 'watermark.txt', text: 'Made with Briefrender' });

@@ -73,23 +73,40 @@ export function captionLayout(manifest: RenderManifest, cue: Cue): CaptionView {
   return { cueIndex: cue.index, fontSize, band, lines };
 }
 
+// The gap between the caption band's bottom and the watermark band's top, as a fraction of the
+// frame height: 5.4 px at 1080p, 3.6 px at 720p (more than the 1 px the lowering's rounding
+// can move an edge).
+export const WATERMARK_GAP = 0.005;
+
+// The watermark band sits wholly in the bottom margin strip, below the caption band, so the
+// two bands never intersect, however wide either is. Its top is the caption band's bottom
+// (1 - safe_margin) plus the gap; its right edge is on the side margin (1 - safe_margin).
+// At the compiler's size (1/45 of the height, 24 px at 1080p) the band is about 0.040 of the
+// height and the strip below the gap is 0.045, so the band ends inside the frame without
+// making the text smaller.
 export function watermarkLayout(manifest: RenderManifest): WatermarkView | null {
   const watermark = manifest.watermark;
   if (watermark === null) {
     return null;
   }
+  const margin = manifest.captions.style.safe_margin;
   const fontSize = watermark.font_size;
+  const ascender = manifest.font.ascender_em;
   const descender = manifest.font.descender_em;
+
+  const captionBandBottom = 1 - margin;
+  const bandTop = captionBandBottom + WATERMARK_GAP;
+  const rightEdge = 1 - margin;
   const bandWidth = (watermark.width_em + 2 * watermark.padding_em) * fontSize * HEIGHT_OVER_WIDTH;
-  const bandHeight = (manifest.font.ascender_em - descender + 2 * watermark.padding_em) * fontSize;
-  const band = { x: watermark.right_edge - bandWidth, y: watermark.bottom_edge - bandHeight, w: bandWidth, h: bandHeight };
+  const bandHeight = (ascender - descender + 2 * watermark.padding_em) * fontSize;
+  const band = { x: rightEdge - bandWidth, y: bandTop, w: bandWidth, h: bandHeight };
   return {
     text: watermark.text,
     fontSize,
     band,
-    rightX: watermark.right_edge - watermark.padding_em * fontSize * HEIGHT_OVER_WIDTH,
-    // The descender (negative) and the padding sit below the baseline.
-    baselineY: watermark.bottom_edge - (watermark.padding_em - descender) * fontSize,
+    rightX: rightEdge - watermark.padding_em * fontSize * HEIGHT_OVER_WIDTH,
+    // The padding and the ascender sit above the baseline.
+    baselineY: bandTop + (watermark.padding_em + ascender) * fontSize,
     textOpacity: watermark.text_opacity,
     bandOpacity: watermark.band_opacity,
   };

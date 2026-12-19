@@ -172,7 +172,7 @@ It writes into the same folder, and never changes `deck.json` or `plan.json`:
 - `video.mp4`: H.264, `yuv420p`, 30 frames a second, 1920x1080 (or 1280x720 with `--size 720p`), index at the front for web playback, no audio track. Made by exactly one FFmpeg run, then checked with ffprobe (frame count, size, rate, codec, pixel format) before it is kept.
 - `render-report.json`: the FFmpeg version and build configuration, the encoder and its settings, frames, length, wall-clock time and file size.
 
-Captions are cut from each scene's narration: at most 2 lines a cue, at most 42 characters and 35 em (measured with the font) a line, breaks between words, and a line that ends a sentence ends its cue. A word too long for one line is cut at the line's limit and continues on the next line, with no hyphen. Cues share the scene's frames by word count and fill it exactly; a scene with no narration has no captions. Captions are burned into the picture by default, because the video has no sound yet; `--no-burned-captions` keeps them in the sidecar files only. `--watermark <text>` draws the text in the bottom-right corner.
+Captions are cut from each scene's narration: at most 2 lines a cue, at most 42 characters and 35 em (measured with the font) a line, breaks between words, and a line that ends a sentence ends its cue. A word too long for one line is cut at the line's limit and continues on the next line, with no hyphen. Cues share the scene's frames by word count and fill it exactly; a scene with no narration has no captions. Captions are burned into the picture by default, because the video has no sound yet; `--no-burned-captions` keeps them in the sidecar files only. `--watermark <text>` draws the text in the bottom-right corner, in the bottom margin below the caption band, so the watermark never covers a caption.
 
 Captions and the watermark use one committed font, Inter SemiBold (SIL Open Font License; see `packages/render/fonts/README.md`). There is no fallback font: drawn text with a character Inter lacks (an emoji, CJK) is refused, naming the characters (the first 10, then how many more). With `--no-burned-captions` the narration is not drawn, so it is not checked.
 
@@ -193,7 +193,7 @@ The Python reference is `aacc` `dev` at 6b93724.
 - Render never changes `plan.json`; the reference overwrites durations and rescales moves from measured audio.
 - No voice and no audio track; the reference adds AAC audio or silence.
 - Captions exist (the reference has none): cut once by the compiler, burned in by default, also written as VTT and SRT.
-- Watermark only on request (`--watermark <text>`), in the pinned font, inside the bottom-right margin; the reference draws a fixed text with FFmpeg's default font on the free tier.
+- Watermark only on request (`--watermark <text>`), in the pinned font, in the bottom margin below the caption band, right-aligned to the side margin; the reference draws a fixed text with FFmpeg's default font on the free tier.
 - One FFmpeg run per video: no per-scene `.ts` segments, no segment cache, no concat demuxer.
 - The camera uses the reference's viewport and timeline rules exactly, but draws them with `perspective` to sub-pixel accuracy; `zoompan` rounds the window to whole input pixels (up to 7.5 px off at zoom 3.3 and 21.8 px at zoom 10, measured).
 - Each scene is exactly its frame count; the reference cut each segment with `-t <seconds>`.

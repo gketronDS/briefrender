@@ -86,7 +86,7 @@ test('no manifest text reaches the graph or the arguments', () => {
   const firstCue = manifest.captions.cues[0];
   assert.ok(firstCue !== undefined);
   firstCue.lines = [{ text: cueText, width_em: 8 }];
-  manifest.watermark = { text: watermarkText, width_em: 6, font_size: 1 / 45, padding_em: 0.3, right_edge: 0.985, bottom_edge: 0.985, text_opacity: 0.8, band_opacity: 0.4 };
+  manifest.watermark = { text: watermarkText, width_em: 6, font_size: 1 / 45, padding_em: 0.3, text_opacity: 0.8, band_opacity: 0.4 };
   const invocation = buildFfmpegInvocation(lowerManifest(manifest, OUTPUT_SIZES['720p']), SAMPLE_PATHS);
   // `pts` alone is in `setpts`, a filter name; what must never appear is the text itself or
   // FFmpeg's expansion syntax `%{`.

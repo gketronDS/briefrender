@@ -197,7 +197,8 @@ function resolveScene(scene: Scene, unitsById: ReadonlyMap<string, SourceUnit>, 
   return { scene, frameCount, picture: placed.picture, pictureRect: placed.pictureRect, segments, cues };
 }
 
-// Stage 4: the watermark, drawn in the pinned font inside the bottom-right margin (D14).
+// Stage 4: the watermark, drawn in the pinned font in the bottom-right margin (D14); frameAt
+// decides its place.
 function resolveWatermark(watermarkText: string | null, metrics: FontMetrics, found: RenderIssue[]): Watermark | null {
   const text = normalizeCaptionText(watermarkText ?? '');
   if (text === '') {
@@ -219,8 +220,6 @@ function resolveWatermark(watermarkText: string | null, metrics: FontMetrics, fo
     // 1/45 of the frame height: 24 px at 1080p.
     font_size: 1 / 45,
     padding_em: 0.3,
-    right_edge: 0.985,
-    bottom_edge: 0.985,
     text_opacity: 0.8,
     band_opacity: 0.4,
   };

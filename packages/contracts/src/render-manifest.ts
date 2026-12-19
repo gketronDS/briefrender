@@ -87,15 +87,14 @@ export const CaptionStyleSchema = z.strictObject({
   band_opacity: z.number().min(0).max(1),
 });
 
+// What the watermark is. Where it goes is decided by frameAt (packages/render/src/frame-at.ts)
+// from the caption style, so it can never overlap the caption band.
 export const WatermarkSchema = z.strictObject({
   text: z.string().min(1),
   width_em: z.number().min(0),
   // Fraction of the frame height.
   font_size: z.number().positive(),
   padding_em: z.number().min(0),
-  // Fractions of the frame width and height where the band's right and bottom edges sit.
-  right_edge: z.number(),
-  bottom_edge: z.number(),
   text_opacity: z.number().min(0).max(1),
   band_opacity: z.number().min(0).max(1),
 });
