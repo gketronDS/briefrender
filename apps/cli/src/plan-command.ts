@@ -33,9 +33,11 @@ import { PLAN_USAGE_LINE, firstUnpricedModel, parsePlanArguments } from './plan-
 import type { PlanArguments } from './plan-arguments.ts';
 import {
   REPLY_CACHE_FOLDER,
+  appendJsonLine,
   costFileJson,
   fileSystemError,
   findUnwritablePlace,
+  planCostHistoryPath,
   planCostJsonPath,
   planJsonPath,
   totalCostUsd,
@@ -165,10 +167,15 @@ function costLines(ledger: UsageLedger, approved: ApprovedRun): string[] {
   ];
 }
 
-// Writes a file and reports a failure as one plain line. Returns false if it failed.
-async function writeOutputFile(io: CliIo, path: string, value: unknown): Promise<boolean> {
+// Writes a file (or, with 'append', adds one line to it) and reports a failure as one
+// plain line. Returns false if it failed.
+async function writeOutputFile(io: CliIo, path: string, value: unknown, how: 'replace' | 'append' = 'replace'): Promise<boolean> {
   try {
-    await writeJsonFile(path, value);
+    if (how === 'append') {
+      await appendJsonLine(path, value);
+    } else {
+      await writeJsonFile(path, value);
+    }
     return true;
   } catch (error) {
     const fileError = fileSystemError(error);
@@ -276,8 +283,13 @@ async function runConfirmedMode(
     failure = messageOf(error);
   }
 
-  // Money spent is always recorded, whether the run succeeded or not.
-  const wroteCost = await writeOutputFile(io, planCostJsonPath(args.folder), costFileJson(gateway.name, approved, ledger.records));
+  // Money spent is always recorded, whether the run succeeded or not: plan-cost.json for
+  // this run, and one more line in the history, which keeps every earlier run too.
+  const costFile = costFileJson(gateway.name, approved, ledger.records);
+  const runOutcome = failure === null && plan !== null ? 'ok' : 'failed';
+  const wroteCostFile = await writeOutputFile(io, planCostJsonPath(args.folder), costFile);
+  const wroteHistory = await writeOutputFile(io, planCostHistoryPath(args.folder), { ...costFile, outcome: runOutcome }, 'append');
+  const wroteCost = wroteCostFile && wroteHistory;
   if (failure !== null || plan === null) {
     io.stderr.write(`Plan failed: ${failure ?? 'no plan was made'}\n`);
     printLines(io.stdout, costLines(ledger, approved));
