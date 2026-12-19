@@ -117,7 +117,7 @@ A real run is stopped before it can pass "At most": a budget guard checks every 
 
 ### Approval, reruns and the reply cache
 
-Each real run needs its own `--confirm-cost`. The digest covers the deck, the settings, the prompts, the reply formats, the requests that can be listed in advance and the ceiling, so a confirmation is for exactly what was previewed. The command also refuses to run while LangSmith tracing is turned on (it would send the deck's text to LangSmith) or while `ANTHROPIC_CUSTOM_HEADERS` is set, and it checks that the folder can be written before the first request.
+Each real run needs its own `--confirm-cost`. The digest covers the deck, the settings, the prompts, the reply formats, the requests that can be listed in advance and the ceiling, so a confirmation is for exactly what was previewed. The command also refuses to run a stand-in or real run while LangSmith tracing is turned on (it would send the deck's text to LangSmith) or while `ANTHROPIC_CUSTOM_HEADERS` is set, and it checks that the folder can be written before the first request.
 
 Every reply is saved in `model-replies/`, so running again after a failure reuses the replies already received at no cost and asks only for what is missing. Running again is a new approval: it needs `--confirm-cost` again. A failed run still writes `plan-cost.json`, because money spent is always recorded. `plan-cost.json` describes the latest run; every real run also adds its record as one line to `plan-cost-history.jsonl`, so what an earlier, failed run spent stays on record after a rerun. The saved replies contain the deck's text; treat the folder like the deck itself.
 
@@ -136,9 +136,22 @@ The Python reference is `aacc` `dev` at 6b93724. This step keeps its rules, cons
 - (c) Every call records its token usage and cost, in `plan-cost.json` (and, for real runs, `plan-cost-history.jsonl`).
 - (d) Replies are cached on disk, keyed by a hash of the full request.
 - (e) No fallback hides a failure: errors are typed, with a code and a plain sentence.
-- (f) Deck text that looks like one of the prompt's own tags is neutralised, and a line break inside one evidence span is shown as a space (so are the line breaks `\x85`, `\u2028` and `\u2029`). Ids or kinds outside `[A-Za-z0-9_.:-]` refuse the deck; evidence ids already in the deck are checked the same way, and an element whose id is a whole number is refused. Ids the model cites that do not exist are treated as data when they are repeated in the retry prompt.
+- (f) Deck text that looks like one of the prompt's own tags is neutralised, and a line break inside one evidence span is shown as a space (so are the line breaks `\x85`, `\u2028` and `\u2029`). Ids or kinds outside `[A-Za-z0-9_.:-]` refuse the deck, and so does a deck whose own id is outside them; evidence ids already in the deck are checked the same way, and an element whose id is a whole number is refused. Ids the model cites that do not exist are treated as data when they are repeated in the retry prompt: they are cleaned and cut to 100 characters, where the reference repeats them as they came.
 - (g) A chart whose categories, series or a series' values is present but not a list refuses the deck.
 - (h) Scenes are narrated several at a time (`narrationConcurrency`, default 4), and all are allowed to finish before a failure is reported. The reference narrates one after another and stops at the first failure.
+- (i) The reference's pinned-duration budget (`compute_scene_budgets`, the `target_duration` argument) is not ported. The reference's own production path never used it.
+- (j) Each stage has its own reply limit here (the table above: 256, 4096 and 2048 tokens), where the reference uses 4096 for every call. A reply cut off at its limit fails the run, where the reference would keep the cut-off text.
+
+### Known reference quirks (step 2)
+
+These are copied from the reference on purpose, so the plans match it exactly. Each one looks like a mistake, but fixing it here would make the plans differ from the reference's.
+
+- **Chart axis titles never become evidence.** The reference reads axis labels from fields (`x_axis`, `y_axis`) that step 1 does not write; step 1 writes `axis_titles`. So narration cannot cite units such as "Revenue (€m)" from a .pptx chart.
+- **Every .pptx chart is audited as missing its title and both axis labels, and as an uncommon chart type.** The same cause: no title is ever read, and the chart type names step 1 writes (for example `COLUMN_CLUSTERED`) are upper case, where the reference's list of common types is lower case. The audit summary in the chart's analysis therefore always lists these problems, and the score is lowered to match.
+- **A slide the outline leaves out is folded into an earlier scene by its last position.** It joins the last scene whose first slide comes before it (the first scene if none does), and a slide's position is looked up by its id, so a repeated id would use its last position. Step 1 never repeats ids, so on real decks this only decides which scene takes the slide.
+- **The target video length for a deck with nothing to feature is the whole numbers 0 and 0 in the reference** (`derive_target_duration`), not 0.0. The outline prompt prints both the same way ("0"), so nothing differs for a user; the code keeps the note so nobody "fixes" it.
+
+The 400-character cut on the analysis digest is another copied reference behaviour; it is listed under "Known limits" below.
 
 ### Known limits (step 2)
 
