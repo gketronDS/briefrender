@@ -23,7 +23,7 @@ import { formatPreview, previewPlanRun } from '../../orchestrator/director/previ
 import type { RunPreview } from '../../orchestrator/director/preview.ts';
 import { createAnthropicGateway } from '../../orchestrator/gateway/anthropic-gateway.ts';
 import { withBudgetGuard } from '../../orchestrator/gateway/budget-guard.ts';
-import type { BudgetGuardCount } from '../../orchestrator/gateway/budget-guard.ts';
+import type { BudgetGuardCount, BudgetGuardedGateway } from '../../orchestrator/gateway/budget-guard.ts';
 import { GatewayError } from '../../orchestrator/gateway/model-gateway.ts';
 import { PRICE_TABLE } from '../../orchestrator/gateway/model-prices.ts';
 import { withReplyCache } from '../../orchestrator/gateway/reply-cache.ts';
@@ -34,7 +34,7 @@ import {
   stageCostRows,
   withUsageLedger,
 } from '../../orchestrator/gateway/usage-ledger.ts';
-import type { UsageLedger } from '../../orchestrator/gateway/usage-ledger.ts';
+import type { ModelCallRecord } from '../../orchestrator/gateway/usage-ledger.ts';
 import type { CliIo } from './cli.ts';
 import { PLAN_USAGE_LINE, firstUnpricedModel, parsePlanArguments } from './plan-arguments.ts';
 import type { PlanArguments } from './plan-arguments.ts';
@@ -54,14 +54,33 @@ import type { ApprovedRun } from './plan-files.ts';
 
 // What the command may read from the outside world. main.ts passes the real environment
 // and the real fetch; tests pass their own, so no test can reach a model provider.
+export type InterruptSignal = 'SIGINT' | 'SIGTERM' | 'SIGHUP';
+
+// The command checks the key, tracing and custom headers in `env`, but the Anthropic SDK
+// and LangChain read `process.env` themselves. In real use `env` must therefore be the
+// process's own environment (main.ts passes it), or those checks would not cover what
+// the libraries see.
 export interface PlanEnvironment {
   env: Readonly<Record<string, string | undefined>>;
   fetch: typeof fetch;
+  // Registers a listener for Ctrl-C (SIGINT), SIGTERM and a closed terminal (SIGHUP) and
+  // returns the function that removes it. Used only while a paid run is in progress.
+  // main.ts passes one built on `process`; tests pass a fake and fire it themselves.
+  // Without it a paid run cannot be interrupted cleanly, as before.
+  onInterrupt?: (listener: (signal: InterruptSignal) => void) => () => void;
 }
 
 const EXIT_OK = 0;
 const EXIT_FAILED = 1;
 const EXIT_USAGE = 2;
+
+// Shells report a process ended by a signal as 128 plus the signal's number, and an
+// interrupted run exits the same way: 130 for Ctrl-C.
+const SIGNAL_NUMBERS: Record<InterruptSignal, number> = { SIGHUP: 1, SIGINT: 2, SIGTERM: 15 };
+
+function interruptedExitCode(signal: InterruptSignal): number {
+  return 128 + SIGNAL_NUMBERS[signal];
+}
 
 const DIGEST_PATTERN = /^[0-9a-f]{64}$/;
 
@@ -182,10 +201,10 @@ function countedLines(spentUsd: number, counted: BudgetGuardCount): string[] {
   return [`Counted against the approved limit: ${dollarsRoundedUp(counted.countedCostUsd)} (includes requests whose cost is not known)`];
 }
 
-function costLines(ledger: UsageLedger, approved: ApprovedRun, counted: BudgetGuardCount): string[] {
-  const spentUsd = totalCostUsd(ledger.records);
+function costLines(records: ModelCallRecord[], approved: ApprovedRun, counted: BudgetGuardCount): string[] {
+  const spentUsd = totalCostUsd(records);
   return [
-    ...formatCostTable(stageCostRows(ledger.records), PRICE_TABLE),
+    ...formatCostTable(stageCostRows(records), PRICE_TABLE),
     `Total: $${spentUsd.toFixed(4)} (approved at most $${approved.maxCostUsd.toFixed(4)})`,
     ...countedLines(spentUsd, counted),
   ];
@@ -297,33 +316,82 @@ async function runConfirmedMode(
   const cached = withReplyCache(guarded, join(args.folder, REPLY_CACHE_FOLDER));
   const gateway = withUsageLedger(cached, ledger);
 
-  let plan: VideoPlan | null = null;
-  let failure: string | null = null;
-  try {
-    plan = await runDirector(deck, gateway, settings, printStepDone(io));
-  } catch (error) {
-    // Any error, not only PlanError and GatewayError: money may have been spent, so the
-    // cost file is still written below, and only the message is shown.
-    failure = messageOf(error);
-  }
+  const outcome = await runDirectorUntilInterrupted(
+    () => runDirector(deck, gateway, settings, printStepDone(io)),
+    guarded,
+    environment.onInterrupt,
+  );
 
-  // Money spent is always recorded, whether the run succeeded or not: plan-cost.json for
-  // this run, and one more line in the history, which keeps every earlier run too.
+  // Money spent is always recorded, whether the run succeeded, failed or was interrupted:
+  // plan-cost.json for this run, and one more line in the history, which keeps every
+  // earlier run too. After an interruption a reply still in flight can settle later, so
+  // the calls and the guard's count are read once, here, and both files use that reading.
+  const settledRecords = [...ledger.records];
   const counted = guarded.readCount();
-  const costFile = costFileJson(gateway.name, approved, counted, ledger.records);
-  const runOutcome = failure === null && plan !== null ? 'ok' : 'failed';
+  const costFile = costFileJson(gateway.name, approved, counted, settledRecords);
   const wroteCostFile = await writeOutputFile(io, planCostJsonPath(args.folder), costFile);
-  const wroteHistory = await writeOutputFile(io, planCostHistoryPath(args.folder), { ...costFile, outcome: runOutcome }, 'append');
+  const wroteHistory = await writeOutputFile(io, planCostHistoryPath(args.folder), { ...costFile, outcome: outcome.kind }, 'append');
   const wroteCost = wroteCostFile && wroteHistory;
-  if (failure !== null || plan === null) {
-    io.stderr.write(`Plan failed: ${failure ?? 'no plan was made'}\n`);
-    printLines(io.stdout, costLines(ledger, approved, counted));
+
+  if (outcome.kind === 'interrupted') {
+    const whereRecorded = wroteCost
+      ? `What was sent so far is recorded in ${planCostJsonPath(args.folder)}.`
+      : 'The cost record could not be written.';
+    io.stderr.write(`Interrupted by ${outcome.signal}. ${whereRecorded}\n`);
+    printLines(io.stdout, costLines(settledRecords, approved, counted));
+    return interruptedExitCode(outcome.signal);
+  }
+  if (outcome.kind === 'failed') {
+    io.stderr.write(`Plan failed: ${outcome.message}\n`);
+    printLines(io.stdout, costLines(settledRecords, approved, counted));
     return EXIT_FAILED;
   }
 
+  const plan = outcome.plan;
   const wrotePlan = await writeOutputFile(io, planJsonPath(args.folder), plan);
-  printLines(io.stdout, [planLine(plan), ...(wrotePlan ? [`Wrote ${planJsonPath(args.folder)}`] : []), ...costLines(ledger, approved, counted)]);
+  printLines(io.stdout, [planLine(plan), ...(wrotePlan ? [`Wrote ${planJsonPath(args.folder)}`] : []), ...costLines(settledRecords, approved, counted)]);
   return wroteCost && wrotePlan ? EXIT_OK : EXIT_FAILED;
+}
+
+// How a paid run ended. The kind is also the `outcome` written in the history line.
+type PaidRunOutcome =
+  | { kind: 'ok'; plan: VideoPlan }
+  | { kind: 'failed'; message: string }
+  | { kind: 'interrupted'; signal: InterruptSignal };
+
+// Runs the director and waits for it to finish, or for an interruption, whichever comes
+// first. On an interruption the guard is stopped inside the listener itself, before any
+// other code can run, so no request can start after it. The director is not waited for:
+// a reply already in flight may still arrive and be cached, but every later send is
+// refused. The listener is removed as soon as either happens, so a second Ctrl-C ends
+// the process the usual way.
+async function runDirectorUntilInterrupted(
+  startDirector: () => Promise<VideoPlan>,
+  guard: BudgetGuardedGateway,
+  onInterrupt: PlanEnvironment['onInterrupt'],
+): Promise<PaidRunOutcome> {
+  let stopListening = (): void => {};
+  // Without a hook this promise never settles, and the run ends only when the director does.
+  const interruption = new Promise<PaidRunOutcome>((resolve) => {
+    if (onInterrupt === undefined) return;
+    stopListening = onInterrupt((signal) => {
+      guard.stop(`The run was interrupted (${signal}), so nothing more was sent.`);
+      resolve({ kind: 'interrupted', signal });
+    });
+  });
+
+  // Any error, not only PlanError and GatewayError: money may have been spent, so the cost
+  // files are still written, and only the message is shown.
+  const directorRun: Promise<PaidRunOutcome> = startDirector().then(
+    (plan) => ({ kind: 'ok', plan }),
+    (error: unknown) => ({ kind: 'failed', message: messageOf(error) }),
+  );
+
+  try {
+    return await Promise.race([directorRun, interruption]);
+  } finally {
+    stopListening();
+  }
 }
 
 // ── The command ──────────────────────────────────────────────────────────────

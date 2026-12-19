@@ -19,12 +19,13 @@ import type { ReferenceRun } from '../../orchestrator/director/testing/reference
 import { createAnthropicGateway } from '../../orchestrator/gateway/anthropic-gateway.ts';
 import { withBudgetGuard } from '../../orchestrator/gateway/budget-guard.ts';
 import { GatewayError } from '../../orchestrator/gateway/model-gateway.ts';
+import { ceilingCostUsd } from '../../orchestrator/gateway/token-estimate.ts';
 import type { MessagesRequestBody } from '../../orchestrator/gateway/model-gateway.ts';
 import { createFakeAnthropicFetch } from '../../orchestrator/gateway/testing/fake-anthropic.ts';
 import type { FakeAnswer } from '../../orchestrator/gateway/testing/fake-anthropic.ts';
 import type { CliIo } from './cli.ts';
 import { runPlanCommand } from './plan-command.ts';
-import type { PlanEnvironment } from './plan-command.ts';
+import type { InterruptSignal, PlanEnvironment } from './plan-command.ts';
 
 const TEST_KEY = 'test-key-not-real';
 const KEY_ENV = { ANTHROPIC_API_KEY: TEST_KEY };
@@ -514,5 +515,178 @@ test('a clean real run counts what it spent and prints no extra line', async () 
       cost_usd: costFile.total_cost_usd,
     });
     assert.doesNotMatch(captured.stdout(), /Counted against/);
+  });
+});
+
+// Stands in for the process's signal handling: the test fires an interruption itself, so
+// no real signal is ever sent to the test process.
+function fakeInterrupts() {
+  let listener: ((signal: InterruptSignal) => void) | null = null;
+  let removals = 0;
+  const onInterrupt: NonNullable<PlanEnvironment['onInterrupt']> = (newListener) => {
+    listener = newListener;
+    return () => {
+      removals += 1;
+      listener = null;
+    };
+  };
+  return {
+    onInterrupt,
+    fire: (signal: InterruptSignal) => listener?.(signal),
+    isListening: () => listener !== null,
+    removals: () => removals,
+  };
+}
+
+// Answers from the reference run, except that the second request waits until the test
+// releases it. Counts every request that reaches it.
+function fetchHoldingSecondRequest(run: ReferenceRun) {
+  const reference = referenceFetch(run);
+  let releaseSecond = () => {};
+  const secondReleased = new Promise<void>((resolve) => (releaseSecond = resolve));
+  let reportSecondStarted = () => {};
+  const secondStarted = new Promise<void>((resolve) => (reportSecondStarted = resolve));
+  const bodies: MessagesRequestBody[] = [];
+
+  const heldFetch = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    bodies.push(JSON.parse(String(init?.body)) as MessagesRequestBody);
+    const requestCount = bodies.length;
+    if (requestCount === 2) {
+      reportSecondStarted();
+      await secondReleased;
+    }
+    return reference.fetch(input, init);
+  };
+  return {
+    fetch: heldFetch as typeof fetch,
+    bodies,
+    requestCount: () => bodies.length,
+    secondStarted,
+    releaseSecond: () => releaseSecond(),
+  };
+}
+
+// Lets every pending callback and timer of this turn run, so work that the released reply
+// would start has a chance to happen before the test looks.
+async function letPendingWorkRun(): Promise<void> {
+  for (let turn = 0; turn < 20; turn += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 1));
+  }
+}
+
+// The command's exit code, or a failure if it has not returned within a few seconds: an
+// interruption the command ignores would otherwise hang the test. On a failure the held
+// request is released so the test process can still end.
+async function exitCodeSoonAfterInterrupt(commandDone: Promise<number>, releaseHeldRequest: () => void): Promise<number> {
+  let timer: NodeJS.Timeout | undefined;
+  const tooLate = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      releaseHeldRequest();
+      reject(new Error('the command did not return after the interruption'));
+    }, 5_000);
+  });
+  try {
+    return await Promise.race([commandDone, tooLate]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function interruptDuringSecondRequest(folder: string, signal: InterruptSignal) {
+  const run = await readReferenceRun('charts', 'standard');
+  const digest = await previewDigest(folder);
+  const held = fetchHoldingSecondRequest(run);
+  const interrupts = fakeInterrupts();
+  const captured = captureIo();
+  const planEnvironment: PlanEnvironment = { env: KEY_ENV, fetch: held.fetch, onInterrupt: interrupts.onInterrupt };
+
+  const commandDone = runPlanCommand(['plan', folder, '--confirm-cost', digest], captured.io, planEnvironment);
+  await held.secondStarted;
+  interrupts.fire(signal);
+  const exitCode = await exitCodeSoonAfterInterrupt(commandDone, held.releaseSecond);
+  return { exitCode, captured, held, interrupts };
+}
+
+test('an interrupted paid run records what was sent, sends nothing more and exits 130', async () => {
+  await withDeckFolder(async (folder) => {
+    const { exitCode, captured, held, interrupts } = await interruptDuringSecondRequest(folder, 'SIGINT');
+
+    assert.equal(exitCode, 130, captured.stderr());
+    assert.equal(interrupts.removals(), 1);
+    assert.equal(interrupts.isListening(), false);
+    await assert.rejects(readFile(join(folder, 'plan.json')), { code: 'ENOENT' });
+
+    const costFile = await readCostFile(folder);
+    assert.equal(costFile.calls.length, 1);
+    assert.equal(costFile.calls[0]?.outcome, 'ok');
+    const counted = costFile.counted_against_approval;
+    assert.ok(counted !== null && counted !== undefined);
+    assert.equal(counted.requests_sent, 2);
+    assert.equal(counted.requests_in_flight, 1);
+    const secondCeilingUsd = ceilingCostUsd(held.bodies[1]!);
+    assert.ok(counted.cost_usd >= costFile.total_cost_usd + secondCeilingUsd - 1e-12, JSON.stringify(counted));
+
+    const history = await readHistory(folder);
+    assert.equal(history.length, 1);
+    assert.equal(history[0]?.outcome, 'interrupted');
+    assert.deepEqual(history[0], { ...costFile, outcome: 'interrupted' });
+
+    assert.equal(
+      captured.stderr(),
+      `Interrupted by SIGINT. What was sent so far is recorded in ${join(folder, 'plan-cost.json')}.\n`,
+    );
+    assert.match(captured.stdout(), /^Total: \$\d+\.\d{4} \(approved at most \$\d+\.\d{4}\)$/m);
+    assert.match(captured.stdout(), COUNTED_LINE_PATTERN);
+
+    // The reply that was in flight arrives after the interruption: nothing else is sent.
+    held.releaseSecond();
+    await letPendingWorkRun();
+    assert.equal(held.requestCount(), 2);
+    await assert.rejects(readFile(join(folder, 'plan.json')), { code: 'ENOENT' });
+  });
+});
+
+test('SIGTERM and SIGHUP exit with 128 plus the signal number', async () => {
+  for (const [signal, expectedExitCode] of [['SIGTERM', 143], ['SIGHUP', 129]] as const) {
+    await withDeckFolder(async (folder) => {
+      const { exitCode, held } = await interruptDuringSecondRequest(folder, signal);
+      assert.equal(exitCode, expectedExitCode, signal);
+      held.releaseSecond();
+      await letPendingWorkRun();
+      assert.equal(held.requestCount(), 2, signal);
+    });
+  }
+});
+
+test('a paid run that ends normally stops listening for interruptions once', async () => {
+  await withDeckFolder(async (folder) => {
+    const run = await readReferenceRun('charts', 'standard');
+    const digest = await previewDigest(folder);
+    const { fetch } = referenceFetch(run);
+    const interrupts = fakeInterrupts();
+    const captured = captureIo();
+    const planEnvironment: PlanEnvironment = { env: KEY_ENV, fetch, onInterrupt: interrupts.onInterrupt };
+
+    const exitCode = await runPlanCommand(['plan', folder, '--confirm-cost', digest], captured.io, planEnvironment);
+
+    assert.equal(exitCode, 0, captured.stderr());
+    assert.equal(interrupts.removals(), 1);
+    assert.equal(interrupts.isListening(), false);
+    await readFile(join(folder, 'plan.json'));
+    const history = await readHistory(folder);
+    assert.deepEqual(history.map((line) => line.outcome), ['ok']);
+  });
+});
+
+test('preview and stand-in never listen for interruptions', async () => {
+  await withDeckFolder(async (folder) => {
+    const interrupts = fakeInterrupts();
+    for (const modeArgs of [['--preview'], ['--stand-in']]) {
+      const captured = captureIo();
+      const planEnvironment: PlanEnvironment = { env: {}, fetch: refusingFetch, onInterrupt: interrupts.onInterrupt };
+      assert.equal(await runPlanCommand(['plan', folder, ...modeArgs], captured.io, planEnvironment), 0, captured.stderr());
+    }
+    assert.equal(interrupts.removals(), 0);
+    assert.equal(interrupts.isListening(), false);
   });
 });
