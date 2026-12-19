@@ -60,7 +60,8 @@ export type GatewayErrorCode =
   | 'cache_write_failed'
   | 'over_approved_budget'
   | 'too_large'
-  | 'unknown_model';
+  | 'unknown_model'
+  | 'invalid_request';
 
 // A typed error with a code callers can branch on and a plain sentence that
 // can be shown to a person. `options.cause` carries a library's technical reason.
@@ -92,6 +93,7 @@ const CODES_RAISED_BEFORE_SENDING: readonly GatewayErrorCode[] = [
   'over_approved_budget',
   'too_large',
   'unknown_model',
+  'invalid_request',
 ];
 
 export function failedBeforeSending(error: unknown): boolean {
@@ -111,6 +113,16 @@ export function isJsonRequest(request: TextRequest): request is JsonRequest<unkn
 }
 
 export function requestBody(request: TextRequest): MessagesRequestBody {
+  // Checked here because the cost guard, the cache key and the Anthropic
+  // gateway all build the body through this function, and `max_tokens` goes
+  // straight into the cost ceiling: NaN or a negative number would break it.
+  if (!Number.isInteger(request.maxTokens) || request.maxTokens <= 0) {
+    throw new GatewayError(
+      'invalid_request',
+      `The request "${request.label}" asks for at most ${request.maxTokens} output tokens. That must be a whole number above 0.`,
+      { requestLabel: request.label },
+    );
+  }
   const body: MessagesRequestBody = {
     model: request.model,
     max_tokens: request.maxTokens,

@@ -99,8 +99,14 @@ test('canonicalJson refuses values that are not plain JSON data', () => {
   assert.equal(canonicalJson(Object.create(null)), '{}');
 });
 
-test('failedBeforeSending is true only for the five codes raised before sending', () => {
-  const beforeSending = ['no_scripted_reply', 'cache_corrupt', 'over_approved_budget', 'too_large', 'unknown_model'] as const;
+test('failedBeforeSending is true only for the six codes raised before sending', () => {
+  const beforeSending = ['no_scripted_reply',
+    'cache_corrupt',
+    'over_approved_budget',
+    'too_large',
+    'unknown_model',
+    'invalid_request',
+  ] as const;
   for (const code of beforeSending) {
     assert.equal(failedBeforeSending(new GatewayError(code, 'Refused.')), true, code);
   }
@@ -117,4 +123,22 @@ test('failedBeforeSending is true only for the five codes raised before sending'
   }
   assert.equal(failedBeforeSending(new Error('boom')), false);
   assert.equal(failedBeforeSending('not an error'), false);
+});
+
+test('requestBody refuses a maxTokens that is not a whole number above 0', () => {
+  for (const maxTokens of [Number.NaN, 0, -1, 1.5, Number.POSITIVE_INFINITY]) {
+    assert.throws(
+      () => requestBody({ ...textRequest, maxTokens }),
+      (error) => {
+        return (
+          error instanceof GatewayError &&
+          error.code === 'invalid_request' &&
+          error.requestLabel === textRequest.label &&
+          error.message.includes(`"${textRequest.label}"`) &&
+          error.message.includes('That must be a whole number above 0.')
+        );
+      },
+      String(maxTokens),
+    );
+  }
 });

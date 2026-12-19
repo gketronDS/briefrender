@@ -70,6 +70,15 @@ export function withBudgetGuard(
 
     // Also throws unknown_model for a model with no price.
     const ceilingUsd = ceilingCostUsd(body, table);
+    // A backstop: comparisons with NaN are false, so an unusable ceiling would
+    // pass every check below. Nothing is reserved and nothing is counted.
+    if (!isUsableCost(ceilingUsd)) {
+      throw new GatewayError(
+        'invalid_request',
+        `The largest possible cost of request "${request.label}" could not be worked out, so it was not sent.`,
+        { requestLabel: request.label },
+      );
+    }
 
     if (requestsSent + 1 > budget.maxRequests) {
       throw new GatewayError(

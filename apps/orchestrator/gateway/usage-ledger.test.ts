@@ -246,3 +246,17 @@ test('ledger over cache over guard: a refused second request is not counted as s
   assert.equal(stageCostRows(ledger.records)[0]?.requestsSent, 1);
   assert.match(lines[2] ?? '', /^Total {26}1 /);
 });
+
+test('a failure whose usage is not usable is recorded with unknown cost', async () => {
+  for (const inputTokens of [Number.POSITIVE_INFINITY, -5000]) {
+    const error = new GatewayError('invalid_reply', 'Odd usage.', { usage: { ...usage, inputTokens } });
+    const ledger = createUsageLedger();
+
+    await assert.rejects(withUsageLedger(gatewayFailingWith(error), ledger).sendText(request), (thrown) => thrown === error);
+
+    const [failed] = ledger.records;
+    assert.equal(failed?.costUsd, 0, String(inputTokens));
+    assert.equal(failed?.usageKnown, false);
+    assert.deepEqual(failed?.usage, ZERO_USAGE);
+  }
+});

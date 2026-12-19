@@ -81,15 +81,18 @@ export function createAnthropicGateway(options: AnthropicGatewayOptions): ModelG
       );
     }
 
+    // The token counts are checked before anything else: a reply with counts
+    // that are not usable numbers cannot be costed, so it carries no usage.
+    const usage = readUsage(message.usage);
+    if (usage === null) {
+      throw new GatewayError(
+        'invalid_reply',
+        `The reply to request "${request.label}" cannot be costed: its token counts are not usable numbers.`,
+        { requestLabel: request.label },
+      );
+    }
     // From here on a message has arrived, so it has been billed: every
     // failure below carries this usage, and the budget guard counts it.
-    // The API reports cache counts as null when caching was not used.
-    const usage: TokenUsage = {
-      inputTokens: message.usage.input_tokens,
-      outputTokens: message.usage.output_tokens,
-      cacheReadTokens: message.usage.cache_read_input_tokens ?? 0,
-      cacheWriteTokens: message.usage.cache_creation_input_tokens ?? 0,
-    };
 
     if (message.stop_reason === 'refusal') {
       throw new GatewayError('refused', `The model refused request "${request.label}".`, {
@@ -144,6 +147,27 @@ function parseBilledJsonReply<T>(request: JsonRequest<T>, replyText: string, usa
       usage,
     });
   }
+}
+
+function isWholeNumberOfZeroOrMore(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0;
+}
+
+// The API reports the two cache counts as null (or leaves them out) when
+// caching was not used, which means 0. Any other value that is not a whole
+// number of 0 or more makes the whole usage unusable (null).
+function readUsage(rawUsage: object): TokenUsage | null {
+  const usage = rawUsage as Record<string, unknown>;
+  const cacheRead = usage.cache_read_input_tokens ?? 0;
+  const cacheWrite = usage.cache_creation_input_tokens ?? 0;
+  const counts = [usage.input_tokens, usage.output_tokens, cacheRead, cacheWrite];
+  if (!counts.every(isWholeNumberOfZeroOrMore)) return null;
+  return {
+    inputTokens: usage.input_tokens as number,
+    outputTokens: usage.output_tokens as number,
+    cacheReadTokens: cacheRead as number,
+    cacheWriteTokens: cacheWrite as number,
+  };
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {

@@ -324,3 +324,40 @@ test('failures with no usable message carry no usage', async () => {
   const networkError = await rejection(gateway.sendText(request));
   assert.equal(networkError.usage, null);
 });
+
+// A fetch that answers with raw JSON text, so a test can write numbers
+// (1e400) or types that JSON.stringify of a JavaScript object cannot.
+function gatewayAnsweringWithUsageJson(usageJson: string) {
+  const rawMessage =
+    '{"id":"msg_fake","type":"message","role":"assistant","model":"claude-haiku-5-5",' +
+    '"content":[{"type":"text","text":"A chart."}],"stop_reason":"end_turn","stop_sequence":null,' +
+    `"usage":${usageJson}}`;
+  const rawFetch = async (): Promise<Response> =>
+    new Response(rawMessage, { status: 200, headers: { 'content-type': 'application/json' } });
+  return createAnthropicGateway({ apiKey: FAKE_KEY, baseURL: FAKE_BASE_URL, fetch: rawFetch as typeof fetch });
+}
+
+test('a reply whose token counts are not usable numbers is invalid_reply without usage', async () => {
+  const unusableUsages = [
+    '{"input_tokens":1e400,"output_tokens":5}', // parses to Infinity
+    '{"input_tokens":10,"output_tokens":-5}',
+    '{"input_tokens":10,"output_tokens":1.5}',
+    '{"input_tokens":10,"output_tokens":5,"cache_read_input_tokens":"12"}',
+    '{"input_tokens":10,"output_tokens":5,"cache_creation_input_tokens":-1}',
+  ];
+  for (const usageJson of unusableUsages) {
+    const error = await rejection(gatewayAnsweringWithUsageJson(usageJson).sendText(request));
+    assert.equal(error.code, 'invalid_reply', usageJson);
+    assert.match(error.message, /token counts are not usable numbers/);
+    assert.equal(error.usage, null, usageJson);
+  }
+});
+
+test('absent or null cache counts mean 0', async () => {
+  const absent = await gatewayAnsweringWithUsageJson('{"input_tokens":10,"output_tokens":5}').sendText(request);
+  assert.deepEqual(absent.usage, BILLED_USAGE);
+  const nulls = await gatewayAnsweringWithUsageJson(
+    '{"input_tokens":10,"output_tokens":5,"cache_read_input_tokens":null,"cache_creation_input_tokens":null}',
+  ).sendText(request);
+  assert.deepEqual(nulls.usage, BILLED_USAGE);
+});

@@ -10,6 +10,7 @@ import {
   type TextRequest,
   type TokenUsage,
 } from './model-gateway.ts';
+import { PRICE_TABLE } from './model-prices.ts';
 import { MAX_REQUEST_INPUT_TOKENS, PROVIDER_OVERHEAD_TOKENS, ceilingCostUsd } from './token-estimate.ts';
 
 // A counting gateway that answers every request with the given usage.
@@ -73,7 +74,7 @@ test("refuses when spent plus this request's ceiling passes maxCostUsd", async (
   assert.equal(counter.sent, 1);
 });
 
-test('a budget equal to the ceiling allows the request, one cent less refuses it', async () => {
+test('a budget equal to the ceiling allows the request, one billionth of a dollar less refuses it', async () => {
   const ceiling = ceilingCostUsd(requestBody(request));
 
   const exact = countingGateway(smallUsage);
@@ -81,7 +82,7 @@ test('a budget equal to the ceiling allows the request, one cent less refuses it
   assert.equal(exact.counter.sent, 1);
 
   const short = countingGateway(smallUsage);
-  const guarded = withBudgetGuard(short.gateway, { maxRequests: 1, maxCostUsd: ceiling - 0.01 });
+  const guarded = withBudgetGuard(short.gateway, { maxRequests: 1, maxCostUsd: ceiling - 1e-9 });
   await assert.rejects(guarded.sendText(request), isGatewayError('over_approved_budget'));
   assert.equal(short.counter.sent, 0);
 });
@@ -237,4 +238,39 @@ test('a reply that costs more than its ceiling stops every later send', async ()
     );
   });
   assert.equal(counter.sent, 1);
+});
+
+test('a request with an unusable maxTokens is refused before sending and leaves the budget unchanged', async () => {
+  const ceiling = ceilingCostUsd(requestBody(request));
+  for (const badMaxTokens of [Number.NaN, -1_000_000]) {
+    const { gateway, counter } = countingGateway(smallUsage);
+    // Room for one normal request and not for a second after the first is paid for.
+    const guarded = withBudgetGuard(gateway, { maxRequests: 10, maxCostUsd: ceiling + smallUsageCostUsd / 2 });
+
+    await assert.rejects(guarded.sendText({ ...request, maxTokens: badMaxTokens }), isGatewayError('invalid_request'));
+    assert.equal(counter.sent, 0);
+
+    // The refused request reserved nothing: exactly one normal request still fits.
+    await guarded.sendText(request);
+    await assert.rejects(guarded.sendText(request), isGatewayError('over_approved_budget'));
+    assert.equal(counter.sent, 1, String(badMaxTokens));
+  }
+});
+
+test('a ceiling that cannot be worked out refuses the request', async () => {
+  const brokenTable = {
+    ...PRICE_TABLE,
+    models: { 'claude-sonnet-5-5': { inputPerMillionUsd: Number.NaN, outputPerMillionUsd: 10, cacheReadMultiplier: 0.05 } },
+  };
+  const { gateway, counter } = countingGateway(smallUsage);
+  const guarded = withBudgetGuard(gateway, { maxRequests: 1, maxCostUsd: 100 }, brokenTable);
+
+  await assert.rejects(guarded.sendText(request), (error) => {
+    return (
+      error instanceof GatewayError &&
+      error.code === 'invalid_request' &&
+      error.message.includes('could not be worked out')
+    );
+  });
+  assert.equal(counter.sent, 0);
 });

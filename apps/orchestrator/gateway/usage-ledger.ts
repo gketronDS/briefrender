@@ -63,15 +63,18 @@ export function withUsageLedger(
   function recordFailure(request: TextRequest, error: unknown): void {
     if (failedBeforeSending(error)) return;
     const billedUsage = error instanceof GatewayError ? error.usage : null;
+    const billedCost = billedUsage === null ? Number.NaN : costUsd(request.model, billedUsage, table);
+    // Usage whose cost is not a finite number of 0 or more cannot be trusted: record it as unknown.
+    const costIsKnown = billedUsage !== null && Number.isFinite(billedCost) && billedCost >= 0;
     ledger.records.push({
       stage: request.stage,
       label: request.label,
       model: request.model,
       fromCache: false,
       outcome: 'failed',
-      usageKnown: billedUsage !== null,
-      usage: billedUsage ?? ZERO_USAGE,
-      costUsd: billedUsage === null ? 0 : costUsd(request.model, billedUsage, table),
+      usageKnown: costIsKnown,
+      usage: costIsKnown ? billedUsage : ZERO_USAGE,
+      costUsd: costIsKnown ? billedCost : 0,
     });
   }
 
