@@ -63,13 +63,16 @@ const WHOLE_NUMBER_KEY = /^(0|[1-9]\d*)$/;
 // - a unit or element id, or a unit or element kind, has a character outside [A-Za-z0-9_.:-];
 // - an evidence span the deck already carries has such an id (annotation replaces the
 //   evidence of charts, tables, text and code output, but an image keeps its own);
-// - a key of deck.elements is a whole number.
+// - a key of deck.elements is a whole number;
+// - a key of deck.elements is not the id of the element listed under it (lookups go by
+//   id, and the plan's elements are written under their ids, so the two must agree).
 export function assertPromptSafeDeck(deck: Deck): void {
   for (const unit of deck.units) {
     assertSafeIdAndKind('unit', unit.id, unit.kind);
   }
   for (const [elementKey, element] of Object.entries(deck.elements)) {
     assertNotWholeNumberKey(elementKey);
+    assertKeyIsOwnId(elementKey, element.id);
     assertSafeIdAndKind('element', element.id, element.kind);
     assertSafeEvidenceIds(element.id, element.evidence);
   }
@@ -93,6 +96,16 @@ function assertSafeEvidenceIds(elementId: string, evidence: readonly EvidenceSpa
       'invalid_deck',
       `The deck's element ${JSON.stringify(elementId)} has an evidence id that uses a character ` +
         'outside letters, digits and _ . : -, so it cannot be put into a prompt safely.',
+    );
+  }
+}
+
+function assertKeyIsOwnId(elementKey: string, elementId: string): void {
+  if (elementKey !== elementId) {
+    throw new PlanError(
+      'invalid_deck',
+      `The deck lists element ${JSON.stringify(elementId)} under the key ${JSON.stringify(elementKey)}; ` +
+        'each element must be listed under its own id.',
     );
   }
 }

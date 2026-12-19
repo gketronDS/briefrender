@@ -94,3 +94,21 @@ test('assertPromptSafeDeck refuses an element id that is a whole number', async 
   assert.doesNotThrow(() => assertPromptSafeDeck(deckWithElementKey('007')));
   assert.doesNotThrow(() => assertPromptSafeDeck(deckWithElementKey('1a')));
 });
+
+test('assertPromptSafeDeck refuses an element listed under a key other than its own id', async () => {
+  const deck = await readInputDeck('charts');
+  const firstElementId = Object.keys(deck.elements)[0] ?? '';
+  const firstElement = deck.elements[firstElementId];
+  assert.ok(firstElement !== undefined);
+  // The same element, listed a second time under a key that is not its id.
+  const mislabelledDeck = { ...deck, elements: { ...deck.elements, el_other: firstElement } };
+
+  assert.throws(
+    () => assertPromptSafeDeck(mislabelledDeck),
+    (error: unknown) =>
+      error instanceof PlanError &&
+      error.code === 'invalid_deck' &&
+      error.message.includes('"el_other"') &&
+      error.message.includes(JSON.stringify(firstElementId)),
+  );
+});

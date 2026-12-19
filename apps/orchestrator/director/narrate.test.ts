@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { parseDeck } from '../../../packages/contracts/src/deck.ts';
 import type { Deck, VisualElement } from '../../../packages/contracts/src/deck.ts';
-import type { GatewayErrorCode, JsonRequest } from '../gateway/model-gateway.ts';
+import { ZERO_USAGE } from '../gateway/model-gateway.ts';
+import type { GatewayErrorCode, JsonRequest, ModelGateway, ModelReply } from '../gateway/model-gateway.ts';
 import { createScriptedGateway } from '../gateway/scripted-gateway.ts';
 import type { ScriptedCall } from '../gateway/scripted-gateway.ts';
 import type { SceneGroup } from './assemble.ts';
@@ -212,6 +213,43 @@ test('narrateScenes returns the narrations in scene order', async () => {
     narrations.map((narration) => narration.text),
     ['Scene 1.', 'Scene 2.', 'Scene 3.'],
   );
+});
+
+test('narrateScenes never has more requests in flight than narrationConcurrency', async () => {
+  const deck = await chartsDeck();
+  // Nine scenes, so every limit below is reached and then has more scenes waiting.
+  const nineGroups: SceneGroup[] = Array.from({ length: 9 }, (_, index) => ({
+    unitIds: [`unit_${(index % 3) + 1}`],
+    featuredElementIds: [],
+  }));
+
+  for (const limit of [1, 3, 20]) {
+    let inFlight = 0;
+    let mostInFlight = 0;
+    // A fake gateway that answers after a short wait, later scenes sooner, so replies
+    // arrive out of order and a worker picks up the next scene while others still wait.
+    const slowGateway: ModelGateway = {
+      name: 'scripted',
+      async sendText(): Promise<ModelReply<string>> {
+        throw new Error('narration sends JSON requests only');
+      },
+      async sendJson<T>(request: JsonRequest<T>): Promise<ModelReply<T>> {
+        inFlight += 1;
+        mostInFlight = Math.max(mostInFlight, inFlight);
+        const sceneNumber = Number(request.label.slice('scn_'.length));
+        await new Promise((resolve) => setTimeout(resolve, (10 - sceneNumber) * 2));
+        inFlight -= 1;
+        const reply = request.schema.parse(replyCiting(request.label, []));
+        return { value: reply, usage: ZERO_USAGE, fromCache: false };
+      },
+    };
+
+    const narrations = await narrateScenes(slowGateway, deck, nineGroups, '', settingsFor(deck, { narrationConcurrency: limit }));
+
+    const expectedMost = Math.min(limit, nineGroups.length);
+    assert.equal(mostInFlight, expectedMost, `limit ${limit}`);
+    assert.equal(narrations.length, nineGroups.length);
+  }
 });
 
 test('narrateScenes refuses a concurrency that is not a whole number of 1 or more, before sending anything', async () => {

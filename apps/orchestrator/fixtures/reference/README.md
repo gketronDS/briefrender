@@ -5,12 +5,12 @@ These files are what the Python reference produced for each fixture deck. The st
 ## Origin
 
 - Repository `aacc`, branch `dev`, commit `6b93724`.
-- Script: `record_plan_reference.py` (Python, not committed; it lives outside this repository at `/home/claude/campaign/mvp/parity/`).
-- Command:
+- Script: `record_plan_reference.py` (Python, not committed; it is kept outside this repository, next to the planning notes for step 2).
+- Command, run from a checkout of the reference at that commit (`<reference checkout>`), with this repository at `<this repository>`:
 
   ```bash
-  cd /home/claude/aacc-dev && uv run python /home/claude/campaign/mvp/parity/record_plan_reference.py \
-      /home/claude/wt/plan/apps/media-executor/fixtures/decks /home/claude/wt/plan/apps/orchestrator/fixtures/reference
+  cd <reference checkout> && uv run python <folder holding the script>/record_plan_reference.py \
+      <this repository>/apps/media-executor/fixtures/decks <this repository>/apps/orchestrator/fixtures/reference
   ```
 
 - Python 3.13.18, pydantic 2.12.5.
