@@ -11,5 +11,5 @@
     "types": ["node"],
     "skipLibCheck": true
   },
-  "include": ["apps/web/**/*.ts", "packages/contracts/src/**/*.ts", "apps/media-executor/src/**/*.ts", "apps/cli/src/**/*.ts", "apps/orchestrator/**/*.ts"]
+  "include": ["apps/web/**/*.ts", "packages/contracts/src/**/*.ts", "apps/media-executor/src/**/*.ts", "apps/cli/src/**/*.ts", "apps/orchestrator/**/*.ts", "packages/render/**/*.ts"]
 }
