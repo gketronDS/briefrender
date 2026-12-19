@@ -1,0 +1,287 @@
+// The compiler: deck.json + plan.json -> the render manifest. Pure: it reads nothing from disk
+// (the command measures the pictures and passes their sizes in) and changes neither input.
+// Every time is turned into whole frames here, once (D5); nothing downstream rounds again.
+import type { Deck, SourceUnit } from '../../contracts/src/deck.ts';
+import { checkManifestSpans, RENDER_MANIFEST_FORMAT } from '../../contracts/src/render-manifest.ts';
+import type { CameraSegment, Cue, Rect, RenderManifest, ScenePicture, Watermark } from '../../contracts/src/render-manifest.ts';
+import type { Scene, VideoPlan } from '../../contracts/src/video-plan.ts';
+import { cameraTimeline } from './camera.ts';
+import type { TimedMove } from './camera.ts';
+import { CAPTION_STYLE, cutSceneCues, normalizeCaptionText } from './captions.ts';
+import type { SceneCue } from './captions.ts';
+import { manifestFontPin, textWidthEm, uncoveredCharacters } from './font-metrics.ts';
+import type { FontMetrics } from './font-metrics.ts';
+import { sceneFrameCount } from './frame-time.ts';
+import { fitPictureRect, slideBoxToFrame } from './picture-fit.ts';
+import * as issues from './render-issues.ts';
+import type { RenderIssue } from './render-issues.ts';
+
+// The reference's canvas colour (render_timeline.py:26), shown around a slide that is not 16:9.
+const CANVAS_COLOR = '#1a1a2e';
+
+export interface PictureSize {
+  width: number;
+  height: number;
+}
+
+export interface CompileOptions {
+  burnedCaptions: boolean;
+  watermarkText: string | null;
+}
+
+export interface CompileInput {
+  deck: Deck;
+  plan: VideoPlan;
+  // Measured by the caller, by job-relative picture path. A path missing here could not be read.
+  pictureSizes: ReadonlyMap<string, PictureSize>;
+  metrics: FontMetrics;
+  options: CompileOptions;
+}
+
+export type CompileResult = { status: 'ready'; manifest: RenderManifest } | { status: 'refused'; issues: RenderIssue[] };
+
+// One scene with everything decided, before it gets its place in the whole video.
+interface ResolvedScene {
+  scene: Scene;
+  frameCount: number;
+  picture: ScenePicture;
+  pictureRect: Rect;
+  segments: CameraSegment[];
+  cues: SceneCue[];
+}
+
+// True only for a relative POSIX path: not empty, no leading '/', no '\', no NUL, no ':'
+// (a Windows drive), and no segment that is '', '.' or '..'. Deliberately strict: step 1
+// writes `assets/<sha256>.png`, and anything else is refused rather than interpreted.
+export function isSafeRelativePath(path: string): boolean {
+  if (path === '' || path.startsWith('/') || path.includes('\\') || path.includes('\0') || path.includes(':')) {
+    return false;
+  }
+  const segments = path.split('/');
+  return segments.every((segment) => segment !== '' && segment !== '.' && segment !== '..');
+}
+
+function unitPicturePath(unit: SourceUnit | undefined): string | null {
+  return unit?.background?.path ?? null;
+}
+
+// The safe picture paths of the units the plan's scenes show, unique, in scene order:
+// what the command must measure before compiling.
+export function scenePicturePaths(deck: Deck, plan: VideoPlan): string[] {
+  const unitsById = new Map(deck.units.map((unit) => [unit.id, unit]));
+  const paths: string[] = [];
+  for (const scene of plan.scenes) {
+    const path = unitPicturePath(unitsById.get(scene.source_unit_id));
+    if (path !== null && isSafeRelativePath(path) && !paths.includes(path)) {
+      paths.push(path);
+    }
+  }
+  return paths;
+}
+
+function hasUsableDuration(scene: Scene): boolean {
+  return Number.isFinite(scene.duration) && scene.duration > 0;
+}
+
+// Stage 1: bounds on the plan as given. When any is broken, nothing else is reported.
+function checkBounds(plan: VideoPlan): RenderIssue[] {
+  if (plan.scenes.length === 0) {
+    return [issues.noScenes()];
+  }
+  const found: RenderIssue[] = [];
+  if (plan.scenes.length > issues.MAX_SCENES) {
+    found.push(issues.tooManyScenes(plan.scenes.length));
+  }
+  const plannedFrames = plan.scenes
+    .filter(hasUsableDuration)
+    .reduce((sum, scene) => sum + sceneFrameCount(scene.duration), 0);
+  if (plannedFrames > issues.MAX_TOTAL_FRAMES) {
+    found.push(issues.tooLong());
+  }
+  return found;
+}
+
+// Stage 3a: the scene's picture, from its deck unit's background (D6: no stand-in).
+function resolvePicture(scene: Scene, unit: SourceUnit, input: CompileInput, found: RenderIssue[]): { picture: ScenePicture; pictureRect: Rect } | null {
+  const background = unit.background;
+  const path = background?.path ?? null;
+  if (background === null || path === null) {
+    found.push(issues.missingSlidePicture(scene.id, unit.id));
+    return null;
+  }
+  if (!isSafeRelativePath(path)) {
+    found.push(issues.unsafePicturePath(scene.id, unit.id, path));
+    return null;
+  }
+  const size = input.pictureSizes.get(path);
+  // A sha256 that is not 64 hex digits did not come from step 1; it is treated like a picture
+  // that cannot be read, since the manifest pins pictures by it.
+  const hasValidSha = /^[0-9a-f]{64}$/.test(background.sha256);
+  if (size === undefined || !hasValidSha) {
+    found.push(issues.pictureUnreadable(scene.id, unit.id, path));
+    return null;
+  }
+  const picture = { path, sha256: background.sha256, width_px: size.width, height_px: size.height };
+  return { picture, pictureRect: fitPictureRect(size.width, size.height) };
+}
+
+// The plan's boxes are fractions of the slide; the camera works in fractions of the frame,
+// so each box is mapped through the picture's place in the frame first (D7).
+function sceneSegments(scene: Scene, pictureRect: Rect, frameCount: number): CameraSegment[] {
+  const moves: TimedMove[] = scene.focus_order.map((move) => ({
+    kind: move.kind,
+    box: move.bbox === null ? null : slideBoxToFrame(move.bbox, pictureRect),
+    start: move.start,
+    duration: move.duration,
+  }));
+  return cameraTimeline(moves, frameCount);
+}
+
+// Stage 3b: the scene's caption cues. When captions are not drawn, the font need not cover them.
+function resolveCues(scene: Scene, frameCount: number, input: CompileInput, found: RenderIssue[]): SceneCue[] | null {
+  const drawn = input.options.burnedCaptions;
+  const result = cutSceneCues(scene.narration.text, frameCount, CAPTION_STYLE, input.metrics, { drawn });
+  if (result.ok) {
+    return result.cues;
+  }
+  const problem = result.problem;
+  if (problem.code === 'uncovered_characters') {
+    found.push(issues.narrationUncovered(scene.id, problem.characters));
+  } else {
+    found.push(issues.narrationTooDense(scene.id, problem.cueCount, problem.frameCount));
+  }
+  return null;
+}
+
+// Stage 3: one scene, collecting every issue it has, in the order of the table in the plan.
+function resolveScene(scene: Scene, unitsById: ReadonlyMap<string, SourceUnit>, input: CompileInput, found: RenderIssue[]): ResolvedScene | null {
+  const durationIsUsable = hasUsableDuration(scene);
+  if (!durationIsUsable) {
+    found.push(issues.sceneDurationInvalid(scene.id, scene.duration));
+  }
+  const unit = unitsById.get(scene.source_unit_id);
+  if (unit === undefined) {
+    found.push(issues.unknownUnit(scene.id, scene.source_unit_id));
+  }
+  const placed = unit === undefined ? null : resolvePicture(scene, unit, input, found);
+  if (!durationIsUsable) {
+    return null;
+  }
+  const frameCount = sceneFrameCount(scene.duration);
+  const cues = resolveCues(scene, frameCount, input, found);
+  if (placed === null || cues === null) {
+    return null;
+  }
+  const segments = sceneSegments(scene, placed.pictureRect, frameCount);
+  return { scene, frameCount, picture: placed.picture, pictureRect: placed.pictureRect, segments, cues };
+}
+
+// Stage 4: the watermark, drawn in the pinned font inside the bottom-right margin (D14).
+function resolveWatermark(watermarkText: string | null, metrics: FontMetrics, found: RenderIssue[]): Watermark | null {
+  const text = normalizeCaptionText(watermarkText ?? '');
+  if (text === '') {
+    return null;
+  }
+  const uncovered = uncoveredCharacters(text, metrics);
+  if (uncovered.length > 0) {
+    found.push(issues.watermarkUncovered(uncovered));
+    return null;
+  }
+  const widthEm = textWidthEm(text, metrics);
+  if (widthEm > issues.MAX_WATERMARK_WIDTH_EM) {
+    found.push(issues.watermarkTooLong());
+    return null;
+  }
+  return {
+    text,
+    width_em: widthEm,
+    // 1/45 of the frame height: 24 px at 1080p.
+    font_size: 1 / 45,
+    padding_em: 0.3,
+    right_edge: 0.985,
+    bottom_edge: 0.985,
+    text_opacity: 0.8,
+    band_opacity: 0.4,
+  };
+}
+
+// Stage 6: scenes back to back from frame 0, cues numbered from 1 across the whole video.
+function assembleManifest(input: CompileInput, resolved: ResolvedScene[], watermark: Watermark | null): RenderManifest {
+  const scenes: RenderManifest['scenes'] = [];
+  const cues: Cue[] = [];
+  let firstFrame = 0;
+  for (const item of resolved) {
+    scenes.push({
+      id: item.scene.id,
+      source_unit_id: item.scene.source_unit_id,
+      first_frame: firstFrame,
+      frame_count: item.frameCount,
+      // D4: the scene's length is the plan's reading-rate estimate (no audio exists yet).
+      timing_source: 'plan_estimate',
+      picture: item.picture,
+      picture_rect: item.pictureRect,
+      camera: { interpolation: 'linear', segments: item.segments },
+    });
+    for (const sceneCue of item.cues) {
+      cues.push({
+        index: cues.length + 1,
+        scene_id: item.scene.id,
+        start_frame: firstFrame + sceneCue.startFrame,
+        end_frame: firstFrame + sceneCue.endFrame,
+        lines: sceneCue.lines,
+      });
+    }
+    firstFrame += item.frameCount;
+  }
+  return {
+    format: RENDER_MANIFEST_FORMAT,
+    plan_id: input.plan.id,
+    plan_revision: input.plan.revision,
+    deck_id: input.plan.deck_id,
+    fps: 30,
+    aspect: { width: 16, height: 9 },
+    canvas_color: CANVAS_COLOR,
+    total_frames: firstFrame,
+    font: manifestFontPin(input.metrics),
+    scenes,
+    captions: { burned_in: input.options.burnedCaptions, style: { ...CAPTION_STYLE }, cues },
+    watermark,
+  };
+}
+
+export function compileManifest(input: CompileInput): CompileResult {
+  const boundIssues = checkBounds(input.plan);
+  if (boundIssues.length > 0) {
+    return { status: 'refused', issues: boundIssues };
+  }
+
+  const found: RenderIssue[] = [];
+  if (input.plan.deck_id !== input.deck.id) {
+    found.push(issues.deckMismatch(input.plan.deck_id, input.deck.id));
+  }
+
+  const unitsById = new Map(input.deck.units.map((unit) => [unit.id, unit]));
+  const resolved: ResolvedScene[] = [];
+  for (const scene of input.plan.scenes) {
+    const resolvedScene = resolveScene(scene, unitsById, input, found);
+    if (resolvedScene !== null) {
+      resolved.push(resolvedScene);
+    }
+  }
+
+  const watermark = resolveWatermark(input.options.watermarkText, input.metrics, found);
+
+  // Stage 5: the number of camera segments, over the scenes that could be resolved.
+  const segmentCount = resolved.reduce((sum, item) => sum + item.segments.length, 0);
+  if (segmentCount > issues.MAX_CAMERA_SEGMENTS) {
+    found.push(issues.tooComplex(segmentCount));
+  }
+
+  if (found.length > 0) {
+    return { status: 'refused', issues: found };
+  }
+  const manifest = assembleManifest(input, resolved, watermark);
+  // A self-check: the spans are filled by construction, so a throw here is a bug in this file.
+  checkManifestSpans(manifest);
+  return { status: 'ready', manifest };
+}

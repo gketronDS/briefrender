@@ -1,0 +1,206 @@
+// The export: one manifest -> one video file, by exactly one FFmpeg run (D15). Before FFmpeg
+// runs, the tools, the font and every picture are checked; after it, ffprobe checks the file
+// against the manifest. The video is written under a temporary name and renamed into place
+// only when it passed; whatever happens, no partial file and no temporary folder are left.
+import { createHash, randomBytes } from 'node:crypto';
+import { mkdtemp, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { basename, join, resolve, sep } from 'node:path';
+import { performance } from 'node:perf_hooks';
+import type { RenderManifest } from '../../../packages/contracts/src/render-manifest.ts';
+import { buildFfmpegInvocation, graphFileOptionFor } from '../../../packages/render/src/ffmpeg/filter-graph.ts';
+import { lowerManifest } from '../../../packages/render/src/ffmpeg/lower.ts';
+import type { EncoderSettings } from '../../../packages/render/src/ffmpeg/run-plan.ts';
+import { checkFfmpeg, DEFAULT_FFMPEG_TOOLS, exportFailure, ffmpegRunFailure, probeVideo } from './ffmpeg-tools.ts';
+import type { ExportFailure, FfmpegBuild, FfmpegTools, VideoProbe } from './ffmpeg-tools.ts';
+import { runNativeProgram } from './native-program.ts';
+
+export interface ExportRequest {
+  jobFolder: string;
+  manifest: RenderManifest;
+  size: { width: number; height: number };
+  encoder: EncoderSettings;
+  // A plain file name, written inside jobFolder.
+  outputFileName: string;
+  fontPath: string;
+}
+
+export interface ExportOptions {
+  tools?: Partial<FfmpegTools>;
+  timeoutMs?: number;
+}
+
+export type ExportResult =
+  | { status: 'exported'; videoPath: string; build: FfmpegBuild; probe: VideoProbe; fileSizeBytes: number; wallClockMs: number }
+  | ExportFailure;
+
+// The time limit grows with the video: 60 s plus 2 s per second of video (a 300 s video with
+// 542 drawn lines took 94 s at 720p on 2 cores, measured).
+export function exportTimeoutMs(totalFrames: number): number {
+  return 60_000 + 2_000 * Math.ceil(totalFrames / 30);
+}
+
+function probeTimeoutMs(totalFrames: number): number {
+  return 30_000 + 500 * Math.ceil(totalFrames / 30);
+}
+
+function errorCode(error: unknown): string {
+  if (error instanceof Error && 'code' in error && typeof error.code === 'string') {
+    return error.code;
+  }
+  return String(error);
+}
+
+async function checkFont(fontPath: string, manifest: RenderManifest): Promise<ExportFailure | null> {
+  let actualSha256 = '';
+  try {
+    actualSha256 = createHash('sha256').update(await readFile(fontPath)).digest('hex');
+  } catch {
+    // An unreadable font is reported the same way as a different one.
+  }
+  if (actualSha256 === manifest.font.sha256) {
+    return null;
+  }
+  const sentence =
+    `The caption font file ${fontPath} is not the one the manifest pins (sha256 ${manifest.font.sha256.slice(0, 12)}...); ` +
+    'restore packages/render/fonts/Inter-SemiBold.otf.';
+  return exportFailure('font_mismatch', sentence);
+}
+
+// Each scene's picture by its real path, which must be a file inside the job folder's real
+// path. realpath follows symlinks, so a link that leads elsewhere is caught; FFmpeg is then
+// given the real paths checked here.
+async function resolvePictures(jobFolder: string, manifest: RenderManifest): Promise<{ paths: string[] } | ExportFailure> {
+  const realJobFolder = await realpath(jobFolder);
+  const paths: string[] = [];
+  for (const scene of manifest.scenes) {
+    const picturePath = scene.picture.path;
+    const missing = exportFailure('picture_missing', `The picture ${picturePath} for scene ${scene.id} is missing from the job folder.`);
+    let realPicture: string;
+    try {
+      realPicture = await realpath(resolve(realJobFolder, picturePath));
+    } catch {
+      return missing;
+    }
+    if (!realPicture.startsWith(realJobFolder + sep)) {
+      const sentence = `The picture ${picturePath} for scene ${scene.id} leads outside the job folder; refusing to read it.`;
+      return exportFailure('picture_outside_job_folder', sentence);
+    }
+    const isFile = (await stat(realPicture)).isFile();
+    if (!isFile) {
+      return missing;
+    }
+    paths.push(realPicture);
+  }
+  return { paths };
+}
+
+// The first way the file differs from what the manifest asks for, or null when it matches.
+function describeMismatch(probe: VideoProbe, manifest: RenderManifest, size: { width: number; height: number }): string | null {
+  const checks: [actual: string, expected: string][] = [
+    [probe.codec, 'h264'],
+    [`${probe.width}x${probe.height}`, `${size.width}x${size.height}`],
+    [probe.pixelFormat, 'yuv420p'],
+    [probe.frameRate, '30/1'],
+    [`${probe.frames} frames`, `${manifest.total_frames} frames`],
+  ];
+  const mismatch = checks.find(([actual, expected]) => actual !== expected);
+  if (mismatch === undefined) {
+    return null;
+  }
+  return `The exported video has ${mismatch[0]}, where the manifest asks for ${mismatch[1]}, so it was not kept.`;
+}
+
+interface RunContext {
+  request: ExportRequest;
+  tools: FfmpegTools;
+  build: FfmpegBuild;
+  picturePaths: string[];
+  workDir: string;
+  partialPath: string;
+  timeoutMs: number;
+}
+
+// Writes the text and graph files, runs FFmpeg once, probes the result and renames it into place.
+async function runAndKeep(context: RunContext, startedAt: number): Promise<ExportResult> {
+  const { request, tools, build, workDir, partialPath } = context;
+  const plan = lowerManifest(request.manifest, request.size, request.encoder);
+  const paths = {
+    picturePaths: context.picturePaths,
+    fontPath: request.fontPath,
+    textDir: workDir,
+    graphPath: join(workDir, 'graph.txt'),
+    outputPath: partialPath,
+  };
+  const invocation = buildFfmpegInvocation(plan, paths, graphFileOptionFor(build.version));
+  for (const file of invocation.files) {
+    await writeFile(file.path, file.content);
+  }
+
+  const run = await runNativeProgram(tools.ffmpeg, invocation.args, { timeoutMs: context.timeoutMs });
+  if (run.outcome !== 'finished') {
+    return ffmpegRunFailure(run);
+  }
+
+  const probed = await probeVideo(partialPath, tools, probeTimeoutMs(request.manifest.total_frames));
+  if (probed.status === 'failed') {
+    return { status: 'failed', code: 'output_check_failed', message: `The exported video could not be checked (${probed.message}), so it was not kept.` };
+  }
+  const mismatch = describeMismatch(probed.probe, request.manifest, request.size);
+  if (mismatch !== null) {
+    return { status: 'failed', code: 'output_check_failed', message: mismatch };
+  }
+
+  const videoPath = join(request.jobFolder, request.outputFileName);
+  await rename(partialPath, videoPath);
+  const fileSizeBytes = (await stat(videoPath)).size;
+  const wallClockMs = performance.now() - startedAt;
+  return { status: 'exported', videoPath, build, probe: probed.probe, fileSizeBytes, wallClockMs };
+}
+
+export async function exportVideo(request: ExportRequest, options: ExportOptions = {}): Promise<ExportResult> {
+  // A name with a folder in it would write outside the job folder; that is a caller's bug.
+  if (basename(request.outputFileName) !== request.outputFileName || request.outputFileName.startsWith('.')) {
+    throw new Error(`outputFileName must be a plain file name, not ${JSON.stringify(request.outputFileName)}`);
+  }
+  const startedAt = performance.now();
+  const tools: FfmpegTools = { ...DEFAULT_FFMPEG_TOOLS, ...options.tools };
+
+  const checked = await checkFfmpeg(tools, request.encoder.encoder);
+  if (checked.status === 'failed') {
+    return checked;
+  }
+  const fontProblem = await checkFont(request.fontPath, request.manifest);
+  if (fontProblem !== null) {
+    return fontProblem;
+  }
+  const pictures = await resolvePictures(request.jobFolder, request.manifest);
+  if ('status' in pictures) {
+    return pictures;
+  }
+
+  let workDir: string;
+  try {
+    workDir = await mkdtemp(join(tmpdir(), 'briefrender-export-'));
+  } catch (error) {
+    return exportFailure('work_folder_failed', `Cannot use a temporary folder for the export (${errorCode(error)}).`);
+  }
+  // A random part keeps two exports in the same folder from writing the same partial file.
+  const partialPath = join(request.jobFolder, `.${request.outputFileName}.${randomBytes(6).toString('hex')}.partial`);
+  try {
+    const context: RunContext = {
+      request,
+      tools,
+      build: checked.build,
+      picturePaths: pictures.paths,
+      workDir,
+      partialPath,
+      timeoutMs: options.timeoutMs ?? exportTimeoutMs(request.manifest.total_frames),
+    };
+    return await runAndKeep(context, startedAt);
+  } finally {
+    // After a successful rename the partial file no longer exists; `force` ignores that.
+    await rm(partialPath, { force: true }).catch(() => undefined);
+    await rm(workDir, { recursive: true, force: true }).catch(() => undefined);
+  }
+}

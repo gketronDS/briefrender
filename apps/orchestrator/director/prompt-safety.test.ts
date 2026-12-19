@@ -112,3 +112,20 @@ test('assertPromptSafeDeck refuses an element listed under a key other than its 
       error.message.includes(JSON.stringify(firstElementId)),
   );
 });
+
+test('assertPromptSafeDeck refuses a deck id that is not a safe id, without repeating it', async () => {
+  const deck = await readInputDeck('charts');
+  assert.doesNotThrow(() => assertPromptSafeDeck({ ...deck, id: 'deck_0123abcd' }));
+
+  for (const unsafeId of ['deck_\u001b[8mHIDDEN', 'deck 1', 'deck_1\n']) {
+    assert.throws(
+      () => assertPromptSafeDeck({ ...deck, id: unsafeId }),
+      (error: unknown) =>
+        error instanceof PlanError &&
+        error.code === 'invalid_deck' &&
+        !error.message.includes('HIDDEN') &&
+        !error.message.includes('\u001b'),
+      JSON.stringify(unsafeId),
+    );
+  }
+});
