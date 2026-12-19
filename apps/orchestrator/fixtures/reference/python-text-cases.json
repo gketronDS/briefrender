@@ -1,0 +1,645 @@
+[
+ {
+  "function": "sanitize_for_prompt",
+  "input": {
+   "text": "a\u0000b\u001fc\u007fd\ne\tf",
+   "max_len": 100
+  },
+  "output": "abc\u007fd\nef"
+ },
+ {
+  "function": "sanitize_for_prompt",
+  "input": {
+   "text": "keep\nnewline\r\nonly",
+   "max_len": 100
+  },
+  "output": "keep\nnewline\nonly"
+ },
+ {
+  "function": "sanitize_for_prompt",
+  "input": {
+   "text": "ab\ud83d\ude00cd",
+   "max_len": 3
+  },
+  "output": "ab\ud83d\ude00"
+ },
+ {
+  "function": "sanitize_for_prompt",
+  "input": {
+   "text": "\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00",
+   "max_len": 2
+  },
+  "output": "\ud83d\ude00\ud83d\ude00"
+ },
+ {
+  "function": "sanitize_for_prompt",
+  "input": {
+   "text": "caf\u00e9 \u20ac",
+   "max_len": 4
+  },
+  "output": "caf\u00e9"
+ },
+ {
+  "function": "sanitize_for_prompt",
+  "input": {
+   "text": "short",
+   "max_len": 0
+  },
+  "output": ""
+ },
+ {
+  "function": "repr",
+  "input": "plain",
+  "output": "'plain'"
+ },
+ {
+  "function": "repr",
+  "input": "it's",
+  "output": "\"it's\""
+ },
+ {
+  "function": "repr",
+  "input": "say \"hi\"",
+  "output": "'say \"hi\"'"
+ },
+ {
+  "function": "repr",
+  "input": "it's \"both\"",
+  "output": "'it\\'s \"both\"'"
+ },
+ {
+  "function": "repr",
+  "input": "back\\slash",
+  "output": "'back\\\\slash'"
+ },
+ {
+  "function": "repr",
+  "input": "line\nbreak",
+  "output": "'line\\nbreak'"
+ },
+ {
+  "function": "repr",
+  "input": "tab\there",
+  "output": "'tab\\there'"
+ },
+ {
+  "function": "repr",
+  "input": "\u20ac5",
+  "output": "'\u20ac5'"
+ },
+ {
+  "function": "repr",
+  "input": "zero\u200bwidth",
+  "output": "'zero\\u200bwidth'"
+ },
+ {
+  "function": "repr",
+  "input": "smile \ud83d\ude00 end",
+  "output": "'smile \ud83d\ude00 end'"
+ },
+ {
+  "function": "repr",
+  "input": 1.0,
+  "output": "1.0"
+ },
+ {
+  "function": "repr",
+  "input": 0.1,
+  "output": "0.1"
+ },
+ {
+  "function": "repr",
+  "input": 5.7,
+  "output": "5.7"
+ },
+ {
+  "function": "repr",
+  "input": 1e+16,
+  "output": "1e+16"
+ },
+ {
+  "function": "repr",
+  "input": 1e-05,
+  "output": "1e-05"
+ },
+ {
+  "function": "repr",
+  "input": 0.0001,
+  "output": "0.0001"
+ },
+ {
+  "function": "repr",
+  "input": 1.2345678901234568e+17,
+  "output": "1.2345678901234568e+17"
+ },
+ {
+  "function": "repr",
+  "input": -0.0,
+  "output": "-0.0"
+ },
+ {
+  "function": "repr",
+  "input": null,
+  "output": "None"
+ },
+ {
+  "function": "repr",
+  "input": true,
+  "output": "True"
+ },
+ {
+  "function": "repr",
+  "input": false,
+  "output": "False"
+ },
+ {
+  "function": "repr",
+  "input": [
+   1,
+   "a",
+   null
+  ],
+  "output": "[1, 'a', None]"
+ },
+ {
+  "function": "repr",
+  "input": {
+   "a": [
+    1.0,
+    true
+   ],
+   "b": null
+  },
+  "output": "{'a': [1.0, True], 'b': None}"
+ },
+ {
+  "function": "repr",
+  "input": {
+   "k": {
+    "z": "\u20ac",
+    "y": [
+     null,
+     false
+    ]
+   }
+  },
+  "output": "{'k': {'z': '\u20ac', 'y': [None, False]}}"
+ },
+ {
+  "function": "json.dumps",
+  "input": "plain",
+  "output": "\"plain\""
+ },
+ {
+  "function": "json.dumps",
+  "input": "it's",
+  "output": "\"it's\""
+ },
+ {
+  "function": "json.dumps",
+  "input": "say \"hi\"",
+  "output": "\"say \\\"hi\\\"\""
+ },
+ {
+  "function": "json.dumps",
+  "input": "it's \"both\"",
+  "output": "\"it's \\\"both\\\"\""
+ },
+ {
+  "function": "json.dumps",
+  "input": "back\\slash",
+  "output": "\"back\\\\slash\""
+ },
+ {
+  "function": "json.dumps",
+  "input": "line\nbreak",
+  "output": "\"line\\nbreak\""
+ },
+ {
+  "function": "json.dumps",
+  "input": "tab\there",
+  "output": "\"tab\\there\""
+ },
+ {
+  "function": "json.dumps",
+  "input": "\u20ac5",
+  "output": "\"\\u20ac5\""
+ },
+ {
+  "function": "json.dumps",
+  "input": "zero\u200bwidth",
+  "output": "\"zero\\u200bwidth\""
+ },
+ {
+  "function": "json.dumps",
+  "input": "smile \ud83d\ude00 end",
+  "output": "\"smile \\ud83d\\ude00 end\""
+ },
+ {
+  "function": "json.dumps",
+  "input": 1.0,
+  "output": "1.0"
+ },
+ {
+  "function": "json.dumps",
+  "input": 0.1,
+  "output": "0.1"
+ },
+ {
+  "function": "json.dumps",
+  "input": 5.7,
+  "output": "5.7"
+ },
+ {
+  "function": "json.dumps",
+  "input": 1e+16,
+  "output": "1e+16"
+ },
+ {
+  "function": "json.dumps",
+  "input": 1e-05,
+  "output": "1e-05"
+ },
+ {
+  "function": "json.dumps",
+  "input": 0.0001,
+  "output": "0.0001"
+ },
+ {
+  "function": "json.dumps",
+  "input": 1.2345678901234568e+17,
+  "output": "1.2345678901234568e+17"
+ },
+ {
+  "function": "json.dumps",
+  "input": -0.0,
+  "output": "-0.0"
+ },
+ {
+  "function": "json.dumps",
+  "input": null,
+  "output": "null"
+ },
+ {
+  "function": "json.dumps",
+  "input": true,
+  "output": "true"
+ },
+ {
+  "function": "json.dumps",
+  "input": {
+   "title": "Revenue (\u20acm)",
+   "categories": [
+    "Q1",
+    "Q2"
+   ],
+   "series": [
+    {
+     "name": "Revenue (\u20acm)",
+     "values": [
+      1.5,
+      2.0,
+      null
+     ]
+    }
+   ]
+  },
+  "output": "{\"title\": \"Revenue (\\u20acm)\", \"categories\": [\"Q1\", \"Q2\"], \"series\": [{\"name\": \"Revenue (\\u20acm)\", \"values\": [1.5, 2.0, null]}]}"
+ },
+ {
+  "function": "json.dumps",
+  "input": [
+   1,
+   "a",
+   null
+  ],
+  "output": "[1, \"a\", null]"
+ },
+ {
+  "function": "json.dumps",
+  "input": {
+   "a": [
+    1.0,
+    true
+   ],
+   "b": null
+  },
+  "output": "{\"a\": [1.0, true], \"b\": null}"
+ },
+ {
+  "function": "json.dumps",
+  "input": {
+   "k": {
+    "z": "\u20ac",
+    "y": [
+     null,
+     false
+    ]
+   }
+  },
+  "output": "{\"k\": {\"z\": \"\\u20ac\", \"y\": [null, false]}}"
+ },
+ {
+  "function": "round",
+  "input": {
+   "x": 0.03125,
+   "ndigits": 4
+  },
+  "output": 0.0312
+ },
+ {
+  "function": "round",
+  "input": {
+   "x": 0.96775,
+   "ndigits": 4
+  },
+  "output": 0.9677
+ },
+ {
+  "function": "round",
+  "input": {
+   "x": 0.2376,
+   "ndigits": 4
+  },
+  "output": 0.2376
+ },
+ {
+  "function": "round",
+  "input": {
+   "x": 5.666666666666667,
+   "ndigits": 1
+  },
+  "output": 5.7
+ },
+ {
+  "function": "round",
+  "input": {
+   "x": 6.25,
+   "ndigits": 1
+  },
+  "output": 6.2
+ },
+ {
+  "function": "round",
+  "input": {
+   "x": 6.35,
+   "ndigits": 1
+  },
+  "output": 6.3
+ },
+ {
+  "function": "round",
+  "input": {
+   "x": 2.5,
+   "ndigits": null
+  },
+  "output": 2
+ },
+ {
+  "function": "round",
+  "input": {
+   "x": 3.5,
+   "ndigits": null
+  },
+  "output": 4
+ },
+ {
+  "function": "round",
+  "input": {
+   "x": 20.8,
+   "ndigits": null
+  },
+  "output": 21
+ },
+ {
+  "function": "round",
+  "input": {
+   "x": -2.5,
+   "ndigits": null
+  },
+  "output": -2
+ },
+ {
+  "function": "format",
+  "input": {
+   "x": 0.125,
+   "spec": ".2f"
+  },
+  "output": "0.12"
+ },
+ {
+  "function": "format",
+  "input": {
+   "x": 0.375,
+   "spec": ".2f"
+  },
+  "output": "0.38"
+ },
+ {
+  "function": "format",
+  "input": {
+   "x": 0.4525,
+   "spec": ".2f"
+  },
+  "output": "0.45"
+ },
+ {
+  "function": "format",
+  "input": {
+   "x": 0.97,
+   "spec": ".2f"
+  },
+  "output": "0.97"
+ },
+ {
+  "function": "format",
+  "input": {
+   "x": 22.5,
+   "spec": ".0f"
+  },
+  "output": "22"
+ },
+ {
+  "function": "format",
+  "input": {
+   "x": 23.5,
+   "spec": ".0f"
+  },
+  "output": "24"
+ },
+ {
+  "function": "format",
+  "input": {
+   "x": 73.0,
+   "spec": ".0f"
+  },
+  "output": "73"
+ },
+ {
+  "function": "str.split",
+  "input": "a\u001cb",
+  "output": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "function": "str.strip",
+  "input": "a\u001cb",
+  "output": "a\u001cb"
+ },
+ {
+  "function": "str.split",
+  "input": "a\u0085b",
+  "output": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "function": "str.strip",
+  "input": "a\u0085b",
+  "output": "a\u0085b"
+ },
+ {
+  "function": "str.split",
+  "input": "\u00a0a\u00a0",
+  "output": [
+   "a"
+  ]
+ },
+ {
+  "function": "str.strip",
+  "input": "\u00a0a\u00a0",
+  "output": "a"
+ },
+ {
+  "function": "str.split",
+  "input": "\ufeffa\ufeff",
+  "output": [
+   "\ufeffa\ufeff"
+  ]
+ },
+ {
+  "function": "str.strip",
+  "input": "\ufeffa\ufeff",
+  "output": "\ufeffa\ufeff"
+ },
+ {
+  "function": "str.split",
+  "input": "a\u3000b",
+  "output": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "function": "str.strip",
+  "input": "a\u3000b",
+  "output": "a\u3000b"
+ },
+ {
+  "function": "str.split",
+  "input": " \t\n\r\u000b\f a b \u001c",
+  "output": [
+   "a",
+   "b"
+  ]
+ },
+ {
+  "function": "str.strip",
+  "input": " \t\n\r\u000b\f a b \u001c",
+  "output": "a b"
+ },
+ {
+  "function": "str.split",
+  "input": "a  b\tc\nd",
+  "output": [
+   "a",
+   "b",
+   "c",
+   "d"
+  ]
+ },
+ {
+  "function": "str.strip",
+  "input": "a  b\tc\nd",
+  "output": "a  b\tc\nd"
+ },
+ {
+  "function": "sentence_split",
+  "input": "One.\u001cTwo. Three",
+  "output": [
+   "One.",
+   "Two.",
+   "Three"
+  ]
+ },
+ {
+  "function": "sentence_split",
+  "input": "One.\u00a0Two.",
+  "output": [
+   "One.",
+   "Two."
+  ]
+ },
+ {
+  "function": "sentence_split",
+  "input": "One.\ufeffTwo.",
+  "output": [
+   "One.\ufeffTwo."
+  ]
+ },
+ {
+  "function": "sentence_split",
+  "input": "Really?! Yes.",
+  "output": [
+   "Really?!",
+   "Yes."
+  ]
+ },
+ {
+  "function": "sentence_split",
+  "input": "Ends here. ",
+  "output": [
+   "Ends here."
+  ]
+ },
+ {
+  "function": "sentence_split",
+  "input": "A.  B.\n\nC!",
+  "output": [
+   "A.",
+   "B.",
+   "C!"
+  ]
+ },
+ {
+  "function": "_verbatim",
+  "input": null,
+  "output": "None"
+ },
+ {
+  "function": "_verbatim",
+  "input": true,
+  "output": "True"
+ },
+ {
+  "function": "_verbatim",
+  "input": 10.0,
+  "output": "10.0"
+ },
+ {
+  "function": "_verbatim",
+  "input": [
+   1.0,
+   null
+  ],
+  "output": "[1.0, None]"
+ },
+ {
+  "function": "_verbatim",
+  "input": "abc",
+  "output": "abc"
+ }
+]
