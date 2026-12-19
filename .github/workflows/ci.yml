@@ -11,11 +11,11 @@ on:
 permissions:
   contents: read
 
-# If a new commit is pushed to the same pull request, stop the older run
-# instead of letting runs pile up.
+# A newer push to the same pull request stops the older run, so runs do not
+# pile up. Runs on main are never stopped, so every merge gets a result.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   checks:
