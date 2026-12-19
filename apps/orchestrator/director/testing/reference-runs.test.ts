@@ -74,3 +74,58 @@ test('the input decks and the case files load', async () => {
   assert.ok((await readFunctionCases()).length > 0);
   assert.ok((await readPythonTextCases()).length > 0);
 });
+
+const EXPECTED_FUNCTION_CASE_COUNTS = {
+  scene_target_seconds: 8,
+  derive_target_duration: 4,
+  trim_to_word_budget: 6,
+  padded_bbox: 5,
+  build_focus_order: 7,
+  _normalize_scene_groups: 9,
+};
+
+const EXPECTED_PYTHON_TEXT_CASE_COUNTS = {
+  sanitize_for_prompt: 6,
+  repr: 24,
+  'json.dumps': 24,
+  round: 10,
+  format: 7,
+  'str.split': 7,
+  'str.strip': 7,
+  sentence_split: 6,
+  _verbatim: 5,
+};
+
+function countByFunction(cases: { function: string }[]): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const oneCase of cases) {
+    counts[oneCase.function] = (counts[oneCase.function] ?? 0) + 1;
+  }
+  return counts;
+}
+
+test('the function cases have the pinned functions and counts', async () => {
+  assert.deepStrictEqual(countByFunction(await readFunctionCases()), EXPECTED_FUNCTION_CASE_COUNTS);
+});
+
+test('the Python text cases have the pinned functions and counts', async () => {
+  assert.deepStrictEqual(countByFunction(await readPythonTextCases()), EXPECTED_PYTHON_TEXT_CASE_COUNTS);
+});
+
+test('every messy VideoPlan has exactly two scenes', async () => {
+  for (const deck of FIXTURE_DECK_NAMES) {
+    const run = await readReferenceRun(deck, 'messy');
+    assert.equal(parseVideoPlan(run.video_plan).scenes.length, 2, deck);
+  }
+});
+
+test("no recorded prompt contains the schema text the reference's gateway appends", async () => {
+  for (const deck of FIXTURE_DECK_NAMES) {
+    for (const scenario of REFERENCE_SCENARIOS) {
+      const run = await readReferenceRun(deck, scenario);
+      for (const call of run.calls) {
+        assert.ok(!call.prompt.includes('Respond with a valid JSON object matching this schema'), `${deck} ${scenario}`);
+      }
+    }
+  }
+});

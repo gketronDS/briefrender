@@ -155,11 +155,11 @@
  {
   "function": "repr",
   "input": [
-   1,
+   1.0,
    "a",
    null
   ],
-  "output": "[1, 'a', None]"
+  "output": "[1.0, 'a', None]"
  },
  {
   "function": "repr",
@@ -309,11 +309,11 @@
  {
   "function": "json.dumps",
   "input": [
-   1,
+   1.0,
    "a",
    null
   ],
-  "output": "[1, \"a\", null]"
+  "output": "[1.0, \"a\", null]"
  },
  {
   "function": "json.dumps",

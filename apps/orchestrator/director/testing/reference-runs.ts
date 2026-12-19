@@ -50,6 +50,8 @@ export interface PythonTextCase {
 // apps/orchestrator/fixtures/reference/, as an absolute path (this file is in director/testing).
 const REFERENCE_DIR: string = fileURLToPath(new URL('../../fixtures/reference/', import.meta.url));
 
+// The loaders below cast with `as`: the files are trusted test data written by the recording
+// script, so their shape is not validated here.
 async function readJsonFile(path: string): Promise<unknown> {
   const jsonText = await readFile(path, 'utf8');
   return JSON.parse(jsonText) as unknown;

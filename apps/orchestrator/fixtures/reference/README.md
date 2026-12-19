@@ -36,3 +36,34 @@ Each `prompt` is exactly what the reference passed to its gateway. The reference
 ## Never edit by hand
 
 All files are written together by one run of the script. To change one, change the script and regenerate every file; a second run into another folder must produce no difference (`diff -r`).
+
+## Case shapes
+
+The case files are lists of `{function, input, output}`. **Number rule: every JSON number in a case is a Python float, so a consumer must treat it as one (`1` in the file means `1.0`; JSON cannot tell them apart), except the integer fields marked "int" below.** The case outputs assume the featurability threshold 0.45 (the reference's `plan.py` takes it from `annotate.py`).
+
+`function-cases.json` (the reference's own functions):
+
+| function | cases | input | output |
+|---|---|---|---|
+| `scene_target_seconds` | 8 | int: number of featured elements (0 to 7) | float |
+| `derive_target_duration` | 4 | list of int featured counts | `[lo, hi]`, floats |
+| `trim_to_word_budget` | 6 | `{text: string, max_words: int}` | string |
+| `padded_bbox` | 5 | `{x, y, w, h}`, floats | `{x, y, w, h}`, floats |
+| `build_focus_order` | 7 | `{elements: [{id, bbox: {x, y, w, h}}], duration: float}` | list of CameraMove dumps (`kind`, `element_id`, `bbox`, `start`, `duration`) |
+| `_normalize_scene_groups` | 9 | `{deck: fixture deck name, annotation: "standard", outline: {outline, scenes: [{unit_ids, featured_element_ids, summary}], dropped_unit_ids}}`; the deck is that fixture's annotated deck from its `standard` run | list of `[unit_ids, featured_element_ids]` |
+
+`python-text-cases.json` (Python built-ins and helpers):
+
+| function | cases | input | output |
+|---|---|---|---|
+| `sanitize_for_prompt` | 6 | `{text: string, max_len: int}` | string |
+| `repr` | 24 | any JSON value (numbers are floats) | string |
+| `json.dumps` | 24 | any JSON value (numbers are floats) | string |
+| `round` | 10 | `{x: float, ndigits: int or null}` | float when `ndigits` is an int; int when it is null (`round(x)`) |
+| `format` | 7 | `{x: float, spec: ".2f" or ".0f"}` | string |
+| `str.split` | 7 | string | list of strings |
+| `str.strip` | 7 | string | string |
+| `sentence_split` | 6 | string (the annotator's `re.split(r"(?<=[.!?])\s+")`, keeping parts where `s.strip()` is non-empty) | list of strings |
+| `_verbatim` | 5 | any JSON value (numbers are floats) | string (`str(v)` unless `v` is a string) |
+
+The recording script fails if a number that should be a float is written as an int.
