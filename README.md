@@ -182,7 +182,7 @@ You need FFmpeg 6.1 or later (`ffmpeg` and `ffprobe` on PATH) built with `libx26
 
 0 when the video was written, 1 when an input could not be read, the plan was refused, or the export failed, and 2 for bad usage.
 
-A refused plan prints `Cannot render: <n> problem(s) found. Nothing was written.` and one line per problem: a scene with no usable duration, a slide with no picture (run `decompose` with LibreOffice installed), a picture path that is not inside the folder, a picture that is missing, not a PNG, or 0 pixels wide or high, a plan made from another deck, characters the font cannot draw, a narration with more cues than its scene has frames, a watermark wider than its corner, or a video over the limits (60 scenes, 600 seconds, 1,000 camera segments). A failed export prints `Export failed: <reason> No video was written.`; the manifest and caption files stay, as they are correct without a video.
+A refused plan prints `Cannot render: <n> problem(s) found. Nothing was written.` and one line per problem: a scene with no usable duration, a slide with no picture (run `decompose` with LibreOffice installed), a picture path that is not inside the folder, a picture that is missing, not a PNG, or 0 pixels wide or high, a plan made from another deck, two scenes with the same id, characters the font cannot draw, a narration with more cues than its scene has frames, a watermark wider than its corner, or a video over the limits (60 scenes, 600 seconds, 1,000 camera segments). A failed export prints `Export failed: <reason> No video was written.`; the manifest and caption files stay, as they are correct without a video.
 
 ### Known differences from the reference (step 3)
 

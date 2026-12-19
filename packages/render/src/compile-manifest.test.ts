@@ -222,6 +222,24 @@ test('a scene showing a unit not in the deck is unknown_unit', () => {
   });
 });
 
+test('two scenes with the same id are duplicate_scene_id, named once', () => {
+  const twice = planWithScene(charts.plan, 1, { id: 'scn_01' });
+  const thrice = planWithScene(twice, 2, { id: 'scn_01' });
+  for (const plan of [twice, thrice]) {
+    assert.deepStrictEqual(onlyIssue(compile({ ...charts, plan })), {
+      code: 'duplicate_scene_id',
+      sceneId: 'scn_01',
+      message: 'Scene "scn_01" appears more than once in plan.json; run the plan step again.',
+    });
+  }
+});
+
+test('a duplicate scene id with a line break is printed on one line', () => {
+  const plan = planWithScene(planWithScene(charts.plan, 0, { id: 'a\nb' }), 1, { id: 'a\nb' });
+  const issue = onlyIssue(compile({ ...charts, plan }));
+  assert.equal(issue.message, 'Scene "a\\nb" appears more than once in plan.json; run the plan step again.');
+});
+
 test('a plan made from another deck is deck_mismatch', () => {
   const plan = { ...structuredClone(charts.plan), deck_id: 'deck_other' };
   const issue = onlyIssue(compile({ ...charts, plan }));

@@ -109,6 +109,19 @@ function checkBounds(plan: VideoPlan): RenderIssue[] {
   return found;
 }
 
+// Stage 2 (with the deck check): every scene id is used once. A repeated id is reported once, where it first repeats.
+function checkSceneIds(plan: VideoPlan): RenderIssue[] {
+  const seenIds = new Set<string>();
+  const repeatedIds = new Set<string>();
+  for (const scene of plan.scenes) {
+    if (seenIds.has(scene.id)) {
+      repeatedIds.add(scene.id);
+    }
+    seenIds.add(scene.id);
+  }
+  return [...repeatedIds].map((sceneId) => issues.duplicateSceneId(sceneId));
+}
+
 // Stage 3a: the scene's picture, from its deck unit's background (D6: no stand-in).
 function resolvePicture(scene: Scene, unit: SourceUnit, input: CompileInput, found: RenderIssue[]): { picture: ScenePicture; pictureRect: Rect } | null {
   const background = unit.background;
@@ -263,10 +276,12 @@ export function compileManifest(input: CompileInput): CompileResult {
     return { status: 'refused', issues: boundIssues };
   }
 
+  // Stage 2: the plan as a whole fits the deck and names each scene once.
   const found: RenderIssue[] = [];
   if (input.plan.deck_id !== input.deck.id) {
     found.push(issues.deckMismatch(input.plan.deck_id, input.deck.id));
   }
+  found.push(...checkSceneIds(input.plan));
 
   const unitsById = new Map(input.deck.units.map((unit) => [unit.id, unit]));
   const resolved: ResolvedScene[] = [];

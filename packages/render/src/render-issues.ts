@@ -16,6 +16,7 @@ export type RenderIssueCode =
   | 'too_long'
   | 'too_complex'
   | 'deck_mismatch'
+  | 'duplicate_scene_id'
   | 'scene_duration_invalid'
   | 'unknown_unit'
   | 'missing_slide_picture'
@@ -33,6 +34,12 @@ export interface RenderIssue {
 }
 
 const SPLIT_ADVICE = 'Split the deck into smaller decks.';
+
+// Text taken from an input file, shown exactly and on one line: JSON.stringify adds quotes and
+// writes a line break, a quote or a control character as an escape.
+function printable(text: string): string {
+  return JSON.stringify(text);
+}
 
 export function noScenes(): RenderIssue {
   return { code: 'no_scenes', sceneId: null, message: 'The plan has no scenes, so there is nothing to render.' };
@@ -59,6 +66,12 @@ export function deckMismatch(planDeckId: string, deckId: string): RenderIssue {
   return { code: 'deck_mismatch', sceneId: null, message };
 }
 
+// The manifest finds scenes and their cues by id, so each id must be used once.
+export function duplicateSceneId(sceneId: string): RenderIssue {
+  const message = `Scene ${printable(sceneId)} appears more than once in plan.json; run the plan step again.`;
+  return { code: 'duplicate_scene_id', sceneId, message };
+}
+
 export function sceneDurationInvalid(sceneId: string, duration: number): RenderIssue {
   const message = `Scene ${sceneId} has no usable duration (${String(duration)}); run the plan step again.`;
   return { code: 'scene_duration_invalid', sceneId, message };
@@ -77,8 +90,7 @@ export function missingSlidePicture(sceneId: string, unitId: string): RenderIssu
 }
 
 export function unsafePicturePath(sceneId: string, unitId: string, path: string): RenderIssue {
-  // JSON.stringify shows the path exactly, quotes and odd characters included.
-  const message = `The picture of slide ${unitId} (${JSON.stringify(path)}) is not a path inside the job folder; refusing to read it.`;
+  const message = `The picture of slide ${unitId} (${printable(path)}) is not a path inside the job folder; refusing to read it.`;
   return { code: 'unsafe_picture_path', sceneId, message };
 }
 

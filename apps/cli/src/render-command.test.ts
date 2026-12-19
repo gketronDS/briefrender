@@ -92,6 +92,22 @@ test('render refuses slides with no pictures and writes nothing', async () => {
   assert.deepStrictEqual((await readdir(folder)).sort(), before);
 });
 
+test('render refuses two scenes with the same id in one plain line and writes nothing', async () => {
+  const folder = await freshJob();
+  const plan = (await readJson(join(folder, 'plan.json'))) as { scenes: { id: string }[] };
+  const [first, second] = plan.scenes;
+  assert.ok(first !== undefined && second !== undefined);
+  second.id = first.id;
+  await writeFile(join(folder, 'plan.json'), JSON.stringify(plan));
+  const before = (await readdir(folder)).sort();
+  const run = await render([folder, '--size', '720p']);
+  assert.equal(run.exitCode, 1);
+  const expected = `Cannot render: 1 problem(s) found. Nothing was written.\n  Scene ${JSON.stringify(first.id)} appears more than once in plan.json; run the plan step again.\n`;
+  assert.equal(run.stderr, expected);
+  assert.equal(run.stdout, '');
+  assert.deepStrictEqual((await readdir(folder)).sort(), before);
+});
+
 test('render without FFmpeg says so and writes no video', async () => {
   const folder = await freshJob();
   const run = await render([folder, '--size', '720p'], { tools: { ffmpeg: join(scratch, 'no-such-ffmpeg') } });
