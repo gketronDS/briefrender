@@ -116,7 +116,7 @@ async function readImagePart(pptx: Uint8Array): Promise<Uint8Array> {
   return new Uint8Array(imageBytes);
 }
 
-test('missing parts and unclassifiable shapes: the notes are optional, the shape is skipped', async () => {
+test('missing or unparseable parts and unclassifiable shapes: the notes are optional, the shape is skipped', async () => {
   const charts = await readFixtureDeck('charts');
   const withoutChart = await build(await withPart(charts, 'ppt/charts/chart1.xml', null), 'edited.pptx');
   assert.deepEqual(
@@ -124,6 +124,15 @@ test('missing parts and unclassifiable shapes: the notes are optional, the shape
     [[1, 2, 'missing_part']],
   );
   assert.match(skippedShapes(withoutChart.deck)[0]?.reason ?? '', /^slide 1 shape 2: .*chart part is missing/);
+
+  // A chart part that cannot be parsed skips its chart; it does not refuse the deck.
+  const unclosedChartPart = (xml: string): string => xml.replace('</c:chartSpace>', '');
+  const withBrokenChart = await build(await withPartText(charts, 'ppt/charts/chart1.xml', unclosedChartPart), 'edited.pptx');
+  assert.deepEqual(
+    skippedShapes(withBrokenChart.deck).map((shape) => [shape.slide, shape.shape_index, shape.code]),
+    [[1, 2, 'invalid_xml']],
+  );
+  assert.match(skippedShapes(withBrokenChart.deck)[0]?.reason ?? '', /^slide 1 shape 2: .*Invalid XML in ppt\/charts\/chart1\.xml/);
 
   const basicShapes = await readFixtureDeck('basic-shapes');
   const withoutNotes = await build(await withPart(basicShapes, 'ppt/notesSlides/notesSlide1.xml', null), 'edited.pptx');
@@ -380,6 +389,21 @@ const BROKEN_DECK_CASES: BrokenDeckCase[] = [
     },
     code: 'invalid_xml',
     message: /slide 2 shape 3: graphic frame has no a:graphicData@uri/,
+  },
+  {
+    name: 'a slide layout that is not well-formed XML',
+    edits: { [LAYOUT_1]: (xml) => xml.replace('</p:sldLayout>', '') },
+    code: 'invalid_xml',
+    message: /slide 1 shape 1: .*Invalid XML in ppt\/slideLayouts\/slideLayout1\.xml/,
+    // Slide 1's title and subtitle both inherit from the layout.
+    skippedCount: 2,
+  },
+  {
+    name: 'a slide part that is not well-formed XML',
+    edits: { [BASIC_SHAPES_SLIDE_2]: (xml) => xml.replace('</p:sld>', '') },
+    code: 'invalid_xml',
+    message: /Invalid XML in ppt\/slides\/slide2\.xml/,
+    refusesDeck: true,
   },
   {
     name: 'a notes slide placeholder type that does not exist',
