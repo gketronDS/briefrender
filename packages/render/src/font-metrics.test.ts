@@ -83,6 +83,17 @@ test('describeCharacters names the first 10 characters and counts the rest', () 
   assert.equal(describeCharacters(characters.slice(0, 10)).endsWith('U+006A j'), true);
 });
 
+// U+0000 is the one control character the font maps, so only the control-character rule
+// keeps it out of a drawn text file (JSON can carry it into narration as \u0000).
+test('U+0000, which the font maps, is still uncovered', async () => {
+  const metrics = await loadCaptionFontMetrics();
+  assert.ok(metrics.advances.has(0), 'the font maps U+0000');
+  const uncovered = uncoveredCharacters('a\u0000b', metrics);
+  assert.deepStrictEqual(uncovered, ['\u0000']);
+  assert.equal(describeCharacters(uncovered), 'U+0000');
+  assert.throws(() => textWidthEm('a\u0000b', metrics), /cannot draw U\+0000/);
+});
+
 test('text that is never drawn measures a missing character as one em', async () => {
   const metrics = await loadCaptionFontMetrics();
   assert.equal(undrawnTextWidthEm('Up 😀', metrics), textWidthEm('Up ', metrics) + 1);

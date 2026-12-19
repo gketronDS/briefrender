@@ -213,6 +213,18 @@ test('the self-check refuses a manifest the contract refuses', () => {
   assert.throws(() => checkCompiledManifest(zeroWide), /width_px/);
 });
 
+test('a slide picture whose sha256 is not 64 hex digits is picture_unreadable', () => {
+  const deck = structuredClone(charts.deck);
+  const unit = deck.units[0];
+  assert.ok(unit !== undefined && unit.background !== null);
+  unit.background = { ...unit.background, sha256: 'xyz' };
+  assert.deepStrictEqual(onlyIssue(compile({ ...charts, deck })), {
+    code: 'picture_unreadable',
+    sceneId: 'scn_01',
+    message: 'The picture of slide unit_1 (assets/unit_1.png) is missing or is not a PNG file; run decompose again.',
+  });
+});
+
 test('a scene showing a unit not in the deck is unknown_unit', () => {
   const issue = onlyIssue(compile({ ...charts, plan: planWithScene(charts.plan, 0, { source_unit_id: 'unit_404' }) }));
   assert.deepStrictEqual(issue, {
@@ -304,6 +316,16 @@ test('61 scenes is too_many_scenes and nothing else', () => {
     sceneId: null,
     message: 'The plan has 61 scenes; at most 60 can be rendered in one video. Split the deck into smaller decks.',
   });
+});
+
+test('exactly 60 scenes is accepted', () => {
+  const plan = planOfScenes(charts.plan, 60, 1, { source_unit_id: 'unit_1' });
+  assert.equal(readyManifest(compile({ ...charts, plan })).scenes.length, 60);
+});
+
+test('exactly 600 seconds is accepted', () => {
+  const plan = planOfScenes(charts.plan, 20, 30, { source_unit_id: 'unit_1' });
+  assert.equal(readyManifest(compile({ ...charts, plan })).total_frames, 18_000);
 });
 
 test('14 scenes of 45 seconds is too_long', () => {

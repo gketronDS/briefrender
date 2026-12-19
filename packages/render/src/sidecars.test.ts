@@ -33,4 +33,6 @@ test('no cues gives a bare WEBVTT header and an empty SRT', () => {
 test('times are formatted and rounded to milliseconds', () => {
   assert.equal(formatVttTime(3_723_004), '01:02:03.004');
   assert.equal(frameToMilliseconds(1), 33);
+  // 2 frames are 66.67 ms: rounded, not cut down, so 67 (floor would give 66).
+  assert.equal(frameToMilliseconds(2), 67);
 });
