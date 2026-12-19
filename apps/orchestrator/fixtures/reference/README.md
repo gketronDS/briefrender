@@ -1,0 +1,69 @@
+# Recorded reference runs for the plan step
+
+These files are what the Python reference produced for each fixture deck. The step 2 parity tests replay them: the TypeScript stages are fed the recorded model replies and must produce the same prompts, the same annotated deck and the same `VideoPlan`.
+
+## Origin
+
+- Repository `aacc`, branch `dev`, commit `6b93724`.
+- Script: `record_plan_reference.py` (Python, not committed; it is kept outside this repository, next to the planning notes for step 2).
+- Command, run from a checkout of the reference at that commit (`<reference checkout>`), with this repository at `<this repository>`:
+
+  ```bash
+  cd <reference checkout> && uv run python <folder holding the script>/record_plan_reference.py \
+      <this repository>/apps/media-executor/fixtures/decks <this repository>/apps/orchestrator/fixtures/reference
+  ```
+
+- Python 3.13.18, pydantic 2.12.5.
+- Input decks: `apps/media-executor/fixtures/decks/<deck>.deck.json`, the same files the TypeScript reads.
+- No model, network or key was used. A stand-in gateway recorded every call and answered from a script.
+
+## Files
+
+- `<deck>.<scenario>.json`: one run of the reference's `annotate_deck` and `plan_deck` (`job_id` is `parity`). It holds `calls` (every gateway call in order), `annotated_deck` and `video_plan`.
+- `function-cases.json`: results of the reference's own planning functions for fixed inputs.
+- `python-text-cases.json`: results of the Python built-ins and helpers whose text behaviour the TypeScript must copy (`repr`, `json.dumps`, `round`, `format`, `str.split`, and so on).
+
+## Scenarios
+
+- `standard`: well-behaved replies. One scene per unit, narration that cites real evidence ids.
+- `messy`: the replies a careless model could give. Padded annotation text, an outline that repeats and invents ids, narration that cites unknown evidence ids (so the retry and the plan note run), blank sentences and an over-long reply.
+- `fallback`: an outline with no scenes, so the reference falls back to one scene per featurable unit.
+
+## Prompts are recorded before the gateway adds the schema
+
+Each `prompt` is exactly what the reference passed to its gateway. The reference's real gateway then appends a block of JSON-schema text to it. That block is not recorded here: the TypeScript asks for structured output instead (difference (a) in the README's "Known differences from the reference (step 2)").
+
+## Never edit by hand
+
+All files are written together by one run of the script. To change one, change the script and regenerate every file; a second run into another folder must produce no difference (`diff -r`).
+
+## Case shapes
+
+The case files are lists of `{function, input, output}`. **Number rule: every JSON number in a case is a Python float, so a consumer must treat it as one (`1` in the file means `1.0`; JSON cannot tell them apart), except the integer fields marked "int" below and two outputs that are integers: `round(x)` with no digits, and `derive_target_duration([])`, which is `[0, 0]`.** The case outputs assume the featurability threshold 0.45 (the reference's `plan.py` takes it from `annotate.py`).
+
+`function-cases.json` (the reference's own functions):
+
+| function | cases | input | output |
+|---|---|---|---|
+| `scene_target_seconds` | 8 | int: number of featured elements (0 to 7) | float |
+| `derive_target_duration` | 4 | list of int featured counts | `[lo, hi]`, floats; for `[]` it is `[0, 0]`, ints (Python's `sum([])` is the int 0) |
+| `trim_to_word_budget` | 6 | `{text: string, max_words: int}` | string |
+| `padded_bbox` | 5 | `{x, y, w, h}`, floats | `{x, y, w, h}`, floats |
+| `build_focus_order` | 7 | `{elements: [{id, bbox: {x, y, w, h}}], duration: float}` | list of CameraMove dumps (`kind`, `element_id`, `bbox`, `start`, `duration`) |
+| `_normalize_scene_groups` | 9 | `{deck: fixture deck name, annotation: "standard", outline: {outline, scenes: [{unit_ids, featured_element_ids, summary}], dropped_unit_ids}}`; the deck is that fixture's annotated deck from its `standard` run | list of `[unit_ids, featured_element_ids]` |
+
+`python-text-cases.json` (Python built-ins and helpers):
+
+| function | cases | input | output |
+|---|---|---|---|
+| `sanitize_for_prompt` | 6 | `{text: string, max_len: int}` | string |
+| `repr` | 24 | any JSON value (numbers are floats) | string |
+| `json.dumps` | 24 | any JSON value (numbers are floats) | string |
+| `round` | 10 | `{x: float, ndigits: int or null}` | float when `ndigits` is an int; int when it is null (`round(x)`) |
+| `format` | 7 | `{x: float, spec: ".2f" or ".0f"}` | string |
+| `str.split` | 7 | string | list of strings |
+| `str.strip` | 7 | string | string |
+| `sentence_split` | 6 | string (the annotator's `re.split(r"(?<=[.!?])\s+")`, keeping parts where `s.strip()` is non-empty) | list of strings |
+| `_verbatim` | 5 | any JSON value (numbers are floats) | string (`str(v)` unless `v` is a string) |
+
+The recording script fails if a number that should be a float is written as an int.

@@ -1,0 +1,27 @@
+// The one error type for a deck that cannot be read. A deck file is untrusted
+// input, so every way it can be refused has a code that callers can branch on
+// and a plain message that can be shown to the person who uploaded it.
+
+export type DeckReadErrorCode =
+  | 'not_a_zip'
+  | 'corrupt_zip'
+  | 'too_large'
+  | 'unsafe_path'
+  | 'forbidden_xml'
+  | 'invalid_xml'
+  | 'missing_part'
+  | 'unsupported_chart'
+  | 'unsupported_content'
+  | 'unembedded_picture';
+
+export class DeckReadError extends Error {
+  readonly code: DeckReadErrorCode;
+
+  // `options.cause` carries a library's technical reason (yauzl, zlib,
+  // xmldom), so `message` can stay plain enough to show to a person.
+  constructor(code: DeckReadErrorCode, message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = 'DeckReadError';
+    this.code = code;
+  }
+}

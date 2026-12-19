@@ -1,0 +1,5 @@
+`deck.v1.json` is a byte copy of `packages/shared-types/tests/golden/deck.v1.json` from the `aacc` repository, branch `dev`, at commit 6b93724. It is the Python reference's golden `Deck` document, used to prove that the zod `Deck` contract reads and writes the same shape. Never edit it; if the contract and this file disagree, the contract is wrong.
+
+`videoplan.v1.json` is a byte copy of `packages/shared-types/tests/golden/videoplan.v1.json` from the `aacc` repository, branch `dev`, at commit 6b93724. It is the Python reference's golden `VideoPlan` document, used to prove that the zod `VideoPlan` contract reads and writes the same shape. Never edit it; if the contract and this file disagree, the contract is wrong.
+
+`videoplan.vFUTURE.json` is a byte copy of `packages/shared-types/tests/golden/videoplan.vFUTURE.json` from the same repository and commit. It is a plan written by a newer writer (unknown fields at every level, an unknown element kind and an unknown move kind), used to prove that those fields survive a read and write. Never edit it.

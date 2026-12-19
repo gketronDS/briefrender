@@ -1,0 +1,78 @@
+{
+  "schema_version": 1,
+  "revision": 7,
+  "id": "plan-01J0FUTUREWRITER00000000AA",
+  "job_id": "660e8400-e29b-41d4-a716-446655440111",
+  "deck_id": "deck-01HZX3V9K7Q8R2T4W6Y8A0C2E4",
+  "theme": {
+    "palette": "aurora",
+    "font_stack": ["Inter", "system-ui"],
+    "motion_profile": {"style": "springy", "stiffness": 0.8}
+  },
+  "captions_enabled": true,
+  "scenes": [
+    {
+      "id": "scene-1",
+      "source_unit_id": "unit-1",
+      "background": null,
+      "element_ids": ["el-chart-1"],
+      "transition": {"kind": "morph", "duration": 0.4},
+      "narration": {
+        "text": "APAC revenue reached 42 million dollars.",
+        "evidence_refs": ["ev-1"],
+        "duration": 4.0,
+        "audio": null,
+        "emotion": "confident",
+        "ssml_overrides": [{"start": 0, "end": 4, "prosody": "slow"}]
+      },
+      "focus_order": [
+        {
+          "kind": "orbit",
+          "element_id": "el-chart-1",
+          "bbox": {"x": 0.1, "y": 0.2, "w": 0.6, "h": 0.5, "rotation_deg": 15.0},
+          "start": 0.0,
+          "duration": 2.5,
+          "easing": "cubic-bezier(0.4, 0, 0.2, 1)"
+        },
+        {"kind": "hold", "element_id": null, "bbox": null, "start": 2.5, "duration": 1.5}
+      ],
+      "duration": 4.0
+    }
+  ],
+  "outline": "Single-scene future plan.",
+  "voice_id": "voice-nova-v3",
+  "resolution": [3840, 2160],
+  "total_duration": 4.0,
+  "fact_check": {
+    "passed": true,
+    "unsupported_claims": [],
+    "questions": [],
+    "confidence_calibration": {"method": "isotonic", "score": 0.97}
+  },
+  "elements": {
+    "el-chart-1": {
+      "id": "el-chart-1",
+      "kind": "hologram_chart",
+      "bbox": {"x": 0.1, "y": 0.2, "w": 0.6, "h": 0.5},
+      "z_order": 1,
+      "source_ref": {"slide": 1, "shape_id": 7},
+      "content_hash": "c1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2",
+      "raster": null,
+      "text": null,
+      "table": null,
+      "native_chart": null,
+      "analysis": null,
+      "evidence": [
+        {
+          "id": "ev-1",
+          "kind": "voxel_sample",
+          "text": "42",
+          "locator": {"voxel": [3, 1, 4]},
+          "provenance_score": 0.99
+        }
+      ],
+      "featurability": 0.95,
+      "depth_layers": [{"z": 0.1, "asset": null}, {"z": 0.7, "asset": null}]
+    }
+  }
+}

@@ -1,0 +1,391 @@
+{
+  "schema_version": 1,
+  "revision": 0,
+  "id": "deck_846438d59be27cdc",
+  "source": {
+    "format": "pptx",
+    "filename": "charts.pptx",
+    "sha256": "846438d59be27cdcb2bb0fa01a2cff50f72d5b943c5b831af9165872810ab25e"
+  },
+  "units": [
+    {
+      "id": "unit_1",
+      "index": 1,
+      "kind": "slide",
+      "background": null,
+      "element_ids": [
+        "el_1_1",
+        "el_1_2"
+      ],
+      "text_context": "Revenue vs cost",
+      "speaker_notes": ""
+    },
+    {
+      "id": "unit_2",
+      "index": 2,
+      "kind": "slide",
+      "background": null,
+      "element_ids": [
+        "el_2_1",
+        "el_2_2"
+      ],
+      "text_context": "",
+      "speaker_notes": ""
+    },
+    {
+      "id": "unit_3",
+      "index": 3,
+      "kind": "slide",
+      "background": null,
+      "element_ids": [
+        "el_3_1",
+        "el_3_2",
+        "el_3_3",
+        "el_3_4"
+      ],
+      "text_context": "",
+      "speaker_notes": ""
+    }
+  ],
+  "elements": {
+    "el_1_1": {
+      "id": "el_1_1",
+      "kind": "text",
+      "bbox": {
+        "x": 0.075,
+        "y": 0.04,
+        "w": 0.45,
+        "h": 0.10666666666666667
+      },
+      "z_order": 0,
+      "source_ref": {
+        "slide": 1,
+        "shape_id": 2
+      },
+      "content_hash": "a9c9b504f18fb009f494255e0204d79fd0dc2bfca51765b2cbc90f1c1146e326",
+      "raster": null,
+      "text": "Revenue vs cost",
+      "table": null,
+      "native_chart": null,
+      "analysis": null,
+      "evidence": [],
+      "featurability": null
+    },
+    "el_1_2": {
+      "id": "el_1_2",
+      "kind": "chart",
+      "bbox": {
+        "x": 0.075,
+        "y": 0.17333333333333334,
+        "w": 0.75,
+        "h": 0.7333333333333333
+      },
+      "z_order": 1,
+      "source_ref": {
+        "slide": 1,
+        "shape_id": 3
+      },
+      "content_hash": "a2fed9c07a5f56f5533293dbb771471ec5281a05feb0c4b30b51851368c60c32",
+      "raster": null,
+      "text": null,
+      "table": null,
+      "native_chart": {
+        "chart_type": "COLUMN_CLUSTERED",
+        "series": [
+          {
+            "name": "Revenue",
+            "values": [
+              10.0,
+              20.0,
+              30.0,
+              40.0
+            ]
+          },
+          {
+            "name": "Cost",
+            "values": [
+              8.0,
+              12.5,
+              null,
+              30.0
+            ]
+          }
+        ],
+        "categories": [
+          "Q1",
+          "Q2",
+          "Q3",
+          "Q4"
+        ],
+        "axis_titles": {
+          "category": "Quarter",
+          "value": "Revenue (€m)"
+        }
+      },
+      "analysis": null,
+      "evidence": [],
+      "featurability": null
+    },
+    "el_2_1": {
+      "id": "el_2_1",
+      "kind": "chart",
+      "bbox": {
+        "x": 0.0375,
+        "y": 0.13333333333333333,
+        "w": 0.45,
+        "h": 0.6666666666666666
+      },
+      "z_order": 0,
+      "source_ref": {
+        "slide": 2,
+        "shape_id": 2
+      },
+      "content_hash": "f5ab5699133b43a579027a1def4f693195b530a9b15e2f32b74aee4cfead1f5e",
+      "raster": null,
+      "text": null,
+      "table": null,
+      "native_chart": {
+        "chart_type": "LINE_MARKERS",
+        "series": [
+          {
+            "name": "Visitors",
+            "values": [
+              1200.0,
+              null,
+              1800.0
+            ]
+          }
+        ],
+        "categories": [
+          "Jan",
+          "Feb",
+          "Mar"
+        ],
+        "axis_titles": {
+          "category": null,
+          "value": null
+        }
+      },
+      "analysis": null,
+      "evidence": [],
+      "featurability": null
+    },
+    "el_2_2": {
+      "id": "el_2_2",
+      "kind": "chart",
+      "bbox": {
+        "x": 0.51,
+        "y": 0.13333333333333333,
+        "w": 0.45,
+        "h": 0.6666666666666666
+      },
+      "z_order": 1,
+      "source_ref": {
+        "slide": 2,
+        "shape_id": 3
+      },
+      "content_hash": "9b8d0fa95a35e199b067dfa3cf15f2ab0e4c135a29453e6a08a487643a714c9c",
+      "raster": null,
+      "text": null,
+      "table": null,
+      "native_chart": {
+        "chart_type": "PIE",
+        "series": [
+          {
+            "name": "Share",
+            "values": [
+              0.5,
+              0.3,
+              0.2
+            ]
+          }
+        ],
+        "categories": [
+          "North",
+          "South",
+          "East"
+        ],
+        "axis_titles": {
+          "category": null,
+          "value": null
+        }
+      },
+      "analysis": null,
+      "evidence": [],
+      "featurability": null
+    },
+    "el_3_1": {
+      "id": "el_3_1",
+      "kind": "chart",
+      "bbox": {
+        "x": 0.0375,
+        "y": 0.06666666666666667,
+        "w": 0.45,
+        "h": 0.4
+      },
+      "z_order": 0,
+      "source_ref": {
+        "slide": 3,
+        "shape_id": 2
+      },
+      "content_hash": "559bf5210f0c0fd852e50880f4c62fdcf3b81ff255dbb51eb35701596c2fe636",
+      "raster": null,
+      "text": null,
+      "table": null,
+      "native_chart": {
+        "chart_type": "XY_SCATTER",
+        "series": [
+          {
+            "name": "Trial",
+            "values": [
+              2.5,
+              3.1,
+              4.8
+            ]
+          }
+        ],
+        "categories": [],
+        "axis_titles": {
+          "category": null,
+          "value": null
+        }
+      },
+      "analysis": null,
+      "evidence": [],
+      "featurability": null
+    },
+    "el_3_2": {
+      "id": "el_3_2",
+      "kind": "chart",
+      "bbox": {
+        "x": 0.51,
+        "y": 0.06666666666666667,
+        "w": 0.45,
+        "h": 0.4
+      },
+      "z_order": 1,
+      "source_ref": {
+        "slide": 3,
+        "shape_id": 3
+      },
+      "content_hash": "cb784249a61761b4119fcaec6ef2a522ebceb15581d987e2cc2732410c591562",
+      "raster": null,
+      "text": null,
+      "table": null,
+      "native_chart": {
+        "chart_type": "BAR_STACKED_100",
+        "series": [
+          {
+            "name": "Left",
+            "values": [
+              3.0,
+              1.0
+            ]
+          },
+          {
+            "name": "Right",
+            "values": [
+              1.0,
+              3.0
+            ]
+          }
+        ],
+        "categories": [
+          "A",
+          "B"
+        ],
+        "axis_titles": {
+          "category": null,
+          "value": null
+        }
+      },
+      "analysis": null,
+      "evidence": [],
+      "featurability": null
+    },
+    "el_3_3": {
+      "id": "el_3_3",
+      "kind": "chart",
+      "bbox": {
+        "x": 0.0375,
+        "y": 0.5066666666666667,
+        "w": 0.45,
+        "h": 0.4
+      },
+      "z_order": 2,
+      "source_ref": {
+        "slide": 3,
+        "shape_id": 4
+      },
+      "content_hash": "9eb42f932983fe9748bc960822e93b3da5ea66abdf29fbeeadac7960728223bd",
+      "raster": null,
+      "text": null,
+      "table": null,
+      "native_chart": {
+        "chart_type": "AREA",
+        "series": [
+          {
+            "name": "Output",
+            "values": [
+              5.0,
+              7.0
+            ]
+          }
+        ],
+        "categories": [
+          "2024",
+          "2025"
+        ],
+        "axis_titles": {
+          "category": null,
+          "value": null
+        }
+      },
+      "analysis": null,
+      "evidence": [],
+      "featurability": null
+    },
+    "el_3_4": {
+      "id": "el_3_4",
+      "kind": "chart",
+      "bbox": {
+        "x": 0.51,
+        "y": 0.5066666666666667,
+        "w": 0.45,
+        "h": 0.4
+      },
+      "z_order": 3,
+      "source_ref": {
+        "slide": 3,
+        "shape_id": 5
+      },
+      "content_hash": "41f75ec4726d89ceb05fb71a6bb1e54155e83ff3cae2f9f060a21a6866268161",
+      "raster": null,
+      "text": null,
+      "table": null,
+      "native_chart": {
+        "chart_type": "DOUGHNUT",
+        "series": [
+          {
+            "name": "Answer",
+            "values": [
+              60.0,
+              40.0
+            ]
+          }
+        ],
+        "categories": [
+          "Yes",
+          "No"
+        ],
+        "axis_titles": {
+          "category": null,
+          "value": null
+        }
+      },
+      "analysis": null,
+      "evidence": [],
+      "featurability": null
+    }
+  }
+}

@@ -1,0 +1,292 @@
+// These tests run the real command in a child process, the way a person would,
+// and look only at its exit code, its two output streams and the files it wrote.
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { rezipWith } from '../../media-executor/src/testing/stored-zip.ts';
+import { fixtureDeckPath, readFixtureDeck, readReferenceDeckJson } from '../../media-executor/src/testing/fixture-decks.ts';
+
+const MAIN_TS_PATH = fileURLToPath(new URL('./main.ts', import.meta.url));
+const USAGE_LINE = 'Usage: npm run cli -- decompose <deck.pptx> --out <folder> [--skip-slide-images]';
+
+interface CliRun {
+  exitCode: number;
+  stdout: string;
+  stderr: string;
+}
+
+// Starts the command as its own process. A non-zero exit is a normal result here.
+// `cwd` is the folder the command runs in (by default this process's own).
+function runCommand(args: string[], env?: NodeJS.ProcessEnv, cwd?: string): Promise<CliRun> {
+  return new Promise((resolve, reject) => {
+    const options = { env: env ?? process.env, cwd: cwd ?? process.cwd(), timeout: 180_000 };
+    execFile(process.execPath, [MAIN_TS_PATH, ...args], options, (error, stdout, stderr) => {
+      if (error === null) {
+        resolve({ exitCode: 0, stdout, stderr });
+      } else if (typeof error.code === 'number') {
+        resolve({ exitCode: error.code, stdout, stderr });
+      } else {
+        reject(error);
+      }
+    });
+  });
+}
+
+// Gives the test a fresh folder and removes it afterwards, also when the test fails.
+async function withTempDir(run: (tempDir: string) => Promise<void>): Promise<void> {
+  const tempDir = await mkdtemp(join(tmpdir(), 'briefrender-cli-'));
+  try {
+    await run(tempDir);
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+}
+
+// The few deck.json fields these tests look at.
+interface AssetFields {
+  path: string;
+  sha256: string;
+}
+interface WrittenDeck {
+  units: { id: string; background: AssetFields | null }[];
+  elements: Record<string, { raster: AssetFields | null }>;
+}
+
+async function readWrittenDeck(path: string): Promise<WrittenDeck> {
+  return JSON.parse(await readFile(path, 'utf8')) as WrittenDeck;
+}
+
+test('decompose writes deck.json equal to the reference and every asset it names', async () => {
+  await withTempDir(async (tempDir) => {
+    const outputDir = join(tempDir, 'out');
+    const run = await runCommand(['decompose', fixtureDeckPath('basic-shapes'), '--out', outputDir, '--skip-slide-images']);
+
+    assert.equal(run.exitCode, 0, run.stderr);
+    const deckJson = await readWrittenDeck(join(outputDir, 'deck.json'));
+    assert.deepEqual(deckJson, await readReferenceDeckJson('basic-shapes'));
+
+    const rasters = Object.values(deckJson.elements)
+      .map((element) => element.raster)
+      .filter((raster) => raster !== null);
+    assert.ok(rasters.length > 0, 'the fixture has at least one picture');
+    for (const raster of rasters) {
+      const assetBytes = await readFile(join(outputDir, raster.path));
+      assert.equal(createHash('sha256').update(assetBytes).digest('hex'), raster.sha256);
+    }
+    assert.match(run.stdout, /Slide images: skipped/);
+  });
+});
+
+test('decompose with slide images gives every unit a background file', async () => {
+  await withTempDir(async (tempDir) => {
+    const outputDir = join(tempDir, 'out');
+    const run = await runCommand(['decompose', fixtureDeckPath('charts'), '--out', outputDir]);
+
+    assert.equal(run.exitCode, 0, run.stderr);
+    assert.match(run.stdout, /Slide images: rendered 3 at 1920x1080/);
+    const deckJson = await readWrittenDeck(join(outputDir, 'deck.json'));
+    assert.equal(deckJson.units.length, 3);
+    for (const unit of deckJson.units) {
+      assert.ok(unit.background !== null, `${unit.id} has a background`);
+      assert.ok(existsSync(join(outputDir, unit.background.path)), `${unit.background.path} exists`);
+    }
+  });
+});
+
+test('without LibreOffice on PATH the deck is still written and the reason is printed', async () => {
+  await withTempDir(async (tempDir) => {
+    const outputDir = join(tempDir, 'out');
+    // PATH is one empty folder, so neither soffice nor pdftoppm can be found
+    // wherever they are installed. The command itself still starts, because
+    // runCommand starts node by its absolute path, not through PATH.
+    const emptyFolder = join(tempDir, 'empty-path');
+    await mkdir(emptyFolder);
+    const run = await runCommand(['decompose', fixtureDeckPath('charts'), '--out', outputDir], { PATH: emptyFolder });
+
+    assert.equal(run.exitCode, 0, run.stderr);
+    assert.ok(existsSync(join(outputDir, 'deck.json')));
+    assert.match(run.stdout, /Slide images: unavailable \(soffice_missing\): LibreOffice \(soffice\) was not found/);
+  });
+});
+
+test('a temporary folder that cannot be used does not stop the deck being written', async () => {
+  await withTempDir(async (tempDir) => {
+    const outputDir = join(tempDir, 'out');
+    const missingTmpdir = join(tempDir, 'no-such-temporary-folder');
+    const run = await runCommand(['decompose', fixtureDeckPath('basic-shapes'), '--out', outputDir], {
+      ...process.env,
+      TMPDIR: missingTmpdir,
+    });
+
+    assert.equal(run.exitCode, 0, run.stderr);
+    assert.ok(existsSync(join(outputDir, 'deck.json')));
+    assert.match(run.stdout, /Slide images: unavailable \(work_folder_failed\): cannot use the temporary folder /);
+    assert.ok(!run.stderr.includes('Cannot write output'), run.stderr);
+  });
+});
+
+test('a damaged zip exits 1 with a plain message and no output folder; a PDF exits 2', async () => {
+  await withTempDir(async (tempDir) => {
+    const basicShapes = await readFixtureDeck('basic-shapes');
+    const damagedPath = join(tempDir, 'cut.pptx');
+    await writeFile(damagedPath, basicShapes.slice(0, 1000));
+    const damagedOut = join(tempDir, 'damaged-out');
+    const damagedRun = await runCommand(['decompose', damagedPath, '--out', damagedOut]);
+    assert.equal(damagedRun.exitCode, 1);
+    assert.match(damagedRun.stderr, /^Cannot read deck: /);
+    assert.equal(existsSync(damagedOut), false);
+
+    // A deck refused after its shapes: slide 2's picture is read before its refused notes.
+    const refusedOnLaterShape = await rezipWith(basicShapes, (name, data) => {
+      if (name !== 'ppt/notesSlides/notesSlide1.xml') {
+        return data;
+      }
+      return new TextDecoder().decode(data).replace('type="body"', 'type="dt"');
+    });
+    const refusedPath = join(tempDir, 'refused.pptx');
+    await writeFile(refusedPath, refusedOnLaterShape);
+    const refusedOut = join(tempDir, 'refused-out');
+    const refusedRun = await runCommand(['decompose', refusedPath, '--out', refusedOut, '--skip-slide-images']);
+    assert.equal(refusedRun.exitCode, 1);
+    assert.match(refusedRun.stderr, /^Cannot read deck: /);
+    assert.equal(existsSync(refusedOut), false);
+
+    const pdfPath = join(tempDir, 'doc.pdf');
+    await writeFile(pdfPath, '%PDF-1.7\n');
+    const pdfRun = await runCommand(['decompose', pdfPath, '--out', join(tempDir, 'pdf-out')]);
+    assert.equal(pdfRun.exitCode, 2);
+    assert.match(pdfRun.stderr, /\(detected: pdf\)/);
+  });
+});
+
+test('prints the skipped shapes after the three lines', async () => {
+  await withTempDir(async (tempDir) => {
+    const basicShapes = await readFixtureDeck('basic-shapes');
+    // Slide 2's first shape becomes ink, which cannot be read.
+    const withInk = await rezipWith(basicShapes, (name, data) => {
+      if (name !== 'ppt/slides/slide2.xml') {
+        return data;
+      }
+      return new TextDecoder().decode(data).replace('<p:grpSpPr/>', '<p:grpSpPr/><p:contentPart r:id="rId2"/>');
+    });
+    const deckPath = join(tempDir, 'ink.pptx');
+    await writeFile(deckPath, withInk);
+    const outputDir = join(tempDir, 'out');
+    const run = await runCommand(['decompose', deckPath, '--out', outputDir, '--skip-slide-images']);
+
+    assert.equal(run.exitCode, 0, run.stderr);
+    const lines = run.stdout.split('\n');
+    assert.match(lines[0] ?? '', /^Deck deck_[0-9a-f]{16}: 3 slides, \d+ elements$/);
+    assert.equal(lines[1], `Wrote ${join(outputDir, 'deck.json')}`);
+    assert.equal(lines[2], 'Slide images: skipped');
+    assert.equal(lines[3], 'Skipped 1 shape:');
+    assert.equal(lines[4], '  slide 2 shape 1: ink (p:contentPart) is not supported');
+    assert.equal(lines[5], '');
+  });
+});
+
+test('says "shapes" when more than one shape was skipped', async () => {
+  await withTempDir(async (tempDir) => {
+    const basicShapes = await readFixtureDeck('basic-shapes');
+    // Slide 2 gets two ink shapes, which cannot be read.
+    const withTwoInks = await rezipWith(basicShapes, (name, data) => {
+      if (name !== 'ppt/slides/slide2.xml') {
+        return data;
+      }
+      const twoInks = '<p:contentPart r:id="rId2"/><p:contentPart r:id="rId2"/>';
+      return new TextDecoder().decode(data).replace('<p:grpSpPr/>', `<p:grpSpPr/>${twoInks}`);
+    });
+    const deckPath = join(tempDir, 'two-inks.pptx');
+    await writeFile(deckPath, withTwoInks);
+    const run = await runCommand(['decompose', deckPath, '--out', join(tempDir, 'out'), '--skip-slide-images']);
+
+    assert.equal(run.exitCode, 0, run.stderr);
+    const lines = run.stdout.split('\n');
+    assert.equal(lines[3], 'Skipped 2 shapes:');
+    assert.equal(lines[4], '  slide 2 shape 1: ink (p:contentPart) is not supported');
+    assert.equal(lines[5], '  slide 2 shape 2: ink (p:contentPart) is not supported');
+  });
+});
+
+test('usage errors exit 2 and print the usage line', async () => {
+  await withTempDir(async (tempDir) => {
+    const noOut = await runCommand(['decompose', fixtureDeckPath('basic-shapes')]);
+    assert.equal(noOut.exitCode, 2);
+    assert.ok(noOut.stderr.startsWith(USAGE_LINE), noOut.stderr);
+
+    const unknownCommand = await runCommand(['frobnicate', fixtureDeckPath('basic-shapes'), '--out', join(tempDir, 'out')]);
+    assert.equal(unknownCommand.exitCode, 2);
+    assert.ok(unknownCommand.stderr.startsWith(USAGE_LINE), unknownCommand.stderr);
+    // The usage text shows both commands.
+    assert.ok(unknownCommand.stderr.includes('npm run cli -- plan <folder>'), unknownCommand.stderr);
+
+    // An empty or blank --out (an unset shell variable, say) is bad usage too.
+    // It runs in an empty folder of its own, which must stay empty: nothing
+    // may land in the current folder instead.
+    const workingFolder = join(tempDir, 'working-folder');
+    await mkdir(workingFolder);
+    for (const blankOut of ['', '   ']) {
+      const blankOutRun = await runCommand(['decompose', fixtureDeckPath('basic-shapes'), '--out', blankOut], process.env, workingFolder);
+      assert.equal(blankOutRun.exitCode, 2, JSON.stringify(blankOut));
+      assert.ok(blankOutRun.stderr.startsWith(USAGE_LINE), blankOutRun.stderr);
+      assert.deepEqual(await readdir(workingFolder), [], JSON.stringify(blankOut));
+    }
+  });
+});
+
+test('an unreadable deck path or an unwritable output folder exits 1 with one plain line', async () => {
+  await withTempDir(async (tempDir) => {
+    const missingDeckPath = join(tempDir, 'nope.pptx');
+    const missingOut = join(tempDir, 'missing-out');
+    const missingRun = await runCommand(['decompose', missingDeckPath, '--out', missingOut]);
+    assert.equal(missingRun.exitCode, 1);
+    assert.equal(missingRun.stderr, `Cannot read deck: cannot open ${missingDeckPath} (ENOENT)\n`);
+    assert.equal(existsSync(missingOut), false);
+
+    // --out names an ordinary file, so nothing can be written inside it.
+    const outputIsAFile = join(tempDir, 'not-a-folder');
+    await writeFile(outputIsAFile, 'in the way');
+    const unwritableRun = await runCommand(['decompose', fixtureDeckPath('basic-shapes'), '--out', outputIsAFile, '--skip-slide-images']);
+    assert.equal(unwritableRun.exitCode, 1);
+    assert.ok(unwritableRun.stderr.startsWith('Cannot write output: '), unwritableRun.stderr);
+    assert.equal(unwritableRun.stderr.trimEnd().split('\n').length, 1, unwritableRun.stderr);
+  });
+});
+
+// The plan command in a child process. Its environment holds PATH only: no key, no
+// tracing variable, nothing from this process's own environment.
+async function withChartsDeckFolder(run: (folder: string) => Promise<void>): Promise<void> {
+  await withTempDir(async (tempDir) => {
+    const folder = join(tempDir, 'charts');
+    await mkdir(folder);
+    const deckJson = await readReferenceDeckJson('charts');
+    await writeFile(join(folder, 'deck.json'), JSON.stringify(deckJson, null, 2) + '\n');
+    await run(folder);
+  });
+}
+
+test('plan --preview runs as a command', async () => {
+  await withChartsDeckFolder(async (folder) => {
+    const run = await runCommand(['plan', folder, '--preview'], { PATH: process.env.PATH });
+
+    assert.equal(run.exitCode, 0, run.stderr);
+    assert.ok(run.stdout.includes('Nothing has been sent.'), run.stdout);
+    assert.deepEqual(await readdir(folder), ['deck.json']);
+  });
+});
+
+test('plan with no mode prints the usage and exits 2', async () => {
+  await withChartsDeckFolder(async (folder) => {
+    const run = await runCommand(['plan', folder], { PATH: process.env.PATH });
+
+    assert.equal(run.exitCode, 2);
+    assert.ok(run.stderr.startsWith('Usage: npm run cli -- plan <folder> (--preview | --stand-in | --confirm-cost <digest>)'), run.stderr);
+    assert.ok(run.stderr.includes('npm run cli -- plan <folder> (--preview | --stand-in | --confirm-cost <digest>)'), run.stderr);
+  });
+});

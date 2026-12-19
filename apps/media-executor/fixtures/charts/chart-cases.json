@@ -1,0 +1,467 @@
+[
+  {
+    "chart_xml": "<c:chartSpace xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"><c:chart><c:plotArea><c:barChart><c:barDir val=\"col\"/><c:ser><c:idx val=\"0\"/><c:order val=\"0\"/><c:cat><c:strRef><c:strCache><c:ptCount val=\"3\"/><c:pt idx=\"0\"><c:v/></c:pt><c:pt idx=\"1\"><c:v> </c:v></c:pt><c:pt idx=\"2\"><c:v>a<!--x-->b</c:v></c:pt></c:strCache></c:strRef></c:cat><c:val><c:numRef><c:numCache><c:ptCount val=\"2\"/><c:pt idx=\"1.0\"><c:v> 5 </c:v></c:pt><c:pt idx=\" 0 \"><c:v>1_0</c:v></c:pt></c:numCache></c:numRef></c:val></c:ser></c:barChart></c:plotArea></c:chart></c:chartSpace>",
+    "name": "empty, blank and commented category labels; numeric idx matching; values read by float()",
+    "reference": {
+      "digest": {
+        "axis_titles": {
+          "category": null,
+          "value": null
+        },
+        "categories": [
+          "None",
+          " ",
+          "a"
+        ],
+        "chart_type": "COLUMN_CLUSTERED",
+        "series": [
+          {
+            "name": "",
+            "values": [
+              10.0,
+              5.0
+            ]
+          }
+        ]
+      }
+    }
+  },
+  {
+    "chart_xml": "<c:chartSpace xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"><c:chart><c:plotArea><c:barChart><c:barDir val=\"col\"/><c:ser><c:idx val=\"0\"/><c:order val=\"0\"/><c:tx><c:strRef><c:strCache><c:pt idx=\"0\"><c:v></c:v></c:pt><c:pt idx=\"1\"><c:v>Second</c:v></c:pt></c:strCache></c:strRef></c:tx><c:val><c:numRef><c:numCache><c:ptCount val=\"-1\"/></c:numCache></c:numRef></c:val></c:ser></c:barChart></c:plotArea></c:chart></c:chartSpace>",
+    "name": "series name skips an empty cached point; a negative point count gives no values",
+    "reference": {
+      "digest": {
+        "axis_titles": {
+          "category": null,
+          "value": null
+        },
+        "categories": [],
+        "chart_type": "COLUMN_CLUSTERED",
+        "series": [
+          {
+            "name": "Second",
+            "values": []
+          }
+        ]
+      }
+    }
+  },
+  {
+    "chart_xml": "<c:chartSpace xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"><c:chart><c:plotArea><c:barChart><c:barDir val=\"col\"/><c:ser><c:idx val=\"0\"/><c:order val=\"0\"/><c:cat><c:strRef><c:strCache><c:ptCount val=\"x\"/></c:strCache></c:strRef></c:cat><c:val><c:numRef><c:numCache><c:ptCount val=\" 1_0 \"/><c:pt idx=\"0\"><c:v>inf</c:v></c:pt><c:pt idx=\"1\"><c:v>-nan</c:v></c:pt><c:pt idx=\"2\"><c:v>1e400</c:v></c:pt><c:pt idx=\"3\"><c:v>1.</c:v></c:pt></c:numCache></c:numRef></c:val></c:ser></c:barChart></c:plotArea></c:chart></c:chartSpace>",
+    "name": "non-integer category count gives no categories; inf, nan and overflow are null",
+    "reference": {
+      "digest": {
+        "axis_titles": {
+          "category": null,
+          "value": null
+        },
+        "categories": [],
+        "chart_type": "COLUMN_CLUSTERED",
+        "series": [
+          {
+            "name": "",
+            "values": [
+              null,
+              null,
+              null,
+              1.0,
+              null,
+              null,
+              null,
+              null,
+              null,
+              null
+            ]
+          }
+        ]
+      }
+    }
+  },
+  {
+    "chart_xml": "<c:chartSpace xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"><c:chart><c:plotArea><c:barChart><c:barDir val=\"col\"/><c:ser><c:idx val=\"0\"/><c:order val=\"0\"/><c:val><c:numRef><c:numCache><c:ptCount val=\"1\"/><c:pt idx=\"0\"><c:v/></c:pt></c:numCache></c:numRef></c:val></c:ser></c:barChart></c:plotArea></c:chart></c:chartSpace>",
+    "name": "a value point with an empty c:v fails the deck",
+    "reference": {
+      "raises": "TypeError"
+    }
+  },
+  {
+    "chart_xml": "<c:chartSpace xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"><c:chart><c:plotArea><c:barChart><c:barDir/><c:ser><c:idx val=\"0\"/><c:order val=\"0\"/></c:ser></c:barChart><c:valAx><c:title><c:tx><c:strRef><c:f>x</c:f></c:strRef></c:tx></c:title></c:valAx></c:plotArea></c:chart></c:chartSpace>",
+    "name": "barDir without val is a column chart; a cell-reference axis title reads as empty",
+    "reference": {
+      "digest": {
+        "axis_titles": {
+          "category": "",
+          "value": ""
+        },
+        "categories": [],
+        "chart_type": "COLUMN_CLUSTERED",
+        "series": [
+          {
+            "name": "",
+            "values": []
+          }
+        ]
+      }
+    }
+  },
+  {
+    "chart_xml": "<c:chartSpace xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"><c:chart><c:plotArea><c:barChart><c:ser><c:idx val=\"0\"/><c:order val=\"0\"/></c:ser></c:barChart></c:plotArea></c:chart></c:chartSpace>",
+    "name": "a bar chart without c:barDir fails the deck",
+    "reference": {
+      "raises": "InvalidXmlError"
+    }
+  },
+  {
+    "chart_xml": "<c:chartSpace xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"><c:chart><c:plotArea><c:bubbleChart><c:ser><c:idx val=\"0\"/><c:order val=\"0\"/><c:bubble3D val=\"yes\"/></c:ser></c:bubbleChart></c:plotArea></c:chart></c:chartSpace>",
+    "name": "a c:bubble3D value that is not a boolean fails the deck",
+    "reference": {
+      "raises": "InvalidXmlError"
+    }
+  },
+  {
+    "chart_xml": "<c:chartSpace xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"><c:chart><c:plotArea><c:bubbleChart><c:ser><c:idx val=\"0\"/><c:order val=\"0\"/><c:bubble3D val=\"0\"/><c:yVal><c:numRef><c:numCache><c:ptCount val=\"1\"/><c:pt idx=\"0\"><c:v>4</c:v></c:pt></c:numCache></c:numRef></c:yVal></c:ser></c:bubbleChart></c:plotArea></c:chart></c:chartSpace>",
+    "name": "bubble3D false is a plain bubble chart with values from c:yVal",
+    "reference": {
+      "digest": {
+        "axis_titles": {
+          "category": null,
+          "value": null
+        },
+        "categories": [],
+        "chart_type": "BUBBLE",
+        "series": [
+          {
+            "name": "",
+            "values": [
+              4.0
+            ]
+          }
+        ]
+      }
+    }
+  },
+  {
+    "chart_xml": "<c:chartSpace xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"><c:chart><c:plotArea><c:barChart><c:barDir val=\"col\"/><c:ser><c:idx val=\"0\"/></c:ser></c:barChart></c:plotArea></c:chart></c:chartSpace>",
+    "name": "a series without c:order fails the deck",
+    "reference": {
+      "raises": "InvalidXmlError"
+    }
+  },
+  {
+    "chart_xml": "<c:chartSpace xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"><c:chart><c:plotArea><c:scatterChart><c:scatterStyle val=\"lineMarker\"/><c:ser><c:idx val=\"0\"/><c:order val=\"0\"/><c:xVal/><c:yVal><c:numRef><c:numCache><c:ptCount val=\"1\"/><c:pt idx=\"0\"><c:v>2</c:v></c:pt></c:numCache></c:numRef></c:yVal></c:ser></c:scatterChart><c:valAx><c:title><c:tx><c:rich><a:p><a:r><a:t>X</a:t></a:r><a:br/><a:fld><a:t>F</a:t></a:fld></a:p><a:p/></c:rich></c:tx></c:title></c:valAx><c:valAx><c:title/></c:valAx></c:plotArea></c:chart></c:chartSpace>",
+    "name": "scatter values and two value axes; title text with a line break, a field and an empty paragraph",
+    "reference": {
+      "digest": {
+        "axis_titles": {
+          "category": "X\u000bF\n",
+          "value": ""
+        },
+        "categories": [],
+        "chart_type": "XY_SCATTER_LINES",
+        "series": [
+          {
+            "name": "",
+            "values": [
+              2.0
+            ]
+          }
+        ]
+      }
+    }
+  },
+  {
+    "chart_xml": "<c:chartSpace xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"><c:chart><c:plotArea><c:scatterChart><c:scatterStyle/><c:ser><c:idx val=\"0\"/><c:order val=\"0\"/><c:marker><c:symbol val=\"none\"/></c:marker></c:ser></c:scatterChart></c:plotArea></c:chart></c:chartSpace>",
+    "name": "scatter style without val is XY_SCATTER",
+    "reference": {
+      "digest": {
+        "axis_titles": {
+          "category": null,
+          "value": null
+        },
+        "categories": [],
+        "chart_type": "XY_SCATTER",
+        "series": [
+          {
+            "name": "",
+            "values": []
+          }
+        ]
+      }
+    }
+  },
+  {
+    "chart_xml": "<c:chartSpace xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"><c:chart><c:plotArea><c:scatterChart><c:scatterStyle val=\"smoothMarker\"/><c:ser><c:idx val=\"0\"/><c:order val=\"0\"/><c:marker><c:symbol val=\"none\"/></c:marker></c:ser></c:scatterChart></c:plotArea></c:chart></c:chartSpace>",
+    "name": "smooth scatter without markers",
+    "reference": {
+      "digest": {
+        "axis_titles": {
+          "category": null,
+          "value": null
+        },
+        "categories": [],
+        "chart_type": "XY_SCATTER_SMOOTH_NO_MARKERS",
+        "series": [
+          {
+            "name": "",
+            "values": []
+          }
+        ]
+      }
+    }
+  },
+  {
+    "chart_xml": "<c:chartSpace xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"><c:chart><c:plotArea><c:scatterChart><c:scatterStyle val=\"lineMarker\"/><c:ser><c:idx val=\"0\"/><c:order val=\"0\"/><c:marker><c:symbol val=\"none\"/></c:marker></c:ser></c:scatterChart></c:plotArea></c:chart></c:chartSpace>",
+    "name": "line scatter without markers",
+    "reference": {
+      "digest": {
+        "axis_titles": {
+          "category": null,
+          "value": null
+        },
+        "categories": [],
+        "chart_type": "XY_SCATTER_LINES_NO_MARKERS",
+        "series": [
+          {
+            "name": "",
+            "values": []
+          }
+        ]
+      }
+    }
+  },
+  {
+    "chart_xml": "<c:chartSpace xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"><c:chart><c:plotArea><c:radarChart><c:radarStyle/><c:ser><c:idx val=\"0\"/><c:order val=\"0\"/></c:ser></c:radarChart></c:plotArea></c:chart></c:chartSpace>",
+    "name": "radar style without val is RADAR",
+    "reference": {
+      "digest": {
+        "axis_titles": {
+          "category": null,
+          "value": null
+        },
+        "categories": [],
+        "chart_type": "RADAR",
+        "series": [
+          {
+            "name": "",
+            "values": []
+          }
+        ]
+      }
+    }
+  },
+  {
+    "chart_xml": "<c:chartSpace xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"><c:chart><c:plotArea><c:radarChart><c:radarStyle val=\"marker\"/><c:ser><c:idx val=\"0\"/><c:order val=\"0\"/><c:marker><c:symbol val=\"none\"/></c:marker></c:ser></c:radarChart></c:plotArea></c:chart></c:chartSpace>",
+    "name": "marker radar whose first symbol is none is RADAR",
+    "reference": {
+      "digest": {
+        "axis_titles": {
+          "category": null,
+          "value": null
+        },
+        "categories": [],
+        "chart_type": "RADAR",
+        "series": [
+          {
+            "name": "",
+            "values": []
+          }
+        ]
+      }
+    }
+  },
+  {
+    "chart_xml": "<c:chartSpace xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"><c:chart><c:plotArea><c:lineChart><c:grouping val=\"stacked\"/><c:ser><c:idx val=\"0\"/><c:order val=\"0\"/><c:marker><c:symbol val=\"circle\"/></c:marker></c:ser><c:ser><c:idx val=\"1\"/><c:order val=\"1\"/><c:marker><c:symbol val=\"none\"/></c:marker></c:ser></c:lineChart></c:plotArea></c:chart></c:chartSpace>",
+    "name": "stacked line where any series hides its markers is LINE_STACKED",
+    "reference": {
+      "digest": {
+        "axis_titles": {
+          "category": null,
+          "value": null
+        },
+        "categories": [],
+        "chart_type": "LINE_STACKED",
+        "series": [
+          {
+            "name": "",
+            "values": []
+          },
+          {
+            "name": "",
+            "values": []
+          }
+        ]
+      }
+    }
+  },
+  {
+    "chart_xml": "<c:chartSpace xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"><c:chart><c:plotArea><c:doughnutChart><c:ser><c:idx val=\"0\"/><c:order val=\"0\"/><c:explosion val=\"3\"/></c:ser></c:doughnutChart></c:plotArea></c:chart></c:chartSpace>",
+    "name": "exploded doughnut",
+    "reference": {
+      "digest": {
+        "axis_titles": {
+          "category": null,
+          "value": null
+        },
+        "categories": [],
+        "chart_type": "DOUGHNUT_EXPLODED",
+        "series": [
+          {
+            "name": "",
+            "values": []
+          }
+        ]
+      }
+    }
+  },
+  {
+    "chart_xml": "<c:chartSpace xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"><c:chart><c:plotArea><c:areaChart><c:grouping val=\"clustered\"/></c:areaChart></c:plotArea></c:chart></c:chartSpace>",
+    "name": "an area chart with a clustered grouping fails the deck",
+    "reference": {
+      "raises": "KeyError"
+    }
+  },
+  {
+    "chart_xml": "<c:chartSpace xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"><c:chart><c:plotArea><c:areaChart><c:grouping/></c:areaChart><c:barChart><c:barDir val=\"bar\"/><c:ser><c:idx val=\"0\"/><c:order val=\"2\"/><c:val><c:numRef><c:numCache><c:ptCount val=\"1\"/><c:pt idx=\"0\"><c:v>1</c:v></c:pt></c:numCache></c:numRef></c:val></c:ser><c:ser><c:idx val=\"1\"/><c:order val=\"+1\"/></c:ser></c:barChart></c:plotArea></c:chart></c:chartSpace>",
+    "name": "chart type from the first plot; series ordered by int(c:order) across plots",
+    "reference": {
+      "digest": {
+        "axis_titles": {
+          "category": null,
+          "value": null
+        },
+        "categories": [],
+        "chart_type": "AREA",
+        "series": [
+          {
+            "name": "",
+            "values": []
+          },
+          {
+            "name": "",
+            "values": [
+              1.0
+            ]
+          }
+        ]
+      }
+    }
+  },
+  {
+    "chart_xml": "<c:chartSpace xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"><c:chart><c:plotArea><c:bar3DChart/><c:barChart><c:barDir val=\"col\"/></c:barChart></c:plotArea></c:chart></c:chartSpace>",
+    "name": "a 3D bar plot with no series fails the deck",
+    "reference": {
+      "raises": "AttributeError"
+    }
+  },
+  {
+    "chart_xml": "<c:chartSpace xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"><c:chart><c:plotArea><c:barChart><c:barDir val=\"col\"/></c:barChart><c:surfaceChart/></c:plotArea></c:chart></c:chartSpace>",
+    "name": "a surface plot after a supported plot fails the deck",
+    "reference": {
+      "raises": "AttributeError"
+    }
+  },
+  {
+    "chart_xml": "<c:chartSpace xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"><c:chart><c:plotArea><c:barChart><c:barDir val=\"col\"/><c:ser><c:idx val=\"0\"/><c:order val=\"0\"/><c:cat><c:strRef><c:strCache><c:ptCount val=\"2\"/><c:pt idx=\"1\"><c:v>B</c:v></c:pt><c:pt idx=\"1\"><c:v>B2</c:v></c:pt><c:pt idx=\"x\"><c:v>X</c:v></c:pt></c:strCache></c:strRef></c:cat></c:ser></c:barChart></c:plotArea></c:chart></c:chartSpace>",
+    "name": "a non-integer category idx gives no categories",
+    "reference": {
+      "digest": {
+        "axis_titles": {
+          "category": null,
+          "value": null
+        },
+        "categories": [],
+        "chart_type": "COLUMN_CLUSTERED",
+        "series": [
+          {
+            "name": "",
+            "values": []
+          }
+        ]
+      }
+    }
+  },
+  {
+    "chart_xml": "<c:chartSpace xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"><c:chart><c:plotArea><c:barChart><c:barDir val=\"col\"/><c:ser><c:idx val=\"0\"/><c:order val=\"0\"/><c:cat><c:strRef><c:strCache><c:ptCount val=\"2\"/><c:pt idx=\"1\"><c:v>B</c:v></c:pt><c:pt idx=\"1\"><c:v>B2</c:v></c:pt></c:strCache></c:strRef></c:cat></c:ser><c:ser><c:idx val=\"1\"/><c:order val=\"1\"/><c:cat><c:strRef><c:strCache><c:ptCount val=\"5\"/></c:strCache></c:strRef></c:cat></c:ser></c:barChart></c:plotArea></c:chart></c:chartSpace>",
+    "name": "a later duplicate category idx wins; the count comes from the first series",
+    "reference": {
+      "digest": {
+        "axis_titles": {
+          "category": null,
+          "value": null
+        },
+        "categories": [
+          "",
+          "B2"
+        ],
+        "chart_type": "COLUMN_CLUSTERED",
+        "series": [
+          {
+            "name": "",
+            "values": []
+          },
+          {
+            "name": "",
+            "values": []
+          }
+        ]
+      }
+    }
+  },
+  {
+    "chart_xml": "<c:chartSpace xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"><c:chart><c:plotArea><c:barChart><c:barDir val=\"col\"/><c:ser><c:idx val=\"0\"/><c:order val=\"0\"/><c:cat><c:strRef><c:strCache><c:ptCount/></c:strCache></c:strRef></c:cat></c:ser></c:barChart></c:plotArea></c:chart></c:chartSpace>",
+    "name": "a category count without val fails the deck",
+    "reference": {
+      "raises": "InvalidXmlError"
+    }
+  },
+  {
+    "chart_xml": "<c:chartSpace xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"><c:chart><c:plotArea><c:barChart><c:barDir val=\"col\"/><c:ser><c:idx val=\"0\"/><c:order val=\"0\"/><c:cat><c:strRef><c:strCache><c:ptCount val=\"1\"/><c:pt idx=\"0\"></c:pt></c:strCache></c:strRef></c:cat></c:ser></c:barChart></c:plotArea></c:chart></c:chartSpace>",
+    "name": "a category point without c:v fails the deck",
+    "reference": {
+      "raises": "InvalidXmlError"
+    }
+  },
+  {
+    "chart_xml": "<c:chartSpace xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"><c:chart><c:plotArea><c:pieChart><c:ser><c:idx val=\"0\"/><c:order val=\"0\"/><c:val><c:numLit><c:ptCount val=\"2\"/><c:pt idx=\"0\"><c:v>3</c:v></c:pt><c:pt idx=\"0\"><c:v>4</c:v></c:pt></c:numLit></c:val></c:ser></c:pieChart><c:catAx><c:title><c:tx><c:rich><a:p><a:r><a:t>A</a:t></a:r></a:p></c:rich></c:tx></c:title></c:catAx></c:plotArea></c:chart></c:chartSpace>",
+    "name": "literal values: the first of two points with the same idx wins; a pie chart's catAx title",
+    "reference": {
+      "digest": {
+        "axis_titles": {
+          "category": "A",
+          "value": null
+        },
+        "categories": [],
+        "chart_type": "PIE",
+        "series": [
+          {
+            "name": "",
+            "values": [
+              3.0,
+              null
+            ]
+          }
+        ]
+      }
+    }
+  },
+  {
+    "chart_xml": "<c:chartSpace xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"><c:chart><c:plotArea><c:lineChart><c:ser><c:idx val=\"0\"/><c:order val=\"0\"/><c:tx><c:strRef><c:strCache><c:pt idx=\"0\"><c:v><!--c-->Tail</c:v></c:pt></c:strCache></c:strRef></c:tx></c:ser></c:lineChart><c:dateAx/><c:catAx><c:title/></c:catAx></c:plotArea></c:chart></c:chartSpace>",
+    "name": "a series name after a comment; catAx wins over an earlier dateAx; an empty title reads as empty",
+    "reference": {
+      "digest": {
+        "axis_titles": {
+          "category": "",
+          "value": null
+        },
+        "categories": [],
+        "chart_type": "LINE_MARKERS",
+        "series": [
+          {
+            "name": "Tail",
+            "values": []
+          }
+        ]
+      }
+    }
+  }
+]
