@@ -3,8 +3,9 @@
 // Slide images (`units[].background`) are a separate stage and stay null here.
 import type { Document, Element } from '@xmldom/xmldom';
 import { DeckSchema } from '../../../../packages/contracts/src/deck.ts';
-import type { Deck } from '../../../../packages/contracts/src/deck.ts';
+import type { Deck, SkippedShape } from '../../../../packages/contracts/src/deck.ts';
 import { DeckReadError } from '../errors.ts';
+import type { DeckReadErrorCode } from '../errors.ts';
 import { sha256Hex, storeAsset } from './assets.ts';
 import { placeholderOf, placeholderType, shapeTreeOf, topLevelShapes } from './geometry.ts';
 import { readPresentation } from './presentation.ts';
@@ -28,6 +29,16 @@ export interface BuiltDeck {
   slideHeightEmu: number | null;
 }
 
+// The problems with a single shape that leave that shape out of the deck.
+// Anything else (too_large, a bad zip, a bad slide) still refuses the whole deck.
+const SKIPPABLE_SHAPE_ERROR_CODES: ReadonlySet<DeckReadErrorCode> = new Set([
+  'invalid_xml',
+  'missing_part',
+  'unsupported_chart',
+  'unsupported_content',
+  'unembedded_picture',
+]);
+
 interface UnitInput {
   id: string;
   index: number;
@@ -48,6 +59,8 @@ export async function buildDeck(pptxBytes: Uint8Array, filename: string, options
   // pictures to write once the whole deck is known to be good.
   const chartPoints = { declaredSoFar: 0 };
   const assetsToWrite = new Map<string, PendingAsset>();
+  // The shapes left out because they could not be read, in slide then shape order.
+  const skippedShapes: SkippedShape[] = [];
 
   // Slides are read one after another: element ids and the chart total
   // depend on the order.
@@ -65,13 +78,13 @@ export async function buildDeck(pptxBytes: Uint8Array, filename: string, options
       assetsToWrite,
       chartPoints,
     };
-    const unit = readSlide(pkg, slidePartName, context, relationships, elements);
+    const unit = readSlide(pkg, slidePartName, context, relationships, elements, skippedShapes);
     units.push(unit);
   }
 
   const deck = DeckSchema.parse({
     id: `deck_${fileSha.slice(0, 16)}`,
-    source: { format: 'pptx', filename, sha256: fileSha },
+    source: sourceOf(filename, fileSha, skippedShapes),
     units,
     elements: Object.fromEntries(elements),
   });
@@ -82,12 +95,23 @@ export async function buildDeck(pptxBytes: Uint8Array, filename: string, options
   return { deck, slideWidthEmu: presentation.slideWidthEmu, slideHeightEmu: presentation.slideHeightEmu };
 }
 
+// `skipped_shapes` is written only when a shape was skipped, so a deck that
+// was read in full has the same `source` as the Python reference writes.
+function sourceOf(filename: string, fileSha: string, skippedShapes: SkippedShape[]): Record<string, unknown> {
+  const source: Record<string, unknown> = { format: 'pptx', filename, sha256: fileSha };
+  if (skippedShapes.length > 0) {
+    source.skipped_shapes = skippedShapes;
+  }
+  return source;
+}
+
 function readSlide(
   pkg: PptxPackage,
   slidePartName: string,
   context: SlideContext,
   relationships: Relationship[],
   elements: Map<string, ElementInput>,
+  skippedShapes: SkippedShape[],
 ): UnitInput {
   const slide = parseXmlPart(pkg, slidePartName);
   const shapes = topLevelShapes(shapeTreeOf(slide, `slide ${context.slideNumber} (${slidePartName})`));
@@ -105,7 +129,7 @@ function readSlide(
         texts.push(text);
       }
     }
-    const element = elementForShape(shape, shapeIndex, context);
+    const element = readShapeOrSkip(shape, shapeIndex, context, skippedShapes);
     if (element !== null) {
       elements.set(element.id, element);
       elementIds.push(element.id);
@@ -120,6 +144,34 @@ function readSlide(
     text_context: texts.join('\n'),
     speaker_notes: speakerNotes(pkg, context.slideNumber, relationships),
   };
+}
+
+// Maps one shape, or records why it was left out. This is the only place a
+// shape-level error is caught. A skipped shape needs no cleanup: elementForShape
+// adds to `assetsToWrite` and `chartPoints` only as its last step, after every
+// check that can throw a skippable error, so a skipped shape has changed neither.
+// Its index is still counted, so the ids and z_order of the other shapes stay put.
+function readShapeOrSkip(
+  shape: Element,
+  shapeIndex: number,
+  context: SlideContext,
+  skippedShapes: SkippedShape[],
+): ElementInput | null {
+  try {
+    return elementForShape(shape, shapeIndex, context);
+  } catch (error) {
+    const isSkippable = error instanceof DeckReadError && SKIPPABLE_SHAPE_ERROR_CODES.has(error.code);
+    if (!isSkippable) {
+      throw error;
+    }
+    skippedShapes.push({
+      slide: context.slideNumber,
+      shape_index: shapeIndex,
+      code: error.code,
+      reason: error.message,
+    });
+    return null;
+  }
 }
 
 // One write per distinct picture, in the order the pictures were met.

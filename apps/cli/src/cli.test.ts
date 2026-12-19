@@ -142,12 +142,12 @@ test('a damaged zip exits 1 with a plain message and no output folder; a PDF exi
     assert.match(damagedRun.stderr, /^Cannot read deck: /);
     assert.equal(existsSync(damagedOut), false);
 
-    // A deck refused on a later shape: slide 2's picture comes before its refused table.
+    // A deck refused after its shapes: slide 2's picture is read before its refused notes.
     const refusedOnLaterShape = await rezipWith(basicShapes, (name, data) => {
-      if (name !== 'ppt/slides/slide2.xml') {
+      if (name !== 'ppt/notesSlides/notesSlide1.xml') {
         return data;
       }
-      return new TextDecoder().decode(data).replace('<a:tbl>', '<a:tblX>').replace('</a:tbl>', '</a:tblX>');
+      return new TextDecoder().decode(data).replace('type="body"', 'type="dt"');
     });
     const refusedPath = join(tempDir, 'refused.pptx');
     await writeFile(refusedPath, refusedOnLaterShape);
@@ -162,6 +162,32 @@ test('a damaged zip exits 1 with a plain message and no output folder; a PDF exi
     const pdfRun = await runCommand(['decompose', pdfPath, '--out', join(tempDir, 'pdf-out')]);
     assert.equal(pdfRun.exitCode, 2);
     assert.match(pdfRun.stderr, /\(detected: pdf\)/);
+  });
+});
+
+test('prints the skipped shapes after the three lines', async () => {
+  await withTempDir(async (tempDir) => {
+    const basicShapes = await readFixtureDeck('basic-shapes');
+    // Slide 2's first shape becomes ink, which cannot be read.
+    const withInk = await rezipWith(basicShapes, (name, data) => {
+      if (name !== 'ppt/slides/slide2.xml') {
+        return data;
+      }
+      return new TextDecoder().decode(data).replace('<p:grpSpPr/>', '<p:grpSpPr/><p:contentPart r:id="rId2"/>');
+    });
+    const deckPath = join(tempDir, 'ink.pptx');
+    await writeFile(deckPath, withInk);
+    const outputDir = join(tempDir, 'out');
+    const run = await runCommand(['decompose', deckPath, '--out', outputDir, '--skip-slide-images']);
+
+    assert.equal(run.exitCode, 0, run.stderr);
+    const lines = run.stdout.split('\n');
+    assert.match(lines[0] ?? '', /^Deck deck_[0-9a-f]{16}: 3 slides, \d+ elements$/);
+    assert.equal(lines[1], `Wrote ${join(outputDir, 'deck.json')}`);
+    assert.equal(lines[2], 'Slide images: skipped');
+    assert.equal(lines[3], 'Skipped 1 shapes:');
+    assert.equal(lines[4], '  slide 2 shape 1: ink (p:contentPart) is not supported');
+    assert.equal(lines[5], '');
   });
 });
 

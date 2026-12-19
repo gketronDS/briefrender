@@ -39,6 +39,17 @@ The command prints three lines. The first says how many slides and elements it f
 - `Slide images: skipped`: you passed `--skip-slide-images`, so no slide pictures were made.
 - `Slide images: unavailable (<reason>): <detail>`: the slide pictures could not be made, for example because LibreOffice is not installed. `deck.json` is still written, with no slide pictures, and the command still succeeds.
 
+### A shape that cannot be read is left out
+
+If one shape on a slide cannot be understood (for example ink, a chart type that is not supported, or a picture linked instead of embedded), the rest of the deck is still read. The shape is left out of `deck.json` and listed in `source.skipped_shapes` (`slide`, `shape_index`, `code`, `reason`); the key is absent when nothing was skipped. The command then prints, after the three lines above, one more line and one indented line per shape, and still exits with 0:
+
+```
+Skipped 1 shapes:
+  slide 2 shape 1: ink (p:contentPart) is not supported
+```
+
+The other shapes keep their ids (`el_<slide>_<shape number>`) and their order. These problems still refuse the whole deck, with exit code 1: a file that is not a zip or is damaged, a deck or part that is too large (including a chart, or the deck's charts together, with more than 1,048,576 data points), a part that cannot be parsed, a slide with no shape list, a presentation with no readable slides, and unreadable speaker notes.
+
 ### Only use it on decks you trust, for now
 
 Nothing named inside the deck reaches a command line, but LibreOffice opens the deck as it is. A deck's own content, such as a picture linked to a file instead of embedded, can make LibreOffice read local files from this machine into the slide pictures, and possibly reach the network. LibreOffice is started with links to outside content blocked, which narrows this but does not remove it. This step is not a sandbox; putting one around LibreOffice belongs to a later step.

@@ -84,6 +84,30 @@ export function parseDeck(raw: unknown): Deck {
   return DeckSchema.parse(raw);
 }
 
+// A shape the reader could not understand and left out of the deck.
+export const SkippedShapeSchema = z.object({
+  // 1-based slide number.
+  slide: z.number().int(),
+  // 1-based; counts every top-level shape on the slide, kept or not.
+  shape_index: z.number().int(),
+  // The DeckReadError code, for example 'unsupported_chart'.
+  code: z.string(),
+  // A plain sentence that already starts with "slide N shape M: ".
+  reason: z.string(),
+});
+
+export type SkippedShape = z.output<typeof SkippedShapeSchema>;
+
+// The shapes the reader left out. A deck with no `source.skipped_shapes` has none.
+// `source` is a free record, so the key is checked here, when it is read.
+export function skippedShapes(deck: Deck): SkippedShape[] {
+  const recorded = deck.source.skipped_shapes;
+  if (recorded === undefined) {
+    return [];
+  }
+  return z.array(SkippedShapeSchema).parse(recorded);
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }

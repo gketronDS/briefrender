@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
-import { parseDeck } from './deck.ts';
+import { parseDeck, skippedShapes } from './deck.ts';
 
 const golden = () => readFile(new URL('../fixtures/golden/deck.v1.json', import.meta.url), 'utf8').then(JSON.parse);
 const roundTrip = (value: unknown) => JSON.parse(JSON.stringify(value));
@@ -40,4 +40,20 @@ test('rejects a schema_version that is not an integer of at least 1, and keeps a
   const base = { id: 'd', source: {}, units: [], elements: {} };
   for (const bad of [0, 1.5, '2']) assert.throws(() => parseDeck({ ...base, schema_version: bad }), /schema_version/);
   assert.equal(parseDeck({ ...base, schema_version: 7 }).schema_version, 7);
+});
+
+const minimalDeck = (source: Record<string, unknown>) => parseDeck({ id: 'd', source, units: [], elements: {} });
+
+test('skippedShapes returns [] when the key is absent', () => {
+  assert.deepEqual(skippedShapes(minimalDeck({ format: 'pptx' })), []);
+});
+
+test('skippedShapes returns the recorded shapes', () => {
+  const recorded = [{ slide: 2, shape_index: 3, code: 'unsupported_chart', reason: 'slide 2 shape 3: unsupported chart' }];
+  assert.deepEqual(skippedShapes(minimalDeck({ skipped_shapes: recorded })), recorded);
+});
+
+test('skippedShapes rejects a malformed record', () => {
+  const malformed = [{ slide: 1, shape_index: 'two', code: 'unsupported_content', reason: 'slide 1 shape 2: x' }];
+  assert.throws(() => skippedShapes(minimalDeck({ skipped_shapes: malformed })));
 });

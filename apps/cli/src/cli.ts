@@ -5,6 +5,7 @@ import { basename, join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { decomposePptx } from '../../media-executor/src/decompose-pptx.ts';
 import type { DecomposeResult } from '../../media-executor/src/decompose-pptx.ts';
+import { skippedShapes } from '../../../packages/contracts/src/deck.ts';
 import { DeckReadError } from '../../media-executor/src/errors.ts';
 import { sniffDeckFormat } from '../../media-executor/src/sniff.ts';
 import type { SlideImagesResult } from '../../media-executor/src/slide-images.ts';
@@ -131,5 +132,12 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
   io.stdout.write(`Deck ${result.deck.id}: ${result.deck.units.length} slides, ${elementCount} elements\n`);
   io.stdout.write(`Wrote ${join(args.outputDir, 'deck.json')}\n`);
   io.stdout.write(`${describeSlideImages(result.slideImages)}\n`);
+  const leftOut = skippedShapes(result.deck);
+  if (leftOut.length > 0) {
+    io.stdout.write(`Skipped ${leftOut.length} shapes:\n`);
+    for (const shape of leftOut) {
+      io.stdout.write(`  ${shape.reason}\n`);
+    }
+  }
   return EXIT_OK;
 }

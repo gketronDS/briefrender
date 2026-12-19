@@ -4,6 +4,7 @@ import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { parseDeck, skippedShapes } from '../../../../packages/contracts/src/deck.ts';
 import { DeckReadError } from '../errors.ts';
 import { FIXTURE_DECK_NAMES, readFixtureDeck, readReferenceDeckJson } from '../testing/fixture-decks.ts';
 import { makeStoredZip, rezipWith } from '../testing/stored-zip.ts';
@@ -115,9 +116,14 @@ async function readImagePart(pptx: Uint8Array): Promise<Uint8Array> {
   return new Uint8Array(imageBytes);
 }
 
-test('missing parts and unclassifiable shapes behave as in the reference', async () => {
+test('missing parts and unclassifiable shapes: the notes are optional, the shape is skipped', async () => {
   const charts = await readFixtureDeck('charts');
-  await assertDeckFails(await withPart(charts, 'ppt/charts/chart1.xml', null), 'missing_part', /slide 1/);
+  const withoutChart = await build(await withPart(charts, 'ppt/charts/chart1.xml', null), 'edited.pptx');
+  assert.deepEqual(
+    skippedShapes(withoutChart.deck).map((shape) => [shape.slide, shape.shape_index, shape.code]),
+    [[1, 2, 'missing_part']],
+  );
+  assert.match(skippedShapes(withoutChart.deck)[0]?.reason ?? '', /^slide 1 shape 2: .*chart part is missing/);
 
   const basicShapes = await readFixtureDeck('basic-shapes');
   const withoutNotes = await build(await withPart(basicShapes, 'ppt/notesSlides/notesSlide1.xml', null), 'edited.pptx');
@@ -128,16 +134,24 @@ test('missing parts and unclassifiable shapes behave as in the reference', async
   const unclassifiable = await withPartText(basicShapes, BASIC_SHAPES_SLIDE_2, (xml) =>
     xml.replace('<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>', '').replace(' txBox="1"', ''),
   );
-  await assertDeckFails(unclassifiable, 'unsupported_content', /slide 2 shape 1/);
+  const builtUnclassifiable = await build(unclassifiable, 'edited.pptx');
+  assert.deepEqual(
+    skippedShapes(builtUnclassifiable.deck).map((shape) => [shape.slide, shape.shape_index, shape.code]),
+    [[2, 1, 'unsupported_content']],
+  );
 });
 
-test('a picture with no embedded image fails the deck like the reference', async () => {
+test('a picture with no embedded image is skipped, where the reference fails the deck', async () => {
   const basicShapes = await readFixtureDeck('basic-shapes');
   const linked = await withPartText(basicShapes, BASIC_SHAPES_SLIDE_2, (xml) => xml.replace('r:embed=', 'r:link='));
-  await assertDeckFails(linked, 'unembedded_picture', /slide 2 shape 2/);
-
   const noEmbed = await withPartText(basicShapes, BASIC_SHAPES_SLIDE_2, (xml) => xml.replace(' r:embed="rId2"', ''));
-  await assertDeckFails(noEmbed, 'unembedded_picture', /slide 2 shape 2/);
+  for (const bytes of [linked, noEmbed]) {
+    const built = await build(bytes, 'edited.pptx');
+    const [skipped, ...others] = skippedShapes(built.deck);
+    assert.equal(others.length, 0);
+    assert.equal(skipped?.code, 'unembedded_picture');
+    assert.match(skipped?.reason ?? '', /^slide 2 shape 2: picture has no embedded image/);
+  }
 });
 
 test('refuses a deck whose charts together declare more data points than the limit', async () => {
@@ -198,14 +212,20 @@ interface RefusedCase {
   code: string;
   // Names the slide, the shape where the failure belongs to one, and the cause.
   message: RegExp;
+  // True when the problem is not in one shape (slide, notes), so the whole
+  // deck is refused. Otherwise the shape is skipped and the deck is read.
+  refusesDeck?: boolean;
+  // How many shapes are skipped; 1 unless the edit breaks several the same way.
+  skippedCount?: number;
 }
 
-const REFUSED_CASES: RefusedCase[] = [
+const BROKEN_DECK_CASES: RefusedCase[] = [
   {
     name: 'a slide with no p:spTree',
     edits: { [BASIC_SHAPES_SLIDE_2]: (xml) => xml.replaceAll('p:spTree>', 'p:spTreeX>') },
     code: 'invalid_xml',
     message: /slide 2 \(ppt\/slides\/slide2\.xml\): no p:cSld\/p:spTree/,
+    refusesDeck: true,
   },
   {
     name: 'a placeholder type that does not exist',
@@ -312,12 +332,16 @@ const REFUSED_CASES: RefusedCase[] = [
     },
     code: 'unsupported_content',
     message: /slide 1 shape 1: .*more than one slide layout/,
+    // Slide 1's title and subtitle both inherit from the layout.
+    skippedCount: 2,
   },
   {
     name: 'no layout relationship on a slide whose placeholder inherits',
     edits: { [SLIDE_1_RELS]: (xml) => xml.replace(/<Relationship [^>]*slideLayout"[^>]*\/>/, '') },
     code: 'missing_part',
     message: /slide 1 shape 1: .*has no slide layout/,
+    // Slide 1's title and subtitle both inherit from the layout.
+    skippedCount: 2,
   },
   {
     name: 'two notes slide relationships',
@@ -328,6 +352,7 @@ const REFUSED_CASES: RefusedCase[] = [
     },
     code: 'unsupported_content',
     message: /slide 2 has more than one notes slide/,
+    refusesDeck: true,
   },
   {
     name: 'an external notes slide relationship',
@@ -337,12 +362,14 @@ const REFUSED_CASES: RefusedCase[] = [
     },
     code: 'missing_part',
     message: /slide 2: the notes slide is outside the deck/,
+    refusesDeck: true,
   },
   {
     name: 'a notes slide with no body placeholder',
     edits: { [NOTES_1]: (xml) => xml.replace('type="body"', 'type="dt"') },
     code: 'unsupported_content',
     message: /slide 2: the notes slide has no body/,
+    refusesDeck: true,
   },
   {
     name: 'a graphic frame whose a:graphicData has no uri',
@@ -357,29 +384,36 @@ const REFUSED_CASES: RefusedCase[] = [
     edits: { [NOTES_1]: (xml) => xml.replace('type="sldImg"', 'type="bogus"') },
     code: 'invalid_xml',
     message: /slide 2: .*placeholder type "bogus"/,
+    refusesDeck: true,
   },
 ];
 
-test('hand-broken decks that the reference refuses are refused here with a DeckReadError', async (t) => {
+test('hand-broken decks that the reference refuses are refused here with a DeckReadError, or the broken shape is skipped', async (t) => {
   // One subtest per deck, so one failure does not hide the others.
-  for (const refusedCase of REFUSED_CASES) {
-    await t.test(refusedCase.name, async () => {
-      const bytes = await editedBasicShapes(refusedCase.edits);
-      await assert.rejects(build(bytes, 'edited.pptx'), (error: unknown) => {
-        assert.ok(error instanceof DeckReadError, `expected a DeckReadError, got ${String(error)}`);
-        assert.equal(error.code, refusedCase.code);
-        assert.match(error.message, refusedCase.message);
-        return true;
-      });
+  for (const brokenCase of BROKEN_DECK_CASES) {
+    await t.test(brokenCase.name, async () => {
+      const bytes = await editedBasicShapes(brokenCase.edits);
+      if (brokenCase.refusesDeck === true) {
+        await assert.rejects(build(bytes, 'edited.pptx'), (error: unknown) => {
+          assert.ok(error instanceof DeckReadError, `expected a DeckReadError, got ${String(error)}`);
+          assert.equal(error.code, brokenCase.code);
+          assert.match(error.message, brokenCase.message);
+          return true;
+        });
+        return;
+      }
+      const built = await build(bytes, 'edited.pptx');
+      const skipped = skippedShapes(built.deck);
+      assert.equal(skipped.length, brokenCase.skippedCount ?? 1, JSON.stringify(skipped));
+      assert.equal(skipped[0]?.code, brokenCase.code);
+      assert.match(skipped[0]?.reason ?? '', brokenCase.message);
     });
   }
 });
 
 test('a deck that is refused leaves no files behind', async () => {
-  // Slide 2's picture (shape 2) comes before its table (shape 3), which is refused.
-  const refusedAfterPicture = await editedBasicShapes({
-    [BASIC_SHAPES_SLIDE_2]: (xml) => xml.replace('<a:tbl>', '<a:tblX>').replace('</a:tbl>', '</a:tblX>'),
-  });
+  // Slide 2's picture (shape 2) is read before the slide's notes, which are refused.
+  const refusedAfterPicture = await editedBasicShapes({ [NOTES_1]: (xml) => xml.replace('type="body"', 'type="dt"') });
   await withOutputDir(async (outputDir) => {
     await assert.rejects(buildDeck(refusedAfterPicture, 'edited.pptx', { outputDir }), DeckReadError);
     assert.deepEqual(await readdir(outputDir), []);
@@ -451,4 +485,144 @@ test('hand-broken decks that the reference reads are read the same way', async (
     assert.deepEqual(built.units, reference.units, readCase.name);
     assert.deepEqual(built.elements, reference.elements, readCase.name);
   }
+});
+
+// --- skipped shapes ----------------------------------------------------------------
+
+const INK_SHAPE = '<p:contentPart r:id="rId2"/>';
+const INK_SKIPPED_SHAPE = {
+  slide: 1,
+  shape_index: 2,
+  code: 'unsupported_content',
+  reason: 'slide 1 shape 2: ink (p:contentPart) is not supported',
+};
+const PICTURE_SHAPE_WITH_IMAGE = (shapeId: number): string =>
+  `<p:pic><p:nvPicPr><p:cNvPr id="${shapeId}" name="Picture ${shapeId}"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr>` +
+  '<p:blipFill><a:blip r:embed="rId2"/></p:blipFill>' +
+  '<p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="914400"/></a:xfrm></p:spPr></p:pic>';
+// The same picture with a linked image instead of an embedded one.
+const pictureWithLinkedImage = (shapeId: number): string => PICTURE_SHAPE_WITH_IMAGE(shapeId).replace('r:embed=', 'r:link=');
+
+function textBoxShape(shapeId: number, text: string): string {
+  return (
+    `<p:sp><p:nvSpPr><p:cNvPr id="${shapeId}" name="TextBox ${shapeId}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>` +
+    `<p:spPr><a:xfrm><a:off x="914400" y="914400"/><a:ext cx="914400" cy="914400"/></a:xfrm>${TEXT_BOX_GEOMETRY}</p:spPr>` +
+    `<p:txBody><a:bodyPr/><a:p><a:r><a:t>${text}</a:t></a:r></a:p></p:txBody></p:sp>`
+  );
+}
+
+// Swaps everything after a slide's `p:grpSpPr` for `shapesXml`.
+function withShapes(shapesXml: string): (slideXml: string) => string {
+  return (slideXml) => slideXml.replace(/(<p:grpSpPr\/>).*(<\/p:spTree>)/s, `$1${shapesXml}$2`);
+}
+
+test('a shape that cannot be read is skipped and recorded', async () => {
+  // Slide 1: text box, ink, text box. Slides 2 and 3 are emptied so only slide 1 has elements.
+  const bytes = await editedBasicShapes({
+    [SLIDE_1]: withShapes(textBoxShape(2, 'first') + INK_SHAPE + textBoxShape(4, 'third')),
+    [BASIC_SHAPES_SLIDE_2]: withShapes(''),
+    'ppt/slides/slide3.xml': withShapes(''),
+  });
+  const built = await build(bytes, 'edited.pptx');
+
+  assert.deepEqual(Object.keys(built.deck.elements), ['el_1_1', 'el_1_3']);
+  // The skipped shape still counts: the third shape keeps its z_order.
+  assert.equal(built.deck.elements['el_1_3']?.z_order, 2);
+  assert.deepEqual(skippedShapes(built.deck), [INK_SKIPPED_SHAPE]);
+  assert.deepEqual(built.deck.units[0]?.element_ids, ['el_1_1', 'el_1_3']);
+});
+
+test('the text of a skipped p:sp shape still goes into text_context', async () => {
+  // A text box that python-pptx cannot classify (no geometry, no txBox flag).
+  const unclassifiableTextBox = textBoxShape(2, 'kept in context').replace(TEXT_BOX_GEOMETRY, '').replace(' txBox="1"', '');
+  const bytes = await editedBasicShapes({ [BASIC_SHAPES_SLIDE_2]: withShapes(unclassifiableTextBox) });
+  const built = await build(bytes, 'edited.pptx');
+
+  assert.deepEqual(built.deck.units[1]?.element_ids, []);
+  assert.equal(built.deck.units[1]?.text_context, 'kept in context');
+  assert.equal(skippedShapes(built.deck)[0]?.code, 'unsupported_content');
+});
+
+test('a deck with nothing skipped has no skipped_shapes key', async () => {
+  const built = await build(await readFixtureDeck('basic-shapes'), 'basic-shapes.pptx');
+  assert.equal('skipped_shapes' in built.deck.source, false);
+  assert.deepEqual(skippedShapes(built.deck), []);
+});
+
+test('a deck with skipped shapes still parses and round-trips as a Deck', async () => {
+  const bytes = await editedBasicShapes({ [SLIDE_1]: withShapes(textBoxShape(2, 'first') + INK_SHAPE) });
+  const built = await build(bytes, 'edited.pptx');
+  const deckJson = asJson(built);
+  assert.deepEqual(JSON.parse(JSON.stringify(parseDeck(deckJson))), deckJson);
+  assert.deepEqual(skippedShapes(parseDeck(deckJson)), [INK_SKIPPED_SHAPE]);
+});
+
+test('shapes skipped on several slides are listed in slide then shape order', async () => {
+  const bytes = await editedBasicShapes({
+    [SLIDE_1]: withShapes(INK_SHAPE + textBoxShape(3, 'kept') + INK_SHAPE),
+    [BASIC_SHAPES_SLIDE_2]: withShapes(textBoxShape(2, 'kept') + INK_SHAPE),
+  });
+  const built = await build(bytes, 'edited.pptx');
+  assert.deepEqual(
+    skippedShapes(built.deck).map((shape) => [shape.slide, shape.shape_index]),
+    [
+      [1, 1],
+      [1, 3],
+      [2, 2],
+    ],
+  );
+});
+
+test('a skipped picture writes no file', async () => {
+  // Slide 2: a picture with a linked image (skipped), then a good picture.
+  // The picture's bytes are queued only after every check passes, so the
+  // skipped one queues nothing.
+  const bytes = await editedBasicShapes({
+    [BASIC_SHAPES_SLIDE_2]: withShapes(pictureWithLinkedImage(2) + PICTURE_SHAPE_WITH_IMAGE(3)),
+  });
+  await withOutputDir(async (outputDir) => {
+    const built = await buildDeck(bytes, 'edited.pptx', { outputDir });
+    const slide2ElementIds = Object.keys(built.deck.elements).filter((id) => id.startsWith('el_2_'));
+    assert.deepEqual(slide2ElementIds, ['el_2_2']);
+    assert.equal(skippedShapes(built.deck)[0]?.code, 'unembedded_picture');
+    assert.equal((await readdir(join(outputDir, 'assets'))).length, 1);
+  });
+
+  // Only the skipped picture: nothing at all is written.
+  const onlySkipped = await editedBasicShapes({ [BASIC_SHAPES_SLIDE_2]: withShapes(pictureWithLinkedImage(2)) });
+  await withOutputDir(async (outputDir) => {
+    await buildDeck(onlySkipped, 'edited.pptx', { outputDir });
+    assert.deepEqual(await readdir(outputDir), []);
+  });
+});
+
+const CHART_1 = 'ppt/charts/chart1.xml';
+const CHART_2 = 'ppt/charts/chart2.xml';
+const FIRST_CATEGORY_COUNT = /(<c:cat>.*?<c:ptCount val=")\d+(")/;
+
+function declareCategoryCount(count: number): (xml: string) => string {
+  return (xml) => xml.replace(FIRST_CATEGORY_COUNT, `$1${count}$2`);
+}
+
+test('a skipped chart does not count toward the deck-wide point limit', async () => {
+  // Chart 1 declares 600000 points. Chart 2 would declare 600000 more, which
+  // is over the deck limit, but its line chart has a grouping python-pptx has
+  // no name for, so it is skipped before it can be counted.
+  const charts = await readFixtureDeck('charts');
+  const largeChart = await withPartText(charts, CHART_1, declareCategoryCount(600000));
+  const largeAndBrokenChart = await withPartText(largeChart, CHART_2, (xml) =>
+    declareCategoryCount(600000)(xml).replace('<c:grouping val="standard"/>', '<c:grouping val="bogus"/>'),
+  );
+
+  const built = await build(largeAndBrokenChart, 'edited.pptx');
+  const skipped = skippedShapes(built.deck);
+  assert.equal(skipped.length, 1);
+  assert.equal(skipped[0]?.code, 'unsupported_chart');
+  assert.equal(skipped[0]?.slide, 2);
+});
+
+test('a chart over the point limit still refuses the whole deck', async () => {
+  const charts = await readFixtureDeck('charts');
+  const tooLargeChart = await withPartText(charts, CHART_1, declareCategoryCount(2_000_000));
+  await assertDeckFails(tooLargeChart, 'too_large', /more than 1,048,576/);
 });

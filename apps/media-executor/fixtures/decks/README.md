@@ -25,7 +25,9 @@ Never edit a `.deck.json` by hand.
 
 ## Known reference quirks
 
-These are reproduced, not fixed: the TypeScript decomposer must give the same output.
+These are reproduced, not fixed: the TypeScript decomposer must give the same output. Where a quirk
+below says the reference "fails the whole deck" because of one shape, this code recognises the same
+shape but leaves it out and records it instead (see Known differences from the reference).
 
 - Only top-level shapes become elements; the children of a group are ignored.
 - The shape index in `el_<slide>_<index>` counts every top-level shape, including shapes
@@ -98,6 +100,16 @@ These are reproduced, not fixed: the TypeScript decomposer must give the same ou
 ## Known differences from the reference
 
 These are the places where the TypeScript decomposer does not do what the reference does.
+
+- A shape the reader cannot understand (an error with code `invalid_xml`, `missing_part`,
+  `unsupported_chart`, `unsupported_content` or `unembedded_picture` while that one shape is
+  mapped): the reference refuses the whole deck, this code reads the other shapes and records the
+  one it left out in `source.skipped_shapes` (`slide`, `shape_index`, `code`, `reason`). The key is
+  absent when nothing was skipped, so the four reference decks still compare equal. A skipped shape
+  keeps its place in the numbering, so the ids and `z_order` of the other shapes do not change. Its
+  text still goes into `text_context`, as in the reference, and it adds no picture file and no chart
+  data points. Still refused: `too_large`, a bad zip, a bad XML part, a bad presentation or slide,
+  and bad notes.
 
 - A text run with no `a:t` reads as empty text, where the reference fails the deck.
 - A chart that declares more than 1,048,576 data points is refused with `too_large`, where

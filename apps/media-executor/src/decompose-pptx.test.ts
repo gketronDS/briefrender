@@ -72,18 +72,17 @@ test('a refused deck writes nothing and starts no program', async () => {
   const basicShapes = await readFixtureDeck('basic-shapes');
   // (a) Cut short: refused when the zip is opened.
   const truncated = basicShapes.subarray(0, 1000);
-  // (b) Slide 2's picture (shape 2) comes before its table frame (shape 3),
-  // which is refused: the same edit as build-deck.test.ts uses.
+  // (b) Slide 2's picture (shape 2) is read before the slide's notes, which
+  // are refused: the same edit as build-deck.test.ts uses.
   const refusedAfterPicture = await rezipWith(basicShapes, (name, data) => {
-    if (name !== 'ppt/slides/slide2.xml') {
+    if (name !== 'ppt/notesSlides/notesSlide1.xml') {
       return data;
     }
-    const xml = new TextDecoder().decode(data);
-    return xml.replace('<a:tbl>', '<a:tblX>').replace('</a:tbl>', '</a:tblX>');
+    return new TextDecoder().decode(data).replace('type="body"', 'type="dt"');
   });
   const refusedDecks = [
     { name: 'the first 1000 bytes of basic-shapes', bytes: truncated },
-    { name: 'basic-shapes with slide 2 table frame refused', bytes: refusedAfterPicture },
+    { name: 'basic-shapes with slide 2 notes refused', bytes: refusedAfterPicture },
   ];
 
   for (const refusedDeck of refusedDecks) {
