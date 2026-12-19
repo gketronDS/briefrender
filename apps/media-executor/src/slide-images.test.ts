@@ -306,3 +306,43 @@ test('a picture linked to a local file is not drawn into the slide picture', asy
     assert.deepEqual(picturesWithRealFile, picturesWithMissingFile, 'the linked local file was drawn into a slide picture');
   });
 });
+
+test('a variable in this process is not passed to the programs it starts', async () => {
+  await withTempDir(async (dir) => {
+    // The fake soffice writes what it sees of SECRET_FOR_TEST (or "unset"), then fails.
+    const seenFile = join(dir, 'seen.txt');
+    const soffice = await writeFakeProgram(dir, 'fake-soffice', `echo "\${SECRET_FOR_TEST-unset}" > "${seenFile}"; exit 3`);
+    const input = await inputFor('basic-shapes', 3, FOUR_BY_THREE, join(dir, 'out'));
+    process.env.SECRET_FOR_TEST = 'model-key-stand-in';
+    try {
+      await renderSlideImages(input, { soffice });
+    } finally {
+      delete process.env.SECRET_FOR_TEST;
+    }
+    assert.equal((await readFile(seenFile, 'utf8')).trim(), 'unset');
+  });
+});
+
+test('the LibreOffice settings for the run turn macros off', async () => {
+  await withTempDir(async (dir) => {
+    // The fake soffice copies the settings file out of the run's profile
+    // (given as -env:UserInstallation=file://<folder>) before the folder is removed.
+    const copiedSettings = join(dir, 'settings.xcu');
+    const soffice = await writeFakeProgram(
+      dir,
+      'fake-soffice',
+      [
+        'for arg; do case "$arg" in -env:UserInstallation=file://*)',
+        `  cp "\${arg#-env:UserInstallation=file://}/user/registrymodifications.xcu" "${copiedSettings}";;`,
+        'esac; done; exit 3',
+      ].join('\n'),
+    );
+    const input = await inputFor('basic-shapes', 3, FOUR_BY_THREE, join(dir, 'out'));
+    await renderSlideImages(input, { soffice });
+    const settings = await readFile(copiedSettings, 'utf8');
+    const scriptingPath = 'oor:path="/org.openoffice.Office.Common/Security/Scripting"';
+    assert.match(settings, new RegExp(`${scriptingPath}><prop oor:name="MacroSecurityLevel" oor:op="fuse"><value>3</value>`));
+    assert.match(settings, new RegExp(`${scriptingPath}><prop oor:name="DisableMacrosExecution" oor:op="fuse"><value>true</value>`));
+    assert.match(settings, /oor:name="BlockUntrustedRefererLinks" oor:op="fuse"><value>true<\/value>/);
+  });
+});
