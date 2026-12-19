@@ -244,7 +244,14 @@ export async function runRenderCommand(argv: string[], io: CliIo, options: { too
     return EXIT_FAILED;
   }
 
-  await writeFileAtomically(reportPath, jsonText(reportJson(manifest, sha256Hex(manifestText), exported)));
+  try {
+    await writeFileAtomically(reportPath, jsonText(reportJson(manifest, sha256Hex(manifestText), exported)));
+  } catch (error) {
+    const code = fileErrorCode(error);
+    if (code === null) throw error;
+    io.stderr.write(`Cannot write output: ${reportPath} (${code})\n`);
+    return EXIT_FAILED;
+  }
   const encoder = DEFAULT_ENCODER_SETTINGS;
   const megabytes = (exported.fileSizeBytes / 1_000_000).toFixed(1);
   const seconds = (exported.wallClockMs / 1000).toFixed(1);
