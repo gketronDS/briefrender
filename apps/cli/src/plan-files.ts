@@ -1,7 +1,7 @@
 // The files the `plan` command writes into the deck's folder: plan.json and
 // plan-cost.json, and the check that the folder can hold them before a paid run.
 import { randomUUID } from 'node:crypto';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ModelGateway } from '../../orchestrator/gateway/model-gateway.ts';
 import { PRICE_TABLE } from '../../orchestrator/gateway/model-prices.ts';
@@ -23,6 +23,13 @@ export function planJsonPath(folder: string): string {
 
 export function planCostJsonPath(folder: string): string {
   return join(folder, 'plan-cost.json');
+}
+
+// plan-cost.json describes the latest run only, and each rerun replaces it. Every paid run
+// also adds its cost record to this file, one JSON line per run, so what an earlier run
+// spent (a failed one, say) stays on record after a rerun.
+export function planCostHistoryPath(folder: string): string {
+  return join(folder, 'plan-cost-history.jsonl');
 }
 
 // The sum of every call's cost, added in call order. plan-cost.json's total is this same
@@ -80,6 +87,11 @@ export function costFileJson(gatewayName: ModelGateway['name'], approved: Approv
 
 export async function writeJsonFile(path: string, value: unknown): Promise<void> {
   await writeFile(path, JSON.stringify(value, null, 2) + '\n');
+}
+
+// Adds one line of JSON to the end of the file, creating the file if needed.
+export async function appendJsonLine(path: string, value: unknown): Promise<void> {
+  await appendFile(path, JSON.stringify(value) + '\n');
 }
 
 export interface UnwritablePlace {

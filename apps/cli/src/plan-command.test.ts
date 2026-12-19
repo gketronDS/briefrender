@@ -2,7 +2,7 @@
 // test and a fake fetch that answers from the recorded reference run. Nothing here can
 // reach a model provider: the fake never calls the real fetch, and the key is not real.
 import assert from 'node:assert/strict';
-import { copyFile, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -257,6 +257,18 @@ test('one failed narration call fails the run, records what was spent, and the n
     assert.equal(secondExit, 0, secondIo.stderr());
     assert.equal(second.requests.length, 1);
     assert.equal(promptOf(second.requests[0]!.body), sceneTwoPrompt);
+
+    // plan-cost.json now describes the second run only; the history keeps both runs, so
+    // what the first, failed run spent is still on record.
+    const historyText = await readFile(join(folder, 'plan-cost-history.jsonl'), 'utf8');
+    const history = historyText.trimEnd().split('\n').map((line) => JSON.parse(line) as CostFile & { outcome: string });
+    assert.deepEqual(
+      history.map((entry) => entry.outcome),
+      ['failed', 'ok'],
+    );
+    assert.equal(history[0]?.calls.length, 11);
+    assert.ok((history[0]?.total_cost_usd ?? 0) > 0);
+    assert.deepEqual(history[1], { ...(await readCostFile(folder)), outcome: 'ok' });
   });
 });
 
@@ -384,6 +396,23 @@ test('--outline-model changes the preview\'s digest and the model it shows', asy
   });
 });
 
+test('the run command the preview prints works for a folder with a space in its name', async () => {
+  const parent = await mkdtemp(join(tmpdir(), 'briefrender-plan-'));
+  const folder = join(parent, "Q4 deck's output");
+  try {
+    await mkdir(folder);
+    await copyFile(join(FIXTURE_DECKS_DIR, 'charts.deck.json'), join(folder, 'deck.json'));
+    const captured = captureIo();
+    assert.equal(await runPlanCommand(['plan', folder, '--preview'], captured.io, environment({}, refusingFetch)), 0);
+
+    const runLine = captured.stdout().split('\n').find((line) => line.startsWith('To run it: '));
+    const quotedFolder = `'${folder.replaceAll("'", "'\\''")}'`;
+    assert.ok(runLine?.startsWith(`To run it: npm run cli -- plan ${quotedFolder} --confirm-cost `), runLine);
+  } finally {
+    await rm(parent, { recursive: true, force: true });
+  }
+});
+
 test('a missing deck, a file that is not a deck, and no mode are each refused plainly', async () => {
   await withDeckFolder(async (folder) => {
     const empty = await mkdtemp(join(tmpdir(), 'briefrender-plan-empty-'));
@@ -404,6 +433,29 @@ test('a missing deck, a file that is not a deck, and no mode are each refused pl
       const usage = captureIo();
       assert.equal(await runPlanCommand(badArgs, usage.io, environment({}, refusingFetch)), 2, badArgs.join(' '));
       assert.ok(usage.stderr().includes('plan <folder> (--preview | --stand-in | --confirm-cost <digest>)'), usage.stderr());
+    }
+  });
+});
+
+test('a deck whose id holds terminal control codes is refused before anything is printed, in every mode', async () => {
+  await withDeckFolder(async (folder, deck) => {
+    const hiddenId = 'deck_\u001b[8mHIDDEN';
+    await writeFile(join(folder, 'deck.json'), JSON.stringify({ ...deck, id: hiddenId }));
+    const aValidLookingDigest = 'a'.repeat(64);
+
+    const modeArguments = [['--preview'], ['--stand-in'], ['--confirm-cost', aValidLookingDigest]];
+    for (const modeArgs of modeArguments) {
+      const captured = captureIo();
+      const exitCode = await runPlanCommand(['plan', folder, ...modeArgs], captured.io, environment(KEY_ENV, refusingFetch));
+
+      const everythingPrinted = captured.stdout() + captured.stderr();
+      assert.equal(exitCode, 1, modeArgs[0]);
+      // The deck check must be what refused it (the confirmed path would otherwise stop at
+      // the digest comparison, which also exits 1 and prints nothing to stdout).
+      assert.ok(captured.stderr().includes('The deck has an id that uses a character outside'), `${modeArgs[0]}: ${captured.stderr()}`);
+      assert.ok(!everythingPrinted.includes('\u001b'), `${modeArgs[0]} printed an ESC character`);
+      assert.ok(!everythingPrinted.includes('HIDDEN'), `${modeArgs[0]} printed the deck id`);
+      assert.equal(captured.stdout(), '', `${modeArgs[0]} printed to stdout before refusing`);
     }
   });
 });

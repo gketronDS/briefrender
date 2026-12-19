@@ -137,12 +137,20 @@ export function buildNarrationPrompt(
   });
 }
 
+// An unknown id echoed back is cut to this many code points. The cut happens before tags
+// are neutralised, so an id that holds tags can come out a few characters longer.
+const ECHOED_ID_MAX_LENGTH = 100;
+
 // The first prompt plus the retry suffix. The unknown ids come from the model's own reply,
-// so each is kept on one line and its tags neutralised before it is echoed back. The valid
+// so each is cleaned before it is echoed back, in this order: sanitizeForPrompt (drops
+// control characters, cuts to ECHOED_ID_MAX_LENGTH), evidenceLineText (one line), then
+// neutralizePromptTags. The reference echoes them as they came (difference (f)). The valid
 // ids are listed sorted: they are ASCII (assertPromptSafeDeck and annotation), so
 // JavaScript's default sort gives Python's sorted() order.
 export function retryPrompt(prompt: string, unknownRefs: string[], knownRefs: Set<string>): string {
-  const echoedRefs = unknownRefs.map((ref) => neutralizePromptTags(evidenceLineText(ref)));
+  const echoedRefs = unknownRefs.map((ref) =>
+    neutralizePromptTags(evidenceLineText(sanitizeForPrompt(ref, ECHOED_ID_MAX_LENGTH))),
+  );
   const validRefs = [...knownRefs].sort();
   const suffix = fillPromptTemplate(NARRATION_RETRY_SUFFIX_TEMPLATE, {
     bad_refs: echoedRefs.join(', '),
