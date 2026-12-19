@@ -3,6 +3,7 @@
 // reach a model provider: the fake never calls the real fetch, and the key is not real.
 import assert from 'node:assert/strict';
 import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -520,7 +521,8 @@ test('a clean real run counts what it spent and prints no extra line', async () 
 
 // Stands in for the process's signal handling: the test fires an interruption itself, so
 // no real signal is ever sent to the test process.
-function fakeInterrupts() {
+// `whenRemoved`, if given, runs at the moment the command removes its listener.
+function fakeInterrupts(whenRemoved?: () => void) {
   let listener: ((signal: InterruptSignal) => void) | null = null;
   let removals = 0;
   const onInterrupt: NonNullable<PlanEnvironment['onInterrupt']> = (newListener) => {
@@ -528,11 +530,18 @@ function fakeInterrupts() {
     return () => {
       removals += 1;
       listener = null;
+      whenRemoved?.();
     };
   };
   return {
     onInterrupt,
-    fire: (signal: InterruptSignal) => listener?.(signal),
+    // Returns false when no listener was registered: on a real process the signal would
+    // then have had Node's default effect and ended the process.
+    fire: (signal: InterruptSignal): boolean => {
+      if (listener === null) return false;
+      listener(signal);
+      return true;
+    },
     isListening: () => listener !== null,
     removals: () => removals,
   };
@@ -688,5 +697,42 @@ test('preview and stand-in never listen for interruptions', async () => {
     }
     assert.equal(interrupts.removals(), 0);
     assert.equal(interrupts.isListening(), false);
+  });
+});
+
+test('a second signal while the cost files are written is caught, and both files are complete', async () => {
+  await withDeckFolder(async (folder) => {
+    const run = await readReferenceRun('charts', 'standard');
+    const digest = await previewDigest(folder);
+    const held = fetchHoldingSecondRequest(run);
+    const costPath = join(folder, 'plan-cost.json');
+    const historyPath = join(folder, 'plan-cost-history.jsonl');
+    let filesExistedAtRemoval = false;
+    const interrupts = fakeInterrupts(() => {
+      filesExistedAtRemoval = existsSync(costPath) && existsSync(historyPath);
+    });
+    const captured = captureIo();
+    const planEnvironment: PlanEnvironment = { env: KEY_ENV, fetch: held.fetch, onInterrupt: interrupts.onInterrupt };
+
+    const commandDone = runPlanCommand(['plan', folder, '--confirm-cost', digest], captured.io, planEnvironment);
+    await held.secondStarted;
+    // A closed terminal often sends SIGHUP and SIGTERM together. The second one arrives on
+    // a later turn of the event loop, once the command has begun writing the cost files.
+    assert.equal(interrupts.fire('SIGHUP'), true);
+    const secondSignalCaught = new Promise<boolean>((resolve) => setImmediate(() => resolve(interrupts.fire('SIGTERM'))));
+    const exitCode = await exitCodeSoonAfterInterrupt(commandDone, held.releaseSecond);
+
+    assert.equal(await secondSignalCaught, true, 'the second signal arrived with no listener registered');
+    assert.equal(filesExistedAtRemoval, true, 'the listener was removed before both cost files were written');
+    assert.equal(exitCode, 129);
+    assert.equal(interrupts.removals(), 1);
+    const costFile = await readCostFile(folder);
+    const history = await readHistory(folder);
+    assert.equal(history.length, 1);
+    assert.deepEqual(history[0], { ...costFile, outcome: 'interrupted' });
+
+    held.releaseSecond();
+    await letPendingWorkRun();
+    assert.equal(held.requestCount(), 2);
   });
 });

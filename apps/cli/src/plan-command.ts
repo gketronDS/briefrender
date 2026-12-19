@@ -318,41 +318,51 @@ async function runConfirmedMode(
   const cached = withReplyCache(guarded, join(args.folder, REPLY_CACHE_FOLDER));
   const gateway = withUsageLedger(cached, ledger);
 
-  const outcome = await runDirectorUntilInterrupted(
-    () => runDirector(deck, gateway, settings, printStepDone(io)),
-    guarded,
-    environment.onInterrupt,
-  );
+  // The listener stays registered until both cost files are written, so a second signal
+  // arriving with the first (a closed terminal often sends SIGHUP and SIGTERM together)
+  // cannot end the process halfway through the record. It is removed right after the
+  // writes, which take milliseconds, so a person's second Ctrl-C still ends the process
+  // the usual way; the `finally` makes sure it is removed whatever happens.
+  const interruptions = listenForInterruptions(guarded, environment.onInterrupt);
+  try {
+    const outcome = await Promise.race([
+      directorOutcome(runDirector(deck, gateway, settings, printStepDone(io))),
+      interruptions.interrupted,
+    ]);
 
-  // Money spent is always recorded, whether the run succeeded, failed or was interrupted:
-  // plan-cost.json for this run, and one more line in the history, which keeps every
-  // earlier run too. After an interruption a reply still in flight can settle later, so
-  // the calls and the guard's count are read once, here, and both files use that reading.
-  const settledRecords = [...ledger.records];
-  const counted = guarded.readCount();
-  const costFile = costFileJson(gateway.name, approved, counted, settledRecords);
-  const wroteCostFile = await writeOutputFile(io, planCostJsonPath(args.folder), costFile);
-  const wroteHistory = await writeOutputFile(io, planCostHistoryPath(args.folder), { ...costFile, outcome: outcome.kind }, 'append');
-  const wroteCost = wroteCostFile && wroteHistory;
+    // Money spent is always recorded, whether the run succeeded, failed or was interrupted:
+    // plan-cost.json for this run, and one more line in the history, which keeps every
+    // earlier run too. After an interruption a reply still in flight can settle later, so
+    // the calls and the guard's count are read once, here, and both files use that reading.
+    const settledRecords = [...ledger.records];
+    const counted = guarded.readCount();
+    const costFile = costFileJson(gateway.name, approved, counted, settledRecords);
+    const wroteCostFile = await writeOutputFile(io, planCostJsonPath(args.folder), costFile);
+    const wroteHistory = await writeOutputFile(io, planCostHistoryPath(args.folder), { ...costFile, outcome: outcome.kind }, 'append');
+    const wroteCost = wroteCostFile && wroteHistory;
+    interruptions.stopListening();
 
-  if (outcome.kind === 'interrupted') {
-    const whereRecorded = wroteCost
-      ? `What was sent so far is recorded in ${planCostJsonPath(args.folder)}.`
-      : 'The cost record could not be written.';
-    io.stderr.write(`Interrupted by ${outcome.signal}. ${whereRecorded}\n`);
-    printLines(io.stdout, costLines(settledRecords, approved, counted));
-    return interruptedExitCode(outcome.signal);
+    if (outcome.kind === 'interrupted') {
+      const whereRecorded = wroteCost
+        ? `What was sent so far is recorded in ${planCostJsonPath(args.folder)}.`
+        : 'The cost record could not be written.';
+      io.stderr.write(`Interrupted by ${outcome.signal}. ${whereRecorded}\n`);
+      printLines(io.stdout, costLines(settledRecords, approved, counted));
+      return interruptedExitCode(outcome.signal);
+    }
+    if (outcome.kind === 'failed') {
+      io.stderr.write(`Plan failed: ${outcome.message}\n`);
+      printLines(io.stdout, costLines(settledRecords, approved, counted));
+      return EXIT_FAILED;
+    }
+
+    const plan = outcome.plan;
+    const wrotePlan = await writeOutputFile(io, planJsonPath(args.folder), plan);
+    printLines(io.stdout, [planLine(plan), ...(wrotePlan ? [`Wrote ${planJsonPath(args.folder)}`] : []), ...costLines(settledRecords, approved, counted)]);
+    return wroteCost && wrotePlan ? EXIT_OK : EXIT_FAILED;
+  } finally {
+    interruptions.stopListening();
   }
-  if (outcome.kind === 'failed') {
-    io.stderr.write(`Plan failed: ${outcome.message}\n`);
-    printLines(io.stdout, costLines(settledRecords, approved, counted));
-    return EXIT_FAILED;
-  }
-
-  const plan = outcome.plan;
-  const wrotePlan = await writeOutputFile(io, planJsonPath(args.folder), plan);
-  printLines(io.stdout, [planLine(plan), ...(wrotePlan ? [`Wrote ${planJsonPath(args.folder)}`] : []), ...costLines(settledRecords, approved, counted)]);
-  return wroteCost && wrotePlan ? EXIT_OK : EXIT_FAILED;
 }
 
 // How a paid run ended. The kind is also the `outcome` written in the history line.
@@ -361,39 +371,44 @@ type PaidRunOutcome =
   | { kind: 'failed'; message: string }
   | { kind: 'interrupted'; signal: InterruptSignal };
 
-// Runs the director and waits for it to finish, or for an interruption, whichever comes
-// first. On an interruption the guard is stopped inside the listener itself, before any
-// other code can run, so no request can start after it. The director is not waited for:
-// a reply already in flight may still arrive and be cached, but every later send is
-// refused. The listener is removed as soon as either happens, so a second Ctrl-C ends
-// the process the usual way.
-async function runDirectorUntilInterrupted(
-  startDirector: () => Promise<VideoPlan>,
-  guard: BudgetGuardedGateway,
-  onInterrupt: PlanEnvironment['onInterrupt'],
-): Promise<PaidRunOutcome> {
-  let stopListening = (): void => {};
-  // Without a hook this promise never settles, and the run ends only when the director does.
-  const interruption = new Promise<PaidRunOutcome>((resolve) => {
+// The director's result as an outcome. Any error, not only PlanError and GatewayError:
+// money may have been spent, so the cost files are still written, and only the message
+// is shown. After an interruption nobody waits for this, so it must never reject.
+function directorOutcome(directorRun: Promise<VideoPlan>): Promise<PaidRunOutcome> {
+  return directorRun.then(
+    (plan): PaidRunOutcome => ({ kind: 'ok', plan }),
+    (error: unknown): PaidRunOutcome => ({ kind: 'failed', message: messageOf(error) }),
+  );
+}
+
+interface InterruptionListener {
+  // Settles at the first interruption; never settles without a hook.
+  interrupted: Promise<PaidRunOutcome>;
+  // Removes the listener. Safe to call more than once: only the first call removes it.
+  stopListening: () => void;
+}
+
+// Listens for interruptions of a paid run. On the first one the guard is stopped inside
+// the listener itself, before any other code can run, so no request can start after it.
+// The director is then no longer waited for: a reply already in flight may still arrive
+// and be cached, but every later send is refused. A later signal, while the listener is
+// still registered, changes nothing.
+function listenForInterruptions(guard: BudgetGuardedGateway, onInterrupt: PlanEnvironment['onInterrupt']): InterruptionListener {
+  let removeListener: (() => void) | null = null;
+  const interrupted = new Promise<PaidRunOutcome>((resolve) => {
     if (onInterrupt === undefined) return;
-    stopListening = onInterrupt((signal) => {
+    removeListener = onInterrupt((signal) => {
       guard.stop(`The run was interrupted (${signal}), so nothing more was sent.`);
       resolve({ kind: 'interrupted', signal });
     });
   });
 
-  // Any error, not only PlanError and GatewayError: money may have been spent, so the cost
-  // files are still written, and only the message is shown.
-  const directorRun: Promise<PaidRunOutcome> = startDirector().then(
-    (plan) => ({ kind: 'ok', plan }),
-    (error: unknown) => ({ kind: 'failed', message: messageOf(error) }),
-  );
-
-  try {
-    return await Promise.race([directorRun, interruption]);
-  } finally {
-    stopListening();
+  function stopListening(): void {
+    const remove = removeListener;
+    removeListener = null;
+    remove?.();
   }
+  return { interrupted, stopListening };
 }
 
 // ── The command ──────────────────────────────────────────────────────────────
