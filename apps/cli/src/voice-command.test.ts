@@ -1,9 +1,10 @@
 // The voice command in-process, and render with the voice.json it writes. Needs FFmpeg.
 import assert from 'node:assert/strict';
-import { cp, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
+import { writeFakeSay } from '../../media-executor/src/testing/fake-say.ts';
 import { writeMarkerJob } from '../../media-executor/src/testing/marker-job.ts';
 import { assertFfmpegInstalled } from '../../media-executor/src/testing/markers.ts';
 import type { CliIo } from './cli.ts';
@@ -39,6 +40,22 @@ async function run(command: (io: CliIo) => Promise<number>): Promise<CommandRun>
 }
 
 const voice = (argv: string[], tools?: VoiceTools): Promise<CommandRun> => run((io) => runVoiceCommand(argv, io, { tools }));
+
+async function editJson(path: string, change: (value: any) => void): Promise<void> {
+  const value = JSON.parse(await readFile(path, 'utf8'));
+  change(value);
+  await writeFile(path, JSON.stringify(value));
+}
+
+test('say uses --voice, or else the voice the plan names', async () => {
+  const folder = await freshJob();
+  const fake = await writeFakeSay(join(scratch, 'fake-say'));
+  await editJson(join(folder, 'plan.json'), (plan) => (plan.voice_id = 'Samantha'));
+  assert.equal((await voice([folder, '--driver', 'say'], { say: fake.program })).exitCode, 0);
+  assert.equal((await voice([folder, '--driver', 'say', '--voice', 'Alex'], { say: fake.program })).exitCode, 0);
+  const voicesUsed = (await fake.recordedRuns()).map((args) => args[1]);
+  assert.deepStrictEqual(voicesUsed, ['Samantha', 'Samantha', 'Alex', 'Alex']);
+});
 
 test('a refused voice run prints one line per problem and writes no voice.json', async () => {
   const folder = await freshJob();
