@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import { SpanStatusCode } from '@opentelemetry/api';
 import { InMemorySpanExporter, NodeTracerProvider, SimpleSpanProcessor } from '@opentelemetry/sdk-trace-node';
 import type { ReadableSpan } from '@opentelemetry/sdk-trace-node';
+import * as z from 'zod';
 import { withBudgetGuard } from './budget-guard.ts';
 import { GatewayError } from './model-gateway.ts';
 import type { JsonRequest, ModelGateway, ModelReply, TextRequest, TokenUsage } from './model-gateway.ts';
@@ -23,6 +24,13 @@ const TEXT_REQUEST: TextRequest = {
   model: 'claude-sonnet-5-5',
   maxTokens: 500,
   prompt: PROMPT,
+};
+const JSON_REQUEST: JsonRequest<{ outline: string }> = {
+  ...TEXT_REQUEST,
+  stage: 'outline',
+  label: 'outline',
+  schemaName: 'Outline',
+  schema: z.object({ outline: z.string() }),
 };
 
 // A gateway that answers every request, or fails every request with `failure`.
@@ -75,6 +83,23 @@ test('a request opens one span with its stage, label, model, tokens and cost', a
     'briefrender.from_cache': false,
     'briefrender.outcome': 'ok',
   });
+});
+
+test('prompt and reply text are attached only when content capture is on', async () => {
+  const withoutContent = memoryTracer();
+  await withTracing(fakeGateway(), withoutContent.tracer).sendJson(JSON_REQUEST);
+  const plainSpan = onlySpan(withoutContent.spans());
+  assert.equal(plainSpan.name, 'briefrender.outline');
+  assert.ok(!JSON.stringify(plainSpan.attributes).includes('Secret'));
+
+  const withContent = memoryTracer();
+  const gateway = withTracing(fakeGateway(), withContent.tracer, { includeContent: true });
+  await gateway.sendText(TEXT_REQUEST);
+  await gateway.sendJson(JSON_REQUEST);
+  const [textSpan, jsonSpan] = withContent.spans();
+  assert.equal(textSpan?.attributes['briefrender.prompt'], PROMPT);
+  assert.equal(textSpan?.attributes['briefrender.reply'], REPLY);
+  assert.equal(jsonSpan?.attributes['briefrender.reply'], JSON.stringify({ outline: REPLY }));
 });
 
 test('a reply from the cache is traced too, at no cost', async () => {

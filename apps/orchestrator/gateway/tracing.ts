@@ -31,9 +31,18 @@ export const SPAN_ATTRIBUTE = {
   fromCache: 'briefrender.from_cache',
   outcome: 'briefrender.outcome',
   errorCode: 'briefrender.error_code',
+  prompt: 'briefrender.prompt',
+  reply: 'briefrender.reply',
 } as const;
 
-export function withTracing(inner: ModelGateway, tracer: Tracer): ModelGateway {
+export interface TracingOptions {
+  // Attach the prompt and the reply text. Off unless asked for: they carry the deck's text.
+  includeContent?: boolean;
+}
+
+export function withTracing(inner: ModelGateway, tracer: Tracer, options: TracingOptions = {}): ModelGateway {
+  const includeContent = options.includeContent === true;
+
   function startSpan(request: TextRequest): Span {
     const attributes = {
       [SPAN_ATTRIBUTE.gateway]: inner.name,
@@ -42,7 +51,11 @@ export function withTracing(inner: ModelGateway, tracer: Tracer): ModelGateway {
       [SPAN_ATTRIBUTE.model]: request.model,
       [SPAN_ATTRIBUTE.maxTokens]: request.maxTokens,
     };
-    return tracer.startSpan(`briefrender.${request.stage}`, { attributes });
+    const span = tracer.startSpan(`briefrender.${request.stage}`, { attributes });
+    if (includeContent) {
+      span.setAttribute(SPAN_ATTRIBUTE.prompt, request.prompt);
+    }
+    return span;
   }
 
   // Runs one request inside its span. The reply or the error passes through unchanged.
@@ -54,6 +67,9 @@ export function withTracing(inner: ModelGateway, tracer: Tracer): ModelGateway {
     try {
       const reply = await send();
       recordReply(span, request, reply);
+      if (includeContent) {
+        span.setAttribute(SPAN_ATTRIBUTE.reply, replyText(reply.value));
+      }
       return reply;
     } catch (error) {
       recordFailure(span, request, error);
@@ -119,4 +135,8 @@ function knownCostUsd(model: string, usage: TokenUsage): number | null {
   } catch {
     return null;
   }
+}
+
+function replyText(value: unknown): string {
+  return typeof value === 'string' ? value : JSON.stringify(value);
 }
