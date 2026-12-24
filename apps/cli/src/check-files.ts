@@ -1,7 +1,7 @@
 // Reading and writing the files of the `check` command, with one plain sentence for every
 // file that cannot be used.
 import { randomBytes } from 'node:crypto';
-import { readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { z } from 'zod';
 import { fileSystemError } from './plan-files.ts';
 
@@ -26,9 +26,9 @@ export interface InputFile<T> {
 }
 
 const MAX_SHOWN_CHARACTERS = 300;
-// Line breaks, control characters, the invisible marks that reorder or hide text, and halves
-// of a character pair.
-const INVISIBLE_CHARACTER = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/gu;
+// Line breaks, control characters, the invisible marks that reorder or hide text, halves of
+// a character pair, and the four Hangul fillers, which count as letters but show nothing.
+const INVISIBLE_CHARACTER = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\u115f\u1160\u3164\uffa0]/gu;
 
 // Text from an input file made safe to print on one line of a terminal: cut to a readable
 // length, with every invisible character written as an escape.
@@ -144,11 +144,14 @@ function firstProblem(error: unknown): string {
 }
 
 // Written under a temporary name and renamed, so a reader never sees half a file and a
-// failed write leaves the earlier file whole.
+// failed write leaves the earlier file whole. The new file gets the permissions of the one it
+// replaces; until then only the owner can read it.
 export async function replaceJsonFile(path: string, value: unknown): Promise<void> {
   const temporaryPath = `${path}.${randomBytes(6).toString('hex')}.tmp`;
   try {
-    await writeFile(temporaryPath, JSON.stringify(value, null, 2) + '\n', { flag: 'wx' });
+    const permissionBits = (await stat(path)).mode & 0o777;
+    await writeFile(temporaryPath, JSON.stringify(value, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
+    await chmod(temporaryPath, permissionBits);
     await rename(temporaryPath, path);
   } finally {
     await rm(temporaryPath, { force: true });

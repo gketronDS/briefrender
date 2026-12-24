@@ -1,6 +1,6 @@
 // Runs the check command in-process on small job folders.
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, link, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -144,6 +144,38 @@ test('accepts the largest safe whole number in the plan, and any in the deck, wh
   assert.equal(await readFile(join(folder, 'deck.json'), 'utf8'), deck);
 });
 
+test('keeps the permission bits of plan.json', async () => {
+  for (const mode of [0o600, 0o664]) {
+    const folder = await jobFolder(planJson([SUPPORTED]));
+    await chmod(join(folder, 'plan.json'), mode);
+    await check([folder]);
+    assert.equal((await stat(join(folder, 'plan.json'))).mode & 0o777, mode);
+  }
+});
+
+// A second name for the old file shows whether it was written over or replaced by a new one.
+test('writes a new file and renames it into place, never over the old one', async () => {
+  const folder = await jobFolder(planJson([SUPPORTED]));
+  const before = await readFile(join(folder, 'plan.json'), 'utf8');
+  await link(join(folder, 'plan.json'), join(folder, 'old-plan.json'));
+  await check([folder]);
+  assert.equal(await readFile(join(folder, 'old-plan.json'), 'utf8'), before);
+  assert.notEqual(await readFile(join(folder, 'plan.json'), 'utf8'), before);
+});
+
+test('refuses to write a report that long headers blow up', async () => {
+  const plan = planJson([SUPPORTED]);
+  const element = (plan.elements as { e: Record<string, unknown> }).e;
+  element.table = [['x'.repeat(10_000)]];
+  element.evidence = Array.from({ length: 600 }, (_, index) => ({ id: `e:${index}`, kind: 'table_cell', text: '1', locator: { row: 0 } }));
+  const folder = await jobFolder(plan);
+  const before = await readFile(join(folder, 'plan.json'), 'utf8');
+  const checked = await checkFolder(folder);
+  assert.ok('issue' in checked);
+  assert.equal(checked.issue.code, 'report_too_large');
+  assert.equal(await readFile(join(folder, 'plan.json'), 'utf8'), before);
+});
+
 test('gives the same report when it is run again', async () => {
   const folder = await jobFolder(planJson([SUPPORTED, UNSUPPORTED]));
   await check([folder]);
@@ -232,5 +264,6 @@ test('takes a 100,000-letter token of evidence, unknown refs and odd scripts wit
 test('safeText cuts long text and escapes what a terminal would act on', () => {
   assert.equal(safeText('é "quoted" ٣'), 'é "quoted" ٣');
   assert.equal(safeText('a\r\n\u001b[2J\u009b\u2028\ud800'), 'a\\u{d}\\u{a}\\u{1b}[2J\\u{9b}\\u{2028}\\u{d800}');
+  assert.equal(safeText('a\u115f\u1160\u3164\uffa0'), 'a\\u{115f}\\u{1160}\\u{3164}\\u{ffa0}');
   assert.equal(safeText('x'.repeat(301)), `${'x'.repeat(300)}...`);
 });
