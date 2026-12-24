@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { parsePullRequestPage } from './read-pull-request.ts';
+import { createGitHubClient } from './github-client.ts';
+import { parsePullRequestPage, readPullRequest } from './read-pull-request.ts';
+import { createFakeGitHub } from './testing/fake-github.ts';
 import { CLOSED_UNMERGED, HEAD_COMMIT, MERGE_COMMIT, OPEN, pullRequestReply } from './testing/sample-replies.ts';
 
 const REPOSITORY = { owner: 'example-org', name: 'example-repo' };
@@ -67,4 +69,22 @@ test('refuses a page that is not a list, or is longer than was asked for', () =>
   assert.throws(() => parsePullRequestPage({ message: 'hello' }, REPOSITORY), { code: 'unexpected_reply' });
   const longPage = Array.from({ length: 101 }, (_, index) => pullRequestReply(index + 1));
   assert.throws(() => parsePullRequestPage(longPage, REPOSITORY), { code: 'unexpected_reply' });
+});
+
+function clientAnswering(json: unknown, status = 200) {
+  const github = createFakeGitHub(() => ({ json, status }));
+  return { github, client: createGitHubClient({ repository: REPOSITORY, fetch: github.fetch, token: null }) };
+}
+
+test('reads one pull request by number, with its sizes', async () => {
+  const { github, client } = clientAnswering(pullRequestReply(3, { merged: true, changed_files: 2, additions: 10, deletions: 1 }));
+  const facts = await readPullRequest(client, 3);
+  assert.deepEqual([facts.number, facts.changed_files, facts.additions, facts.deletions], [3, 2, 10, 1]);
+  assert.deepEqual(github.requests.map((request) => request.path), ['/pulls/3']);
+});
+
+test('refuses a pull request that does not exist, or a reply about another one', async () => {
+  await assert.rejects(readPullRequest(clientAnswering(null, 404).client, 3), { code: 'pull_request_not_found' });
+  const other = clientAnswering(pullRequestReply(4, { changed_files: 2, additions: 10, deletions: 1 }));
+  await assert.rejects(readPullRequest(other.client, 3), { code: 'unexpected_reply' });
 });

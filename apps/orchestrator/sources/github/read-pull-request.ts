@@ -4,6 +4,7 @@ import { z } from 'zod';
 import {
   BoundedTextSchema,
   CommitIdSchema,
+  CountSchema,
   MAX_LABELS,
   PullRequestNumberSchema,
   TimestampSchema,
@@ -11,6 +12,8 @@ import {
   pullRequestUrl,
 } from '../../../../packages/contracts/src/repository-evidence.ts';
 import type { PullRequestEvidence, RepositoryName } from '../../../../packages/contracts/src/repository-evidence.ts';
+import type { GitHubClient } from './github-client.ts';
+import { pullRequestNotFound, unexpectedReply } from './github-errors.ts';
 import { parseReply } from './parse-reply.ts';
 
 export const PULL_REQUESTS_PER_PAGE = 100;
@@ -37,8 +40,10 @@ const PullRequestReplySchema = z
   .refine((reply) => reply.state === 'open' || reply.closed_at !== null, { path: ['closed_at'] });
 
 const PullRequestPageSchema = z.array(PullRequestReplySchema).max(PULL_REQUESTS_PER_PAGE);
+const SizesSchema = z.object({ changed_files: CountSchema, additions: CountSchema, deletions: CountSchema });
 
 type PullRequestReply = z.output<typeof PullRequestReplySchema>;
+export type PullRequestSizes = z.output<typeof SizesSchema>;
 
 // GitHub has only 'open' and 'closed'; a closed pull request was merged if it has a merge time.
 function stateOf(reply: PullRequestReply): PullRequestEvidence['state'] {
@@ -73,9 +78,21 @@ function toFacts(reply: PullRequestReply, repository: RepositoryName) {
 }
 
 // Everything the evidence keeps about a pull request except its checks.
-export type PullRequestFacts = ReturnType<typeof toFacts>;
+export type PullRequestFacts = ReturnType<typeof toFacts> & Partial<PullRequestSizes>;
 
 export function parsePullRequestPage(raw: unknown, repository: RepositoryName): PullRequestFacts[] {
   const replies = parseReply(PullRequestPageSchema, raw, 'the pull requests');
   return replies.map((reply) => toFacts(reply, repository));
+}
+
+// One pull request by its number. Only this request reports the sizes.
+export async function readPullRequest(client: GitHubClient, number: number): Promise<PullRequestFacts & PullRequestSizes> {
+  const what = `pull request ${number}`;
+  const raw = await client.get(`/pulls/${number}`, pullRequestNotFound(client.repository, number));
+  const reply = parseReply(PullRequestReplySchema, raw, what);
+  const sizes = parseReply(SizesSchema, raw, what);
+  if (reply.number !== number) {
+    throw unexpectedReply(what, 'it is about another pull request');
+  }
+  return { ...toFacts(reply, client.repository), ...sizes };
 }
