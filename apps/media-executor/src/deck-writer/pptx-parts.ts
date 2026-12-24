@@ -92,3 +92,79 @@ function slidePart(shapes: SlideShape[], slideNumber: number, brand: Brand): str
     '<p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>'
   );
 }
+
+// --- master, layout and theme -------------------------------------------------------------
+
+function slideMaster(logo: Logo | null): string {
+  const background = '<p:bg><p:bgPr><a:solidFill><a:schemeClr val="bg1"/></a:solidFill><a:effectLst/></p:bgPr></p:bg>';
+  const logoXml = logo === null ? '' : logoPicture(logo);
+  return (
+    `${XML_DECLARATION}<p:sldMaster ${NAMESPACES}><p:cSld>${background}<p:spTree>${SHAPE_TREE_START}${logoXml}</p:spTree></p:cSld>` +
+    '<p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" ' +
+    'accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/>' +
+    '<p:sldLayoutIdLst><p:sldLayoutId id="2147483649" r:id="rId1"/></p:sldLayoutIdLst>' +
+    '<p:txStyles><p:titleStyle/><p:bodyStyle/><p:otherStyle/></p:txStyles></p:sldMaster>'
+  );
+}
+
+// The logo keeps its proportions, as large as its corner allows, against the corner's top right.
+function logoPicture(logo: Logo): string {
+  const scale = Math.min(LOGO_BOX.width / logo.widthPx, LOGO_BOX.height / logo.heightPx);
+  const width = logo.widthPx * scale;
+  const height = logo.heightPx * scale;
+  const box: Box = { x: LOGO_BOX.x + LOGO_BOX.width - width, y: LOGO_BOX.y, width, height };
+  return (
+    '<p:pic><p:nvPicPr><p:cNvPr id="2" name="logo"/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr>' +
+    '<p:blipFill><a:blip r:embed="rId3"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>' +
+    `<p:spPr>${transform(box)}${RECTANGLE_GEOMETRY}</p:spPr></p:pic>`
+  );
+}
+
+function slideLayout(): string {
+  return (
+    `${XML_DECLARATION}<p:sldLayout ${NAMESPACES} type="blank" preserve="1"><p:cSld name="Blank"><p:spTree>${SHAPE_TREE_START}</p:spTree></p:cSld>` +
+    '<p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>'
+  );
+}
+
+function theme(brand: Brand): string {
+  const name = escapeXml(brand.name);
+  const family = escapeXml(brand.fontFamily);
+  const fonts = `<a:latin typeface="${family}"/><a:ea typeface=""/><a:cs typeface=""/>`;
+  // Three of each fill, line and effect style are required, though no shape here uses them.
+  const fill = '<a:solidFill><a:schemeClr val="phClr"/></a:solidFill>';
+  const line = `<a:ln w="9525" cap="flat" cmpd="sng" algn="ctr">${fill}<a:prstDash val="solid"/></a:ln>`;
+  const effect = '<a:effectStyle><a:effectLst/></a:effectStyle>';
+  return (
+    `${XML_DECLARATION}<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="${name}"><a:themeElements>` +
+    `<a:clrScheme name="${name}">${themeColors(brand.colors)}</a:clrScheme>` +
+    `<a:fontScheme name="${name}"><a:majorFont>${fonts}</a:majorFont><a:minorFont>${fonts}</a:minorFont></a:fontScheme>` +
+    `<a:fmtScheme name="${name}"><a:fillStyleLst>${fill.repeat(3)}</a:fillStyleLst><a:lnStyleLst>${line.repeat(3)}</a:lnStyleLst>` +
+    `<a:effectStyleLst>${effect.repeat(3)}</a:effectStyleLst><a:bgFillStyleLst>${fill.repeat(3)}</a:bgFillStyleLst></a:fmtScheme>` +
+    '</a:themeElements></a:theme>'
+  );
+}
+
+// The twelve theme colours, in the order the format requires. The unused ones repeat the
+// brand's four, so a colour picked by hand in PowerPoint is still a brand colour.
+function themeColors(colors: BrandColors): string {
+  const { background, text, accent, muted } = colors;
+  const tint = mixColors(background, muted, 0.14);
+  const slots: [string, string][] = [
+    ['dk1', text], ['lt1', background], ['dk2', text], ['lt2', background],
+    ['accent1', accent], ['accent2', muted], ['accent3', tint], ['accent4', accent], ['accent5', muted], ['accent6', tint],
+    ['hlink', accent], ['folHlink', muted],
+  ];
+  return slots.map(([slot, color]) => `<a:${slot}><a:srgbClr val="${color.slice(1).toUpperCase()}"/></a:${slot}>`).join('');
+}
+
+// `share` of `added` mixed into `base`, both #RRGGBB.
+function mixColors(base: string, added: string, share: number): string {
+  const channels = [1, 3, 5].map((start) => {
+    const baseChannel = Number.parseInt(base.slice(start, start + 2), 16);
+    const addedChannel = Number.parseInt(added.slice(start, start + 2), 16);
+    const mixed = Math.round(baseChannel * (1 - share) + addedChannel * share);
+    return mixed.toString(16).padStart(2, '0');
+  });
+  return `#${channels.join('')}`;
+}
