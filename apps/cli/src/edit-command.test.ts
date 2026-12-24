@@ -85,7 +85,7 @@ test('an edit writes the new plan and prints one line per edited scene', async (
     'Edited scn_01: duration',
     'Edited scn_02: narration/text',
     'Edited outline',
-    `Plan ${startPlan.id}: revision 1, 27.7 s`,
+    `Plan ${startPlan.id}: revision 1, 25.8 s`,
     `Wrote ${join(folder, 'plan.json')}`,
     '',
   ]);

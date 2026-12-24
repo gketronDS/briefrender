@@ -1,7 +1,10 @@
 // Edits a VideoPlan with no model: all the ops are applied, or none. The edit rules are the
 // Python reference's (aacc dev@6b93724, `update_plan`; the ops themselves are read in
-// plan-edit-ops.ts). After an edit `revision` is one higher. `total_duration`, `fact_check`
-// and a scene's measured narration audio stay as they were, as in the reference.
+// plan-edit-ops.ts). After an edit `revision` is one higher. `fact_check` and a scene's
+// measured narration audio stay as they were, as in the reference.
+//
+// Difference from the reference: `total_duration` is always the sum of the scenes' durations,
+// which is the length `render` produces. The reference leaves the old total.
 //
 // Two extensions the reference does not have:
 // - an op may replace a scene's `element_ids`;
@@ -71,7 +74,13 @@ export async function applyPlanEdits(plan: VideoPlan, deck: Deck, edits: unknown
     return refused(finalIssues);
   }
 
-  const validated = VideoPlanSchema.safeParse({ ...reassembly.plan, elements, revision: plan.revision + 1 });
+  const validated = VideoPlanSchema.safeParse({
+    ...reassembly.plan,
+    elements,
+    revision: plan.revision + 1,
+    // Summed as assembleVideoPlan sums it.
+    total_duration: pythonSum(reassembly.plan.scenes.map((scene) => scene.duration)),
+  });
   if (!validated.success) {
     // For example a revision past the largest whole number JSON readers agree on.
     return refused([issues.planInvalid()]);
@@ -270,6 +279,5 @@ function reassemble(plan: VideoPlan, deck: Deck, sceneIds: ReadonlySet<string>):
     const duration = plannerDurations[index] as number;
     return { ...scene, duration, focus_order: buildFocusOrder(featured, duration) };
   });
-  const totalDuration = pythonSum(scenes.map((scene) => scene.duration));
-  return { plan: { ...plan, scenes, total_duration: totalDuration }, issues: found };
+  return { plan: { ...plan, scenes }, issues: found };
 }
