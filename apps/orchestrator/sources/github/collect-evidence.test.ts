@@ -1,0 +1,89 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { collectRepositoryEvidence } from './collect-evidence.ts';
+import type { EvidenceRequest } from './collect-evidence.ts';
+import { createGitHubClient } from './github-client.ts';
+import { createFakeGitHub } from './testing/fake-github.ts';
+import type { FakeReply } from './testing/fake-github.ts';
+import { MERGE_COMMIT, OPEN, pullRequestReply } from './testing/sample-replies.ts';
+
+const NEWEST: EvidenceRequest['selection'] = { kind: 'window', window: { since: null, until: null } };
+const SIZES = { changed_files: 2, additions: 10, deletions: 1 };
+
+// Answers for a repository with the given pull requests, each with one passed check run.
+function collect(pullRequests: Record<string, unknown>[], request: Partial<EvidenceRequest> = {}, overrides: Record<string, FakeReply> = {}) {
+  const github = createFakeGitHub((path): FakeReply => {
+    const override = overrides[path];
+    if (override !== undefined) return override;
+    if (path === '') return { json: { full_name: 'example-org/example-repo', default_branch: 'main', private: false } };
+    if (path.startsWith('/pulls?')) return { json: path.endsWith('&page=1') ? pullRequests : [] };
+    const byNumber = pullRequests.find((reply) => path === `/pulls/${String(reply.number)}`);
+    if (byNumber !== undefined) return { json: { ...byNumber, ...SIZES } };
+    if (path.includes('/check-runs')) return { json: { total_count: 1, check_runs: [{ name: 'test', status: 'completed', conclusion: 'success' }] } };
+    if (path.includes('/status')) return { json: { state: 'pending', total_count: 0, statuses: [] } };
+    return { status: 404 };
+  });
+  const client = createGitHubClient({ repository: { owner: 'example-org', name: 'example-repo' }, fetch: github.fetch, token: null });
+  const evidence = collectRepositoryEvidence(client, { selection: NEWEST, sizes: false, now: () => new Date('2026-04-01T08:00:00Z'), ...request });
+  return { evidence, github, paths: () => github.requests.map((sent) => sent.path) };
+}
+
+test('collects the pull requests sorted by number, each with its checks', async () => {
+  const run = collect([pullRequestReply(12), pullRequestReply(3, OPEN)]);
+  const evidence = await run.evidence;
+  assert.equal(evidence.collected_at, '2026-04-01T08:00:00.000Z');
+  assert.deepEqual(evidence.repository, { host: 'github.com', owner: 'example-org', name: 'example-repo', default_branch: 'main' });
+  assert.deepEqual(evidence.window, { since: null, until: null });
+  assert.deepEqual(evidence.pull_requests.map((pullRequest) => [pullRequest.id, pullRequest.url, pullRequest.state]), [
+    ['github:example-org/example-repo#3', 'https://github.com/example-org/example-repo/pull/3', 'open'],
+    ['github:example-org/example-repo#12', 'https://github.com/example-org/example-repo/pull/12', 'merged'],
+  ]);
+  assert.deepEqual(evidence.pull_requests[1]?.checks, { commit: MERGE_COMMIT, commit_kind: 'merge_commit', summary: 'passed', runs: [{ name: 'test', outcome: 'success' }] });
+  assert.ok(!('additions' in (evidence.pull_requests[1] ?? {})));
+  assert.ok(run.paths().every((path) => !/^\/pulls\/\d/.test(path)));
+});
+
+test('sizes come from one more request for each pull request', async () => {
+  const run = collect([pullRequestReply(3)], { sizes: true });
+  const { changed_files, additions, deletions } = (await run.evidence).pull_requests[0] ?? {};
+  assert.deepEqual({ changed_files, additions, deletions }, SIZES);
+  assert.equal(run.paths().filter((path) => path === '/pulls/3').length, 1);
+});
+
+test('named pull requests are read one by one, without the list, and with their sizes', async () => {
+  const run = collect([pullRequestReply(12), pullRequestReply(3)], { selection: { kind: 'numbers', numbers: [12, 3] } });
+  const evidence = await run.evidence;
+  assert.deepEqual(evidence.pull_requests.map((pullRequest) => [pullRequest.number, pullRequest.additions]), [[3, 10], [12, 10]]);
+  assert.ok(run.paths().every((path) => !path.startsWith('/pulls?')));
+});
+
+test('uses the name as GitHub writes it, and refuses a reply about another repository', async () => {
+  const named = (full_name: string) => ({ '': { json: { full_name, default_branch: 'main' } } });
+  const evidence = await collect([pullRequestReply(3)], {}, named('Example-Org/Example-Repo')).evidence;
+  assert.equal(evidence.pull_requests[0]?.id, 'github:Example-Org/Example-Repo#3');
+  await assert.rejects(collect([], {}, named('example-org/other')).evidence, { code: 'unexpected_reply' });
+});
+
+test('has at most four requests in flight', async () => {
+  const run = collect(Array.from({ length: 12 }, (_, index) => pullRequestReply(index + 1)));
+  await run.evidence;
+  assert.equal(run.github.concurrency.most, 4);
+});
+
+test('one failure ends the collection and nothing more is sent', async () => {
+  const replies = Array.from({ length: 30 }, (_, index) => pullRequestReply(index + 1));
+  const run = collect(replies, { selection: { kind: 'numbers', numbers: replies.map((_, index) => index + 1) } }, { '/pulls/2': { status: 502 } });
+  await assert.rejects(run.evidence, { code: 'github_unavailable' });
+  const sentAtFailure = run.paths().length;
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(run.paths().length, sentAtFailure);
+  assert.ok(sentAtFailure < 20, `${sentAtFailure} requests were sent`);
+});
+
+test('does not start reading checks when the allowance cannot cover them', async () => {
+  const replies = Array.from({ length: 30 }, (_, index) => pullRequestReply(index + 1));
+  const lastPage = { '/pulls?state=all&sort=updated&direction=desc&per_page=100&page=1': { json: replies, headers: { 'x-ratelimit-remaining': '58' } } };
+  const run = collect(replies, {}, lastPage);
+  await assert.rejects(run.evidence, { code: 'allowance_too_small', message: /at least 60 requests/ });
+  assert.equal(run.paths().length, 2);
+});
