@@ -1,0 +1,132 @@
+// Reading and writing the files of the `check` command, with one plain sentence for every
+// file that cannot be used.
+import { randomBytes } from 'node:crypto';
+import { readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { z } from 'zod';
+import { fileSystemError } from './plan-files.ts';
+
+// A deck.json or plan.json of a real deck is a few megabytes at most.
+export const MAX_INPUT_BYTES = 32 * 1024 * 1024;
+const MAX_INPUT_MEGABYTES = MAX_INPUT_BYTES / (1024 * 1024);
+// Deeper than any real file. It keeps the recursive steps after it (writing the JSON back,
+// naming a nested label) from running out of stack.
+const MAX_JSON_DEPTH = 100;
+
+export type InputFileCode = 'file_unreadable' | 'file_too_large' | 'file_invalid';
+
+export interface InputFileIssue {
+  code: InputFileCode;
+  message: string;
+}
+
+export interface InputFile<T> {
+  // The JSON as it was in the file, and the checked value read from it.
+  raw: unknown;
+  value: T;
+}
+
+const MAX_SHOWN_CHARACTERS = 300;
+// Line breaks, control characters, the invisible marks that reorder or hide text, and halves
+// of a character pair.
+const INVISIBLE_CHARACTER = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/gu;
+
+// Text from an input file made safe to print on one line of a terminal: cut to a readable
+// length, with every invisible character written as an escape.
+export function safeText(text: string): string {
+  const isCut = text.length > MAX_SHOWN_CHARACTERS;
+  const shown = isCut ? `${text.slice(0, MAX_SHOWN_CHARACTERS)}...` : text;
+  return shown.replace(INVISIBLE_CHARACTER, (character) => {
+    const codePoint = character.codePointAt(0) ?? 0;
+    return `\\u{${codePoint.toString(16)}}`;
+  });
+}
+
+// Reads one JSON input. `label` is 'deck' or 'plan', and `kind` completes "is not ...".
+export async function readInputFile<T>(
+  path: string,
+  label: string,
+  kind: string,
+  parse: (raw: unknown) => T,
+): Promise<InputFile<T> | { issue: InputFileIssue }> {
+  let text: string;
+  try {
+    const status = await stat(path);
+    if (!status.isFile()) {
+      return { issue: { code: 'file_unreadable', message: `Cannot read ${label}: ${path} is not a file` } };
+    }
+    if (status.size > MAX_INPUT_BYTES) {
+      const message = `Cannot read ${label}: ${path} is larger than ${MAX_INPUT_MEGABYTES} MB`;
+      return { issue: { code: 'file_too_large', message } };
+    }
+    text = await readFile(path, 'utf8');
+  } catch (error) {
+    const fileError = fileSystemError(error);
+    if (fileError === null) throw error;
+    return { issue: { code: 'file_unreadable', message: `Cannot read ${label}: ${path} (${fileError.code})` } };
+  }
+
+  const invalid = (problem: string): { issue: InputFileIssue } => {
+    return { issue: { code: 'file_invalid', message: `Cannot read ${label}: ${path} is not ${kind} (${problem})` } };
+  };
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    return invalid('not valid JSON');
+  }
+  const valueProblem = findUnwritableValue(raw);
+  if (valueProblem !== null) {
+    return invalid(valueProblem);
+  }
+  try {
+    return { raw, value: parse(raw) };
+  } catch (error) {
+    return invalid(safeText(firstProblem(error)));
+  }
+}
+
+// The two things JSON.parse accepts that JSON.stringify cannot write back: a number such as
+// 1e999, which is read as Infinity and would be written as null, and extreme nesting.
+function findUnwritableValue(raw: unknown): string | null {
+  let currentLevel: unknown[] = [raw];
+  for (let depth = 0; currentLevel.length > 0; depth += 1) {
+    if (depth > MAX_JSON_DEPTH) {
+      return `nested more than ${MAX_JSON_DEPTH} levels deep`;
+    }
+    const nextLevel: unknown[] = [];
+    for (const value of currentLevel) {
+      if (typeof value === 'number' && !Number.isFinite(value)) {
+        return 'it holds a number that is too large';
+      }
+      if (typeof value === 'object' && value !== null) {
+        for (const member of Object.values(value)) {
+          nextLevel.push(member);
+        }
+      }
+    }
+    currentLevel = nextLevel;
+  }
+  return null;
+}
+
+// The first schema problem, as 'scenes.0.duration: <message>'.
+function firstProblem(error: unknown): string {
+  if (error instanceof z.ZodError) {
+    const firstIssue = error.issues[0];
+    const issuePath = firstIssue?.path.join('.') ?? '';
+    return `${issuePath === '' ? '(top level)' : issuePath}: ${firstIssue?.message ?? 'invalid'}`;
+  }
+  return error instanceof Error ? error.message : 'unreadable';
+}
+
+// Written under a temporary name and renamed, so a reader never sees half a file and a
+// failed write leaves the earlier file whole.
+export async function replaceJsonFile(path: string, value: unknown): Promise<void> {
+  const temporaryPath = `${path}.${randomBytes(6).toString('hex')}.tmp`;
+  try {
+    await writeFile(temporaryPath, JSON.stringify(value, null, 2) + '\n', { flag: 'wx' });
+    await rename(temporaryPath, path);
+  } finally {
+    await rm(temporaryPath, { force: true });
+  }
+}
