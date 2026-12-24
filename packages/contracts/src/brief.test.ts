@@ -186,7 +186,6 @@ function briefTextWith(place: 'fact value' | 'chart value', number: string): Uin
 test('a number that would change when it is read is refused', () => {
   const cases: ['fact value' | 'chart value', string, string][] = [
     ['fact value', '9007199254740993', '9007199254740992'],
-    ['fact value', '9007199254740992', '9007199254740992'],
     ['fact value', '0.1000000000000000055', '0.1'],
     ['chart value', '999999999999999.95', '1000000000000000'],
     ['chart value', '1e-400', '0'],
@@ -195,6 +194,17 @@ test('a number that would change when it is read is refused', () => {
     const reading = readBrief(briefTextWith(place, written));
     assert.ok(reading.status === 'refused', written);
     const message = `The number ${written} cannot be kept exactly (it would read ${shown}); round it, or give a fact's value as text.`;
+    assert.deepEqual(reading.issues, [{ code: 'number_not_exact', message }]);
+  }
+});
+
+// These read as themselves, so the sentence must not say that they would read as another number.
+// They are refused because a neighbour reads the same: 9007199254740993 becomes ...992 too.
+test('a whole number beyond the safe range is refused as too large, not as changed', () => {
+  for (const written of ['9007199254740992', '-9007199254740992', '1e16', '10000000000000000.0']) {
+    const reading = readBrief(briefTextWith('fact value', written));
+    assert.ok(reading.status === 'refused', written);
+    const message = `The number ${written} is too large to be kept reliably; round it, or give a fact's value as text.`;
     assert.deepEqual(reading.issues, [{ code: 'number_not_exact', message }]);
   }
 });
