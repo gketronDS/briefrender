@@ -194,6 +194,35 @@ test('a failed step is traced with its code, never the error message', async () 
   assert.ok(!everythingIn(spans).includes('Secret'));
 });
 
+test('flushTracing sends the spans of a run that was interrupted, marked as unfinished', async () => {
+  const deck = await readInputDeck('charts');
+  const exporter = new MemoryTraceExporter();
+  const tracing = await start(exporter);
+  // The outline request never gets its reply, as when Ctrl-C arrives while it is waiting.
+  let outlineAsked = () => {};
+  const waitingForOutline = new Promise<void>((resolve) => (outlineAsked = resolve));
+  const silentGateway: ModelGateway = {
+    ...createFreeStandInGateway(),
+    sendJson<T>(): Promise<ModelReply<T>> {
+      outlineAsked();
+      return new Promise(() => {});
+    },
+  };
+  void runTraced(deck, tracing, silentGateway);
+  await waitingForOutline;
+
+  assert.equal(await flushTracing(), null);
+
+  const spans = exporter.getFinishedSpans();
+  for (const name of ['briefrender.outline', 'outline', 'briefrender.plan']) {
+    const { attributes } = spanNamed(spans, name);
+    assert.equal(attributes['langfuse.observation.level'], 'WARNING', name);
+    assert.equal(attributes['langfuse.observation.status_message'], 'The run ended before this finished.', name);
+  }
+  assert.equal(spanNamed(spans, 'annotate').attributes['langfuse.observation.level'], undefined);
+  assert.ok(exporter.isShutDown);
+});
+
 test('flushTracing does nothing when nothing was traced, or a second time', async () => {
   assert.equal(await flushTracing(), null);
   assert.equal(await startTracing({}), null);

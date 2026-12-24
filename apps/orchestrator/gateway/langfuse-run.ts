@@ -28,7 +28,7 @@ export interface RunTracing {
 }
 
 export interface LangfuseRun extends RunTracing {
-  // Sends everything; see flushTracing.
+  // Ends whatever is unfinished and sends everything; see flushTracing.
   finish(): Promise<string | null>;
 }
 
@@ -67,6 +67,7 @@ export function startLangfuseRun(settings: LangfuseSettings, exporter?: SpanExpo
   setLangfuseTracerProvider(provider);
 
   async function finish(): Promise<string | null> {
+    runSpans.endUnfinished();
     const problem = await problemSending(provider.shutdown());
     setLangfuseTracerProvider(null);
     return problem === null
@@ -165,6 +166,20 @@ class RunSpanProcessor implements SpanProcessor {
     const openSteps = [...this.#openSpans.values()].filter((span) => !isRequestSpan(span));
     const currentStep = openSteps.at(-1);
     return currentStep === undefined ? ROOT_CONTEXT : trace.setSpan(ROOT_CONTEXT, currentStep);
+  }
+
+  // An interrupted run leaves its steps and the requests in flight open, and an open span
+  // is never sent. Children started last, so they are ended first.
+  endUnfinished(): void {
+    for (const span of [...this.#openSpans.values()].reverse()) {
+      if (isRequestSpan(span)) {
+        span.setAttribute(SPAN_ATTRIBUTE.outcome, 'unfinished');
+      }
+      span.setAttributes(
+        createObservationAttributes('span', { level: 'WARNING', statusMessage: 'The run ended before this finished.' }),
+      );
+      span.end();
+    }
   }
 
   async forceFlush(): Promise<void> {}
