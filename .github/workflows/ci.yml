@@ -45,10 +45,12 @@ jobs:
       # (libreoffice-impress provides `soffice` and the .pptx reader),
       # then into images with `pdftoppm` (poppler-utils).
       # LibreOffice needs at least one font to draw text (fonts-dejavu-core).
-      - name: Install LibreOffice, poppler and a font
+      # The video export tests run FFmpeg and ffprobe (both in the ffmpeg package);
+      # the caption font they draw with is in the repository.
+      - name: Install LibreOffice, poppler, a font and FFmpeg
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libreoffice-impress poppler-utils fonts-dejavu-core
+          sudo apt-get install -y --no-install-recommends libreoffice-impress poppler-utils fonts-dejavu-core ffmpeg
 
       # npm ci installs exactly what package-lock.json lists.
       - run: npm ci

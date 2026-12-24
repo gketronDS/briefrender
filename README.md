@@ -15,9 +15,9 @@ The test workspace runs on a separate loopback origin. For two independent proce
 
 ## Checks on every pull request
 
-GitHub runs `.github/workflows/ci.yml` on every pull request and on pushes to `main`. It runs on Node 22.18.0 (the oldest version `package.json` allows) and Node 24. Each run installs LibreOffice, poppler and a font (the slide-picture tests need them), then runs `npm ci`, the typecheck and the tests. A test script such as `test:pipeline` or `test:web` runs only on branches that have it. The workflow uses no secrets and has read-only access, so it is safe for pull requests from forks: a fork's run gets a read-only token and no secrets, and this workflow uses none.
+GitHub runs `.github/workflows/ci.yml` on every pull request and on pushes to `main`. It runs on Node 22.18.0 (the oldest version `package.json` allows) and Node 24. Each run installs LibreOffice, poppler and a font (the slide-picture tests need them) and FFmpeg (the video export tests need it), then runs `npm ci`, the typecheck and the tests. A test script such as `test:pipeline` or `test:web` runs only on branches that have it. The workflow uses no secrets and has read-only access, so it is safe for pull requests from forks: a fork's run gets a read-only token and no secrets, and this workflow uses none.
 
-To run the same checks on your machine (install LibreOffice and poppler first if the slide-picture tests need them):
+To run the same checks on your machine (install LibreOffice, poppler and FFmpeg first; the slide-picture and video export tests need them):
 
 ```
 npm ci && npm run typecheck && npm run --if-present test:pipeline && npm run --if-present test:web && npm run test:demo
