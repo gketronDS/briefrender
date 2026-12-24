@@ -74,11 +74,13 @@ export function startLangfuseRun(settings: LangfuseSettings, exporter?: SpanExpo
       : `The traces could not be sent to ${settings.baseUrl} (${problem}). The run itself is not affected.`;
   }
 
+  const contentWords = settings.includeContent ? 'included' : 'not included';
   return {
-    startLine: `Tracing this run to ${settings.baseUrl} (prompt and reply text are not included).`,
+    startLine: `Tracing this run to ${settings.baseUrl} (prompt and reply text are ${contentWords}).`,
     callbacks: [new StepHandler()],
     traceGateway: (gateway) =>
       withTracing(gateway, provider.getTracer(REQUEST_TRACER_NAME), {
+        includeContent: settings.includeContent,
         parentContext: () => runSpans.currentStepContext(),
       }),
     finish,
@@ -194,6 +196,8 @@ function describeForLangfuse(span: ReadableSpan): void {
     costDetails: typeof costUsd === 'number' ? { total: costUsd } : undefined,
     level: errorCode === undefined ? undefined : 'ERROR',
     statusMessage: errorCode === undefined ? undefined : String(errorCode),
+    input: attributes[SPAN_ATTRIBUTE.prompt],
+    output: attributes[SPAN_ATTRIBUTE.reply],
     metadata: {
       gateway: attributes[SPAN_ATTRIBUTE.gateway],
       stage: attributes[SPAN_ATTRIBUTE.stage],
@@ -203,4 +207,7 @@ function describeForLangfuse(span: ReadableSpan): void {
     },
   });
   Object.assign(attributes, described);
+  // Now Langfuse's input and output; sent once, not twice.
+  delete attributes[SPAN_ATTRIBUTE.prompt];
+  delete attributes[SPAN_ATTRIBUTE.reply];
 }

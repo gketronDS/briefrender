@@ -51,6 +51,40 @@ function everythingIn(spans: ReadableSpan[]): string {
   return JSON.stringify(parts);
 }
 
+// The stand-in, remembering the text of every prompt it was sent and every reply it gave.
+function recordingStandIn(): { gateway: ModelGateway; texts: string[] } {
+  const texts: string[] = [];
+  const inner = createFreeStandInGateway();
+  const gateway: ModelGateway = {
+    name: inner.name,
+    async sendText(request) {
+      const reply = await inner.sendText(request);
+      texts.push(request.prompt, reply.value);
+      return reply;
+    },
+    async sendJson(request) {
+      const reply = await inner.sendJson(request);
+      texts.push(request.prompt, JSON.stringify(reply.value));
+      return reply;
+    },
+  };
+  return { gateway, texts };
+}
+
+// The lines of the texts that turn up in the spans. Only lines long enough that they could
+// not be there by chance count.
+function linesFoundIn(spans: ReadableSpan[], texts: string[]): string[] {
+  const lines = texts.flatMap((text) => text.split('\n')).filter((line) => line.length >= 12);
+  assert.ok(lines.length > 0);
+  const sent = everythingIn(spans);
+  // Written the way the line looks inside a JSON string.
+  return lines.filter((line) => sent.includes(JSON.stringify(line).slice(1, -1)));
+}
+
+function deckTexts(deck: Deck): string[] {
+  return Object.values(deck.elements).map((element) => element.text ?? '');
+}
+
 test('a stand-in run is one trace: the graph, its four steps, and each request under its step', async () => {
   const deck = await readInputDeck('charts');
   const exporter = new MemoryTraceExporter();
@@ -95,6 +129,47 @@ test('each request is described the way Langfuse shows a generation', async () =
   assert.equal(attributes['langfuse.observation.metadata.gateway'], '"free-stand-in"');
   assert.equal(attributes['langfuse.observation.metadata.from_cache'], 'false');
 });
+
+for (const deckName of ['charts', 'basic-shapes'] as const) {
+  test(`${deckName}: without content capture no deck text, prompt or reply is in any span`, async () => {
+    const deck = await readInputDeck(deckName);
+    const exporter = new MemoryTraceExporter();
+    const tracing = await start(exporter);
+    const { gateway, texts } = recordingStandIn();
+    assert.equal(tracing.startLine, 'Tracing this run to http://localhost:3000 (prompt and reply text are not included).');
+
+    await runTraced(deck, tracing, gateway);
+    await flushTracing();
+
+    const spans = exporter.getFinishedSpans();
+    assert.ok(spans.length > 0);
+    assert.deepEqual(linesFoundIn(spans, [...deckTexts(deck), ...texts]), []);
+    const sent = everythingIn(spans);
+    assert.ok(!sent.includes(PUBLIC_KEY) && !sent.includes(SECRET_KEY));
+  });
+
+  test(`${deckName}: with content capture each request carries its prompt and reply, and the steps still carry none`, async () => {
+    const deck = await readInputDeck(deckName);
+    const exporter = new MemoryTraceExporter();
+    const tracing = await start(exporter, { BRIEFRENDER_TRACE_CONTENT: '1' });
+    const { gateway, texts } = recordingStandIn();
+    assert.equal(tracing.startLine, 'Tracing this run to http://localhost:3000 (prompt and reply text are included).');
+
+    await runTraced(deck, tracing, gateway);
+    await flushTracing();
+
+    const isRequest = (span: ReadableSpan) => span.name in STEP_OF_REQUEST;
+    const requests = exporter.getFinishedSpans().filter(isRequest);
+    const steps = exporter.getFinishedSpans().filter((span) => !isRequest(span));
+    const inputsAndOutputs = requests.flatMap(({ attributes }) => [
+      attributes['langfuse.observation.input'],
+      attributes['langfuse.observation.output'],
+    ]);
+    assert.deepEqual(inputsAndOutputs.toSorted(), texts.toSorted());
+    assert.equal(steps.length, 1 + STEP_NAMES.length);
+    assert.deepEqual(linesFoundIn(steps, [...deckTexts(deck), ...texts]), []);
+  });
+}
 
 test('a failed step is traced with its code, never the error message', async () => {
   const deck = await readInputDeck('charts');
