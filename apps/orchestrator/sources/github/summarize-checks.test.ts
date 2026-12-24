@@ -8,7 +8,7 @@ function summaryOf(...outcomes: CheckOutcome[]): string {
 }
 
 test('one check that did not pass makes the summary failed, whatever the others say', () => {
-  for (const outcome of ['failure', 'error', 'timed_out', 'cancelled', 'action_required'] as const) {
+  for (const outcome of ['failure', 'error', 'timed_out', 'cancelled', 'action_required', 'startup_failure'] as const) {
     assert.equal(summaryOf('success', 'pending', outcome), 'failed', outcome);
   }
 });
@@ -27,12 +27,13 @@ test('passed needs at least one success; skipped, neutral and stale alone are no
 test('a check run counts only once it is completed', () => {
   assert.equal(checkRunOutcome('completed', 'success'), 'success');
   assert.equal(checkRunOutcome('completed', 'timed_out'), 'timed_out');
+  assert.equal(checkRunOutcome('completed', 'startup_failure'), 'startup_failure');
   assert.equal(checkRunOutcome('in_progress', null), 'pending');
   assert.equal(checkRunOutcome('a_new_status', 'success'), 'pending');
 });
 
 test('a completed check run with no result, or one this version does not know, is unknown', () => {
-  for (const conclusion of [null, 'startup_failure', 'pending', 'toString']) {
+  for (const conclusion of [null, 'a_new_word', 'pending', 'toString']) {
     assert.equal(checkRunOutcome('completed', conclusion), 'unknown');
   }
 });

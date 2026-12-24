@@ -47,6 +47,7 @@ export const CheckOutcomeSchema = z.enum([
   'timed_out',
   'cancelled',
   'action_required',
+  'startup_failure',
   'neutral',
   'skipped',
   'stale',
