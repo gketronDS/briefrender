@@ -80,7 +80,7 @@ test('exits 1 when the record does not list a cited pull request, and says how t
   const { exitCode, stdout } = await run([folder]);
   assert.deepEqual(stdout.split('\n').slice(3), [
     `Facts: not confirmed. 1 of 3 differs from the repository's record. 1 cites a pull request that it does not list. 1 agrees with it. ${RECORD_LINE}`,
-    `To collect every pull request the facts cite, run: npm run cli -- collect github example-org/example-repo --out ${folder} --pulls 3,5,412`,
+    `To collect every pull request the facts lean on, run: npm run cli -- collect github example-org/example-repo --out ${folder} --pulls 3,5,412`,
     'f_1: differs. The fact says pull request 5 was merged, and the record says it was open.',
     '',
   ]);
@@ -89,6 +89,23 @@ test('exits 1 when the record does not list a cited pull request, and says how t
   const withoutDifference = await run([await factsFolder([unlisted, AGREES])]);
   assert.match(withoutDifference.stdout, / --pulls 3,412\n$/);
   assert.equal(withoutDifference.exitCode, 1);
+});
+
+test('the command to collect keeps the pull requests whose commits the facts cite', async () => {
+  // Pull request 7 failed its checks, and only its commit is cited; 9 is known by a git_commit.
+  const failed = 'd'.repeat(40);
+  const evidence = sampleEvidence([
+    samplePullRequest(7, { head: failed, atHead: ['failure'] }), samplePullRequest(8, { head: HEAD_3 }), samplePullRequest(9, { head: 'e'.repeat(40) }),
+  ]);
+  const sources: FactSource[] = [
+    { kind: 'test_run', command: 'npm test', passed: 5, failed: 0, commit: failed },
+    { ...AGREES, number: 412 },
+    { kind: 'git_commit', sha: 'eeeeeee' },
+    { kind: 'git_commit', sha: failed },
+  ];
+  const { exitCode, stdout } = await run([await factsFolder(sources, evidence)]);
+  assert.match(stdout, / --pulls 7,9,412\nf_0: differs\. [^\n]+\n$/);
+  assert.equal(exitCode, 1);
 });
 
 test('exits 1 when the commit id of a pull request fact is too short, whatever else agrees', async () => {

@@ -150,13 +150,15 @@ function titleSentences({ titles_that_differ: count }: OutcomeCounts): string[] 
   return count === 0 ? [] : [`${count} ${plural(count, 'fact gives', 'facts give')} a pull request another title than the record does.`];
 }
 
-// The command that collects every pull request the facts cite. All of them, not only the ones
-// that are missing, because `collect` replaces the record it finds in the folder.
-export function collectHint(facts: readonly Fact[], repository: RepositoryName, folder: string): string {
-  const numbers = facts.flatMap(({ source }) => (source.kind === 'pull_request' ? [source.number] : []));
-  const inOrder = [...new Set(numbers)].sort((first, second) => first - second);
+// The command that collects every pull request the facts lean on: the ones they cite by number,
+// and the ones whose commits they cite, as far as the present record knows them. All of them,
+// not only the ones that are missing, because `collect` replaces the record in the folder.
+export function collectHint(facts: readonly Fact[], compared: readonly ComparedFact[], repository: RepositoryName, folder: string): string {
+  const citedByNumber = facts.flatMap(({ source }) => (source.kind === 'pull_request' ? [source.number] : []));
+  const citedByCommit = compared.flatMap((fact) => fact.commit_pull_requests.map(({ number }) => number));
+  const inOrder = [...new Set([...citedByNumber, ...citedByCommit])].sort((first, second) => first - second);
   const name = printableLine(`${repository.owner}/${repository.name}`, LONG_TEXT);
-  return `To collect every pull request the facts cite, run: npm run cli -- collect github ${name} --out ${shellWord(folder)} --pulls ${inOrder.join(',')}`;
+  return `To collect every pull request the facts lean on, run: npm run cli -- collect github ${name} --out ${shellWord(folder)} --pulls ${inOrder.join(',')}`;
 }
 
 // The user's own folder, quoted when a shell would read it as more than one plain word.

@@ -66,7 +66,7 @@ export async function runFactsCommand(argv: string[], io: CliIo): Promise<number
     return EXIT_FAILED;
   }
 
-  const wayOut = check.counts.not_in_record > 0 ? [collectHint(inputs.deckFacts.facts, inputs.evidence.repository, folder)] : [];
+  const wayOut = check.counts.not_in_record > 0 ? [collectHint(inputs.deckFacts.facts, check.facts, inputs.evidence.repository, folder)] : [];
   for (const line of reportLines(check, outputPath, wayOut)) {
     io.stdout.write(`${line}\n`);
   }

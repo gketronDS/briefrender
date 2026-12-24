@@ -155,7 +155,7 @@ test('the way out names every cited pull request once, in order, and a folder th
   const cited = [126, 9, 113, 126].map((number, index) => ({ id: `f_${index}`, statement: 'x', source: { kind: 'pull_request' as const, number, state: 'open' as const, head_sha: 'a'.repeat(40) } }));
   const facts = [...cited, { id: 'f_x', statement: 'x', source: { kind: 'statement' as const, by: 'A. Person' } }];
   const { repository } = checkOf([]).evidence;
-  const command = (folder: string) => collectHint(facts, repository, folder).split(': ')[1];
+  const command = (folder: string) => collectHint(facts, [], repository, folder).split(': ')[1];
   assert.equal(command('jobs/week-1'), 'npm run cli -- collect github example-org/example-repo --out jobs/week-1 --pulls 9,113,126');
   assert.equal(command('~x'), "npm run cli -- collect github example-org/example-repo --out '~x' --pulls 9,113,126");
   assert.equal(command("my job's"), "npm run cli -- collect github example-org/example-repo --out 'my job'\\''s' --pulls 9,113,126");

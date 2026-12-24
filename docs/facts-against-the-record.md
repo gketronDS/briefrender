@@ -67,14 +67,14 @@ It also says, whenever it is so:
 
 None of these changes an outcome. The first five count every pull request that a fact leans on: one that a `pull_request` fact agrees with, and one whose head or merge commit a `test_run` or `git_commit` fact cites. Each pull request is counted once, however many facts lean on it. [Collecting from GitHub](collecting-from-github.md) explains the states behind them.
 
-When a fact differs, or cites a pull request that the record does not list or that could not be compared, the line starts with `Facts: not confirmed.` and says how many facts there are of each. When the record does not list a pull request, the next line is the command that would collect every pull request the facts cite:
+When a fact differs, or cites a pull request that the record does not list or that could not be compared, the line starts with `Facts: not confirmed.` and says how many facts there are of each. When the record does not list a pull request, the next line is the command that would collect every pull request the facts lean on:
 
 ```
 Facts: not confirmed. 1 of 12 cites a pull request that the repository's record does not list. 5 agree with it. ...
-To collect every pull request the facts cite, run: npm run cli -- collect github example-org/example-repo --out path/to/job --pulls 113,125,412
+To collect every pull request the facts lean on, run: npm run cli -- collect github example-org/example-repo --out path/to/job --pulls 113,125,412
 ```
 
-That command replaces the record in the folder with one that lists only those numbers. A commit of any other pull request is then unknown, so a `test_run` or `git_commit` fact about it becomes `not compared`.
+That command replaces the record in the folder with one that lists only those numbers. So it names the missing pull requests and keeps the ones the facts already lean on: those that `pull_request` facts cite, and those whose commits `test_run` and `git_commit` facts cite, as far as the present record knows them.
 
 The facts that differ come after all this, last on the screen.
 
