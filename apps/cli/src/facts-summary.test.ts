@@ -10,11 +10,15 @@ type Assessment = NonNullable<ComparedFact['pull_request']>['assessment'];
 let nextNumber = 1;
 function pullRequest(outcome: Outcome, assessment: Assessment = 'delivered_and_checked', sentence = 'Merged on 22 December.'): ComparedFact {
   const number = nextNumber++;
-  return { fact_id: `f_pr${number}`, source_kind: 'pull_request', outcome, reason: 'The reason.', pull_request: { number, assessment, sentence } };
+  return { fact_id: `f_pr${number}`, source_kind: 'pull_request', outcome, reason: 'The reason.', pull_request: { number, assessment, sentence, title_difference: null } };
 }
 
 function other(source_kind: ComparedFact['source_kind'], outcome: Outcome = 'not_compared'): ComparedFact {
   return { fact_id: `f_other${nextNumber++}`, source_kind, outcome, reason: 'The reason.', pull_request: null };
+}
+
+function retitled(fact: ComparedFact, title = 'One title', record = 'Another'): ComparedFact {
+  return { ...fact, pull_request: fact.pull_request && { ...fact.pull_request, title_difference: { fact: title, record } } };
 }
 
 const times = <Value>(count: number, make: () => Value) => Array.from({ length: count }, make);
@@ -72,6 +76,11 @@ const results: [facts: ComparedFact[], isConfirmed: boolean, line: string][] = [
     "Facts: 3 of 3 agree with the repository's record. 2 merged pull requests have merge commits that are not in main, or not known to be. " +
       `1 delivered pull request has checks that did not pass or had no final result. ${RECORD}`,
   ],
+  [[retitled(pullRequest('agrees'))], true, `Facts: 1 of 1 agrees with the repository's record. 1 fact gives a pull request another title than the record does. ${RECORD}`],
+  [
+    [retitled(pullRequest('agrees')), retitled(pullRequest('differs'))], false,
+    `Facts: not confirmed. 1 of 2 differs from the repository's record. 1 agrees with it. 2 facts give a pull request another title than the record does. ${RECORD}`,
+  ],
 ];
 
 for (const [facts, confirmed, line] of results) {
@@ -96,4 +105,11 @@ test("a fact's line gives its outcome and reason, and the record's sentence when
   assert.equal(line(other('document')), 'f_one: not compared. The reason.');
   assert.equal(line({ ...pullRequest('not_in_record'), pull_request: null }), 'f_one: not in the record. The reason.');
   assert.equal(line(pullRequest('agrees', 'merged_elsewhere', 'Merged into a\u001b[31m\u202e.')), 'f_one: agrees. The reason. Merged into a\\u001b[31m\\u202e.');
+});
+
+test("a fact's line shows both titles when they are not the same, escaped", () => {
+  const line = factLine({ ...retitled(pullRequest('differs'), 'Fix\u200b', 'x\u001b[31m'), fact_id: 'f_one' });
+  assert.equal(line, 'f_one: differs. The reason. The fact gives the title "Fix\\u200b", and the record gives "x\\u001b[31m".');
+  // Cut at 300 characters, so a difference near the end of a fact's title still shows.
+  assert.ok(factLine(retitled(pullRequest('agrees'), 'x'.repeat(300), 'y'.repeat(1_000))).endsWith(`"${'x'.repeat(300)}", and the record gives "${'y'.repeat(300)}…".`));
 });

@@ -138,8 +138,9 @@ const factsCases: [name: string, record: object, evidence: object, shown: RegExp
   ['a file', factRecord([MERGED, { kind: 'file', path: `x${UNSEEN_TEXT}` }]), EVIDENCE, /\\u200b/],
   ['a person', factRecord([MERGED, { kind: 'statement', by: `x${UNSEEN_TEXT}` }]), EVIDENCE, /\\u200b/],
   ['a branch name', factRecord([MERGED]), recordWith({ base_branch: UNSAFE_TEXT, reached_default_branch: false }), /Merged into \\u001b/],
-  // Neither is printed: a title is not compared, and one this long is not GitHub's.
-  ['a title', factRecord([MERGED]), recordWith({ title: UNSAFE_TEXT }), /f_0: agrees/],
+  ["a fact's title", factRecord([{ ...MERGED, title: `x${UNSEEN_TEXT}` }]), EVIDENCE, /The fact gives the title "x\\u/],
+  ["the record's title", factRecord([{ ...MERGED, title: 'x' }]), recordWith({ title: UNSAFE_TEXT }), /the record gives "\\u001b/],
+  // A title this long is not GitHub's, so the file is refused.
   ['a 5,000-character title', factRecord([MERGED]), { ...EVIDENCE, pull_requests: [{ ...EVIDENCE.pull_requests[0], title: UNSAFE_TEXT.repeat(200).slice(0, 5_000) }] }, /its field "pull_requests\.0\.title"/],
 ];
 

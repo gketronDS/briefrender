@@ -41,6 +41,7 @@ f_quote: not compared. A person said so ("A. Person"); the record cannot confirm
 By kind of source:
 
 - **`pull_request`**: `agrees`, `differs` or `not in the record`. Another head commit usually means that the pull request changed after the fact was written, but a typing mistake looks the same. When a merged one agrees, the record's own sentence follows, because "merged" does not say that the change reached the default branch or that its checks passed.
+  When the fact gives a title and the record has another, the line shows both and the result counts it. That is only a note and changes no outcome, because people edit titles after the fact is written. Spaces around a title are ignored; everything else must be the same.
 - **`test_run`**: for a fact that counts at least one passed test and no failed one, `consistent` when the checks at that commit passed, and `differs` when one of them did not pass. With no checks, unfinished checks or an unknown commit it is `not compared`. A fact that counts a failed test, or no test at all, is always `not compared`: the line shows what both sides say, and they may be about different runs.
 - **`git_commit`**: `consistent` when it is the head or merge commit of a pull request in the record, else `not compared`.
 - **`file`, `document`, `statement`**: always `not compared`.
@@ -57,6 +58,7 @@ It also says, whenever it is so:
 
 - how many merged pull requests have a merge commit that is not in the default branch, or not known to be;
 - how many delivered ones have checks that did not pass or had no final result;
+- how many facts give a pull request another title than the record does;
 - that the record is not complete.
 
 The first two do not change an outcome, because what the fact says does agree with the record. They are counted among the pull requests that agree, each pull request once. [Collecting from GitHub](collecting-from-github.md) explains the states behind them.

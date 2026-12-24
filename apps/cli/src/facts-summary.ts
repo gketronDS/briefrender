@@ -1,7 +1,7 @@
 // The lines the `facts` command prints: one for each fact, and the result, which claims only
 // what the comparison established.
 import type { ComparedFact, FactOutcome, FactsRecordCheck, OutcomeCounts } from '../../../packages/contracts/src/facts-record-check.ts';
-import { printableSentence } from '../../../packages/contracts/src/printable-text.ts';
+import { LONG_TEXT, printableSentence, quoted } from '../../../packages/contracts/src/printable-text.ts';
 import { describeCoverage, describeMoment } from '../../orchestrator/sources/github/describe-record.ts';
 
 const OUTCOME_WORDS: Record<FactOutcome, string> = {
@@ -13,11 +13,22 @@ const OUTCOME_WORDS: Record<FactOutcome, string> = {
 };
 
 export function factLine({ fact_id, outcome, reason, pull_request }: ComparedFact): string {
-  const line = `${fact_id}: ${OUTCOME_WORDS[outcome]}. ${printableSentence(reason)}`;
-  const wasMerged = pull_request !== null && pull_request.assessment !== 'in_progress' && pull_request.assessment !== 'dropped';
-  // "Merged" alone is easily read as "delivered", so the record's own sentence follows it. It
-  // can hold a branch name as GitHub gave it.
-  return outcome === 'agrees' && wasMerged ? `${line} ${printableSentence(pull_request.sentence)}` : line;
+  const parts = [`${fact_id}: ${OUTCOME_WORDS[outcome]}.`, printableSentence(reason)];
+  if (pull_request === null) {
+    return parts.join(' ');
+  }
+  const wasMerged = pull_request.assessment !== 'in_progress' && pull_request.assessment !== 'dropped';
+  if (outcome === 'agrees' && wasMerged) {
+    // "Merged" alone is easily read as "delivered", so the record's own sentence follows it. It
+    // can hold a branch name as GitHub gave it.
+    parts.push(printableSentence(pull_request.sentence));
+  }
+  const titles = pull_request.title_difference;
+  if (titles !== null) {
+    // A fact's title has at most 300 characters, so it is never cut here.
+    parts.push(`The fact gives the title ${quoted(titles.fact, LONG_TEXT)}, and the record gives ${quoted(titles.record, LONG_TEXT)}.`);
+  }
+  return parts.join(' ');
 }
 
 // True when something was compared and nothing was found to differ.
@@ -32,6 +43,7 @@ export function resultLine({ facts, counts, evidence }: FactsRecordCheck): strin
     ...notInRecordSentences(counts),
     ...notComparedSentences(facts, counts),
     ...deliverySentences(counts, evidence.repository.default_branch),
+    ...titleSentences(counts),
     `The record was collected on ${describeMoment(evidence.collected_at)} and covers ${describeCoverage(evidence.selection)}.`,
   ];
   if (!evidence.complete) {
@@ -115,4 +127,8 @@ function deliverySentences(counts: OutcomeCounts, defaultBranch: string): string
     sentences.push(`${unchecked} ${subject} checks that did not pass or had no final result.`);
   }
   return sentences;
+}
+
+function titleSentences({ titles_that_differ: count }: OutcomeCounts): string[] {
+  return count === 0 ? [] : [`${count} ${plural(count, 'fact gives', 'facts give')} a pull request another title than the record does.`];
 }

@@ -2,7 +2,7 @@
 // of a brief (deck-facts.json) with a repository's record (repository-evidence.json).
 // Not to be confused with fact-check.ts, which is about a plan's narration.
 import { z } from 'zod';
-import { BranchNameSchema, OwnerNameSchema, PullRequestNumberSchema, RepositoryNameSchema, SelectionSchema, TimestampSchema } from './repository-evidence.ts';
+import { BoundedTextSchema, BranchNameSchema, OwnerNameSchema, PullRequestNumberSchema, RepositoryNameSchema, SelectionSchema, TimestampSchema } from './repository-evidence.ts';
 
 export const FACTS_RECORD_CHECK_FORMAT = 'briefrender-facts-check/1';
 
@@ -34,7 +34,16 @@ export const ComparedFactSchema = z.strictObject({
   outcome: FactOutcomeSchema,
   reason: sentence,
   // Only for a pull request that the record lists, else null.
-  pull_request: z.strictObject({ number: PullRequestNumberSchema, assessment: AssessmentSchema, sentence }).nullable(),
+  pull_request: z
+    .strictObject({
+      number: PullRequestNumberSchema,
+      assessment: AssessmentSchema,
+      sentence,
+      // Both titles when the fact gives one and it is not the record's. Titles get edited, so
+      // this is a note and never changes the outcome.
+      title_difference: z.strictObject({ fact: BoundedTextSchema, record: BoundedTextSchema }).nullable(),
+    })
+    .nullable(),
 });
 
 const count = z.number().int().min(0);
@@ -49,6 +58,8 @@ export const OutcomeCountsSchema = z.strictObject({
   // Pull requests, not facts, among those that agree: "merged" alone would say too much.
   merged_not_known_in_default_branch: count,
   delivered_without_passing_checks: count,
+  // Facts, whatever their outcome.
+  titles_that_differ: count,
 });
 
 export const FactsRecordCheckSchema = z
@@ -91,6 +102,7 @@ export function countOutcomes(facts: readonly ComparedFact[]): OutcomeCounts {
     not_compared: withOutcome('not_compared').length,
     merged_not_known_in_default_branch: pullRequestsAssessed('merged_elsewhere', 'merged_reach_unknown'),
     delivered_without_passing_checks: pullRequestsAssessed('delivered_checks_failing', 'delivered_checks_pending'),
+    titles_that_differ: facts.filter((fact) => fact.pull_request !== null && fact.pull_request.title_difference !== null).length,
   };
 }
 

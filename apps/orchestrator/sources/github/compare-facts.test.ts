@@ -113,11 +113,23 @@ test('pull_request: closed without merging is the state "closed" of a fact', () 
 });
 
 test("pull_request: a listed one carries the record's own assessment, whatever the outcome", () => {
-  const delivery = { number: 3, assessment: 'delivered_and_checked', sentence: 'Merged on 22 December; its 2 checks passed at the merged commit.' };
+  const delivery = { number: 3, assessment: 'delivered_and_checked', sentence: 'Merged on 22 December; its 2 checks passed at the merged commit.', title_difference: null };
   assert.deepEqual(compareOne(pullRequest(3, 'merged', HEAD_3)).pull_request, delivery);
   assert.deepEqual(compareOne(pullRequest(3, 'open', HEAD_3)).pull_request, delivery);
   assert.equal(compareOne(pullRequest(412, 'merged', HEAD_3)).pull_request, null);
   assert.equal(compareOne(testRun(MERGE_3)).pull_request, null);
+});
+
+test('pull_request: another title is noted and changes no outcome', () => {
+  const noted = (title: string, state: 'merged' | 'open' = 'merged') => {
+    const { outcome, pull_request } = compareOne({ kind: 'pull_request', number: 3, state, head_sha: HEAD_3, title });
+    return { outcome, title_difference: pull_request?.title_difference };
+  };
+  const recorded = 'Run the tests on every change';
+  assert.deepEqual(noted('Something else'), { outcome: 'agrees', title_difference: { fact: 'Something else', record: recorded } });
+  assert.deepEqual(noted('Something else', 'open').outcome, 'differs');
+  assert.deepEqual(noted(recorded.toLowerCase()).title_difference, { fact: recorded.toLowerCase(), record: recorded });
+  assert.deepEqual(noted(`  ${recorded} `), { outcome: 'agrees', title_difference: null });
 });
 
 test('every fact is compared, in the order of the brief', () => {

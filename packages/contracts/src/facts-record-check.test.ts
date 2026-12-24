@@ -4,7 +4,7 @@ import { countOutcomes, FactsRecordCheckSchema } from './facts-record-check.ts';
 import type { ComparedFact } from './facts-record-check.ts';
 
 function comparedPullRequest(factId: string, number: number, assessment: string, outcome = 'agrees'): ComparedFact {
-  const pullRequest = { number, assessment, sentence: 'A sentence about it.' };
+  const pullRequest = { number, assessment, sentence: 'A sentence about it.', title_difference: null };
   return { fact_id: factId, source_kind: 'pull_request', outcome, reason: 'why', pull_request: pullRequest } as ComparedFact;
 }
 
@@ -46,8 +46,15 @@ test('counts every outcome, and the ones that merged without being delivered and
   ]);
   assert.deepEqual(counts, {
     facts: 8, agrees: 6, differs: 1, not_in_record: 0, consistent: 0, not_compared: 1,
-    merged_not_known_in_default_branch: 2, delivered_without_passing_checks: 2,
+    merged_not_known_in_default_branch: 2, delivered_without_passing_checks: 2, titles_that_differ: 0,
   });
+});
+
+test('counts the facts whose title is not the one of the record, whatever their outcome', () => {
+  const title_difference = { fact: 'One title', record: 'Another' };
+  const [agrees, differs] = [comparedPullRequest('f_a', 2, 'in_progress'), comparedPullRequest('f_b', 3, 'in_progress', 'differs')];
+  const retitled = [agrees, differs].map((fact) => ({ ...fact, pull_request: { ...fact.pull_request, title_difference } }) as ComparedFact);
+  assert.equal(countOutcomes([DELIVERED, ...retitled]).titles_that_differ, 2);
 });
 
 const changedCounts = { ...countOutcomes([DELIVERED]), agrees: 2 };

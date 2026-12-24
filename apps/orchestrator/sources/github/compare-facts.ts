@@ -138,7 +138,7 @@ function comparePullRequest(source: SourceOfKind<'pull_request'>, { evidence, kn
     return { outcome: 'not_in_record', reason };
   }
   const context = { defaultBranch: evidence.repository.default_branch, collectedAt: evidence.collected_at };
-  const pull_request = { number, ...assessDelivery(recorded, context) };
+  const pull_request = { number, ...assessDelivery(recorded, context), title_difference: titleDifference(source.title, recorded.title) };
 
   const differences = [stateDifference(source, recorded), headDifference(source, recorded)].filter((difference) => difference !== null);
   if (differences.length > 0) {
@@ -166,4 +166,12 @@ function headDifference({ number, head_sha }: SourceOfKind<'pull_request'>, reco
   }
   const values = `The fact says the head commit of pull request ${number} was ${head_sha}, and the record says ${recorded.head_commit}`;
   return `${values}: the pull request may have changed after the fact was written.`;
+}
+
+// Null when the fact gives no title, or the record's. Spaces around a title say nothing.
+function titleDifference(factTitle: string | undefined, recordedTitle: string): { fact: string; record: string } | null {
+  if (factTitle === undefined || factTitle.trim() === recordedTitle.trim()) {
+    return null;
+  }
+  return { fact: factTitle, record: recordedTitle };
 }
