@@ -159,10 +159,14 @@ test('replies that are each within their limits but too much together are refuse
   await assert.rejects(readdir(folder), { code: 'ENOENT' });
 });
 
-test('a folder that cannot be written is one line', async () => {
+test('a folder that cannot be written is one line, before any request is sent', async () => {
   const file = join(scratch, 'a-file');
   await writeFile(file, '');
-  const run = await collect(['github', REPOSITORY, '--out', file]);
-  assert.equal(run.exitCode, 1);
-  assert.match(run.stderr, /^Cannot write output: .*a-file.* \((EEXIST|ENOTDIR)\)\n$/);
+  const occupied = join(scratch, 'occupied');
+  await mkdir(join(occupied, 'repository-evidence.json'), { recursive: true });
+  for (const [folder, code] of [[file, 'ENOTDIR'], [join(file, 'below', 'it'), 'ENOTDIR'], [occupied, 'EISDIR']] as const) {
+    const run = await collect(['github', REPOSITORY, '--out', folder]);
+    assert.deepEqual([run.exitCode, run.stdout, run.requests.length], [1, '', 0], folder);
+    assert.match(run.stderr, new RegExp(`^Cannot write output: [^\\n]+ \\(${code}\\)\\n$`));
+  }
 });

@@ -16,6 +16,7 @@ import { newestCountWithoutToken } from '../../orchestrator/sources/github/reque
 import type { CliIo } from './cli.ts';
 import { parseCollectArguments } from './collect-arguments.ts';
 import type { CollectArguments } from './collect-arguments.ts';
+import { findUnwritableOutput } from './output-folder.ts';
 import { fileSystemError } from './plan-files.ts';
 import { escapeInvisible, printable } from './safe-text.ts';
 
@@ -137,6 +138,13 @@ export async function runCollectCommand(argv: string[], io: CliIo, environment: 
     return EXIT_USAGE;
   }
   const args = parsed.args;
+
+  // Before the first request: finding this out afterwards would waste the requests.
+  const unwritable = await findUnwritableOutput(args.folder, EVIDENCE_FILE);
+  if (unwritable !== null) {
+    io.stderr.write(`Cannot write output: ${unwritable.path} (${unwritable.code})\n`);
+    return EXIT_FAILED;
+  }
 
   let evidence: RepositoryEvidence;
   let requestCount: number;
