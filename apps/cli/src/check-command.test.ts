@@ -135,6 +135,15 @@ test('too few stated facts fail without any unsupported claim', async () => {
   assert.ok(run.stdout.includes('Facts stated by the narration: 0 of 1 (0%; 70% needed)\nFact check: not passed\n'), run.stdout);
 });
 
+test('accepts the largest safe whole number in the plan, and any in the deck, which is not rewritten', async () => {
+  const deck = JSON.stringify(DECK).replace('"source":{}', '"source":{"rows":12345678901234567890123}');
+  const folder = await jobFolder(withNumber('9007199254740991'), deck);
+  const run = await check([folder]);
+  assert.equal(run.exitCode, 0, run.stderr);
+  assert.equal((await readPlan(folder)).total_duration, 9007199254740991);
+  assert.equal(await readFile(join(folder, 'deck.json'), 'utf8'), deck);
+});
+
 test('gives the same report when it is run again', async () => {
   const folder = await jobFolder(planJson([SUPPORTED, UNSUPPORTED]));
   await check([folder]);
@@ -167,6 +176,8 @@ const REFUSALS: { name: string; plan: unknown; deck?: unknown; code: string; mes
   { name: 'text that is not JSON', plan: '{"id": \u001b[31m', code: 'file_invalid', message: /is not a video plan \(not valid JSON\)$/ },
   { name: 'NaN', plan: withNumber('NaN'), code: 'file_invalid', message: /\(not valid JSON\)$/ },
   { name: 'an infinite number', plan: withNumber('1e999'), code: 'file_invalid', message: /\(it holds a number that is too large\)$/ },
+  { name: 'a whole number too large to keep', plan: withNumber('12345678901234567890123'), code: 'file_invalid', message: /\(it holds the whole number 1\.2345678901234568e\+22, which is too large to be kept exactly\)$/ },
+  { name: 'a whole number just past the safe range', plan: withNumber('-9007199254740992'), code: 'file_invalid', message: /too large to be kept exactly\)$/ },
   { name: 'extreme nesting', plan: `{"id":${DEEP_JSON}}`, code: 'file_invalid', message: /\(nested more than 100 levels deep\)$/ },
   { name: 'a plan with a field of the wrong type', plan: { ...planJson([]), scenes: 5 }, code: 'file_invalid', message: /\(scenes: .*\)$/ },
   { name: 'a deck that is a list', plan: planJson([]), deck: [], code: 'file_invalid', message: /is not a deck \(\(top level\): .*\)$/ },

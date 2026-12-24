@@ -88,12 +88,12 @@ export async function runCheckCommand(argv: string[], io: CliIo): Promise<number
 // Reads both files, checks the plan and writes the report into plan.json. A refused input
 // leaves plan.json as it was. Exported so that a test can read the refusal's code.
 export async function checkFolder(folder: string): Promise<CheckedPlan | { issue: CheckIssue }> {
-  const deckRead = await readInputFile(join(folder, 'deck.json'), 'deck', 'a deck', parseDeck);
+  const deckRead = await readInputFile(join(folder, 'deck.json'), 'deck', 'a deck', parseDeck, { willBeWrittenBack: false });
   if ('issue' in deckRead) {
     return deckRead;
   }
   const planPath = planJsonPath(folder);
-  const planRead = await readInputFile(planPath, 'plan', 'a video plan', parseVideoPlan);
+  const planRead = await readInputFile(planPath, 'plan', 'a video plan', parseVideoPlan, { willBeWrittenBack: true });
   if ('issue' in planRead) {
     return planRead;
   }
@@ -117,8 +117,11 @@ export async function checkFolder(folder: string): Promise<CheckedPlan | { issue
     return { issue: reportIssue };
   }
 
-  // The file's own JSON is written back with only `fact_check` replaced, so nothing else in
-  // it changes. `revision` counts edits to the plan and a check is not one: the reference
+  // The JSON read from the file is written back with only `fact_check` replaced: every other
+  // key and value stays, unknown keys too, and no default is filled in. The text is written
+  // anew, so spacing, the spelling of a number (5.0 becomes 5, digits past the 17th are
+  // dropped) and the place of keys that are whole numbers can change, and of a key that
+  // appears twice only the last value was read. `revision` counts edits to the plan and a check is not one: the reference
   // also saves a new report under the same revision.
   const planJson = { ...(planRead.raw as Record<string, unknown>), fact_check: report };
   try {

@@ -4,9 +4,16 @@
 npm run cli -- check <folder> [--strict]
 ```
 
-`check` reads `deck.json` and `plan.json` in the folder, compares the narration with the evidence, and writes the result into `plan.json` under `fact_check`. Nothing else in `plan.json` changes, and its `revision` stays the same. No model is asked and nothing is sent over the network.
+`check` reads `deck.json` and `plan.json` in the folder, compares the narration with the evidence, and writes the result into `plan.json` under `fact_check`. No model is asked and nothing is sent over the network.
 
 The evidence is the text that the plan step took from the deck: table cells, chart labels and values, and sentences. `plan.json` carries a copy of it for the elements it features, and that copy is what the check reads.
+
+Every other key and value in `plan.json` is kept, also keys this version does not know, and `revision` stays the same. The file is written anew, not edited in place, so its text can differ:
+
+- Spacing and line breaks are laid out again.
+- A number can be spelled another way: `5.0` becomes `5` and `1E2` becomes `100`. A decimal keeps about 17 digits. A whole number too large to be kept exactly is refused, and the file is left as it was.
+- Keys that are whole numbers move to the front of their object. Of a key that appears twice, only the last value is kept.
+- Bytes that are not valid UTF-8 become the replacement character `\ufffd`.
 
 ## What it checks
 
