@@ -8,10 +8,16 @@ test('printable quotes ordinary text and leaves accents and emoji alone', () => 
 
 test('printable shows control, bidirectional and invisible characters as escapes', () => {
   assert.equal(printable('a\u001b[31m\n"b"'), '"a\\u001b[31m\\n\\"b\\""');
-  for (const code of [0x7f, 0x85, 0x9b, 0x061c, 0x200b, 0x200e, 0x200f, 0x2028, 0x2029, 0x202a, 0x202e, 0x2060, 0x2066, 0x2069, 0xfeff]) {
+  for (const code of [0x7f, 0x85, 0x9b, 0xad, 0x061c, 0x200b, 0x200e, 0x200f, 0x2028, 0x2029, 0x202a, 0x202e, 0x2060, 0x2066, 0x2069, 0xfeff]) {
     const escaped = `\\u${code.toString(16).padStart(4, '0')}`;
     assert.equal(printable(`a${String.fromCharCode(code)}b`), `"a${escaped}b"`);
   }
+});
+
+test('tag characters, which can hide a whole sentence, are shown as escapes', () => {
+  assert.equal(printable('a\u{e0000}\u{e0041}\u{e007f}b'), '"a\\udb40\\udc00\\udb40\\udc41\\udb40\\udc7fb"');
+  assert.equal(JSON.parse(printable('a\u{e0041}b')), 'a\u{e0041}b');
+  assert.equal(printable('\u{e0100}'), '"\u{e0100}"');
 });
 
 test('printable cuts long text and says so', () => {
