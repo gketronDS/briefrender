@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Writable } from 'node:stream';
-import { flushed, ignoreWriteErrors, writeUnlessReaderGone } from './output-drain.ts';
+import { flushed, ignoreReaderGone, ignoreWriteErrors, writeUnlessReaderGone } from './output-drain.ts';
 
 // A stream whose every write succeeds.
 function workingStream(): Writable {
@@ -74,4 +74,19 @@ test('any other write error is returned', { timeout: 2_000 }, async () => {
   assert.equal(await writeUnlessReaderGone(stream, 'a line\n'), diskFull);
   await nextTurns();
   assert.equal(await writeUnlessReaderGone(workingStream(), 'a line\n'), null);
+});
+
+test('ignoreReaderGone ignores a reader that has gone and nothing else', async () => {
+  const stream = brokenPipeStream();
+  ignoreReaderGone(stream);
+  stream.write('Wrote plan.json\n');
+  await nextTurns();
+  assert.equal(stream.destroyed, true);
+
+  // Any other error still ends the process, as it does when nobody listens.
+  const diskIsFull = Object.assign(new Error('write ENOSPC'), { code: 'ENOSPC' });
+  assert.throws(() => stream.emit('error', diskIsFull), diskIsFull);
+  // Unless something else handles the stream's errors.
+  ignoreWriteErrors(stream);
+  assert.equal(stream.emit('error', diskIsFull), true);
 });

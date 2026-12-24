@@ -1,8 +1,12 @@
 // The command-line entry point: it only connects runCli to the real process.
 import { flushTracing } from '../../orchestrator/gateway/langfuse-setup.ts';
 import { runCli } from './cli.ts';
-import { flushed, ignoreWriteErrors } from './output-drain.ts';
+import { flushed, ignoreReaderGone, ignoreWriteErrors } from './output-drain.ts';
 import type { InterruptSignal, PlanEnvironment } from './plan-command.ts';
+
+// `<any command> | head -1` ends quietly, with the command's own exit code; see output-drain.ts.
+ignoreReaderGone(process.stdout);
+ignoreReaderGone(process.stderr);
 
 const INTERRUPT_SIGNALS: readonly InterruptSignal[] = ['SIGINT', 'SIGTERM', 'SIGHUP'];
 
