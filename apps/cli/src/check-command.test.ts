@@ -205,12 +205,12 @@ test('refuses a device or a folder in place of a file, without reading it', asyn
   assert.match((await check([nestedFolder])).stderr, /plan\.json is not a file\n$/);
 });
 
-test('takes a 1 MB token of evidence, unknown refs and odd scripts without trouble', async () => {
+test('takes a 100,000-letter token of evidence, unknown refs and odd scripts without trouble', async () => {
   const plan = planJson([
     { text: 'המכירות עלו השנה. e\u0301\u0301\u0301 \u202ereversed words here.', refs: ['no-such-id', '__proto__'], id: 'a\nb' },
   ]);
   const elements = plan.elements as { e: { evidence: { text: string }[] } };
-  elements.e.evidence[1]!.text = 'x'.repeat(1_000_000);
+  elements.e.evidence[1]!.text = 'x'.repeat(100_000);
   const run = await check([await jobFolder(plan)]);
   assert.equal(run.exitCode, 1, run.stderr);
   assert.ok(run.stdout.includes('a\\u{a}b'), run.stdout);

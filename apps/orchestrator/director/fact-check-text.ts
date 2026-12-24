@@ -119,7 +119,53 @@ function eitherContainsTheOther(first: string, second: string): boolean {
   if (first === '' || second === '') {
     return false;
   }
-  return first.length <= second.length ? second.includes(first) : first.includes(second);
+  return first.length <= second.length ? containsText(second, first) : containsText(first, second);
+}
+
+// Up to this length String.includes is both safe and the fastest choice.
+const SHORT_TEXT_LENGTH = 16;
+
+// The same answer as `text.includes(wanted)`, in time that grows with the sum of the two
+// lengths. String.includes can take their product when both repeat a few letters, which let
+// a small plan run for minutes. This is the Knuth-Morris-Pratt search: after a mismatch it
+// never goes back in `text`, but falls back to the longest part of `wanted` still matching.
+export function containsText(text: string, wanted: string): boolean {
+  if (wanted.length <= SHORT_TEXT_LENGTH) {
+    return text.includes(wanted);
+  }
+  const fallbackLengths = repeatedStartLengths(wanted);
+  let matchedLength = 0;
+  for (let index = 0; index < text.length; index += 1) {
+    const unit = text.charCodeAt(index);
+    while (matchedLength > 0 && wanted.charCodeAt(matchedLength) !== unit) {
+      matchedLength = fallbackLengths[matchedLength - 1] ?? 0;
+    }
+    if (wanted.charCodeAt(matchedLength) === unit) {
+      matchedLength += 1;
+    }
+    if (matchedLength === wanted.length) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// For each position, how long an ending of the text up to there is also its beginning:
+// for 'abcab' that is 0, 0, 0, 1, 2.
+function repeatedStartLengths(text: string): Int32Array {
+  const lengths = new Int32Array(text.length);
+  let matchedLength = 0;
+  for (let index = 1; index < text.length; index += 1) {
+    const unit = text.charCodeAt(index);
+    while (matchedLength > 0 && text.charCodeAt(matchedLength) !== unit) {
+      matchedLength = lengths[matchedLength - 1] ?? 0;
+    }
+    if (text.charCodeAt(matchedLength) === unit) {
+      matchedLength += 1;
+    }
+    lengths[index] = matchedLength;
+  }
+  return lengths;
 }
 
 // Closeness only gets worse further away, so if any number is close, then the nearest one
@@ -143,13 +189,15 @@ function hasCloseNumber(sortedNumbers: Float64Array, wanted: number): boolean {
 // A sentence or a piece of evidence, normalized, with its different words.
 export interface ComparableText {
   normalized: string;
+  // In order. The first and the last may be cut when the text is found inside another.
+  wordList: string[];
   words: ReadonlySet<string>;
 }
 
 export function comparableText(text: string): ComparableText {
   const normalized = normalizeForMatching(text);
-  const words = normalized === '' ? [] : normalized.split(' ');
-  return { normalized, words: new Set(words) };
+  const wordList = normalized === '' ? [] : normalized.split(' ');
+  return { normalized, wordList, words: new Set(wordList) };
 }
 
 export function countSharedWords(sentence: ComparableText, evidence: ComparableText): number {
@@ -168,10 +216,23 @@ export function isNearVerbatim(sentence: ComparableText, evidence: ComparableTex
   if (sentence.normalized === '' || evidence.normalized === '') {
     return false;
   }
-  if (eitherContainsTheOther(sentence.normalized, evidence.normalized)) {
+  const sentenceIsShorter = sentence.normalized.length <= evidence.normalized.length;
+  const [shorter, longer] = sentenceIsShorter ? [sentence, evidence] : [evidence, sentence];
+  if (innerWordsAreIn(shorter, longer) && containsText(longer.normalized, shorter.normalized)) {
     return true;
   }
   return sharesEnoughWords(sentence.words, evidence.words);
+}
+
+// A text can only be inside another when all its words but the first and the last are whole
+// words there. Most pairs fail this at once, which saves the search through the letters.
+function innerWordsAreIn(shorter: ComparableText, longer: ComparableText): boolean {
+  for (let index = 1; index < shorter.wordList.length - 1; index += 1) {
+    if (!longer.words.has(shorter.wordList[index] ?? '')) {
+      return false;
+    }
+  }
+  return true;
 }
 
 // Stops at the first missing word that puts the overlap out of reach. Most pairs share

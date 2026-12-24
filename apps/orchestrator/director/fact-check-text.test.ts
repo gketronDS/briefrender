@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
-import { comparableText, isNearVerbatim, narrationStates, normalizeForMatching, numbersClose, numbersIn, searchableNarration } from './fact-check-text.ts';
+import { comparableText, containsText, isNearVerbatim, narrationStates, normalizeForMatching, numbersClose, numbersIn, searchableNarration } from './fact-check-text.ts';
 
 interface TextCase {
   function: '_numbers_in' | '_norm';
@@ -76,4 +76,23 @@ test('stays fast on hostile texts', () => {
     searchableNarration(text);
   }
   assert.ok(performance.now() - started < 10_000);
+});
+
+test('containsText finds what String.includes finds, for short and long repetitive texts', () => {
+  const letters = 'ab ';
+  let seed = 1;
+  const randomText = (length: number) => Array.from({ length }, () => {
+    seed = (seed * 48271) % 2147483647;
+    return letters[seed % 3];
+  }).join('');
+  let found = 0;
+  for (let round = 0; round < 3000; round += 1) {
+    const text = randomText(200).repeat(1 + (round % 3));
+    const start = round % 150;
+    const cut = text.slice(start, start + 1 + (round % 60));
+    const wanted = round % 2 === 0 ? cut : `${cut.slice(0, -1)}${randomText(1)}`;
+    assert.equal(containsText(text, wanted), text.includes(wanted));
+    found += Number(text.includes(wanted));
+  }
+  assert.ok(found > 1500 && found < 3000, String(found));
 });

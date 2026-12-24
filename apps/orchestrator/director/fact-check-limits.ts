@@ -10,9 +10,15 @@ export const MAX_CHECKED_SCENES = 60;
 export const MAX_NARRATION_CHARACTERS = 10_000;
 export const MAX_EVIDENCE_SPANS = 20_000;
 export const MAX_EVIDENCE_CHARACTERS = 2_000_000;
-// Characters looked at when every claim is compared with every piece of evidence. Measured
-// at about 2 nanoseconds each, so the longest check takes some 6 seconds for 60 scenes.
-export const MAX_COMPARED_CHARACTERS = 3_000_000_000;
+// One piece of evidence, or one cell of a table's first row or first column.
+export const MAX_EVIDENCE_TEXT_CHARACTERS = 100_000;
+export const MAX_HEADER_CHARACTERS = 10_000;
+// Characters read when every claim is compared with every piece of evidence: for each pair,
+// at most the sum of the two lengths (see containsText). Measured at about 2 nanoseconds of
+// processor time each for ordinary text, and 12 for text made to be slow. So the longest
+// check takes some 2 seconds, or 12 at worst. Every narration that fits in the longest
+// video `render` makes is far below this.
+export const MAX_COMPARED_CHARACTERS = 1_000_000_000;
 // A question repeats table headers, so a long header in many cells could make a small plan
 // produce a huge report.
 export const MAX_QUESTION_CHARACTERS = 5_000_000;
@@ -20,6 +26,8 @@ export const MAX_QUESTION_CHARACTERS = 5_000_000;
 export type FactCheckLimitCode =
   | 'too_many_scenes'
   | 'narration_too_long'
+  | 'evidence_too_long'
+  | 'table_header_too_long'
   | 'too_much_evidence'
   | 'too_much_to_compare'
   | 'report_too_large';
@@ -43,6 +51,16 @@ export function findLimitIssue(plan: VideoPlan): FactCheckLimitIssue | null {
   }
 
   const evidence = evidenceById(plan);
+  const longSpan = [...evidence.values()].find((span) => span.text.length > MAX_EVIDENCE_TEXT_CHARACTERS);
+  if (longSpan !== undefined) {
+    const message = `One piece of evidence in the plan is longer than ${MAX_EVIDENCE_TEXT_CHARACTERS} characters; split that text in the deck.`;
+    return { code: 'evidence_too_long', message };
+  }
+  if (Object.values(plan.elements).some((element) => hasLongHeader(element.table ?? []))) {
+    const message = `A table header in the plan is longer than ${MAX_HEADER_CHARACTERS} characters; shorten it in the deck.`;
+    return { code: 'table_header_too_long', message };
+  }
+
   const evidenceCharacters = sumOfLengths([...evidence.values()].map((span) => span.text));
   if (evidence.size > MAX_EVIDENCE_SPANS || evidenceCharacters > MAX_EVIDENCE_CHARACTERS) {
     const message =
@@ -52,7 +70,6 @@ export function findLimitIssue(plan: VideoPlan): FactCheckLimitIssue | null {
   }
 
   const claims = plan.scenes.flatMap((scene) => claimsToAudit(scene, evidence).claims);
-  // Each claim is held against each piece of evidence, which costs about the length of both.
   const comparedCharacters = claims.length * evidenceCharacters + sumOfLengths(claims) * evidence.size;
   if (comparedCharacters > MAX_COMPARED_CHARACTERS) {
     const message =
@@ -71,6 +88,12 @@ export function findReportIssue(report: NarrationFactCheck): FactCheckLimitIssue
   }
   const message = `The report would hold more than ${MAX_QUESTION_CHARACTERS} characters of questions; shorten the headers of the deck's tables.`;
   return { code: 'report_too_large', message };
+}
+
+// The headers a question can name: the cells of the first row and the first cell of each row.
+function hasLongHeader(table: string[][]): boolean {
+  const headers = [...(table[0] ?? []), ...table.map((row) => row[0] ?? '')];
+  return headers.some((header) => header.length > MAX_HEADER_CHARACTERS);
 }
 
 function sumOfLengths(texts: string[]): number {

@@ -30,11 +30,12 @@ export function questionsFromEvidence(plan: VideoPlan): EvidenceQuestion[] {
       }
       visitedElementIds.add(elementId);
       const element = plan.elements[elementId] as VisualElement;
+      const headers = tableHeaders(element.table ?? []);
       for (const span of element.evidence) {
         if (askedSpanIds.has(span.id)) {
           continue;
         }
-        const question = questionForSpan(element, span);
+        const question = questionForSpan(headers, span);
         if (question === null) {
           continue;
         }
@@ -46,9 +47,9 @@ export function questionsFromEvidence(plan: VideoPlan): EvidenceQuestion[] {
   return questions;
 }
 
-function questionForSpan(element: VisualElement, span: EvidenceSpan): string | null {
+function questionForSpan(headers: TableHeaders, span: EvidenceSpan): string | null {
   if (span.kind === 'table_cell') {
-    return tableCellQuestion(element.table ?? [], span.locator);
+    return tableCellQuestion(headers, span.locator);
   }
   if (span.kind === 'axis') {
     return axisQuestion(span.locator);
@@ -56,13 +57,28 @@ function questionForSpan(element: VisualElement, span: EvidenceSpan): string | n
   return labelledNumberQuestion(span);
 }
 
-function tableCellQuestion(table: string[][], locator: Record<string, unknown>): string | null {
+// The trimmed header of each row and column, or null where it is blank. Worked out once per
+// table, since every cell needs two of them.
+interface TableHeaders {
+  // The first cell of each row.
+  ofRows: (string | null)[];
+  // The cells of the first row.
+  ofColumns: (string | null)[];
+}
+
+function tableHeaders(table: string[][]): TableHeaders {
+  return {
+    ofRows: table.map((row) => headerName(row[0])),
+    ofColumns: (table[0] ?? []).map((cell) => headerName(cell)),
+  };
+}
+
+function tableCellQuestion(headers: TableHeaders, locator: Record<string, unknown>): string | null {
   const row = pythonGet(locator, 'row');
   const column = pythonGet(locator, 'col');
-  // The locator holds either the header itself or a position in the table: the header of a
-  // row is its first cell, and the header of a column is its cell in the first row.
-  const rowHeader = headerName(row) ?? headerName(cellAt(table, position(row), 0));
-  const columnHeader = headerName(column) ?? headerName(cellAt(table, 0, position(column)));
+  // The locator holds either the header itself or a position in the table.
+  const rowHeader = headerName(row) ?? headerAt(headers.ofRows, position(row));
+  const columnHeader = headerName(column) ?? headerAt(headers.ofColumns, position(column));
 
   if (rowHeader !== null && columnHeader !== null) {
     return `What is ${rowHeader}/${columnHeader}?`;
@@ -88,11 +104,8 @@ function position(value: unknown): number | null {
   return typeof value === 'number' ? value : null;
 }
 
-function cellAt(table: string[][], row: number | null, column: number | null): string | null {
-  if (row === null || column === null) {
-    return null;
-  }
-  return table[row]?.[column] ?? null;
+function headerAt(headers: (string | null)[], index: number | null): string | null {
+  return index === null ? null : (headers[index] ?? null);
 }
 
 function axisQuestion(locator: Record<string, unknown>): string {

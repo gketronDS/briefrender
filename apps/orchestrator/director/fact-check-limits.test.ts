@@ -5,7 +5,8 @@ import type { VideoPlan } from '../../../packages/contracts/src/video-plan.ts';
 import { MAX_SCENES } from '../../../packages/render/src/render-issues.ts';
 import { closestEvidence, evidenceById } from './fact-check-claims.ts';
 import {
-  findLimitIssue, findReportIssue, MAX_CHECKED_SCENES, MAX_EVIDENCE_CHARACTERS, MAX_EVIDENCE_SPANS, MAX_NARRATION_CHARACTERS,
+  findLimitIssue, findReportIssue, MAX_CHECKED_SCENES, MAX_EVIDENCE_CHARACTERS, MAX_EVIDENCE_SPANS, MAX_EVIDENCE_TEXT_CHARACTERS,
+  MAX_HEADER_CHARACTERS, MAX_NARRATION_CHARACTERS,
 } from './fact-check-limits.ts';
 import { checkPlan } from './fact-check.ts';
 
@@ -25,6 +26,11 @@ function planOf({ narrations, evidence, kind = 'text', locator = {}, table }: Pl
     id: `s${index}`, source_unit_id: 'u', element_ids: ['e'], narration: { text }, duration: 1,
   }));
   return parseVideoPlan({ id: 'p', job_id: 'j', deck_id: 'd', total_duration: 1, scenes, elements: { e: element } });
+}
+
+// Time this process has worked, which other programs on a busy machine do not change.
+function processorSeconds(): number {
+  return process.cpuUsage().user / 1_000_000;
 }
 
 function numberedWords(first: number, count: number): string {
@@ -48,9 +54,44 @@ test('accepts a plan at each limit and refuses it one past', () => {
 
   assert.equal(findLimitIssue(planOf({ narrations: ['Hi.'], evidence: Array(MAX_EVIDENCE_SPANS).fill('x') })), null);
   assert.equal(findLimitIssue(planOf({ narrations: ['Hi.'], evidence: Array(MAX_EVIDENCE_SPANS + 1).fill('x') }))?.code, 'too_much_evidence');
-  assert.equal(findLimitIssue(planOf({ narrations: ['Hi.'], evidence: ['x'.repeat(MAX_EVIDENCE_CHARACTERS)] })), null);
-  assert.equal(findLimitIssue(planOf({ narrations: ['Hi.'], evidence: ['x'.repeat(MAX_EVIDENCE_CHARACTERS), 'x'] }))?.code, 'too_much_evidence');
+  assert.equal(findLimitIssue(planOf({ narrations: ['Hi.'], evidence: Array(MAX_EVIDENCE_CHARACTERS / 1000).fill('x'.repeat(1000)) })), null);
+  assert.equal(findLimitIssue(planOf({ narrations: ['Hi.'], evidence: Array(MAX_EVIDENCE_CHARACTERS / 1000 + 1).fill('x'.repeat(1000)) }))?.code, 'too_much_evidence');
 });
+
+test('limits one piece of evidence and one table header, in the first row or the first column', () => {
+  const evidenceOf = (length: number) => findLimitIssue(planOf({ narrations: ['Hi.'], evidence: ['x'.repeat(length)] }));
+  assert.equal(evidenceOf(MAX_EVIDENCE_TEXT_CHARACTERS), null);
+  assert.equal(evidenceOf(MAX_EVIDENCE_TEXT_CHARACTERS + 1)?.code, 'evidence_too_long');
+
+  const longest = ' '.repeat(MAX_HEADER_CHARACTERS);
+  const tooLong = `${longest} `;
+  const tableOf = (table: string[][]) => findLimitIssue(planOf({ narrations: ['Hi.'], evidence: [], table }));
+  assert.equal(tableOf([['', longest], [longest, tooLong]]), null);
+  assert.equal(tableOf([['', tooLong], ['', '']])?.code, 'table_header_too_long');
+  assert.equal(tableOf([['', ''], [tooLong, '']])?.code, 'table_header_too_long');
+});
+
+// Both inputs come from a review: the first took 47 s for one scene, the second 148 s.
+test('ends quickly on repeated letters and on blank table headers of any length', () => {
+  const started = processorSeconds();
+  for (const evidenceLength of [MAX_EVIDENCE_TEXT_CHARACTERS, 2_000_000]) {
+    const pieces = MAX_EVIDENCE_CHARACTERS / evidenceLength;
+    const narration = `a a b${'a'.repeat(9_990)}`;
+    refuseOrCheck(planOf({ narrations: Array(60).fill(narration), evidence: Array(pieces).fill('a'.repeat(evidenceLength)) }));
+  }
+  for (const headerLength of [MAX_HEADER_CHARACTERS, 1_000_000]) {
+    const parts = { narrations: ['Hi.'], evidence: Array(20_000).fill('1'), kind: 'table_cell', locator: { row: 0, col: 0 } };
+    refuseOrCheck(planOf({ ...parts, table: [[' '.repeat(headerLength)]] }));
+  }
+  const seconds = processorSeconds() - started;
+  assert.ok(seconds < 10, `${seconds} s`);
+});
+
+function refuseOrCheck(plan: VideoPlan): void {
+  if (findLimitIssue(plan) === null) {
+    checkPlan(plan);
+  }
+}
 
 test('refuses more comparisons than fit in a few seconds', () => {
   const shortClaims = 'a b c. '.repeat(1400);
@@ -71,11 +112,11 @@ test('checks 60 scenes of the longest narration in well under a second each', ()
   const sentences = (scene: number) => Array.from({ length: 200 }, (_, index) => `${numberedWords(scene * 977 + index * 31, 15)}.`).join(' ');
   const narrations = Array.from({ length: 60 }, (_, scene) => sentences(scene).slice(0, MAX_NARRATION_CHARACTERS));
   // Each piece of evidence shares words with some claims, never enough to support one.
-  const plan = planOf({ narrations, evidence: Array.from({ length: 2000 }, (_, index) => `${numberedWords(index * 5, 6)} end`) });
-  const started = performance.now();
+  const plan = planOf({ narrations, evidence: Array.from({ length: 1000 }, (_, index) => `${numberedWords(index * 5, 6)} end`) });
+  const started = processorSeconds();
   assert.equal(findLimitIssue(plan), null);
   const report = checkPlan(plan);
-  const seconds = (performance.now() - started) / 1000;
+  const seconds = processorSeconds() - started;
   assert.ok(report.unsupported_claims.length > 1000);
   assert.ok(seconds < 30, `${seconds} s for 60 scenes`);
 });
