@@ -7,9 +7,9 @@ import { parseArgs } from 'node:util';
 import { countOutcomes, FACTS_RECORD_CHECK_FORMAT } from '../../../packages/contracts/src/facts-record-check.ts';
 import type { ComparedFact, FactsRecordCheck } from '../../../packages/contracts/src/facts-record-check.ts';
 import { printableJson } from '../../../packages/contracts/src/printable-text.ts';
-import type { RepositoryEvidence } from '../../../packages/contracts/src/repository-evidence.ts';
+import type { RepositoryEvidence, Selection } from '../../../packages/contracts/src/repository-evidence.ts';
 import type { DeckFacts } from '../../media-executor/src/deck-writer/deck-facts.ts';
-import { writeFileAtomically } from '../../media-executor/src/job-files.ts';
+import { findOutsideLink, outsideLinkRefusal, writeFileAtomically } from '../../media-executor/src/job-files.ts';
 import { compareFactsWithRecord } from '../../orchestrator/sources/github/compare-facts.ts';
 import type { CliIo } from './cli.ts';
 import { readFactsInputs } from './facts-files.ts';
@@ -42,6 +42,11 @@ export async function runFactsCommand(argv: string[], io: CliIo): Promise<number
   if (folder === null) {
     io.stderr.write(`${FACTS_USAGE_LINE}\n`);
     return EXIT_USAGE;
+  }
+  const outsideLink = await findOutsideLink(folder, [FACTS_CHECK_FILE]);
+  if (outsideLink !== null) {
+    io.stderr.write(`${outsideLinkRefusal(outsideLink, 'written')}\n`);
+    return EXIT_FAILED;
   }
   const inputs = await readFactsInputs(folder);
   if ('issue' in inputs) {
@@ -76,12 +81,24 @@ function checkFacts(deckFacts: DeckFacts, evidence: RepositoryEvidence): FactsRe
     evidence: {
       repository: { host, owner, name, default_branch },
       collected_at: evidence.collected_at,
-      selection: evidence.selection,
+      selection: knownSelection(evidence.selection),
       complete: evidence.complete,
     },
     facts,
     counts: countOutcomes(facts),
   };
+}
+
+// Without fields this version does not know: the evidence file may hold any, of any size.
+function knownSelection(selection: Selection): Selection {
+  switch (selection.kind) {
+    case 'newest':
+      return { kind: 'newest', count: selection.count };
+    case 'window':
+      return { kind: 'window', since: selection.since, until: selection.until };
+    case 'numbers':
+      return { kind: 'numbers', numbers: selection.numbers };
+  }
 }
 
 // The facts that differ come last, after the result, so nobody has to scroll up to find them.

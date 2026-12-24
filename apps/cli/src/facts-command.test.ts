@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -73,7 +73,9 @@ test('exits 1 when nothing was compared', async () => {
 });
 
 test('writes what it found, and which files it compared', async () => {
-  const folder = await factsFolder([AGREES, PERSON]);
+  // A newer collector may add fields. They are not copied into the result.
+  const evidence = { ...EVIDENCE, selection: { ...EVIDENCE.selection, extra: 1 }, repository: { ...EVIDENCE.repository, extra: 1 } };
+  const folder = await factsFolder([AGREES, PERSON], evidence);
   await run([folder]);
   const written = JSON.parse(await readFile(join(folder, 'facts-check.json'), 'utf8'));
   assert.deepEqual(FactsRecordCheckSchema.parse(written), written);
@@ -94,6 +96,20 @@ test('a file that cannot be used is one sentence, and an earlier result stays as
   await writeFile(join(folder, 'facts-check.json'), 'earlier');
   await run([folder]);
   assert.equal(await readFile(join(folder, 'facts-check.json'), 'utf8'), 'earlier');
+});
+
+test('refuses to write through a link out of the folder, or over a folder', async () => {
+  const folder = await factsFolder([AGREES]);
+  const outputPath = join(folder, 'facts-check.json');
+  const outsidePath = join(scratch, 'outside.json');
+  await writeFile(outsidePath, 'not yours');
+  await symlink(outsidePath, outputPath);
+  const refusal = `Cannot write output: ${outputPath} is a link that leads outside the folder, or nowhere; remove that link and run again. Nothing was written.\n`;
+  assert.deepEqual(await run([folder]), { exitCode: 1, stdout: '', stderr: refusal });
+  assert.equal(await readFile(outsidePath, 'utf8'), 'not yours');
+  await rm(outputPath);
+  await mkdir(outputPath);
+  assert.deepEqual(await run([folder]), { exitCode: 1, stdout: '', stderr: `Cannot write output: ${outputPath} (EISDIR)\n` });
 });
 
 test('exits 2 for bad usage', async () => {
