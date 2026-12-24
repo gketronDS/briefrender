@@ -84,6 +84,8 @@ export function startLangfuseRun(settings: LangfuseSettings, exporter?: SpanExpo
     // Without a sampler, OTEL_TRACES_SAMPLER decides, and could drop every span of a run that
     // has said it is traced.
     sampler: new AlwaysOnSampler(),
+    // Likewise for the OTEL_…_LIMIT variables, which would cut attributes short or drop them.
+    spanLimits: { attributeCountLimit: 128, attributeValueLengthLimit: Infinity },
     spanProcessors: [runSpans, langfuseProcessor],
   });
   // Not registered as the process-wide provider: another library that makes OpenTelemetry

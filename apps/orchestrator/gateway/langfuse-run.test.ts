@@ -317,3 +317,17 @@ for (const sampler of ['always_off', 'parentbased_always_off', 'traceidratio']) 
     assert.equal(spans.length, CHARTS_SPAN_COUNT);
   });
 }
+
+test('the span limits in the environment do not cut attributes off', () => {
+  const requestAttributes = (variables: Record<string, string>) => {
+    const outline = spansDeliveredWith(variables).find((span) => span.name === 'briefrender.outline');
+    return outline?.attributes;
+  };
+  const complete = requestAttributes({});
+  assert.equal(complete?.['briefrender.outcome'], 'ok');
+
+  const limits = { OTEL_SPAN_ATTRIBUTE_COUNT_LIMIT: '1', OTEL_SPAN_ATTRIBUTE_VALUE_LENGTH_LIMIT: '3' };
+  assert.deepEqual(requestAttributes(limits), complete);
+  const generalLimits = { OTEL_ATTRIBUTE_COUNT_LIMIT: '1', OTEL_ATTRIBUTE_VALUE_LENGTH_LIMIT: '3' };
+  assert.deepEqual(requestAttributes(generalLimits), complete);
+});
