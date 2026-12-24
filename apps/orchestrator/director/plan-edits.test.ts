@@ -308,6 +308,17 @@ test('lists are bounded', async () => {
   assert.deepEqual(issueCodes(await edit([replace('/scenes/scn_02/focus_order', Array(1_001).fill(move))])), ['value_invalid']);
 });
 
+test('a scene that already cites more than 1,000 ids is refused, and one with 1,000 is not', async () => {
+  // The op names only element_ids; the long list was in the plan before.
+  const withRefs = (count: number): VideoPlan => ({
+    ...plan,
+    scenes: plan.scenes.map((scene) => ({ ...scene, narration: { ...scene.narration, evidence_refs: Array(count).fill('el_2_3:table_cell:0.0') } })),
+  });
+  const ops = [replace('/scenes/scn_02/element_ids', ['el_2_3'])];
+  editedPlan(await edit(ops, { plan: withRefs(1_000) }));
+  assert.deepEqual(issueCodes(await edit(ops, { plan: withRefs(1_001) })), ['value_invalid']);
+});
+
 test('a revision that cannot be raised is refused', async () => {
   const result = await edit([OUTLINE_OP], { plan: { ...plan, revision: Number.MAX_SAFE_INTEGER } });
   assert.deepEqual(issueCodes(result), ['plan_invalid']);
