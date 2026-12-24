@@ -13,7 +13,7 @@ const CHECKS_PER_PAGE = 100;
 const CheckRunsPageSchema = z.object({
   total_count: CountSchema,
   check_runs: z
-    .array(z.object({ name: BoundedTextSchema, status: BoundedTextSchema, conclusion: BoundedTextSchema.nullable() }))
+    .array(z.object({ id: CountSchema, name: BoundedTextSchema, status: BoundedTextSchema, conclusion: BoundedTextSchema.nullable() }))
     .max(CHECKS_PER_PAGE),
 });
 // The reply's own top-level `state` is not read: it says 'pending' when there are no statuses.
@@ -24,25 +24,34 @@ const StatusesPageSchema = z.object({
 
 interface ChecksPage {
   totalCount: number;
-  runs: CheckRun[];
+  // By what makes each one distinct. Two check runs can have the same name, so they go by id;
+  // for statuses GitHub reports only the latest of each context.
+  runs: [key: string, run: CheckRun][];
 }
 
 function parseCheckRunsPage(raw: unknown): ChecksPage {
   const page = parseReply(CheckRunsPageSchema, raw, 'check runs');
-  const runs = page.check_runs.map((run) => ({ name: run.name, outcome: checkRunOutcome(run.status, run.conclusion) }));
+  const runs = page.check_runs.map((run): [string, CheckRun] => {
+    const outcome = checkRunOutcome(run.status, run.conclusion);
+    return [String(run.id), { name: run.name, outcome }];
+  });
   return { totalCount: page.total_count, runs };
 }
 
 function parseStatusesPage(raw: unknown): ChecksPage {
   const page = parseReply(StatusesPageSchema, raw, 'commit statuses');
-  const runs = page.statuses.map((status) => ({ name: status.context, outcome: commitStatusOutcome(status.state) }));
+  const runs = page.statuses.map((status): [string, CheckRun] => {
+    return [status.context, { name: status.context, outcome: commitStatusOutcome(status.state) }];
+  });
   return { totalCount: page.total_count, runs };
 }
 
 // Reads every page of one kind of check. A partial list is refused rather than summarised:
 // the check that failed could be among the missing ones.
 async function readAllPages(client: GitHubClient, commit: string, kind: 'check-runs' | 'status', parsePage: (raw: unknown) => ChecksPage): Promise<CheckRun[]> {
-  const runs: CheckRun[] = [];
+  // A check that finishes while the pages are read can move the others, so one can be listed
+  // twice and another not at all. Counting the distinct ones notices that.
+  const runs = new Map<string, CheckRun>();
   for (let page = 1; ; page += 1) {
     const pageSuffix = page === 1 ? '' : `&page=${page}`;
     const path = `/commits/${commit}/${kind}?per_page=${CHECKS_PER_PAGE}${pageSuffix}`;
@@ -50,12 +59,15 @@ async function readAllPages(client: GitHubClient, commit: string, kind: 'check-r
     if (totalCount > MAX_CHECK_RUNS) {
       throw tooManyChecks(commit, MAX_CHECK_RUNS);
     }
-    runs.push(...pageRuns);
-    if (runs.length >= totalCount) {
-      return runs;
+    const countBefore = runs.size;
+    for (const [key, run] of pageRuns) {
+      runs.set(key, run);
     }
-    // Also what ends the loop: every page that does not end it adds at least one check.
-    if (pageRuns.length === 0) {
+    if (runs.size >= totalCount) {
+      return [...runs.values()];
+    }
+    // Also what ends the loop: every page that does not end it adds at least one new check.
+    if (runs.size === countBefore) {
       throw checksIncomplete(commit);
     }
   }
