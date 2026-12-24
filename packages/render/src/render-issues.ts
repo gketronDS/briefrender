@@ -1,5 +1,6 @@
 // Why a plan cannot be rendered: one typed issue per problem, each with one plain sentence
 // that says what is wrong and what to do. The compiler collects them; the command prints them.
+import { MAX_SCENE_AUDIO_MS } from '../../contracts/src/render-manifest.ts';
 import { describeCharacters } from './font-metrics.ts';
 
 // Bounds (D20). A longer or busier video is refused before any work starts, so a mistaken
@@ -15,6 +16,7 @@ export type RenderIssueCode =
   | 'too_many_scenes'
   | 'too_long'
   | 'too_complex'
+  | 'audio_too_long'
   | 'deck_mismatch'
   | 'duplicate_scene_id'
   | 'scene_duration_invalid'
@@ -37,7 +39,7 @@ const SPLIT_ADVICE = 'Split the deck into smaller decks.';
 
 // Text taken from an input file, shown exactly and on one line: JSON.stringify adds quotes and
 // writes a line break, a quote or a control character as an escape.
-function printable(text: string): string {
+export function printable(text: string): string {
   return JSON.stringify(text);
 }
 
@@ -59,6 +61,13 @@ export function tooLong(): RenderIssue {
 export function tooComplex(segmentCount: number): RenderIssue {
   const message = `The plan has ${segmentCount} camera segments in all; at most ${MAX_CAMERA_SEGMENTS} can be rendered in one video. Shorten the plan.`;
   return { code: 'too_complex', sceneId: null, message };
+}
+
+export function audioTooLong(sceneId: string, durationMs: number): RenderIssue {
+  const message =
+    `The audio of scene ${printable(sceneId)} lasts ${durationMs / 1000} seconds; ` +
+    `one scene's audio can last at most ${MAX_SCENE_AUDIO_MS / 1000} seconds. Shorten its narration.`;
+  return { code: 'audio_too_long', sceneId, message };
 }
 
 export function deckMismatch(planDeckId: string, deckId: string): RenderIssue {
