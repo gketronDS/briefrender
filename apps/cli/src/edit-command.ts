@@ -8,6 +8,7 @@ import type { PlanEditResult } from '../../orchestrator/director/plan-edits.ts';
 import { printableLine } from '../../orchestrator/director/printable-text.ts';
 import type { CliIo } from './cli.ts';
 import { planFileText, readDeckFile, readOpsFile, readPlanFile, replacePlanFile } from './edit-files.ts';
+import { editNotes } from './edit-notes.ts';
 import { planJsonPath } from './plan-files.ts';
 import { withPlanLock } from './plan-lock.ts';
 
@@ -140,5 +141,7 @@ async function editPlanFile(args: EditArguments, io: CliIo, options: EditOptions
   }
   io.stdout.write(summaryLines(planRead.value, result).map((line) => `${line}\n`).join(''));
   io.stdout.write(`Wrote ${planJsonPath(args.folder)}\n`);
+  const notes = await editNotes(args.folder, planRead.value, result, { reassemble: args.reassemble });
+  io.stdout.write(notes.map((note) => `${note}\n`).join(''));
   return EXIT_OK;
 }
