@@ -49,7 +49,7 @@ A paid run (`--confirm-cost`) is traced the same way. `--preview` sends nothing 
 
 ## What is sent
 
-For each model request: the stage, its label (an element or scene id such as `el_1_2` or `scn_02`), which gateway answered (`anthropic` or `free-stand-in`), the model, the output token limit, the tokens used, the cost in dollars, whether the reply came from the cache, whether it worked, the error code if it did not, and the start and end times.
+For each model request: the stage, its label (an element or scene id such as `el_1_2` or `scn_02`), which gateway answered (`anthropic` or `free-stand-in`), the model, the output token limit, the tokens used, the cost in dollars, whether the reply came from the cache, whether it worked, the error code if it did not, and the start and end times. Element ids are sent as labels even when the text is not, so if you write a `deck.json` by hand, do not put words you want to keep private in its ids.
 
 For each step: its name, its times, the error code if it failed, and LangGraph's own labels for the step.
 
@@ -69,13 +69,13 @@ Set `BRIEFRENDER_TRACE_CONTENT=1` to see each request's full prompt and reply in
 
 A run that asks for tracing with a setting missing or not usable is refused before it starts, with one sentence that says which one.
 
-Once a run has started, tracing cannot make it fail, and it writes the same `plan.json` as an untraced run. The traces are sent while the run goes on and once more at the end, also after Ctrl-C; what was still in progress is then marked "The run ended before this finished." If that last delivery fails, the command prints one line and exits as it would have:
+Once a run has started, tracing cannot make it fail, and it writes the same `plan.json` as an untraced run. The traces are sent while the run goes on and once more at the end. After Ctrl-C this last delivery happens only for a paid run, where what was still in progress is marked "The run ended before this finished."; a stand-in run stops at once, and traces it had not sent yet are lost. If that last delivery fails, the command prints one line and exits as it would have:
 
 ```
 The traces could not be sent to http://localhost:3000 (HTTP 401). The run itself is not affected.
 ```
 
-`HTTP 401` means the server did not accept the keys. A server that cannot be reached holds up the end of the command for at most 10 seconds.
+`HTTP 401` means the server did not accept the keys. "The server could not be reached" means no connection was made; "the batch could not be delivered" means the server was there but did not take the traces. A server that cannot be reached holds up the end of the command for at most 10 seconds.
 
 LangSmith is a different service, run by a third party. The command still refuses to plan while a LangSmith tracing variable is set; Langfuse tracing does not use those variables.
 
