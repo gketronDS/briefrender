@@ -1,13 +1,20 @@
-// One traced run: the Langfuse exporter and the wrapper that shows each model request.
+// One traced run: the Langfuse exporter, the handler that shows each planning step, and
+// the wrapper that shows each model request under its step.
 //
 // Everything Langfuse's libraries could otherwise take from the environment, and that
 // decides where data goes or what is printed, is set here on purpose.
+import type { BaseCallbackHandler } from '@langchain/core/callbacks/base';
 import { LogLevel, configureGlobalLogger } from '@langfuse/core';
+import { CallbackHandler } from '@langfuse/langchain';
 import { LangfuseSpanProcessor } from '@langfuse/otel';
-import { createObservationAttributes } from '@langfuse/tracing';
+import { createObservationAttributes, setLangfuseTracerProvider } from '@langfuse/tracing';
+import { ROOT_CONTEXT, trace } from '@opentelemetry/api';
+import type { Context } from '@opentelemetry/api';
 import { NodeTracerProvider } from '@opentelemetry/sdk-trace-node';
-import type { ReadableSpan, SpanExporter, SpanProcessor } from '@opentelemetry/sdk-trace-node';
+import type { ReadableSpan, Span, SpanExporter, SpanProcessor } from '@opentelemetry/sdk-trace-node';
+import { PlanError } from '../director/plan-errors.ts';
 import type { LangfuseSettings } from './langfuse-setup.ts';
+import { GatewayError } from './model-gateway.ts';
 import type { ModelGateway } from './model-gateway.ts';
 import { SPAN_ATTRIBUTE, withTracing } from './tracing.ts';
 
@@ -15,6 +22,8 @@ import { SPAN_ATTRIBUTE, withTracing } from './tracing.ts';
 export interface RunTracing {
   // Printed when the run starts: where the traces go, and whether they carry content.
   startLine: string;
+  // For runDirector: shows the graph and its steps.
+  callbacks: BaseCallbackHandler[];
   traceGateway(gateway: ModelGateway): ModelGateway;
 }
 
@@ -28,8 +37,10 @@ const SEND_TIMEOUT_SECONDS = 5;
 // The longest the end of a run may wait for its traces.
 export const FLUSH_LIMIT_MS = 10_000;
 
-// Names the spans made for model requests.
+// Names the spans made for model requests, which tells them apart from the step spans.
 const REQUEST_TRACER_NAME = 'briefrender-gateway';
+
+const HIDDEN_LANGGRAPH_TAG = 'langsmith:hidden';
 
 export function startLangfuseRun(settings: LangfuseSettings, exporter?: SpanExporter): LangfuseRun {
   // At its debug level, which LANGFUSE_DEBUG can turn on, the library prints the public key
@@ -51,9 +62,13 @@ export function startLangfuseRun(settings: LangfuseSettings, exporter?: SpanExpo
   });
   // Order matters: runSpans writes the attributes Langfuse reads before the span is queued.
   const provider = new NodeTracerProvider({ spanProcessors: [runSpans, langfuseProcessor] });
+  // Not registered as the process-wide provider: another library that makes OpenTelemetry
+  // spans must not have them sent along. Only Langfuse's handler is pointed at it.
+  setLangfuseTracerProvider(provider);
 
   async function finish(): Promise<string | null> {
     const problem = await problemSending(provider.shutdown());
+    setLangfuseTracerProvider(null);
     return problem === null
       ? null
       : `The traces could not be sent to ${settings.baseUrl} (${problem}). The run itself is not affected.`;
@@ -61,7 +76,11 @@ export function startLangfuseRun(settings: LangfuseSettings, exporter?: SpanExpo
 
   return {
     startLine: `Tracing this run to ${settings.baseUrl} (prompt and reply text are not included).`,
-    traceGateway: (gateway) => withTracing(gateway, provider.getTracer(REQUEST_TRACER_NAME)),
+    callbacks: [new StepHandler()],
+    traceGateway: (gateway) =>
+      withTracing(gateway, provider.getTracer(REQUEST_TRACER_NAME), {
+        parentContext: () => runSpans.currentStepContext(),
+      }),
     finish,
   };
 }
@@ -86,14 +105,64 @@ function whyNotSent(error: unknown): string {
   return hasHttpStatus ? `HTTP ${error.code}` : 'the server could not be reached';
 }
 
-// Writes the attributes Langfuse reads onto the request spans.
+// Shows the graph and each of its nodes as a step. Langfuse's handler would attach every
+// node's input and output, which here is the whole deck again and again, and the text of
+// any error. This one passes on neither, whether or not content capture is on: the prompts
+// and replies are on the request spans.
+class StepHandler extends CallbackHandler {
+  // LangChain runs handlers in the background by default. Waited for instead, a step's span
+  // exists before the step sends its first request, and has ended before the run returns.
+  override awaitHandlers = true;
+
+  #hiddenRunIds = new Set<string>();
+
+  override async handleChainStart(...args: Parameters<CallbackHandler['handleChainStart']>): Promise<void> {
+    const [chain, _inputs, runId, parentRunId, tags, metadata, runType, name] = args;
+    // LangGraph's own bookkeeping step (__start__), which it asks tracers not to show.
+    if (tags?.includes(HIDDEN_LANGGRAPH_TAG)) {
+      this.#hiddenRunIds.add(runId);
+      return;
+    }
+    await super.handleChainStart(chain, {}, runId, parentRunId, tags, metadata, runType, name);
+  }
+
+  override async handleChainEnd(_outputs: unknown, runId: string, parentRunId?: string): Promise<void> {
+    if (this.#hiddenRunIds.delete(runId)) return;
+    await super.handleChainEnd({}, runId, parentRunId);
+  }
+
+  override async handleChainError(error: unknown, runId: string, parentRunId?: string): Promise<void> {
+    if (this.#hiddenRunIds.delete(runId)) return;
+    const hasCode = error instanceof GatewayError || error instanceof PlanError;
+    const errorCode = hasCode ? error.code : 'unexpected_error';
+    await super.handleChainError(new Error(errorCode), runId, parentRunId);
+  }
+}
+
+// Knows which spans of the run are open, and writes the attributes Langfuse reads onto the
+// request spans.
 class RunSpanProcessor implements SpanProcessor {
-  onStart(): void {}
+  // By span id, in the order they started.
+  #openSpans = new Map<string, Span>();
+
+  onStart(span: Span): void {
+    this.#openSpans.set(span.spanContext().spanId, span);
+  }
 
   onEnd(span: ReadableSpan): void {
+    this.#openSpans.delete(span.spanContext().spanId);
     if (isRequestSpan(span)) {
       describeForLangfuse(span);
     }
+  }
+
+  // The step a new request belongs under. LangChain's callbacks cannot make a step's span
+  // the active one inside the node, so it is looked up here: the graph runs its nodes one
+  // after another, which makes the step that started last the one now running.
+  currentStepContext(): Context {
+    const openSteps = [...this.#openSpans.values()].filter((span) => !isRequestSpan(span));
+    const currentStep = openSteps.at(-1);
+    return currentStep === undefined ? ROOT_CONTEXT : trace.setSpan(ROOT_CONTEXT, currentStep);
   }
 
   async forceFlush(): Promise<void> {}

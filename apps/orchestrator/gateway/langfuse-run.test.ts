@@ -10,7 +10,8 @@ import { defaultPlanSettings } from '../director/plan-settings.ts';
 import { readInputDeck } from '../director/testing/reference-runs.ts';
 import { flushTracing, startTracing } from './langfuse-setup.ts';
 import type { RunTracing } from './langfuse-run.ts';
-import type { ModelGateway } from './model-gateway.ts';
+import { GatewayError } from './model-gateway.ts';
+import type { ModelGateway, ModelReply } from './model-gateway.ts';
 import { MemoryTraceExporter } from './testing/memory-trace-exporter.ts';
 
 const PUBLIC_KEY = 'public-not-real';
@@ -21,6 +22,13 @@ const TRACED_ENV = {
   LANGFUSE_PUBLIC_KEY: PUBLIC_KEY,
   LANGFUSE_SECRET_KEY: SECRET_KEY,
 };
+const STEP_NAMES = ['annotate', 'outline', 'narrate', 'assemble'];
+// The name of each request's span, and the step it is sent from.
+const STEP_OF_REQUEST: Record<string, string> = {
+  'briefrender.annotate': 'annotate',
+  'briefrender.outline': 'outline',
+  'briefrender.narration': 'narrate',
+};
 
 async function start(exporter: SpanExporter, extraEnv: Record<string, string> = {}): Promise<RunTracing> {
   const tracing = await startTracing({ ...TRACED_ENV, ...extraEnv }, exporter);
@@ -29,7 +37,7 @@ async function start(exporter: SpanExporter, extraEnv: Record<string, string> = 
 }
 
 function runTraced(deck: Deck, tracing: RunTracing, gateway: ModelGateway = createFreeStandInGateway()) {
-  return runDirector(deck, tracing.traceGateway(gateway), defaultPlanSettings(deck));
+  return runDirector(deck, tracing.traceGateway(gateway), defaultPlanSettings(deck), undefined, tracing.callbacks);
 }
 
 function spanNamed(spans: ReadableSpan[], name: string): ReadableSpan {
@@ -37,6 +45,39 @@ function spanNamed(spans: ReadableSpan[], name: string): ReadableSpan {
   assert.equal(matches.length, 1, `${name} in ${spans.map((span) => span.name).join(', ')}`);
   return matches[0]!;
 }
+
+function everythingIn(spans: ReadableSpan[]): string {
+  const parts = spans.map((span) => [span.name, span.attributes, span.status, span.events, span.resource.attributes]);
+  return JSON.stringify(parts);
+}
+
+test('a stand-in run is one trace: the graph, its four steps, and each request under its step', async () => {
+  const deck = await readInputDeck('charts');
+  const exporter = new MemoryTraceExporter();
+  const tracing = await start(exporter);
+
+  await runTraced(deck, tracing);
+  assert.equal(await flushTracing(), null);
+
+  const spans = exporter.getFinishedSpans();
+  const root = spanNamed(spans, 'briefrender.plan');
+  assert.equal(root.parentSpanContext, undefined);
+  assert.ok(spans.every((span) => span.spanContext().traceId === root.spanContext().traceId));
+  for (const name of STEP_NAMES) {
+    assert.equal(spanNamed(spans, name).parentSpanContext?.spanId, root.spanContext().spanId, name);
+  }
+
+  let requestCount = 0;
+  for (const [requestName, stepName] of Object.entries(STEP_OF_REQUEST)) {
+    const requests = spans.filter((span) => span.name === requestName);
+    const stepSpanId = spanNamed(spans, stepName).spanContext().spanId;
+    assert.ok(requests.length > 0, requestName);
+    assert.ok(requests.every((span) => span.parentSpanContext?.spanId === stepSpanId), requestName);
+    requestCount += requests.length;
+  }
+  // Nothing else: no request is traced twice, and LangGraph's hidden bookkeeping is left out.
+  assert.equal(spans.length, 1 + STEP_NAMES.length + requestCount);
+});
 
 test('each request is described the way Langfuse shows a generation', async () => {
   const deck = await readInputDeck('charts');
@@ -53,6 +94,29 @@ test('each request is described the way Langfuse shows a generation', async () =
   assert.equal(attributes['langfuse.observation.metadata.stage'], '"outline"');
   assert.equal(attributes['langfuse.observation.metadata.gateway'], '"free-stand-in"');
   assert.equal(attributes['langfuse.observation.metadata.from_cache'], 'false');
+});
+
+test('a failed step is traced with its code, never the error message', async () => {
+  const deck = await readInputDeck('charts');
+  const exporter = new MemoryTraceExporter();
+  const tracing = await start(exporter);
+  const failingGateway: ModelGateway = {
+    ...createFreeStandInGateway(),
+    async sendJson<T>(): Promise<ModelReply<T>> {
+      throw new GatewayError('provider_error', 'Secret message');
+    },
+  };
+
+  await assert.rejects(runTraced(deck, tracing, failingGateway), /Secret message/);
+  await flushTracing();
+
+  const spans = exporter.getFinishedSpans();
+  for (const name of ['briefrender.outline', 'outline', 'briefrender.plan']) {
+    const { attributes } = spanNamed(spans, name);
+    assert.equal(attributes['langfuse.observation.level'], 'ERROR', name);
+    assert.match(String(attributes['langfuse.observation.status_message']), /provider_error$/, name);
+  }
+  assert.ok(!everythingIn(spans).includes('Secret'));
 });
 
 test('flushTracing does nothing when nothing was traced, or a second time', async () => {
