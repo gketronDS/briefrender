@@ -2,13 +2,19 @@
 // and a receipt for it are saved in the same transaction; a repeat finds the receipt.
 import type { Clock, Principal } from '../ports.ts';
 import { sha256Hex } from '../projects/document-text.ts';
-import { mutationReused, projectNotFound } from '../projects/refusals.ts';
+import { mutationReused, projectBusy, projectNotFound } from '../projects/refusals.ts';
 import type { ProjectRefusal } from '../projects/refusals.ts';
+import { isLockTimeout } from './database.ts';
 import type { Database, SqlRunner } from './database.ts';
 
 export type WorkResult<Value> =
   | { status: 'done'; projectId: string; value: Value }
   | { status: 'refused'; refusal: ProjectRefusal };
+
+export interface NewestVersion {
+  number: number;
+  id: string;
+}
 
 export interface MutationRequest<Value> {
   principal: Principal;
@@ -20,8 +26,9 @@ export interface MutationRequest<Value> {
   lockProjectId: string | null;
   // Reads the value back from a receipt.
   parseValue(raw: unknown): Value;
-  // May run more than once, so it does database work only (see Database.write).
-  work(sql: SqlRunner): Promise<WorkResult<Value>>;
+  // May run more than once, so it does database work only (see Database.write). `newest` is the
+  // locked project's newest version, or null when no project is locked.
+  work(sql: SqlRunner, newest: NewestVersion | null): Promise<WorkResult<Value>>;
 }
 
 export type MutationOutcome<Value> =
@@ -42,7 +49,21 @@ export async function runMutation<Value>(database: Database, clock: Clock, reque
   if (request.lockProjectId !== null && !UUID.test(request.lockProjectId)) {
     return { status: 'refused', refusal: projectNotFound() };
   }
-  return runOnce(database, clock.now(), request);
+  return runUnlessTwinWon(database, clock.now(), request);
+}
+
+// Two equal requests without a project to lock can both find no receipt. The second then waits
+// on the receipts' primary key and fails when the first commits. Run again, it finds the receipt.
+async function runUnlessTwinWon<Value>(database: Database, createdAt: Date, request: MutationRequest<Value>): Promise<MutationOutcome<Value>> {
+  try {
+    return await runOnce(database, createdAt, request);
+  } catch (error) {
+    const twinWon = error instanceof Error && 'constraint' in error && error.constraint === 'mutation_receipts_pkey';
+    if (!twinWon) {
+      throw error;
+    }
+    return runOnce(database, createdAt, request);
+  }
 }
 
 // Thrown to leave the transaction, so that a refusal always rolls back whatever was written.
@@ -62,6 +83,9 @@ async function runOnce<Value>(database: Database, createdAt: Date, request: Muta
     if (error instanceof RefusedError) {
       return { status: 'refused', refusal: error.refusal };
     }
+    if (isLockTimeout(error)) {
+      return { status: 'refused', refusal: projectBusy() };
+    }
     throw error;
   }
 }
@@ -80,7 +104,8 @@ async function lockThenWork<Value>(sql: SqlRunner, createdAt: Date, request: Mut
     }
     return { status: 'committed', value: request.parseValue(JSON.parse(receipt.result)), replayed: true };
   }
-  const result = await request.work(sql);
+  const newest = lockProjectId === null ? null : await readNewestVersion(sql, principal, lockProjectId);
+  const result = await request.work(sql, newest);
   if (result.status === 'refused') {
     throw new RefusedError(result.refusal);
   }
@@ -97,6 +122,20 @@ async function lockProject(sql: SqlRunner, principal: Principal, projectId: stri
   if (locked.length === 0) {
     throw new RefusedError(projectNotFound());
   }
+}
+
+// Never join this to the locking statement. A statement sees the database as it was when it
+// started: one that waited for the lock while another save committed would still look for the
+// old version, find no row, and call an existing project unknown. A second statement sees it.
+async function readNewestVersion(sql: SqlRunner, principal: Principal, projectId: string): Promise<NewestVersion> {
+  const [newest] = await sql.query<NewestVersion>(
+    `SELECT version.number, version.id FROM projects AS project
+     JOIN project_versions AS version
+       ON version.workspace_id = project.workspace_id AND version.project_id = project.id AND version.number = project.head_version
+     WHERE project.workspace_id = $1 AND project.id = $2`,
+    [principal.workspaceId, projectId],
+  );
+  return newest;
 }
 
 async function readReceipt(sql: SqlRunner, principal: Principal, mutationId: string): Promise<Receipt | null> {
