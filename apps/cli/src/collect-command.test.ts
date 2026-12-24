@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
+import { parseRepositoryEvidence } from '../../../packages/contracts/src/repository-evidence.ts';
 import { createFakeGitHub } from '../../orchestrator/sources/github/testing/fake-github.ts';
 import type { FakeReply } from '../../orchestrator/sources/github/testing/fake-github.ts';
 import { CLOSED_UNMERGED, OPEN, pullRequestReply } from '../../orchestrator/sources/github/testing/sample-replies.ts';
@@ -53,6 +54,36 @@ async function collect(argv: string[], env: Record<string, string> = {}, answerW
   assert.ok(!`${stdout}${stderr}`.includes(TOKEN));
   return { exitCode, stdout, stderr, requests: github.requests };
 }
+
+test('writes the evidence and a summary of what was delivered in what state', async () => {
+  const folder = join(scratch, 'new', 'folder');
+  const run = await collect(['github', REPOSITORY, '--out', folder]);
+  assert.equal(run.exitCode, 0, run.stderr);
+  const path = join(folder, 'repository-evidence.json');
+  // 1 for the repository, 2 pages, 2 for each of 6 commits, and 2 more at the head of number 4.
+  assert.equal(
+    run.stdout,
+    `Collected 6 pull requests from ${REPOSITORY}: 4 merged, 1 open, 1 closed without merging\n` +
+      'Checks of the merged ones: 1 passed, 1 failing, 1 pending, 1 with no checks\n' +
+      'Made 17 requests to GitHub\n' +
+      `Wrote ${path}\n`,
+  );
+  assert.equal(run.requests.length, 17);
+  assert.deepEqual(await readdir(folder), ['repository-evidence.json']);
+
+  const text = await readFile(path, 'utf8');
+  const evidence = parseRepositoryEvidence(JSON.parse(text));
+  assert.equal(evidence.collected_at, '2026-04-01T08:00:00.000Z');
+  assert.equal(evidence.pull_requests[0]?.title, HOSTILE_TITLE);
+  assert.match(text, /^[\n\x20-\x7e]+$/, 'the file shows control and bidirectional characters as escapes');
+  assert.ok(!text.includes('long description'));
+});
+
+test('says so when only the 30 newest were read', async () => {
+  const many = Array.from({ length: 31 }, (_, index) => pullRequestReply(index + 1));
+  const run = await collect(['github', REPOSITORY, '--out', join(scratch, 'newest')], {}, (path) => (path.startsWith('/pulls?') ? { json: many } : answer(path)));
+  assert.match(run.stdout, /^Collected 30 pull requests .*\nNo dates were given, so only the 30 most recently updated were read\n/);
+});
 
 test('sends GITHUB_TOKEN, or else GH_TOKEN, and writes neither anywhere', async () => {
   const folder = join(scratch, 'token');

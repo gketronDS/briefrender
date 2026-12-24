@@ -7,11 +7,15 @@ import { randomBytes } from 'node:crypto';
 import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { RepositoryEvidence } from '../../../packages/contracts/src/repository-evidence.ts';
+import { assessDelivery } from '../../orchestrator/sources/github/assess-delivery.ts';
+import type { DeliveryAssessment } from '../../orchestrator/sources/github/assess-delivery.ts';
 import { collectRepositoryEvidence } from '../../orchestrator/sources/github/collect-evidence.ts';
 import { createGitHubClient } from '../../orchestrator/sources/github/github-client.ts';
 import { GitHubError, tokenMalformed } from '../../orchestrator/sources/github/github-errors.ts';
+import { NEWEST_COUNT } from '../../orchestrator/sources/github/list-pull-requests.ts';
 import type { CliIo } from './cli.ts';
 import { parseCollectArguments } from './collect-arguments.ts';
+import type { CollectArguments } from './collect-arguments.ts';
 import { fileSystemError } from './plan-files.ts';
 import { escapeInvisible } from './safe-text.ts';
 
@@ -66,6 +70,34 @@ async function writeEvidence(folder: string, evidence: RepositoryEvidence): Prom
   return path;
 }
 
+function summaryLines(evidence: RepositoryEvidence, args: CollectArguments, requestCount: number): string[] {
+  const pullRequests = evidence.pull_requests;
+  const assessments = pullRequests.map((pullRequest) => assessDelivery(pullRequest).assessment);
+  const count = (assessment: DeliveryAssessment) => assessments.filter((each) => each === assessment).length;
+
+  const mergedCount = pullRequests.filter((pullRequest) => pullRequest.state === 'merged').length;
+  const { owner, name } = evidence.repository;
+  const noun = pullRequests.length === 1 ? 'pull request' : 'pull requests';
+  const lines = [
+    `Collected ${pullRequests.length} ${noun} from ${owner}/${name}: ${mergedCount} merged, ${count('in_progress')} open, ${count('dropped')} closed without merging`,
+  ];
+
+  // Without this line a default run could be taken for the repository's whole history.
+  const { selection } = args;
+  const hasNoDates = selection.kind === 'window' && selection.window.since === null && selection.window.until === null;
+  if (hasNoDates && pullRequests.length === NEWEST_COUNT) {
+    lines.push(`No dates were given, so only the ${NEWEST_COUNT} most recently updated were read`);
+  }
+  if (mergedCount > 0) {
+    lines.push(
+      `Checks of the merged ones: ${count('delivered_and_checked')} passed, ${count('delivered_checks_failing')} failing, ` +
+        `${count('delivered_checks_pending')} pending, ${count('delivered_unchecked')} with no checks`,
+    );
+  }
+  lines.push(`Made ${requestCount} requests to GitHub`);
+  return lines;
+}
+
 // argv is what follows 'collect'.
 export async function runCollectCommand(argv: string[], io: CliIo, environment: CollectEnvironment): Promise<number> {
   const parsed = parseCollectArguments(argv);
@@ -76,11 +108,13 @@ export async function runCollectCommand(argv: string[], io: CliIo, environment: 
   const args = parsed.args;
 
   let evidence: RepositoryEvidence;
+  let requestCount: number;
   try {
     const token = readToken(environment.env);
     const client = createGitHubClient({ repository: args.repository, fetch: environment.fetch, token });
     const now = environment.now ?? (() => new Date());
     evidence = await collectRepositoryEvidence(client, { selection: args.selection, sizes: args.sizes, now });
+    requestCount = client.requestCount();
   } catch (error) {
     if (!(error instanceof GitHubError)) throw error;
     io.stderr.write(`${error.message}\n`);
@@ -97,6 +131,8 @@ export async function runCollectCommand(argv: string[], io: CliIo, environment: 
     return EXIT_FAILED;
   }
 
-  io.stdout.write(`Wrote ${evidencePath}\n`);
+  for (const line of [...summaryLines(evidence, args, requestCount), `Wrote ${evidencePath}`]) {
+    io.stdout.write(`${line}\n`);
+  }
   return EXIT_OK;
 }
