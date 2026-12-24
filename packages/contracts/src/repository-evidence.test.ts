@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { BranchNameSchema, MAX_PULL_REQUESTS, parseRepositoryEvidence, pullRequestId, pullRequestUrl } from './repository-evidence.ts';
+import { BranchNameSchema, MAX_PULL_REQUESTS, RepositoryEvidenceError, parseRepositoryEvidence, pullRequestId, pullRequestUrl } from './repository-evidence.ts';
 
 const HEAD_COMMIT = 'a'.repeat(40);
 const MERGE_COMMIT = 'b'.repeat(40);
@@ -91,12 +91,12 @@ const badPullRequests: [string, object][] = [
 ];
 for (const [name, change] of badPullRequests) {
   test(`rejects ${name}`, () => {
-    assert.throws(() => parseRepositoryEvidence(evidenceWith([{ ...mergedPullRequest(3), ...change }])), { name: 'ZodError' });
+    assert.throws(() => parseRepositoryEvidence(evidenceWith([{ ...mergedPullRequest(3), ...change }])), { code: 'evidence_unusable' });
   });
 }
 
 test('rejects pull requests that are repeated, out of order or too many', () => {
-  const rejected = (numbers: number[]) => assert.throws(() => parseRepositoryEvidence(evidenceWith(numbers.map(mergedPullRequest))), { name: 'ZodError' });
+  const rejected = (numbers: number[]) => assert.throws(() => parseRepositoryEvidence(evidenceWith(numbers.map(mergedPullRequest))), { code: 'evidence_unusable' });
   rejected([3, 3]);
   rejected([12, 3]);
   rejected(Array.from({ length: MAX_PULL_REQUESTS + 1 }, (_, index) => index + 1));
@@ -114,7 +114,7 @@ test('rejects more checks in all than one file may hold', () => {
 test('says how the pull requests were chosen and whether that is all of them', () => {
   const raw = evidenceWith([mergedPullRequest(3), mergedPullRequest(12)]);
   const accepts = (changes: object) => assert.doesNotThrow(() => parseRepositoryEvidence({ ...raw, ...changes }), JSON.stringify(changes));
-  const rejects = (changes: object) => assert.throws(() => parseRepositoryEvidence({ ...raw, ...changes }), { name: 'ZodError' }, JSON.stringify(changes));
+  const rejects = (changes: object) => assert.throws(() => parseRepositoryEvidence({ ...raw, ...changes }), { code: 'evidence_unusable' }, JSON.stringify(changes));
   const newest = { kind: 'newest', count: 2 };
   accepts({ selection: newest });
   accepts({ selection: newest, complete: false, incomplete_reason: 'newest_limit' });
@@ -135,7 +135,30 @@ test('rejects another host, an unsafe repository name and a bad schema_version',
   for (const name of ['..', '.', 'a/b', 'a b', '', 'x'.repeat(101)]) {
     assert.throws(() => parseRepositoryEvidence({ ...raw, repository: { ...raw.repository, name } }), `name ${name}`);
   }
-  assert.throws(() => parseRepositoryEvidence({ ...raw, schema_version: 0 }), /schema_version/);
+  assert.throws(() => parseRepositoryEvidence({ ...raw, schema_version: 0 }), { code: 'evidence_unusable' });
+});
+
+test('a file that does not fit is refused in one sentence that repeats nothing from the file', () => {
+  const refusalOf = (raw: unknown): string => {
+    try {
+      parseRepositoryEvidence(raw);
+    } catch (error) {
+      assert.ok(error instanceof RepositoryEvidenceError);
+      assert.equal(error.code, 'evidence_unusable');
+      return error.message;
+    }
+    return assert.fail('the file was accepted');
+  };
+  const { selection, complete, incomplete_reason, ...shared } = evidenceWith([]);
+  const { merge_commit, head_commit, ...flatChecks } = { ...mergedPullRequest(3).checks, commit: MERGE_COMMIT, commit_kind: 'merge_commit', summary: 'none', runs: [] };
+  const earlierFormat = { ...shared, window: { since: null, until: null }, pull_requests: [{ ...mergedPullRequest(3), checks: flatChecks }] };
+  assert.equal(refusalOf(earlierFormat), 'This is not a repository evidence file that this version can use (its field "selection" is missing or not usable); collect it again.');
+
+  assert.match(refusalOf(evidenceWith([{ ...mergedPullRequest(3), id: 'x' }])), /\(its field "pull_requests\.0\.id": does not match the repository and number\)/);
+  assert.match(refusalOf({ ...evidenceWith([]), schema_version: '\u001b[2J'.repeat(1_000) }), /its field "schema_version" is missing or not usable/);
+  for (const raw of [null, 'hello', [], 7]) {
+    assert.match(refusalOf(raw), /can use \(it is not a JSON object\); collect/);
+  }
 });
 
 test('accepts ordinary branch names and rejects one that could change a request path', () => {
