@@ -64,10 +64,13 @@ export function tooComplex(segmentCount: number): RenderIssue {
   return { code: 'too_complex', sceneId: null, message };
 }
 
-export function audioTooLong(sceneId: string, durationMs: number): RenderIssue {
+// `durationMs` is null when the audio is known only to be over the limit.
+export function audioTooLong(sceneId: string, durationMs: number | null): RenderIssue {
+  const maxSeconds = MAX_SCENE_AUDIO_MS / 1000;
+  const length = durationMs === null ? `more than ${maxSeconds}` : String(durationMs / 1000);
   const message =
-    `The audio of scene ${printable(sceneId)} lasts ${durationMs / 1000} seconds; ` +
-    `one scene's audio can last at most ${MAX_SCENE_AUDIO_MS / 1000} seconds. Shorten its narration.`;
+    `The audio of scene ${printable(sceneId)} lasts ${length} seconds; ` +
+    `one scene's audio can last at most ${maxSeconds} seconds. Shorten its narration.`;
   return { code: 'audio_too_long', sceneId, message };
 }
 

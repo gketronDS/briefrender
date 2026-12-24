@@ -110,11 +110,15 @@ export function clipNotSupplied(sceneId: string): VoiceIssue {
   return sceneIssue('clip_not_supplied', sceneId, `no audio was supplied; put it in the job folder as voice/${sceneId}.wav, .m4a, .mp3 or .aiff.`);
 }
 
+export function recordingTypeUnsupported(sceneId: string, file: string): VoiceIssue {
+  return sceneIssue('clip_unsupported', sceneId, `its recording ${shorten(file)} cannot be used; supply a file whose name ends in .wav, .m4a, .mp3 or .aiff, in small letters.`);
+}
+
 export function severalClipsSupplied(sceneId: string, files: string[]): VoiceIssue {
   return sceneIssue('several_clips_supplied', sceneId, `more than one audio file was supplied (${files.join(', ')}); keep one.`);
 }
 
-export function clipTooLong(sceneId: string, durationMs: number): VoiceIssue {
+export function clipTooLong(sceneId: string, durationMs: number | null): VoiceIssue {
   return { code: 'audio_too_long', sceneId, message: audioTooLong(sceneId, durationMs).message };
 }
 
