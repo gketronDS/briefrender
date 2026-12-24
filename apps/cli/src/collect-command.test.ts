@@ -95,7 +95,7 @@ test('counts merges that did not reach the default branch apart, and names their
 test('says so when only the 30 newest were read', async () => {
   const many = Array.from({ length: 31 }, (_, index) => pullRequestReply(index + 1));
   const run = await collect(['github', REPOSITORY, '--out', join(scratch, 'newest')], {}, (path) => (path.startsWith('/pulls?') ? { json: many } : answer(path)));
-  assert.match(run.stdout, /^Collected 30 pull requests .*\nNo dates were given, so only the 30 most recently updated were read\n/);
+  assert.match(run.stdout, /^Collected 30 pull requests .*\nThese are only the 30 most recently updated; the repository has more\n/);
 });
 
 test('sends GITHUB_TOKEN, or else GH_TOKEN, and writes neither anywhere', async () => {

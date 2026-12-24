@@ -11,16 +11,19 @@ function refusalOf(argv: string[]): { code: string; message: string } {
   return parsed.refusal;
 }
 
-test('reads the repository and the folder; with no window both ends are open', () => {
+test('reads the repository and the folder; with no dates it takes the newest 30', () => {
   assert.deepEqual(parseCollectArguments(BASE), {
-    args: { repository: REPOSITORY, folder: 'job', selection: { kind: 'window', window: { since: null, until: null } }, sizes: false },
+    args: { repository: REPOSITORY, folder: 'job', selection: { kind: 'newest', count: 30 }, sizes: false },
   });
 });
 
 test('a window runs from the start of the first day to the end of the last, in UTC', () => {
   const parsed = parseCollectArguments([...BASE, '--since', '2026-03-01', '--until', '2026-03-31', '--sizes']);
   assert.ok('args' in parsed);
-  assert.deepEqual(parsed.args.selection, { kind: 'window', window: { since: '2026-03-01T00:00:00.000Z', until: '2026-03-31T23:59:59.999Z' } });
+  assert.deepEqual(parsed.args.selection, { kind: 'window', since: '2026-03-01T00:00:00.000Z', until: '2026-03-31T23:59:59.999Z' });
+  const openEnd = parseCollectArguments([...BASE, '--until', '2026-03-31']);
+  assert.ok('args' in openEnd);
+  assert.deepEqual(openEnd.args.selection, { kind: 'window', since: null, until: '2026-03-31T23:59:59.999Z' });
   assert.equal(parsed.args.sizes, true);
 });
 

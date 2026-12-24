@@ -115,6 +115,16 @@ export const PullRequestEvidenceSchema = z
     message: 'must be null unless the pull request was merged',
   });
 
+// How the pull requests were chosen.
+export const SelectionSchema = z.discriminatedUnion('kind', [
+  // The most recently updated, at most `count` of them.
+  z.looseObject({ kind: z.literal('newest'), count: z.number().int().min(1).max(MAX_PULL_REQUESTS) }),
+  // Everything between two times; null leaves that end open.
+  z.looseObject({ kind: z.literal('window'), since: TimestampSchema.nullable(), until: TimestampSchema.nullable() }),
+  // Exactly these, and nothing is known about any other.
+  z.looseObject({ kind: z.literal('numbers'), numbers: z.array(PullRequestNumberSchema).min(1).max(MAX_PULL_REQUESTS) }),
+]);
+
 export const RepositorySchema = z.looseObject({
   host: z.literal('github.com'),
   owner: OwnerNameSchema,
@@ -122,15 +132,42 @@ export const RepositorySchema = z.looseObject({
   default_branch: BranchNameSchema,
 });
 
+function matchesSelection(selection: Selection, listedNumbers: number[]): boolean {
+  if (selection.kind === 'newest') {
+    return listedNumbers.length <= selection.count;
+  }
+  if (selection.kind === 'numbers') {
+    const named = new Set(selection.numbers);
+    return named.size === listedNumbers.length && listedNumbers.every((number) => named.has(number));
+  }
+  return true;
+}
+
 export const RepositoryEvidenceSchema = z
   .looseObject({
     schema_version: z.number().int().default(REPOSITORY_EVIDENCE_SCHEMA_VERSION),
     repository: RepositorySchema,
     collected_at: TimestampSchema,
-    // The time window that was asked for; null where that end was left open.
-    window: z.looseObject({ since: TimestampSchema.nullable(), until: TimestampSchema.nullable() }),
+    selection: SelectionSchema,
+    // False when a limit cut the list short, with the reason beside it. True means nothing the
+    // selection covers was left out, not that these are all the repository's pull requests.
+    complete: z.boolean(),
+    // 'newest_limit': the repository has more pull requests than the selection's count.
+    incomplete_reason: z.enum(['newest_limit']).nullable(),
     // Sorted by number, each number once.
     pull_requests: z.array(PullRequestEvidenceSchema).max(MAX_PULL_REQUESTS),
+  })
+  .refine((evidence) => evidence.complete === (evidence.incomplete_reason === null), {
+    path: ['incomplete_reason'],
+    message: 'must be given for an incomplete list and only for one',
+  })
+  .refine((evidence) => evidence.incomplete_reason !== 'newest_limit' || evidence.selection.kind === 'newest', {
+    path: ['incomplete_reason'],
+    message: 'does not fit the selection',
+  })
+  .refine((evidence) => matchesSelection(evidence.selection, evidence.pull_requests.map((pullRequest) => pullRequest.number)), {
+    path: ['selection'],
+    message: 'does not fit the pull requests listed',
   })
   .superRefine((evidence, context) => {
     let previousNumber = 0;
@@ -157,6 +194,7 @@ export type CheckOutcome = z.output<typeof CheckOutcomeSchema>;
 export type CheckRun = z.output<typeof CheckRunSchema>;
 export type CommitChecks = z.output<typeof CommitChecksSchema>;
 export type Checks = z.output<typeof ChecksSchema>;
+export type Selection = z.output<typeof SelectionSchema>;
 export type PullRequestEvidence = z.output<typeof PullRequestEvidenceSchema>;
 export type RepositoryEvidence = z.output<typeof RepositoryEvidenceSchema>;
 

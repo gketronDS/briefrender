@@ -38,7 +38,9 @@ function evidenceWith(pullRequests: unknown[]) {
     schema_version: 1,
     repository: { host: 'github.com', owner: 'example-org', name: 'example-repo', default_branch: 'main' },
     collected_at: '2026-04-01T08:00:00.000Z',
-    window: { since: '2026-03-01T00:00:00.000Z', until: null },
+    selection: { kind: 'window', since: '2026-03-01T00:00:00.000Z', until: null } as object,
+    complete: true,
+    incomplete_reason: null as string | null,
     pull_requests: pullRequests,
   };
 }
@@ -87,6 +89,24 @@ test('rejects pull requests that are repeated, out of order or too many', () => 
   rejected([3, 3]);
   rejected([12, 3]);
   rejected(Array.from({ length: MAX_PULL_REQUESTS + 1 }, (_, index) => index + 1));
+});
+
+test('says how the pull requests were chosen and whether that is all of them', () => {
+  const raw = evidenceWith([mergedPullRequest(3), mergedPullRequest(12)]);
+  const accepts = (changes: object) => assert.doesNotThrow(() => parseRepositoryEvidence({ ...raw, ...changes }), JSON.stringify(changes));
+  const rejects = (changes: object) => assert.throws(() => parseRepositoryEvidence({ ...raw, ...changes }), { name: 'ZodError' }, JSON.stringify(changes));
+  const newest = { kind: 'newest', count: 2 };
+  accepts({ selection: newest });
+  accepts({ selection: newest, complete: false, incomplete_reason: 'newest_limit' });
+  accepts({ selection: { kind: 'numbers', numbers: [3, 12] } });
+
+  rejects({ selection: undefined });
+  rejects({ complete: undefined });
+  rejects({ selection: newest, complete: false });
+  rejects({ selection: newest, incomplete_reason: 'newest_limit' });
+  rejects({ complete: false, incomplete_reason: 'newest_limit' });
+  rejects({ selection: { kind: 'newest', count: 1 } });
+  rejects({ selection: { kind: 'numbers', numbers: [3] } });
 });
 
 test('rejects another host, an unsafe repository name and a bad schema_version', () => {

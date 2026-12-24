@@ -2,6 +2,7 @@
 import { parseArgs } from 'node:util';
 import { MAX_PULL_REQUESTS, OwnerNameSchema, PullRequestNumberSchema, RepositoryNameSchema } from '../../../packages/contracts/src/repository-evidence.ts';
 import type { RepositoryName } from '../../../packages/contracts/src/repository-evidence.ts';
+import { NEWEST_COUNT } from '../../orchestrator/sources/github/collect-evidence.ts';
 import type { EvidenceRequest } from '../../orchestrator/sources/github/collect-evidence.ts';
 import { printable } from './safe-text.ts';
 
@@ -97,6 +98,10 @@ function parseSelection(values: { since?: string; until?: string; pulls?: string
     return { selection: { kind: 'numbers', numbers } };
   }
 
+  if (values.since === undefined && values.until === undefined) {
+    return { selection: { kind: 'newest', count: NEWEST_COUNT } };
+  }
+
   const since = values.since === undefined ? null : parseDay(values.since, '00:00:00.000');
   if (values.since !== undefined && since === null) {
     return refuse('invalid_date', `--since ${printable(values.since)} is not a date; write it as 2026-03-01.`);
@@ -109,7 +114,7 @@ function parseSelection(values: { since?: string; until?: string; pulls?: string
   if (since !== null && until !== null && since > until) {
     return refuse('window_reversed', 'The --since date is after the --until date.');
   }
-  return { selection: { kind: 'window', window: { since, until } } };
+  return { selection: { kind: 'window', since, until } };
 }
 
 // argv is what follows 'collect'. The first word names the kind of source, so that others can

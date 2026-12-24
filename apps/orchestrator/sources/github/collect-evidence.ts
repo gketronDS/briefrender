@@ -13,7 +13,7 @@ import type { Checks, RepositoryEvidence, RepositoryName } from '../../../../pac
 import type { GitHubClient } from './github-client.ts';
 import { defaultBranchUnusable, unexpectedReply } from './github-errors.ts';
 import { listPullRequests } from './list-pull-requests.ts';
-import type { TimeWindow } from './list-pull-requests.ts';
+import type { ListSelection } from './list-pull-requests.ts';
 import { mapWithLimit } from './map-with-limit.ts';
 import { parseReply } from './parse-reply.ts';
 import { readChecks } from './read-checks.ts';
@@ -32,7 +32,7 @@ const LEAST_REQUESTS_FOR_CHECKS = 2;
 export const NEWEST_COUNT = 30;
 
 export interface EvidenceRequest {
-  selection: { kind: 'window'; window: TimeWindow } | { kind: 'numbers'; numbers: number[] };
+  selection: ListSelection | { kind: 'numbers'; numbers: number[] };
   // Read the size of every pull request. Named pull requests always have theirs: the request
   // that finds them reports it.
   sizes: boolean;
@@ -66,13 +66,17 @@ async function readState(client: GitHubClient, facts: PullRequestFacts, defaultB
   return { ...facts, reached_default_branch, checks };
 }
 
-async function collectWindow(client: GitHubClient, defaultBranch: string, window: TimeWindow, withSizes: boolean): Promise<CollectedPullRequest[]> {
-  const hasDates = window.since !== null || window.until !== null;
-  const { pullRequests: listed } = await listPullRequests(client, hasDates ? { kind: 'window', ...window } : { kind: 'newest', count: NEWEST_COUNT });
+interface Collected {
+  pullRequests: CollectedPullRequest[];
+  complete: boolean;
+}
+
+async function collectListed(client: GitHubClient, defaultBranch: string, selection: ListSelection, withSizes: boolean): Promise<Collected> {
+  const { pullRequests: listed, complete } = await listPullRequests(client, selection);
   const requestsForEach = LEAST_REQUESTS_FOR_CHECKS + (withSizes ? 1 : 0);
   client.checkAllowance(listed.length * requestsForEach);
 
-  return mapWithLimit(listed, PULL_REQUESTS_AT_ONCE, async (facts) => {
+  const pullRequests = await mapWithLimit(listed, PULL_REQUESTS_AT_ONCE, async (facts) => {
     const collected = await readState(client, facts, defaultBranch);
     if (!withSizes) {
       return collected;
@@ -80,14 +84,16 @@ async function collectWindow(client: GitHubClient, defaultBranch: string, window
     const { changed_files, additions, deletions } = await readPullRequest(client, facts.number);
     return { ...collected, changed_files, additions, deletions };
   });
+  return { pullRequests, complete };
 }
 
-async function collectNumbers(client: GitHubClient, defaultBranch: string, numbers: number[]): Promise<CollectedPullRequest[]> {
+async function collectNumbers(client: GitHubClient, defaultBranch: string, numbers: number[]): Promise<Collected> {
   client.checkAllowance(numbers.length * (LEAST_REQUESTS_FOR_CHECKS + 1));
-  return mapWithLimit(numbers, PULL_REQUESTS_AT_ONCE, async (number) => {
+  const pullRequests = await mapWithLimit(numbers, PULL_REQUESTS_AT_ONCE, async (number) => {
     const facts = await readPullRequest(client, number);
     return readState(client, facts, defaultBranch);
   });
+  return { pullRequests, complete: true };
 }
 
 export async function collectRepositoryEvidence(client: GitHubClient, request: EvidenceRequest): Promise<RepositoryEvidence> {
@@ -99,14 +105,16 @@ export async function collectRepositoryEvidence(client: GitHubClient, request: E
     const collected =
       selection.kind === 'numbers'
         ? await collectNumbers(client, default_branch, selection.numbers)
-        : await collectWindow(client, default_branch, selection.window, request.sizes);
+        : await collectListed(client, default_branch, selection, request.sizes);
 
-    const byNumber = collected.toSorted((first, second) => first.number - second.number);
+    const byNumber = collected.pullRequests.toSorted((first, second) => first.number - second.number);
     const evidence = {
       schema_version: REPOSITORY_EVIDENCE_SCHEMA_VERSION,
       repository: { host: 'github.com', owner, name, default_branch },
       collected_at: collectedAt,
-      window: selection.kind === 'window' ? selection.window : { since: null, until: null },
+      selection: selection.kind === 'numbers' ? { kind: 'numbers', numbers: byNumber.map((pullRequest) => pullRequest.number) } : selection,
+      complete: collected.complete,
+      incomplete_reason: collected.complete ? null : 'newest_limit',
       pull_requests: byNumber.map((pullRequest) => ({
         // Built, not copied: the address in GitHub's reply could lead anywhere.
         id: pullRequestId({ owner, name }, pullRequest.number),
