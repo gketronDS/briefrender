@@ -1,0 +1,66 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { countOutcomes, FactsRecordCheckSchema } from './facts-record-check.ts';
+import type { ComparedFact } from './facts-record-check.ts';
+
+function comparedPullRequest(factId: string, number: number, assessment: string, outcome = 'agrees'): ComparedFact {
+  const pullRequest = { number, assessment, sentence: 'A sentence about it.' };
+  return { fact_id: factId, source_kind: 'pull_request', outcome, reason: 'why', pull_request: pullRequest } as ComparedFact;
+}
+
+const DELIVERED = comparedPullRequest('f_one', 1, 'delivered_and_checked');
+const FROM_A_PERSON: ComparedFact = { fact_id: 'f_two', source_kind: 'statement', outcome: 'not_compared', reason: 'why', pull_request: null };
+
+function checkOf(facts: ComparedFact[]) {
+  return {
+    format: 'briefrender-facts-check/1',
+    fact_record: { brief_sha256: 'a'.repeat(64), deck_sha256: 'b'.repeat(64) },
+    evidence: {
+      repository: { host: 'github.com', owner: 'example-org', name: 'example-repo', default_branch: 'main' },
+      collected_at: '2026-04-01T08:00:00.000Z',
+      selection: { kind: 'window', since: '2026-03-01T00:00:00.000Z', until: null },
+      complete: true,
+    },
+    facts,
+    counts: countOutcomes(facts),
+  };
+}
+
+test('accepts a check whose counts follow from its facts', () => {
+  const check = checkOf([DELIVERED, FROM_A_PERSON]);
+  assert.deepEqual(FactsRecordCheckSchema.parse(check), check);
+});
+
+test('counts every outcome, and the ones that merged without being delivered and checked', () => {
+  const counts = countOutcomes([
+    DELIVERED,
+    comparedPullRequest('f_a', 2, 'merged_elsewhere'),
+    comparedPullRequest('f_b', 3, 'merged_reach_unknown'),
+    comparedPullRequest('f_c', 4, 'delivered_checks_failing'),
+    comparedPullRequest('f_d', 5, 'delivered_checks_pending'),
+    // A second fact about pull request 4 is not a second pull request.
+    comparedPullRequest('f_e', 4, 'delivered_checks_failing'),
+    // A fact that differs is reported for that, and not counted here.
+    comparedPullRequest('f_f', 6, 'merged_elsewhere', 'differs'),
+    FROM_A_PERSON,
+  ]);
+  assert.deepEqual(counts, {
+    facts: 8, agrees: 6, differs: 1, not_in_record: 0, consistent: 0, not_compared: 1,
+    merged_not_known_in_default_branch: 2, delivered_without_passing_checks: 2,
+  });
+});
+
+const changedCounts = { ...countOutcomes([DELIVERED]), agrees: 2 };
+const refused: [name: string, value: object][] = [
+  ['another format', { ...checkOf([DELIVERED]), format: 'briefrender-facts-check/2' }],
+  ['counts that do not follow from the facts', { ...checkOf([DELIVERED]), counts: changedCounts }],
+  ['the same fact twice', checkOf([DELIVERED, DELIVERED])],
+  ['an outcome of its own', checkOf([{ ...FROM_A_PERSON, outcome: 'passed' } as unknown as ComparedFact])],
+  ['an unknown field', { ...checkOf([DELIVERED]), verified: true }],
+];
+
+for (const [name, value] of refused) {
+  test(`refuses ${name}`, () => {
+    assert.equal(FactsRecordCheckSchema.safeParse(value).success, false);
+  });
+}
