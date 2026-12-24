@@ -131,5 +131,6 @@ test('the way out names every cited pull request once, in order, and a folder th
   const { repository } = checkOf([]).evidence;
   const command = (folder: string) => collectHint(facts, repository, folder).split(': ')[1];
   assert.equal(command('jobs/week-1'), 'npm run cli -- collect github example-org/example-repo --out jobs/week-1 --pulls 9,113,126');
+  assert.equal(command('~x'), "npm run cli -- collect github example-org/example-repo --out '~x' --pulls 9,113,126");
   assert.equal(command("my job's"), "npm run cli -- collect github example-org/example-repo --out 'my job'\\''s' --pulls 9,113,126");
 });

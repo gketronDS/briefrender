@@ -153,5 +153,5 @@ export function collectHint(facts: readonly Fact[], repository: RepositoryName, 
 
 // The user's own folder, quoted when a shell would read it as more than one plain word.
 function shellWord(text: string): string {
-  return /^[\w./~-]+$/.test(text) ? text : `'${text.replaceAll("'", "'\\''")}'`;
+  return /^[\w./-]+$/.test(text) ? text : `'${text.replaceAll("'", "'\\''")}'`;
 }
