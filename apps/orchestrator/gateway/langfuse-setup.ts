@@ -3,6 +3,11 @@
 // Tracing is off unless BRIEFRENDER_TRACING=langfuse. The server's address has no default,
 // although Langfuse's own library falls back to its cloud when none is given: a trace can
 // carry the deck's text, so it goes only to a server the owner named.
+//
+// The Langfuse libraries are loaded only when a traced run starts, so an untraced command
+// neither runs their code nor waits for them to load.
+import type { SpanExporter } from '@opentelemetry/sdk-trace-node';
+import type { LangfuseRun, RunTracing } from './langfuse-run.ts';
 
 type Environment = Readonly<Record<string, string | undefined>>;
 
@@ -115,4 +120,35 @@ function normalisedAddress(url: URL): string {
     address = address.slice(0, -1);
   }
   return address;
+}
+
+// The traced run whose spans may still be in memory, or null. Kept here so that main.ts
+// can flush it before the process ends without knowing whether there was one.
+let activeRun: LangfuseRun | null = null;
+
+// Starts tracing one run, or returns null when tracing is off. Tests pass an exporter that
+// keeps the spans in memory; without one they are sent to the server in the settings.
+export async function startTracing(env: Environment, exporter?: SpanExporter): Promise<RunTracing | null> {
+  const decision = readTracingSettings(env);
+  if (decision.kind === 'off') {
+    return null;
+  }
+  if (decision.kind === 'refused') {
+    // The command checks this first and prints the sentence; this is a backstop.
+    throw new Error(decision.refusal.message);
+  }
+  await flushTracing();
+  const { startLangfuseRun } = await import('./langfuse-run.ts');
+  activeRun = startLangfuseRun(decision.settings, exporter);
+  return activeRun;
+}
+
+// Sends every span still in memory and ends tracing. Call it before the process exits,
+// also after an interruption. It never rejects and never waits longer than
+// FLUSH_LIMIT_MS (langfuse-run.ts). Returns null when all is well or nothing was traced,
+// or one plain sentence to show when the traces could not be sent.
+export async function flushTracing(): Promise<string | null> {
+  const run = activeRun;
+  activeRun = null;
+  return run === null ? null : run.finish();
 }
