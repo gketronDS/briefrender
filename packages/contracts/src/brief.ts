@@ -26,6 +26,8 @@ export interface BriefIssue {
   message: string;
 }
 
+export type BriefReading = { status: 'valid'; brief: Brief } | { status: 'refused'; issues: BriefIssue[] };
+
 // --- text ----------------------------------------------------------------------
 
 // Characters no text in a brief may hold: control characters (XML forbids most of them,
@@ -119,5 +121,128 @@ export const FactSchema = z.strictObject({
   source: FactSourceSchema,
 });
 
+// --- slides ------------------------------------------------------------------------
+
+// A missing list and an empty list are the same mistake, reported as claim_without_fact.
+const factIds = z.array(z.string()).max(20).default([]);
+const heading = text(70);
+const kicker = text(40).optional();
+
+export const PointSchema = z.strictObject({ text: text(90), fact_ids: factIds });
+const points = z.array(PointSchema).min(1).max(3);
+
+export const SlideSchema = z.discriminatedUnion(
+  'kind',
+  [
+    z.strictObject({ kind: z.literal('title'), heading, kicker }),
+    z.strictObject({ kind: z.literal('points'), heading, kicker, points }),
+    z.strictObject({ kind: z.literal('closing'), heading, points: points.optional() }),
+  ],
+  { error: 'kind must be title, points, chart, code or closing' },
+);
+
+export const BriefSchema = z.strictObject({
+  schema_version: z.literal(BRIEF_SCHEMA_VERSION, `must be ${BRIEF_SCHEMA_VERSION}`),
+  title: text(120),
+  subtitle: text(120).optional(),
+  facts: z.array(FactSchema).min(1).max(200),
+  slides: z.array(SlideSchema).min(1).max(20),
+});
+
 export type FactSource = z.output<typeof FactSourceSchema>;
 export type Fact = z.output<typeof FactSchema>;
+export type BriefPoint = z.output<typeof PointSchema>;
+export type BriefSlide = z.output<typeof SlideSchema>;
+export type Brief = z.output<typeof BriefSchema>;
+
+// --- reading -------------------------------------------------------------------------
+
+// The file's bytes to a Brief: size first, then JSON, then the rules of parseBrief.
+export function readBrief(bytes: Uint8Array): BriefReading {
+  if (bytes.length > MAX_BRIEF_BYTES) {
+    return refused({ code: 'brief_too_large', message: `The brief is larger than ${MAX_BRIEF_BYTES / 1_000_000} MB.` });
+  }
+  let raw: unknown;
+  try {
+    const jsonText = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    raw = JSON.parse(jsonText);
+  } catch {
+    return refused({ code: 'not_json', message: 'The brief is not valid JSON text in UTF-8.' });
+  }
+  return parseBrief(raw);
+}
+
+// Checks the shape first. Only a brief with the right shape is checked for how its slides
+// and facts refer to each other.
+export function parseBrief(raw: unknown): BriefReading {
+  const parsed = BriefSchema.safeParse(raw);
+  if (!parsed.success) {
+    return { status: 'refused', issues: parsed.error.issues.map(shapeIssue) };
+  }
+  const brief = parsed.data;
+  const issues = [...duplicateFactIssues(brief.facts), ...slideIssues(brief)];
+  return issues.length > 0 ? { status: 'refused', issues } : { status: 'valid', brief };
+}
+
+function refused(issue: BriefIssue): BriefReading {
+  return { status: 'refused', issues: [issue] };
+}
+
+// One plain sentence for one schema problem. zod's own messages never repeat a value from
+// the brief, except the names of unknown fields, which are made printable here.
+function shapeIssue(issue: z.core.$ZodIssue): BriefIssue {
+  const place = issue.path.length === 0 ? 'its top level' : issue.path.join('.');
+  let problem = issue.message;
+  if (issue.code === 'unrecognized_keys') {
+    problem = `unknown field ${printable(issue.keys[0] ?? '')}`;
+  }
+  const isUnsupportedCharacter = issue.code === 'custom' && issue.params?.briefCode === 'unsupported_characters';
+  const code = isUnsupportedCharacter ? 'unsupported_characters' : 'invalid_brief';
+  return { code, message: `The brief is not valid at ${place}: ${problem}.` };
+}
+
+function duplicateFactIssues(facts: Fact[]): BriefIssue[] {
+  const seen = new Set<string>();
+  const issues: BriefIssue[] = [];
+  for (const fact of facts) {
+    if (seen.has(fact.id)) {
+      issues.push({ code: 'duplicate_fact_id', message: `Fact id ${printable(fact.id)} is used more than once; give each fact its own id.` });
+    }
+    seen.add(fact.id);
+  }
+  return issues;
+}
+
+function slideIssues(brief: Brief): BriefIssue[] {
+  const knownIds = new Set(brief.facts.map((fact) => fact.id));
+  const issues: BriefIssue[] = [];
+  for (const [index, slide] of brief.slides.entries()) {
+    const slideName = `Slide ${index + 1}`;
+    for (const claim of claimsOf(slide)) {
+      issues.push(...citationIssues(`${slideName}, ${claim.name}`, claim.factIds, knownIds));
+    }
+  }
+  return issues;
+}
+
+// Everything on a slide that must cite a fact. Headings and kickers are not claims here.
+function claimsOf(slide: BriefSlide): { name: string; factIds: string[] }[] {
+  switch (slide.kind) {
+    case 'title':
+      return [];
+    case 'points':
+    case 'closing':
+      return (slide.points ?? []).map((point, index) => ({ name: `point ${index + 1}`, factIds: point.fact_ids }));
+  }
+}
+
+function citationIssues(place: string, citedIds: string[], knownIds: ReadonlySet<string>): BriefIssue[] {
+  if (citedIds.length === 0) {
+    return [{ code: 'claim_without_fact', message: `${place} cites no fact; add the id of at least one fact to its fact_ids.` }];
+  }
+  const unknownIds = citedIds.filter((id) => !knownIds.has(id));
+  return unknownIds.map((id) => ({
+    code: 'unknown_fact_id',
+    message: `${place} cites ${printable(id)}, which is not a fact in the brief.`,
+  }));
+}
