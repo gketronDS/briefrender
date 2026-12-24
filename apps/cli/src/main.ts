@@ -1,4 +1,5 @@
 // The command-line entry point: it only connects runCli to the real process.
+import { flushTracing } from '../../orchestrator/gateway/langfuse-setup.ts';
 import { runCli } from './cli.ts';
 import { flushed, ignoreWriteErrors } from './output-drain.ts';
 import type { InterruptSignal, PlanEnvironment } from './plan-command.ts';
@@ -33,16 +34,24 @@ function onInterrupt(listener: (signal: InterruptSignal) => void): () => void {
 }
 
 // The only place the real environment and the real fetch enter the program: the plan
-// command reads ANTHROPIC_API_KEY (and refuses tracing variables) from `env`.
+// command reads ANTHROPIC_API_KEY and its tracing variables from `env`, and the collect
+// command reads GITHUB_TOKEN or GH_TOKEN. runCli passes them to no other command.
 const io = { stdout: process.stdout, stderr: process.stderr };
 const planEnvironment: PlanEnvironment = { env: process.env, fetch: globalThis.fetch, onInterrupt };
 const exitCode = await runCli(process.argv.slice(2), io, planEnvironment);
 process.exitCode = exitCode;
 
-if (heardInterruption) {
-  // An interrupted run returns without waiting for the requests still in flight. Their
-  // open connections and timeout timers would keep Node running until each reply arrived
-  // or timed out, so the process is ended here, now that the cost record is written.
+// Sends the traces still in memory, also after an interruption. Waits at most 10 seconds.
+const traceProblem = await flushTracing();
+if (traceProblem !== null) {
+  process.stderr.write(`${traceProblem}\n`);
+}
+
+if (heardInterruption || traceProblem !== null) {
+  // An interrupted run returns without waiting for the requests still in flight, and traces
+  // that could not be sent may still be waiting for a slow server. Their open connections and
+  // timeout timers would keep Node running until each reply arrived or timed out, so the
+  // process is ended here, now that every record is written.
   // It waits for stdout and stderr to drain first: on macOS a pipe (`| tee`) is written
   // asynchronously, and ending at once could cut off the last cost lines. If the reader
   // has gone, the drain ends at the write error instead, and the exit code stays 128 + n.
