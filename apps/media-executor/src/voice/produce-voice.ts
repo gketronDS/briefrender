@@ -6,6 +6,7 @@ import { MAX_SCENE_AUDIO_MS } from '../../../../packages/contracts/src/render-ma
 import type { Scene, VideoPlan } from '../../../../packages/contracts/src/video-plan.ts';
 import { normalizeCaptionText } from '../../../../packages/render/src/captions.ts';
 import { MAX_SCENES } from '../../../../packages/render/src/render-issues.ts';
+import { movesFitAudio } from '../../../../packages/render/src/scene-timing.ts';
 import { writeFileAtomically } from '../job-files.ts';
 import { measureClip } from './measure-clip.ts';
 import type { VoiceDriver } from './voice-driver.ts';
@@ -115,20 +116,23 @@ export async function produceVoice(run: VoiceRun): Promise<VoiceRunResult> {
   let keptCount = 0;
   for (const scene of narrated) {
     const before = earlier.get(scene.id);
-    if (before !== undefined && (await isStillRight(before, scene, driver, realJobFolder))) {
-      entries.push(before);
+    const isKept = before !== undefined && (await isStillRight(before, scene, driver, realJobFolder));
+    const result = isKept ? { entry: before } : await makeEntry(scene, driver, realJobFolder, run.ffprobe ?? 'ffprobe');
+    if ('issue' in result) {
+      found.push(result.issue);
+      // An issue of no one scene (a missing program) would only repeat for the others.
+      if (result.issue.sceneId === null) {
+        break;
+      }
+      continue;
+    }
+    if (!movesFitAudio(scene, result.entry.duration_ms)) {
+      found.push(issues.movesDoNotFit(scene.id));
+      continue;
+    }
+    entries.push(result.entry);
+    if (isKept) {
       keptCount += 1;
-      continue;
-    }
-    const made = await makeEntry(scene, driver, realJobFolder, run.ffprobe ?? 'ffprobe');
-    if ('entry' in made) {
-      entries.push(made.entry);
-      continue;
-    }
-    found.push(made.issue);
-    // An issue of no one scene (a missing program) would only repeat for the others.
-    if (made.issue.sceneId === null) {
-      break;
     }
   }
   if (found.length > 0) {

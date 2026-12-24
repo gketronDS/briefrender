@@ -114,3 +114,20 @@ test('a scene with audio needs no usable planned length', () => {
   assert.deepStrictEqual(issueCodes(compile(undefined, zeroLength)), ['scene_duration_invalid']);
   assert.equal(ready(compile(new Map([[firstSceneId, clip(1000)]]), planWithScene(plan, 0, { duration: 0, narration: { text: 'Short.', evidence_refs: [], duration: null, audio: null } }))).scenes[0]?.frame_count, 36);
 });
+
+// A plan is a file anyone may have edited. Scaling such times gives Infinity, or NaN when an
+// infinite start meets an infinite duration, and neither can become a frame number.
+test('camera times that cannot be scaled to the audio are refused in one sentence', () => {
+  const tinyLength = planWithScene(plan, 0, { duration: 1e-310 });
+  const hugeMove = { kind: 'pan', element_id: null, bbox: null, start: -1.7e308, duration: 1.7e308 };
+  const hugeTimes = planWithScene(plan, 0, { duration: 0.1, focus_order: [hugeMove] });
+  for (const badPlan of [tinyLength, hugeTimes]) {
+    const result = compile(new Map([[firstSceneId, clip(27_600)]]), badPlan);
+    assert.deepStrictEqual(issueCodes(result), ['camera_times_invalid']);
+    assert.ok(result.status === 'refused');
+    assert.equal(
+      result.issues[0]?.message,
+      `Scene ${JSON.stringify(firstSceneId)} has a planned length or camera times that cannot be fitted to its audio; run the plan step again.`,
+    );
+  }
+});

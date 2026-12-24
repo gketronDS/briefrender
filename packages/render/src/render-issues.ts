@@ -17,6 +17,7 @@ export type RenderIssueCode =
   | 'too_long'
   | 'too_complex'
   | 'audio_too_long'
+  | 'camera_times_invalid'
   | 'deck_mismatch'
   | 'duplicate_scene_id'
   | 'scene_duration_invalid'
@@ -68,6 +69,11 @@ export function audioTooLong(sceneId: string, durationMs: number): RenderIssue {
     `The audio of scene ${printable(sceneId)} lasts ${durationMs / 1000} seconds; ` +
     `one scene's audio can last at most ${MAX_SCENE_AUDIO_MS / 1000} seconds. Shorten its narration.`;
   return { code: 'audio_too_long', sceneId, message };
+}
+
+export function cameraTimesInvalid(sceneId: string): RenderIssue {
+  const message = `Scene ${printable(sceneId)} has a planned length or camera times that cannot be fitted to its audio; run the plan step again.`;
+  return { code: 'camera_times_invalid', sceneId, message };
 }
 
 export function deckMismatch(planDeckId: string, deckId: string): RenderIssue {
