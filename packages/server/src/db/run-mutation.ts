@@ -1,10 +1,11 @@
 // Carries out one change to a project at most once, however often it is asked for. The change
 // and a receipt for it are saved in the same transaction; a repeat finds the receipt.
+import { setTimeout as sleep } from 'node:timers/promises';
 import type { Clock, Principal } from '../ports.ts';
 import { sha256Hex } from '../projects/document-text.ts';
 import { mutationReused, projectBusy, projectNotFound } from '../projects/refusals.ts';
 import type { ProjectRefusal } from '../projects/refusals.ts';
-import { isLockTimeout } from './database.ts';
+import { ConnectionLostError, isLockTimeout } from './database.ts';
 import type { Database, SqlRunner } from './database.ts';
 
 export type WorkResult<Value> =
@@ -34,7 +35,11 @@ export interface MutationRequest<Value> {
 export type MutationOutcome<Value> =
   // `replayed` is true when an earlier request had already saved this.
   | { status: 'committed'; value: Value; replayed: boolean }
-  | { status: 'refused'; refusal: ProjectRefusal };
+  | { status: 'refused'; refusal: ProjectRefusal }
+  // Not saved: the database could not be reached.
+  | { status: 'unavailable' }
+  // COMMIT was sent and the reply was lost. Only sending the same request again can tell.
+  | { status: 'unknown'; mutationId: string };
 
 interface Receipt {
   operation: string;
@@ -43,13 +48,48 @@ interface Receipt {
   result: string;
 }
 
+const WAITS_BEFORE_ATTEMPTS_MS = [0, 200, 1_000];
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
+// Sends the request again when the connection is lost. An error that PostgreSQL itself reports,
+// also in answer to COMMIT, is thrown on: nothing was saved then.
 export async function runMutation<Value>(database: Database, clock: Clock, request: MutationRequest<Value>): Promise<MutationOutcome<Value>> {
   if (request.lockProjectId !== null && !UUID.test(request.lockProjectId)) {
     return { status: 'refused', refusal: projectNotFound() };
   }
-  return runUnlessTwinWon(database, clock.now(), request);
+  let commitWasSent = false;
+  for (const waitMs of WAITS_BEFORE_ATTEMPTS_MS) {
+    await sleep(waitMs);
+    try {
+      const outcome = await runUnlessTwinWon(database, clock.now(), request);
+      if (!commitWasSent || settlesLostCommit(outcome, request)) {
+        return outcome;
+      }
+    } catch (error) {
+      const wasLost = error instanceof ConnectionLostError;
+      // After a lost COMMIT the save may have worked, so no later error may call it a failure.
+      if (!wasLost && !commitWasSent) {
+        throw error;
+      }
+      commitWasSent ||= wasLost && error.commitWasSent;
+    }
+  }
+  return commitWasSent ? { status: 'unknown', mutationId: request.mutationId } : { status: 'unavailable' };
+}
+
+// Does this later outcome tell what became of a COMMIT whose reply was lost? A commit or a
+// receipt does. A refusal does only when the project was locked first: the lock waits for the
+// lost transaction to end, and the receipt was looked for after that.
+function settlesLostCommit<Value>(outcome: MutationOutcome<Value>, request: MutationRequest<Value>): boolean {
+  if (outcome.status !== 'refused') {
+    return true;
+  }
+  const { code } = outcome.refusal;
+  if (code === 'mutation_reused') {
+    return true; // Read from a receipt: this id belongs to another change.
+  }
+  const lockWasTaken = request.lockProjectId !== null && code !== 'project_busy' && code !== 'project_not_found';
+  return lockWasTaken;
 }
 
 // Two equal requests without a project to lock can both find no receipt. The second then waits
