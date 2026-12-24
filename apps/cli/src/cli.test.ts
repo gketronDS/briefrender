@@ -223,8 +223,10 @@ test('usage errors exit 2 and print the usage line', async () => {
     const unknownCommand = await runCommand(['frobnicate', fixtureDeckPath('basic-shapes'), '--out', join(tempDir, 'out')]);
     assert.equal(unknownCommand.exitCode, 2);
     assert.ok(unknownCommand.stderr.startsWith(USAGE_LINE), unknownCommand.stderr);
-    // The usage text shows both commands.
-    assert.ok(unknownCommand.stderr.includes('npm run cli -- plan <folder>'), unknownCommand.stderr);
+    // The usage text shows every command, in the order a user meets them.
+    const commandNames = [...unknownCommand.stderr.matchAll(/npm run cli -- (\w+)/g)].map(([, name]) => name);
+    assert.deepEqual(commandNames, ['decompose', 'deck', 'collect', 'plan', 'edit', 'inspect', 'check', 'voice', 'render']);
+    assert.equal(unknownCommand.stderr.match(/Usage: /g)?.length, 1, unknownCommand.stderr);
 
     // An empty or blank --out (an unset shell variable, say) is bad usage too.
     // It runs in an empty folder of its own, which must stay empty: nothing
@@ -291,9 +293,22 @@ test('plan with no mode prints the usage and exits 2', async () => {
   });
 });
 
-test('render with no folder prints the usage and exits 2', async () => {
-  const run = await runCommand(['render'], { PATH: process.env.PATH });
+// Each command answers with its own usage line, which also shows that its name reaches it.
+const COMMAND_USAGE_LINES = {
+  deck: 'Usage: npm run cli -- deck <brief.json> --out <deck.pptx> [--brand <brand.json>]',
+  collect: 'Usage: npm run cli -- collect github <owner>/<repo> --out <folder> [--since <date>] [--until <date>] [--pulls <n,n,...>] [--sizes]',
+  edit: 'Usage: npm run cli -- edit <folder> --ops <file.json> [--reassemble]',
+  inspect: 'Usage: npm run cli -- inspect <folder> [--json]',
+  check: 'Usage: npm run cli -- check <folder> [--strict]',
+  voice: 'Usage: npm run cli -- voice <folder> --driver say|files|silence [--voice <name>]',
+  render: 'Usage: npm run cli -- render <folder> [--size 1080p|720p] [--no-burned-captions] [--watermark <text>] [--no-voice]',
+};
 
-  assert.equal(run.exitCode, 2);
-  assert.ok(run.stderr.includes('Usage: npm run cli -- render <folder> [--size 1080p|720p] [--no-burned-captions] [--watermark <text>]'), run.stderr);
-});
+for (const [name, usageLine] of Object.entries(COMMAND_USAGE_LINES)) {
+  test(`${name} with no arguments prints its usage and exits 2`, async () => {
+    const run = await runCommand([name], { PATH: process.env.PATH });
+
+    assert.equal(run.exitCode, 2);
+    assert.equal(run.stderr, `${usageLine}\n`);
+  });
+}
