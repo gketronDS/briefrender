@@ -8,7 +8,7 @@ import type { NewestVersion } from '../src/db/run-mutation.ts';
 import { LOCAL_PRINCIPAL } from '../src/ports.ts';
 import type { Clock } from '../src/ports.ts';
 import { countNotes, createNotesTable, noteRequest } from '../src/testing/note-requests.ts';
-import { insertNextVersion, insertProject } from '../src/testing/saved-rows.ts';
+import { insertNextVersion, insertProject, waitUntilBlocked } from '../src/testing/saved-rows.ts';
 import { createTestDatabase } from '../src/testing/test-database.ts';
 import type { TestDatabase } from '../src/testing/test-database.ts';
 
@@ -80,15 +80,6 @@ test('a save that waited sees the version saved meanwhile', async () => {
   await waiting;
   assert.deepEqual(seen, { number: 2, id: versionId });
 });
-
-async function waitUntilBlocked(sql: SqlRunner): Promise<void> {
-  const isBlocked = "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'";
-  const giveUpAt = Date.now() + 5_000;
-  while ((await sql.query(isBlocked)).length === 0) {
-    assert.ok(Date.now() < giveUpAt, 'the second save never waited for the lock');
-    await sql.query('SELECT pg_sleep(0.02), pg_stat_clear_snapshot()');
-  }
-}
 
 test('a project that stays locked is reported as busy', async () => {
   const impatient = openPgDatabase(testDatabase.url, { lockMs: 100 });
