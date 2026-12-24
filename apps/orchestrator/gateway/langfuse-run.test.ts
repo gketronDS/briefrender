@@ -310,3 +310,10 @@ for (const [name, value] of [
     assert.equal(spansDeliveredWith({ [name]: value }).length, CHARTS_SPAN_COUNT);
   });
 }
+
+for (const sampler of ['always_off', 'parentbased_always_off', 'traceidratio']) {
+  test(`OTEL_TRACES_SAMPLER=${sampler} does not switch a traced run off`, () => {
+    const spans = spansDeliveredWith({ OTEL_TRACES_SAMPLER: sampler, OTEL_TRACES_SAMPLER_ARG: '0' });
+    assert.equal(spans.length, CHARTS_SPAN_COUNT);
+  });
+}
