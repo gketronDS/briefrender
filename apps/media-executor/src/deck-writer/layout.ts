@@ -92,6 +92,43 @@ const VALUE_STYLE: TextStyle = { ...CENTERED, weight: 'bold', sizePt: 24, color:
 const CATEGORY_STYLE: TextStyle = { ...CENTERED, weight: 'regular', sizePt: 16, color: 'muted' };
 const CODE_STYLE: TextStyle = { font: 'code', weight: 'regular', sizePt: 16, color: 'text', align: 'left' };
 
+// --- the brief ------------------------------------------------------------------------
+
+export function layOutBrief(brief: Brief, brand: Brand): LayoutResult {
+  const issues: DeckIssue[] = [];
+  // The brief's subtitle belongs under its title, so it goes on the first title slide.
+  const subtitleSlideIndex = brief.slides.findIndex((slide) => slide.kind === 'title');
+  const slides = brief.slides.map((slide, index) => {
+    const subtitle = index === subtitleSlideIndex ? brief.subtitle : undefined;
+    const shapes = slideShapes(slide, subtitle, brand);
+    for (const shape of shapes) {
+      if (shape.kind === 'text') {
+        issues.push(...fitIssues(shape, `Slide ${index + 1}, ${shape.name}`, brand));
+      }
+    }
+    return shapes;
+  });
+  return issues.length > 0 ? { status: 'refused', issues } : { status: 'laid_out', slides };
+}
+
+function slideShapes(slide: BriefSlide, subtitle: string | undefined, brand: Brand): SlideShape[] {
+  switch (slide.kind) {
+    case 'title':
+      return bigHeadingShapes(slide.heading, slide.kicker, subtitle, brand);
+    case 'closing':
+      if (slide.points === undefined) {
+        return bigHeadingShapes(slide.heading, undefined, undefined, brand);
+      }
+      return [...headingShapes(slide.heading, undefined), ...pointShapes(slide.points)];
+    case 'points':
+      return [...headingShapes(slide.heading, slide.kicker), ...pointShapes(slide.points)];
+    case 'chart':
+      return [...headingShapes(slide.heading, slide.kicker), ...chartShapes(slide.chart)];
+    case 'code':
+      return [...headingShapes(slide.heading, slide.kicker), ...codeShapes(slide.code)];
+  }
+}
+
 function textShape(role: TextRole, name: string, text: string, box: Box, style: TextStyle, factIds: string[] = []): TextShape {
   return { kind: 'text', role, name, box, text, style, factIds };
 }
@@ -145,6 +182,43 @@ function pointShapes(points: BriefPoint[]): SlideShape[] {
     const box: Box = { x: MARGIN + POINT_INDENT, y: top, width: CONTENT_WIDTH - POINT_INDENT, height: POINT_HEIGHT };
     return [mark, textShape('point', name, point.text, box, POINT_STYLE, point.fact_ids)];
   });
+}
+
+const VALUE_HEIGHT = 32;
+const CATEGORY_HEIGHT = 42;
+const BAR_BASELINE = CONTENT_BOTTOM - CATEGORY_HEIGHT - 6;
+const TALLEST_BAR = BAR_BASELINE - (LABEL_BOX.y + LABEL_BOX.height + 4 + VALUE_HEIGHT);
+const WIDEST_BAR = 120;
+const COLUMN_GAP = 12;
+
+// One column per value: the bar, its value above it and its category below the baseline.
+function chartShapes(chart: BriefChart): SlideShape[] {
+  const shapes: SlideShape[] = [];
+  if (chart.unit !== undefined) {
+    shapes.push(textShape('chart_unit', 'chart unit', chart.unit, LABEL_BOX, LABEL_STYLE, chart.fact_ids));
+  }
+  const columnWidth = CONTENT_WIDTH / chart.values.length;
+  const textWidth = columnWidth - COLUMN_GAP;
+  const barWidth = Math.min(columnWidth * 0.6, WIDEST_BAR);
+  const largestValue = Math.max(...chart.values);
+
+  for (const [index, value] of chart.values.entries()) {
+    const columnLeft = MARGIN + index * columnWidth;
+    const textLeft = columnLeft + COLUMN_GAP / 2;
+    const share = largestValue === 0 ? 0 : value / largestValue;
+    // A zero is drawn one point high: a visible line on the baseline, not a missing bar.
+    const barHeight = Math.max(share * TALLEST_BAR, 1);
+    const barTop = BAR_BASELINE - barHeight;
+    const number = index + 1;
+
+    const barBox: Box = { x: columnLeft + (columnWidth - barWidth) / 2, y: barTop, width: barWidth, height: barHeight };
+    const valueBox: Box = { x: textLeft, y: barTop - VALUE_HEIGHT, width: textWidth, height: VALUE_HEIGHT };
+    const categoryBox: Box = { x: textLeft, y: BAR_BASELINE + 6, width: textWidth, height: CATEGORY_HEIGHT };
+    shapes.push({ kind: 'rectangle', name: `bar ${number}`, box: barBox, color: 'accent' });
+    shapes.push(textShape('chart_value', `value ${number}`, String(value), valueBox, VALUE_STYLE, chart.fact_ids));
+    shapes.push(textShape('chart_category', `category ${number}`, chart.categories[index] ?? '', categoryBox, CATEGORY_STYLE, chart.fact_ids));
+  }
+  return shapes;
 }
 
 const CODE_PADDING = 12;
