@@ -124,12 +124,39 @@ test('text from the files is escaped and cut, so the output stays small and safe
   for (const argv of [[folder], [folder, '--json']]) {
     const run = await inspect(argv);
     assert.equal(run.exitCode, 0, run.stderr);
-    assert.ok(run.stdout.length < 60_000, `${run.stdout.length}`);
     assert.doesNotMatch(run.stdout, /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u202e]/);
   }
   const listed = (await inspect([folder])).stdout;
+  assert.ok(listed.length < 60_000, `${listed.length}`);
   assert.match(listed, /\n {4}and 4980 more evidence spans\n/);
   assert.match(listed, /\n {2}constructor: not in deck\.json\n/);
+});
+
+test('--json gives every id in full, and the text form counts what it leaves out', async () => {
+  const table = deck.elements.el_2_3;
+  assert.ok(table);
+  const longId = `el_${'x'.repeat(200)}`;
+  const elements = { ...deck.elements, [longId]: { ...table, id: longId, table: Array.from({ length: 30 }, () => ['cell']) } };
+  const units = deck.units.map((unit) => ({ ...unit, element_ids: [...unit.element_ids, longId] }));
+  const ids = Array.from({ length: 130 }, (_, index) => `${longId}_${index}`);
+  const narration = 'word '.repeat(1_000);
+  const scenes = plan.scenes.map((scene) => ({ ...scene, element_ids: ids, narration: { ...scene.narration, text: narration, evidence_refs: ids } }));
+  const folder = await jobFolder({ ...deck, elements, units }, { ...plan, scenes });
+
+  const report = JSON.parse((await inspect([folder, '--json'])).stdout);
+  const element = report.units[0].elements.at(-1);
+  assert.equal(element.id, longId);
+  assert.deepEqual([element.evidence_count, element.evidence.length], [30, 30]);
+  assert.equal(element.evidence[29].id, `${longId}:table_cell:29.0`);
+  assert.deepEqual(report.plan.scenes[0].element_ids, ids);
+  assert.deepEqual(report.plan.scenes[0].evidence_refs, ids);
+  assert.equal(report.plan.scenes[0].narration, narration);
+
+  const text = (await inspect([folder])).stdout;
+  assert.match(text, /\n {4}and 10 more evidence spans\n/);
+  assert.match(text, /, features [^\n]* and 30 more\n/);
+  assert.match(text, /\n {2}cites [^\n]* and 30 more\n/);
+  assert.match(text, /\n {2}narration "[^\n]*…" and 1000 more characters\n/);
 });
 
 test('a missing or broken deck or plan is one sentence', async () => {

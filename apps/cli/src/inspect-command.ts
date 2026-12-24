@@ -1,6 +1,8 @@
 // The `inspect` command: lists what is in a job folder's deck.json and, when there is one,
 // plan.json, so a person or an agent can write the ops for `edit`. It writes nothing.
-// Every text is cut and escaped: a deck can hold megabytes of text and terminal codes.
+// Every text is escaped, and an element's text is cut: a deck can hold megabytes of text and
+// terminal codes. --json gives every id and list in full; the text form cuts long lists and
+// says how much it left out.
 // See docs/editing-a-plan.md.
 import { posix } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -19,9 +21,8 @@ const EXIT_USAGE = 2;
 
 // Characters shown of an element's, a title's or an evidence span's text.
 const TEXT_LENGTH = 80;
-// Characters shown of an id or a kind. Step 1 writes ids of about 10 characters.
-const ID_LENGTH = 80;
-// A scene's narration is about 120 words at most when the planner wrote it.
+// The limits of the text form. A scene's narration is about 120 words at most when the
+// planner wrote it.
 const NARRATION_LENGTH = 4_000;
 const MAX_EVIDENCE_PER_ELEMENT = 20;
 const MAX_IDS_PER_SCENE = 100;
@@ -34,7 +35,6 @@ interface ElementReport {
   text: string;
   box: { x: number; y: number; w: number; h: number } | null;
   evidence_count: number;
-  // The first MAX_EVIDENCE_PER_ELEMENT spans.
   evidence: { id: string; text: string }[];
 }
 
@@ -102,10 +102,6 @@ function printableStart(text: string, maxLength: number): string {
   return kept;
 }
 
-function shortId(id: string): string {
-  return clipped(id, ID_LENGTH);
-}
-
 function boxReport({ x, y, w, h }: BBox) {
   return { x, y, w, h };
 }
@@ -113,17 +109,16 @@ function boxReport({ x, y, w, h }: BBox) {
 async function elementReport(deck: Deck, elementId: string): Promise<ElementReport> {
   const element = findDeckElement(deck, elementId);
   if (element === undefined) {
-    return { id: shortId(elementId), kind: null, text: '', box: null, evidence_count: 0, evidence: [] };
+    return { id: elementId, kind: null, text: '', box: null, evidence_count: 0, evidence: [] };
   }
   const spans = await elementEvidence(deck, element);
-  const shownSpans = spans.slice(0, MAX_EVIDENCE_PER_ELEMENT);
   return {
-    id: shortId(elementId),
-    kind: shortId(element.kind),
+    id: elementId,
+    kind: element.kind,
     text: printableStart(element.text ?? '', TEXT_LENGTH),
     box: boxReport(element.bbox),
     evidence_count: spans.length,
-    evidence: shownSpans.map((span) => ({ id: shortId(span.id), text: printableStart(span.text, TEXT_LENGTH) })),
+    evidence: spans.map((span) => ({ id: span.id, text: printableStart(span.text, TEXT_LENGTH) })),
   };
 }
 
@@ -136,8 +131,8 @@ async function unitReport(deck: Deck, unit: SourceUnit): Promise<UnitReport> {
   // The deck does not mark which text is the title, so this is the slide's first line of text.
   const firstTextLine = unit.text_context.trimStart().split('\n', 1)[0] ?? '';
   return {
-    id: shortId(unit.id),
-    picture: picturePath === null ? null : clipped(posix.basename(picturePath), 100),
+    id: unit.id,
+    picture: picturePath === null ? null : posix.basename(picturePath),
     title: printableStart(firstTextLine, TEXT_LENGTH),
     elements,
   };
@@ -145,21 +140,21 @@ async function unitReport(deck: Deck, unit: SourceUnit): Promise<UnitReport> {
 
 function sceneReport(scene: Scene): SceneReport {
   return {
-    id: shortId(scene.id),
-    unit_id: shortId(scene.source_unit_id),
-    narration: clipped(scene.narration.text, NARRATION_LENGTH),
-    evidence_refs: scene.narration.evidence_refs.slice(0, MAX_IDS_PER_SCENE).map(shortId),
-    element_ids: scene.element_ids.slice(0, MAX_IDS_PER_SCENE).map(shortId),
+    id: scene.id,
+    unit_id: scene.source_unit_id,
+    narration: scene.narration.text,
+    evidence_refs: scene.narration.evidence_refs,
+    element_ids: scene.element_ids,
     duration: scene.duration,
   };
 }
 
 function planReport(plan: VideoPlan, deck: Deck): PlanReport {
   return {
-    id: shortId(plan.id),
+    id: plan.id,
     revision: plan.revision,
     made_from_this_deck: plan.deck_id === deck.id,
-    deck_id: shortId(plan.deck_id),
+    deck_id: plan.deck_id,
     total_duration: plan.total_duration,
     scenes: plan.scenes.map(sceneReport),
   };
@@ -170,7 +165,7 @@ async function folderReport(deck: Deck, plan: VideoPlan | null): Promise<FolderR
   for (const unit of deck.units) {
     units.push(await unitReport(deck, unit));
   }
-  return { deck_id: shortId(deck.id), units, plan: plan === null ? null : planReport(plan, deck) };
+  return { deck_id: deck.id, units, plan: plan === null ? null : planReport(plan, deck) };
 }
 
 // ── The report as lines of text ──────────────────────────────────────────────
@@ -189,10 +184,11 @@ function elementLines(element: ElementReport): string[] {
   const box = `box x=${shortNumber(x)} y=${shortNumber(y)} w=${shortNumber(w)} h=${shortNumber(h)}`;
   const text = element.text === '' ? '' : `, ${printableJson(element.text)}`;
   const lines = [`  ${id}: ${printableLine(element.kind)}, ${box}${text}`];
-  for (const span of element.evidence) {
+  const shownEvidence = element.evidence.slice(0, MAX_EVIDENCE_PER_ELEMENT);
+  for (const span of shownEvidence) {
     lines.push(`    evidence ${printableLine(span.id)} ${printableJson(span.text)}`);
   }
-  const notShown = element.evidence_count - element.evidence.length;
+  const notShown = element.evidence_count - shownEvidence.length;
   if (notShown > 0) {
     lines.push(`    and ${notShown} more evidence spans`);
   }
@@ -206,13 +202,24 @@ function unitLines(unit: UnitReport): string[] {
 }
 
 function idList(ids: string[]): string {
-  return ids.length === 0 ? 'nothing' : ids.map(printableLine).join(', ');
+  if (ids.length === 0) {
+    return 'nothing';
+  }
+  const shown = ids.slice(0, MAX_IDS_PER_SCENE).map(printableLine).join(', ');
+  const notShown = ids.length - MAX_IDS_PER_SCENE;
+  return notShown > 0 ? `${shown} and ${notShown} more` : shown;
+}
+
+function narrationText(narration: string): string {
+  const shown = printableJson(clipped(narration, NARRATION_LENGTH));
+  const notShown = [...narration].length - NARRATION_LENGTH;
+  return notShown > 0 ? `${shown} and ${notShown} more characters` : shown;
 }
 
 function sceneLines(scene: SceneReport): string[] {
   return [
     `${printableLine(scene.id)}: shows ${printableLine(scene.unit_id)}, ${scene.duration.toFixed(2)} s, features ${idList(scene.element_ids)}`,
-    `  narration ${printableJson(scene.narration)}`,
+    `  narration ${narrationText(scene.narration)}`,
     `  cites ${idList(scene.evidence_refs)}`,
   ];
 }
