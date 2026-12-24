@@ -26,7 +26,10 @@ function mergedPullRequest(number: number) {
     changed_files: 2,
     additions: 10,
     deletions: 1,
-    checks: { commit: MERGE_COMMIT, commit_kind: 'merge_commit', summary: 'passed', runs: [{ name: 'test', outcome: 'success' }] },
+    checks: {
+      merge_commit: { commit: MERGE_COMMIT, summary: 'passed', runs: [{ name: 'test', outcome: 'success' }] },
+      head_commit: { commit: HEAD_COMMIT, summary: 'none', runs: [] },
+    },
   };
 }
 
@@ -70,7 +73,8 @@ const badPullRequests: [string, object][] = [
   ['a time that is not ISO', { created_at: 'yesterday' }],
   ['a million-character title', { title: 'x'.repeat(1_000_000) }],
   ['too many labels', { labels: Array.from({ length: 1_000 }, () => 'label') }],
-  ['an unknown check outcome', { checks: { ...mergedPullRequest(3).checks, runs: [{ name: 'test', outcome: 'great' }] } }],
+  ['an unknown check outcome', { checks: { merge_commit: null, head_commit: { commit: HEAD_COMMIT, summary: 'passed', runs: [{ name: 'test', outcome: 'great' }] } } }],
+  ['checks at the merge commit alone', { checks: { merge_commit: mergedPullRequest(3).checks.merge_commit } }],
 ];
 for (const [name, change] of badPullRequests) {
   test(`rejects ${name}`, () => {

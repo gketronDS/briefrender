@@ -1,6 +1,6 @@
 // What a pull request's recorded state allows anyone to say about it. A pure function of the
 // evidence: the pull request's own title or description never decides the answer.
-import type { Checks, PullRequestEvidence } from '../../../../packages/contracts/src/repository-evidence.ts';
+import type { CommitChecks, PullRequestEvidence } from '../../../../packages/contracts/src/repository-evidence.ts';
 import { isFailedOutcome, isUnsettledOutcome } from './summarize-checks.ts';
 
 export type DeliveryAssessment =
@@ -42,8 +42,8 @@ function onDay(timestamp: string | null): string {
 }
 
 // Checks read before the merge do not prove the merged result, so the sentence says which.
-function whereChecked(checks: Checks): string {
-  return checks.commit_kind === 'merge_commit'
+function whereChecked(pullRequest: PullRequestEvidence, checks: CommitChecks): string {
+  return checks.commit === pullRequest.merge_commit
     ? 'at the merged commit'
     : 'on the last commit before the merge, not at the merged commit';
 }
@@ -63,9 +63,10 @@ function assessMergedElsewhere(pullRequest: PullRequestEvidence, defaultBranch: 
 }
 
 function assessDelivered(pullRequest: PullRequestEvidence): Delivery {
-  const checks = pullRequest.checks;
+  const { merge_commit: atMerge, head_commit: atHead } = pullRequest.checks;
+  const checks = atMerge !== null && atMerge.runs.length > 0 ? atMerge : atHead;
   const merged = `Merged${onDay(pullRequest.merged_at)}`;
-  const where = whereChecked(checks);
+  const where = whereChecked(pullRequest, checks);
   const all = countOf(checks.runs.length);
 
   if (checks.summary === 'failed') {

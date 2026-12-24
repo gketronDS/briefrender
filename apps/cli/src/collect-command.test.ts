@@ -60,15 +60,15 @@ test('writes the evidence and a summary of what was delivered in what state', as
   const run = await collect(['github', REPOSITORY, '--out', folder]);
   assert.equal(run.exitCode, 0, run.stderr);
   const path = join(folder, 'repository-evidence.json');
-  // 1 for the repository, 2 pages, 2 for each of 6 commits, and 2 more at the head of number 4.
+  // 1 for the repository, 2 pages, 4 for each merged pull request and 2 for each of the others.
   assert.equal(
     run.stdout,
     `Collected 6 pull requests from ${REPOSITORY}: 4 merged, 1 open, 1 closed without merging\n` +
       'Checks of the 4 merged ones that reached main: 1 passed, 1 failing, 1 pending, 1 with no checks\n' +
-      'Made 17 requests to GitHub\n' +
+      'Made 23 requests to GitHub\n' +
       `Wrote ${path}\n`,
   );
-  assert.equal(run.requests.length, 17);
+  assert.equal(run.requests.length, 23);
   assert.deepEqual(await readdir(folder), ['repository-evidence.json']);
 
   const text = await readFile(path, 'utf8');
