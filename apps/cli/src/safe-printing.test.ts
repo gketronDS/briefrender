@@ -140,6 +140,10 @@ const factsCases: [name: string, record: object, evidence: object, shown: RegExp
   ['a branch name', factRecord([MERGED]), recordWith({ base_branch: UNSAFE_TEXT, reached_default_branch: false }), /Merged into \\u001b/],
   ["a fact's title", factRecord([{ ...MERGED, title: `x${UNSEEN_TEXT}` }]), EVIDENCE, /The fact gives the title "x\\u/],
   ["the record's title", factRecord([{ ...MERGED, title: 'x' }]), recordWith({ title: UNSAFE_TEXT }), /the record gives "\\u001b/],
+  // The repository's name is printed only in the command to collect again. A name that is not
+  // plain letters is refused before that, so the command shows only a name that is safe.
+  ["the repository's name", factRecord([{ ...MERGED, number: 412 }]), { ...EVIDENCE, repository: { ...EVIDENCE.repository, name: UNSAFE_TEXT } }, /its field "repository\.name"/],
+  ['the command to collect again', factRecord([{ ...MERGED, number: 412, title: `x${UNSEEN_TEXT}` }]), EVIDENCE, /collect github example-org\/example-repo --out \S+ --pulls 412\n$/],
   // A title this long is not GitHub's, so the file is refused.
   ['a 5,000-character title', factRecord([MERGED]), { ...EVIDENCE, pull_requests: [{ ...EVIDENCE.pull_requests[0], title: UNSAFE_TEXT.repeat(200).slice(0, 5_000) }] }, /its field "pull_requests\.0\.title"/],
 ];

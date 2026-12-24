@@ -1,7 +1,9 @@
 // The lines the `facts` command prints: one for each fact, and the result, which claims only
 // what the comparison established.
+import type { Fact } from '../../../packages/contracts/src/brief.ts';
 import type { ComparedFact, FactOutcome, FactsRecordCheck, OutcomeCounts } from '../../../packages/contracts/src/facts-record-check.ts';
-import { LONG_TEXT, printableSentence, quoted } from '../../../packages/contracts/src/printable-text.ts';
+import { LONG_TEXT, printableLine, printableSentence, quoted } from '../../../packages/contracts/src/printable-text.ts';
+import type { RepositoryName } from '../../../packages/contracts/src/repository-evidence.ts';
 import { describeCoverage, describeMoment } from '../../orchestrator/sources/github/describe-record.ts';
 
 const OUTCOME_WORDS: Record<FactOutcome, string> = {
@@ -31,16 +33,16 @@ export function factLine({ fact_id, outcome, reason, pull_request }: ComparedFac
   return parts.join(' ');
 }
 
-// True when something was compared and nothing was found to differ.
+// True when something was compared, nothing was found to differ, and the record lists every pull
+// request the facts cite.
 export function isConfirmed(counts: OutcomeCounts): boolean {
-  return counts.differs === 0 && counts.agrees + counts.consistent > 0;
+  return counts.differs === 0 && counts.not_in_record === 0 && counts.agrees + counts.consistent > 0;
 }
 
 export function resultLine({ facts, counts, evidence }: FactsRecordCheck): string {
   const sentences = [
     ...openingSentences(counts),
     ...consistentSentences(facts, counts),
-    ...notInRecordSentences(counts),
     ...notComparedSentences(facts, counts),
     ...deliverySentences(counts, evidence.repository.default_branch),
     ...titleSentences(counts),
@@ -56,15 +58,28 @@ function plural(count: number, one: string, many: string): string {
   return count === 1 ? one : many;
 }
 
-function openingSentences({ facts, agrees, differs, consistent }: OutcomeCounts): string[] {
+function openingSentences({ facts, agrees, differs, not_in_record: unlisted, consistent }: OutcomeCounts): string[] {
+  const sentences: string[] = [];
+  if (differs + unlisted > 0) {
+    sentences.push('not confirmed.');
+  }
   if (differs > 0) {
-    const agreeing = agrees > 0 ? [`${agrees} ${plural(agrees, 'agrees', 'agree')} with it.`] : [];
-    return ['not confirmed.', `${differs} of ${facts} ${plural(differs, 'differs', 'differ')} from the repository's record.`, ...agreeing];
+    sentences.push(`${differs} of ${facts} ${plural(differs, 'differs', 'differ')} from the repository's record.`);
   }
-  if (agrees + consistent === 0) {
-    return ['Nothing was compared, so this is not a confirmation.'];
+  if (unlisted > 0) {
+    const cite = plural(unlisted, 'cites', 'cite');
+    // The first sentence gives the total and names the record; a second one need not.
+    const [count, record] = differs > 0 ? [`${unlisted}`, 'it'] : [`${unlisted} of ${facts}`, "the repository's record"];
+    sentences.push(`${count} ${cite} a pull request that ${record} does not list.`);
   }
-  return [`${agrees} of ${facts} ${plural(agrees, 'agrees', 'agree')} with the repository's record.`];
+  if (agrees + consistent + differs === 0) {
+    sentences.push('Nothing was compared, so this is not a confirmation.');
+  } else if (sentences.length === 0) {
+    sentences.push(`${agrees} of ${facts} ${plural(agrees, 'agrees', 'agree')} with the repository's record.`);
+  } else if (agrees > 0) {
+    sentences.push(`${agrees} ${plural(agrees, 'agrees', 'agree')} with it.`);
+  }
+  return sentences;
 }
 
 // Says what "consistent" leaves open for the kinds of fact that are.
@@ -80,12 +95,6 @@ function consistentSentences(facts: readonly ComparedFact[], { consistent }: Out
     unknown = `${totals} and ${content} are`;
   }
   return [`${consistent} ${plural(consistent, 'is', 'are')} consistent with it (${unknown} not in the record).`];
-}
-
-function notInRecordSentences({ not_in_record: count, agrees, consistent, differs }: OutcomeCounts): string[] {
-  // The opening sentence names the record, unless nothing was compared.
-  const record = agrees + consistent + differs > 0 ? 'it' : "the repository's record";
-  return count === 0 ? [] : [`${count} ${plural(count, 'is', 'are')} not in ${record}.`];
 }
 
 // In the order they are printed.
@@ -131,4 +140,18 @@ function deliverySentences(counts: OutcomeCounts, defaultBranch: string): string
 
 function titleSentences({ titles_that_differ: count }: OutcomeCounts): string[] {
   return count === 0 ? [] : [`${count} ${plural(count, 'fact gives', 'facts give')} a pull request another title than the record does.`];
+}
+
+// The command that collects every pull request the facts cite. All of them, not only the ones
+// that are missing, because `collect` replaces the record it finds in the folder.
+export function collectHint(facts: readonly Fact[], repository: RepositoryName, folder: string): string {
+  const numbers = facts.flatMap(({ source }) => (source.kind === 'pull_request' ? [source.number] : []));
+  const inOrder = [...new Set(numbers)].sort((first, second) => first - second);
+  const name = printableLine(`${repository.owner}/${repository.name}`, LONG_TEXT);
+  return `To collect every pull request the facts cite, run: npm run cli -- collect github ${name} --out ${shellWord(folder)} --pulls ${inOrder.join(',')}`;
+}
+
+// The user's own folder, quoted when a shell would read it as more than one plain word.
+function shellWord(text: string): string {
+  return /^[\w./~-]+$/.test(text) ? text : `'${text.replaceAll("'", "'\\''")}'`;
 }

@@ -51,7 +51,7 @@ This writes a repository's pull requests to `repository-evidence.json`, with the
 npm run cli -- facts <folder>
 ```
 
-When `deck` and `collect` have both written into the folder, this compares the two: `deck-facts.json`, what the brief says, with `repository-evidence.json`, what GitHub said. It prints a line for every fact and a result, and writes `facts-check.json`. It exits with 1 when a fact differs from the record, or when nothing could be compared. It uses no model, no key and no network, and it does not read the wording of a fact, only its source. See [Facts against the record](docs/facts-against-the-record.md).
+When `deck` and `collect` have both written into the folder, this compares the two: `deck-facts.json`, what the brief says, with `repository-evidence.json`, what GitHub said. It prints a line for every fact and a result, and writes `facts-check.json`. It exits with 0 when at least one fact agrees or is consistent with the record, none differs, and the record lists every pull request the facts cite. That does not mean that every fact was confirmed: facts that cite a file, a document, a person or an unknown commit are only counted as not compared, so read the result line. It uses no model, no key and no network, and it does not read the wording of a fact, only its source. See [Facts against the record](docs/facts-against-the-record.md).
 
 ## Decompose a deck (pipeline step 1)
 

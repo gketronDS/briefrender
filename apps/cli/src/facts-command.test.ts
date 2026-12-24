@@ -66,6 +66,31 @@ test('exits 1 when a fact differs, with the facts that differ last on the screen
   assert.equal(exitCode, 1);
 });
 
+test('exits 1 when the record does not list a cited pull request, and says how to collect it', async () => {
+  const unlisted: FactSource = { ...AGREES, number: 412 };
+  const folder = await factsFolder([unlisted, DIFFERS, AGREES]);
+  const { exitCode, stdout } = await run([folder]);
+  assert.deepEqual(stdout.split('\n').slice(3), [
+    `Facts: not confirmed. 1 of 3 differs from the repository's record. 1 cites a pull request that it does not list. 1 agrees with it. ${RECORD_LINE}`,
+    `To collect every pull request the facts cite, run: npm run cli -- collect github example-org/example-repo --out ${folder} --pulls 3,5,412`,
+    'f_1: differs. The fact says pull request 5 was merged, and the record says it was open.',
+    '',
+  ]);
+  assert.equal(exitCode, 1);
+  // Without a difference the command is the last thing on the screen.
+  const withoutDifference = await run([await factsFolder([unlisted, AGREES])]);
+  assert.match(withoutDifference.stdout, / --pulls 3,412\n$/);
+  assert.equal(withoutDifference.exitCode, 1);
+});
+
+test('exits 0 when only a commit is unknown to the record', async () => {
+  const unknown = '1234567';
+  const sources: FactSource[] = [AGREES, { kind: 'git_commit', sha: unknown }, { kind: 'test_run', command: 'npm test', passed: 1, failed: 0, commit: unknown }];
+  const { exitCode, stdout } = await run([await factsFolder(sources)]);
+  assert.equal(exitCode, 0);
+  assert.doesNotMatch(stdout, /collect github/);
+});
+
 test('exits 1 when nothing was compared', async () => {
   const { exitCode, stdout } = await run([await factsFolder([PERSON])]);
   assert.ok(stdout.includes('Facts: Nothing was compared, so this is not a confirmation.'), stdout);

@@ -63,17 +63,26 @@ It also says, whenever it is so:
 
 The first two do not change an outcome, because what the fact says does agree with the record. They are counted among the pull requests that agree, each pull request once. [Collecting from GitHub](collecting-from-github.md) explains the states behind them.
 
-When a fact differs, the line starts with `Facts: not confirmed.` and the facts that differ come after it, last on the screen.
+When a fact differs, or cites a pull request that the record does not list, the line starts with `Facts: not confirmed.` For the second case the next line is the command that would collect every pull request the facts cite:
+
+```
+Facts: not confirmed. 1 of 12 cites a pull request that the repository's record does not list. 5 agree with it. ...
+To collect every pull request the facts cite, run: npm run cli -- collect github example-org/example-repo --out path/to/job --pulls 113,125,412
+```
+
+That command replaces the record in the folder with one that lists only those numbers. A commit of any other pull request is then unknown, so a `test_run` or `git_commit` fact about it becomes `not compared`.
+
+The facts that differ come after all this, last on the screen.
 
 ## Exit codes
 
 | Code | When |
 | --- | --- |
-| 0 | at least one fact agrees or is consistent, and none differs |
-| 1 | a fact differs, nothing was compared, a file is missing or cannot be used, or the result cannot be written |
+| 0 | at least one fact agrees or is consistent, none differs, and the record lists every pull request the facts cite |
+| 1 | a fact differs, a cited pull request is not in the record, nothing was compared, a file is missing or cannot be used, or the result cannot be written |
 | 2 | bad usage |
 
-Exit code 0 does not mean that every fact was confirmed: read the counts. A `deck-facts.json` over 2 MB or a `repository-evidence.json` over 20 MB is refused before it is parsed. After any refusal nothing is written, and an earlier `facts-check.json` stays as it was.
+Exit code 0 does not mean that every fact was confirmed. A fact about a file, a document, a person or a commit that the record does not know is `not compared` and does not fail the run: read the counts. A `deck-facts.json` over 2 MB or a `repository-evidence.json` over 20 MB is refused before it is parsed. After any refusal nothing is written, and an earlier `facts-check.json` stays as it was.
 
 ## What it cannot know
 

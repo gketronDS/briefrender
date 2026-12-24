@@ -13,7 +13,7 @@ import { findOutsideLink, outsideLinkRefusal, writeFileAtomically } from '../../
 import { compareFactsWithRecord } from '../../orchestrator/sources/github/compare-facts.ts';
 import type { CliIo } from './cli.ts';
 import { readFactsInputs } from './facts-files.ts';
-import { factLine, isConfirmed, resultLine } from './facts-summary.ts';
+import { collectHint, factLine, isConfirmed, resultLine } from './facts-summary.ts';
 import { fileSystemError } from './plan-files.ts';
 
 export const FACTS_USAGE_LINE = 'Usage: npm run cli -- facts <folder>';
@@ -66,7 +66,8 @@ export async function runFactsCommand(argv: string[], io: CliIo): Promise<number
     return EXIT_FAILED;
   }
 
-  for (const line of reportLines(check, outputPath)) {
+  const wayOut = check.counts.not_in_record > 0 ? [collectHint(inputs.deckFacts.facts, inputs.evidence.repository, folder)] : [];
+  for (const line of reportLines(check, outputPath, wayOut)) {
     io.stdout.write(`${line}\n`);
   }
   return isConfirmed(check.counts) ? EXIT_OK : EXIT_FAILED;
@@ -102,9 +103,10 @@ function knownSelection(selection: Selection): Selection {
 }
 
 // The facts that differ come last, after the result, so nobody has to scroll up to find them.
-function reportLines(check: FactsRecordCheck, outputPath: string): string[] {
+// `wayOut` is what to do about pull requests the record does not list.
+function reportLines(check: FactsRecordCheck, outputPath: string, wayOut: string[]): string[] {
   const differs = (fact: ComparedFact) => fact.outcome === 'differs';
   const otherFacts = check.facts.filter((fact) => !differs(fact));
   const differingFacts = check.facts.filter(differs);
-  return [...otherFacts.map(factLine), `Wrote ${outputPath}`, resultLine(check), ...differingFacts.map(factLine)];
+  return [...otherFacts.map(factLine), `Wrote ${outputPath}`, resultLine(check), ...wayOut, ...differingFacts.map(factLine)];
 }

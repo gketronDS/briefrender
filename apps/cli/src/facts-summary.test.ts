@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { ComparedFact, FactsRecordCheck } from '../../../packages/contracts/src/facts-record-check.ts';
 import { countOutcomes } from '../../../packages/contracts/src/facts-record-check.ts';
-import { factLine, isConfirmed, resultLine } from './facts-summary.ts';
+import { collectHint, factLine, isConfirmed, resultLine } from './facts-summary.ts';
 
 type Outcome = ComparedFact['outcome'];
 type Assessment = NonNullable<ComparedFact['pull_request']>['assessment'];
@@ -49,8 +49,8 @@ const results: [facts: ComparedFact[], isConfirmed: boolean, line: string][] = [
   ],
   [[pullRequest('agrees')], true, `Facts: 1 of 1 agrees with the repository's record. ${RECORD}`],
   [
-    [other('git_commit', 'consistent'), other('file'), pullRequest('not_in_record')], true,
-    `Facts: 0 of 3 agree with the repository's record. 1 is consistent with it ${COMMITS}. 1 is not in it. 1 was not compared (1 cites a file). ${RECORD}`,
+    [other('git_commit', 'consistent'), other('file')], true,
+    `Facts: 0 of 2 agree with the repository's record. 1 is consistent with it ${COMMITS}. 1 was not compared (1 cites a file). ${RECORD}`,
   ],
   [
     [other('git_commit', 'consistent'), other('test_run', 'consistent')], true,
@@ -61,9 +61,20 @@ const results: [facts: ComparedFact[], isConfirmed: boolean, line: string][] = [
     `Facts: not confirmed. 2 of 3 differ from the repository's record. 1 agrees with it. ${RECORD}`,
   ],
   [[pullRequest('differs')], false, `Facts: not confirmed. 1 of 1 differs from the repository's record. ${RECORD}`],
+  [[other('statement')], false, `Facts: Nothing was compared, so this is not a confirmation. 1 was not compared (1 cites a person). ${RECORD}`],
+  // One pull request that the record does not list is enough, whatever else agrees.
+  [
+    [pullRequest('agrees'), pullRequest('not_in_record')], false,
+    `Facts: not confirmed. 1 of 2 cites a pull request that the repository's record does not list. 1 agrees with it. ${RECORD}`,
+  ],
+  [
+    [pullRequest('differs'), pullRequest('not_in_record'), pullRequest('not_in_record'), other('git_commit', 'consistent')], false,
+    "Facts: not confirmed. 1 of 4 differs from the repository's record. 2 cite a pull request that it does not list. " + `1 is consistent with it ${COMMITS}. ${RECORD}`,
+  ],
   [
     [other('statement'), pullRequest('not_in_record'), pullRequest('not_in_record')], false,
-    `Facts: Nothing was compared, so this is not a confirmation. 2 are not in the repository's record. 1 was not compared (1 cites a person). ${RECORD}`,
+    "Facts: not confirmed. 2 of 3 cite a pull request that the repository's record does not list. Nothing was compared, so this is not a confirmation. " +
+      `1 was not compared (1 cites a person). ${RECORD}`,
   ],
   [[], false, `Facts: Nothing was compared, so this is not a confirmation. ${RECORD}`],
   [
@@ -112,4 +123,13 @@ test("a fact's line shows both titles when they are not the same, escaped", () =
   assert.equal(line, 'f_one: differs. The reason. The fact gives the title "Fix\\u200b", and the record gives "x\\u001b[31m".');
   // Cut at 300 characters, so a difference near the end of a fact's title still shows.
   assert.ok(factLine(retitled(pullRequest('agrees'), 'x'.repeat(300), 'y'.repeat(1_000))).endsWith(`"${'x'.repeat(300)}", and the record gives "${'y'.repeat(300)}…".`));
+});
+
+test('the way out names every cited pull request once, in order, and a folder that a shell reads as one word', () => {
+  const cited = [126, 9, 113, 126].map((number, index) => ({ id: `f_${index}`, statement: 'x', source: { kind: 'pull_request' as const, number, state: 'open' as const, head_sha: 'a'.repeat(40) } }));
+  const facts = [...cited, { id: 'f_x', statement: 'x', source: { kind: 'statement' as const, by: 'A. Person' } }];
+  const { repository } = checkOf([]).evidence;
+  const command = (folder: string) => collectHint(facts, repository, folder).split(': ')[1];
+  assert.equal(command('jobs/week-1'), 'npm run cli -- collect github example-org/example-repo --out jobs/week-1 --pulls 9,113,126');
+  assert.equal(command("my job's"), "npm run cli -- collect github example-org/example-repo --out 'my job'\\''s' --pulls 9,113,126");
 });
