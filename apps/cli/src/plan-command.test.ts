@@ -2,7 +2,7 @@
 // test and a fake fetch that answers from the recorded reference run. Nothing here can
 // reach a model provider: the fake never calls the real fetch, and the key is not real.
 import assert from 'node:assert/strict';
-import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, copyFile, link, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -19,11 +19,13 @@ import { readReferenceRun } from '../../orchestrator/director/testing/reference-
 import type { ReferenceRun } from '../../orchestrator/director/testing/reference-runs.ts';
 import { createAnthropicGateway } from '../../orchestrator/gateway/anthropic-gateway.ts';
 import { withBudgetGuard } from '../../orchestrator/gateway/budget-guard.ts';
+import { flushTracing } from '../../orchestrator/gateway/langfuse-setup.ts';
 import { GatewayError } from '../../orchestrator/gateway/model-gateway.ts';
 import { ceilingCostUsd } from '../../orchestrator/gateway/token-estimate.ts';
 import type { MessagesRequestBody } from '../../orchestrator/gateway/model-gateway.ts';
 import { createFakeAnthropicFetch } from '../../orchestrator/gateway/testing/fake-anthropic.ts';
 import type { FakeAnswer } from '../../orchestrator/gateway/testing/fake-anthropic.ts';
+import { MemoryTraceExporter } from '../../orchestrator/gateway/testing/memory-trace-exporter.ts';
 import type { CliIo } from './cli.ts';
 import { runPlanCommand } from './plan-command.ts';
 import type { InterruptSignal, PlanEnvironment } from './plan-command.ts';
@@ -734,5 +736,158 @@ test('a second signal while the cost files are written is caught, and both files
     held.releaseSecond();
     await letPendingWorkRun();
     assert.equal(held.requestCount(), 2);
+  });
+});
+
+const TRACING_ENV = {
+  BRIEFRENDER_TRACING: 'langfuse',
+  LANGFUSE_BASE_URL: 'http://localhost:3000',
+  LANGFUSE_PUBLIC_KEY: 'public-not-real',
+  LANGFUSE_SECRET_KEY: 'secret-not-real',
+};
+const TRACING_LINE = 'Tracing this run to http://localhost:3000 (prompt and reply text are not included).\n';
+
+test('a traced stand-in run says where its traces go and writes the same files as an untraced one', async () => {
+  await withDeckFolder(async (folder) => {
+    const readOutputs = async () => [await readFile(join(folder, 'plan.json')), await readFile(join(folder, 'plan-cost.json'))];
+    const untraced = captureIo();
+    assert.equal(await runPlanCommand(['plan', folder, '--stand-in'], untraced.io, environment({}, refusingFetch)), 0);
+    const untracedOutputs = await readOutputs();
+    const traceExporter = new MemoryTraceExporter();
+    const traced = captureIo();
+
+    const tracedEnvironment = { ...environment(TRACING_ENV, refusingFetch), traceExporter };
+    const exitCode = await runPlanCommand(['plan', folder, '--stand-in'], traced.io, tracedEnvironment);
+
+    assert.equal(exitCode, 0, traced.stderr());
+    assert.equal(await flushTracing(), null);
+    assert.ok(traceExporter.getFinishedSpans().some((span) => span.name === 'briefrender.plan'));
+    assert.equal(traced.stdout(), TRACING_LINE + untraced.stdout());
+    assert.deepEqual(await readOutputs(), untracedOutputs);
+  });
+});
+
+test('a traced real run writes the same plan, and its cached rerun is traced too', async () => {
+  await withDeckFolder(async (untracedFolder) => {
+    await withDeckFolder(async (folder) => {
+      const run = await readReferenceRun('charts', 'standard');
+      const digest = await previewDigest(folder);
+      const args = (target: string) => ['plan', target, '--confirm-cost', digest];
+      const untracedExit = await runPlanCommand(args(untracedFolder), captureIo().io, environment(KEY_ENV, referenceFetch(run).fetch));
+      assert.equal(untracedExit, 0);
+
+      const cachedReplies: unknown[][] = [];
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const traceExporter = new MemoryTraceExporter();
+        const captured = captureIo();
+        const env = { ...TRACING_ENV, ...KEY_ENV };
+        const exitCode = await runPlanCommand(args(folder), captured.io, { ...environment(env, referenceFetch(run).fetch), traceExporter });
+        assert.equal(exitCode, 0, captured.stderr());
+        assert.ok(captured.stdout().startsWith(TRACING_LINE), captured.stdout());
+        assert.equal(await flushTracing(), null);
+        const requests = traceExporter.getFinishedSpans().filter((span) => 'briefrender.stage' in span.attributes);
+        cachedReplies.push(requests.map((span) => span.attributes['briefrender.from_cache']));
+        assert.ok(!JSON.stringify(requests.map((span) => span.attributes)).includes(TEST_KEY));
+      }
+
+      assert.deepEqual(cachedReplies, [Array(11).fill(false), Array(11).fill(true)]);
+      assert.deepEqual(await readFile(join(folder, 'plan.json')), await readFile(join(untracedFolder, 'plan.json')));
+    });
+  });
+});
+
+test('a run whose tracing settings are not usable is refused before anything is sent or written', async () => {
+  await withDeckFolder(async (folder) => {
+    const digest = await previewDigest(folder);
+    const before = await readdir(folder);
+    const env = { ...TRACING_ENV, ...KEY_ENV, LANGFUSE_BASE_URL: 'https://cloud.langfuse.com' };
+    for (const modeArgs of [['--stand-in'], ['--confirm-cost', digest]]) {
+      const captured = captureIo();
+
+      const exitCode = await runPlanCommand(['plan', folder, ...modeArgs], captured.io, environment(env, refusingFetch));
+
+      assert.equal(exitCode, 1, modeArgs[0]);
+      assert.match(captured.stderr(), /^LANGFUSE_BASE_URL points at Langfuse's cloud, [^\n]*\n$/);
+      assert.equal(captured.stdout(), '');
+      assert.deepEqual(await readdir(folder), before);
+    }
+  });
+});
+
+test('LangSmith tracing is still refused when Langfuse tracing is on', async () => {
+  await withDeckFolder(async (folder) => {
+    const captured = captureIo();
+    const env = { ...TRACING_ENV, LANGSMITH_TRACING: 'true' };
+
+    const exitCode = await runPlanCommand(['plan', folder, '--stand-in'], captured.io, environment(env, refusingFetch));
+
+    assert.equal(exitCode, 1);
+    assert.match(captured.stderr(), /^LangSmith tracing is turned on/);
+  });
+});
+
+test('--preview is not traced', async () => {
+  await withDeckFolder(async (folder) => {
+    const traceExporter = new MemoryTraceExporter();
+    const captured = captureIo();
+
+    const exitCode = await runPlanCommand(['plan', folder, '--preview'], captured.io, { ...environment(TRACING_ENV, refusingFetch), traceExporter });
+
+    assert.equal(exitCode, 0, captured.stderr());
+    assert.ok(!captured.stdout().includes('Tracing'), captured.stdout());
+    await flushTracing();
+    assert.deepEqual(traceExporter.getFinishedSpans(), []);
+  });
+});
+
+// ── Where the output goes ────────────────────────────────────────────────────
+
+test('an output that is a link out of the folder is refused before anything is sent or written', async () => {
+  await withDeckFolder(async (folder) => {
+    const digest = await previewDigest(folder);
+    const outside = await mkdtemp(join(tmpdir(), 'briefrender-outside-'));
+    try {
+      await writeFile(join(outside, 'file'), 'not yours');
+      const { fetch, requests } = createFakeAnthropicFetch(() => ({ status: 500 }));
+      const cases: [mode: string[], name: string, target: string][] = [
+        [['--stand-in'], 'plan.json', join(outside, 'file')],
+        [['--stand-in'], 'plan-cost.json', join(outside, 'file')],
+        [['--stand-in'], 'plan.json', join(outside, 'no-such-file')],
+        [['--confirm-cost', digest], 'plan.json', join(outside, 'file')],
+        [['--confirm-cost', digest], 'plan-cost-history.jsonl', join(outside, 'file')],
+        [['--confirm-cost', digest], 'model-replies', outside],
+      ];
+      for (const [mode, name, target] of cases) {
+        await symlink(target, join(folder, name));
+        const captured = captureIo();
+        const exitCode = await runPlanCommand(['plan', folder, ...mode], captured.io, environment(KEY_ENV, fetch));
+        assert.equal(exitCode, 1, `${mode[0]} ${name}`);
+        const sentence = `Cannot write output: ${join(folder, name)} is a link that leads outside the folder, or nowhere; remove that link and run again. Nothing was sent or written.\n`;
+        assert.equal(captured.stderr(), sentence);
+        assert.deepEqual((await readdir(folder)).sort(), ['deck.json', name].sort());
+        await rm(join(folder, name));
+      }
+      assert.equal(requests.length, 0);
+      assert.deepEqual(await readdir(outside), ['file']);
+      assert.equal(await readFile(join(outside, 'file'), 'utf8'), 'not yours');
+    } finally {
+      await rm(outside, { recursive: true, force: true });
+    }
+  });
+});
+
+test('plan.json is replaced whole, never written in place, and keeps its permissions', async () => {
+  await withDeckFolder(async (folder) => {
+    const planPath = join(folder, 'plan.json');
+    await writeFile(planPath, 'the earlier plan');
+    await chmod(planPath, 0o600);
+    // A second name for the same file: writing in place would change it too.
+    await link(planPath, join(folder, 'earlier'));
+    const captured = captureIo();
+    assert.equal(await runPlanCommand(['plan', folder, '--stand-in'], captured.io, environment({}, refusingFetch)), 0, captured.stderr());
+    assert.equal(await readFile(join(folder, 'earlier'), 'utf8'), 'the earlier plan');
+    parseVideoPlan(JSON.parse(await readFile(planPath, 'utf8')));
+    assert.equal((await stat(planPath)).mode & 0o777, 0o600);
+    assert.deepEqual((await readdir(folder)).sort(), ['deck.json', 'earlier', 'plan-cost.json', 'plan.json']);
   });
 });

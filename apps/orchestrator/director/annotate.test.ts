@@ -4,7 +4,7 @@ import type { Deck, VisualElement } from '../../../packages/contracts/src/deck.t
 import { FIXTURE_DECK_NAMES } from '../../media-executor/src/testing/fixture-decks.ts';
 import { createScriptedGateway } from '../gateway/scripted-gateway.ts';
 import type { ScriptedCall } from '../gateway/scripted-gateway.ts';
-import { annotateDeck, featurability } from './annotate.ts';
+import { annotateDeck, featurability, FEATURABILITY_THRESHOLD } from './annotate.ts';
 import { PlanError } from './plan-errors.ts';
 import type { StageSettings } from './plan-settings.ts';
 import { DEFAULT_STAGE_MODELS } from './plan-settings.ts';
@@ -88,6 +88,22 @@ test('featurability follows the reference formula', () => {
   assert.equal(featurability(image), 0.327);
   const equation = elementOf('equation');
   assert.equal(featurability(equation), null);
+});
+
+test('only an element named as backed by facts has its score raised, and only to the threshold', async () => {
+  const small = { x: 0, y: 0, w: 0.1, h: 0.1 };
+  const cases = [
+    { element: elementOf('text', { text: '480', bbox: small }), backed: ['el_1_1'], expected: FEATURABILITY_THRESHOLD },
+    // Large enough to pass by itself: 0.45 * 0.4 + 0.3 = 0.48.
+    { element: elementOf('text', { text: '480' }), backed: ['el_1_1'], expected: 0.48 },
+    { element: elementOf('text', { text: '480', bbox: small }), backed: ['el_9_9'], expected: 0.192 },
+    { element: elementOf('text', { text: '480', bbox: small }), backed: [], expected: 0.192 },
+    { element: elementOf('text', { text: '480', bbox: small }), backed: undefined, expected: 0.192 },
+  ];
+  for (const { element, backed, expected } of cases) {
+    const annotated = await annotateDeck(deckWith(element), createScriptedGateway([]), ANNOTATE_SETTINGS, backed);
+    assert.equal(annotated.elements.el_1_1?.featurability, expected);
+  }
 });
 
 test('a chart with no chart data is refused before anything is sent', async () => {

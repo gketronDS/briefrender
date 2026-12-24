@@ -1,0 +1,892 @@
+[
+  {
+    "deck": "basic-shapes",
+    "scenario": "standard",
+    "report": {
+      "passed": false,
+      "unsupported_claims": [
+        {
+          "scene_id": "scn_01",
+          "claim": "Revenue climbs steadily across the four quarters while cost stays below it in every period and the gap.",
+          "reason": "no evidence_refs and no near-verbatim match to any evidence span"
+        },
+        {
+          "scene_id": "scn_03",
+          "claim": "Revenue climbs steadily across the four quarters while cost stays below it in every period and the gap.",
+          "reason": "no evidence_refs and no near-verbatim match to any evidence span"
+        }
+      ],
+      "questions": [
+        {
+          "question": "What is Region/Region?",
+          "expected": "Region",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_2_3:table_cell:0.0",
+          "scene_id": "scn_02"
+        },
+        {
+          "question": "What is Region/Sales Q1–Q2?",
+          "expected": "Sales Q1–Q2",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_2_3:table_cell:0.1",
+          "scene_id": "scn_02"
+        },
+        {
+          "question": "What is Region?",
+          "expected": "",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_2_3:table_cell:0.2",
+          "scene_id": "scn_02"
+        },
+        {
+          "question": "What is EMEA/Region?",
+          "expected": "EMEA",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_2_3:table_cell:1.0",
+          "scene_id": "scn_02"
+        },
+        {
+          "question": "What is EMEA/Sales Q1–Q2?",
+          "expected": "42",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_2_3:table_cell:1.1",
+          "scene_id": "scn_02"
+        },
+        {
+          "question": "What is EMEA?",
+          "expected": "Zürich",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_2_3:table_cell:1.2",
+          "scene_id": "scn_02"
+        },
+        {
+          "question": "What is APAC/Region?",
+          "expected": "APAC",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_2_3:table_cell:2.0",
+          "scene_id": "scn_02"
+        },
+        {
+          "question": "What is APAC/Sales Q1–Q2?",
+          "expected": "31",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_2_3:table_cell:2.1",
+          "scene_id": "scn_02"
+        },
+        {
+          "question": "What is APAC?",
+          "expected": "—",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_2_3:table_cell:2.2",
+          "scene_id": "scn_02"
+        }
+      ]
+    }
+  },
+  {
+    "deck": "basic-shapes",
+    "scenario": "messy",
+    "report": {
+      "passed": false,
+      "unsupported_claims": [
+        {
+          "scene_id": "scn_01",
+          "claim": "Retry  still wrong.",
+          "reason": "no evidence_refs and no near-verbatim match to any evidence span"
+        },
+        {
+          "scene_id": "scn_02",
+          "claim": "Second scene, fixed.",
+          "reason": "no evidence_refs and no near-verbatim match to any evidence span"
+        },
+        {
+          "scene_id": "scn_02",
+          "claim": "Revenue climbs steadily across the four quarters while cost stays below it in every period and the gap between the two widens toward the end of the year as volumes grow revenue climbs steadily across the four quarters while cost stays below it in every period and the gap between the two widens toward the end of the year as volumes grow revenue climbs steadily across the four quarters while cost stays below it in every period and the gap between the two widens toward the end of the year as volumes grow revenue climbs steadily across the four quarters while cost stays below it in every period and the gap between the two",
+          "reason": "no evidence_refs and no near-verbatim match to any evidence span"
+        }
+      ],
+      "questions": []
+    }
+  },
+  {
+    "deck": "basic-shapes",
+    "scenario": "fallback",
+    "report": {
+      "passed": false,
+      "unsupported_claims": [],
+      "questions": [
+        {
+          "question": "What is Region/Region?",
+          "expected": "Region",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_2_3:table_cell:0.0",
+          "scene_id": "scn_01"
+        },
+        {
+          "question": "What is Region/Sales Q1–Q2?",
+          "expected": "Sales Q1–Q2",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_2_3:table_cell:0.1",
+          "scene_id": "scn_01"
+        },
+        {
+          "question": "What is Region?",
+          "expected": "",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_2_3:table_cell:0.2",
+          "scene_id": "scn_01"
+        },
+        {
+          "question": "What is EMEA/Region?",
+          "expected": "EMEA",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_2_3:table_cell:1.0",
+          "scene_id": "scn_01"
+        },
+        {
+          "question": "What is EMEA/Sales Q1–Q2?",
+          "expected": "42",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_2_3:table_cell:1.1",
+          "scene_id": "scn_01"
+        },
+        {
+          "question": "What is EMEA?",
+          "expected": "Zürich",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_2_3:table_cell:1.2",
+          "scene_id": "scn_01"
+        },
+        {
+          "question": "What is APAC/Region?",
+          "expected": "APAC",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_2_3:table_cell:2.0",
+          "scene_id": "scn_01"
+        },
+        {
+          "question": "What is APAC/Sales Q1–Q2?",
+          "expected": "31",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_2_3:table_cell:2.1",
+          "scene_id": "scn_01"
+        },
+        {
+          "question": "What is APAC?",
+          "expected": "—",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_2_3:table_cell:2.2",
+          "scene_id": "scn_01"
+        }
+      ]
+    }
+  },
+  {
+    "deck": "charts",
+    "scenario": "standard",
+    "report": {
+      "passed": false,
+      "unsupported_claims": [],
+      "questions": [
+        {
+          "question": "What does the x axis measure?",
+          "expected": "Q1",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_1_2:axis:cat0",
+          "scene_id": "scn_01"
+        },
+        {
+          "question": "What does the x axis measure?",
+          "expected": "Q2",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_1_2:axis:cat1",
+          "scene_id": "scn_01"
+        },
+        {
+          "question": "What does the x axis measure?",
+          "expected": "Q3",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_1_2:axis:cat2",
+          "scene_id": "scn_01"
+        },
+        {
+          "question": "What does the x axis measure?",
+          "expected": "Q4",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_1_2:axis:cat3",
+          "scene_id": "scn_01"
+        },
+        {
+          "question": "What was 1?",
+          "expected": "8.0",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_1_2:series:1.0",
+          "scene_id": "scn_01"
+        },
+        {
+          "question": "What was 1?",
+          "expected": "12.5",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_1_2:series:1.1",
+          "scene_id": "scn_01"
+        },
+        {
+          "question": "What was 1?",
+          "expected": "30.0",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_1_2:series:1.3",
+          "scene_id": "scn_01"
+        },
+        {
+          "question": "What does the x axis measure?",
+          "expected": "Jan",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_2_1:axis:cat0",
+          "scene_id": "scn_02"
+        },
+        {
+          "question": "What does the x axis measure?",
+          "expected": "Feb",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_2_1:axis:cat1",
+          "scene_id": "scn_02"
+        },
+        {
+          "question": "What does the x axis measure?",
+          "expected": "Mar",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_2_1:axis:cat2",
+          "scene_id": "scn_02"
+        },
+        {
+          "question": "What does the x axis measure?",
+          "expected": "North",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_2_2:axis:cat0",
+          "scene_id": "scn_02"
+        },
+        {
+          "question": "What does the x axis measure?",
+          "expected": "South",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_2_2:axis:cat1",
+          "scene_id": "scn_02"
+        },
+        {
+          "question": "What does the x axis measure?",
+          "expected": "East",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_2_2:axis:cat2",
+          "scene_id": "scn_02"
+        },
+        {
+          "question": "What does the x axis measure?",
+          "expected": "A",
+          "answered": "A",
+          "correct": true,
+          "span_id": "el_3_2:axis:cat0",
+          "scene_id": "scn_03"
+        },
+        {
+          "question": "What does the x axis measure?",
+          "expected": "B",
+          "answered": "B",
+          "correct": true,
+          "span_id": "el_3_2:axis:cat1",
+          "scene_id": "scn_03"
+        },
+        {
+          "question": "What was 1?",
+          "expected": "1.0",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_3_2:series:1.0",
+          "scene_id": "scn_03"
+        },
+        {
+          "question": "What was 1?",
+          "expected": "3.0",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_3_2:series:1.1",
+          "scene_id": "scn_03"
+        },
+        {
+          "question": "What does the x axis measure?",
+          "expected": "2024",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_3_3:axis:cat0",
+          "scene_id": "scn_03"
+        },
+        {
+          "question": "What does the x axis measure?",
+          "expected": "2025",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_3_3:axis:cat1",
+          "scene_id": "scn_03"
+        },
+        {
+          "question": "What does the x axis measure?",
+          "expected": "Yes",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_3_4:axis:cat0",
+          "scene_id": "scn_03"
+        },
+        {
+          "question": "What does the x axis measure?",
+          "expected": "No",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_3_4:axis:cat1",
+          "scene_id": "scn_03"
+        }
+      ]
+    }
+  },
+  {
+    "deck": "charts",
+    "scenario": "messy",
+    "report": {
+      "passed": false,
+      "unsupported_claims": [
+        {
+          "scene_id": "scn_01",
+          "claim": "Retry  still wrong.",
+          "reason": "no evidence_refs and no near-verbatim match to any evidence span"
+        }
+      ],
+      "questions": [
+        {
+          "question": "What does the x axis measure?",
+          "expected": "A",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_3_2:axis:cat0",
+          "scene_id": "scn_01"
+        },
+        {
+          "question": "What does the x axis measure?",
+          "expected": "B",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_3_2:axis:cat1",
+          "scene_id": "scn_01"
+        },
+        {
+          "question": "What was 1?",
+          "expected": "1.0",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_3_2:series:1.0",
+          "scene_id": "scn_01"
+        },
+        {
+          "question": "What was 1?",
+          "expected": "3.0",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_3_2:series:1.1",
+          "scene_id": "scn_01"
+        },
+        {
+          "question": "What does the x axis measure?",
+          "expected": "2024",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_3_3:axis:cat0",
+          "scene_id": "scn_01"
+        },
+        {
+          "question": "What does the x axis measure?",
+          "expected": "2025",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_3_3:axis:cat1",
+          "scene_id": "scn_01"
+        },
+        {
+          "question": "What does the x axis measure?",
+          "expected": "Yes",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_3_4:axis:cat0",
+          "scene_id": "scn_01"
+        },
+        {
+          "question": "What does the x axis measure?",
+          "expected": "No",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_3_4:axis:cat1",
+          "scene_id": "scn_01"
+        },
+        {
+          "question": "What does the x axis measure?",
+          "expected": "Q1",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_1_2:axis:cat0",
+          "scene_id": "scn_02"
+        },
+        {
+          "question": "What does the x axis measure?",
+          "expected": "Q2",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_1_2:axis:cat1",
+          "scene_id": "scn_02"
+        },
+        {
+          "question": "What does the x axis measure?",
+          "expected": "Q3",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_1_2:axis:cat2",
+          "scene_id": "scn_02"
+        },
+        {
+          "question": "What does the x axis measure?",
+          "expected": "Q4",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_1_2:axis:cat3",
+          "scene_id": "scn_02"
+        },
+        {
+          "question": "What was 1?",
+          "expected": "8.0",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_1_2:series:1.0",
+          "scene_id": "scn_02"
+        },
+        {
+          "question": "What was 1?",
+          "expected": "12.5",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_1_2:series:1.1",
+          "scene_id": "scn_02"
+        },
+        {
+          "question": "What was 1?",
+          "expected": "30.0",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_1_2:series:1.3",
+          "scene_id": "scn_02"
+        }
+      ]
+    }
+  },
+  {
+    "deck": "charts",
+    "scenario": "fallback",
+    "report": {
+      "passed": false,
+      "unsupported_claims": [],
+      "questions": [
+        {
+          "question": "What does the x axis measure?",
+          "expected": "Q1",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_1_2:axis:cat0",
+          "scene_id": "scn_01"
+        },
+        {
+          "question": "What does the x axis measure?",
+          "expected": "Q2",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_1_2:axis:cat1",
+          "scene_id": "scn_01"
+        },
+        {
+          "question": "What does the x axis measure?",
+          "expected": "Q3",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_1_2:axis:cat2",
+          "scene_id": "scn_01"
+        },
+        {
+          "question": "What does the x axis measure?",
+          "expected": "Q4",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_1_2:axis:cat3",
+          "scene_id": "scn_01"
+        },
+        {
+          "question": "What was 1?",
+          "expected": "8.0",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_1_2:series:1.0",
+          "scene_id": "scn_01"
+        },
+        {
+          "question": "What was 1?",
+          "expected": "12.5",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_1_2:series:1.1",
+          "scene_id": "scn_01"
+        },
+        {
+          "question": "What was 1?",
+          "expected": "30.0",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_1_2:series:1.3",
+          "scene_id": "scn_01"
+        },
+        {
+          "question": "What does the x axis measure?",
+          "expected": "Jan",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_2_1:axis:cat0",
+          "scene_id": "scn_02"
+        },
+        {
+          "question": "What does the x axis measure?",
+          "expected": "Feb",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_2_1:axis:cat1",
+          "scene_id": "scn_02"
+        },
+        {
+          "question": "What does the x axis measure?",
+          "expected": "Mar",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_2_1:axis:cat2",
+          "scene_id": "scn_02"
+        },
+        {
+          "question": "What does the x axis measure?",
+          "expected": "North",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_2_2:axis:cat0",
+          "scene_id": "scn_02"
+        },
+        {
+          "question": "What does the x axis measure?",
+          "expected": "South",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_2_2:axis:cat1",
+          "scene_id": "scn_02"
+        },
+        {
+          "question": "What does the x axis measure?",
+          "expected": "East",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_2_2:axis:cat2",
+          "scene_id": "scn_02"
+        },
+        {
+          "question": "What does the x axis measure?",
+          "expected": "A",
+          "answered": "A",
+          "correct": true,
+          "span_id": "el_3_2:axis:cat0",
+          "scene_id": "scn_03"
+        },
+        {
+          "question": "What does the x axis measure?",
+          "expected": "B",
+          "answered": "B",
+          "correct": true,
+          "span_id": "el_3_2:axis:cat1",
+          "scene_id": "scn_03"
+        },
+        {
+          "question": "What was 1?",
+          "expected": "1.0",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_3_2:series:1.0",
+          "scene_id": "scn_03"
+        },
+        {
+          "question": "What was 1?",
+          "expected": "3.0",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_3_2:series:1.1",
+          "scene_id": "scn_03"
+        },
+        {
+          "question": "What does the x axis measure?",
+          "expected": "2024",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_3_3:axis:cat0",
+          "scene_id": "scn_03"
+        },
+        {
+          "question": "What does the x axis measure?",
+          "expected": "2025",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_3_3:axis:cat1",
+          "scene_id": "scn_03"
+        },
+        {
+          "question": "What does the x axis measure?",
+          "expected": "Yes",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_3_4:axis:cat0",
+          "scene_id": "scn_03"
+        },
+        {
+          "question": "What does the x axis measure?",
+          "expected": "No",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_3_4:axis:cat1",
+          "scene_id": "scn_03"
+        }
+      ]
+    }
+  },
+  {
+    "deck": "groups-and-pictures",
+    "scenario": "standard",
+    "report": {
+      "passed": false,
+      "unsupported_claims": [
+        {
+          "scene_id": "scn_01",
+          "claim": "Revenue climbs steadily across the four quarters while cost stays below it in every period and the gap.",
+          "reason": "no evidence_refs and no near-verbatim match to any evidence span"
+        },
+        {
+          "scene_id": "scn_02",
+          "claim": "Revenue climbs steadily across the four quarters while cost stays below it in every period and the gap.",
+          "reason": "no evidence_refs and no near-verbatim match to any evidence span"
+        }
+      ],
+      "questions": []
+    }
+  },
+  {
+    "deck": "groups-and-pictures",
+    "scenario": "messy",
+    "report": {
+      "passed": false,
+      "unsupported_claims": [
+        {
+          "scene_id": "scn_01",
+          "claim": "Retry  still wrong.",
+          "reason": "no evidence_refs and no near-verbatim match to any evidence span"
+        },
+        {
+          "scene_id": "scn_02",
+          "claim": "Second scene, fixed.",
+          "reason": "no evidence_refs and no near-verbatim match to any evidence span"
+        },
+        {
+          "scene_id": "scn_02",
+          "claim": "Revenue climbs steadily across the four quarters while cost stays below it in every period and the gap between the two widens toward the end of the year as volumes grow revenue climbs steadily across the four quarters while cost stays below it in every period and the gap between the two widens toward the end of the year as volumes grow revenue climbs steadily across the four quarters while cost stays below it in every period and the gap between the two widens toward the end of the year as volumes grow revenue climbs steadily across the four quarters while cost stays below it in every period and the gap between the two",
+          "reason": "no evidence_refs and no near-verbatim match to any evidence span"
+        }
+      ],
+      "questions": []
+    }
+  },
+  {
+    "deck": "groups-and-pictures",
+    "scenario": "fallback",
+    "report": {
+      "passed": false,
+      "unsupported_claims": [
+        {
+          "scene_id": "scn_01",
+          "claim": "Revenue climbs steadily across the four quarters while cost stays below it in every period and the gap.",
+          "reason": "no evidence_refs and no near-verbatim match to any evidence span"
+        }
+      ],
+      "questions": []
+    }
+  },
+  {
+    "deck": "real-world-quirks",
+    "scenario": "standard",
+    "report": {
+      "passed": false,
+      "unsupported_claims": [
+        {
+          "scene_id": "scn_02",
+          "claim": "Revenue climbs steadily across the four quarters while cost stays below it in every period and the gap.",
+          "reason": "no evidence_refs and no near-verbatim match to any evidence span"
+        }
+      ],
+      "questions": [
+        {
+          "question": "What does the x axis measure?",
+          "expected": "H1",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_1_2:axis:cat0",
+          "scene_id": "scn_01"
+        },
+        {
+          "question": "What does the x axis measure?",
+          "expected": "H2",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_1_2:axis:cat1",
+          "scene_id": "scn_01"
+        },
+        {
+          "question": "What was 1?",
+          "expected": "3.0",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_1_2:series:1.0",
+          "scene_id": "scn_01"
+        },
+        {
+          "question": "What was 1?",
+          "expected": "5.0",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_1_2:series:1.1",
+          "scene_id": "scn_01"
+        }
+      ]
+    }
+  },
+  {
+    "deck": "real-world-quirks",
+    "scenario": "messy",
+    "report": {
+      "passed": false,
+      "unsupported_claims": [
+        {
+          "scene_id": "scn_01",
+          "claim": "Retry  still wrong.",
+          "reason": "no evidence_refs and no near-verbatim match to any evidence span"
+        }
+      ],
+      "questions": [
+        {
+          "question": "What does the x axis measure?",
+          "expected": "H1",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_1_2:axis:cat0",
+          "scene_id": "scn_02"
+        },
+        {
+          "question": "What does the x axis measure?",
+          "expected": "H2",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_1_2:axis:cat1",
+          "scene_id": "scn_02"
+        },
+        {
+          "question": "What was 1?",
+          "expected": "3.0",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_1_2:series:1.0",
+          "scene_id": "scn_02"
+        },
+        {
+          "question": "What was 1?",
+          "expected": "5.0",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_1_2:series:1.1",
+          "scene_id": "scn_02"
+        }
+      ]
+    }
+  },
+  {
+    "deck": "real-world-quirks",
+    "scenario": "fallback",
+    "report": {
+      "passed": false,
+      "unsupported_claims": [],
+      "questions": [
+        {
+          "question": "What does the x axis measure?",
+          "expected": "H1",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_1_2:axis:cat0",
+          "scene_id": "scn_01"
+        },
+        {
+          "question": "What does the x axis measure?",
+          "expected": "H2",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_1_2:axis:cat1",
+          "scene_id": "scn_01"
+        },
+        {
+          "question": "What was 1?",
+          "expected": "3.0",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_1_2:series:1.0",
+          "scene_id": "scn_01"
+        },
+        {
+          "question": "What was 1?",
+          "expected": "5.0",
+          "answered": "",
+          "correct": false,
+          "span_id": "el_1_2:series:1.1",
+          "scene_id": "scn_01"
+        }
+      ]
+    }
+  }
+]

@@ -14,6 +14,15 @@ export interface PlanSettings {
   jobId: string;
   // How many scene narration requests may be in flight at once.
   narrationConcurrency: number;
+  // The elements that show a recorded fact, which narration must be able to cite (from
+  // deck-facts.json). Absent when there is no such record. It is a setting because it changes
+  // what a run sends: the preview then counts it, and the digest the owner confirms covers it.
+  factBackedElementIds?: string[];
+  // Those of them that are parts of a chart or a code panel, each with the id of its block. A
+  // part can be cited like any other element, but the camera does not visit it, and when a
+  // scene's length is planned a block counts as one element, with all its parts. A code panel's
+  // block id is the code's own element id; a chart is no element, so its block id is a made-up name.
+  blockIdByPartId?: Record<string, string>;
 }
 
 interface DefaultStageModels {

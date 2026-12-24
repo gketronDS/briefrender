@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import type { BBox, VisualElement } from '../../../packages/contracts/src/deck.ts';
 import {
   buildFocusOrder,
+  countForSceneLength,
   deriveTargetDuration,
   paddedBbox,
   sceneDurations,
@@ -77,6 +78,20 @@ test('sceneTargetSeconds is 8, 15 and 45 for 0, 1 and 6 featured elements', () =
 
 test('deriveTargetDuration([1, 2, 4]) is [15, 73]', () => {
   assert.deepStrictEqual(deriveTargetDuration([1, 2, 4]), [15, 73]);
+});
+
+test('countForSceneLength counts a block once, with its parts', () => {
+  // A chart is no element itself, so its block id names none; a code panel is the element 'code'.
+  const blocks = { unit: 'a chart', value: 'a chart', language: 'code' };
+  assert.equal(countForSceneLength(['A', 'B', 'C']), 3);
+  assert.equal(countForSceneLength(['A', 'unit', 'value'], blocks), 2);
+  assert.equal(countForSceneLength(['unit', 'value'], blocks), 1);
+  assert.equal(countForSceneLength(['language', 'code'], blocks), 1);
+  assert.equal(countForSceneLength(['language'], blocks), 1);
+  assert.equal(countForSceneLength(['A'], blocks), 1);
+  assert.equal(countForSceneLength([], blocks), 0);
+  // The reference counts an id that a slide lists twice as two, and names from Object.prototype are ids.
+  assert.equal(countForSceneLength(['A', 'A', 'constructor'], blocks), 3);
 });
 
 test('trimToWordBudget keeps at most the budget of words', () => {

@@ -6,7 +6,7 @@
 import { z } from 'zod';
 import type { Deck, VisualElement } from '../../../packages/contracts/src/deck.ts';
 import type { ModelGateway } from '../gateway/model-gateway.ts';
-import { WORDS_PER_SECOND, sceneIds, sceneTargetSeconds } from './assemble.ts';
+import { WORDS_PER_SECOND, countForSceneLength, sceneIds, sceneTargetSeconds } from './assemble.ts';
 import type { SceneGroup, SceneNarration } from './assemble.ts';
 import { analysisDigest } from './outline.ts';
 import { PlanError } from './plan-errors.ts';
@@ -219,10 +219,12 @@ export async function narrateScene(
   group: SceneGroup,
   outlineText: string,
   settings: StageSettings,
+  blockIdByPartId: Readonly<Record<string, string>> = {},
 ): Promise<SceneNarration> {
   const featured = featuredElementsOf(deck, group);
   const knownRefs = new Set(featured.flatMap((element) => element.evidence.map((span) => span.id)));
-  const prompt = buildNarrationPrompt(deck, group.unitIds, featured, outlineText, provisionalWordBudget(featured.length));
+  const countedElements = countForSceneLength(group.featuredElementIds, blockIdByPartId);
+  const prompt = buildNarrationPrompt(deck, group.unitIds, featured, outlineText, provisionalWordBudget(countedElements));
 
   const firstReply = await requestNarration(gateway, sceneId, prompt, settings);
   const firstResult = collectRefs(firstReply, knownRefs);
@@ -280,7 +282,7 @@ export async function narrateScenes(
       const sceneId = ids[sceneIndex] as string;
       const group = groups[sceneIndex] as SceneGroup;
       try {
-        const narration = await narrateScene(gateway, deck, sceneId, group, outlineText, settings.narration);
+        const narration = await narrateScene(gateway, deck, sceneId, group, outlineText, settings.narration, settings.blockIdByPartId);
         outcomes[sceneIndex] = { status: 'fulfilled', value: narration };
       } catch (error) {
         outcomes[sceneIndex] = { status: 'rejected', reason: error };

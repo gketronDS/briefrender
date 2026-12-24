@@ -1,0 +1,228 @@
+// The `check` command: compares the narration in plan.json with the evidence the plan holds,
+// writes the result into plan.json's `fact_check`, and prints a short report. No model is
+// asked and nothing is sent anywhere. docs/fact-check.md explains the result.
+import { join } from 'node:path';
+import { parseArgs } from 'node:util';
+import { parseDeck } from '../../../packages/contracts/src/deck.ts';
+import type { EvidenceSpan } from '../../../packages/contracts/src/deck.ts';
+import type { CheckSummary, FactQuestion, NarrationFactCheck, StoredFactCheck, UnsupportedClaim } from '../../../packages/contracts/src/fact-check.ts';
+import { LONG_TEXT, printableLine, quoted } from '../../../packages/contracts/src/printable-text.ts';
+import { parseVideoPlan } from '../../../packages/contracts/src/video-plan.ts';
+import type { VideoPlan } from '../../../packages/contracts/src/video-plan.ts';
+import { compareEvidenceWithDeck, findComparisonIssue } from '../../orchestrator/director/evidence-comparison.ts';
+import { closestEvidence, evidenceById } from '../../orchestrator/director/fact-check-claims.ts';
+import { findLimitIssue, findReportIssue } from '../../orchestrator/director/fact-check-limits.ts';
+import type { FactCheckLimitCode } from '../../orchestrator/director/fact-check-limits.ts';
+import { checkPlan } from '../../orchestrator/director/fact-check.ts';
+import { readInputFile, replaceJsonFile } from './check-files.ts';
+import type { InputFileCode } from './check-files.ts';
+import { canBeAnswered, checkedScenes, resultLines, summarize } from './check-summary.ts';
+import type { SceneCheck } from './check-summary.ts';
+import type { CliIo } from './cli.ts';
+import { fileSystemError, planJsonPath } from './plan-files.ts';
+import { withPlanLock } from './plan-lock.ts';
+
+export const CHECK_USAGE_LINE = 'Usage: npm run cli -- check <folder> [--strict]';
+
+const EXIT_OK = 0;
+const EXIT_FAILED = 1;
+const EXIT_USAGE = 2;
+
+// A longer list is in plan.json; the terminal shows the first ones.
+const MAX_ITEMS_SHOWN = 20;
+const CLOSEST_EVIDENCE_SHOWN = 3;
+
+export interface CheckArguments {
+  folder: string;
+  strict: boolean;
+}
+
+export type CheckIssueCode = InputFileCode | FactCheckLimitCode | 'deck_mismatch' | 'plan_unwritable';
+
+export interface CheckIssue {
+  code: CheckIssueCode;
+  message: string;
+}
+
+interface CheckedPlan {
+  plan: VideoPlan;
+  report: NarrationFactCheck;
+  scenes: SceneCheck[];
+  summary: CheckSummary;
+}
+
+// argv is what follows 'check'. A blank folder or an unknown option is bad usage (null).
+export function parseCheckArguments(argv: string[]): CheckArguments | null {
+  let parsed;
+  try {
+    parsed = parseArgs({ args: argv, allowPositionals: true, options: { strict: { type: 'boolean' } } });
+  } catch {
+    return null;
+  }
+  const folder = parsed.positionals[0];
+  if (parsed.positionals.length !== 1 || folder === undefined || folder.trim() === '') {
+    return null;
+  }
+  return { folder, strict: parsed.values.strict === true };
+}
+
+export async function runCheckCommand(argv: string[], io: CliIo): Promise<number> {
+  const args = parseCheckArguments(argv);
+  if (args === null) {
+    io.stderr.write(`${CHECK_USAGE_LINE}\n`);
+    return EXIT_USAGE;
+  }
+
+  // Held from the first read to the rename, so an edit made meanwhile cannot be overwritten.
+  const locked = await withPlanLock(args.folder, () => checkFolder(args.folder));
+  if (!locked.ok) {
+    io.stderr.write(`${locked.issue.message}\n`);
+    return EXIT_FAILED;
+  }
+  const checked = locked.value;
+  if ('issue' in checked) {
+    io.stderr.write(`${checked.issue.message}\n`);
+    return EXIT_FAILED;
+  }
+
+  const { plan, report, scenes, summary } = checked;
+  const lines = [
+    ...sceneTable(scenes),
+    ...claimLines(plan, report.unsupported_claims),
+    ...unstatedFactLines(report.questions),
+    ...resultLines(scenes, summary),
+  ];
+  for (const line of lines) {
+    io.stdout.write(`${line}\n`);
+  }
+  io.stdout.write(`Wrote ${planJsonPath(args.folder)}\n`);
+
+  // Today a report with an unsupported claim never passes, so --strict adds nothing yet. It
+  // states the caller's demand, and keeps it if the pass rule is ever relaxed.
+  const strictFailure = args.strict && report.unsupported_claims.length > 0;
+  return summary.failures.length === 0 && !strictFailure ? EXIT_OK : EXIT_FAILED;
+}
+
+// Reads both files, checks the plan and writes the report into plan.json. A refused input
+// leaves plan.json as it was. The caller holds the plan lock. Exported so that a test can read the refusal's code.
+export async function checkFolder(folder: string): Promise<CheckedPlan | { issue: CheckIssue }> {
+  const deckRead = await readInputFile(join(folder, 'deck.json'), 'deck', 'a deck', parseDeck, { willBeWrittenBack: false });
+  if ('issue' in deckRead) {
+    return deckRead;
+  }
+  const planPath = planJsonPath(folder);
+  const planRead = await readInputFile(planPath, 'plan', 'a video plan', parseVideoPlan, { willBeWrittenBack: true });
+  if ('issue' in planRead) {
+    return planRead;
+  }
+  const deck = deckRead.value;
+  const plan = planRead.value;
+
+  if (plan.deck_id !== deck.id) {
+    const message =
+      `plan.json was made from deck ${quoted(plan.deck_id)}, but deck.json is deck ${quoted(deck.id)}; ` +
+      'run the plan step again on this folder.';
+    return { issue: { code: 'deck_mismatch', message } };
+  }
+  const limitIssue = findLimitIssue(plan) ?? findComparisonIssue(plan, deck);
+  if (limitIssue !== null) {
+    return { issue: limitIssue };
+  }
+
+  const report = checkPlan(plan);
+  const reportIssue = findReportIssue(report);
+  if (reportIssue !== null) {
+    return { issue: reportIssue };
+  }
+
+  const scenes = checkedScenes(plan, report);
+  const comparison = await compareEvidenceWithDeck(plan, deck);
+  const summary = summarize(scenes, report, comparison);
+  const storedReport: StoredFactCheck = { ...report, summary };
+
+  // The JSON read from the file is written back with only `fact_check` replaced: every other
+  // key and value stays, unknown keys too, and no default is filled in. The text is written
+  // anew, so spacing, the spelling of a number (5.0 becomes 5, digits past the 17th are
+  // dropped) and the place of keys that are whole numbers can change, and of a key that
+  // appears twice only the last value was read. `revision` counts edits to the plan and a check is not one: the reference
+  // also saves a new report under the same revision.
+  const planJson = { ...(planRead.raw as Record<string, unknown>), fact_check: storedReport };
+  try {
+    await replaceJsonFile(planPath, planJson);
+  } catch (error) {
+    const fileError = fileSystemError(error);
+    if (fileError === null) throw error;
+    return { issue: { code: 'plan_unwritable', message: `Cannot write output: ${planPath} (${fileError.code})` } };
+  }
+  return { plan, report, scenes, summary };
+}
+
+function sceneTable(scenes: SceneCheck[]): string[] {
+  const rows = [['Scene', 'Claims checked', 'Unsupported', 'Facts stated']];
+  for (const scene of scenes) {
+    const stated = scene.questions.filter((question) => question.correct);
+    rows.push([
+      printableLine(scene.sceneId),
+      scene.citesEvidence ? '0 (cites evidence)' : String(scene.sentencesAudited),
+      String(scene.unsupportedClaims),
+      `${stated.length} of ${scene.questions.length}`,
+    ]);
+  }
+  return alignedRows(rows);
+}
+
+// Pads every column but the last to its widest cell.
+function alignedRows(rows: string[][]): string[] {
+  const columnCount = rows[0]?.length ?? 0;
+  const widths = Array.from({ length: columnCount }, (_, column) => Math.max(...rows.map((row) => row[column]?.length ?? 0)));
+  return rows.map((row) => row.map((cell, column) => cell.padEnd(widths[column] ?? 0)).join('  ').trimEnd());
+}
+
+function claimLines(plan: VideoPlan, claims: UnsupportedClaim[]): string[] {
+  if (claims.length === 0) {
+    return [];
+  }
+  const evidence = evidenceById(plan);
+  const lines = ['', `Unsupported claims: ${claims.length}, each compared with all ${evidence.size} pieces of evidence in the plan`];
+  for (const claim of claims.slice(0, MAX_ITEMS_SHOWN)) {
+    lines.push(`  ${printableLine(claim.scene_id)}: ${quoted(claim.claim, LONG_TEXT)}`);
+    lines.push(...closestEvidenceLines(claim.claim, evidence));
+  }
+  lines.push(...moreLine(claims.length));
+  return lines;
+}
+
+function moreLine(itemCount: number): string[] {
+  const hiddenCount = itemCount - MAX_ITEMS_SHOWN;
+  return hiddenCount > 0 ? [`  and ${hiddenCount} more, listed in plan.json under fact_check`] : [];
+}
+
+// In a scene that cites evidence, an unstated fact is the only trace of a wrong number, so
+// these are shown even when the check passes.
+function unstatedFactLines(questions: FactQuestion[]): string[] {
+  const unstated = questions.filter((question) => !question.correct && canBeAnswered(question));
+  const unanswerableCount = questions.filter((question) => !canBeAnswered(question)).length;
+  const lines: string[] = [];
+  if (unstated.length > 0) {
+    lines.push('', `Facts not stated: ${unstated.length}`);
+    for (const { scene_id: sceneId, question, expected } of unstated.slice(0, MAX_ITEMS_SHOWN)) {
+      lines.push(`  ${printableLine(sceneId)}: ${quoted(question, LONG_TEXT)} expects ${quoted(expected, LONG_TEXT)}`);
+    }
+    lines.push(...moreLine(unstated.length));
+  }
+  if (unanswerableCount > 0) {
+    const reason = 'because the table cell or label is empty or has only punctuation';
+    lines.push('', `Facts that cannot be stated: ${unanswerableCount}, ${reason}. They count as not stated all the same.`);
+  }
+  return lines;
+}
+
+function closestEvidenceLines(claim: string, evidence: ReadonlyMap<string, EvidenceSpan>): string[] {
+  const { claimWords, closest } = closestEvidence(claim, evidence, CLOSEST_EVIDENCE_SHOWN);
+  if (closest.length === 0) {
+    return ['    no evidence shares a word with it'];
+  }
+  return closest.map(({ span, sharedWords }) => {
+    return `    closest: ${printableLine(span.id)} ${quoted(span.text, LONG_TEXT)} (${sharedWords} of ${claimWords} words)`;
+  });
+}

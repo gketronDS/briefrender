@@ -6,7 +6,7 @@ import { z } from 'zod';
 import type { Deck, SourceUnit, VisualElement } from '../../../packages/contracts/src/deck.ts';
 import type { ModelGateway } from '../gateway/model-gateway.ts';
 import { FEATURABILITY_THRESHOLD } from './annotate.ts';
-import { deriveTargetDuration } from './assemble.ts';
+import { countForSceneLength, deriveTargetDuration } from './assemble.ts';
 import type { SceneGroup } from './assemble.ts';
 import type { StageSettings } from './plan-settings.ts';
 import { neutralizePromptTags } from './prompt-safety.ts';
@@ -124,10 +124,17 @@ function unitLines(deck: Deck, unit: SourceUnit, threshold: number): string[] {
 }
 
 // The outline prompt. The video length it asks for comes from how many featurable
-// elements each unit has, before any grouping.
-export function buildOutlinePrompt(deck: Deck, threshold: number = FEATURABILITY_THRESHOLD): string {
+// elements each unit has (a chart or code panel counts once, with its parts), before any grouping.
+export function buildOutlinePrompt(
+  deck: Deck,
+  threshold: number = FEATURABILITY_THRESHOLD,
+  blockIdByPartId: Readonly<Record<string, string>> = {},
+): string {
   const unitsBlock = deck.units.flatMap((unit) => unitLines(deck, unit, threshold)).join('\n');
-  const featuredCounts = deck.units.map((unit) => eligibleElements(deck, unit, threshold).length);
+  const featuredCounts = deck.units.map((unit) => {
+    const eligibleIds = eligibleElements(deck, unit, threshold).map((element) => element.id);
+    return countForSceneLength(eligibleIds, blockIdByPartId);
+  });
   const [shortestSeconds, longestSeconds] = deriveTargetDuration(featuredCounts);
   return fillPromptTemplate(OUTLINE_PROMPT_TEMPLATE, {
     units_block: unitsBlock,
@@ -136,13 +143,18 @@ export function buildOutlinePrompt(deck: Deck, threshold: number = FEATURABILITY
   });
 }
 
-export async function requestOutline(deck: Deck, gateway: ModelGateway, settings: StageSettings): Promise<OutlineReply> {
+export async function requestOutline(
+  deck: Deck,
+  gateway: ModelGateway,
+  settings: StageSettings,
+  blockIdByPartId: Readonly<Record<string, string>> = {},
+): Promise<OutlineReply> {
   const reply = await gateway.sendJson({
     stage: 'outline',
     label: 'outline',
     model: settings.model,
     maxTokens: settings.maxTokens,
-    prompt: buildOutlinePrompt(deck),
+    prompt: buildOutlinePrompt(deck, FEATURABILITY_THRESHOLD, blockIdByPartId),
     schemaName: 'OutlineResponse',
     schema: OutlineReplySchema,
   });

@@ -41,6 +41,14 @@ test('the outline window for the charts deck is 15-73 seconds', async () => {
   assert.ok(prompt.includes('for a 15-73 second video'));
 });
 
+test('chart parts of one slide count as one element in the outline window, and stay featurable', async () => {
+  const deck = await annotatedDeckOf('charts');
+  // Unit 3 has four featurable elements; taken as chart parts they count as one: 15 + 22 + 15.
+  const chartParts = { el_3_1: 'a chart', el_3_2: 'a chart', el_3_3: 'a chart', el_3_4: 'a chart' };
+  const prompt = buildOutlinePrompt(deck, undefined, chartParts);
+  assert.equal(prompt, buildOutlinePrompt(deck).replace('15-73 second', '15-52 second'));
+});
+
 test('buildOutlinePrompt matches the recorded outline prompt of every standard run', async (t) => {
   const deckNames: FixtureDeckName[] = ['basic-shapes', 'charts', 'groups-and-pictures', 'real-world-quirks'];
   for (const deckName of deckNames) {

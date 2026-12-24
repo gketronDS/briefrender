@@ -1,5 +1,6 @@
 // Checks for the installed FFmpeg, and the ffprobe check of an exported video. A missing tool,
 // encoder or filter is a typed failure with one plain sentence; nothing is ever substituted (D18).
+import { REQUIRED_AUDIO_FILTERS } from '../../../packages/render/src/ffmpeg/audio-steps.ts';
 import { REQUIRED_FILTERS } from '../../../packages/render/src/ffmpeg/run-plan.ts';
 import { runNativeProgram } from './native-program.ts';
 import type { ProgramRun } from './native-program.ts';
@@ -26,6 +27,8 @@ export type ExportFailureCode =
   | 'font_mismatch'
   | 'picture_missing'
   | 'picture_outside_job_folder'
+  | 'audio_missing'
+  | 'audio_outside_job_folder'
   | 'work_folder_failed'
   | 'ffmpeg_version_unreadable'
   | 'ffmpeg_failed'
@@ -52,7 +55,7 @@ const FFMPEG_MISSING = 'FFmpeg was not found; install it (for example: sudo apt-
 const FFPROBE_MISSING = 'ffprobe was not found; it comes with FFmpeg, so install FFmpeg or put ffprobe on PATH.';
 
 // The last line of FFmpeg's error output that has text on it, cut to 300 characters.
-function lastErrorLine(stderr: string): string {
+export function lastErrorLine(stderr: string): string {
   const lines = stderr.split('\n').map((line) => line.trim());
   const lastLine = lines.filter((line) => line !== '').at(-1) ?? '(no error output)';
   return lastLine.slice(0, 300);
@@ -102,8 +105,9 @@ async function runFfmpegCheck(tools: FfmpegTools, args: string[]): Promise<{ out
   return { output: run.stdout };
 }
 
-// In this order: ffmpeg -version, the encoder, the filters, then ffprobe -version.
-export async function checkFfmpeg(tools: FfmpegTools, encoder: string): Promise<{ status: 'ready'; build: FfmpegBuild } | ExportFailure> {
+// In this order: ffmpeg -version, the encoders, the filters, then ffprobe -version. The AAC
+// encoder and the audio filters are asked for only when the video has an audio track.
+export async function checkFfmpeg(tools: FfmpegTools, encoder: string, withAudio = false): Promise<{ status: 'ready'; build: FfmpegBuild } | ExportFailure> {
   const version = await runFfmpegCheck(tools, ['-hide_banner', '-version']);
   if ('status' in version) {
     return version;
@@ -114,8 +118,10 @@ export async function checkFfmpeg(tools: FfmpegTools, encoder: string): Promise<
   if ('status' in encoders) {
     return encoders;
   }
-  if (!encoders.output.includes(` ${encoder} `)) {
-    const sentence = `The installed FFmpeg has no ${encoder} encoder, and no other encoder is used instead; install an FFmpeg build that includes ${encoder}.`;
+  const neededEncoders = withAudio ? [encoder, 'aac'] : [encoder];
+  const absentEncoder = neededEncoders.find((name) => !encoders.output.includes(` ${name} `));
+  if (absentEncoder !== undefined) {
+    const sentence = `The installed FFmpeg has no ${absentEncoder} encoder, and no other encoder is used instead; install an FFmpeg build that includes ${absentEncoder}.`;
     return exportFailure('encoder_missing', sentence);
   }
 
@@ -124,7 +130,8 @@ export async function checkFfmpeg(tools: FfmpegTools, encoder: string): Promise<
     return filters;
   }
   const present = listedFilterNames(filters.output);
-  const absent = REQUIRED_FILTERS.filter((name) => !present.has(name));
+  const neededFilters = withAudio ? [...REQUIRED_FILTERS, ...REQUIRED_AUDIO_FILTERS] : REQUIRED_FILTERS;
+  const absent = neededFilters.filter((name) => !present.has(name));
   if (absent.length > 0) {
     const sentence = `The installed FFmpeg lacks the filters ${absent.join(', ')} that this export needs; install a full FFmpeg build (6.1 or later).`;
     return exportFailure('filter_missing', sentence);
@@ -149,6 +156,13 @@ export interface VideoProbe {
   frameRate: string;
   // Counted by decoding (-count_frames), not read from the header.
   frames: number;
+  durationSeconds: number;
+}
+
+export interface AudioProbe {
+  codec: string;
+  sampleRate: number;
+  channels: number;
   durationSeconds: number;
 }
 
@@ -196,6 +210,37 @@ export async function probeVideo(
     frameRate: stream.r_frame_rate ?? '',
     frames: Number(stream.nb_read_frames ?? 0),
     durationSeconds: Number(parsed.format?.duration ?? 0),
+  };
+  return { status: 'probed', probe };
+}
+
+// The exported video's audio stream, from its header. A file with no audio stream is a failure.
+export async function probeAudio(
+  videoPath: string,
+  tools: FfmpegTools,
+  timeoutMs: number,
+): Promise<{ status: 'probed'; probe: AudioProbe } | { status: 'failed'; message: string }> {
+  const entries = 'stream=codec_name,sample_rate,channels,duration';
+  const args = ['-v', 'error', '-select_streams', 'a:0', '-show_entries', entries, '-of', 'json', `file:${videoPath}`];
+  const run = await runNativeProgram(tools.ffprobe, args, { timeoutMs });
+  if (run.outcome !== 'finished') {
+    return { status: 'failed', message: `ffprobe did not read the audio (${run.outcome})` };
+  }
+  let parsed: { streams?: { codec_name?: string; sample_rate?: string; channels?: number; duration?: string }[] };
+  try {
+    parsed = JSON.parse(run.stdout) as typeof parsed;
+  } catch {
+    return { status: 'failed', message: 'ffprobe printed something that is not JSON' };
+  }
+  const stream = parsed.streams?.[0];
+  if (stream === undefined) {
+    return { status: 'failed', message: 'the file has no audio stream' };
+  }
+  const probe: AudioProbe = {
+    codec: stream.codec_name ?? '',
+    sampleRate: Number(stream.sample_rate ?? 0),
+    channels: stream.channels ?? 0,
+    durationSeconds: Number(stream.duration ?? 0),
   };
   return { status: 'probed', probe };
 }

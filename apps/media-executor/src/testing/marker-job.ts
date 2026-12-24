@@ -9,6 +9,7 @@ import type { RenderManifest } from '../../../../packages/contracts/src/render-m
 import { parseVideoPlan } from '../../../../packages/contracts/src/video-plan.ts';
 import { compileManifest, scenePicturePaths } from '../../../../packages/render/src/compile-manifest.ts';
 import type { CompileOptions, PictureSize } from '../../../../packages/render/src/compile-manifest.ts';
+import type { SceneClip } from '../../../../packages/render/src/scene-timing.ts';
 import { loadCaptionFontMetrics } from '../../../../packages/render/src/font-metrics.ts';
 import { readPngSize } from '../slide-images.ts';
 import { writeMarkerPicture } from './markers.ts';
@@ -66,7 +67,7 @@ export async function writeMarkerJob(folder: string): Promise<void> {
 }
 
 // Reads the job back and compiles it the way the render command does.
-export async function compileMarkerJob(folder: string, options: CompileOptions): Promise<RenderManifest> {
+export async function compileMarkerJob(folder: string, options: CompileOptions, clips?: ReadonlyMap<string, SceneClip>): Promise<RenderManifest> {
   const deck = parseDeck(JSON.parse(await readFile(join(folder, 'deck.json'), 'utf8')));
   const plan = parseVideoPlan(JSON.parse(await readFile(join(folder, 'plan.json'), 'utf8')));
   const pictureSizes = new Map<string, PictureSize>();
@@ -76,7 +77,7 @@ export async function compileMarkerJob(folder: string, options: CompileOptions):
       pictureSizes.set(path, size);
     }
   }
-  const result = compileManifest({ deck, plan, pictureSizes, metrics: await loadCaptionFontMetrics(), options });
+  const result = compileManifest({ deck, plan, pictureSizes, metrics: await loadCaptionFontMetrics(), options, clips });
   if (result.status !== 'ready') {
     throw new Error(`the marker job did not compile: ${JSON.stringify(result.issues)}`);
   }

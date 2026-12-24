@@ -9,6 +9,8 @@ import { z } from 'zod';
 
 export const RENDER_MANIFEST_FORMAT = 'briefrender-render-manifest/1';
 export const RENDER_FPS = 30;
+// One scene's audio is at most this long.
+export const MAX_SCENE_AUDIO_MS = 120_000;
 
 const HEX_SHA256 = /^[0-9a-f]{64}$/;
 const HEX_COLOR = /^#[0-9a-f]{6}$/;
@@ -41,13 +43,22 @@ export const ScenePictureSchema = z.strictObject({
   height_px: z.number().int().min(1),
 });
 
+// A scene's narration clip, played from the scene's first frame.
+export const SceneAudioSchema = z.strictObject({
+  // Relative to the job folder, with '/' separators.
+  path: z.string(),
+  sha256: z.string().regex(HEX_SHA256),
+  // The clip's measured length; the scene is at least this long.
+  duration_ms: z.number().int().min(1).max(MAX_SCENE_AUDIO_MS),
+});
+
 export const ManifestSceneSchema = z.strictObject({
   id: z.string(),
   source_unit_id: z.string(),
   // Frame of the whole video on which this scene starts.
   first_frame: frameNumber,
   frame_count: frameCount,
-  // Where the scene's length came from. An open string: 'plan_estimate' today, measured audio later.
+  // Where the scene's length came from. An open string: 'plan_estimate' or 'measured_audio' today.
   timing_source: z.string().min(1),
   picture: ScenePictureSchema,
   // Where the picture sits in the frame (a slide that is not 16:9 is fitted, not squashed).
@@ -56,6 +67,8 @@ export const ManifestSceneSchema = z.strictObject({
     interpolation: z.literal('linear'),
     segments: z.array(CameraSegmentSchema).min(1),
   }),
+  // Absent for a silent scene, and in every manifest written before audio existed.
+  audio: SceneAudioSchema.optional(),
 });
 
 // width_em: the sum of the font's advance widths for the line, divided by its units per em.
@@ -109,6 +122,17 @@ export const ManifestFontSchema = z.strictObject({
   descender_em: z.number().max(0),
 });
 
+// The one audio track of the video: every scene's clip, padded with silence to its scene.
+export const AudioTrackSchema = z.strictObject({
+  codec: z.literal('aac'),
+  // 48,000 samples a second is exactly 1,600 samples a frame, so scenes join with no rounding.
+  sample_rate_hz: z.literal(48_000),
+  channels: z.literal(1),
+  bitrate_kbps: z.number().int().min(1),
+  // Frames added after each clip, before the next scene starts.
+  tail_frames: z.number().int().min(0),
+});
+
 export const RenderManifestSchema = z.strictObject({
   format: z.literal(RENDER_MANIFEST_FORMAT),
   plan_id: z.string(),
@@ -126,12 +150,16 @@ export const RenderManifestSchema = z.strictObject({
     cues: z.array(CueSchema),
   }),
   watermark: WatermarkSchema.nullable(),
+  // Present exactly when some scene has audio; without it the video has no audio stream.
+  audio_track: AudioTrackSchema.optional(),
 });
 
 export type Rect = z.output<typeof RectSchema>;
 export type Viewport = z.output<typeof ViewportSchema>;
 export type CameraSegment = z.output<typeof CameraSegmentSchema>;
 export type ScenePicture = z.output<typeof ScenePictureSchema>;
+export type SceneAudio = z.output<typeof SceneAudioSchema>;
+export type AudioTrack = z.output<typeof AudioTrackSchema>;
 export type ManifestScene = z.output<typeof ManifestSceneSchema>;
 export type CueLine = z.output<typeof CueLineSchema>;
 export type Cue = z.output<typeof CueSchema>;
@@ -205,12 +233,35 @@ function checkCueSpans(manifest: RenderManifest): void {
   });
 }
 
+function checkAudio(manifest: RenderManifest): void {
+  let someSceneHasAudio = false;
+  for (const scene of manifest.scenes) {
+    if (scene.audio === undefined) {
+      continue;
+    }
+    someSceneHasAudio = true;
+    // Compared as whole numbers (milliseconds times frames a second), so nothing is rounded.
+    const audioIsLonger = scene.audio.duration_ms * RENDER_FPS > scene.frame_count * 1000;
+    if (audioIsLonger) {
+      broken(`scene ${scene.id}'s audio lasts longer than its ${scene.frame_count} frames`);
+    }
+  }
+  const hasTrack = manifest.audio_track !== undefined;
+  if (someSceneHasAudio && !hasTrack) {
+    broken('a scene has audio but there is no audio_track');
+  }
+  if (hasTrack && !someSceneHasAudio) {
+    broken('there is an audio_track but no scene has audio');
+  }
+}
+
 // The rules a schema cannot say: spans fill the video exactly. Throws Error('manifest: <rule>')
-// for the first broken rule, checking scenes, then camera segments, then cues.
+// for the first broken rule, checking scenes, then camera segments, then cues, then audio.
 export function checkManifestSpans(manifest: RenderManifest): void {
   checkSceneSpans(manifest);
   checkCameraSpans(manifest);
   checkCueSpans(manifest);
+  checkAudio(manifest);
 }
 
 export function parseRenderManifest(raw: unknown): RenderManifest {

@@ -178,7 +178,8 @@ test('usage errors exit 2', async () => {
 });
 
 test('parseRenderArguments defaults to 1080p with captions burned in', () => {
-  assert.deepStrictEqual(parseRenderArguments(['job']), { folder: 'job', size: '1080p', burnedCaptions: true, watermarkText: null });
+  assert.deepStrictEqual(parseRenderArguments(['job']), { folder: 'job', size: '1080p', burnedCaptions: true, watermarkText: null, noVoice: false });
+  assert.equal(parseRenderArguments(['job', '--no-voice'])?.noVoice, true);
 });
 
 test('a missing plan.json is Cannot read plan', async () => {

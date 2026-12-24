@@ -22,6 +22,13 @@ These files are what the Python reference produced for each fixture deck. The st
 - `<deck>.<scenario>.json`: one run of the reference's `annotate_deck` and `plan_deck` (`job_id` is `parity`). It holds `calls` (every gateway call in order), `annotated_deck` and `video_plan`.
 - `function-cases.json`: results of the reference's own planning functions for fixed inputs.
 - `python-text-cases.json`: results of the Python built-ins and helpers whose text behaviour the TypeScript must copy (`repr`, `json.dumps`, `round`, `format`, `str.split`, and so on).
+- `plan-edit-cases.json`: results of the reference's `update_plan` for accepted and refused edits. Written by its own script, `record_plan_edit_reference.py`; see "Plan edits" below.
+
+The fact check has its own three files, written by `record_fact_check_reference.py` (also not committed, run the same way with this folder as its only argument). It reads the twelve runs above and runs the reference's `check_plan` with no gateway:
+
+- `fact-check-runs.json`: the report for each of the twelve recorded plans, as `{deck, scenario, report}`.
+- `fact-check-cases.json`: the report for small made-up plans, as `{name, plan, report}`; the name says which rule the plan is about.
+- `fact-check-text-cases.json`: results of the reference's `_numbers_in` and `_norm`, as `{function, input, output}`.
 
 ## Scenarios
 
@@ -35,7 +42,7 @@ Each `prompt` is exactly what the reference passed to its gateway. The reference
 
 ## Never edit by hand
 
-All files are written together by one run of the script. To change one, change the script and regenerate every file; a second run into another folder must produce no difference (`diff -r`).
+All files of a script are written together by one run of it: the twelve runs and the two case files by the first, `plan-edit-cases.json` and the three fact-check files each by its own. To change one, change its script and regenerate every file of that script; a second run into another folder must produce no difference (`diff -r`).
 
 ## Case shapes
 
@@ -67,3 +74,11 @@ The case files are lists of `{function, input, output}`. **Number rule: every JS
 | `_verbatim` | 5 | any JSON value (numbers are floats) | string (`str(v)` unless `v` is a string) |
 
 The recording script fails if a number that should be a float is written as an int.
+
+## Plan edits
+
+`plan-edit-cases.json` is written by `record_plan_edit_reference.py` (Python, not committed, kept next to the script above), run the same way with this folder and the output file as its two arguments. It reads `basic-shapes.standard.json` and drives the reference's `update_plan` against an in-memory store. Running it again must give the same bytes.
+
+- `plans`: the two plans the cases start from. `plain` is the recorded `basic-shapes.standard` plan; `checked` is that plan at revision 3 with a voice, a fact check, measured narration audio and unknown fields.
+- `cases`: `name`, `plan` (a key of `plans`), `earlier_edits` (applied first), then the edit itself (`base_revision`, `ops`) and its `outcome`.
+- `outcome.status` is `edited` (with only the top-level fields and scenes that changed), `invalid_ops`, or `conflict` (with the plan's `current_revision`).

@@ -47,10 +47,28 @@ export interface AssemblyInput {
   narrations: SceneNarration[];
   jobId: string;
   voiceId: string | null;
+  // Its keys are elements the camera does not visit (see PlanSettings). Not in the reference.
+  blockIdByPartId?: Readonly<Record<string, string>>;
 }
 
 function clamp(value: number, lowest: number, highest: number): number {
   return Math.min(highest, Math.max(lowest, value));
+}
+
+// How many elements the featured ones count as when a scene's length is planned: a chart or a
+// code panel counts once, with all its parts, because it is one thing to talk about. Without
+// parts this is the reference's count.
+export function countForSceneLength(
+  featuredElementIds: readonly string[],
+  blockIdByPartId: Readonly<Record<string, string>> = {},
+): number {
+  // A Map, so an id such as 'constructor' is not read from Object.prototype.
+  const blockIds = new Map(Object.entries(blockIdByPartId));
+  const wholeElementIds = featuredElementIds.filter((elementId) => !blockIds.has(elementId));
+  const blocksWithParts = new Set(featuredElementIds.flatMap((elementId) => blockIds.get(elementId) ?? []));
+  // A code panel that is featured itself is already among the whole elements.
+  const uncountedBlocks = [...blocksWithParts].filter((blockId) => !wholeElementIds.includes(blockId));
+  return wholeElementIds.length + uncountedBlocks.length;
 }
 
 // Speaking time for one scene: a baseline plus time per featured element, clamped to
@@ -212,11 +230,12 @@ export function assembleVideoPlan(input: AssemblyInput): VideoPlan {
   const ids = sceneIds(groups.length);
   const wordCounts = narrations.map((narration) => pythonSplitWhitespace(narration.text).length);
   const durations = sceneDurations(wordCounts);
+  const partIds = new Set(Object.keys(input.blockIdByPartId ?? {}));
 
   const scenes: Scene[] = groups.map((group, index) => {
     const narration = narrations[index] as SceneNarration;
     const duration = durations[index] as number;
-    return buildScene(deck, ids[index] as string, group, narration, duration);
+    return buildScene(deck, ids[index] as string, group, narration, duration, partIds);
   });
 
   // Every featured element, keyed by id, in scene order (a repeated id keeps its first place).
@@ -247,9 +266,19 @@ export function assembleVideoPlan(input: AssemblyInput): VideoPlan {
   return VideoPlanSchema.parse(payload);
 }
 
-function buildScene(deck: Deck, sceneId: string, group: SceneGroup, narration: SceneNarration, duration: number): Scene {
+function buildScene(
+  deck: Deck,
+  sceneId: string,
+  group: SceneGroup,
+  narration: SceneNarration,
+  duration: number,
+  partIds: ReadonlySet<string>,
+): Scene {
   const budgetWords = pythonRoundToInt(duration * WORDS_PER_SECOND);
-  const featured = group.featuredElementIds.map((elementId) => elementOf(deck, elementId));
+  // Parts are small, and a chart's are spread over the slide, so visiting each one would hide
+  // the others. A slide with nothing else to visit is held in full frame.
+  const visitedIds = group.featuredElementIds.filter((elementId) => !partIds.has(elementId));
+  const visited = visitedIds.map((elementId) => elementOf(deck, elementId));
   const primaryUnit = unitOf(deck, group.unitIds[0] as string);
   return {
     id: sceneId,
@@ -263,7 +292,7 @@ function buildScene(deck: Deck, sceneId: string, group: SceneGroup, narration: S
       duration: null,
       audio: null,
     },
-    focus_order: buildFocusOrder(featured, duration),
+    focus_order: buildFocusOrder(visited, duration),
     duration,
   };
 }

@@ -8,11 +8,13 @@
 // its cause or a stack trace, which could carry request details.
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import * as z from 'zod';
+import type { SpanExporter } from '@opentelemetry/sdk-trace-node';
 import { parseDeck } from '../../../packages/contracts/src/deck.ts';
 import type { Deck } from '../../../packages/contracts/src/deck.ts';
+import { printableSentence } from '../../../packages/contracts/src/printable-text.ts';
 import { planNotes } from '../../../packages/contracts/src/video-plan.ts';
 import type { VideoPlan } from '../../../packages/contracts/src/video-plan.ts';
+import { outsideLinkRefusal } from '../../media-executor/src/job-files.ts';
 import { runDirector, tracingVariablesSet } from '../../orchestrator/director/director-graph.ts';
 import type { DirectorStep } from '../../orchestrator/director/director-graph.ts';
 import { FREE_STAND_IN_NOTE, createFreeStandInGateway } from '../../orchestrator/director/free-stand-in.ts';
@@ -24,7 +26,10 @@ import type { RunPreview } from '../../orchestrator/director/preview.ts';
 import { createAnthropicGateway } from '../../orchestrator/gateway/anthropic-gateway.ts';
 import { withBudgetGuard } from '../../orchestrator/gateway/budget-guard.ts';
 import type { BudgetGuardCount, BudgetGuardedGateway } from '../../orchestrator/gateway/budget-guard.ts';
+import type { RunTracing } from '../../orchestrator/gateway/langfuse-run.ts';
+import { readTracingSettings, startTracing } from '../../orchestrator/gateway/langfuse-setup.ts';
 import { GatewayError } from '../../orchestrator/gateway/model-gateway.ts';
+import type { ModelGateway } from '../../orchestrator/gateway/model-gateway.ts';
 import { PRICE_TABLE } from '../../orchestrator/gateway/model-prices.ts';
 import { withReplyCache } from '../../orchestrator/gateway/reply-cache.ts';
 import {
@@ -36,13 +41,16 @@ import {
 } from '../../orchestrator/gateway/usage-ledger.ts';
 import type { ModelCallRecord } from '../../orchestrator/gateway/usage-ledger.ts';
 import type { CliIo } from './cli.ts';
+import { firstProblem } from './input-problem.ts';
 import { PLAN_USAGE_LINE, firstUnpricedModel, parsePlanArguments } from './plan-arguments.ts';
 import type { PlanArguments } from './plan-arguments.ts';
+import { withFactBackedElements } from './plan-facts.ts';
 import {
   REPLY_CACHE_FOLDER,
   appendJsonLine,
   costFileJson,
   fileSystemError,
+  findPlanOutputLink,
   findUnwritablePlace,
   planCostHistoryPath,
   planCostJsonPath,
@@ -51,6 +59,7 @@ import {
   writeJsonFile,
 } from './plan-files.ts';
 import type { ApprovedRun } from './plan-files.ts';
+import { withPlanLock } from './plan-lock.ts';
 
 // The signals that interrupt a paid run.
 export type InterruptSignal = 'SIGINT' | 'SIGTERM' | 'SIGHUP';
@@ -70,6 +79,9 @@ export interface PlanEnvironment {
   // main.ts passes one built on `process`; tests pass a fake and fire it themselves.
   // Without it a paid run cannot be interrupted cleanly, as before.
   onInterrupt?: (listener: (signal: InterruptSignal) => void) => () => void;
+  // Where a traced run's spans go instead of the Langfuse server named in `env`. Only
+  // tests set it, to keep them in memory. The caller sends the spans with flushTracing().
+  traceExporter?: SpanExporter;
 }
 
 const EXIT_OK = 0;
@@ -97,6 +109,10 @@ function environmentRefusal(args: PlanArguments, env: PlanEnvironment['env']): s
   const tracingVariable = tracingVariablesSet(env)[0];
   if (tracingVariable !== undefined) {
     return `LangSmith tracing is turned on (${tracingVariable}), which would send the deck's text to LangSmith. Unset it and run again.`;
+  }
+  const tracing = readTracingSettings(env);
+  if (tracing.kind === 'refused') {
+    return tracing.refusal.message;
   }
   if (args.mode.kind === 'stand-in') {
     return null;
@@ -130,20 +146,8 @@ async function readDeckFolder(folder: string): Promise<Deck | string> {
   try {
     return parseDeck(JSON.parse(deckText));
   } catch (error) {
-    return `Cannot read deck: ${deckPath} is not a deck (${whyNotADeck(error)})`;
+    return `Cannot read deck: ${deckPath} is not a deck (${firstProblem(error)})`;
   }
-}
-
-function whyNotADeck(error: unknown): string {
-  if (error instanceof z.ZodError) {
-    const firstIssue = error.issues[0];
-    const issuePath = firstIssue?.path.join('.') ?? '';
-    return `${issuePath === '' ? '(top level)' : issuePath}: ${firstIssue?.message ?? 'invalid'}`;
-  }
-  if (error instanceof SyntaxError) {
-    return 'not valid JSON';
-  }
-  return error instanceof Error ? error.message : 'unreadable';
 }
 
 function settingsFor(deck: Deck, args: PlanArguments): PlanSettings {
@@ -154,9 +158,9 @@ function settingsFor(deck: Deck, args: PlanArguments): PlanSettings {
   return settings;
 }
 
-// An error's message only (see the top of this file).
+// An error's message only (see the top of this file). It can come from a library.
 function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : 'an unexpected error';
+  return error instanceof Error ? printableSentence(error.message) : 'an unexpected error';
 }
 
 // The preview, or the plain sentence that refuses the deck (too large, unsafe, unsupported).
@@ -230,6 +234,22 @@ async function writeOutputFile(io: CliIo, path: string, value: unknown, how: 're
   }
 }
 
+// ── Tracing ──────────────────────────────────────────────────────────────────
+
+// Starts tracing this run and says so, or returns null when tracing is off.
+async function startRunTracing(io: CliIo, environment: PlanEnvironment): Promise<RunTracing | null> {
+  const tracing = await startTracing(environment.env, environment.traceExporter);
+  if (tracing !== null) {
+    io.stdout.write(`${tracing.startLine}\n`);
+  }
+  return tracing;
+}
+
+// Outermost, so replies from the cache are traced too (see gateway/tracing.ts).
+function tracedGateway(gateway: ModelGateway, tracing: RunTracing | null): ModelGateway {
+  return tracing === null ? gateway : tracing.traceGateway(gateway);
+}
+
 // ── The three modes ──────────────────────────────────────────────────────────
 
 async function runPreviewMode(args: PlanArguments, deck: Deck, settings: PlanSettings, io: CliIo): Promise<number> {
@@ -242,13 +262,20 @@ async function runPreviewMode(args: PlanArguments, deck: Deck, settings: PlanSet
   return EXIT_OK;
 }
 
-async function runStandInMode(args: PlanArguments, deck: Deck, settings: PlanSettings, io: CliIo): Promise<number> {
+async function runStandInMode(
+  args: PlanArguments,
+  deck: Deck,
+  settings: PlanSettings,
+  io: CliIo,
+  environment: PlanEnvironment,
+): Promise<number> {
   const ledger = createUsageLedger();
-  const gateway = withUsageLedger(createFreeStandInGateway(), ledger);
+  const tracing = await startRunTracing(io, environment);
+  const gateway = tracedGateway(withUsageLedger(createFreeStandInGateway(), ledger), tracing);
 
   let plan: VideoPlan;
   try {
-    plan = await runDirector(deck, gateway, settings, printStepDone(io));
+    plan = await runDirector(deck, gateway, settings, printStepDone(io), tracing?.callbacks);
   } catch (error) {
     io.stderr.write(`Plan failed: ${messageOf(error)}\n`);
     return EXIT_FAILED;
@@ -310,13 +337,15 @@ async function runConfirmedMode(
 
   // From the inside out: the Anthropic client; the budget guard, which refuses any request
   // past the approved count or cost; the reply cache, outside the guard so a cached reply
-  // uses none of the budget; the ledger, which records every call including cached ones.
+  // uses none of the budget; the ledger, which records every call including cached ones;
+  // tracing, when it is on.
   const approved: ApprovedRun = { digest: preview.digest, maxRequests: preview.maxRequests, maxCostUsd: preview.maxCostUsd };
   const ledger = createUsageLedger();
+  const tracing = await startRunTracing(io, environment);
   const anthropic = createAnthropicGateway({ apiKey, fetch: environment.fetch });
   const guarded = withBudgetGuard(anthropic, { maxRequests: approved.maxRequests, maxCostUsd: approved.maxCostUsd });
   const cached = withReplyCache(guarded, join(args.folder, REPLY_CACHE_FOLDER));
-  const gateway = withUsageLedger(cached, ledger);
+  const gateway = tracedGateway(withUsageLedger(cached, ledger), tracing);
 
   // The listener stays registered until both cost files are written, so a second signal
   // arriving with the first (a closed terminal often sends SIGHUP and SIGTERM together)
@@ -326,7 +355,7 @@ async function runConfirmedMode(
   const interruptions = listenForInterruptions(guarded, environment.onInterrupt);
   try {
     const outcome = await Promise.race([
-      directorOutcome(runDirector(deck, gateway, settings, printStepDone(io))),
+      directorOutcome(runDirector(deck, gateway, settings, printStepDone(io), tracing?.callbacks)),
       interruptions.interrupted,
     ]);
 
@@ -440,13 +469,29 @@ export async function runPlanCommand(argv: string[], io: CliIo, environment: Pla
     return EXIT_FAILED;
   }
   // The job id is the deck id, so the plan id is plan_<deck id>.
-  const settings = settingsFor(deck, args);
+  const settings = await withFactBackedElements(settingsFor(deck, args), deck, args.folder, io);
 
   if (args.mode.kind === 'preview') {
     return runPreviewMode(args, deck, settings, io);
   }
-  if (args.mode.kind === 'stand-in') {
-    return runStandInMode(args, deck, settings, io);
+
+  // Both other modes write into the folder. Each refusal here comes before the first request.
+  const { mode } = args;
+  const outsideLink = await findPlanOutputLink(args.folder, mode.kind);
+  if (outsideLink !== null) {
+    io.stderr.write(`${outsideLinkRefusal(outsideLink, 'sent or written')}\n`);
+    return EXIT_FAILED;
   }
-  return runConfirmedMode(args, args.mode.digest, deck, settings, io, environment);
+  // The lock is taken before the first request, so a run is refused while it still costs
+  // nothing, and held until everything is written.
+  const locked = await withPlanLock(args.folder, () => {
+    return mode.kind === 'stand-in'
+      ? runStandInMode(args, deck, settings, io, environment)
+      : runConfirmedMode(args, mode.digest, deck, settings, io, environment);
+  });
+  if (!locked.ok) {
+    io.stderr.write(`${locked.issue.message}\n`);
+    return EXIT_FAILED;
+  }
+  return locked.value;
 }

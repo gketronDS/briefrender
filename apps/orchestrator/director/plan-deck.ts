@@ -21,8 +21,8 @@ export function checkPlanInputs(deck: Deck, settings: PlanSettings): void {
 export async function planDeck(deck: Deck, gateway: ModelGateway, settings: PlanSettings): Promise<VideoPlan> {
   checkPlanInputs(deck, settings);
 
-  const annotatedDeck = await annotateDeck(deck, gateway, settings.annotate);
-  const outlineReply = await requestOutline(annotatedDeck, gateway, settings.outline);
+  const annotatedDeck = await annotateDeck(deck, gateway, settings.annotate, settings.factBackedElementIds);
+  const outlineReply = await requestOutline(annotatedDeck, gateway, settings.outline, settings.blockIdByPartId);
   const groups = normalizeSceneGroups(annotatedDeck, outlineReply);
   const narrations = await narrateScenes(gateway, annotatedDeck, groups, outlineReply.outline, settings);
 
@@ -32,6 +32,7 @@ export async function planDeck(deck: Deck, gateway: ModelGateway, settings: Plan
     outline: outlineReply.outline,
     narrations,
     jobId: settings.jobId,
+    blockIdByPartId: settings.blockIdByPartId,
     // Voice is chosen in a later step.
     voiceId: null,
   });

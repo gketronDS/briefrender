@@ -1,0 +1,142 @@
+// Reading and writing the files of the `check` command, with one plain sentence for every
+// file that cannot be used.
+import { randomBytes } from 'node:crypto';
+import { chmod, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { firstProblem } from './input-problem.ts';
+import { fileSystemError } from './plan-files.ts';
+
+// A deck.json or plan.json of a real deck is a few megabytes at most: pictures are files of
+// their own. Reading a file as JSON takes many times its size in memory.
+export const MAX_INPUT_BYTES = 8 * 1024 * 1024;
+const MAX_INPUT_MEGABYTES = MAX_INPUT_BYTES / (1024 * 1024);
+// Deeper than any real file. It keeps the recursive steps after it (writing the JSON back,
+// naming a nested label) from running out of stack.
+const MAX_JSON_DEPTH = 100;
+// Objects, lists, texts and numbers together. The most evidence a plan can hold is about
+// 160,000 values. The schema reports every wrong one, so millions could use up the memory.
+const MAX_JSON_VALUES = 300_000;
+
+export type InputFileCode = 'file_unreadable' | 'file_too_large' | 'file_invalid';
+
+export interface InputFileIssue {
+  code: InputFileCode;
+  message: string;
+}
+
+export interface InputFile<T> {
+  // The JSON as it was in the file, and the checked value read from it.
+  raw: unknown;
+  value: T;
+}
+
+// Reads one JSON input. `label` is 'deck' or 'plan', and `kind` completes "is not ...".
+export async function readInputFile<T>(
+  path: string,
+  label: string,
+  kind: string,
+  parse: (raw: unknown) => T,
+  options: { willBeWrittenBack: boolean },
+): Promise<InputFile<T> | { issue: InputFileIssue }> {
+  let text: string;
+  try {
+    const status = await stat(path);
+    if (!status.isFile()) {
+      return { issue: { code: 'file_unreadable', message: `Cannot read ${label}: ${path} is not a file` } };
+    }
+    if (status.size > MAX_INPUT_BYTES) {
+      const message = `Cannot read ${label}: ${path} is larger than ${MAX_INPUT_MEGABYTES} MB`;
+      return { issue: { code: 'file_too_large', message } };
+    }
+    text = await readFile(path, 'utf8');
+  } catch (error) {
+    const fileError = fileSystemError(error);
+    if (fileError === null) throw error;
+    return { issue: { code: 'file_unreadable', message: `Cannot read ${label}: ${path} (${fileError.code})` } };
+  }
+
+  const invalid = (problem: string): { issue: InputFileIssue } => {
+    return { issue: { code: 'file_invalid', message: `Cannot read ${label}: ${path} is not ${kind} (${problem})` } };
+  };
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    return invalid('not valid JSON');
+  }
+  const valueProblem = findUnusableValue(raw);
+  if (valueProblem !== null) {
+    return invalid(valueProblem);
+  }
+  const inexactInteger = options.willBeWrittenBack ? findInexactInteger(raw) : null;
+  if (inexactInteger !== null) {
+    return invalid(`it holds the whole number ${inexactInteger}, which is too large to be kept exactly`);
+  }
+  try {
+    return { raw, value: parse(raw) };
+  } catch (error) {
+    return invalid(firstProblem(error));
+  }
+}
+
+// What JSON.parse accepts and the steps after it cannot handle: too many values, extreme
+// nesting, and a number such as 1e999, which is read as Infinity and written as null.
+function findUnusableValue(raw: unknown): string | null {
+  let currentLevel: unknown[] = [raw];
+  let valueCount = 1;
+  for (let depth = 0; currentLevel.length > 0; depth += 1) {
+    if (depth > MAX_JSON_DEPTH) {
+      return `nested more than ${MAX_JSON_DEPTH} levels deep`;
+    }
+    const nextLevel: unknown[] = [];
+    for (const value of currentLevel) {
+      if (typeof value === 'number' && !Number.isFinite(value)) {
+        return 'it holds a number that is too large';
+      }
+      if (typeof value === 'object' && value !== null) {
+        for (const member of Object.values(value)) {
+          nextLevel.push(member);
+        }
+        if (valueCount + nextLevel.length > MAX_JSON_VALUES) {
+          return `it holds more than ${MAX_JSON_VALUES} values`;
+        }
+      }
+    }
+    valueCount += nextLevel.length;
+    currentLevel = nextLevel;
+  }
+  return null;
+}
+
+// The first whole number beyond 9,007,199,254,740,991, or null. JSON.parse rounds such a
+// number to the nearest one it can hold, so writing it back could change its last digits.
+// Call it after findUnusableValue, which has bounded the nesting.
+function findInexactInteger(value: unknown): number | null {
+  if (typeof value === 'number') {
+    return Number.isInteger(value) && !Number.isSafeInteger(value) ? value : null;
+  }
+  if (typeof value !== 'object' || value === null) {
+    return null;
+  }
+  for (const member of Object.values(value)) {
+    const found = findInexactInteger(member);
+    if (found !== null) {
+      return found;
+    }
+  }
+  return null;
+}
+
+// Written under a temporary name and renamed, so a reader never sees half a file and a
+// failed write leaves the earlier file whole. The new file gets the permissions of the one it
+// replaces; until then only the owner can read it.
+export async function replaceJsonFile(path: string, value: unknown): Promise<void> {
+  const temporaryPath = `${path}.${randomBytes(6).toString('hex')}.tmp`;
+  try {
+    const permissionBits = (await stat(path)).mode & 0o777;
+    await writeFile(temporaryPath, JSON.stringify(value, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
+    await chmod(temporaryPath, permissionBits);
+    await rename(temporaryPath, path);
+  } finally {
+    await rm(temporaryPath, { force: true });
+  }
+}

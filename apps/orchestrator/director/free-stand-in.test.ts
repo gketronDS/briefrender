@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { Deck, SourceUnit } from '../../../packages/contracts/src/deck.ts';
+import type { Deck, SourceUnit, VisualElement } from '../../../packages/contracts/src/deck.ts';
 import { VideoPlanSchema } from '../../../packages/contracts/src/video-plan.ts';
 import type { VideoPlan } from '../../../packages/contracts/src/video-plan.ts';
 import { FIXTURE_DECK_NAMES } from '../../media-executor/src/testing/fixture-decks.ts';
 import { ZERO_USAGE } from '../gateway/model-gateway.ts';
 import type { JsonRequest, ModelGateway, TextRequest, TokenUsage } from '../gateway/model-gateway.ts';
 import { annotateDeck } from './annotate.ts';
+import { checkPlan } from './fact-check.ts';
 import { createFreeStandInGateway } from './free-stand-in.ts';
 import { NarrationReplySchema, buildNarrationPrompt } from './narrate.ts';
 import { OutlineReplySchema, buildOutlinePrompt, eligibleElements } from './outline.ts';
@@ -59,6 +60,12 @@ test('the free stand-in plans every fixture deck with no model', async (t) => {
       for (const ref of citedRefs(plan)) {
         assert.ok(knownIds.has(ref), `the plan cites ${ref}, which no element has`);
       }
+      // A slide with nothing to quote gets no words, because words with no evidence are an
+      // unsupported claim to the fact check.
+      for (const scene of plan.scenes) {
+        assert.equal(scene.narration.text === '', scene.narration.evidence_refs.length === 0, scene.id);
+      }
+      assert.deepEqual((await checkPlan(plan)).unsupported_claims, []);
       assert.ok(plan.outline.startsWith('Free stand-in plan'));
       assert.ok(usages.length > 0);
       for (const usage of usages) {
@@ -167,4 +174,67 @@ test('it is deterministic', async () => {
   const second = await planWithFreeStandIn(deck);
 
   assert.deepStrictEqual(first, second);
+});
+
+// A narration request with these evidence texts, through the real prompt builder.
+async function standInSentences(evidenceTexts: string[]) {
+  const deck = await readInputDeck('charts');
+  const element = Object.values(deck.elements)[0] as VisualElement;
+  const evidence = evidenceTexts.map((text, index) => ({ id: `span:${index}`, kind: 'text', text, locator: {} }));
+  const reply = await createFreeStandInGateway().sendJson({
+    stage: 'narration',
+    label: 'scn_01',
+    model: 'free',
+    maxTokens: 2048,
+    prompt: buildNarrationPrompt(deck, [], [{ ...element, evidence }], 'Outline.', 100),
+    schemaName: 'NarrationResponse',
+    schema: NarrationReplySchema,
+  });
+  return reply.value.sentences;
+}
+
+test('the free stand-in leaves out characters the caption font cannot draw, and the spaces around them', async () => {
+  const sentences = await standInSentences(['a ─│ b \u{1F680}', '\u{1F680}', 'two  spaces — Привет €15']);
+  assert.deepStrictEqual(sentences, [
+    { text: 'The slide shows a b.', evidence_refs: ['span:0'] },
+    { text: 'The slide shows text that captions cannot show.', evidence_refs: ['span:1'] },
+    // Nothing was left out here, so the text is quoted exactly.
+    { text: 'The slide shows two  spaces — Привет €15.', evidence_refs: ['span:2'] },
+  ]);
+});
+
+test('a slide without evidence gets no narration', async () => {
+  assert.deepStrictEqual(await standInSentences([]), []);
+});
+
+test('a word is left out whole when leaving out one character would join two digits', async () => {
+  const sentences = await standInSentences(['up 3\u22154 of 12\u{1F680}\u{1F680}5.5 users', '3\u{1F680}4', 'Q\u{1F680}4 a1\u{1F680}b 7\u{1F680}']);
+  assert.deepStrictEqual(sentences.map((sentence) => sentence.text), [
+    'The slide shows up of users.',
+    'The slide shows text that captions cannot show.',
+    'The slide shows Q4 a1b 7.',
+  ]);
+});
+
+test('requests made together are answered in the order they were made', async () => {
+  // The planner narrates several scenes at once, and the cost record lists the calls as they
+  // finish. Repeated, because the order of independent file reads is only sometimes wrong.
+  for (let round = 0; round < 60; round += 1) {
+    const gateway = createFreeStandInGateway();
+    const finished: string[] = [];
+    const requests = ['scn_01', 'scn_02', 'scn_03', 'scn_04'].map(async (label) => {
+      await gateway.sendJson({
+        stage: 'narration',
+        label,
+        model: 'none',
+        maxTokens: 1,
+        prompt: '',
+        schemaName: 'NarrationReply',
+        schema: NarrationReplySchema,
+      });
+      finished.push(label);
+    });
+    await Promise.all(requests);
+    assert.deepEqual(finished, ['scn_01', 'scn_02', 'scn_03', 'scn_04'], `round ${round}`);
+  }
 });

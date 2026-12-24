@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Writable } from 'node:stream';
-import { flushed, ignoreWriteErrors } from './output-drain.ts';
+import { flushed, ignoreReaderGone, ignoreWriteErrors, writeUnlessReaderGone } from './output-drain.ts';
 
 // A stream whose every write succeeds.
 function workingStream(): Writable {
@@ -57,4 +57,36 @@ test('flushed resolves for a stream that is already destroyed', { timeout: 2_000
   await nextTurns();
   await flushed(stream);
   await nextTurns();
+});
+
+test('writing to a pipe whose reader has gone is no error', { timeout: 2_000 }, async () => {
+  const stream = brokenPipeStream();
+  assert.equal(await writeUnlessReaderGone(stream, 'a line\n'), null);
+  await nextTurns();
+  // A second write finds the stream already closed.
+  assert.equal(await writeUnlessReaderGone(stream, 'a line\n'), null);
+  await nextTurns();
+});
+
+test('any other write error is returned', { timeout: 2_000 }, async () => {
+  const diskFull = Object.assign(new Error('no space'), { code: 'ENOSPC' });
+  const stream = new Writable({ write: (_chunk, _encoding, callback) => callback(diskFull) });
+  assert.equal(await writeUnlessReaderGone(stream, 'a line\n'), diskFull);
+  await nextTurns();
+  assert.equal(await writeUnlessReaderGone(workingStream(), 'a line\n'), null);
+});
+
+test('ignoreReaderGone ignores a reader that has gone and nothing else', async () => {
+  const stream = brokenPipeStream();
+  ignoreReaderGone(stream);
+  stream.write('Wrote plan.json\n');
+  await nextTurns();
+  assert.equal(stream.destroyed, true);
+
+  // Any other error still ends the process, as it does when nobody listens.
+  const diskIsFull = Object.assign(new Error('write ENOSPC'), { code: 'ENOSPC' });
+  assert.throws(() => stream.emit('error', diskIsFull), diskIsFull);
+  // Unless something else handles the stream's errors.
+  ignoreWriteErrors(stream);
+  assert.equal(stream.emit('error', diskIsFull), true);
 });
