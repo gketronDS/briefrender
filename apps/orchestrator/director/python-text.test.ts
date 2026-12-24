@@ -56,8 +56,14 @@ function runCase(oneCase: PythonTextCase): unknown {
   }
 }
 
+// How many cases the recorded file holds. The count is checked so that an empty or cut-short
+// file fails here instead of passing with nothing replayed. Re-recording the cases means
+// updating this number.
+const RECORDED_CASE_COUNT = 96;
+
 test('every recorded Python case gives the same result', async (t) => {
   const cases = await readPythonTextCases();
+  assert.equal(cases.length, RECORDED_CASE_COUNT);
   for (const oneCase of cases) {
     await t.test(`${oneCase.function} ${JSON.stringify(oneCase.input)}`, () => {
       assert.deepStrictEqual(runCase(oneCase), oneCase.output);

@@ -276,8 +276,21 @@ function totalRow(preview: RunPreview): string {
 
 // The command that runs what was previewed. A model flag is added only for a stage whose
 // model differs from the default (the command has no flags for the other settings).
+// The folder as one shell word, so the printed command can be pasted as it is. A path of
+// plain characters is left alone; any other is put in single quotes, where the shell
+// takes every character literally (a quote inside is written as '\'').
+const PLAIN_SHELL_WORD = /^[A-Za-z0-9_./:@%+=,-]+$/;
+
+function shellWord(text: string): string {
+  if (PLAIN_SHELL_WORD.test(text)) {
+    return text;
+  }
+  const escapedQuotes = text.replaceAll("'", "'\\''");
+  return `'${escapedQuotes}'`;
+}
+
 function runCommand(preview: RunPreview, deckFolder: string): string {
-  const parts = [`To run it: npm run cli -- plan ${deckFolder} --confirm-cost ${preview.digest}`];
+  const parts = [`To run it: npm run cli -- plan ${shellWord(deckFolder)} --confirm-cost ${preview.digest}`];
   for (const stage of preview.stages) {
     if (stage.model !== DEFAULT_STAGE_MODELS[stage.stage].model) {
       parts.push(`--${stage.stage}-model ${stage.model}`);
