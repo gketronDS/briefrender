@@ -1,6 +1,6 @@
 # From a brief to a deck
 
-A brief is a JSON file: facts, each with its source, and the slides that use them. The `deck` command turns it into a branded PowerPoint file (`.pptx`), and the rest of the pipeline reads that file like any other deck. Nobody has to open PowerPoint, and every claim on a slide can be traced to its source.
+A brief is a JSON file: facts, each with its source, and the slides that use them. The `deck` command turns it into a branded PowerPoint file (`.pptx`), and the rest of the pipeline reads that file like any other deck. Nobody has to open PowerPoint. Every point, chart and code block names the facts behind it, so it can be traced to its sources. Headings, kickers and the subtitle name none and cannot be traced.
 
 ```
 npm run cli -- deck <brief.json> --out <deck.pptx> [--brand <brand.json>]
@@ -48,7 +48,7 @@ Text sizes are fixed. Text that would not fit is refused, never shrunk, and so i
 {
   "schema_version": 1,
   "title": "Checkout team: week of 9 March",
-  "subtitle": "Five pull requests, one still open",
+  "subtitle": "What changed, what it did and what comes next",
   "facts": [
     {
       "id": "f_retry",
@@ -95,27 +95,27 @@ Text sizes are fixed. Text that would not fit is refused, never shrunk, and so i
     }
   ],
   "slides": [
-    { "kind": "title", "kicker": "Weekly update", "heading": "Checkout is faster, and payments recover by themselves" },
+    { "kind": "title", "kicker": "Weekly update", "heading": "The checkout team's week in review" },
     {
       "kind": "points",
       "kicker": "Delivered",
-      "heading": "Four pull requests merged",
+      "heading": "What changed",
       "points": [
-        { "text": "A failed payment call is now retried at most twice (#412)", "fact_ids": ["f_retry", "f_merged_count"] },
-        { "text": "Order lookup uses a new index by customer & date (#415)", "fact_ids": ["f_index"] },
-        { "text": "All 318 checkout tests pass on the merged code", "fact_ids": ["f_tests"] }
+        { "text": "Four pull requests were merged, and one is still open", "fact_ids": ["f_merged_count", "f_refunds"] },
+        { "text": "A failed payment call is now retried at most twice (#412)", "fact_ids": ["f_retry"] },
+        { "text": "Order lookup uses a new index by customer & date (#415)", "fact_ids": ["f_index"] }
       ]
     },
     {
       "kind": "chart",
       "kicker": "Result",
-      "heading": "Order lookup: from 480 to 95 milliseconds",
+      "heading": "Order lookup time",
       "chart": { "categories": ["Before the index", "After the index"], "values": [480, 95], "unit": "Median time in ms", "fact_ids": ["f_latency"] }
     },
     {
       "kind": "code",
       "kicker": "How it works",
-      "heading": "The payment call gives up after two retries",
+      "heading": "How a payment call is retried",
       "code": {
         "language": "TypeScript",
         "text": "const receipt = await withRetry(\n  () => payments.charge(order.total),\n  { retries: 2, timeoutMs: 3_000 },\n);\n\nif (receipt.status !== \"paid\") {\n  await orders.markUnpaid(order.id);\n}",
@@ -124,8 +124,11 @@ Text sizes are fixed. Text that would not fit is refused, never shrunk, and so i
     },
     {
       "kind": "closing",
-      "heading": "Next week",
-      "points": [{ "text": "Partial refunds (#421) are up for review on Tuesday", "fact_ids": ["f_refunds", "f_next"] }]
+      "heading": "Where it stands",
+      "points": [
+        { "text": "All 318 checkout tests pass on the merged code", "fact_ids": ["f_tests"] },
+        { "text": "Partial refunds (#421) are up for review on Tuesday", "fact_ids": ["f_refunds", "f_next"] }
+      ]
     }
   ]
 }
