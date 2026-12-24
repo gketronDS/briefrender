@@ -48,9 +48,34 @@ const cases: [PullRequestEvidence, string, string][] = [
     'Merged on 12 March; 2 of its 3 checks passed at the merged commit and the rest were skipped or gave no verdict.',
   ],
   [
-    pullRequest([], {}, ['success', 'success']),
-    'delivered_and_checked',
-    'Merged on 12 March; its 2 checks passed on the last commit before the merge, not at the merged commit.',
+    pullRequest([], {}, ['success', 'success', 'success']),
+    'delivered_checked_before_merge',
+    'Merged on 12 March; its 3 checks passed on the last commit before merging; none ran on the merged result.',
+  ],
+  [
+    pullRequest(['skipped'], {}, ['success']),
+    'delivered_checked_before_merge',
+    'Merged on 12 March; its 1 check passed on the last commit before merging; none ran on the merged result.',
+  ],
+  [
+    pullRequest(['neutral'], {}, ['success']),
+    'delivered_checked_before_merge',
+    'Merged on 12 March; its 1 check passed on the last commit before merging; none gave a verdict on the merged result.',
+  ],
+  [
+    pullRequest(['success'], {}, ['success', 'failure']),
+    'delivered_checks_failing',
+    'Merged on 12 March, but 1 of its 2 checks did not pass on the last commit before merging.',
+  ],
+  [
+    pullRequest(['failure', 'pending'], {}, ['success', 'failure', 'failure']),
+    'delivered_checks_failing',
+    'Merged on 12 March, but 1 of its 2 checks did not pass at the merged commit and 2 of its 3 checks did not pass on the last commit before merging.',
+  ],
+  [
+    pullRequest(['success'], {}, ['success', 'pending']),
+    'delivered_checks_pending',
+    'Merged on 12 March, but 1 of its 2 checks had no result yet on the last commit before merging.',
   ],
   [pullRequest(['success', 'failure']), 'delivered_checks_failing', 'Merged on 12 March, but 1 of its 2 checks did not pass at the merged commit.'],
   [pullRequest(['success', 'pending']), 'delivered_checks_pending', 'Merged on 12 March, but 1 of its 2 checks had no result yet at the merged commit.'],
@@ -80,6 +105,20 @@ for (const [evidence, expectedAssessment, expectedSentence] of cases) {
     assert.deepEqual(assessDelivery(evidence, CONTEXT), { assessment: expectedAssessment, sentence: expectedSentence });
   });
 }
+
+test('a merge with no commit of its own is counted once', () => {
+  const same = checksAt(MERGE_COMMIT, ['success', 'failure']);
+  const evidence = pullRequest([], { head_commit: MERGE_COMMIT, checks: { merge_commit: same, head_commit: same } });
+  assert.equal(assessDelivery(evidence, CONTEXT).sentence, 'Merged on 12 March, but 1 of its 2 checks did not pass at the merged commit.');
+});
+
+test('with no merge commit to look at, the sentence does not say that nothing ran there', () => {
+  const evidence = pullRequest([], { merge_commit: null, checks: { merge_commit: null, head_commit: checksAt(HEAD_COMMIT, ['success']) } });
+  assert.deepEqual(assessDelivery(evidence, CONTEXT), {
+    assessment: 'delivered_checked_before_merge',
+    sentence: 'Merged on 12 March; its 1 check passed on the last commit before merging; GitHub names no merged commit to look at.',
+  });
+});
 
 test('the day is the UTC day', () => {
   const lateInTheDay = pullRequest([], { merged_at: '2026-12-31T23:59:59Z' });
