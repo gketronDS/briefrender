@@ -116,6 +116,10 @@ test('the digest changes when the deck, a model, max tokens, the job id or the p
     const second = await previewPlanRun(deck, { ...settings, factBackedElementIds: [secondId] });
     assert.equal(new Set([original.digest, first.digest, second.digest]).size, 3);
   });
+  await t.test('the chart parts', async () => {
+    const changed = await previewPlanRun(deck, { ...settings, chartPartElementIds: Object.keys(deck.elements) });
+    assert.notEqual(changed.digest, original.digest);
+  });
   await t.test('the price date', async () => {
     const changedTable = { ...PRICE_TABLE, readOn: '2027-01-01' };
     const changed = await previewPlanRun(deck, settings, changedTable);
