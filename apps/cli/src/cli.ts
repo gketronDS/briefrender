@@ -3,7 +3,7 @@
 // picture per slide into a folder. Every other command has a file of its own,
 // <name>-command.ts: `plan` (step 2) turns that folder's deck.json into plan.json, and
 // `render` (step 3a) turns both into the manifest and the video.
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { decomposePptx } from '../../media-executor/src/decompose-pptx.ts';
@@ -11,6 +11,7 @@ import type { DecomposeResult } from '../../media-executor/src/decompose-pptx.ts
 import { skippedShapes } from '../../../packages/contracts/src/deck.ts';
 import { printableSentence } from '../../../packages/contracts/src/printable-text.ts';
 import { DeckReadError } from '../../media-executor/src/errors.ts';
+import { findOutsideLink, outsideLinkRefusal, writeFileAtomically } from '../../media-executor/src/job-files.ts';
 import { sniffDeckFormat } from '../../media-executor/src/sniff.ts';
 import type { SlideImagesResult } from '../../media-executor/src/slide-images.ts';
 import { CHECK_USAGE_LINE, runCheckCommand } from './check-command.ts';
@@ -173,6 +174,12 @@ export async function runCli(argv: string[], io: CliIo, planEnvironment?: PlanEn
     return EXIT_USAGE;
   }
 
+  const outsideLink = await findOutsideLink(args.outputDir, ['deck.json', 'assets']);
+  if (outsideLink !== null) {
+    io.stderr.write(`${outsideLinkRefusal(outsideLink, 'written')}\n`);
+    return EXIT_FAILED;
+  }
+
   // The output folder is not created here: decomposePptx writes pictures only
   // after the whole deck has been read and checked, so a refused deck leaves nothing.
   let result: DecomposeResult;
@@ -183,7 +190,7 @@ export async function runCli(argv: string[], io: CliIo, planEnvironment?: PlanEn
     });
     await mkdir(args.outputDir, { recursive: true });
     const deckJsonPath = join(args.outputDir, 'deck.json');
-    await writeFile(deckJsonPath, JSON.stringify(result.deck, null, 2) + '\n');
+    await writeFileAtomically(deckJsonPath, JSON.stringify(result.deck, null, 2) + '\n');
   } catch (error) {
     if (error instanceof DeckReadError) {
       io.stderr.write(`Cannot read deck: ${printableSentence(error.message)}\n`);

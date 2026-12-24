@@ -2,7 +2,7 @@
 // test and a fake fetch that answers from the recorded reference run. Nothing here can
 // reach a model provider: the fake never calls the real fetch, and the key is not real.
 import assert from 'node:assert/strict';
-import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, copyFile, link, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -837,5 +837,57 @@ test('--preview is not traced', async () => {
     assert.ok(!captured.stdout().includes('Tracing'), captured.stdout());
     await flushTracing();
     assert.deepEqual(traceExporter.getFinishedSpans(), []);
+  });
+});
+
+// ── Where the output goes ────────────────────────────────────────────────────
+
+test('an output that is a link out of the folder is refused before anything is sent or written', async () => {
+  await withDeckFolder(async (folder) => {
+    const digest = await previewDigest(folder);
+    const outside = await mkdtemp(join(tmpdir(), 'briefrender-outside-'));
+    try {
+      await writeFile(join(outside, 'file'), 'not yours');
+      const { fetch, requests } = createFakeAnthropicFetch(() => ({ status: 500 }));
+      const cases: [mode: string[], name: string, target: string][] = [
+        [['--stand-in'], 'plan.json', join(outside, 'file')],
+        [['--stand-in'], 'plan-cost.json', join(outside, 'file')],
+        [['--stand-in'], 'plan.json', join(outside, 'no-such-file')],
+        [['--confirm-cost', digest], 'plan.json', join(outside, 'file')],
+        [['--confirm-cost', digest], 'plan-cost-history.jsonl', join(outside, 'file')],
+        [['--confirm-cost', digest], 'model-replies', outside],
+      ];
+      for (const [mode, name, target] of cases) {
+        await symlink(target, join(folder, name));
+        const captured = captureIo();
+        const exitCode = await runPlanCommand(['plan', folder, ...mode], captured.io, environment(KEY_ENV, fetch));
+        assert.equal(exitCode, 1, `${mode[0]} ${name}`);
+        const sentence = `Cannot write output: ${join(folder, name)} is a link that leads outside the folder, or nowhere; remove that link and run again. Nothing was sent or written.\n`;
+        assert.equal(captured.stderr(), sentence);
+        assert.deepEqual((await readdir(folder)).sort(), ['deck.json', name].sort());
+        await rm(join(folder, name));
+      }
+      assert.equal(requests.length, 0);
+      assert.deepEqual(await readdir(outside), ['file']);
+      assert.equal(await readFile(join(outside, 'file'), 'utf8'), 'not yours');
+    } finally {
+      await rm(outside, { recursive: true, force: true });
+    }
+  });
+});
+
+test('plan.json is replaced whole, never written in place, and keeps its permissions', async () => {
+  await withDeckFolder(async (folder) => {
+    const planPath = join(folder, 'plan.json');
+    await writeFile(planPath, 'the earlier plan');
+    await chmod(planPath, 0o600);
+    // A second name for the same file: writing in place would change it too.
+    await link(planPath, join(folder, 'earlier'));
+    const captured = captureIo();
+    assert.equal(await runPlanCommand(['plan', folder, '--stand-in'], captured.io, environment({}, refusingFetch)), 0, captured.stderr());
+    assert.equal(await readFile(join(folder, 'earlier'), 'utf8'), 'the earlier plan');
+    parseVideoPlan(JSON.parse(await readFile(planPath, 'utf8')));
+    assert.equal((await stat(planPath)).mode & 0o777, 0o600);
+    assert.deepEqual((await readdir(folder)).sort(), ['deck.json', 'earlier', 'plan-cost.json', 'plan.json']);
   });
 });

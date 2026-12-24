@@ -14,6 +14,7 @@ import type { Deck } from '../../../packages/contracts/src/deck.ts';
 import { printableSentence } from '../../../packages/contracts/src/printable-text.ts';
 import { planNotes } from '../../../packages/contracts/src/video-plan.ts';
 import type { VideoPlan } from '../../../packages/contracts/src/video-plan.ts';
+import { outsideLinkRefusal } from '../../media-executor/src/job-files.ts';
 import { runDirector, tracingVariablesSet } from '../../orchestrator/director/director-graph.ts';
 import type { DirectorStep } from '../../orchestrator/director/director-graph.ts';
 import { FREE_STAND_IN_NOTE, createFreeStandInGateway } from '../../orchestrator/director/free-stand-in.ts';
@@ -49,6 +50,7 @@ import {
   appendJsonLine,
   costFileJson,
   fileSystemError,
+  findPlanOutputLink,
   findUnwritablePlace,
   planCostHistoryPath,
   planCostJsonPath,
@@ -473,9 +475,15 @@ export async function runPlanCommand(argv: string[], io: CliIo, environment: Pla
     return runPreviewMode(args, deck, settings, io);
   }
 
-  // Both other modes write plan.json. The lock is taken before the first request, so a run is
-  // refused while it still costs nothing, and held until everything is written.
+  // Both other modes write into the folder. Each refusal here comes before the first request.
   const { mode } = args;
+  const outsideLink = await findPlanOutputLink(args.folder, mode.kind);
+  if (outsideLink !== null) {
+    io.stderr.write(`${outsideLinkRefusal(outsideLink, 'sent or written')}\n`);
+    return EXIT_FAILED;
+  }
+  // The lock is taken before the first request, so a run is refused while it still costs
+  // nothing, and held until everything is written.
   const locked = await withPlanLock(args.folder, () => {
     return mode.kind === 'stand-in'
       ? runStandInMode(args, deck, settings, io, environment)
