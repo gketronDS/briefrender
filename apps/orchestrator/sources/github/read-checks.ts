@@ -1,8 +1,8 @@
-// Reads the checks at the commit that says most about a pull request: the merge commit when
-// it has any, and otherwise the head commit.
+// Reads the checks at both commits of a merged pull request, the merge commit and the head
+// commit, or at the head commit alone of one that was not merged.
 import { z } from 'zod';
 import { BoundedTextSchema, CountSchema, MAX_CHECK_RUNS } from '../../../../packages/contracts/src/repository-evidence.ts';
-import type { CheckRun, Checks } from '../../../../packages/contracts/src/repository-evidence.ts';
+import type { CheckRun, Checks, CommitChecks } from '../../../../packages/contracts/src/repository-evidence.ts';
 import type { GitHubClient } from './github-client.ts';
 import { checksIncomplete, commitNotFound, tooManyChecks } from './github-errors.ts';
 import { parseReply } from './parse-reply.ts';
@@ -61,23 +61,19 @@ async function readAllPages(client: GitHubClient, commit: string, kind: 'check-r
   }
 }
 
-async function readRunsAt(client: GitHubClient, commit: string): Promise<CheckRun[]> {
+async function readChecksAt(client: GitHubClient, commit: string): Promise<CommitChecks> {
   // One after the other, so that a pull request never has two requests in flight and the
   // limit on requests at once is simply the number of pull requests read at once.
   const checkRuns = await readAllPages(client, commit, 'check-runs', parseCheckRunsPage);
   const statuses = await readAllPages(client, commit, 'status', parseStatusesPage);
-  return [...checkRuns, ...statuses];
+  const runs = [...checkRuns, ...statuses];
+  return { commit, summary: summarizeChecks(runs), runs };
 }
 
 export async function readChecks(client: GitHubClient, commits: { head_commit: string; merge_commit: string | null }): Promise<Checks> {
   const { head_commit: headCommit, merge_commit: mergeCommit } = commits;
-  if (mergeCommit !== null) {
-    const runs = await readRunsAt(client, mergeCommit);
-    // A merge can add no commit of its own; then there is no other commit to look at.
-    if (runs.length > 0 || mergeCommit === headCommit) {
-      return { commit: mergeCommit, commit_kind: 'merge_commit', summary: summarizeChecks(runs), runs };
-    }
-  }
-  const runs = await readRunsAt(client, headCommit);
-  return { commit: headCommit, commit_kind: 'head_commit', summary: summarizeChecks(runs), runs };
+  const atMerge = mergeCommit === null ? null : await readChecksAt(client, mergeCommit);
+  // A merge can add no commit of its own; then there is no other commit to look at.
+  const atHead = atMerge !== null && mergeCommit === headCommit ? atMerge : await readChecksAt(client, headCommit);
+  return { merge_commit: atMerge, head_commit: atHead };
 }

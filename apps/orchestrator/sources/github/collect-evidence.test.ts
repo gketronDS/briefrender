@@ -5,7 +5,7 @@ import type { EvidenceRequest } from './collect-evidence.ts';
 import { createGitHubClient } from './github-client.ts';
 import { createFakeGitHub } from './testing/fake-github.ts';
 import type { FakeReply } from './testing/fake-github.ts';
-import { MERGE_COMMIT, OPEN, pullRequestReply } from './testing/sample-replies.ts';
+import { HEAD_COMMIT, MERGE_COMMIT, OPEN, pullRequestReply } from './testing/sample-replies.ts';
 
 const NEWEST: EvidenceRequest['selection'] = { kind: 'window', window: { since: null, until: null } };
 const SIZES = { changed_files: 2, additions: 10, deletions: 1 };
@@ -39,7 +39,10 @@ test('collects the pull requests sorted by number, each with its checks', async 
     ['github:example-org/example-repo#3', 'https://github.com/example-org/example-repo/pull/3', 'open'],
     ['github:example-org/example-repo#12', 'https://github.com/example-org/example-repo/pull/12', 'merged'],
   ]);
-  assert.deepEqual(evidence.pull_requests[1]?.checks, { commit: MERGE_COMMIT, commit_kind: 'merge_commit', summary: 'passed', runs: [{ name: 'test', outcome: 'success' }] });
+  assert.deepEqual(evidence.pull_requests[1]?.checks, {
+    merge_commit: { commit: MERGE_COMMIT, summary: 'passed', runs: [{ name: 'test', outcome: 'success' }] },
+    head_commit: { commit: HEAD_COMMIT, summary: 'passed', runs: [{ name: 'test', outcome: 'success' }] },
+  });
   assert.ok(!('additions' in (evidence.pull_requests[1] ?? {})));
   assert.ok(run.paths().every((path) => !/^\/pulls\/\d/.test(path)));
 });

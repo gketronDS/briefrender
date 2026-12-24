@@ -24,31 +24,39 @@ async function read(replies: Record<string, FakeReply>, commits: { head_commit: 
 const merged = { head_commit: HEAD_COMMIT, merge_commit: MERGE_COMMIT };
 const notMerged = { head_commit: HEAD_COMMIT, merge_commit: null };
 
-test('reads check runs and commit statuses at the merge commit, and not the head', async () => {
+test('reads check runs and commit statuses at both commits of a merged pull request', async () => {
   const replies = {
     [runsPath(MERGE_COMMIT)]: { json: { total_count: 1, check_runs: [passedRun] } },
     [statusPath(MERGE_COMMIT)]: { json: { state: 'failure', total_count: 1, statuses: [{ context: 'deploy', state: 'failure' }] } },
   };
   const { checks, paths } = await read(replies, merged);
   const runs = [{ name: 'test', outcome: 'success' }, { name: 'deploy', outcome: 'failure' }];
-  assert.deepEqual(checks, { commit: MERGE_COMMIT, commit_kind: 'merge_commit', summary: 'failed', runs });
-  assert.deepEqual(paths, [runsPath(MERGE_COMMIT), statusPath(MERGE_COMMIT)]);
+  assert.deepEqual(checks, {
+    merge_commit: { commit: MERGE_COMMIT, summary: 'failed', runs },
+    head_commit: { commit: HEAD_COMMIT, summary: 'none', runs: [] },
+  });
+  assert.deepEqual(paths, [runsPath(MERGE_COMMIT), statusPath(MERGE_COMMIT), runsPath(HEAD_COMMIT), statusPath(HEAD_COMMIT)]);
 });
 
-test('reads the head commit when the merge commit has neither, and records that', async () => {
-  const { checks } = await read({ [runsPath(HEAD_COMMIT)]: { json: { total_count: 1, check_runs: [passedRun] } } }, merged);
-  assert.deepEqual([checks.commit, checks.commit_kind, checks.summary], [HEAD_COMMIT, 'head_commit', 'passed']);
+test('a pass at the merge commit does not hide a failure at the head', async () => {
+  const replies = {
+    [runsPath(MERGE_COMMIT)]: { json: { total_count: 1, check_runs: [passedRun] } },
+    [runsPath(HEAD_COMMIT)]: { json: { total_count: 1, check_runs: [{ ...passedRun, conclusion: 'failure' }] } },
+  };
+  const { checks } = await read(replies, merged);
+  assert.deepEqual([checks.merge_commit?.summary, checks.head_commit.summary], ['passed', 'failed']);
 });
 
 test('a pull request that was not merged is read at its head commit', async () => {
   const { checks, paths } = await read({}, notMerged);
-  assert.deepEqual(checks, { commit: HEAD_COMMIT, commit_kind: 'head_commit', summary: 'none', runs: [] });
+  assert.deepEqual(checks, { merge_commit: null, head_commit: { commit: HEAD_COMMIT, summary: 'none', runs: [] } });
   assert.deepEqual(paths, [runsPath(HEAD_COMMIT), statusPath(HEAD_COMMIT)]);
 });
 
-test('a merge that made no new commit is read once', async () => {
+test('a merge that made no new commit is read once and recorded for both', async () => {
   const { checks, paths } = await read({}, { head_commit: MERGE_COMMIT, merge_commit: MERGE_COMMIT });
-  assert.equal(checks.commit_kind, 'merge_commit');
+  assert.equal(checks.merge_commit?.commit, MERGE_COMMIT);
+  assert.deepEqual(checks.head_commit, checks.merge_commit);
   assert.equal(paths.length, 2);
 });
 
@@ -59,8 +67,8 @@ test('a failure on the second page of checks is not missed', async () => {
     [`${runsPath(HEAD_COMMIT)}&page=2`]: { json: { total_count: 101, check_runs: [{ ...passedRun, conclusion: 'failure' }] } },
   };
   const { checks } = await read(replies, notMerged);
-  assert.equal(checks.runs.length, 101);
-  assert.equal(checks.summary, 'failed');
+  assert.equal(checks.head_commit.runs.length, 101);
+  assert.equal(checks.head_commit.summary, 'failed');
 });
 
 test('refuses when GitHub lists fewer checks than it counts, or more than the limit', async () => {

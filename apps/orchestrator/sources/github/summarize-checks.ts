@@ -1,6 +1,6 @@
 // What the checks at one commit say together. GitHub has two kinds, check runs and the older
 // commit statuses, each with its own words; both are first turned into one CheckOutcome.
-import type { CheckOutcome, CheckRun, Checks } from '../../../../packages/contracts/src/repository-evidence.ts';
+import type { CheckOutcome, CheckRun, CommitChecks } from '../../../../packages/contracts/src/repository-evidence.ts';
 
 const CHECK_RUN_CONCLUSIONS: ReadonlySet<string> = new Set<CheckOutcome>([
   'success',
@@ -44,7 +44,7 @@ export function commitStatusOutcome(state: string): CheckOutcome {
 
 // The order of the questions matters: one failure outweighs everything, and one unfinished
 // check outweighs any number of passes.
-export function summarizeChecks(runs: readonly CheckRun[]): Checks['summary'] {
+export function summarizeChecks(runs: readonly CheckRun[]): CommitChecks['summary'] {
   if (runs.some((run) => isFailedOutcome(run.outcome))) {
     return 'failed';
   }

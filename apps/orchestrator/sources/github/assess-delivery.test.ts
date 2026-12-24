@@ -1,13 +1,18 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { CheckOutcome, PullRequestEvidence } from '../../../../packages/contracts/src/repository-evidence.ts';
+import type { CheckOutcome, CommitChecks, PullRequestEvidence } from '../../../../packages/contracts/src/repository-evidence.ts';
 import { assessDelivery } from './assess-delivery.ts';
 import { summarizeChecks } from './summarize-checks.ts';
 
+const HEAD_COMMIT = 'a'.repeat(40);
 const MERGE_COMMIT = 'b'.repeat(40);
 
-function pullRequest(outcomes: CheckOutcome[], changes: Partial<PullRequestEvidence> = {}): PullRequestEvidence {
+function checksAt(commit: string, outcomes: CheckOutcome[]): CommitChecks {
   const runs = outcomes.map((outcome, index) => ({ name: `check ${index}`, outcome }));
+  return { commit, summary: summarizeChecks(runs), runs };
+}
+
+function pullRequest(atMerge: CheckOutcome[], changes: Partial<PullRequestEvidence> = {}, atHead: CheckOutcome[] = []): PullRequestEvidence {
   return {
     id: 'github:example-org/example-repo#3',
     number: 3,
@@ -20,19 +25,14 @@ function pullRequest(outcomes: CheckOutcome[], changes: Partial<PullRequestEvide
     merged_at: '2026-03-12T10:00:00Z',
     closed_at: '2026-03-12T10:00:00Z',
     base_branch: 'main',
-    head_commit: 'a'.repeat(40),
+    head_commit: HEAD_COMMIT,
     merge_commit: MERGE_COMMIT,
     reached_default_branch: true,
     author_login: 'example-author',
     labels: [],
-    checks: { commit: MERGE_COMMIT, commit_kind: 'merge_commit', summary: summarizeChecks(runs), runs },
+    checks: { merge_commit: checksAt(MERGE_COMMIT, atMerge), head_commit: checksAt(HEAD_COMMIT, atHead) },
     ...changes,
   };
-}
-
-function readAtHead(outcomes: CheckOutcome[]): PullRequestEvidence {
-  const merged = pullRequest(outcomes);
-  return { ...merged, checks: { ...merged.checks, commit: merged.head_commit, commit_kind: 'head_commit' } };
 }
 
 const open = { state: 'open', merged_at: null, closed_at: null, merge_commit: null, reached_default_branch: null } as const;
@@ -48,7 +48,7 @@ const cases: [PullRequestEvidence, string, string][] = [
     'Merged on 12 March; 2 of its 3 checks passed at the merged commit and the rest were skipped or gave no verdict.',
   ],
   [
-    readAtHead(['success', 'success']),
+    pullRequest([], {}, ['success', 'success']),
     'delivered_and_checked',
     'Merged on 12 March; its 2 checks passed on the last commit before the merge, not at the merged commit.',
   ],

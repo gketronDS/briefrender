@@ -56,12 +56,21 @@ export const CheckOutcomeSchema = z.enum([
 
 export const CheckRunSchema = z.looseObject({ name: BoundedTextSchema, outcome: CheckOutcomeSchema });
 
-export const ChecksSchema = z.looseObject({
-  // The commit the checks were read at, and which of the pull request's two commits that is.
+// The checks read at one commit.
+export const CommitChecksSchema = z.looseObject({
   commit: CommitIdSchema,
-  commit_kind: z.enum(['merge_commit', 'head_commit']),
   summary: z.enum(['passed', 'failed', 'pending', 'none']),
   runs: z.array(CheckRunSchema).max(MAX_CHECK_RUNS * 2), // check runs and commit statuses together
+});
+
+// Kept apart, because they answer different questions: the merge commit is what was delivered,
+// and the head commit is where most projects run their tests, before the merge.
+export const ChecksSchema = z.looseObject({
+  // Null for a pull request that was not merged, or when GitHub names no merge commit.
+  merge_commit: CommitChecksSchema.nullable(),
+  // The last commit of the pull request's own branch. The same as the merge commit's checks
+  // when the merge made no commit of its own.
+  head_commit: CommitChecksSchema,
 });
 
 export const PullRequestEvidenceSchema = z
@@ -146,6 +155,7 @@ export const RepositoryEvidenceSchema = z
 
 export type CheckOutcome = z.output<typeof CheckOutcomeSchema>;
 export type CheckRun = z.output<typeof CheckRunSchema>;
+export type CommitChecks = z.output<typeof CommitChecksSchema>;
 export type Checks = z.output<typeof ChecksSchema>;
 export type PullRequestEvidence = z.output<typeof PullRequestEvidenceSchema>;
 export type RepositoryEvidence = z.output<typeof RepositoryEvidenceSchema>;
