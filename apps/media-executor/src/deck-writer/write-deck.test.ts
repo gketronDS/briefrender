@@ -7,6 +7,7 @@ import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { readBrief } from '../../../../packages/contracts/src/brief.ts';
 import type { Brief } from '../../../../packages/contracts/src/brief.ts';
+import { decomposePptx } from '../decompose-pptx.ts';
 import { openPptxPackage } from '../pptx/zip.ts';
 import { DEFAULT_BRAND, loadBrand } from './brand.ts';
 import type { Brand } from './brand.ts';
@@ -48,8 +49,28 @@ test('the same brief and brand give byte-identical files', async () => {
   assert.notDeepEqual(first.written.pptx, other.written.pptx);
 });
 
+test('the package holds one theme, one master, one layout and at most one picture', async () => {
+  const { written } = await write('every-slide-kind', await nightShiftBrand());
+  const names = [...(await openPptxPackage(written.pptx)).parts.keys()];
+  assert.equal(names[0], '[Content_Types].xml');
+  for (const folder of ['ppt/theme/', 'ppt/slideMasters/slideMaster', 'ppt/slideLayouts/slideLayout', 'ppt/media/']) {
+    assert.equal(names.filter((name) => name.startsWith(folder)).length, 1, folder);
+  }
+});
+
 test('a brand name with markup in it stays text', async () => {
   const { written } = await write('week-of-pull-requests', { ...DEFAULT_BRAND, name: '"/><x a=\'&' });
   const { parts } = await openPptxPackage(written.pptx);
   assert.match(Buffer.from(parts.get('ppt/theme/theme1.xml') as Uint8Array).toString(), /name="&quot;\/&gt;&lt;x a='&amp;"/);
+});
+
+test('twenty slides of the longest text are written, and read back as twenty units', async () => {
+  const { brief, bytes } = await sampleBrief('every-slide-kind');
+  const fullest = brief.slides[1] as Brief['slides'][number];
+  const longBrief = { ...brief, slides: Array(20).fill(fullest) as Brief['slides'] };
+  const written = writeDeck({ brief: longBrief, briefBytes: bytes, brand: DEFAULT_BRAND });
+  assert.ok(written.status === 'written');
+  const { deck } = await decomposePptx(written.pptx, 'deck.pptx', { outputDir: scratch, renderSlideImages: false });
+  assert.equal(deck.units.length, 20);
+  assert.equal(Object.keys(deck.elements).length, 100);
 });
