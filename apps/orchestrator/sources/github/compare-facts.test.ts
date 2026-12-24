@@ -15,6 +15,8 @@ const evidence = sampleEvidence([
   samplePullRequest(3, { head: HEAD_3, merge: MERGE_3, atMerge: ['success', 'success'] }),
   samplePullRequest(5, { head: HEAD_5 }),
   samplePullRequest(6, { head: HEAD_6 }),
+  samplePullRequest(7, { head: 'ddddddd1'.padEnd(40, '0'), atHead: ['success', 'failure'] }),
+  samplePullRequest(8, { head: 'ddddddd2'.padEnd(40, '0'), atHead: ['success', 'pending'] }),
 ]);
 
 function compareOne(source: FactSource, record: RepositoryEvidence = evidence): ComparedFact {
@@ -50,6 +52,25 @@ testCases([
   ['a commit the record does not know', { kind: 'git_commit', sha: '1234567' }, 'not_compared', 'The record does not know commit 1234567.'],
   ['an id that begins two commits', { kind: 'git_commit', sha: 'ccccccc' }, 'not_compared', 'The commit id ccccccc is too short: it begins more than one commit in the record.'],
 ]);
+
+function testRun(commit: string, failed = 0): FactSource {
+  return { kind: 'test_run', command: 'npm test', passed: 116, failed, commit };
+}
+
+testCases([
+  ['a commit whose checks passed', testRun('bbbbbbb'), 'consistent', "The record says the checks at commit bbbbbbb passed. The fact's totals (116 passed, 0 failed) are not in the record and were not compared."],
+  ['no failure where the checks failed', testRun('ddddddd1'), 'differs', 'The fact says no test failed at commit ddddddd1, and the record says the checks there did not pass.'],
+  ['a failure where the checks failed', testRun('ddddddd1', 2), 'not_compared', 'The fact says 2 tests failed at commit ddddddd1, and the record says the checks there did not pass; which tests failed is not in the record.'],
+  ['a commit with an unfinished check', testRun('ddddddd2'), 'not_compared', 'The record has no final result for the checks at commit ddddddd2.'],
+  ['a commit without checks', testRun('aaaaaaa'), 'not_compared', 'The record has no check with a verdict at commit aaaaaaa.'],
+  ['a commit the record does not know', testRun('1234567'), 'not_compared', 'The record does not know commit 1234567.'],
+  ['an id that begins two commits', testRun('ddddddd'), 'not_compared', 'The commit id ddddddd is too short: it begins more than one commit in the record.'],
+]);
+
+test('test_run: a failed check outweighs a pass when two pull requests share the commit', () => {
+  const shared = sampleEvidence([samplePullRequest(3, { head: HEAD_3, atHead: ['success'] }), samplePullRequest(5, { head: HEAD_3, atHead: ['failure'] })]);
+  assert.equal(compareOne(testRun(HEAD_3), shared).outcome, 'differs');
+});
 
 test('every fact is compared, in the order of the brief', () => {
   const facts: Fact[] = [

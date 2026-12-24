@@ -8,6 +8,7 @@ import { quoted } from '../../../../packages/contracts/src/printable-text.ts';
 import type { PullRequestEvidence, RepositoryEvidence } from '../../../../packages/contracts/src/repository-evidence.ts';
 import { findCommit, listKnownCommits } from './known-commits.ts';
 import type { KnownCommit } from './known-commits.ts';
+import { summarizeChecks } from './summarize-checks.ts';
 
 // What one fact's comparison found. Text from the brief inside `reason` is already escaped.
 type Comparison = Pick<ComparedFact, 'outcome' | 'reason'> & Partial<Pick<ComparedFact, 'pull_request'>>;
@@ -33,6 +34,8 @@ function compareSource(source: FactSource, record: RepositoryRecord): Comparison
   switch (source.kind) {
     case 'git_commit':
       return compareCommit(source, record);
+    case 'test_run':
+      return compareTestRun(source, record);
     case 'file':
       return notCompared(`The fact cites the file ${quoted(source.path)}; what a file holds is not in the record.`);
     case 'document':
@@ -75,4 +78,35 @@ function compareCommit({ sha }: SourceOfKind<'git_commit'>, { knownCommits }: Re
   const { number, state } = place.pullRequest;
   const reason = `Commit ${shortened(sha)} is the ${place.role} commit of pull request ${number}, which the record lists as ${STATE_WORDS[state]}.`;
   return { outcome: 'consistent', reason };
+}
+
+function compareTestRun({ commit, passed, failed }: SourceOfKind<'test_run'>, { knownCommits }: RepositoryRecord): Comparison {
+  const known = findCommit(knownCommits, commit);
+  if (typeof known === 'string') {
+    return commitNotFound(commit, known);
+  }
+  // Pull requests can share a commit. All the checks read there count, so a failure is never hidden.
+  const runs = known.places.flatMap((place) => place.checks.runs);
+  const where = `at commit ${shortened(commit)}`;
+  switch (summarizeChecks(runs)) {
+    case 'passed': {
+      const totals = `The fact's totals (${passed} passed, ${failed} failed) are not in the record and were not compared.`;
+      return { outcome: 'consistent', reason: `The record says the checks ${where} passed. ${totals}` };
+    }
+    case 'failed':
+      return compareWithFailedChecks(failed, where);
+    case 'pending':
+      return notCompared(`The record has no final result for the checks ${where}.`);
+    case 'none':
+      return notCompared(`The record has no check with a verdict ${where}.`);
+  }
+}
+
+function compareWithFailedChecks(failedTests: number, where: string): Comparison {
+  const recorded = 'and the record says the checks there did not pass';
+  if (failedTests === 0) {
+    return { outcome: 'differs', reason: `The fact says no test failed ${where}, ${recorded}.` };
+  }
+  const tests = failedTests === 1 ? '1 test' : `${failedTests} tests`;
+  return notCompared(`The fact says ${tests} failed ${where}, ${recorded}; which tests failed is not in the record.`);
 }
