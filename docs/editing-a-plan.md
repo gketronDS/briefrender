@@ -1,0 +1,123 @@
+# Edit a plan without a model
+
+`plan.json` holds the scenes of the video. You can change it with two commands that call no model, need no key and cost nothing:
+
+- `inspect` lists what is in the folder: slides, elements, evidence, scenes and the plan's revision.
+- `edit` applies a list of changes to `plan.json`, all of them or none.
+
+```
+npm run cli -- inspect <folder> [--json]
+npm run cli -- edit <folder> --ops <file.json> [--reassemble]
+```
+
+`<folder>` is the job folder that holds `deck.json` and `plan.json`.
+
+## Example
+
+**1. Inspect.** Read the revision, the scene to change, and the ids you may use.
+
+```
+npm run cli -- inspect my-job
+```
+
+```
+Deck deck_7a11d20a815b8274: 3 slides
+...
+unit_2: picture 8304042e….png, title "Quarterly results"
+  el_2_1: text, box x=0.1 y=0.133 w=0.4 h=0.133, "Quarterly results"
+    evidence el_2_1:text:0 "Quarterly results"
+  el_2_2: image, box x=0.5 y=0.133 w=0.2 h=0.267
+  el_2_3: table, box x=0.1 y=0.467 w=0.8 h=0.267
+    evidence el_2_3:table_cell:0.0 "Region"
+    ...
+    evidence el_2_3:table_cell:1.1 "42"
+    ...
+Plan plan_deck_7a11d20a815b8274: revision 0, 3 scenes, 10.4 s
+...
+scn_02: shows unit_2, 5.00 s, features el_2_3
+  narration "The slide shows Region. The slide shows Sales Q1–Q2. The slide shows ."
+  cites el_2_3:table_cell:0.0, el_2_3:table_cell:0.1, el_2_3:table_cell:0.2
+```
+
+**2. Write the ops** in a file, here `ops.json`. `base_revision` is the revision `inspect` printed.
+
+```json
+{
+  "base_revision": 0,
+  "ops": [
+    { "op": "replace", "path": "/scenes/scn_02/element_ids", "value": ["el_2_1", "el_2_3"] },
+    { "op": "replace", "path": "/scenes/scn_02/narration/text", "value": "These are the quarterly results. EMEA sold forty-two units and APAC sold thirty-one." },
+    { "op": "replace", "path": "/scenes/scn_02/narration/evidence_refs", "value": ["el_2_1:text:0", "el_2_3:table_cell:1.1", "el_2_3:table_cell:2.1"] }
+  ]
+}
+```
+
+**3. Edit**, and let the command work out the scene's new duration and camera moves.
+
+```
+npm run cli -- edit my-job --ops ops.json --reassemble
+```
+
+```
+Edited scn_02: element_ids, narration/text, narration/evidence_refs; reassembled: duration 5.00 s to 5.00 s, 6 camera moves
+Plan plan_deck_7a11d20a815b8274: revision 1, 10.4 s
+Wrote my-job/plan.json
+```
+
+**4. Render** the edited plan: `npm run cli -- render my-job`.
+
+The next edit starts from revision 1. Applying the same file again is refused, because it was written for revision 0.
+
+## What can be edited
+
+Every op is a `replace`, and a scene is named by its id, never by its position.
+
+| Path | Value |
+| --- | --- |
+| `/outline` | text |
+| `/voice_id` | text, or `null` for no voice |
+| `/scenes/<id>/narration/text` | text |
+| `/scenes/<id>/narration/evidence_refs` | a list of evidence ids, each from an element the scene features |
+| `/scenes/<id>/element_ids` | a list of elements of the slide the scene shows, each once |
+| `/scenes/<id>/duration` | seconds, more than 0 |
+| `/scenes/<id>/focus_order` | a list of camera moves |
+
+Nothing else can be edited: scenes cannot be added, removed or reordered, and pictures, audio and ids belong to the pipeline.
+
+A camera move is `{ "kind", "element_id", "bbox", "start", "duration" }`. `kind` is `hold`, `cut`, `pan`, `zoom_in` or `zoom_out`; `start` counts seconds from the start of the scene; `bbox` is `{ "x", "y", "w", "h" }` in fractions of the slide (0 to 1), not pixels. A box outside the slide is accepted, and `render` keeps the camera inside the frame.
+
+The plan must still be one that `render` can use: it was made from this deck, every scene lasts more than 0 seconds, and the video is at most 600 seconds long. If a path appears twice, the last value wins. One ops file can hold 500 ops and 1 MB, and one list 1,000 entries.
+
+If you change `element_ids`, check `evidence_refs` too: citations of an element the scene no longer features are refused.
+
+## What `--reassemble` does
+
+For each scene whose narration text or `element_ids` really changed, it recomputes `duration` and `focus_order` with the planner's own functions. Then it recomputes the plan's `total_duration`.
+
+- A scene whose ops set `duration` or `focus_order` is left exactly as those ops made it, so set both if you set one.
+- A scene lasts as long as its narration takes to speak (2.6 words a second), from 2 to 45 seconds. Your text is never cut, so more than about 117 words will not fit the longest scene at that speed.
+
+Without `--reassemble` only the fields you name change. In particular `total_duration` is not updated when you change a `duration`.
+
+## What stays as it was
+
+`fact_check` and a scene's measured narration audio (`narration.audio` and `narration.duration`) are not touched by an edit, so after a narration change they describe the old text. Run the steps that produce them again.
+
+## When an edit is refused
+
+The command prints one sentence per problem, changes nothing and exits with 1 (bad usage exits with 2). It is also refused when another program changes `plan.json` while the edit is being worked out.
+
+## What `inspect` shows
+
+Text is cut to 80 characters and shown on one line, and at most 20 evidence spans per element are listed, with a count of the rest. Evidence ids follow a pattern, so the ids of a large table can be written without seeing them: `<element id>:table_cell:<row>.<column>`, counted from 0. The title is the slide's first line of text; the deck does not mark titles. `--json` gives the same content as JSON, with exact numbers.
+
+## Differences from the reference
+
+The edit rules come from the earlier Python version (`update_plan`), checked against recorded cases. The differences:
+
+- **Extension:** `/scenes/<id>/element_ids` can be edited.
+- **Extension:** `--reassemble`.
+- Every edit made for an older revision is refused. The reference applies it when nobody has changed the same paths since, which needs its database of past changes; a folder keeps none.
+- Evidence ids, element ids and camera targets must exist, and each scene must have a usable duration. The reference checks only the shape of a value.
+- A `duration` must be a JSON number. The reference also accepts `"5.5"` and `true`.
+- A field missing from `plan.json` counts as its default and can be edited. The reference refuses to replace a missing field.
