@@ -72,6 +72,48 @@ test('test_run: a failed check outweighs a pass when two pull requests share the
   assert.equal(compareOne(testRun(HEAD_3), shared).outcome, 'differs');
 });
 
+function pullRequest(number: number, state: 'open' | 'merged' | 'closed', headSha: string): FactSource {
+  return { kind: 'pull_request', number, state, head_sha: headSha };
+}
+
+testCases([
+  ['the same state and commit', pullRequest(3, 'merged', HEAD_3), 'agrees', 'The record says pull request 3 was merged, with the same head commit (aaaaaaa30000).'],
+  ['the beginning of the same commit', pullRequest(5, 'open', 'CCCCCCC5'), 'agrees', 'The record says pull request 5 was open, with the same head commit (CCCCCCC5).'],
+  ['another state', pullRequest(5, 'merged', HEAD_5), 'differs', 'The fact says pull request 5 was merged, and the record says it was open.'],
+  [
+    'another head commit', pullRequest(5, 'open', '1234567'), 'differs',
+    `The fact says the head commit of pull request 5 was 1234567, and the record says ${HEAD_5}: the pull request may have changed after the fact was written.`,
+  ],
+  [
+    'another state and commit', pullRequest(3, 'closed', '1234567'), 'differs',
+    `The fact says pull request 3 was closed without merging, and the record says it was merged. The fact says the head commit of pull request 3 was 1234567, and the record says ${HEAD_3}: the pull request may have changed after the fact was written.`,
+  ],
+  ['a number that is not listed', pullRequest(412, 'merged', HEAD_3), 'not_in_record', 'The record does not list pull request 412: it covers pull requests from 21 to 24 December 2026.'],
+  ['an id that begins two commits', pullRequest(5, 'open', 'ccccccc'), 'not_compared', 'The commit id ccccccc is too short: it begins more than one commit in the record.'],
+  // The id does not matter then: the state is different whichever commit was meant.
+  ['another state, with an id that begins two commits', pullRequest(5, 'merged', 'ccccccc'), 'differs', 'The fact says pull request 5 was merged, and the record says it was open.'],
+  // Two commits begin so, and neither is the head of pull request 3.
+  [
+    'an id that begins two other commits', pullRequest(3, 'merged', 'ccccccc'), 'differs',
+    `The fact says the head commit of pull request 3 was ccccccc, and the record says ${HEAD_3}: the pull request may have changed after the fact was written.`,
+  ],
+]);
+
+test('pull_request: closed without merging is the state "closed" of a fact', () => {
+  const closed = samplePullRequest(9, { head: HEAD_3, changes: { state: 'closed_unmerged', closed_at: '2026-12-22T10:00:00Z' } });
+  const compared = compareOne(pullRequest(9, 'closed', HEAD_3), sampleEvidence([closed]));
+  assert.equal(compared.outcome, 'agrees');
+  assert.equal(compared.reason, 'The record says pull request 9 was closed without merging, with the same head commit (aaaaaaa30000).');
+});
+
+test("pull_request: a listed one carries the record's own assessment, whatever the outcome", () => {
+  const delivery = { number: 3, assessment: 'delivered_and_checked', sentence: 'Merged on 22 December; its 2 checks passed at the merged commit.' };
+  assert.deepEqual(compareOne(pullRequest(3, 'merged', HEAD_3)).pull_request, delivery);
+  assert.deepEqual(compareOne(pullRequest(3, 'open', HEAD_3)).pull_request, delivery);
+  assert.equal(compareOne(pullRequest(412, 'merged', HEAD_3)).pull_request, null);
+  assert.equal(compareOne(testRun(MERGE_3)).pull_request, null);
+});
+
 test('every fact is compared, in the order of the brief', () => {
   const facts: Fact[] = [
     { id: 'f_b', statement: 'x', source: { kind: 'statement', by: 'A. Person' } },

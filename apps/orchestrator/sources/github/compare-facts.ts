@@ -6,7 +6,9 @@ import type { Fact, FactSource } from '../../../../packages/contracts/src/brief.
 import type { ComparedFact } from '../../../../packages/contracts/src/facts-record-check.ts';
 import { quoted } from '../../../../packages/contracts/src/printable-text.ts';
 import type { PullRequestEvidence, RepositoryEvidence } from '../../../../packages/contracts/src/repository-evidence.ts';
-import { findCommit, listKnownCommits } from './known-commits.ts';
+import { assessDelivery } from './assess-delivery.ts';
+import { describeCoverage } from './describe-record.ts';
+import { findCommit, isBeginningOf, listKnownCommits } from './known-commits.ts';
 import type { KnownCommit } from './known-commits.ts';
 import { summarizeChecks } from './summarize-checks.ts';
 
@@ -32,6 +34,8 @@ export function compareFactsWithRecord(facts: readonly Fact[], evidence: Reposit
 
 function compareSource(source: FactSource, record: RepositoryRecord): Comparison {
   switch (source.kind) {
+    case 'pull_request':
+      return comparePullRequest(source, record);
     case 'git_commit':
       return compareCommit(source, record);
     case 'test_run':
@@ -42,8 +46,6 @@ function compareSource(source: FactSource, record: RepositoryRecord): Comparison
       return notCompared(`The fact cites the document ${quoted(source.name)}; what a document says is not in the record.`);
     case 'statement':
       return notCompared(`A person said so (${quoted(source.by)}); the record cannot confirm that.`);
-    default:
-      return notCompared('Not compared yet.');
   }
 }
 
@@ -55,6 +57,13 @@ const STATE_WORDS: Record<PullRequestEvidence['state'], string> = {
   merged: 'merged',
   open: 'open',
   closed_unmerged: 'closed without merging',
+};
+
+// A fact's word for each state, as the record writes it.
+const RECORDED_STATES: Record<SourceOfKind<'pull_request'>['state'], PullRequestEvidence['state']> = {
+  merged: 'merged',
+  open: 'open',
+  closed: 'closed_unmerged',
 };
 
 // The first 12 digits: enough to recognise a commit in a sentence.
@@ -109,4 +118,42 @@ function compareWithFailedChecks(failedTests: number, where: string): Comparison
   }
   const tests = failedTests === 1 ? '1 test' : `${failedTests} tests`;
   return notCompared(`The fact says ${tests} failed ${where}, ${recorded}; which tests failed is not in the record.`);
+}
+
+function comparePullRequest(source: SourceOfKind<'pull_request'>, { evidence, knownCommits }: RepositoryRecord): Comparison {
+  const { number, head_sha: factHead } = source;
+  const recorded = evidence.pull_requests.find((pullRequest) => pullRequest.number === number);
+  if (recorded === undefined) {
+    const reason = `The record does not list pull request ${number}: it covers ${describeCoverage(evidence.selection)}.`;
+    return { outcome: 'not_in_record', reason };
+  }
+  const context = { defaultBranch: evidence.repository.default_branch, collectedAt: evidence.collected_at };
+  const pull_request = { number, ...assessDelivery(recorded, context) };
+
+  const differences = [stateDifference(source, recorded), headDifference(source, recorded)].filter((difference) => difference !== null);
+  if (differences.length > 0) {
+    return { outcome: 'differs', reason: differences.join(' '), pull_request };
+  }
+  // The id fits this pull request's head, but it could mean another commit just as well.
+  if (findCommit(knownCommits, factHead) === 'too_short') {
+    return { ...commitNotFound(factHead, 'too_short'), pull_request };
+  }
+  const reason = `The record says pull request ${number} was ${STATE_WORDS[recorded.state]}, with the same head commit (${shortened(factHead)}).`;
+  return { outcome: 'agrees', reason, pull_request };
+}
+
+function stateDifference({ number, state }: SourceOfKind<'pull_request'>, recorded: PullRequestEvidence): string | null {
+  const factState = RECORDED_STATES[state];
+  if (factState === recorded.state) {
+    return null;
+  }
+  return `The fact says pull request ${number} was ${STATE_WORDS[factState]}, and the record says it was ${STATE_WORDS[recorded.state]}.`;
+}
+
+function headDifference({ number, head_sha }: SourceOfKind<'pull_request'>, recorded: PullRequestEvidence): string | null {
+  if (isBeginningOf(head_sha, recorded.head_commit)) {
+    return null;
+  }
+  const values = `The fact says the head commit of pull request ${number} was ${head_sha}, and the record says ${recorded.head_commit}`;
+  return `${values}: the pull request may have changed after the fact was written.`;
 }
