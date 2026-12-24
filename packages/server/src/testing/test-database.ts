@@ -2,11 +2,14 @@
 import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import type { Database } from '../db/database.ts';
+import { migrate, readMigrations } from '../db/migrate.ts';
 import { openPgDatabase } from '../db/pg-database.ts';
 
 const run = promisify(execFile);
+const MIGRATIONS_FOLDER = fileURLToPath(new URL('../../migrations', import.meta.url));
 
 export interface TestDatabase {
   url: string;
@@ -14,7 +17,7 @@ export interface TestDatabase {
   drop(): Promise<void>;
 }
 
-export async function createTestDatabase(): Promise<TestDatabase> {
+export async function createTestDatabase(options: { migrated?: boolean } = {}): Promise<TestDatabase> {
   const clusterUrl = process.env.BRIEFRENDER_TEST_DATABASE_URL;
   const programs = process.env.BRIEFRENDER_PG_BIN;
   if (clusterUrl === undefined || programs === undefined) {
@@ -29,5 +32,15 @@ export async function createTestDatabase(): Promise<TestDatabase> {
     await database.close();
     await run(join(programs, 'dropdb'), ['--force', '--maintenance-db', clusterUrl, name]);
   };
+  if (options.migrated) {
+    await applyAllMigrations(database);
+  }
   return { url, database, drop };
+}
+
+async function applyAllMigrations(database: Database): Promise<void> {
+  const result = await migrate(database, await readMigrations(MIGRATIONS_FOLDER), { now: () => new Date() });
+  if ('problem' in result) {
+    throw new Error(result.problem);
+  }
 }
