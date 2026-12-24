@@ -22,7 +22,7 @@ import { fileSystemError } from './plan-files.ts';
 
 export { COLLECT_USAGE_LINE } from './collect-arguments.ts';
 
-const EVIDENCE_FILE = 'repository-evidence.json';
+export const EVIDENCE_FILE = 'repository-evidence.json';
 
 const EXIT_OK = 0;
 const EXIT_FAILED = 1;
