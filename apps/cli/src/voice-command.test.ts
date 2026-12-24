@@ -96,7 +96,7 @@ test('silence end to end: voice, then a video with an AAC track timed from the c
     }
   }
   const report = JSON.parse(await readFile(join(folder, 'render-report.json'), 'utf8'));
-  assert.deepStrictEqual(report.audio, { codec: 'aac', sample_rate_hz: 48_000, channels: 1, bitrate_kbps: 192, clip_count: 3 });
+  assert.deepStrictEqual(report.audio, { codec: 'aac', sample_rate_hz: 48_000, channels: 1, bitrate_kbps: 192, clip_count: 3, maybe_damaged_scenes: [] });
   const again = await voice([folder, '--driver', 'silence']);
   assert.ok(again.stdout.startsWith('Voice (silence): 3 scenes with narration, 0 made, 3 unchanged, '), again.stdout);
 });
@@ -139,6 +139,26 @@ test('voice and render refuse the same plan when its camera times cannot be fitt
       assert.deepStrictEqual([spoken.exitCode, spoken.stderr], [1, `Cannot make the voice track: 1 problem(s) found. voice.json was not written.\n${sentence}`], voiceFile);
     }
   }
+});
+
+test('a recording that may be damaged is used with a warning, and the report names its scene', async () => {
+  const folder = await freshJob();
+  await mkdir(join(folder, 'voice'));
+  const whole = toneWav(440, 2000);
+  await writeFile(join(folder, 'voice/scn_01.wav'), whole.subarray(0, whole.length / 2));
+  await writeFile(join(folder, 'voice/scn_02.wav'), toneWav(440, 1000));
+  const warning =
+    'Warning: scene "scn_01": its audio file "voice/scn_01.wav" may be damaged (its stated length does not match its sound, or part of it cannot be decoded); ' +
+    'listen to it, as some narration may be missing.\n';
+  // The second run keeps the clip, and still warns.
+  for (const attempt of ['made', 'kept']) {
+    const spoken = await voice([folder, '--driver', 'files']);
+    assert.deepStrictEqual([spoken.exitCode, spoken.stderr], [0, warning], attempt);
+  }
+  const rendered = await render(folder);
+  assert.deepStrictEqual([rendered.exitCode, rendered.stderr], [0, warning]);
+  const report = JSON.parse(await readFile(join(folder, 'render-report.json'), 'utf8'));
+  assert.deepStrictEqual(report.audio.maybe_damaged_scenes, ['scn_01']);
 });
 
 test('--no-voice ignores voice.json, even an unusable one', async () => {

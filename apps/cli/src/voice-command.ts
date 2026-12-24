@@ -12,6 +12,7 @@ import { sayDriver } from '../../media-executor/src/voice/say-driver.ts';
 import { silenceDriver } from '../../media-executor/src/voice/silence-driver.ts';
 import type { VoiceDriver, VoiceDriverName } from '../../media-executor/src/voice/voice-driver.ts';
 import { VOICE_FILE } from '../../media-executor/src/voice/voice-file.ts';
+import { damageWarning } from '../../media-executor/src/voice/voice-issues.ts';
 import type { VoiceIssue } from '../../media-executor/src/voice/voice-issues.ts';
 import type { CliIo } from './cli.ts';
 import { fileSystemError } from './plan-files.ts';
@@ -112,6 +113,9 @@ export async function runVoiceCommand(argv: string[], io: CliIo, options: { tool
     return EXIT_FAILED;
   }
 
+  for (const entry of result.entries.filter((candidate) => candidate.maybe_damaged === true)) {
+    io.stderr.write(`${damageWarning(entry.scene_id, entry.file)}\n`);
+  }
   const totalMs = result.entries.reduce((sum, entry) => sum + entry.duration_ms, 0);
   const counts = `${result.entries.length} scenes with narration, ${result.madeCount} made, ${result.keptCount} unchanged`;
   io.stdout.write(`Voice (${args.driver}): ${counts}, ${(totalMs / 1000).toFixed(2)} s of audio\n`);

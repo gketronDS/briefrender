@@ -27,6 +27,8 @@ There is no paid voice yet. The place for one is marked in `apps/media-executor/
 
 A second run keeps a scene when its narration, driver, voice and audio file are all unchanged, and makes only the others. A changed planned length alone does not remake a `silence` clip; delete `voice.json` to start again.
 
+A recording that looks damaged is still used. `voice` and `render` print a `Warning:` line that names the scene, its entry gets `maybe_damaged`, and `render-report.json` lists the scene under `audio.maybe_damaged_scenes`. The signs are a stated length that does not match the sound, or sound that cannot be decoded. A whole file can show the first sign too, for example an MP3 with a varying bit rate and no stated length. Damage inside a WAV or AIFF cannot be seen: any bytes are valid sound there.
+
 ## What render does with it
 
 - A scene with audio lasts as long as the audio, rounded up to a whole frame, plus 6 frames (0.2 s). The plan's estimate is not used.

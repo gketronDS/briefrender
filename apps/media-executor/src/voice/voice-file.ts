@@ -38,6 +38,8 @@ const VoiceEntrySchema = z.object({
   voice: z.string().max(64).nullable(),
   // Of the narration text exactly as it stands in plan.json.
   narration_sha256: hexSha256,
+  // Present only when measuring found signs of lost sound; render then repeats the warning.
+  maybe_damaged: z.literal(true).optional(),
 });
 
 const VoiceFileSchema = z.object({
@@ -49,7 +51,8 @@ export type VoiceEntry = z.output<typeof VoiceEntrySchema>;
 
 export type VoiceTrack =
   | { status: 'absent' }
-  | { status: 'ready'; clips: Map<string, SceneClip> }
+  // `maybeDamaged` holds the entries to warn about.
+  | { status: 'ready'; clips: Map<string, SceneClip>; maybeDamaged: VoiceEntry[] }
   | { status: 'refused'; issues: VoiceIssue[] };
 
 export function voiceFileText(entries: VoiceEntry[]): string {
@@ -202,5 +205,5 @@ export async function loadVoiceTrack(jobFolder: string, plan: VideoPlan): Promis
       found.push(issues.narrationWithoutAudio(scene.id));
     }
   }
-  return found.length > 0 ? { status: 'refused', issues: found } : { status: 'ready', clips };
+  return found.length > 0 ? { status: 'refused', issues: found } : { status: 'ready', clips, maybeDamaged: read.entries.filter((entry) => entry.maybe_damaged === true) };
 }

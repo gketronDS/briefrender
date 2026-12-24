@@ -91,6 +91,7 @@ async function makeEntry(scene: Scene, driver: VoiceDriver, realJobFolder: strin
     driver: driver.name,
     voice: driver.voice,
     narration_sha256: narrationSha256(narration),
+    ...(measured.mayBeDamaged ? { maybe_damaged: true as const } : {}),
   };
   return { entry };
 }

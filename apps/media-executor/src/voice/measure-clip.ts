@@ -14,7 +14,8 @@ const LISTED_SECONDS = MAX_SCENE_AUDIO_MS / 1000 + 10;
 const HEADER_TOLERANCE_SECONDS = 0.1;
 
 interface ProbeAnswer {
-  packets?: { pts_time?: string; duration_time?: string }[];
+  // `flags` holds a C for a packet that ended early, as at the end of a cut-off WAV.
+  packets?: { pts_time?: string; duration_time?: string; flags?: string }[];
   format?: { duration?: string };
 }
 
@@ -30,26 +31,35 @@ function lastPacketEnd(answer: ProbeAnswer): number {
   return end;
 }
 
+function headerIsRight(answer: ProbeAnswer): boolean {
+  return Math.abs(Number(answer.format?.duration) - lastPacketEnd(answer)) <= HEADER_TOLERANCE_SECONDS;
+}
+
 // The reference takes the length in the header. For an MP3 with a varying bit rate and no
 // length header that is a guess (15.2 s for 10 s of sound, measured), so when it disagrees with
 // the packets, the packets decide.
 function lengthInSeconds(answer: ProbeAnswer): number {
-  const headerSeconds = Number(answer.format?.duration);
-  const packetSeconds = lastPacketEnd(answer);
-  const headerIsRight = Math.abs(headerSeconds - packetSeconds) <= HEADER_TOLERANCE_SECONDS;
-  return headerIsRight ? headerSeconds : packetSeconds;
+  return headerIsRight(answer) ? Number(answer.format?.duration) : lastPacketEnd(answer);
+}
+
+// Signs that some sound was lost. None is proof (the MP3 above is whole), so the clip is still
+// used, with a warning. `errorOutput` holds what ffprobe could not decode.
+function looksDamaged(answer: ProbeAnswer, errorOutput: string): boolean {
+  const hasShortPacket = (answer.packets ?? []).some((packet) => packet.flags?.includes('C') === true);
+  return !headerIsRight(answer) || hasShortPacket || errorOutput.trim() !== '';
 }
 
 // `clipPath` is the real path to read; `file` is the name shown in a refusal.
-export async function measureClip(clipPath: string, file: string, sceneId: string, ffprobe: string): Promise<{ durationMs: number } | { issue: VoiceIssue }> {
+export async function measureClip(clipPath: string, file: string, sceneId: string, ffprobe: string): Promise<{ durationMs: number; mayBeDamaged: boolean } | { issue: VoiceIssue }> {
   const unreadable = { issue: clipUnreadable(sceneId, file) };
   const demuxer = demuxerForClip(file);
   if (demuxer === null) {
     return unreadable;
   }
+  // -count_frames makes ffprobe decode the sound, so errors in it are printed.
   // The same reader and the same local-files-only rule as the export (see audio-steps.ts).
   const input = ['-protocol_whitelist', 'file', '-f', demuxer, '-i', `file:${clipPath}`];
-  const wanted = ['-select_streams', 'a:0', '-read_intervals', `%+${LISTED_SECONDS}`, '-show_entries', 'packet=pts_time,duration_time:format=duration'];
+  const wanted = ['-count_frames', '-select_streams', 'a:0', '-read_intervals', `%+${LISTED_SECONDS}`, '-show_entries', 'packet=pts_time,duration_time,flags:format=duration'];
   const run = await runNativeProgram(ffprobe, ['-v', 'error', ...wanted, '-of', 'json=compact=1', ...input], {
     timeoutMs: PROBE_TIMEOUT_MS,
     maxStdoutBytes: MAX_ANSWER_BYTES,
@@ -70,5 +80,5 @@ export async function measureClip(clipPath: string, file: string, sceneId: strin
   if (durationMs > MAX_SCENE_AUDIO_MS) {
     return { issue: clipTooLong(sceneId, durationMs) };
   }
-  return durationMs >= 1 ? { durationMs } : unreadable;
+  return durationMs >= 1 ? { durationMs, mayBeDamaged: looksDamaged(answer, run.stderr) } : unreadable;
 }

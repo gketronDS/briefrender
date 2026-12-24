@@ -26,7 +26,8 @@ import type { FfmpegTools } from '../../media-executor/src/ffmpeg-tools.ts';
 import { writeFileAtomically } from '../../media-executor/src/job-files.ts';
 import { readPngSize } from '../../media-executor/src/slide-images.ts';
 import { loadVoiceTrack } from '../../media-executor/src/voice/voice-file.ts';
-import type { VoiceTrack } from '../../media-executor/src/voice/voice-file.ts';
+import type { VoiceEntry, VoiceTrack } from '../../media-executor/src/voice/voice-file.ts';
+import { damageWarning } from '../../media-executor/src/voice/voice-issues.ts';
 import type { CliIo } from './cli.ts';
 
 export const RENDER_USAGE_LINE = 'Usage: npm run cli -- render <folder> [--size 1080p|720p] [--no-burned-captions] [--watermark <text>] [--no-voice]';
@@ -152,19 +153,19 @@ function sha256Hex(text: string): string {
 }
 
 // The report's `audio` key, only for a video with an audio track.
-function audioReportJson(manifest: RenderManifest) {
+function audioReportJson(manifest: RenderManifest, maybeDamaged: VoiceEntry[]) {
   const track = manifest.audio_track;
   if (track === undefined) {
     return {};
   }
   const clipCount = manifest.scenes.filter((scene) => scene.audio !== undefined).length;
   const { codec, sample_rate_hz, channels, bitrate_kbps } = track;
-  return { audio: { codec, sample_rate_hz, channels, bitrate_kbps, clip_count: clipCount } };
+  return { audio: { codec, sample_rate_hz, channels, bitrate_kbps, clip_count: clipCount, maybe_damaged_scenes: maybeDamaged.map((entry) => entry.scene_id) } };
 }
 
 // The build record (D19): which FFmpeg, which settings, and what came out. The encoder settings
 // are the ones the export reports it used. Exported for its test.
-export function reportJson(manifest: RenderManifest, manifestSha256: string, exported: Extract<ExportResult, { status: 'exported' }>) {
+export function reportJson(manifest: RenderManifest, manifestSha256: string, exported: Extract<ExportResult, { status: 'exported' }>, maybeDamaged: VoiceEntry[] = []) {
   const encoder = exported.encoder;
   return {
     format: 'briefrender-render-report/1',
@@ -183,7 +184,7 @@ export function reportJson(manifest: RenderManifest, manifestSha256: string, exp
     burned_captions: manifest.captions.burned_in,
     watermark: manifest.watermark?.text ?? null,
     cue_count: manifest.captions.cues.length,
-    ...audioReportJson(manifest),
+    ...audioReportJson(manifest, maybeDamaged),
   };
 }
 
@@ -232,6 +233,7 @@ export async function runRenderCommand(argv: string[], io: CliIo, options: { too
     return EXIT_FAILED;
   }
   const clips = voice.status === 'ready' ? voice.clips : undefined;
+  const maybeDamaged = voice.status === 'ready' ? voice.maybeDamaged : [];
 
   const pictureSizes = await measurePictures(folder, deck, plan);
   const metrics = await loadCaptionFontMetrics();
@@ -266,6 +268,9 @@ export async function runRenderCommand(argv: string[], io: CliIo, options: { too
   if (clips !== undefined) {
     io.stdout.write(`Voice: ${clips.size} scenes have audio\n`);
   }
+  for (const entry of maybeDamaged) {
+    io.stderr.write(`${damageWarning(entry.scene_id, entry.file)}\n`);
+  }
 
   const size = OUTPUT_SIZES[args.size];
   const exportRequest = { jobFolder: folder, manifest, size, encoder: DEFAULT_ENCODER_SETTINGS, outputFileName: VIDEO_FILE, fontPath: CAPTION_FONT_PATH };
@@ -276,7 +281,7 @@ export async function runRenderCommand(argv: string[], io: CliIo, options: { too
   }
 
   try {
-    await writeFileAtomically(reportPath, jsonText(reportJson(manifest, sha256Hex(manifestText), exported)));
+    await writeFileAtomically(reportPath, jsonText(reportJson(manifest, sha256Hex(manifestText), exported, maybeDamaged)));
   } catch (error) {
     const code = fileErrorCode(error);
     if (code === null) throw error;
