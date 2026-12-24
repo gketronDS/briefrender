@@ -130,6 +130,11 @@ export const PullRequestEvidenceSchema = z
   .refine(({ checks, merge_commit }) => (checks.merge_commit?.commit ?? null) === merge_commit, {
     path: ['checks', 'merge_commit', 'commit'],
     message: "must be the pull request's merge commit",
+  })
+  // A merge can add no commit of its own. The one commit then has one result, recorded twice.
+  .refine(({ checks }) => checks.merge_commit?.commit !== checks.head_commit.commit || JSON.stringify(checks.merge_commit) === JSON.stringify(checks.head_commit), {
+    path: ['checks'],
+    message: 'must hold the same result twice when both are at the same commit',
   });
 
 // How the pull requests were chosen.
@@ -148,6 +153,35 @@ export const RepositorySchema = z.looseObject({
   name: RepositoryNameSchema,
   default_branch: BranchNameSchema,
 });
+
+// ISO times; both ends are inside the window, and null leaves that end open.
+export interface TimeWindow {
+  since: string | null;
+  until: string | null;
+}
+
+type DatedPullRequest = Pick<PullRequestEvidence, 'state' | 'updated_at' | 'merged_at' | 'closed_at'>;
+
+// The time that places a pull request in the window: when it was merged or dropped, or, while
+// it is open, when it last changed.
+function decidingTime(facts: DatedPullRequest): number {
+  if (facts.state === 'merged') {
+    return Date.parse(facts.merged_at ?? facts.updated_at);
+  }
+  if (facts.state === 'closed_unmerged') {
+    return Date.parse(facts.closed_at ?? facts.updated_at);
+  }
+  return Date.parse(facts.updated_at);
+}
+
+// Times are compared as numbers: GitHub writes whole seconds and the window has milliseconds,
+// so comparing them as text could go wrong at the edges.
+export function isInWindow(facts: DatedPullRequest, window: TimeWindow): boolean {
+  const time = decidingTime(facts);
+  const isAfterStart = window.since === null || time >= Date.parse(window.since);
+  const isBeforeEnd = window.until === null || time <= Date.parse(window.until);
+  return isAfterStart && isBeforeEnd;
+}
 
 function matchesSelection(selection: Selection, listedNumbers: number[]): boolean {
   if (selection.kind === 'newest') {
@@ -197,6 +231,13 @@ export const RepositoryEvidenceSchema = z
       const isMergedIntoDefault = pullRequest.state === 'merged' && pullRequest.base_branch === evidence.repository.default_branch;
       if (isMergedIntoDefault && pullRequest.reached_default_branch !== true) {
         context.addIssue({ code: 'custom', path: ['pull_requests', index, 'reached_default_branch'], message: 'must be true when merged into the default branch' });
+      }
+      // Without a merge commit there is nothing to look for in the default branch.
+      if (!isMergedIntoDefault && pullRequest.merge_commit === null && pullRequest.reached_default_branch !== null) {
+        context.addIssue({ code: 'custom', path: ['pull_requests', index, 'reached_default_branch'], message: 'cannot be known without a merge commit' });
+      }
+      if (evidence.selection.kind === 'window' && !isInWindow(pullRequest, evidence.selection)) {
+        context.addIssue({ code: 'custom', path: ['pull_requests', index], message: "is outside the file's window" });
       }
       if (number <= previousNumber) {
         context.addIssue({ code: 'custom', path: ['pull_requests', index, 'number'], message: 'must be sorted, each number once' });
