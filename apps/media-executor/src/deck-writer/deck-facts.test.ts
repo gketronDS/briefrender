@@ -66,6 +66,17 @@ test('a deck with another hash is refused, even when every text is the same', ()
   assert.deepEqual(linked.issues.map((issue) => issue.code), ['deck_changed']);
 });
 
+test('a changed deck is reported before every detail', () => {
+  const deck = editedDeck((edited) => {
+    edited.source.sha256 = 'f'.repeat(64);
+    elementWithText(edited, 1, 1).text = 'Changed';
+  });
+  const lacksCitedFact = { ...facts, facts: facts.facts.slice(0, 1) };
+  const linked = linkFactsToDeck(deck, lacksCitedFact);
+  assert.ok(linked.status === 'refused');
+  assert.deepEqual(linked.issues.map((issue) => issue.code), ['deck_changed', 'undefined_fact', 'text_changed']);
+});
+
 test('an edited, a removed and an added shape are each named', () => {
   const deck = editedDeck((edited) => {
     elementWithText(edited, 1, 1).text = 'Changed\u001b';

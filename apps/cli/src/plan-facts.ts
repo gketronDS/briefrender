@@ -26,7 +26,7 @@ export async function withFactBackedElements(settings: PlanSettings, deck: Deck,
   }
   const linking = linkFactsToDeck(deck, record);
   if (linking.status === 'refused') {
-    // The first reason is enough here: a changed deck is reported before its details.
+    // The first reason is enough here: linkFactsToDeck puts a changed deck before every detail.
     return ignoreRecord(settings, linking.issues[0]?.message ?? 'it does not match deck.json.', io);
   }
 
