@@ -1,7 +1,8 @@
-// The command line: `decompose` (step 1) reads a .pptx deck and writes deck.json, its
-// pictures and (unless skipped) one picture per slide into a folder; `plan` (step 2,
-// in plan-command.ts) turns that folder's deck.json into plan.json; `render` (step 3a,
-// in render-command.ts) turns deck.json and plan.json into the manifest and the video.
+// The command line: runCli picks the command by its name. `decompose` (step 1) is in this
+// file: it reads a .pptx deck and writes deck.json, its pictures and (unless skipped) one
+// picture per slide into a folder. Every other command has a file of its own,
+// <name>-command.ts: `plan` (step 2) turns that folder's deck.json into plan.json, and
+// `render` (step 3a) turns both into the manifest and the video.
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -11,23 +12,49 @@ import { skippedShapes } from '../../../packages/contracts/src/deck.ts';
 import { DeckReadError } from '../../media-executor/src/errors.ts';
 import { sniffDeckFormat } from '../../media-executor/src/sniff.ts';
 import type { SlideImagesResult } from '../../media-executor/src/slide-images.ts';
+import { CHECK_USAGE_LINE, runCheckCommand } from './check-command.ts';
+import { COLLECT_USAGE_LINE, runCollectCommand } from './collect-command.ts';
+import { DECK_USAGE_LINE, runDeckCommand } from './deck-command.ts';
+import { EDIT_USAGE_LINE, runEditCommand } from './edit-command.ts';
+import { INSPECT_USAGE_LINE, runInspectCommand } from './inspect-command.ts';
 import { PLAN_USAGE_LINE } from './plan-arguments.ts';
 import { runPlanCommand } from './plan-command.ts';
 import type { PlanEnvironment } from './plan-command.ts';
 import { RENDER_USAGE_LINE, runRenderCommand } from './render-command.ts';
+import { VOICE_USAGE_LINE, runVoiceCommand } from './voice-command.ts';
 
 export interface CliIo {
   stdout: { write(text: string): unknown };
   stderr: { write(text: string): unknown };
 }
 
-// The first line is the decompose usage; the plan and render usages are lined up under it.
-const USAGE_LINE = 'Usage: npm run cli -- decompose <deck.pptx> --out <folder> [--skip-slide-images]';
-const RENDER_USAGE_WITHOUT_PREFIX = RENDER_USAGE_LINE.slice('Usage: '.length);
-const USAGE_TEXT = `${USAGE_LINE}\n       ${PLAN_USAGE_LINE}\n       ${RENDER_USAGE_WITHOUT_PREFIX}\n`;
+const USAGE_PREFIX = 'Usage: ';
+const DECOMPOSE_USAGE_LINE = 'Usage: npm run cli -- decompose <deck.pptx> --out <folder> [--skip-slide-images]';
+
+// In the order a user meets the commands.
+const USAGE_LINES = [
+  DECOMPOSE_USAGE_LINE,
+  DECK_USAGE_LINE,
+  COLLECT_USAGE_LINE,
+  PLAN_USAGE_LINE,
+  EDIT_USAGE_LINE,
+  INSPECT_USAGE_LINE,
+  CHECK_USAGE_LINE,
+  VOICE_USAGE_LINE,
+  RENDER_USAGE_LINE,
+];
+
+// Only the first line keeps its 'Usage: '; the others are lined up under it. (The plan
+// command's line has no prefix of its own.)
+function usageText(): string {
+  const commands = USAGE_LINES.map((line) => (line.startsWith(USAGE_PREFIX) ? line.slice(USAGE_PREFIX.length) : line));
+  const indent = ' '.repeat(USAGE_PREFIX.length);
+  return `${USAGE_PREFIX}${commands.join(`\n${indent}`)}\n`;
+}
 
 // Used when the caller passes no environment: no key and a fetch that refuses, so a
-// plan run started this way can preview or use the stand-in but never send anything.
+// plan run started this way can preview or use the stand-in but never send anything,
+// and `collect` cannot reach GitHub.
 const NO_NETWORK_ENVIRONMENT: PlanEnvironment = {
   env: {},
   fetch: async () => {
@@ -97,16 +124,31 @@ function describeSlideImages(slideImages: SlideImagesResult): string {
 }
 
 export async function runCli(argv: string[], io: CliIo, planEnvironment?: PlanEnvironment): Promise<number> {
-  if (argv[0] === 'plan') {
-    return runPlanCommand(argv, io, planEnvironment ?? NO_NETWORK_ENVIRONMENT);
-  }
-  if (argv[0] === 'render') {
-    return runRenderCommand(argv.slice(1), io);
+  const environment = planEnvironment ?? NO_NETWORK_ENVIRONMENT;
+  const commandArguments = argv.slice(1);
+  switch (argv[0]) {
+    case 'deck':
+      return runDeckCommand(commandArguments, io);
+    case 'collect':
+      return runCollectCommand(commandArguments, io, environment);
+    case 'plan':
+      // The plan command reads its own name too.
+      return runPlanCommand(argv, io, environment);
+    case 'edit':
+      return runEditCommand(commandArguments, io);
+    case 'inspect':
+      return runInspectCommand(commandArguments, io);
+    case 'check':
+      return runCheckCommand(commandArguments, io);
+    case 'voice':
+      return runVoiceCommand(commandArguments, io);
+    case 'render':
+      return runRenderCommand(commandArguments, io);
   }
 
   const args = parseDecomposeArguments(argv);
   if (args === null) {
-    io.stderr.write(USAGE_TEXT);
+    io.stderr.write(usageText());
     return EXIT_USAGE;
   }
 
