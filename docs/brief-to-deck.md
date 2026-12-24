@@ -149,7 +149,9 @@ Without `--brand` a plain blue-on-white look is used. A brand file:
 
 `deck-facts.json` holds the sha256 of the brief and of the deck, the facts, and one entry per text on a slide: `slide_index`, `shape_id`, `role`, `text` and `fact_ids`. After `decompose`, `linkFactsToDeck(deck, deckFacts)` in `apps/media-executor/src/deck-writer/deck-facts.ts` returns the fact ids of every element in `deck.json`.
 
-It matches on the shape id stored in the file, which `decompose` reports as `source_ref.shape_id`. It never guesses from the text. If the deck was edited or saved again after it was written, the link is refused with the reasons: change the brief and run `deck` again instead of editing the deck.
+It matches on the shape id stored in the file, which `decompose` reports as `source_ref.shape_id`. It never guesses from the text. If the deck was edited or saved again after it was written, the link is refused with the reasons: change the brief and run `deck` again instead of editing the deck. A record that cites a fact it does not define, or defines one twice, is refused too.
+
+The link cannot notice that somebody changed a fact's wording, or removed a citation, inside `deck-facts.json` itself. For that, compare its `brief_sha256` with the sha256 of the brief.
 
 ## Limits
 
