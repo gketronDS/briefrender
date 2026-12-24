@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { setTimeout } from 'node:timers/promises';
 import { commitNotFound } from './github-errors.ts';
 import { createGitHubClient } from './github-client.ts';
 import type { GitHubClientOptions } from './github-client.ts';
@@ -78,4 +79,21 @@ test('a failure to connect is one sentence without the cause', async () => {
     throw new TypeError(`fetch failed: Bearer ${TOKEN}`);
   };
   assert.equal((await refusal({}, { fetch: failing as typeof fetch })).code, 'network_error');
+});
+
+const neverAnswers = (() => new Promise(() => {})) as unknown as typeof fetch;
+
+test('a request with no answer, or a body that stalls, ends at the request limit', async () => {
+  const limits = { requestTimeoutMs: 20, totalTimeMs: 60_000 };
+  assert.equal((await refusal({}, { fetch: neverAnswers, limits })).code, 'request_timed_out');
+  assert.equal((await refusal({ body: new ReadableStream() }, { limits })).code, 'request_timed_out');
+});
+
+test('the time limit for the whole collection ends a request early and stops the next one', async () => {
+  const { github, client } = clientFor({ body: new ReadableStream() }, { limits: { requestTimeoutMs: 60_000, totalTimeMs: 20 } });
+  await assert.rejects(client.get('/pulls'), { code: 'took_too_long' });
+  // Node's timers can fire a fraction of a millisecond early, so let the deadline really pass.
+  await setTimeout(10);
+  await assert.rejects(client.get('/pulls'), { code: 'took_too_long' });
+  assert.equal(github.requests.length, 1);
 });
