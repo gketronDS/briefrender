@@ -33,6 +33,9 @@ import { pythonSplitWhitespace, pythonSum } from './python-text.ts';
 
 export interface PlanEditOptions {
   reassemble: boolean;
+  // The parts of charts and code panels, as in PlanSettings. Reassembly gives them no camera
+  // stop of their own, as the planner does.
+  blockIdByPartId?: Readonly<Record<string, string>>;
 }
 
 // What the ops did to one scene. "Changed" means the value is really different now; "sets"
@@ -86,7 +89,8 @@ export async function applyPlanEdits(plan: VideoPlan, deck: Deck, edits: unknown
 
   const sceneChanges = findSceneChanges(plan, planEdits);
   const reassembledSceneIds = options.reassemble ? sceneIdsToReassemble(sceneChanges) : [];
-  const reassembly = options.reassemble ? reassemble(boxedPlan, deck, new Set(reassembledSceneIds)) : { plan: boxedPlan, issues: [] };
+  const partIds = new Set(Object.keys(options.blockIdByPartId ?? {}));
+  const reassembly = options.reassemble ? reassemble(boxedPlan, deck, new Set(reassembledSceneIds), partIds) : { plan: boxedPlan, issues: [] };
   const finalIssues = [...reassembly.issues, ...checkDurations(reassembly.plan)];
   if (finalIssues.length > 0) {
     return refused(finalIssues);
@@ -334,7 +338,12 @@ function sceneIdsToReassemble(sceneChanges: SceneChange[]): string[] {
   return toReassemble.map((change) => change.sceneId);
 }
 
-function reassemble(plan: VideoPlan, deck: Deck, sceneIds: ReadonlySet<string>): { plan: VideoPlan; issues: PlanEditIssue[] } {
+function reassemble(
+  plan: VideoPlan,
+  deck: Deck,
+  sceneIds: ReadonlySet<string>,
+  partIds: ReadonlySet<string>,
+): { plan: VideoPlan; issues: PlanEditIssue[] } {
   // The planner times all the scenes together, because it shortens every scene when the video
   // would pass its length limit. Here too, but only the listed scenes take their new duration.
   const wordCounts = plan.scenes.map((scene) => pythonSplitWhitespace(scene.narration.text).length);
@@ -345,17 +354,17 @@ function reassemble(plan: VideoPlan, deck: Deck, sceneIds: ReadonlySet<string>):
     if (!sceneIds.has(scene.id)) {
       return scene;
     }
-    const featured: VisualElement[] = [];
+    const visited: VisualElement[] = [];
     for (const elementId of scene.element_ids) {
       const element = findDeckElement(deck, elementId);
       if (element === undefined) {
         found.push(issues.elementNotInDeck(scene.id, elementId));
-      } else {
-        featured.push(element);
+      } else if (!partIds.has(elementId)) {
+        visited.push(element);
       }
     }
     const duration = plannerDurations[index] as number;
-    return { ...scene, duration, focus_order: buildFocusOrder(featured, duration) };
+    return { ...scene, duration, focus_order: buildFocusOrder(visited, duration) };
   });
   return { plan: { ...plan, scenes }, issues: found };
 }

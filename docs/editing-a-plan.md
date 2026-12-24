@@ -97,6 +97,7 @@ If you change `element_ids`, check `evidence_refs` too: citations of an element 
 For each scene whose narration text or `element_ids` really changed, it recomputes `duration` and `focus_order` with the planner's own functions. The plan's `total_duration` is kept equal to the sum of the scenes, with or without this flag.
 
 - A scene whose ops set `duration` or `focus_order` is left exactly as those ops made it, so set both if you set one.
+- For a deck written from a brief, it reads `deck-facts.json` in the folder as `plan` does, so the camera stays on a whole chart instead of visiting each of its labels.
 - A scene lasts as long as its narration takes to speak (2.6 words a second), from 2 to 45 seconds. Your text is never cut, so more than about 117 words will not fit the longest scene at that speed.
 
 Without `--reassemble`, the other fields of a scene stay as they were.
