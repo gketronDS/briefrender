@@ -3,6 +3,7 @@
 // file only turns fractions into pixels and the camera into steps. It decides nothing.
 import type { CameraSegment, RenderManifest, Viewport } from '../../../contracts/src/render-manifest.ts';
 import { captionLayout, watermarkLayout } from '../frame-at.ts';
+import { lowerAudio } from './audio-steps.ts';
 import { DEFAULT_ENCODER_SETTINGS } from './run-plan.ts';
 import type { CameraStep, Corners, EncoderSettings, FfmpegRunPlan, Overlay, SceneSteps } from './run-plan.ts';
 
@@ -141,6 +142,7 @@ export function lowerManifest(manifest: RenderManifest, size: Size, encoder: Enc
     lowerCaptions(manifest, size, drawn);
   }
   lowerWatermark(manifest, size, drawn);
+  const audio = lowerAudio(manifest);
   return {
     width: size.width,
     height: size.height,
@@ -152,5 +154,6 @@ export function lowerManifest(manifest: RenderManifest, size: Size, encoder: Enc
     overlays: drawn.overlays,
     textFiles: drawn.textFiles,
     encoder: { ...encoder },
+    ...(audio === null ? {} : { audio }),
   };
 }
