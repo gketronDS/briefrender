@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, test } from 'node:test';
+import { ConnectionLostError } from '../src/db/database.ts';
 import type { SqlRunner } from '../src/db/database.ts';
 import { openPgDatabase } from '../src/db/pg-database.ts';
 import { createTestDatabase } from '../src/testing/test-database.ts';
@@ -46,6 +47,15 @@ test('a failed function leaves nothing behind', async () => {
   assert.equal(await savedNotes(), 0);
 });
 
+test('a swallowed SQL error is not reported as saved', async () => {
+  const attempt = testDatabase.database.write(async (sql) => {
+    await addNote(sql, 1);
+    await addNote(sql, 1).catch(() => {});
+  });
+  await assert.rejects(attempt, /nothing was saved/);
+  assert.equal(await savedNotes(), 0);
+});
+
 test('a snapshot does not see a later commit', async () => {
   const { database } = testDatabase;
   const counts = await database.readSnapshot(async (sql) => {
@@ -65,7 +75,9 @@ test('an error never contains the address', async () => {
   const addresses = ['postgresql://someone:hunter2@127.0.0.1:1/projects', 'postgresql://someone:hunter2@bad host/projects'];
   for (const address of addresses) {
     const database = openPgDatabase(address);
-    await assert.rejects(database.write(countNotes), (error: Error) => {
+    await assert.rejects(database.write(countNotes), (error) => {
+      assert.ok(error instanceof ConnectionLostError);
+      assert.equal(error.commitWasSent, false);
       const everythingPrinted = `${error.stack} ${JSON.stringify(error)} ${String(error.cause)}`;
       assert.match(error.message, /^The database cannot be reached \(.+\)\.$/);
       assert.doesNotMatch(everythingPrinted, /hunter2|someone|127\.0\.0\.1|bad host/);
@@ -73,4 +85,65 @@ test('an error never contains the address', async () => {
     });
     await database.close();
   }
+});
+
+test('a deadlock is retried', async () => {
+  const { database } = testDatabase;
+  await database.write(async (sql) => {
+    await addNote(sql, 1);
+    await addNote(sql, 2);
+  });
+  let runs = 0;
+  let writersHoldingOneRow = 0;
+  let releaseWriters = (): void => {};
+  const bothHoldOneRow = new Promise<void>((resolve) => { releaseWriters = resolve; });
+  // Each writer waits until the other holds its first row, so the first attempts must collide.
+  const updateBoth = (firstId: number, secondId: number) => database.write(async (sql) => {
+    runs += 1;
+    await sql.query('UPDATE notes SET body = body || $1 WHERE id = $2', ['+', firstId]);
+    writersHoldingOneRow += 1;
+    if (writersHoldingOneRow === 2) {
+      releaseWriters();
+    }
+    await bothHoldOneRow;
+    await sql.query('UPDATE notes SET body = body || $1 WHERE id = $2', ['+', secondId]);
+  });
+  await Promise.all([updateBoth(1, 2), updateBoth(2, 1)]);
+  assert.equal(runs, 3);
+  const bodies = await database.readSnapshot((sql) => sql.query('SELECT body FROM notes ORDER BY id'));
+  assert.deepEqual(bodies, [{ body: 'text++' }, { body: 'text++' }]);
+});
+
+test('a conflict that never ends is reported after 3 runs', async () => {
+  let runs = 0;
+  const attempt = testDatabase.database.write(async (sql) => {
+    runs += 1;
+    await sql.query("DO $$ BEGIN RAISE EXCEPTION 'conflict' USING ERRCODE = '40001'; END $$");
+  });
+  await assert.rejects(attempt, { code: '40001' });
+  assert.equal(runs, 3);
+});
+
+test('a connection ended before COMMIT says so', async () => {
+  const { database } = testDatabase;
+  const attempt = database.write(async (sql) => {
+    await addNote(sql, 1);
+    const [{ pid }] = await sql.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
+    await database.write((other) => other.query('SELECT pg_terminate_backend($1)', [pid]));
+    await countNotes(sql);
+  });
+  await assert.rejects(attempt, (error) => error instanceof ConnectionLostError && !error.commitWasSent);
+  assert.equal(await savedNotes(), 0);
+});
+
+test('a connection ended during COMMIT says that COMMIT was sent', async () => {
+  // A deferred trigger runs inside COMMIT; this one ends its own connection there.
+  const attempt = testDatabase.database.write(async (sql) => {
+    await sql.query('CREATE TABLE cut_off (id integer)');
+    await sql.query('CREATE FUNCTION end_connection() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_terminate_backend(pg_backend_pid()); RETURN NULL; END $$');
+    await sql.query('CREATE CONSTRAINT TRIGGER cut AFTER INSERT ON cut_off DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION end_connection()');
+    await sql.query('INSERT INTO cut_off VALUES (1)');
+  });
+  await assert.rejects(attempt, (error) => error instanceof ConnectionLostError && error.commitWasSent);
+  assert.equal(await savedNotes(), 0); // The pool goes on with a new connection.
 });

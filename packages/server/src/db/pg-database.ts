@@ -1,9 +1,13 @@
 // The only file that imports the `pg` driver.
 import pg from 'pg';
+import { ConnectionLostError } from './database.ts';
 import type { Database, SqlRunner } from './database.ts';
 
 const CONNECT_LIMIT_MS = 5_000;
-const STATEMENT_LIMIT_MS = 30_000;
+const STATEMENT_LIMIT_MS = 30_000; // PostgreSQL stops the statement and says so.
+const ANSWER_LIMIT_MS = 35_000; // The driver stops waiting: the server no longer answers at all.
+const MAX_RUNS = 3;
+const CONFLICT_CODES = ['40001', '40P01']; // serialization failure, deadlock
 
 type Work<T> = (sql: SqlRunner) => Promise<T>;
 
@@ -12,42 +16,101 @@ export function openPgDatabase(url: string): Database {
     connectionString: url,
     connectionTimeoutMillis: CONNECT_LIMIT_MS,
     statement_timeout: STATEMENT_LIMIT_MS,
+    query_timeout: ANSWER_LIMIT_MS,
   });
   // A waiting connection can be closed by the server. The pool replaces it, but without a
   // listener Node would end the program.
   pool.on('error', () => {});
   return {
-    write: (work) => runTransaction(pool, 'BEGIN ISOLATION LEVEL READ COMMITTED', work),
+    write: (work) => writeWithRetries(pool, work),
     readSnapshot: (work) => runTransaction(pool, 'BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY', work),
     close: () => pool.end(),
   };
 }
 
+async function writeWithRetries<T>(pool: pg.Pool, work: Work<T>): Promise<T> {
+  for (let run = 1; ; run += 1) {
+    try {
+      return await runTransaction(pool, 'BEGIN ISOLATION LEVEL READ COMMITTED', work);
+    } catch (error) {
+      const isConflict = CONFLICT_CODES.includes(errorCode(error) ?? '');
+      if (!isConflict || run === MAX_RUNS) {
+        throw error;
+      }
+    }
+  }
+}
+
 async function runTransaction<T>(pool: pg.Pool, begin: string, work: Work<T>): Promise<T> {
   const client = await connect(pool);
+  const connection = watchConnection(client);
   const sql: SqlRunner = {
-    query: async <Row>(text: string, values: readonly unknown[] = []) => (await client.query(text, [...values])).rows as Row[],
+    query: async <Row>(text: string, values: readonly unknown[] = []) => (await connection.send(text, values)).rows as Row[],
   };
   try {
-    await client.query(begin);
+    await connection.send(begin);
     const value = await work(sql);
-    await client.query('COMMIT');
-    client.release();
+    await connection.commit();
+    connection.release();
     return value;
   } catch (error) {
-    await rollBack(client);
+    await connection.rollBack();
     throw error;
   }
 }
 
-// Returns the connection to the pool, or throws it away if it cannot be made clean again.
-async function rollBack(client: pg.PoolClient): Promise<void> {
-  try {
-    await client.query('ROLLBACK');
-    client.release();
-  } catch {
-    client.release(true);
-  }
+// Follows one connection through one transaction, so that a loss is noticed wherever it happens
+// and is reported with what was true at that moment: had COMMIT been sent or not?
+function watchConnection(client: pg.PoolClient) {
+  let commitWasSent = false;
+  let loss: ConnectionLostError | null = null;
+  const noteLoss = (): ConnectionLostError => {
+    loss ??= new ConnectionLostError('The connection to the database was lost.', commitWasSent);
+    return loss;
+  };
+  // The driver reports a connection that breaks between two statements as an event.
+  client.on('error', noteLoss);
+
+  const release = (): void => {
+    client.off('error', noteLoss);
+    client.release(loss !== null); // true: close this connection, do not use it again.
+  };
+  const send = async (text: string, values: readonly unknown[] = []): Promise<pg.QueryResult> => {
+    if (loss !== null) {
+      throw loss;
+    }
+    try {
+      return await client.query(text, [...values]);
+    } catch (error) {
+      throw isRefusedStatement(error) ? error : noteLoss();
+    }
+  };
+  // After a failed statement PostgreSQL answers COMMIT with a rollback and no error. If `work`
+  // swallowed that failure, the caller must still not be told that its rows were saved.
+  const commit = async (): Promise<void> => {
+    commitWasSent = true;
+    const result = await send('COMMIT');
+    if (result.command !== 'COMMIT') {
+      throw new Error('A statement in this transaction had failed, so nothing was saved.');
+    }
+  };
+  // PostgreSQL rolls back by itself when a connection is lost.
+  const rollBack = async (): Promise<void> => {
+    if (loss === null) {
+      await send('ROLLBACK').catch(noteLoss);
+    }
+    release();
+  };
+  return { send, commit, rollBack, release };
+}
+
+// True when PostgreSQL answered and the connection still works. Any other failure means that no
+// answer came, or that the server closed the connection: class 08, 57P (shutdown, terminated)
+// and 25P03 (idle for too long inside a transaction).
+function isRefusedStatement(error: unknown): boolean {
+  const code = errorCode(error) ?? '';
+  const closesConnection = code.startsWith('08') || code.startsWith('57P') || code === '25P03';
+  return error instanceof pg.DatabaseError && !closesConnection;
 }
 
 // The driver's own message can hold the host, the port and the user, so only the error's short
@@ -56,7 +119,7 @@ async function connect(pool: pg.Pool): Promise<pg.PoolClient> {
   try {
     return await pool.connect();
   } catch (error) {
-    throw new Error(`The database cannot be reached (${errorCode(error) ?? 'no answer'}).`);
+    throw new ConnectionLostError(`The database cannot be reached (${errorCode(error) ?? 'no answer'}).`, false);
   }
 }
 
