@@ -2,7 +2,7 @@
 // spans are kept in memory instead of being sent; no test here opens a connection.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { SpanExporter } from '@opentelemetry/sdk-trace-node';
+import type { ReadableSpan, SpanExporter } from '@opentelemetry/sdk-trace-node';
 import type { Deck } from '../../../packages/contracts/src/deck.ts';
 import { runDirector } from '../director/director-graph.ts';
 import { createFreeStandInGateway } from '../director/free-stand-in.ts';
@@ -11,6 +11,7 @@ import { readInputDeck } from '../director/testing/reference-runs.ts';
 import { flushTracing, startTracing } from './langfuse-setup.ts';
 import type { RunTracing } from './langfuse-run.ts';
 import type { ModelGateway } from './model-gateway.ts';
+import { MemoryTraceExporter } from './testing/memory-trace-exporter.ts';
 
 const PUBLIC_KEY = 'public-not-real';
 const SECRET_KEY = 'secret-not-real';
@@ -30,6 +31,29 @@ async function start(exporter: SpanExporter, extraEnv: Record<string, string> = 
 function runTraced(deck: Deck, tracing: RunTracing, gateway: ModelGateway = createFreeStandInGateway()) {
   return runDirector(deck, tracing.traceGateway(gateway), defaultPlanSettings(deck));
 }
+
+function spanNamed(spans: ReadableSpan[], name: string): ReadableSpan {
+  const matches = spans.filter((span) => span.name === name);
+  assert.equal(matches.length, 1, `${name} in ${spans.map((span) => span.name).join(', ')}`);
+  return matches[0]!;
+}
+
+test('each request is described the way Langfuse shows a generation', async () => {
+  const deck = await readInputDeck('charts');
+  const exporter = new MemoryTraceExporter();
+  const tracing = await start(exporter);
+  await runTraced(deck, tracing);
+  await flushTracing();
+
+  const { attributes } = spanNamed(exporter.getFinishedSpans(), 'briefrender.outline');
+  assert.equal(attributes['langfuse.observation.type'], 'generation');
+  assert.equal(attributes['langfuse.observation.model.name'], defaultPlanSettings(deck).outline.model);
+  assert.deepEqual(JSON.parse(String(attributes['langfuse.observation.usage_details'])), { input: 0, output: 0 });
+  assert.deepEqual(JSON.parse(String(attributes['langfuse.observation.cost_details'])), { total: 0 });
+  assert.equal(attributes['langfuse.observation.metadata.stage'], '"outline"');
+  assert.equal(attributes['langfuse.observation.metadata.gateway'], '"free-stand-in"');
+  assert.equal(attributes['langfuse.observation.metadata.from_cache'], 'false');
+});
 
 test('flushTracing does nothing when nothing was traced, or a second time', async () => {
   assert.equal(await flushTracing(), null);

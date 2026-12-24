@@ -4,11 +4,12 @@
 // decides where data goes or what is printed, is set here on purpose.
 import { LogLevel, configureGlobalLogger } from '@langfuse/core';
 import { LangfuseSpanProcessor } from '@langfuse/otel';
+import { createObservationAttributes } from '@langfuse/tracing';
 import { NodeTracerProvider } from '@opentelemetry/sdk-trace-node';
-import type { SpanExporter } from '@opentelemetry/sdk-trace-node';
+import type { ReadableSpan, SpanExporter, SpanProcessor } from '@opentelemetry/sdk-trace-node';
 import type { LangfuseSettings } from './langfuse-setup.ts';
 import type { ModelGateway } from './model-gateway.ts';
-import { withTracing } from './tracing.ts';
+import { SPAN_ATTRIBUTE, withTracing } from './tracing.ts';
 
 // What the plan command needs to trace its run.
 export interface RunTracing {
@@ -35,6 +36,7 @@ export function startLangfuseRun(settings: LangfuseSettings, exporter?: SpanExpo
   // and every span to the terminal.
   configureGlobalLogger({ level: LogLevel.ERROR });
 
+  const runSpans = new RunSpanProcessor();
   const langfuseProcessor = new LangfuseSpanProcessor({
     baseUrl: settings.baseUrl,
     publicKey: settings.publicKey,
@@ -47,7 +49,8 @@ export function startLangfuseRun(settings: LangfuseSettings, exporter?: SpanExpo
     shouldExportSpan: () => true,
     exporter,
   });
-  const provider = new NodeTracerProvider({ spanProcessors: [langfuseProcessor] });
+  // Order matters: runSpans writes the attributes Langfuse reads before the span is queued.
+  const provider = new NodeTracerProvider({ spanProcessors: [runSpans, langfuseProcessor] });
 
   async function finish(): Promise<string | null> {
     const problem = await problemSending(provider.shutdown());
@@ -81,4 +84,54 @@ async function problemSending(sending: Promise<void>): Promise<string | null> {
 function whyNotSent(error: unknown): string {
   const hasHttpStatus = error instanceof Error && 'code' in error && typeof error.code === 'number';
   return hasHttpStatus ? `HTTP ${error.code}` : 'the server could not be reached';
+}
+
+// Writes the attributes Langfuse reads onto the request spans.
+class RunSpanProcessor implements SpanProcessor {
+  onStart(): void {}
+
+  onEnd(span: ReadableSpan): void {
+    if (isRequestSpan(span)) {
+      describeForLangfuse(span);
+    }
+  }
+
+  async forceFlush(): Promise<void> {}
+
+  async shutdown(): Promise<void> {}
+}
+
+function isRequestSpan(span: ReadableSpan): boolean {
+  return span.instrumentationScope.name === REQUEST_TRACER_NAME;
+}
+
+// Langfuse shows a span as a model request, with its model, tokens and cost, when it
+// carries Langfuse's own attributes. The cost is stated even when it is 0, because Langfuse
+// would otherwise work one out from the model and tokens, also for a reply from the cache.
+function describeForLangfuse(span: ReadableSpan): void {
+  const attributes = span.attributes;
+  const inputTokens = attributes[SPAN_ATTRIBUTE.inputTokens];
+  const outputTokens = attributes[SPAN_ATTRIBUTE.outputTokens];
+  const costUsd = attributes[SPAN_ATTRIBUTE.costUsd];
+  const errorCode = attributes[SPAN_ATTRIBUTE.errorCode];
+
+  const described = createObservationAttributes('generation', {
+    model: String(attributes[SPAN_ATTRIBUTE.model]),
+    modelParameters: { max_tokens: Number(attributes[SPAN_ATTRIBUTE.maxTokens]) },
+    usageDetails:
+      typeof inputTokens === 'number' && typeof outputTokens === 'number'
+        ? { input: inputTokens, output: outputTokens }
+        : undefined,
+    costDetails: typeof costUsd === 'number' ? { total: costUsd } : undefined,
+    level: errorCode === undefined ? undefined : 'ERROR',
+    statusMessage: errorCode === undefined ? undefined : String(errorCode),
+    metadata: {
+      gateway: attributes[SPAN_ATTRIBUTE.gateway],
+      stage: attributes[SPAN_ATTRIBUTE.stage],
+      label: attributes[SPAN_ATTRIBUTE.label],
+      from_cache: attributes[SPAN_ATTRIBUTE.fromCache],
+      outcome: attributes[SPAN_ATTRIBUTE.outcome],
+    },
+  });
+  Object.assign(attributes, described);
 }
