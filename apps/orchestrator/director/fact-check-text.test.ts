@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
-import { narrationStates, normalizeForMatching, numbersClose, numbersIn, searchableNarration } from './fact-check-text.ts';
+import { comparableText, isNearVerbatim, narrationStates, normalizeForMatching, numbersClose, numbersIn, searchableNarration } from './fact-check-text.ts';
 
 interface TextCase {
   function: '_numbers_in' | '_norm';
@@ -53,4 +53,27 @@ test('finds a close number exactly when comparing with every number would', () =
     const wantedText = wanted < 1 ? wanted.toFixed(12) : BigInt(Math.floor(wanted)).toString() + (wanted % 1).toFixed(6).slice(1);
     assert.equal(narrationStates(wantedText, narration), expected, wantedText);
   }
+});
+
+test('a text with no words is never near-verbatim to anything', () => {
+  assert.equal(isNearVerbatim(comparableText('?!'), comparableText('?!')), false);
+  assert.equal(isNearVerbatim(comparableText('a b c'), comparableText('')), false);
+});
+
+// Each input would take minutes if any step were quadratic.
+test('stays fast on hostile texts', () => {
+  const started = performance.now();
+  const manyNumbers = Array.from({ length: 100_000 }, (_, index) => String(index * 7)).join(' ');
+  assert.equal(numbersIn(manyNumbers).length, 100_000);
+  assert.equal(narrationStates(`${manyNumbers} 99999999`, searchableNarration(manyNumbers)), true);
+  assert.equal(narrationStates(manyNumbers, searchableNarration(`1 ${manyNumbers.slice(0, 1000)}`)), false);
+
+  const megabyte = 1_000_000;
+  for (const character of ['7', ',', 'a', ' ', '.', '٣', '\u0301', '\u202e', '$']) {
+    const text = `1${character.repeat(megabyte)}!`;
+    numbersIn(text);
+    comparableText(text);
+    searchableNarration(text);
+  }
+  assert.ok(performance.now() - started < 10_000);
 });

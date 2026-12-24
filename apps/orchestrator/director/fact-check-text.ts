@@ -11,6 +11,8 @@ import { PYTHON_WHITESPACE, pythonStrip } from './python-text.ts';
 export const NUMBER_TOLERANCE = 0.01;
 // Or by at most this much, so that zero can equal something.
 const ABSOLUTE_TOLERANCE = 1e-9;
+// The share of a sentence's different words that must be in the evidence.
+export const NEAR_VERBATIM_OVERLAP = 0.7;
 
 // Everything outside Python's `\w`, which is letters, numbers of every kind and '_'.
 // Combining marks are not in `\w`, so a decomposed 'é' falls apart into 'e' and a space.
@@ -136,4 +138,54 @@ function hasCloseNumber(sortedNumbers: Float64Array, wanted: number): boolean {
   const atOrAbove = sortedNumbers[low];
   const below = sortedNumbers[low - 1];
   return (atOrAbove !== undefined && numbersClose(wanted, atOrAbove)) || (below !== undefined && numbersClose(wanted, below));
+}
+
+// A sentence or a piece of evidence, normalized, with its different words.
+export interface ComparableText {
+  normalized: string;
+  words: ReadonlySet<string>;
+}
+
+export function comparableText(text: string): ComparableText {
+  const normalized = normalizeForMatching(text);
+  const words = normalized === '' ? [] : normalized.split(' ');
+  return { normalized, words: new Set(words) };
+}
+
+export function countSharedWords(sentence: ComparableText, evidence: ComparableText): number {
+  let sharedWords = 0;
+  for (const word of sentence.words) {
+    if (evidence.words.has(word)) {
+      sharedWords += 1;
+    }
+  }
+  return sharedWords;
+}
+
+// Whether the sentence repeats the evidence: one contains the other, or at least 70% of the
+// sentence's different words are in the evidence.
+export function isNearVerbatim(sentence: ComparableText, evidence: ComparableText): boolean {
+  if (sentence.normalized === '' || evidence.normalized === '') {
+    return false;
+  }
+  if (eitherContainsTheOther(sentence.normalized, evidence.normalized)) {
+    return true;
+  }
+  return sharesEnoughWords(sentence.words, evidence.words);
+}
+
+// Stops at the first missing word that puts the overlap out of reach. Most pairs share
+// little, so this saves most of the work of a long plan.
+function sharesEnoughWords(sentenceWords: ReadonlySet<string>, evidenceWords: ReadonlySet<string>): boolean {
+  const wordCount = sentenceWords.size;
+  let possibleSharedWords = wordCount;
+  for (const word of sentenceWords) {
+    if (!evidenceWords.has(word)) {
+      possibleSharedWords -= 1;
+      if (possibleSharedWords / wordCount < NEAR_VERBATIM_OVERLAP) {
+        return false;
+      }
+    }
+  }
+  return true;
 }
