@@ -3,6 +3,7 @@
 import { z } from 'zod';
 import {
   BoundedTextSchema,
+  BranchNameSchema,
   REPOSITORY_EVIDENCE_SCHEMA_VERSION,
   RepositoryEvidenceSchema,
   pullRequestId,
@@ -10,7 +11,7 @@ import {
 } from '../../../../packages/contracts/src/repository-evidence.ts';
 import type { Checks, RepositoryEvidence, RepositoryName } from '../../../../packages/contracts/src/repository-evidence.ts';
 import type { GitHubClient } from './github-client.ts';
-import { unexpectedReply } from './github-errors.ts';
+import { defaultBranchUnusable, unexpectedReply } from './github-errors.ts';
 import { listPullRequests } from './list-pull-requests.ts';
 import type { TimeWindow } from './list-pull-requests.ts';
 import { mapWithLimit } from './map-with-limit.ts';
@@ -45,6 +46,10 @@ async function readRepository(client: GitHubClient): Promise<RepositoryName & { 
   const askedFor = `${client.repository.owner}/${client.repository.name}`;
   if (reply.full_name.toLowerCase() !== askedFor.toLowerCase()) {
     throw unexpectedReply('the repository', 'it is about another repository');
+  }
+  // Checked by itself, for a sentence of its own: it is a real name, only not one we can use.
+  if (!BranchNameSchema.safeParse(reply.default_branch).success) {
+    throw defaultBranchUnusable(client.repository);
   }
   const [owner = '', name = ''] = reply.full_name.split('/');
   return { owner, name, default_branch: reply.default_branch };

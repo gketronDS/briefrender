@@ -23,6 +23,14 @@ export const RepositoryNameSchema = z
   .regex(/^[A-Za-z0-9._-]{1,100}$/)
   .refine((name) => name !== '.' && name !== '..', 'not a repository name');
 
+// The branch names this code puts into a request path. Narrower than Git's own rules: letters,
+// digits, '.', '_', '-' and '/', where no part between slashes is empty or starts with '.'.
+export const BranchNameSchema = z
+  .string()
+  .max(255)
+  .regex(/^[A-Za-z0-9._/-]+$/)
+  .refine((name) => !name.includes('..') && name.split('/').every((part) => part !== '' && !part.startsWith('.')), 'not a usable branch name');
+
 // A Git commit id: 40 hexadecimal characters (SHA-1) or 64 (SHA-256).
 export const CommitIdSchema = z.string().regex(/^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$/);
 export const PullRequestNumberSchema = z.number().int().min(1).max(999_999_999);
@@ -95,7 +103,7 @@ export const RepositorySchema = z.looseObject({
   host: z.literal('github.com'),
   owner: OwnerNameSchema,
   name: RepositoryNameSchema,
-  default_branch: BoundedTextSchema,
+  default_branch: BranchNameSchema,
 });
 
 export const RepositoryEvidenceSchema = z
