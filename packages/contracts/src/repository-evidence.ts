@@ -107,6 +107,22 @@ export const RepositoryEvidenceSchema = z
     window: z.looseObject({ since: TimestampSchema.nullable(), until: TimestampSchema.nullable() }),
     // Sorted by number, each number once.
     pull_requests: z.array(PullRequestEvidenceSchema).max(MAX_PULL_REQUESTS),
+  })
+  .superRefine((evidence, context) => {
+    let previousNumber = 0;
+    for (const [index, pullRequest] of evidence.pull_requests.entries()) {
+      const { id, number, url } = pullRequest;
+      if (number <= previousNumber) {
+        context.addIssue({ code: 'custom', path: ['pull_requests', index, 'number'], message: 'must be sorted, each number once' });
+      }
+      if (id !== pullRequestId(evidence.repository, number)) {
+        context.addIssue({ code: 'custom', path: ['pull_requests', index, 'id'], message: 'does not match the repository and number' });
+      }
+      if (url !== pullRequestUrl(evidence.repository, number)) {
+        context.addIssue({ code: 'custom', path: ['pull_requests', index, 'url'], message: 'does not match the repository and number' });
+      }
+      previousNumber = number;
+    }
   });
 
 export type CheckOutcome = z.output<typeof CheckOutcomeSchema>;
@@ -114,6 +130,19 @@ export type CheckRun = z.output<typeof CheckRunSchema>;
 export type Checks = z.output<typeof ChecksSchema>;
 export type PullRequestEvidence = z.output<typeof PullRequestEvidenceSchema>;
 export type RepositoryEvidence = z.output<typeof RepositoryEvidenceSchema>;
+
+export interface RepositoryName {
+  owner: string;
+  name: string;
+}
+
+export function pullRequestId(repository: RepositoryName, number: number): string {
+  return `github:${repository.owner}/${repository.name}#${number}`;
+}
+
+export function pullRequestUrl(repository: RepositoryName, number: number): string {
+  return `https://github.com/${repository.owner}/${repository.name}/pull/${number}`;
+}
 
 // Reads the evidence from parsed JSON, with the same schema_version rule as parseDeck.
 export function parseRepositoryEvidence(raw: unknown): RepositoryEvidence {

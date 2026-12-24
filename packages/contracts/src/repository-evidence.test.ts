@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { parseRepositoryEvidence } from './repository-evidence.ts';
+import { MAX_PULL_REQUESTS, parseRepositoryEvidence, pullRequestId, pullRequestUrl } from './repository-evidence.ts';
 
 const HEAD_COMMIT = 'a'.repeat(40);
 const MERGE_COMMIT = 'b'.repeat(40);
@@ -51,7 +51,14 @@ test('sizes, the author and the merge commit may be absent', () => {
   assert.equal(parsed.pull_requests[0]?.author_login, null);
 });
 
+test('builds the id and the address of a pull request', () => {
+  assert.equal(pullRequestId({ owner: 'example-org', name: 'example-repo' }, 7), 'github:example-org/example-repo#7');
+  assert.equal(pullRequestUrl({ owner: 'example-org', name: 'example-repo' }, 7), 'https://github.com/example-org/example-repo/pull/7');
+});
+
 const badPullRequests: [string, object][] = [
+  ['an id of another repository', { id: 'github:example-org/other#3' }],
+  ['an address on another host', { url: 'https://example.com/example-org/example-repo/pull/3' }],
   ['an unknown state', { state: 'shipped' }],
   ['merged without a merge time', { merged_at: null }],
   ['open with a merge time', { state: 'open', closed_at: null }],
@@ -67,6 +74,13 @@ for (const [name, change] of badPullRequests) {
     assert.throws(() => parseRepositoryEvidence(evidenceWith([{ ...mergedPullRequest(3), ...change }])), { name: 'ZodError' });
   });
 }
+
+test('rejects pull requests that are repeated, out of order or too many', () => {
+  const rejected = (numbers: number[]) => assert.throws(() => parseRepositoryEvidence(evidenceWith(numbers.map(mergedPullRequest))), { name: 'ZodError' });
+  rejected([3, 3]);
+  rejected([12, 3]);
+  rejected(Array.from({ length: MAX_PULL_REQUESTS + 1 }, (_, index) => index + 1));
+});
 
 test('rejects another host, an unsafe repository name and a bad schema_version', () => {
   const raw = evidenceWith([]);
