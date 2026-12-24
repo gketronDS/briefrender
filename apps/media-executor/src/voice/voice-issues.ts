@@ -1,6 +1,6 @@
 // Why a voice track cannot be made or used: one typed issue per problem, each with one plain
 // sentence, in the style of packages/render/src/render-issues.ts.
-import { audioTooLong, MAX_SCENES, printable } from '../../../../packages/render/src/render-issues.ts';
+import { audioTooLong, cameraTimesInvalid, MAX_SCENES, printable } from '../../../../packages/render/src/render-issues.ts';
 
 export type VoiceIssueCode =
   | 'voice_file_invalid'
@@ -16,6 +16,7 @@ export type VoiceIssueCode =
   | 'clip_not_supplied'
   | 'several_clips_supplied'
   | 'audio_too_long'
+  | 'camera_times_invalid'
   | 'no_narration'
   | 'too_many_scenes'
   | 'scene_id_unusable'
@@ -102,6 +103,11 @@ export function severalClipsSupplied(sceneId: string, files: string[]): VoiceIss
 
 export function clipTooLong(sceneId: string, durationMs: number): VoiceIssue {
   return { code: 'audio_too_long', sceneId, message: audioTooLong(sceneId, durationMs).message };
+}
+
+// The same refusal as the render command's, so a plan that render cannot time is not voiced.
+export function movesDoNotFit(sceneId: string): VoiceIssue {
+  return { code: 'camera_times_invalid', sceneId, message: cameraTimesInvalid(sceneId).message };
 }
 
 export function noNarration(): VoiceIssue {

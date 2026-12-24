@@ -42,6 +42,27 @@ export function framesForAudio(durationMs: number): number {
   return audioFrames + AUDIO_TAIL_FRAMES;
 }
 
+// The reference's rule (_rescale_moves): the moves tiled the planned length, so scaling each
+// start and duration by new length / planned length makes them tile the new one. With no
+// planned length above zero it leaves the moves alone.
+function audioMoveScale(scene: Scene, frameCount: number): number {
+  return hasUsableDuration(scene) ? frameCount / FPS / scene.duration : 1;
+}
+
+// False when the plan's length or a move's times are so extreme that scaling them to the audio
+// leaves the range of numbers. Without audio nothing is scaled, so there is nothing to check.
+export function movesFitAudio(scene: Scene, durationMs: number): boolean {
+  const moveScale = audioMoveScale(scene, framesForAudio(durationMs));
+  if (!Number.isFinite(moveScale)) {
+    return false;
+  }
+  return scene.focus_order.every((move) => {
+    const start = move.start * moveScale;
+    const end = start + move.duration * moveScale;
+    return Number.isFinite(start) && Number.isFinite(end);
+  });
+}
+
 // Null when the scene has neither audio nor a usable estimate.
 export function sceneTiming(scene: Scene, clip: SceneClip | undefined): SceneTiming | null {
   const hasEstimate = hasUsableDuration(scene);
@@ -49,9 +70,5 @@ export function sceneTiming(scene: Scene, clip: SceneClip | undefined): SceneTim
     return hasEstimate ? { frameCount: sceneFrameCount(scene.duration), moveScale: 1, source: 'plan_estimate' } : null;
   }
   const frameCount = framesForAudio(clip.durationMs);
-  // The reference's rule (_rescale_moves): the moves tiled the planned length, so scaling each
-  // start and duration by new length / planned length makes them tile the new one. With no
-  // planned length above zero it leaves the moves alone.
-  const moveScale = hasEstimate ? frameCount / FPS / scene.duration : 1;
-  return { frameCount, moveScale, source: 'measured_audio' };
+  return { frameCount, moveScale: audioMoveScale(scene, frameCount), source: 'measured_audio' };
 }

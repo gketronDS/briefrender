@@ -116,6 +116,31 @@ test('a supplied recording is heard, and a scene with no narration keeps its pla
   assert.ok(Math.max(...loudness.slice(33)) < 0.001);
 });
 
+test('voice and render refuse the same plan when its camera times cannot be fitted to the audio', async () => {
+  const badTimes: ((scene: any) => void)[] = [
+    (scene) => (scene.duration = 1e-310),
+    (scene) => Object.assign(scene, { duration: 0.1, focus_order: [{ kind: 'pan', start: -1.7e308, duration: 1.7e308 }] }),
+  ];
+  for (const change of badTimes) {
+    const folder = await freshJob();
+    await mkdir(join(folder, 'voice'));
+    await writeFile(join(folder, 'voice/scn_01.wav'), toneWav(440, 4000));
+    await writeFile(join(folder, 'voice/scn_02.wav'), toneWav(440, 1000));
+    assert.equal((await voice([folder, '--driver', 'files'])).exitCode, 0);
+    // The narration is the same, so voice.json still matches the plan.
+    await editJson(join(folder, 'plan.json'), (plan) => change(plan.scenes[0]));
+    const sentence = '  Scene "scn_01" has a planned length or camera times that cannot be fitted to its audio; run the plan step again.\n';
+    const rendered = await render(folder);
+    assert.deepStrictEqual([rendered.exitCode, rendered.stderr], [1, `Cannot render: 1 problem(s) found. Nothing was written.\n${sentence}`]);
+    // Both when the entry could be kept and when it must be made.
+    for (const voiceFile of ['kept', 'removed']) {
+      if (voiceFile === 'removed') await rm(join(folder, 'voice.json'));
+      const spoken = await voice([folder, '--driver', 'files']);
+      assert.deepStrictEqual([spoken.exitCode, spoken.stderr], [1, `Cannot make the voice track: 1 problem(s) found. voice.json was not written.\n${sentence}`], voiceFile);
+    }
+  }
+});
+
 test('--no-voice ignores voice.json, even an unusable one', async () => {
   const folder = await freshJob();
   await writeFile(join(folder, 'voice.json'), 'NaN');

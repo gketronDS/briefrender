@@ -14,7 +14,7 @@ import type { FontMetrics } from './font-metrics.ts';
 import { fitPictureRect, slideBoxToFrame } from './picture-fit.ts';
 import * as issues from './render-issues.ts';
 import type { RenderIssue } from './render-issues.ts';
-import { AUDIO_TRACK, sceneTiming } from './scene-timing.ts';
+import { AUDIO_TRACK, movesFitAudio, sceneTiming } from './scene-timing.ts';
 import type { SceneClip, SceneTiming } from './scene-timing.ts';
 
 // The reference's canvas colour (render_timeline.py:26), shown around a slide that is not 16:9.
@@ -201,6 +201,10 @@ function resolveScene(scene: Scene, unitsById: ReadonlyMap<string, SourceUnit>, 
   }
   const placed = unit === undefined ? null : resolvePicture(scene, unit, input, found);
   if (timing === null) {
+    return null;
+  }
+  if (clip !== undefined && !movesFitAudio(scene, clip.durationMs)) {
+    found.push(issues.cameraTimesInvalid(scene.id));
     return null;
   }
   const cues = resolveCues(scene, timing.frameCount, input, found);
