@@ -1,6 +1,8 @@
-// What the checks at one commit say together. GitHub has two kinds, check runs and the older
-// commit statuses, each with its own words; both are first turned into one CheckOutcome.
-import type { CheckOutcome, CheckRun, CommitChecks } from '../../../../packages/contracts/src/repository-evidence.ts';
+// Turns GitHub's words for a check into one CheckOutcome. GitHub has two kinds, check runs and
+// the older commit statuses, each with its own words. The rule that sums them up is in the
+// contract's check-summary.ts, so that a file can be checked against it as well.
+export { isFailedOutcome, summarizeChecks } from '../../../../packages/contracts/src/check-summary.ts';
+import type { CheckOutcome } from '../../../../packages/contracts/src/repository-evidence.ts';
 
 const CHECK_RUN_CONCLUSIONS: ReadonlySet<string> = new Set<CheckOutcome>([
   'success',
@@ -14,21 +16,6 @@ const CHECK_RUN_CONCLUSIONS: ReadonlySet<string> = new Set<CheckOutcome>([
   'stale',
 ]);
 const COMMIT_STATUS_STATES: ReadonlySet<string> = new Set<CheckOutcome>(['success', 'failure', 'error', 'pending']);
-
-const FAILED_OUTCOMES: ReadonlySet<CheckOutcome> = new Set<CheckOutcome>([
-  'failure',
-  'error',
-  'timed_out',
-  'cancelled',
-  'action_required',
-  'startup_failure',
-]);
-// 'unknown' is here so that a word GitHub adds later can never be read as a pass.
-const UNSETTLED_OUTCOMES: ReadonlySet<CheckOutcome> = new Set<CheckOutcome>(['pending', 'unknown']);
-
-export function isFailedOutcome(outcome: CheckOutcome): boolean {
-  return FAILED_OUTCOMES.has(outcome);
-}
 
 // A check run has a conclusion only once its status is 'completed'; any other status, known
 // or not, means it is still going.
@@ -44,19 +31,4 @@ export function checkRunOutcome(status: string, conclusion: string | null): Chec
 
 export function commitStatusOutcome(state: string): CheckOutcome {
   return COMMIT_STATUS_STATES.has(state) ? (state as CheckOutcome) : 'unknown';
-}
-
-// The order of the questions matters: one failure outweighs everything, and one unfinished
-// check outweighs any number of passes.
-export function summarizeChecks(runs: readonly CheckRun[]): CommitChecks['summary'] {
-  if (runs.some((run) => isFailedOutcome(run.outcome))) {
-    return 'failed';
-  }
-  if (runs.some((run) => UNSETTLED_OUTCOMES.has(run.outcome))) {
-    return 'pending';
-  }
-  if (runs.some((run) => run.outcome === 'success')) {
-    return 'passed';
-  }
-  return 'none';
 }

@@ -4,6 +4,7 @@
 // a newer writer survive. Every known string and list is bounded: the text in it (titles,
 // labels, check names) was written by other people.
 import { z } from 'zod';
+import { summarizeChecks } from './check-summary.ts';
 import { checkSchemaVersion } from './deck.ts';
 
 export const REPOSITORY_EVIDENCE_SCHEMA_VERSION = 1;
@@ -59,12 +60,17 @@ export const CheckOutcomeSchema = z.enum([
 
 export const CheckRunSchema = z.looseObject({ name: BoundedTextSchema, outcome: CheckOutcomeSchema });
 
+// See check-summary.ts for the rule.
+export const ChecksSummarySchema = z.enum(['passed', 'failed', 'pending', 'none']);
+
 // The checks read at one commit.
-export const CommitChecksSchema = z.looseObject({
-  commit: CommitIdSchema,
-  summary: z.enum(['passed', 'failed', 'pending', 'none']),
-  runs: z.array(CheckRunSchema).max(MAX_CHECK_RUNS * 2), // check runs and commit statuses together
-});
+export const CommitChecksSchema = z
+  .looseObject({
+    commit: CommitIdSchema,
+    summary: ChecksSummarySchema,
+    runs: z.array(CheckRunSchema).max(MAX_CHECK_RUNS * 2), // check runs and commit statuses together
+  })
+  .refine((checks) => checks.summary === summarizeChecks(checks.runs), { path: ['summary'], message: 'does not follow from the runs' });
 
 // Kept apart, because they answer different questions: the merge commit is what was delivered,
 // and the head commit is where most projects run their tests, before the merge.
@@ -116,6 +122,14 @@ export const PullRequestEvidenceSchema = z
   .refine((pullRequest) => pullRequest.state === 'merged' || pullRequest.reached_default_branch === null, {
     path: ['reached_default_branch'],
     message: 'must be null unless the pull request was merged',
+  })
+  .refine(({ checks, head_commit }) => checks.head_commit.commit === head_commit, {
+    path: ['checks', 'head_commit', 'commit'],
+    message: "must be the pull request's head commit",
+  })
+  .refine(({ checks, merge_commit }) => (checks.merge_commit?.commit ?? null) === merge_commit, {
+    path: ['checks', 'merge_commit', 'commit'],
+    message: "must be the pull request's merge commit",
   });
 
 // How the pull requests were chosen.
@@ -199,6 +213,7 @@ export const RepositoryEvidenceSchema = z
 
 export type CheckOutcome = z.output<typeof CheckOutcomeSchema>;
 export type CheckRun = z.output<typeof CheckRunSchema>;
+export type ChecksSummary = z.output<typeof ChecksSummarySchema>;
 export type CommitChecks = z.output<typeof CommitChecksSchema>;
 export type Checks = z.output<typeof ChecksSchema>;
 export type Selection = z.output<typeof SelectionSchema>;
