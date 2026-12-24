@@ -27,6 +27,8 @@ export interface Delivery {
 // What the sentence needs to know about the repository.
 export interface DeliveryContext {
   defaultBranch: string;
+  // When the evidence was collected: a day in another year is written with its year.
+  collectedAt: string;
 }
 
 const MONTHS = [
@@ -34,14 +36,16 @@ const MONTHS = [
   'July', 'August', 'September', 'October', 'November', 'December',
 ];
 
-// ' on 12 March', in UTC so the same file reads the same on every machine. Empty without a
+// ' on 12 March', or ' on 12 March 2019' when the evidence is from another year. In UTC, so the same file reads the same on every machine. Empty without a
 // time, which the contract does not allow for a merged or closed pull request.
-function onDay(timestamp: string | null): string {
+function onDay(timestamp: string | null, collectedAt: string): string {
   if (timestamp === null) {
     return '';
   }
   const date = new Date(timestamp);
-  return ` on ${date.getUTCDate()} ${MONTHS[date.getUTCMonth()]}`;
+  const year = date.getUTCFullYear();
+  const yearIfOther = year === new Date(collectedAt).getUTCFullYear() ? '' : ` ${year}`;
+  return ` on ${date.getUTCDate()} ${MONTHS[date.getUTCMonth()]}${yearIfOther}`;
 }
 
 const AT_MERGE = 'at the merged commit';
@@ -53,8 +57,8 @@ function countOf(count: number): string {
 
 // Merged, but not known to be in the default branch: nothing is delivered yet, whatever the
 // checks say.
-function assessMergedElsewhere(pullRequest: PullRequestEvidence, defaultBranch: string): Delivery {
-  const merged = `Merged into ${pullRequest.base_branch}${onDay(pullRequest.merged_at)}`;
+function assessMergedElsewhere(pullRequest: PullRequestEvidence, { defaultBranch, collectedAt }: DeliveryContext): Delivery {
+  const merged = `Merged into ${pullRequest.base_branch}${onDay(pullRequest.merged_at, collectedAt)}`;
   if (pullRequest.reached_default_branch === null) {
     return { assessment: 'merged_reach_unknown', sentence: `${merged}; whether that branch has reached ${defaultBranch} is not known.` };
   }
@@ -86,7 +90,9 @@ function describeProblem(commits: CheckedCommit[], hasProblem: (outcome: CheckOu
   for (const { checks, where } of commits) {
     const problemCount = checks.runs.filter((run) => hasProblem(run.outcome)).length;
     if (problemCount > 0) {
-      parts.push(`${problemCount} of its ${countOf(checks.runs.length)} ${problem} ${where}`);
+      const all = countOf(checks.runs.length);
+      const which = checks.runs.length === 1 ? `its ${all}` : `${problemCount} of its ${all}`;
+      parts.push(`${which} ${problem} ${where}`);
     }
   }
   return parts.length === 0 ? null : parts.join(' and ');
@@ -111,9 +117,9 @@ function describeNothingAtMerge(atMerge: CommitChecks | null): string {
 
 // For a change that reached the default branch. The order matters: a failure at either commit
 // outweighs everything, then an unfinished check, and only then does a pass count.
-function assessDelivered(pullRequest: PullRequestEvidence): Delivery {
+function assessDelivered(pullRequest: PullRequestEvidence, { collectedAt }: DeliveryContext): Delivery {
   const { merge_commit: atMerge, head_commit: atHead } = pullRequest.checks;
-  const merged = `Merged${onDay(pullRequest.merged_at)}`;
+  const merged = `Merged${onDay(pullRequest.merged_at, collectedAt)}`;
   const commits = checkedCommits(pullRequest);
 
   const failed = describeProblem(commits, isFailedOutcome, 'did not pass');
@@ -145,10 +151,10 @@ export function assessDelivery(pullRequest: PullRequestEvidence, context: Delive
     return { assessment: 'in_progress', sentence: `Still in progress${asDraft}; it has not been merged.` };
   }
   if (pullRequest.state === 'closed_unmerged') {
-    return { assessment: 'dropped', sentence: `Closed${onDay(pullRequest.closed_at)} without being merged.` };
+    return { assessment: 'dropped', sentence: `Closed${onDay(pullRequest.closed_at, context.collectedAt)} without being merged.` };
   }
   if (pullRequest.reached_default_branch !== true) {
-    return assessMergedElsewhere(pullRequest, context.defaultBranch);
+    return assessMergedElsewhere(pullRequest, context);
   }
-  return assessDelivered(pullRequest);
+  return assessDelivered(pullRequest, context);
 }

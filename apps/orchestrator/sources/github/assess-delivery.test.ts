@@ -37,7 +37,7 @@ function pullRequest(atMerge: CheckOutcome[], changes: Partial<PullRequestEviden
 
 const open = { state: 'open', merged_at: null, closed_at: null, merge_commit: null, reached_default_branch: null } as const;
 const dropped = { state: 'closed_unmerged', merged_at: null, merge_commit: null, reached_default_branch: null } as const;
-const CONTEXT = { defaultBranch: 'main' };
+const CONTEXT = { defaultBranch: 'main', collectedAt: '2026-04-01T08:00:00.000Z' };
 
 const cases: [PullRequestEvidence, string, string][] = [
   [pullRequest(['success', 'success', 'success']), 'delivered_and_checked', 'Merged on 12 March; its 3 checks passed at the merged commit.'],
@@ -78,6 +78,7 @@ const cases: [PullRequestEvidence, string, string][] = [
     'Merged on 12 March, but 1 of its 2 checks had no result yet on the last commit before merging.',
   ],
   [pullRequest(['success', 'failure']), 'delivered_checks_failing', 'Merged on 12 March, but 1 of its 2 checks did not pass at the merged commit.'],
+  [pullRequest(['failure']), 'delivered_checks_failing', 'Merged on 12 March, but its 1 check did not pass at the merged commit.'],
   [pullRequest(['success', 'pending']), 'delivered_checks_pending', 'Merged on 12 March, but 1 of its 2 checks had no result yet at the merged commit.'],
   [
     pullRequest(['success', 'unknown']),
@@ -87,7 +88,7 @@ const cases: [PullRequestEvidence, string, string][] = [
   [
     pullRequest(['pending'], {}, ['success', 'unknown']),
     'delivered_checks_pending',
-    'Merged on 12 March, but 1 of its 1 check had no result yet at the merged commit and 1 of its 2 checks ended with a result that is not recognised on the last commit before merging.',
+    'Merged on 12 March, but its 1 check had no result yet at the merged commit and 1 of its 2 checks ended with a result that is not recognised on the last commit before merging.',
   ],
   [pullRequest([]), 'delivered_unchecked', 'Merged on 12 March; no checks were found for it.'],
   [pullRequest(['skipped']), 'delivered_unchecked', 'Merged on 12 March; no check gave a verdict on it.'],
@@ -133,4 +134,16 @@ test('with no merge commit to look at, the sentence does not say that nothing ra
 test('the day is the UTC day', () => {
   const lateInTheDay = pullRequest([], { merged_at: '2026-12-31T23:59:59Z' });
   assert.equal(assessDelivery(lateInTheDay, CONTEXT).sentence, 'Merged on 31 December; no checks were found for it.');
+});
+
+test('the year is given when it is not the year of the collection', () => {
+  const sentenceOf = (evidence: PullRequestEvidence, collectedAt = CONTEXT.collectedAt) => assessDelivery(evidence, { ...CONTEXT, collectedAt }).sentence;
+  const earlier = { merged_at: '2019-03-12T10:00:00Z', closed_at: '2019-03-12T10:00:00Z' };
+  assert.equal(sentenceOf(pullRequest([], earlier)), 'Merged on 12 March 2019; no checks were found for it.');
+  assert.equal(sentenceOf(pullRequest([], { ...dropped, closed_at: earlier.closed_at })), 'Closed on 12 March 2019 without being merged.');
+  const elsewhere = { ...earlier, base_branch: 'old', reached_default_branch: false };
+  assert.equal(sentenceOf(pullRequest([], elsewhere)), 'Merged into old on 12 March 2019; that branch has not reached main.');
+  // Both years are UTC years, so a few hours around New Year decide it.
+  const newYear = pullRequest([], { merged_at: '2026-12-31T23:59:59Z' });
+  assert.match(sentenceOf(newYear, '2027-01-01T00:00:00.000Z'), /31 December 2026/);
 });
