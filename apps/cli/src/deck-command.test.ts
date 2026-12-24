@@ -149,3 +149,9 @@ test('the brief is never overwritten by the output', async () => {
   assert.match(run.stderr, /would replace an input file/);
   assert.deepEqual(await readFile(briefPath), await readFile(SAMPLE_BRIEF));
 });
+
+test('the example in docs/brief-to-deck.md is the sample brief', async () => {
+  const guide = await readFile(new URL('../../../docs/brief-to-deck.md', import.meta.url), 'utf8');
+  const [, example] = /week of pull requests\n\n```json\n([^`]*)```/.exec(guide) ?? [];
+  assert.deepEqual(JSON.parse(example ?? 'null'), JSON.parse(await readFile(SAMPLE_BRIEF, 'utf8')));
+});
