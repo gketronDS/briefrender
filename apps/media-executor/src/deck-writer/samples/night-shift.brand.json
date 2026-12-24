@@ -1,0 +1,10 @@
+{
+  "name": "Night shift",
+  "colors": {
+    "background": "#101820",
+    "text": "#F4F6F8",
+    "accent": "#F2A33A",
+    "muted": "#9FB0C0"
+  },
+  "font_family": "Inter"
+}
