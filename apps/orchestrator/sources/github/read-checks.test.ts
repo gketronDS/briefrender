@@ -1,0 +1,77 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { createGitHubClient } from './github-client.ts';
+import { readChecks } from './read-checks.ts';
+import { createFakeGitHub } from './testing/fake-github.ts';
+import type { FakeReply } from './testing/fake-github.ts';
+import { HEAD_COMMIT, MERGE_COMMIT } from './testing/sample-replies.ts';
+
+const passedRun = { name: 'test', status: 'completed', conclusion: 'success' };
+const noRuns = { json: { total_count: 0, check_runs: [] } };
+// GitHub's answer for a commit with no statuses at all: it still says 'pending'.
+const noStatuses = { json: { state: 'pending', total_count: 0, statuses: [] } };
+
+const runsPath = (commit: string) => `/commits/${commit}/check-runs?per_page=100`;
+const statusPath = (commit: string) => `/commits/${commit}/status?per_page=100`;
+
+async function read(replies: Record<string, FakeReply>, commits: { head_commit: string; merge_commit: string | null }) {
+  const github = createFakeGitHub((path) => replies[path] ?? (path.includes('/status') ? noStatuses : noRuns));
+  const client = createGitHubClient({ repository: { owner: 'example-org', name: 'example-repo' }, fetch: github.fetch, token: null });
+  const checks = await readChecks(client, commits);
+  return { checks, paths: github.requests.map((request) => request.path) };
+}
+
+const merged = { head_commit: HEAD_COMMIT, merge_commit: MERGE_COMMIT };
+const notMerged = { head_commit: HEAD_COMMIT, merge_commit: null };
+
+test('reads check runs and commit statuses at the merge commit, and not the head', async () => {
+  const replies = {
+    [runsPath(MERGE_COMMIT)]: { json: { total_count: 1, check_runs: [passedRun] } },
+    [statusPath(MERGE_COMMIT)]: { json: { state: 'failure', total_count: 1, statuses: [{ context: 'deploy', state: 'failure' }] } },
+  };
+  const { checks, paths } = await read(replies, merged);
+  const runs = [{ name: 'test', outcome: 'success' }, { name: 'deploy', outcome: 'failure' }];
+  assert.deepEqual(checks, { commit: MERGE_COMMIT, commit_kind: 'merge_commit', summary: 'failed', runs });
+  assert.deepEqual(paths, [runsPath(MERGE_COMMIT), statusPath(MERGE_COMMIT)]);
+});
+
+test('reads the head commit when the merge commit has neither, and records that', async () => {
+  const { checks } = await read({ [runsPath(HEAD_COMMIT)]: { json: { total_count: 1, check_runs: [passedRun] } } }, merged);
+  assert.deepEqual([checks.commit, checks.commit_kind, checks.summary], [HEAD_COMMIT, 'head_commit', 'passed']);
+});
+
+test('a pull request that was not merged is read at its head commit', async () => {
+  const { checks, paths } = await read({}, notMerged);
+  assert.deepEqual(checks, { commit: HEAD_COMMIT, commit_kind: 'head_commit', summary: 'none', runs: [] });
+  assert.deepEqual(paths, [runsPath(HEAD_COMMIT), statusPath(HEAD_COMMIT)]);
+});
+
+test('a merge that made no new commit is read once', async () => {
+  const { checks, paths } = await read({}, { head_commit: MERGE_COMMIT, merge_commit: MERGE_COMMIT });
+  assert.equal(checks.commit_kind, 'merge_commit');
+  assert.equal(paths.length, 2);
+});
+
+test('a failure on the second page of checks is not missed', async () => {
+  const firstPage = Array.from({ length: 100 }, () => passedRun);
+  const replies = {
+    [runsPath(HEAD_COMMIT)]: { json: { total_count: 101, check_runs: firstPage } },
+    [`${runsPath(HEAD_COMMIT)}&page=2`]: { json: { total_count: 101, check_runs: [{ ...passedRun, conclusion: 'failure' }] } },
+  };
+  const { checks } = await read(replies, notMerged);
+  assert.equal(checks.runs.length, 101);
+  assert.equal(checks.summary, 'failed');
+});
+
+test('refuses when GitHub lists fewer checks than it counts, or more than the limit', async () => {
+  const short = { json: { total_count: 2, statuses: [] } };
+  await assert.rejects(read({ [statusPath(HEAD_COMMIT)]: short }, notMerged), { code: 'checks_incomplete' });
+  const many = { json: { total_count: 1_001, check_runs: [passedRun] } };
+  await assert.rejects(read({ [runsPath(HEAD_COMMIT)]: many }, notMerged), { code: 'too_many_checks' });
+});
+
+test('refuses a commit GitHub does not have, and a check with no usable name', async () => {
+  await assert.rejects(read({ [runsPath(HEAD_COMMIT)]: { status: 404 } }, notMerged), { code: 'commit_not_found' });
+  const nameless = { json: { total_count: 1, check_runs: [{ ...passedRun, name: 7 }] } };
+  await assert.rejects(read({ [runsPath(HEAD_COMMIT)]: nameless }, notMerged), { code: 'unexpected_reply', message: /check_runs\.0\.name/ });
+});
