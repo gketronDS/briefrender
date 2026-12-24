@@ -1,0 +1,65 @@
+name: CI
+
+# Run on every pull request, and on pushes to main so main stays checked too.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# The checks only read the code, so the token gets read-only access.
+# This workflow uses no secrets, so a pull request from a fork cannot leak any.
+permissions:
+  contents: read
+
+# A newer push to the same pull request stops the older run, so runs do not
+# pile up. Runs on main are never stopped, so every merge gets a result.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  checks:
+    name: Typecheck and tests (Node ${{ matrix.node }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      # Let both Node versions finish, so one failure does not hide the other.
+      fail-fast: false
+      matrix:
+        # 22.18.0 is the oldest version package.json allows ("engines").
+        # 24 is the version the other workflows use.
+        node: ['22.18.0', '24']
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          # Later steps never push, so do not leave the token in .git/config.
+          persist-credentials: false
+
+      - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
+        with:
+          node-version: ${{ matrix.node }}
+          # Reuse downloaded npm packages between runs to save time.
+          cache: npm
+
+      # The slide-picture tests turn a .pptx into a PDF with LibreOffice
+      # (libreoffice-impress provides `soffice` and the .pptx reader),
+      # then into images with `pdftoppm` (poppler-utils).
+      # LibreOffice needs at least one font to draw text (fonts-dejavu-core).
+      - name: Install LibreOffice, poppler and a font
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libreoffice-impress poppler-utils fonts-dejavu-core
+
+      # npm ci installs exactly what package-lock.json lists.
+      - run: npm ci
+
+      - run: npm run typecheck
+
+      # --if-present skips a script this branch does not have (it exits 0),
+      # because test:pipeline and test:web only exist on some branches.
+      # If the script exists and a test fails, the step fails.
+      - run: npm run --if-present test:pipeline
+
+      - run: npm run --if-present test:web
+
+      - run: npm run test:demo
