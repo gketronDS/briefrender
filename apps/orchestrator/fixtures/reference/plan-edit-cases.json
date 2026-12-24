@@ -1,0 +1,3384 @@
+{
+ "origin": "aacc dev@6b93724, record_plan_edit_reference.py, Python 3.13.18, pydantic 2.12.5",
+ "plans": {
+  "plain": {
+   "schema_version": 1,
+   "revision": 0,
+   "id": "plan_parity",
+   "job_id": "parity",
+   "deck_id": "deck_7a11d20a815b8274",
+   "scenes": [
+    {
+     "id": "scn_01",
+     "source_unit_id": "unit_1",
+     "background": null,
+     "element_ids": [],
+     "narration": {
+      "text": "Revenue climbs steadily across the four quarters while cost stays below it in every period and the gap.",
+      "evidence_refs": [],
+      "duration": null,
+      "audio": null
+     },
+     "focus_order": [
+      {
+       "kind": "hold",
+       "element_id": null,
+       "bbox": {
+        "x": 0.0,
+        "y": 0.0,
+        "w": 1.0,
+        "h": 1.0
+       },
+       "start": 0.0,
+       "duration": 6.9230769230769225
+      }
+     ],
+     "duration": 6.9230769230769225
+    },
+    {
+     "id": "scn_02",
+     "source_unit_id": "unit_2",
+     "background": null,
+     "element_ids": [
+      "el_2_3"
+     ],
+     "narration": {
+      "text": "Revenue climbs steadily across the four quarters while cost stays below it in every period and the gap. Revenue climbs steadily across the four quarters while cost stays below it in every period and the gap.",
+      "evidence_refs": [
+       "el_2_3:table_cell:0.0",
+       "el_2_3:table_cell:0.1"
+      ],
+      "duration": null,
+      "audio": null
+     },
+     "focus_order": [
+      {
+       "kind": "hold",
+       "element_id": null,
+       "bbox": {
+        "x": 0.0,
+        "y": 0.0,
+        "w": 1.0,
+        "h": 1.0
+       },
+       "start": 0.0,
+       "duration": 4.615384615384615
+      },
+      {
+       "kind": "zoom_in",
+       "element_id": "el_2_3",
+       "bbox": {
+        "x": 0.01999999999999999,
+        "y": 0.44,
+        "w": 0.96,
+        "h": 0.32
+       },
+       "start": 4.615384615384615,
+       "duration": 2.3076923076923075
+      },
+      {
+       "kind": "hold",
+       "element_id": "el_2_3",
+       "bbox": {
+        "x": 0.01999999999999999,
+        "y": 0.44,
+        "w": 0.96,
+        "h": 0.32
+       },
+       "start": 6.9230769230769225,
+       "duration": 4.615384615384615
+      },
+      {
+       "kind": "zoom_out",
+       "element_id": null,
+       "bbox": {
+        "x": 0.0,
+        "y": 0.0,
+        "w": 1.0,
+        "h": 1.0
+       },
+       "start": 11.538461538461537,
+       "duration": 2.3076923076923084
+      }
+     ],
+     "duration": 13.846153846153845
+    },
+    {
+     "id": "scn_03",
+     "source_unit_id": "unit_3",
+     "background": null,
+     "element_ids": [],
+     "narration": {
+      "text": "Revenue climbs steadily across the four quarters while cost stays below it in every period and the gap.",
+      "evidence_refs": [],
+      "duration": null,
+      "audio": null
+     },
+     "focus_order": [
+      {
+       "kind": "hold",
+       "element_id": null,
+       "bbox": {
+        "x": 0.0,
+        "y": 0.0,
+        "w": 1.0,
+        "h": 1.0
+       },
+       "start": 0.0,
+       "duration": 6.9230769230769225
+      }
+     ],
+     "duration": 6.9230769230769225
+    }
+   ],
+   "outline": "Revenue climbs steadily across the four quarters while cost stays below it in every period and the gap between the two widens toward the end of the year as volumes grow revenue climbs steadily across the four quarters while cost stays below it in every.",
+   "voice_id": null,
+   "resolution": [
+    1920,
+    1080
+   ],
+   "total_duration": 27.69230769230769,
+   "fact_check": null,
+   "elements": {
+    "el_2_3": {
+     "id": "el_2_3",
+     "kind": "table",
+     "bbox": {
+      "x": 0.1,
+      "y": 0.4666666666666667,
+      "w": 0.8,
+      "h": 0.26666666666666666
+     },
+     "z_order": 2,
+     "source_ref": {
+      "slide": 2,
+      "shape_id": 4
+     },
+     "content_hash": "9ec36cbd9840dc92e896f57aaacbc8c63612146a1f94dcc5f1a4165021737b69",
+     "raster": null,
+     "text": null,
+     "table": [
+      [
+       "Region",
+       "Sales Q1\u2013Q2",
+       ""
+      ],
+      [
+       "EMEA",
+       "42",
+       "Z\u00fcrich"
+      ],
+      [
+       "APAC",
+       "31",
+       "\u2014"
+      ]
+     ],
+     "native_chart": null,
+     "analysis": {
+      "summary": "Revenue climbs steadily across the four quarters while cost stays below it in every period and the gap between the two widens.",
+      "summary_prompt": {
+       "id": "annotate.table_summary",
+       "version": "1"
+      }
+     },
+     "evidence": [
+      {
+       "id": "el_2_3:table_cell:0.0",
+       "kind": "table_cell",
+       "text": "Region",
+       "locator": {
+        "row": 0,
+        "col": 0
+       }
+      },
+      {
+       "id": "el_2_3:table_cell:0.1",
+       "kind": "table_cell",
+       "text": "Sales Q1\u2013Q2",
+       "locator": {
+        "row": 0,
+        "col": 1
+       }
+      },
+      {
+       "id": "el_2_3:table_cell:0.2",
+       "kind": "table_cell",
+       "text": "",
+       "locator": {
+        "row": 0,
+        "col": 2
+       }
+      },
+      {
+       "id": "el_2_3:table_cell:1.0",
+       "kind": "table_cell",
+       "text": "EMEA",
+       "locator": {
+        "row": 1,
+        "col": 0
+       }
+      },
+      {
+       "id": "el_2_3:table_cell:1.1",
+       "kind": "table_cell",
+       "text": "42",
+       "locator": {
+        "row": 1,
+        "col": 1
+       }
+      },
+      {
+       "id": "el_2_3:table_cell:1.2",
+       "kind": "table_cell",
+       "text": "Z\u00fcrich",
+       "locator": {
+        "row": 1,
+        "col": 2
+       }
+      },
+      {
+       "id": "el_2_3:table_cell:2.0",
+       "kind": "table_cell",
+       "text": "APAC",
+       "locator": {
+        "row": 2,
+        "col": 0
+       }
+      },
+      {
+       "id": "el_2_3:table_cell:2.1",
+       "kind": "table_cell",
+       "text": "31",
+       "locator": {
+        "row": 2,
+        "col": 1
+       }
+      },
+      {
+       "id": "el_2_3:table_cell:2.2",
+       "kind": "table_cell",
+       "text": "\u2014",
+       "locator": {
+        "row": 2,
+        "col": 2
+       }
+      }
+     ],
+     "featurability": 0.8135
+    }
+   }
+  },
+  "checked": {
+   "schema_version": 1,
+   "revision": 3,
+   "id": "plan_parity",
+   "job_id": "parity",
+   "deck_id": "deck_7a11d20a815b8274",
+   "scenes": [
+    {
+     "id": "scn_01",
+     "source_unit_id": "unit_1",
+     "background": null,
+     "element_ids": [],
+     "narration": {
+      "text": "Revenue climbs steadily across the four quarters while cost stays below it in every period and the gap.",
+      "evidence_refs": [],
+      "duration": null,
+      "audio": null
+     },
+     "focus_order": [
+      {
+       "kind": "hold",
+       "element_id": null,
+       "bbox": {
+        "x": 0.0,
+        "y": 0.0,
+        "w": 1.0,
+        "h": 1.0
+       },
+       "start": 0.0,
+       "duration": 6.9230769230769225
+      }
+     ],
+     "duration": 6.9230769230769225
+    },
+    {
+     "id": "scn_02",
+     "source_unit_id": "unit_2",
+     "background": null,
+     "element_ids": [
+      "el_2_3"
+     ],
+     "narration": {
+      "text": "Revenue climbs steadily across the four quarters while cost stays below it in every period and the gap. Revenue climbs steadily across the four quarters while cost stays below it in every period and the gap.",
+      "evidence_refs": [
+       "el_2_3:table_cell:0.0",
+       "el_2_3:table_cell:0.1"
+      ],
+      "duration": 4.25,
+      "audio": {
+       "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+       "media_type": "audio/wav",
+       "path": null,
+       "url": null
+      }
+     },
+     "focus_order": [
+      {
+       "kind": "hold",
+       "element_id": null,
+       "bbox": {
+        "x": 0.0,
+        "y": 0.0,
+        "w": 1.0,
+        "h": 1.0
+       },
+       "start": 0.0,
+       "duration": 4.615384615384615
+      },
+      {
+       "kind": "zoom_in",
+       "element_id": "el_2_3",
+       "bbox": {
+        "x": 0.01999999999999999,
+        "y": 0.44,
+        "w": 0.96,
+        "h": 0.32
+       },
+       "start": 4.615384615384615,
+       "duration": 2.3076923076923075
+      },
+      {
+       "kind": "hold",
+       "element_id": "el_2_3",
+       "bbox": {
+        "x": 0.01999999999999999,
+        "y": 0.44,
+        "w": 0.96,
+        "h": 0.32
+       },
+       "start": 6.9230769230769225,
+       "duration": 4.615384615384615
+      },
+      {
+       "kind": "zoom_out",
+       "element_id": null,
+       "bbox": {
+        "x": 0.0,
+        "y": 0.0,
+        "w": 1.0,
+        "h": 1.0
+       },
+       "start": 11.538461538461537,
+       "duration": 2.3076923076923084
+      }
+     ],
+     "duration": 13.846153846153845,
+     "future_scene_field": "kept"
+    },
+    {
+     "id": "scn_03",
+     "source_unit_id": "unit_3",
+     "background": null,
+     "element_ids": [],
+     "narration": {
+      "text": "Revenue climbs steadily across the four quarters while cost stays below it in every period and the gap.",
+      "evidence_refs": [],
+      "duration": null,
+      "audio": null
+     },
+     "focus_order": [
+      {
+       "kind": "hold",
+       "element_id": null,
+       "bbox": {
+        "x": 0.0,
+        "y": 0.0,
+        "w": 1.0,
+        "h": 1.0
+       },
+       "start": 0.0,
+       "duration": 6.9230769230769225
+      }
+     ],
+     "duration": 6.9230769230769225
+    }
+   ],
+   "outline": "Revenue climbs steadily across the four quarters while cost stays below it in every period and the gap between the two widens toward the end of the year as volumes grow revenue climbs steadily across the four quarters while cost stays below it in every.",
+   "voice_id": "voice_b",
+   "resolution": [
+    1920,
+    1080
+   ],
+   "total_duration": 27.69230769230769,
+   "fact_check": {
+    "passed": true,
+    "unsupported_claims": [],
+    "questions": [
+     {
+      "q": "kept"
+     }
+    ]
+   },
+   "elements": {
+    "el_2_3": {
+     "id": "el_2_3",
+     "kind": "table",
+     "bbox": {
+      "x": 0.1,
+      "y": 0.4666666666666667,
+      "w": 0.8,
+      "h": 0.26666666666666666
+     },
+     "z_order": 2,
+     "source_ref": {
+      "slide": 2,
+      "shape_id": 4
+     },
+     "content_hash": "9ec36cbd9840dc92e896f57aaacbc8c63612146a1f94dcc5f1a4165021737b69",
+     "raster": null,
+     "text": null,
+     "table": [
+      [
+       "Region",
+       "Sales Q1\u2013Q2",
+       ""
+      ],
+      [
+       "EMEA",
+       "42",
+       "Z\u00fcrich"
+      ],
+      [
+       "APAC",
+       "31",
+       "\u2014"
+      ]
+     ],
+     "native_chart": null,
+     "analysis": {
+      "summary": "Revenue climbs steadily across the four quarters while cost stays below it in every period and the gap between the two widens.",
+      "summary_prompt": {
+       "id": "annotate.table_summary",
+       "version": "1"
+      }
+     },
+     "evidence": [
+      {
+       "id": "el_2_3:table_cell:0.0",
+       "kind": "table_cell",
+       "text": "Region",
+       "locator": {
+        "row": 0,
+        "col": 0
+       }
+      },
+      {
+       "id": "el_2_3:table_cell:0.1",
+       "kind": "table_cell",
+       "text": "Sales Q1\u2013Q2",
+       "locator": {
+        "row": 0,
+        "col": 1
+       }
+      },
+      {
+       "id": "el_2_3:table_cell:0.2",
+       "kind": "table_cell",
+       "text": "",
+       "locator": {
+        "row": 0,
+        "col": 2
+       }
+      },
+      {
+       "id": "el_2_3:table_cell:1.0",
+       "kind": "table_cell",
+       "text": "EMEA",
+       "locator": {
+        "row": 1,
+        "col": 0
+       }
+      },
+      {
+       "id": "el_2_3:table_cell:1.1",
+       "kind": "table_cell",
+       "text": "42",
+       "locator": {
+        "row": 1,
+        "col": 1
+       }
+      },
+      {
+       "id": "el_2_3:table_cell:1.2",
+       "kind": "table_cell",
+       "text": "Z\u00fcrich",
+       "locator": {
+        "row": 1,
+        "col": 2
+       }
+      },
+      {
+       "id": "el_2_3:table_cell:2.0",
+       "kind": "table_cell",
+       "text": "APAC",
+       "locator": {
+        "row": 2,
+        "col": 0
+       }
+      },
+      {
+       "id": "el_2_3:table_cell:2.1",
+       "kind": "table_cell",
+       "text": "31",
+       "locator": {
+        "row": 2,
+        "col": 1
+       }
+      },
+      {
+       "id": "el_2_3:table_cell:2.2",
+       "kind": "table_cell",
+       "text": "\u2014",
+       "locator": {
+        "row": 2,
+        "col": 2
+       }
+      }
+     ],
+     "featurability": 0.8135
+    }
+   },
+   "future_root_field": {
+    "nested": [
+     1,
+     2
+    ]
+   }
+  }
+ },
+ "cases": [
+  {
+   "name": "narration text",
+   "plan": "plain",
+   "earlier_edits": [],
+   "base_revision": 0,
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/scenes/scn_02/narration/text",
+     "value": "Edited."
+    }
+   ],
+   "outcome": {
+    "status": "edited",
+    "changed_fields": {
+     "revision": 1
+    },
+    "changed_scenes": {
+     "scn_02": {
+      "id": "scn_02",
+      "source_unit_id": "unit_2",
+      "background": null,
+      "element_ids": [
+       "el_2_3"
+      ],
+      "narration": {
+       "text": "Edited.",
+       "evidence_refs": [
+        "el_2_3:table_cell:0.0",
+        "el_2_3:table_cell:0.1"
+       ],
+       "duration": null,
+       "audio": null
+      },
+      "focus_order": [
+       {
+        "kind": "hold",
+        "element_id": null,
+        "bbox": {
+         "x": 0.0,
+         "y": 0.0,
+         "w": 1.0,
+         "h": 1.0
+        },
+        "start": 0.0,
+        "duration": 4.615384615384615
+       },
+       {
+        "kind": "zoom_in",
+        "element_id": "el_2_3",
+        "bbox": {
+         "x": 0.01999999999999999,
+         "y": 0.44,
+         "w": 0.96,
+         "h": 0.32
+        },
+        "start": 4.615384615384615,
+        "duration": 2.3076923076923075
+       },
+       {
+        "kind": "hold",
+        "element_id": "el_2_3",
+        "bbox": {
+         "x": 0.01999999999999999,
+         "y": 0.44,
+         "w": 0.96,
+         "h": 0.32
+        },
+        "start": 6.9230769230769225,
+        "duration": 4.615384615384615
+       },
+       {
+        "kind": "zoom_out",
+        "element_id": null,
+        "bbox": {
+         "x": 0.0,
+         "y": 0.0,
+         "w": 1.0,
+         "h": 1.0
+        },
+        "start": 11.538461538461537,
+        "duration": 2.3076923076923084
+       }
+      ],
+      "duration": 13.846153846153845
+     }
+    }
+   }
+  },
+  {
+   "name": "empty narration text",
+   "plan": "plain",
+   "earlier_edits": [],
+   "base_revision": 0,
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/scenes/scn_02/narration/text",
+     "value": ""
+    }
+   ],
+   "outcome": {
+    "status": "edited",
+    "changed_fields": {
+     "revision": 1
+    },
+    "changed_scenes": {
+     "scn_02": {
+      "id": "scn_02",
+      "source_unit_id": "unit_2",
+      "background": null,
+      "element_ids": [
+       "el_2_3"
+      ],
+      "narration": {
+       "text": "",
+       "evidence_refs": [
+        "el_2_3:table_cell:0.0",
+        "el_2_3:table_cell:0.1"
+       ],
+       "duration": null,
+       "audio": null
+      },
+      "focus_order": [
+       {
+        "kind": "hold",
+        "element_id": null,
+        "bbox": {
+         "x": 0.0,
+         "y": 0.0,
+         "w": 1.0,
+         "h": 1.0
+        },
+        "start": 0.0,
+        "duration": 4.615384615384615
+       },
+       {
+        "kind": "zoom_in",
+        "element_id": "el_2_3",
+        "bbox": {
+         "x": 0.01999999999999999,
+         "y": 0.44,
+         "w": 0.96,
+         "h": 0.32
+        },
+        "start": 4.615384615384615,
+        "duration": 2.3076923076923075
+       },
+       {
+        "kind": "hold",
+        "element_id": "el_2_3",
+        "bbox": {
+         "x": 0.01999999999999999,
+         "y": 0.44,
+         "w": 0.96,
+         "h": 0.32
+        },
+        "start": 6.9230769230769225,
+        "duration": 4.615384615384615
+       },
+       {
+        "kind": "zoom_out",
+        "element_id": null,
+        "bbox": {
+         "x": 0.0,
+         "y": 0.0,
+         "w": 1.0,
+         "h": 1.0
+        },
+        "start": 11.538461538461537,
+        "duration": 2.3076923076923084
+       }
+      ],
+      "duration": 13.846153846153845
+     }
+    }
+   }
+  },
+  {
+   "name": "evidence refs",
+   "plan": "plain",
+   "earlier_edits": [],
+   "base_revision": 0,
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/scenes/scn_02/narration/evidence_refs",
+     "value": [
+      "el_2_3:table_cell:1.1"
+     ]
+    }
+   ],
+   "outcome": {
+    "status": "edited",
+    "changed_fields": {
+     "revision": 1
+    },
+    "changed_scenes": {
+     "scn_02": {
+      "id": "scn_02",
+      "source_unit_id": "unit_2",
+      "background": null,
+      "element_ids": [
+       "el_2_3"
+      ],
+      "narration": {
+       "text": "Revenue climbs steadily across the four quarters while cost stays below it in every period and the gap. Revenue climbs steadily across the four quarters while cost stays below it in every period and the gap.",
+       "evidence_refs": [
+        "el_2_3:table_cell:1.1"
+       ],
+       "duration": null,
+       "audio": null
+      },
+      "focus_order": [
+       {
+        "kind": "hold",
+        "element_id": null,
+        "bbox": {
+         "x": 0.0,
+         "y": 0.0,
+         "w": 1.0,
+         "h": 1.0
+        },
+        "start": 0.0,
+        "duration": 4.615384615384615
+       },
+       {
+        "kind": "zoom_in",
+        "element_id": "el_2_3",
+        "bbox": {
+         "x": 0.01999999999999999,
+         "y": 0.44,
+         "w": 0.96,
+         "h": 0.32
+        },
+        "start": 4.615384615384615,
+        "duration": 2.3076923076923075
+       },
+       {
+        "kind": "hold",
+        "element_id": "el_2_3",
+        "bbox": {
+         "x": 0.01999999999999999,
+         "y": 0.44,
+         "w": 0.96,
+         "h": 0.32
+        },
+        "start": 6.9230769230769225,
+        "duration": 4.615384615384615
+       },
+       {
+        "kind": "zoom_out",
+        "element_id": null,
+        "bbox": {
+         "x": 0.0,
+         "y": 0.0,
+         "w": 1.0,
+         "h": 1.0
+        },
+        "start": 11.538461538461537,
+        "duration": 2.3076923076923084
+       }
+      ],
+      "duration": 13.846153846153845
+     }
+    }
+   }
+  },
+  {
+   "name": "evidence refs emptied",
+   "plan": "plain",
+   "earlier_edits": [],
+   "base_revision": 0,
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/scenes/scn_02/narration/evidence_refs",
+     "value": []
+    }
+   ],
+   "outcome": {
+    "status": "edited",
+    "changed_fields": {
+     "revision": 1
+    },
+    "changed_scenes": {
+     "scn_02": {
+      "id": "scn_02",
+      "source_unit_id": "unit_2",
+      "background": null,
+      "element_ids": [
+       "el_2_3"
+      ],
+      "narration": {
+       "text": "Revenue climbs steadily across the four quarters while cost stays below it in every period and the gap. Revenue climbs steadily across the four quarters while cost stays below it in every period and the gap.",
+       "evidence_refs": [],
+       "duration": null,
+       "audio": null
+      },
+      "focus_order": [
+       {
+        "kind": "hold",
+        "element_id": null,
+        "bbox": {
+         "x": 0.0,
+         "y": 0.0,
+         "w": 1.0,
+         "h": 1.0
+        },
+        "start": 0.0,
+        "duration": 4.615384615384615
+       },
+       {
+        "kind": "zoom_in",
+        "element_id": "el_2_3",
+        "bbox": {
+         "x": 0.01999999999999999,
+         "y": 0.44,
+         "w": 0.96,
+         "h": 0.32
+        },
+        "start": 4.615384615384615,
+        "duration": 2.3076923076923075
+       },
+       {
+        "kind": "hold",
+        "element_id": "el_2_3",
+        "bbox": {
+         "x": 0.01999999999999999,
+         "y": 0.44,
+         "w": 0.96,
+         "h": 0.32
+        },
+        "start": 6.9230769230769225,
+        "duration": 4.615384615384615
+       },
+       {
+        "kind": "zoom_out",
+        "element_id": null,
+        "bbox": {
+         "x": 0.0,
+         "y": 0.0,
+         "w": 1.0,
+         "h": 1.0
+        },
+        "start": 11.538461538461537,
+        "duration": 2.3076923076923084
+       }
+      ],
+      "duration": 13.846153846153845
+     }
+    }
+   }
+  },
+  {
+   "name": "evidence refs repeated",
+   "plan": "plain",
+   "earlier_edits": [],
+   "base_revision": 0,
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/scenes/scn_02/narration/evidence_refs",
+     "value": [
+      "el_2_3:table_cell:1.1",
+      "el_2_3:table_cell:1.1"
+     ]
+    }
+   ],
+   "outcome": {
+    "status": "edited",
+    "changed_fields": {
+     "revision": 1
+    },
+    "changed_scenes": {
+     "scn_02": {
+      "id": "scn_02",
+      "source_unit_id": "unit_2",
+      "background": null,
+      "element_ids": [
+       "el_2_3"
+      ],
+      "narration": {
+       "text": "Revenue climbs steadily across the four quarters while cost stays below it in every period and the gap. Revenue climbs steadily across the four quarters while cost stays below it in every period and the gap.",
+       "evidence_refs": [
+        "el_2_3:table_cell:1.1",
+        "el_2_3:table_cell:1.1"
+       ],
+       "duration": null,
+       "audio": null
+      },
+      "focus_order": [
+       {
+        "kind": "hold",
+        "element_id": null,
+        "bbox": {
+         "x": 0.0,
+         "y": 0.0,
+         "w": 1.0,
+         "h": 1.0
+        },
+        "start": 0.0,
+        "duration": 4.615384615384615
+       },
+       {
+        "kind": "zoom_in",
+        "element_id": "el_2_3",
+        "bbox": {
+         "x": 0.01999999999999999,
+         "y": 0.44,
+         "w": 0.96,
+         "h": 0.32
+        },
+        "start": 4.615384615384615,
+        "duration": 2.3076923076923075
+       },
+       {
+        "kind": "hold",
+        "element_id": "el_2_3",
+        "bbox": {
+         "x": 0.01999999999999999,
+         "y": 0.44,
+         "w": 0.96,
+         "h": 0.32
+        },
+        "start": 6.9230769230769225,
+        "duration": 4.615384615384615
+       },
+       {
+        "kind": "zoom_out",
+        "element_id": null,
+        "bbox": {
+         "x": 0.0,
+         "y": 0.0,
+         "w": 1.0,
+         "h": 1.0
+        },
+        "start": 11.538461538461537,
+        "duration": 2.3076923076923084
+       }
+      ],
+      "duration": 13.846153846153845
+     }
+    }
+   }
+  },
+  {
+   "name": "duration leaves total_duration",
+   "plan": "plain",
+   "earlier_edits": [],
+   "base_revision": 0,
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/scenes/scn_02/duration",
+     "value": 5.5
+    }
+   ],
+   "outcome": {
+    "status": "edited",
+    "changed_fields": {
+     "revision": 1
+    },
+    "changed_scenes": {
+     "scn_02": {
+      "id": "scn_02",
+      "source_unit_id": "unit_2",
+      "background": null,
+      "element_ids": [
+       "el_2_3"
+      ],
+      "narration": {
+       "text": "Revenue climbs steadily across the four quarters while cost stays below it in every period and the gap. Revenue climbs steadily across the four quarters while cost stays below it in every period and the gap.",
+       "evidence_refs": [
+        "el_2_3:table_cell:0.0",
+        "el_2_3:table_cell:0.1"
+       ],
+       "duration": null,
+       "audio": null
+      },
+      "focus_order": [
+       {
+        "kind": "hold",
+        "element_id": null,
+        "bbox": {
+         "x": 0.0,
+         "y": 0.0,
+         "w": 1.0,
+         "h": 1.0
+        },
+        "start": 0.0,
+        "duration": 4.615384615384615
+       },
+       {
+        "kind": "zoom_in",
+        "element_id": "el_2_3",
+        "bbox": {
+         "x": 0.01999999999999999,
+         "y": 0.44,
+         "w": 0.96,
+         "h": 0.32
+        },
+        "start": 4.615384615384615,
+        "duration": 2.3076923076923075
+       },
+       {
+        "kind": "hold",
+        "element_id": "el_2_3",
+        "bbox": {
+         "x": 0.01999999999999999,
+         "y": 0.44,
+         "w": 0.96,
+         "h": 0.32
+        },
+        "start": 6.9230769230769225,
+        "duration": 4.615384615384615
+       },
+       {
+        "kind": "zoom_out",
+        "element_id": null,
+        "bbox": {
+         "x": 0.0,
+         "y": 0.0,
+         "w": 1.0,
+         "h": 1.0
+        },
+        "start": 11.538461538461537,
+        "duration": 2.3076923076923084
+       }
+      ],
+      "duration": 5.5
+     }
+    }
+   }
+  },
+  {
+   "name": "focus order",
+   "plan": "plain",
+   "earlier_edits": [],
+   "base_revision": 0,
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/scenes/scn_02/focus_order",
+     "value": [
+      {
+       "kind": "hold",
+       "element_id": null,
+       "bbox": {
+        "x": 0.0,
+        "y": 0.0,
+        "w": 1.0,
+        "h": 1.0
+       },
+       "start": 0.0,
+       "duration": 2.5
+      },
+      {
+       "kind": "zoom_in",
+       "element_id": "el_2_3",
+       "bbox": null,
+       "start": 2.5,
+       "duration": 1.5,
+       "future_field": "kept"
+      }
+     ]
+    }
+   ],
+   "outcome": {
+    "status": "edited",
+    "changed_fields": {
+     "revision": 1
+    },
+    "changed_scenes": {
+     "scn_02": {
+      "id": "scn_02",
+      "source_unit_id": "unit_2",
+      "background": null,
+      "element_ids": [
+       "el_2_3"
+      ],
+      "narration": {
+       "text": "Revenue climbs steadily across the four quarters while cost stays below it in every period and the gap. Revenue climbs steadily across the four quarters while cost stays below it in every period and the gap.",
+       "evidence_refs": [
+        "el_2_3:table_cell:0.0",
+        "el_2_3:table_cell:0.1"
+       ],
+       "duration": null,
+       "audio": null
+      },
+      "focus_order": [
+       {
+        "kind": "hold",
+        "element_id": null,
+        "bbox": {
+         "x": 0.0,
+         "y": 0.0,
+         "w": 1.0,
+         "h": 1.0
+        },
+        "start": 0.0,
+        "duration": 2.5
+       },
+       {
+        "kind": "zoom_in",
+        "element_id": "el_2_3",
+        "bbox": null,
+        "start": 2.5,
+        "duration": 1.5,
+        "future_field": "kept"
+       }
+      ],
+      "duration": 13.846153846153845
+     }
+    }
+   }
+  },
+  {
+   "name": "focus order emptied",
+   "plan": "plain",
+   "earlier_edits": [],
+   "base_revision": 0,
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/scenes/scn_02/focus_order",
+     "value": []
+    }
+   ],
+   "outcome": {
+    "status": "edited",
+    "changed_fields": {
+     "revision": 1
+    },
+    "changed_scenes": {
+     "scn_02": {
+      "id": "scn_02",
+      "source_unit_id": "unit_2",
+      "background": null,
+      "element_ids": [
+       "el_2_3"
+      ],
+      "narration": {
+       "text": "Revenue climbs steadily across the four quarters while cost stays below it in every period and the gap. Revenue climbs steadily across the four quarters while cost stays below it in every period and the gap.",
+       "evidence_refs": [
+        "el_2_3:table_cell:0.0",
+        "el_2_3:table_cell:0.1"
+       ],
+       "duration": null,
+       "audio": null
+      },
+      "focus_order": [],
+      "duration": 13.846153846153845
+     }
+    }
+   }
+  },
+  {
+   "name": "focus order outside the slide",
+   "plan": "plain",
+   "earlier_edits": [],
+   "base_revision": 0,
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/scenes/scn_02/focus_order",
+     "value": [
+      {
+       "kind": "pan",
+       "element_id": null,
+       "bbox": {
+        "x": -2.0,
+        "y": 5.0,
+        "w": 9.0,
+        "h": -1.0
+       },
+       "start": -1.0,
+       "duration": 1000000000.0
+      }
+     ]
+    }
+   ],
+   "outcome": {
+    "status": "edited",
+    "changed_fields": {
+     "revision": 1
+    },
+    "changed_scenes": {
+     "scn_02": {
+      "id": "scn_02",
+      "source_unit_id": "unit_2",
+      "background": null,
+      "element_ids": [
+       "el_2_3"
+      ],
+      "narration": {
+       "text": "Revenue climbs steadily across the four quarters while cost stays below it in every period and the gap. Revenue climbs steadily across the four quarters while cost stays below it in every period and the gap.",
+       "evidence_refs": [
+        "el_2_3:table_cell:0.0",
+        "el_2_3:table_cell:0.1"
+       ],
+       "duration": null,
+       "audio": null
+      },
+      "focus_order": [
+       {
+        "kind": "pan",
+        "element_id": null,
+        "bbox": {
+         "x": -2.0,
+         "y": 5.0,
+         "w": 9.0,
+         "h": -1.0
+        },
+        "start": -1.0,
+        "duration": 1000000000.0
+       }
+      ],
+      "duration": 13.846153846153845
+     }
+    }
+   }
+  },
+  {
+   "name": "outline",
+   "plan": "plain",
+   "earlier_edits": [],
+   "base_revision": 0,
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/outline",
+     "value": "New outline."
+    }
+   ],
+   "outcome": {
+    "status": "edited",
+    "changed_fields": {
+     "revision": 1,
+     "outline": "New outline."
+    },
+    "changed_scenes": {}
+   }
+  },
+  {
+   "name": "voice id",
+   "plan": "plain",
+   "earlier_edits": [],
+   "base_revision": 0,
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/voice_id",
+     "value": "voice_a"
+    }
+   ],
+   "outcome": {
+    "status": "edited",
+    "changed_fields": {
+     "revision": 1,
+     "voice_id": "voice_a"
+    },
+    "changed_scenes": {}
+   }
+  },
+  {
+   "name": "voice id null",
+   "plan": "checked",
+   "earlier_edits": [],
+   "base_revision": 3,
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/voice_id",
+     "value": null
+    }
+   ],
+   "outcome": {
+    "status": "edited",
+    "changed_fields": {
+     "revision": 4,
+     "voice_id": null
+    },
+    "changed_scenes": {}
+   }
+  },
+  {
+   "name": "several scenes",
+   "plan": "plain",
+   "earlier_edits": [],
+   "base_revision": 0,
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/scenes/scn_01/narration/text",
+     "value": "One."
+    },
+    {
+     "op": "replace",
+     "path": "/scenes/scn_03/narration/text",
+     "value": "Three."
+    },
+    {
+     "op": "replace",
+     "path": "/outline",
+     "value": "O"
+    }
+   ],
+   "outcome": {
+    "status": "edited",
+    "changed_fields": {
+     "revision": 1,
+     "outline": "O"
+    },
+    "changed_scenes": {
+     "scn_01": {
+      "id": "scn_01",
+      "source_unit_id": "unit_1",
+      "background": null,
+      "element_ids": [],
+      "narration": {
+       "text": "One.",
+       "evidence_refs": [],
+       "duration": null,
+       "audio": null
+      },
+      "focus_order": [
+       {
+        "kind": "hold",
+        "element_id": null,
+        "bbox": {
+         "x": 0.0,
+         "y": 0.0,
+         "w": 1.0,
+         "h": 1.0
+        },
+        "start": 0.0,
+        "duration": 6.9230769230769225
+       }
+      ],
+      "duration": 6.9230769230769225
+     },
+     "scn_03": {
+      "id": "scn_03",
+      "source_unit_id": "unit_3",
+      "background": null,
+      "element_ids": [],
+      "narration": {
+       "text": "Three.",
+       "evidence_refs": [],
+       "duration": null,
+       "audio": null
+      },
+      "focus_order": [
+       {
+        "kind": "hold",
+        "element_id": null,
+        "bbox": {
+         "x": 0.0,
+         "y": 0.0,
+         "w": 1.0,
+         "h": 1.0
+        },
+        "start": 0.0,
+        "duration": 6.9230769230769225
+       }
+      ],
+      "duration": 6.9230769230769225
+     }
+    }
+   }
+  },
+  {
+   "name": "the same path twice: the last wins",
+   "plan": "plain",
+   "earlier_edits": [],
+   "base_revision": 0,
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/scenes/scn_02/narration/text",
+     "value": "First."
+    },
+    {
+     "op": "replace",
+     "path": "/scenes/scn_02/narration/text",
+     "value": "Second."
+    }
+   ],
+   "outcome": {
+    "status": "edited",
+    "changed_fields": {
+     "revision": 1
+    },
+    "changed_scenes": {
+     "scn_02": {
+      "id": "scn_02",
+      "source_unit_id": "unit_2",
+      "background": null,
+      "element_ids": [
+       "el_2_3"
+      ],
+      "narration": {
+       "text": "Second.",
+       "evidence_refs": [
+        "el_2_3:table_cell:0.0",
+        "el_2_3:table_cell:0.1"
+       ],
+       "duration": null,
+       "audio": null
+      },
+      "focus_order": [
+       {
+        "kind": "hold",
+        "element_id": null,
+        "bbox": {
+         "x": 0.0,
+         "y": 0.0,
+         "w": 1.0,
+         "h": 1.0
+        },
+        "start": 0.0,
+        "duration": 4.615384615384615
+       },
+       {
+        "kind": "zoom_in",
+        "element_id": "el_2_3",
+        "bbox": {
+         "x": 0.01999999999999999,
+         "y": 0.44,
+         "w": 0.96,
+         "h": 0.32
+        },
+        "start": 4.615384615384615,
+        "duration": 2.3076923076923075
+       },
+       {
+        "kind": "hold",
+        "element_id": "el_2_3",
+        "bbox": {
+         "x": 0.01999999999999999,
+         "y": 0.44,
+         "w": 0.96,
+         "h": 0.32
+        },
+        "start": 6.9230769230769225,
+        "duration": 4.615384615384615
+       },
+       {
+        "kind": "zoom_out",
+        "element_id": null,
+        "bbox": {
+         "x": 0.0,
+         "y": 0.0,
+         "w": 1.0,
+         "h": 1.0
+        },
+        "start": 11.538461538461537,
+        "duration": 2.3076923076923084
+       }
+      ],
+      "duration": 13.846153846153845
+     }
+    }
+   }
+  },
+  {
+   "name": "a wrong value replaced by a later op",
+   "plan": "plain",
+   "earlier_edits": [],
+   "base_revision": 0,
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/scenes/scn_02/narration/text",
+     "value": 5
+    },
+    {
+     "op": "replace",
+     "path": "/scenes/scn_02/narration/text",
+     "value": "Second."
+    }
+   ],
+   "outcome": {
+    "status": "edited",
+    "changed_fields": {
+     "revision": 1
+    },
+    "changed_scenes": {
+     "scn_02": {
+      "id": "scn_02",
+      "source_unit_id": "unit_2",
+      "background": null,
+      "element_ids": [
+       "el_2_3"
+      ],
+      "narration": {
+       "text": "Second.",
+       "evidence_refs": [
+        "el_2_3:table_cell:0.0",
+        "el_2_3:table_cell:0.1"
+       ],
+       "duration": null,
+       "audio": null
+      },
+      "focus_order": [
+       {
+        "kind": "hold",
+        "element_id": null,
+        "bbox": {
+         "x": 0.0,
+         "y": 0.0,
+         "w": 1.0,
+         "h": 1.0
+        },
+        "start": 0.0,
+        "duration": 4.615384615384615
+       },
+       {
+        "kind": "zoom_in",
+        "element_id": "el_2_3",
+        "bbox": {
+         "x": 0.01999999999999999,
+         "y": 0.44,
+         "w": 0.96,
+         "h": 0.32
+        },
+        "start": 4.615384615384615,
+        "duration": 2.3076923076923075
+       },
+       {
+        "kind": "hold",
+        "element_id": "el_2_3",
+        "bbox": {
+         "x": 0.01999999999999999,
+         "y": 0.44,
+         "w": 0.96,
+         "h": 0.32
+        },
+        "start": 6.9230769230769225,
+        "duration": 4.615384615384615
+       },
+       {
+        "kind": "zoom_out",
+        "element_id": null,
+        "bbox": {
+         "x": 0.0,
+         "y": 0.0,
+         "w": 1.0,
+         "h": 1.0
+        },
+        "start": 11.538461538461537,
+        "duration": 2.3076923076923084
+       }
+      ],
+      "duration": 13.846153846153845
+     }
+    }
+   }
+  },
+  {
+   "name": "extra op keys are ignored",
+   "plan": "plain",
+   "earlier_edits": [],
+   "base_revision": 0,
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/scenes/scn_02/narration/text",
+     "value": "Edited.",
+     "from": "/id",
+     "why": "x"
+    }
+   ],
+   "outcome": {
+    "status": "edited",
+    "changed_fields": {
+     "revision": 1
+    },
+    "changed_scenes": {
+     "scn_02": {
+      "id": "scn_02",
+      "source_unit_id": "unit_2",
+      "background": null,
+      "element_ids": [
+       "el_2_3"
+      ],
+      "narration": {
+       "text": "Edited.",
+       "evidence_refs": [
+        "el_2_3:table_cell:0.0",
+        "el_2_3:table_cell:0.1"
+       ],
+       "duration": null,
+       "audio": null
+      },
+      "focus_order": [
+       {
+        "kind": "hold",
+        "element_id": null,
+        "bbox": {
+         "x": 0.0,
+         "y": 0.0,
+         "w": 1.0,
+         "h": 1.0
+        },
+        "start": 0.0,
+        "duration": 4.615384615384615
+       },
+       {
+        "kind": "zoom_in",
+        "element_id": "el_2_3",
+        "bbox": {
+         "x": 0.01999999999999999,
+         "y": 0.44,
+         "w": 0.96,
+         "h": 0.32
+        },
+        "start": 4.615384615384615,
+        "duration": 2.3076923076923075
+       },
+       {
+        "kind": "hold",
+        "element_id": "el_2_3",
+        "bbox": {
+         "x": 0.01999999999999999,
+         "y": 0.44,
+         "w": 0.96,
+         "h": 0.32
+        },
+        "start": 6.9230769230769225,
+        "duration": 4.615384615384615
+       },
+       {
+        "kind": "zoom_out",
+        "element_id": null,
+        "bbox": {
+         "x": 0.0,
+         "y": 0.0,
+         "w": 1.0,
+         "h": 1.0
+        },
+        "start": 11.538461538461537,
+        "duration": 2.3076923076923084
+       }
+      ],
+      "duration": 13.846153846153845
+     }
+    }
+   }
+  },
+  {
+   "name": "fact check, audio and unknown fields are kept",
+   "plan": "checked",
+   "earlier_edits": [],
+   "base_revision": 3,
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/scenes/scn_02/narration/text",
+     "value": "Edited."
+    }
+   ],
+   "outcome": {
+    "status": "edited",
+    "changed_fields": {
+     "revision": 4
+    },
+    "changed_scenes": {
+     "scn_02": {
+      "id": "scn_02",
+      "source_unit_id": "unit_2",
+      "background": null,
+      "element_ids": [
+       "el_2_3"
+      ],
+      "narration": {
+       "text": "Edited.",
+       "evidence_refs": [
+        "el_2_3:table_cell:0.0",
+        "el_2_3:table_cell:0.1"
+       ],
+       "duration": 4.25,
+       "audio": {
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "media_type": "audio/wav",
+        "path": null,
+        "url": null
+       }
+      },
+      "focus_order": [
+       {
+        "kind": "hold",
+        "element_id": null,
+        "bbox": {
+         "x": 0.0,
+         "y": 0.0,
+         "w": 1.0,
+         "h": 1.0
+        },
+        "start": 0.0,
+        "duration": 4.615384615384615
+       },
+       {
+        "kind": "zoom_in",
+        "element_id": "el_2_3",
+        "bbox": {
+         "x": 0.01999999999999999,
+         "y": 0.44,
+         "w": 0.96,
+         "h": 0.32
+        },
+        "start": 4.615384615384615,
+        "duration": 2.3076923076923075
+       },
+       {
+        "kind": "hold",
+        "element_id": "el_2_3",
+        "bbox": {
+         "x": 0.01999999999999999,
+         "y": 0.44,
+         "w": 0.96,
+         "h": 0.32
+        },
+        "start": 6.9230769230769225,
+        "duration": 4.615384615384615
+       },
+       {
+        "kind": "zoom_out",
+        "element_id": null,
+        "bbox": {
+         "x": 0.0,
+         "y": 0.0,
+         "w": 1.0,
+         "h": 1.0
+        },
+        "start": 11.538461538461537,
+        "duration": 2.3076923076923084
+       }
+      ],
+      "duration": 13.846153846153845,
+      "future_scene_field": "kept"
+     }
+    }
+   }
+  },
+  {
+   "name": "second edit from the new revision",
+   "plan": "plain",
+   "earlier_edits": [
+    {
+     "base_revision": 0,
+     "ops": [
+      {
+       "op": "replace",
+       "path": "/scenes/scn_02/narration/text",
+       "value": "First."
+      }
+     ]
+    }
+   ],
+   "base_revision": 1,
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/scenes/scn_02/narration/text",
+     "value": "Second."
+    }
+   ],
+   "outcome": {
+    "status": "edited",
+    "changed_fields": {
+     "revision": 2
+    },
+    "changed_scenes": {
+     "scn_02": {
+      "id": "scn_02",
+      "source_unit_id": "unit_2",
+      "background": null,
+      "element_ids": [
+       "el_2_3"
+      ],
+      "narration": {
+       "text": "Second.",
+       "evidence_refs": [
+        "el_2_3:table_cell:0.0",
+        "el_2_3:table_cell:0.1"
+       ],
+       "duration": null,
+       "audio": null
+      },
+      "focus_order": [
+       {
+        "kind": "hold",
+        "element_id": null,
+        "bbox": {
+         "x": 0.0,
+         "y": 0.0,
+         "w": 1.0,
+         "h": 1.0
+        },
+        "start": 0.0,
+        "duration": 4.615384615384615
+       },
+       {
+        "kind": "zoom_in",
+        "element_id": "el_2_3",
+        "bbox": {
+         "x": 0.01999999999999999,
+         "y": 0.44,
+         "w": 0.96,
+         "h": 0.32
+        },
+        "start": 4.615384615384615,
+        "duration": 2.3076923076923075
+       },
+       {
+        "kind": "hold",
+        "element_id": "el_2_3",
+        "bbox": {
+         "x": 0.01999999999999999,
+         "y": 0.44,
+         "w": 0.96,
+         "h": 0.32
+        },
+        "start": 6.9230769230769225,
+        "duration": 4.615384615384615
+       },
+       {
+        "kind": "zoom_out",
+        "element_id": null,
+        "bbox": {
+         "x": 0.0,
+         "y": 0.0,
+         "w": 1.0,
+         "h": 1.0
+        },
+        "start": 11.538461538461537,
+        "duration": 2.3076923076923084
+       }
+      ],
+      "duration": 13.846153846153845
+     }
+    }
+   }
+  },
+  {
+   "name": "no ops",
+   "plan": "plain",
+   "earlier_edits": [],
+   "base_revision": 0,
+   "ops": [],
+   "outcome": {
+    "status": "invalid_ops"
+   }
+  },
+  {
+   "name": "op add",
+   "plan": "plain",
+   "earlier_edits": [],
+   "base_revision": 0,
+   "ops": [
+    {
+     "op": "add",
+     "path": "/outline",
+     "value": "x"
+    }
+   ],
+   "outcome": {
+    "status": "invalid_ops"
+   }
+  },
+  {
+   "name": "op remove",
+   "plan": "plain",
+   "earlier_edits": [],
+   "base_revision": 0,
+   "ops": [
+    {
+     "op": "remove",
+     "path": "/outline"
+    }
+   ],
+   "outcome": {
+    "status": "invalid_ops"
+   }
+  },
+  {
+   "name": "op missing",
+   "plan": "plain",
+   "earlier_edits": [],
+   "base_revision": 0,
+   "ops": [
+    {
+     "path": "/outline",
+     "value": "x"
+    }
+   ],
+   "outcome": {
+    "status": "invalid_ops"
+   }
+  },
+  {
+   "name": "path missing",
+   "plan": "plain",
+   "earlier_edits": [],
+   "base_revision": 0,
+   "ops": [
+    {
+     "op": "replace",
+     "value": "x"
+    }
+   ],
+   "outcome": {
+    "status": "invalid_ops"
+   }
+  },
+  {
+   "name": "path not text",
+   "plan": "plain",
+   "earlier_edits": [],
+   "base_revision": 0,
+   "ops": [
+    {
+     "op": "replace",
+     "path": 7,
+     "value": "x"
+    }
+   ],
+   "outcome": {
+    "status": "invalid_ops"
+   }
+  },
+  {
+   "name": "value missing",
+   "plan": "plain",
+   "earlier_edits": [],
+   "base_revision": 0,
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/outline"
+    }
+   ],
+   "outcome": {
+    "status": "invalid_ops"
+   }
+  },
+  {
+   "name": "one bad op refuses all",
+   "plan": "plain",
+   "earlier_edits": [],
+   "base_revision": 0,
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/scenes/scn_02/narration/text",
+     "value": "Edited."
+    },
+    {
+     "op": "replace",
+     "path": "/id",
+     "value": "x"
+    }
+   ],
+   "outcome": {
+    "status": "invalid_ops"
+   }
+  },
+  {
+   "name": "unknown scene",
+   "plan": "plain",
+   "earlier_edits": [],
+   "base_revision": 0,
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/scenes/scn_99/narration/text",
+     "value": "x"
+    }
+   ],
+   "outcome": {
+    "status": "invalid_ops"
+   }
+  },
+  {
+   "name": "scene by index",
+   "plan": "plain",
+   "earlier_edits": [],
+   "base_revision": 0,
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/scenes/0/narration/text",
+     "value": "x"
+    }
+   ],
+   "outcome": {
+    "status": "invalid_ops"
+   }
+  },
+  {
+   "name": "scene id dot dot",
+   "plan": "plain",
+   "earlier_edits": [],
+   "base_revision": 0,
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/scenes/../narration/text",
+     "value": "x"
+    }
+   ],
+   "outcome": {
+    "status": "invalid_ops"
+   }
+  },
+  {
+   "name": "scene id proto",
+   "plan": "plain",
+   "earlier_edits": [],
+   "base_revision": 0,
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/scenes/__proto__/narration/text",
+     "value": "x"
+    }
+   ],
+   "outcome": {
+    "status": "invalid_ops"
+   }
+  },
+  {
+   "name": "scene id constructor",
+   "plan": "plain",
+   "earlier_edits": [],
+   "base_revision": 0,
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/scenes/constructor/narration/text",
+     "value": "x"
+    }
+   ],
+   "outcome": {
+    "status": "invalid_ops"
+   }
+  },
+  {
+   "name": "scene id tilde escape is literal",
+   "plan": "plain",
+   "earlier_edits": [],
+   "base_revision": 0,
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/scenes/scn~002/narration/text",
+     "value": "x"
+    }
+   ],
+   "outcome": {
+    "status": "invalid_ops"
+   }
+  },
+  {
+   "name": "text not text",
+   "plan": "plain",
+   "earlier_edits": [],
+   "base_revision": 0,
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/scenes/scn_02/narration/text",
+     "value": {
+      "bad": "type"
+     }
+    }
+   ],
+   "outcome": {
+    "status": "invalid_ops"
+   }
+  },
+  {
+   "name": "text null",
+   "plan": "plain",
+   "earlier_edits": [],
+   "base_revision": 0,
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/scenes/scn_02/narration/text",
+     "value": null
+    }
+   ],
+   "outcome": {
+    "status": "invalid_ops"
+   }
+  },
+  {
+   "name": "refs not a list",
+   "plan": "plain",
+   "earlier_edits": [],
+   "base_revision": 0,
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/scenes/scn_02/narration/evidence_refs",
+     "value": "el_2_3:table_cell:1.1"
+    }
+   ],
+   "outcome": {
+    "status": "invalid_ops"
+   }
+  },
+  {
+   "name": "duration null",
+   "plan": "plain",
+   "earlier_edits": [],
+   "base_revision": 0,
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/scenes/scn_02/duration",
+     "value": null
+    }
+   ],
+   "outcome": {
+    "status": "invalid_ops"
+   }
+  },
+  {
+   "name": "duration words",
+   "plan": "plain",
+   "earlier_edits": [],
+   "base_revision": 0,
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/scenes/scn_02/duration",
+     "value": "five"
+    }
+   ],
+   "outcome": {
+    "status": "invalid_ops"
+   }
+  },
+  {
+   "name": "move without start",
+   "plan": "plain",
+   "earlier_edits": [],
+   "base_revision": 0,
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/scenes/scn_02/focus_order",
+     "value": [
+      {
+       "kind": "hold",
+       "duration": 1.0
+      }
+     ]
+    }
+   ],
+   "outcome": {
+    "status": "invalid_ops"
+   }
+  },
+  {
+   "name": "outline null",
+   "plan": "plain",
+   "earlier_edits": [],
+   "base_revision": 0,
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/outline",
+     "value": null
+    }
+   ],
+   "outcome": {
+    "status": "invalid_ops"
+   }
+  },
+  {
+   "name": "voice id number",
+   "plan": "plain",
+   "earlier_edits": [],
+   "base_revision": 0,
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/voice_id",
+     "value": 4
+    }
+   ],
+   "outcome": {
+    "status": "invalid_ops"
+   }
+  },
+  {
+   "name": "base revision ahead",
+   "plan": "plain",
+   "earlier_edits": [],
+   "base_revision": 5,
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/scenes/scn_02/narration/text",
+     "value": "x"
+    }
+   ],
+   "outcome": {
+    "status": "conflict",
+    "current_revision": 0
+   }
+  },
+  {
+   "name": "stale on the same path",
+   "plan": "plain",
+   "earlier_edits": [
+    {
+     "base_revision": 0,
+     "ops": [
+      {
+       "op": "replace",
+       "path": "/scenes/scn_02/narration/text",
+       "value": "First."
+      }
+     ]
+    }
+   ],
+   "base_revision": 0,
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/scenes/scn_02/narration/text",
+     "value": "Second."
+    }
+   ],
+   "outcome": {
+    "status": "conflict",
+    "current_revision": 1
+   }
+  },
+  {
+   "name": "stale on another path is rebased",
+   "plan": "plain",
+   "earlier_edits": [
+    {
+     "base_revision": 0,
+     "ops": [
+      {
+       "op": "replace",
+       "path": "/scenes/scn_02/narration/text",
+       "value": "First."
+      }
+     ]
+    }
+   ],
+   "base_revision": 0,
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/scenes/scn_01/narration/text",
+     "value": "x"
+    }
+   ],
+   "outcome": {
+    "status": "edited",
+    "changed_fields": {
+     "revision": 2
+    },
+    "changed_scenes": {
+     "scn_01": {
+      "id": "scn_01",
+      "source_unit_id": "unit_1",
+      "background": null,
+      "element_ids": [],
+      "narration": {
+       "text": "x",
+       "evidence_refs": [],
+       "duration": null,
+       "audio": null
+      },
+      "focus_order": [
+       {
+        "kind": "hold",
+        "element_id": null,
+        "bbox": {
+         "x": 0.0,
+         "y": 0.0,
+         "w": 1.0,
+         "h": 1.0
+        },
+        "start": 0.0,
+        "duration": 6.9230769230769225
+       }
+      ],
+      "duration": 6.9230769230769225
+     }
+    }
+   }
+  },
+  {
+   "name": "element ids",
+   "plan": "plain",
+   "earlier_edits": [],
+   "base_revision": 0,
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/scenes/scn_02/element_ids",
+     "value": [
+      "el_2_1"
+     ]
+    }
+   ],
+   "outcome": {
+    "status": "invalid_ops"
+   }
+  },
+  {
+   "name": "unknown evidence id",
+   "plan": "plain",
+   "earlier_edits": [],
+   "base_revision": 0,
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/scenes/scn_02/narration/evidence_refs",
+     "value": [
+      "nope"
+     ]
+    }
+   ],
+   "outcome": {
+    "status": "edited",
+    "changed_fields": {
+     "revision": 1
+    },
+    "changed_scenes": {
+     "scn_02": {
+      "id": "scn_02",
+      "source_unit_id": "unit_2",
+      "background": null,
+      "element_ids": [
+       "el_2_3"
+      ],
+      "narration": {
+       "text": "Revenue climbs steadily across the four quarters while cost stays below it in every period and the gap. Revenue climbs steadily across the four quarters while cost stays below it in every period and the gap.",
+       "evidence_refs": [
+        "nope"
+       ],
+       "duration": null,
+       "audio": null
+      },
+      "focus_order": [
+       {
+        "kind": "hold",
+        "element_id": null,
+        "bbox": {
+         "x": 0.0,
+         "y": 0.0,
+         "w": 1.0,
+         "h": 1.0
+        },
+        "start": 0.0,
+        "duration": 4.615384615384615
+       },
+       {
+        "kind": "zoom_in",
+        "element_id": "el_2_3",
+        "bbox": {
+         "x": 0.01999999999999999,
+         "y": 0.44,
+         "w": 0.96,
+         "h": 0.32
+        },
+        "start": 4.615384615384615,
+        "duration": 2.3076923076923075
+       },
+       {
+        "kind": "hold",
+        "element_id": "el_2_3",
+        "bbox": {
+         "x": 0.01999999999999999,
+         "y": 0.44,
+         "w": 0.96,
+         "h": 0.32
+        },
+        "start": 6.9230769230769225,
+        "duration": 4.615384615384615
+       },
+       {
+        "kind": "zoom_out",
+        "element_id": null,
+        "bbox": {
+         "x": 0.0,
+         "y": 0.0,
+         "w": 1.0,
+         "h": 1.0
+        },
+        "start": 11.538461538461537,
+        "duration": 2.3076923076923084
+       }
+      ],
+      "duration": 13.846153846153845
+     }
+    }
+   }
+  },
+  {
+   "name": "duration as text",
+   "plan": "plain",
+   "earlier_edits": [],
+   "base_revision": 0,
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/scenes/scn_02/duration",
+     "value": "5.5"
+    }
+   ],
+   "outcome": {
+    "status": "edited",
+    "changed_fields": {
+     "revision": 1
+    },
+    "changed_scenes": {
+     "scn_02": {
+      "id": "scn_02",
+      "source_unit_id": "unit_2",
+      "background": null,
+      "element_ids": [
+       "el_2_3"
+      ],
+      "narration": {
+       "text": "Revenue climbs steadily across the four quarters while cost stays below it in every period and the gap. Revenue climbs steadily across the four quarters while cost stays below it in every period and the gap.",
+       "evidence_refs": [
+        "el_2_3:table_cell:0.0",
+        "el_2_3:table_cell:0.1"
+       ],
+       "duration": null,
+       "audio": null
+      },
+      "focus_order": [
+       {
+        "kind": "hold",
+        "element_id": null,
+        "bbox": {
+         "x": 0.0,
+         "y": 0.0,
+         "w": 1.0,
+         "h": 1.0
+        },
+        "start": 0.0,
+        "duration": 4.615384615384615
+       },
+       {
+        "kind": "zoom_in",
+        "element_id": "el_2_3",
+        "bbox": {
+         "x": 0.01999999999999999,
+         "y": 0.44,
+         "w": 0.96,
+         "h": 0.32
+        },
+        "start": 4.615384615384615,
+        "duration": 2.3076923076923075
+       },
+       {
+        "kind": "hold",
+        "element_id": "el_2_3",
+        "bbox": {
+         "x": 0.01999999999999999,
+         "y": 0.44,
+         "w": 0.96,
+         "h": 0.32
+        },
+        "start": 6.9230769230769225,
+        "duration": 4.615384615384615
+       },
+       {
+        "kind": "zoom_out",
+        "element_id": null,
+        "bbox": {
+         "x": 0.0,
+         "y": 0.0,
+         "w": 1.0,
+         "h": 1.0
+        },
+        "start": 11.538461538461537,
+        "duration": 2.3076923076923084
+       }
+      ],
+      "duration": 5.5
+     }
+    }
+   }
+  },
+  {
+   "name": "duration true",
+   "plan": "plain",
+   "earlier_edits": [],
+   "base_revision": 0,
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/scenes/scn_02/duration",
+     "value": true
+    }
+   ],
+   "outcome": {
+    "status": "edited",
+    "changed_fields": {
+     "revision": 1
+    },
+    "changed_scenes": {
+     "scn_02": {
+      "id": "scn_02",
+      "source_unit_id": "unit_2",
+      "background": null,
+      "element_ids": [
+       "el_2_3"
+      ],
+      "narration": {
+       "text": "Revenue climbs steadily across the four quarters while cost stays below it in every period and the gap. Revenue climbs steadily across the four quarters while cost stays below it in every period and the gap.",
+       "evidence_refs": [
+        "el_2_3:table_cell:0.0",
+        "el_2_3:table_cell:0.1"
+       ],
+       "duration": null,
+       "audio": null
+      },
+      "focus_order": [
+       {
+        "kind": "hold",
+        "element_id": null,
+        "bbox": {
+         "x": 0.0,
+         "y": 0.0,
+         "w": 1.0,
+         "h": 1.0
+        },
+        "start": 0.0,
+        "duration": 4.615384615384615
+       },
+       {
+        "kind": "zoom_in",
+        "element_id": "el_2_3",
+        "bbox": {
+         "x": 0.01999999999999999,
+         "y": 0.44,
+         "w": 0.96,
+         "h": 0.32
+        },
+        "start": 4.615384615384615,
+        "duration": 2.3076923076923075
+       },
+       {
+        "kind": "hold",
+        "element_id": "el_2_3",
+        "bbox": {
+         "x": 0.01999999999999999,
+         "y": 0.44,
+         "w": 0.96,
+         "h": 0.32
+        },
+        "start": 6.9230769230769225,
+        "duration": 4.615384615384615
+       },
+       {
+        "kind": "zoom_out",
+        "element_id": null,
+        "bbox": {
+         "x": 0.0,
+         "y": 0.0,
+         "w": 1.0,
+         "h": 1.0
+        },
+        "start": 11.538461538461537,
+        "duration": 2.3076923076923084
+       }
+      ],
+      "duration": 1.0
+     }
+    }
+   }
+  },
+  {
+   "name": "duration zero",
+   "plan": "plain",
+   "earlier_edits": [],
+   "base_revision": 0,
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/scenes/scn_02/duration",
+     "value": 0
+    }
+   ],
+   "outcome": {
+    "status": "edited",
+    "changed_fields": {
+     "revision": 1
+    },
+    "changed_scenes": {
+     "scn_02": {
+      "id": "scn_02",
+      "source_unit_id": "unit_2",
+      "background": null,
+      "element_ids": [
+       "el_2_3"
+      ],
+      "narration": {
+       "text": "Revenue climbs steadily across the four quarters while cost stays below it in every period and the gap. Revenue climbs steadily across the four quarters while cost stays below it in every period and the gap.",
+       "evidence_refs": [
+        "el_2_3:table_cell:0.0",
+        "el_2_3:table_cell:0.1"
+       ],
+       "duration": null,
+       "audio": null
+      },
+      "focus_order": [
+       {
+        "kind": "hold",
+        "element_id": null,
+        "bbox": {
+         "x": 0.0,
+         "y": 0.0,
+         "w": 1.0,
+         "h": 1.0
+        },
+        "start": 0.0,
+        "duration": 4.615384615384615
+       },
+       {
+        "kind": "zoom_in",
+        "element_id": "el_2_3",
+        "bbox": {
+         "x": 0.01999999999999999,
+         "y": 0.44,
+         "w": 0.96,
+         "h": 0.32
+        },
+        "start": 4.615384615384615,
+        "duration": 2.3076923076923075
+       },
+       {
+        "kind": "hold",
+        "element_id": "el_2_3",
+        "bbox": {
+         "x": 0.01999999999999999,
+         "y": 0.44,
+         "w": 0.96,
+         "h": 0.32
+        },
+        "start": 6.9230769230769225,
+        "duration": 4.615384615384615
+       },
+       {
+        "kind": "zoom_out",
+        "element_id": null,
+        "bbox": {
+         "x": 0.0,
+         "y": 0.0,
+         "w": 1.0,
+         "h": 1.0
+        },
+        "start": 11.538461538461537,
+        "duration": 2.3076923076923084
+       }
+      ],
+      "duration": 0.0
+     }
+    }
+   }
+  },
+  {
+   "name": "duration negative",
+   "plan": "plain",
+   "earlier_edits": [],
+   "base_revision": 0,
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/scenes/scn_02/duration",
+     "value": -1.5
+    }
+   ],
+   "outcome": {
+    "status": "edited",
+    "changed_fields": {
+     "revision": 1
+    },
+    "changed_scenes": {
+     "scn_02": {
+      "id": "scn_02",
+      "source_unit_id": "unit_2",
+      "background": null,
+      "element_ids": [
+       "el_2_3"
+      ],
+      "narration": {
+       "text": "Revenue climbs steadily across the four quarters while cost stays below it in every period and the gap. Revenue climbs steadily across the four quarters while cost stays below it in every period and the gap.",
+       "evidence_refs": [
+        "el_2_3:table_cell:0.0",
+        "el_2_3:table_cell:0.1"
+       ],
+       "duration": null,
+       "audio": null
+      },
+      "focus_order": [
+       {
+        "kind": "hold",
+        "element_id": null,
+        "bbox": {
+         "x": 0.0,
+         "y": 0.0,
+         "w": 1.0,
+         "h": 1.0
+        },
+        "start": 0.0,
+        "duration": 4.615384615384615
+       },
+       {
+        "kind": "zoom_in",
+        "element_id": "el_2_3",
+        "bbox": {
+         "x": 0.01999999999999999,
+         "y": 0.44,
+         "w": 0.96,
+         "h": 0.32
+        },
+        "start": 4.615384615384615,
+        "duration": 2.3076923076923075
+       },
+       {
+        "kind": "hold",
+        "element_id": "el_2_3",
+        "bbox": {
+         "x": 0.01999999999999999,
+         "y": 0.44,
+         "w": 0.96,
+         "h": 0.32
+        },
+        "start": 6.9230769230769225,
+        "duration": 4.615384615384615
+       },
+       {
+        "kind": "zoom_out",
+        "element_id": null,
+        "bbox": {
+         "x": 0.0,
+         "y": 0.0,
+         "w": 1.0,
+         "h": 1.0
+        },
+        "start": 11.538461538461537,
+        "duration": 2.3076923076923084
+       }
+      ],
+      "duration": -1.5
+     }
+    }
+   }
+  },
+  {
+   "name": "duration huge",
+   "plan": "plain",
+   "earlier_edits": [],
+   "base_revision": 0,
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/scenes/scn_02/duration",
+     "value": 1e+300
+    }
+   ],
+   "outcome": {
+    "status": "edited",
+    "changed_fields": {
+     "revision": 1
+    },
+    "changed_scenes": {
+     "scn_02": {
+      "id": "scn_02",
+      "source_unit_id": "unit_2",
+      "background": null,
+      "element_ids": [
+       "el_2_3"
+      ],
+      "narration": {
+       "text": "Revenue climbs steadily across the four quarters while cost stays below it in every period and the gap. Revenue climbs steadily across the four quarters while cost stays below it in every period and the gap.",
+       "evidence_refs": [
+        "el_2_3:table_cell:0.0",
+        "el_2_3:table_cell:0.1"
+       ],
+       "duration": null,
+       "audio": null
+      },
+      "focus_order": [
+       {
+        "kind": "hold",
+        "element_id": null,
+        "bbox": {
+         "x": 0.0,
+         "y": 0.0,
+         "w": 1.0,
+         "h": 1.0
+        },
+        "start": 0.0,
+        "duration": 4.615384615384615
+       },
+       {
+        "kind": "zoom_in",
+        "element_id": "el_2_3",
+        "bbox": {
+         "x": 0.01999999999999999,
+         "y": 0.44,
+         "w": 0.96,
+         "h": 0.32
+        },
+        "start": 4.615384615384615,
+        "duration": 2.3076923076923075
+       },
+       {
+        "kind": "hold",
+        "element_id": "el_2_3",
+        "bbox": {
+         "x": 0.01999999999999999,
+         "y": 0.44,
+         "w": 0.96,
+         "h": 0.32
+        },
+        "start": 6.9230769230769225,
+        "duration": 4.615384615384615
+       },
+       {
+        "kind": "zoom_out",
+        "element_id": null,
+        "bbox": {
+         "x": 0.0,
+         "y": 0.0,
+         "w": 1.0,
+         "h": 1.0
+        },
+        "start": 11.538461538461537,
+        "duration": 2.3076923076923084
+       }
+      ],
+      "duration": 1e+300
+     }
+    }
+   }
+  },
+  {
+   "name": "path ''",
+   "plan": "plain",
+   "earlier_edits": [],
+   "base_revision": 0,
+   "ops": [
+    {
+     "op": "replace",
+     "path": "",
+     "value": "x"
+    }
+   ],
+   "outcome": {
+    "status": "invalid_ops"
+   }
+  },
+  {
+   "name": "path '/'",
+   "plan": "plain",
+   "earlier_edits": [],
+   "base_revision": 0,
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/",
+     "value": "x"
+    }
+   ],
+   "outcome": {
+    "status": "invalid_ops"
+   }
+  },
+  {
+   "name": "path 'outline'",
+   "plan": "plain",
+   "earlier_edits": [],
+   "base_revision": 0,
+   "ops": [
+    {
+     "op": "replace",
+     "path": "outline",
+     "value": "x"
+    }
+   ],
+   "outcome": {
+    "status": "invalid_ops"
+   }
+  },
+  {
+   "name": "path '/Outline'",
+   "plan": "plain",
+   "earlier_edits": [],
+   "base_revision": 0,
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/Outline",
+     "value": "x"
+    }
+   ],
+   "outcome": {
+    "status": "invalid_ops"
+   }
+  },
+  {
+   "name": "path '/id'",
+   "plan": "plain",
+   "earlier_edits": [],
+   "base_revision": 0,
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/id",
+     "value": "x"
+    }
+   ],
+   "outcome": {
+    "status": "invalid_ops"
+   }
+  },
+  {
+   "name": "path '/job_id'",
+   "plan": "plain",
+   "earlier_edits": [],
+   "base_revision": 0,
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/job_id",
+     "value": "x"
+    }
+   ],
+   "outcome": {
+    "status": "invalid_ops"
+   }
+  },
+  {
+   "name": "path '/deck_id'",
+   "plan": "plain",
+   "earlier_edits": [],
+   "base_revision": 0,
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/deck_id",
+     "value": "x"
+    }
+   ],
+   "outcome": {
+    "status": "invalid_ops"
+   }
+  },
+  {
+   "name": "path '/revision'",
+   "plan": "plain",
+   "earlier_edits": [],
+   "base_revision": 0,
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/revision",
+     "value": "x"
+    }
+   ],
+   "outcome": {
+    "status": "invalid_ops"
+   }
+  },
+  {
+   "name": "path '/schema_version'",
+   "plan": "plain",
+   "earlier_edits": [],
+   "base_revision": 0,
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/schema_version",
+     "value": "x"
+    }
+   ],
+   "outcome": {
+    "status": "invalid_ops"
+   }
+  },
+  {
+   "name": "path '/scenes'",
+   "plan": "plain",
+   "earlier_edits": [],
+   "base_revision": 0,
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/scenes",
+     "value": "x"
+    }
+   ],
+   "outcome": {
+    "status": "invalid_ops"
+   }
+  },
+  {
+   "name": "path '/scenes/scn_02'",
+   "plan": "plain",
+   "earlier_edits": [],
+   "base_revision": 0,
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/scenes/scn_02",
+     "value": "x"
+    }
+   ],
+   "outcome": {
+    "status": "invalid_ops"
+   }
+  },
+  {
+   "name": "path '/scenes/-'",
+   "plan": "plain",
+   "earlier_edits": [],
+   "base_revision": 0,
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/scenes/-",
+     "value": "x"
+    }
+   ],
+   "outcome": {
+    "status": "invalid_ops"
+   }
+  },
+  {
+   "name": "path '/scenes/scn_02/id'",
+   "plan": "plain",
+   "earlier_edits": [],
+   "base_revision": 0,
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/scenes/scn_02/id",
+     "value": "x"
+    }
+   ],
+   "outcome": {
+    "status": "invalid_ops"
+   }
+  },
+  {
+   "name": "path '/scenes/scn_02/source_unit_id'",
+   "plan": "plain",
+   "earlier_edits": [],
+   "base_revision": 0,
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/scenes/scn_02/source_unit_id",
+     "value": "x"
+    }
+   ],
+   "outcome": {
+    "status": "invalid_ops"
+   }
+  },
+  {
+   "name": "path '/scenes/scn_02/background'",
+   "plan": "plain",
+   "earlier_edits": [],
+   "base_revision": 0,
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/scenes/scn_02/background",
+     "value": "x"
+    }
+   ],
+   "outcome": {
+    "status": "invalid_ops"
+   }
+  },
+  {
+   "name": "path '/scenes/scn_02/narration'",
+   "plan": "plain",
+   "earlier_edits": [],
+   "base_revision": 0,
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/scenes/scn_02/narration",
+     "value": "x"
+    }
+   ],
+   "outcome": {
+    "status": "invalid_ops"
+   }
+  },
+  {
+   "name": "path '/scenes/scn_02/narration/audio'",
+   "plan": "plain",
+   "earlier_edits": [],
+   "base_revision": 0,
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/scenes/scn_02/narration/audio",
+     "value": "x"
+    }
+   ],
+   "outcome": {
+    "status": "invalid_ops"
+   }
+  },
+  {
+   "name": "path '/scenes/scn_02/narration/duration'",
+   "plan": "plain",
+   "earlier_edits": [],
+   "base_revision": 0,
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/scenes/scn_02/narration/duration",
+     "value": "x"
+    }
+   ],
+   "outcome": {
+    "status": "invalid_ops"
+   }
+  },
+  {
+   "name": "path '/scenes/scn_02/duration/'",
+   "plan": "plain",
+   "earlier_edits": [],
+   "base_revision": 0,
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/scenes/scn_02/duration/",
+     "value": "x"
+    }
+   ],
+   "outcome": {
+    "status": "invalid_ops"
+   }
+  },
+  {
+   "name": "path '/scenes//scn_02/duration'",
+   "plan": "plain",
+   "earlier_edits": [],
+   "base_revision": 0,
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/scenes//scn_02/duration",
+     "value": "x"
+    }
+   ],
+   "outcome": {
+    "status": "invalid_ops"
+   }
+  },
+  {
+   "name": "path '/scenes/a/b/duration'",
+   "plan": "plain",
+   "earlier_edits": [],
+   "base_revision": 0,
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/scenes/a/b/duration",
+     "value": "x"
+    }
+   ],
+   "outcome": {
+    "status": "invalid_ops"
+   }
+  },
+  {
+   "name": "path '/scenes/scn_02/focus_order/0'",
+   "plan": "plain",
+   "earlier_edits": [],
+   "base_revision": 0,
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/scenes/scn_02/focus_order/0",
+     "value": "x"
+    }
+   ],
+   "outcome": {
+    "status": "invalid_ops"
+   }
+  },
+  {
+   "name": "path '/elements'",
+   "plan": "plain",
+   "earlier_edits": [],
+   "base_revision": 0,
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/elements",
+     "value": "x"
+    }
+   ],
+   "outcome": {
+    "status": "invalid_ops"
+   }
+  },
+  {
+   "name": "path '/fact_check'",
+   "plan": "plain",
+   "earlier_edits": [],
+   "base_revision": 0,
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/fact_check",
+     "value": "x"
+    }
+   ],
+   "outcome": {
+    "status": "invalid_ops"
+   }
+  },
+  {
+   "name": "path '/total_duration'",
+   "plan": "plain",
+   "earlier_edits": [],
+   "base_revision": 0,
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/total_duration",
+     "value": "x"
+    }
+   ],
+   "outcome": {
+    "status": "invalid_ops"
+   }
+  },
+  {
+   "name": "path '/__proto__'",
+   "plan": "plain",
+   "earlier_edits": [],
+   "base_revision": 0,
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/__proto__",
+     "value": "x"
+    }
+   ],
+   "outcome": {
+    "status": "invalid_ops"
+   }
+  },
+  {
+   "name": "path '/constructor'",
+   "plan": "plain",
+   "earlier_edits": [],
+   "base_revision": 0,
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/constructor",
+     "value": "x"
+    }
+   ],
+   "outcome": {
+    "status": "invalid_ops"
+   }
+  },
+  {
+   "name": "path '/scenes/scn_02/__proto__'",
+   "plan": "plain",
+   "earlier_edits": [],
+   "base_revision": 0,
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/scenes/scn_02/__proto__",
+     "value": "x"
+    }
+   ],
+   "outcome": {
+    "status": "invalid_ops"
+   }
+  },
+  {
+   "name": "path '/outline~1x'",
+   "plan": "plain",
+   "earlier_edits": [],
+   "base_revision": 0,
+   "ops": [
+    {
+     "op": "replace",
+     "path": "/outline~1x",
+     "value": "x"
+    }
+   ],
+   "outcome": {
+    "status": "invalid_ops"
+   }
+  }
+ ]
+}
