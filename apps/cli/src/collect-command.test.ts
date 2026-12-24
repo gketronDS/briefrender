@@ -64,7 +64,7 @@ test('writes the evidence and a summary of what was delivered in what state', as
   assert.equal(
     run.stdout,
     `Collected 6 pull requests from ${REPOSITORY}: 4 merged, 1 open, 1 closed without merging\n` +
-      'Checks of the merged ones: 1 passed, 1 failing, 1 pending, 1 with no checks\n' +
+      'Checks of the 4 merged ones that reached main: 1 passed, 1 failing, 1 pending, 1 with no checks\n' +
       'Made 17 requests to GitHub\n' +
       `Wrote ${path}\n`,
   );
@@ -77,6 +77,19 @@ test('writes the evidence and a summary of what was delivered in what state', as
   assert.equal(evidence.pull_requests[0]?.title, HOSTILE_TITLE);
   assert.match(text, /^[\n\x20-\x7e]+$/, 'the file shows control and bidirectional characters as escapes');
   assert.ok(!text.includes('long description'));
+});
+
+test('counts merges that did not reach the default branch apart, and names their branches safely', async () => {
+  const into = (number: number, ref: string) => pullRequestReply(number, { base: { ref }, merge_commit_sha: commit(String(number)) });
+  const pullRequests = [into(1, 'main'), into(2, 'part-1'), into(3, 'part-\u202e2'), into(4, 'part-1'), into(5, 'old')];
+  const run = await collect(['github', REPOSITORY, '--out', join(scratch, 'stacked')], {}, (path) => {
+    if (path.endsWith('&page=1')) return { json: pullRequests };
+    if (path.startsWith('/compare/')) return path.includes(commit('5')) ? { status: 502 } : { json: { status: 'behind' } };
+    return answer(path);
+  });
+  assert.match(run.stdout, /: 5 merged, 0 open, .*\nChecks of the 1 merged one that reached main: 1 passed, 0 failing, 0 pending, 0 with no checks\n/);
+  assert.ok(run.stdout.includes('\nMerged elsewhere, not in main: 3, into "part-1", "part-\\u202e2"\n'), run.stdout);
+  assert.ok(run.stdout.includes('\nMerged elsewhere, not known whether in main: 1, into "old"\n'), run.stdout);
 });
 
 test('says so when only the 30 newest were read', async () => {

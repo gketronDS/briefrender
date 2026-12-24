@@ -8,13 +8,22 @@ export type DeliveryAssessment =
   | 'delivered_checks_failing'
   | 'delivered_checks_pending'
   | 'delivered_unchecked'
+  // Merged into a branch that is not the default one, and has not reached it.
+  | 'merged_elsewhere'
+  | 'merged_reach_unknown'
   | 'in_progress'
   | 'dropped';
 
 export interface Delivery {
   assessment: DeliveryAssessment;
-  // One plain sentence a client could read.
+  // One plain sentence a client could read. It can hold a branch name as GitHub gave it, so
+  // escape it before printing it in a terminal.
   sentence: string;
+}
+
+// What the sentence needs to know about the repository.
+export interface DeliveryContext {
+  defaultBranch: string;
 }
 
 const MONTHS = [
@@ -43,7 +52,17 @@ function countOf(count: number): string {
   return count === 1 ? '1 check' : `${count} checks`;
 }
 
-function assessMerged(pullRequest: PullRequestEvidence): Delivery {
+// Merged, but not known to be in the default branch: nothing is delivered yet, whatever the
+// checks say.
+function assessMergedElsewhere(pullRequest: PullRequestEvidence, defaultBranch: string): Delivery {
+  const merged = `Merged into ${pullRequest.base_branch}${onDay(pullRequest.merged_at)}`;
+  if (pullRequest.reached_default_branch === null) {
+    return { assessment: 'merged_reach_unknown', sentence: `${merged}; whether that branch has reached ${defaultBranch} is not known.` };
+  }
+  return { assessment: 'merged_elsewhere', sentence: `${merged}; that branch has not reached ${defaultBranch}.` };
+}
+
+function assessDelivered(pullRequest: PullRequestEvidence): Delivery {
   const checks = pullRequest.checks;
   const merged = `Merged${onDay(pullRequest.merged_at)}`;
   const where = whereChecked(checks);
@@ -70,7 +89,7 @@ function assessMerged(pullRequest: PullRequestEvidence): Delivery {
   return { assessment: 'delivered_and_checked', sentence: `${merged}; ${passed}.` };
 }
 
-export function assessDelivery(pullRequest: PullRequestEvidence): Delivery {
+export function assessDelivery(pullRequest: PullRequestEvidence, context: DeliveryContext): Delivery {
   if (pullRequest.state === 'open') {
     const asDraft = pullRequest.draft ? ' as a draft' : '';
     return { assessment: 'in_progress', sentence: `Still in progress${asDraft}; it has not been merged.` };
@@ -78,5 +97,8 @@ export function assessDelivery(pullRequest: PullRequestEvidence): Delivery {
   if (pullRequest.state === 'closed_unmerged') {
     return { assessment: 'dropped', sentence: `Closed${onDay(pullRequest.closed_at)} without being merged.` };
   }
-  return assessMerged(pullRequest);
+  if (pullRequest.reached_default_branch !== true) {
+    return assessMergedElsewhere(pullRequest, context.defaultBranch);
+  }
+  return assessDelivered(pullRequest);
 }

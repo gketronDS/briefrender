@@ -6,7 +6,7 @@
 import { randomBytes } from 'node:crypto';
 import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { RepositoryEvidence } from '../../../packages/contracts/src/repository-evidence.ts';
+import type { PullRequestEvidence, RepositoryEvidence } from '../../../packages/contracts/src/repository-evidence.ts';
 import { assessDelivery } from '../../orchestrator/sources/github/assess-delivery.ts';
 import type { DeliveryAssessment } from '../../orchestrator/sources/github/assess-delivery.ts';
 import { collectRepositoryEvidence } from '../../orchestrator/sources/github/collect-evidence.ts';
@@ -17,7 +17,7 @@ import type { CliIo } from './cli.ts';
 import { parseCollectArguments } from './collect-arguments.ts';
 import type { CollectArguments } from './collect-arguments.ts';
 import { fileSystemError } from './plan-files.ts';
-import { escapeInvisible } from './safe-text.ts';
+import { escapeInvisible, printable } from './safe-text.ts';
 
 export { COLLECT_USAGE_LINE } from './collect-arguments.ts';
 
@@ -70,10 +70,22 @@ async function writeEvidence(folder: string, evidence: RepositoryEvidence): Prom
   return path;
 }
 
+const MAX_BRANCHES_SHOWN = 5;
+
+// Up to five branch names, each once. They were written by other people, so they are escaped.
+function branchList(pullRequests: PullRequestEvidence[]): string {
+  const names = [...new Set(pullRequests.map((pullRequest) => pullRequest.base_branch))];
+  const shown = names.slice(0, MAX_BRANCHES_SHOWN).map((name) => printable(name)).join(', ');
+  const hiddenCount = names.length - MAX_BRANCHES_SHOWN;
+  return hiddenCount > 0 ? `${shown} and ${hiddenCount} more` : shown;
+}
+
 function summaryLines(evidence: RepositoryEvidence, args: CollectArguments, requestCount: number): string[] {
   const pullRequests = evidence.pull_requests;
-  const assessments = pullRequests.map((pullRequest) => assessDelivery(pullRequest).assessment);
-  const count = (assessment: DeliveryAssessment) => assessments.filter((each) => each === assessment).length;
+  const defaultBranch = evidence.repository.default_branch;
+  const assessed = pullRequests.map((pullRequest) => ({ pullRequest, assessment: assessDelivery(pullRequest, { defaultBranch }).assessment }));
+  const withAssessment = (assessment: DeliveryAssessment) => assessed.filter((each) => each.assessment === assessment).map((each) => each.pullRequest);
+  const count = (assessment: DeliveryAssessment) => withAssessment(assessment).length;
 
   const mergedCount = pullRequests.filter((pullRequest) => pullRequest.state === 'merged').length;
   const { owner, name } = evidence.repository;
@@ -88,11 +100,21 @@ function summaryLines(evidence: RepositoryEvidence, args: CollectArguments, requ
   if (hasNoDates && pullRequests.length === NEWEST_COUNT) {
     lines.push(`No dates were given, so only the ${NEWEST_COUNT} most recently updated were read`);
   }
-  if (mergedCount > 0) {
+  const elsewhere = withAssessment('merged_elsewhere');
+  const reachUnknown = withAssessment('merged_reach_unknown');
+  const reachedCount = mergedCount - elsewhere.length - reachUnknown.length;
+  if (reachedCount > 0) {
+    const ones = reachedCount === 1 ? 'one' : 'ones';
     lines.push(
-      `Checks of the merged ones: ${count('delivered_and_checked')} passed, ${count('delivered_checks_failing')} failing, ` +
+      `Checks of the ${reachedCount} merged ${ones} that reached ${defaultBranch}: ${count('delivered_and_checked')} passed, ${count('delivered_checks_failing')} failing, ` +
         `${count('delivered_checks_pending')} pending, ${count('delivered_unchecked')} with no checks`,
     );
+  }
+  if (elsewhere.length > 0) {
+    lines.push(`Merged elsewhere, not in ${defaultBranch}: ${elsewhere.length}, into ${branchList(elsewhere)}`);
+  }
+  if (reachUnknown.length > 0) {
+    lines.push(`Merged elsewhere, not known whether in ${defaultBranch}: ${reachUnknown.length}, into ${branchList(reachUnknown)}`);
   }
   lines.push(`Made ${requestCount} requests to GitHub`);
   return lines;
