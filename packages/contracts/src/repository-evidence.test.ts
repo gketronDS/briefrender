@@ -52,7 +52,7 @@ test('reads an evidence file and writes it back unchanged, unknown fields includ
 
 test('sizes, the author and the merge commit may be absent', () => {
   const { changed_files, additions, deletions, ...withoutSizes } = mergedPullRequest(3);
-  const parsed = parseRepositoryEvidence(evidenceWith([{ ...withoutSizes, author_login: null, merge_commit: null }]));
+  const parsed = parseRepositoryEvidence(evidenceWith([{ ...withoutSizes, author_login: null, merge_commit: null, checks: { ...withoutSizes.checks, merge_commit: null } }]));
   assert.equal(parsed.pull_requests[0]?.additions, undefined);
   assert.equal(parsed.pull_requests[0]?.author_login, null);
 });
@@ -61,6 +61,10 @@ test('builds the id and the address of a pull request', () => {
   assert.equal(pullRequestId({ owner: 'example-org', name: 'example-repo' }, 7), 'github:example-org/example-repo#7');
   assert.equal(pullRequestUrl({ owner: 'example-org', name: 'example-repo' }, 7), 'https://github.com/example-org/example-repo/pull/7');
 });
+
+function headChecks(changes: object) {
+  return { ...mergedPullRequest(3).checks, head_commit: { commit: HEAD_COMMIT, summary: 'none', runs: [], ...changes } };
+}
 
 const badPullRequests: [string, object][] = [
   ['an id of another repository', { id: 'github:example-org/other#3' }],
@@ -76,6 +80,13 @@ const badPullRequests: [string, object][] = [
   ['a million-character title', { title: 'x'.repeat(1_000_000) }],
   ['too many labels', { labels: Array.from({ length: 1_000 }, () => 'label') }],
   ['an unknown check outcome', { checks: { merge_commit: null, head_commit: { commit: HEAD_COMMIT, summary: 'passed', runs: [{ name: 'test', outcome: 'great' }] } } }],
+  ['a passed summary with a failed run', { checks: headChecks({ summary: 'passed', runs: [{ name: 'a', outcome: 'success' }, { name: 'b', outcome: 'failure' }] }) }],
+  ['a passed summary with no runs', { checks: headChecks({ summary: 'passed', runs: [] }) }],
+  ['a none summary with a failed run', { checks: headChecks({ summary: 'none', runs: [{ name: 'a', outcome: 'failure' }] }) }],
+  ['head checks read at another commit', { checks: headChecks({ commit: 'c'.repeat(40) }) }],
+  ['merge checks read at another commit', { checks: { ...mergedPullRequest(3).checks, merge_commit: { commit: HEAD_COMMIT, summary: 'none', runs: [] } } }],
+  ['checks at a merge commit that is not named', { merge_commit: null }],
+  ['no checks at a merge commit that is named', { checks: { ...mergedPullRequest(3).checks, merge_commit: null } }],
   ['checks at the merge commit alone', { checks: { merge_commit: mergedPullRequest(3).checks.merge_commit } }],
 ];
 for (const [name, change] of badPullRequests) {
