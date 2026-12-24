@@ -5,9 +5,10 @@ A brief is a JSON file: facts, each with its source, and the slides that use the
 ```
 npm run cli -- deck <brief.json> --out <deck.pptx> [--brand <brand.json>]
 npm run cli -- decompose <deck.pptx> --out <folder>
+npm run cli -- plan <folder> --preview
 ```
 
-`deck` needs no network, no key and no other program. It writes two files: the deck, and `deck-facts.json` beside it. The folder must exist; earlier files with the same names are replaced. Use one folder per deck, because the second file always has the same name.
+`deck` needs no network, no key and no other program. It writes two files: the deck, and `deck-facts.json` beside it. Write the deck into the folder you give to `decompose` (`--out <folder>/deck.pptx`), so that `plan` finds the record. The folder must exist; earlier files with the same names are replaced. Use one folder per deck, because the second file always has the same name.
 
 The exit code is 0 when both files were written, 1 when the brief, the brand or the output cannot be used, and 2 for bad usage. A refused brief writes nothing, and each problem is printed as one sentence with a code.
 
@@ -157,10 +158,18 @@ Without `--brand` a plain blue-on-white look is used. A brand file:
 
 It matches on the shape id stored in the file, which `decompose` reports as `source_ref.shape_id`. It never guesses from the text. If the deck was edited or saved again after it was written, the link is refused with the reasons: change the brief and run `deck` again instead of editing the deck. A record that cites a fact it does not define, or defines one twice, is refused too.
 
+When the folder of `deck.json` holds a record that matches it, `plan` offers every text that cites a fact to the narration as evidence, however small the text is. The narration can then cite each point, chart unit, value and category, code block and code language, and `evidence_refs` in `plan.json` lead back to the facts. When the record does not match, `plan` prints one sentence saying that it was ignored and why, and plans as it does for any other deck.
+
+What does not work yet:
+
+- Headings, kickers and the subtitle carry no fact ids. A slide with nothing else, such as a title slide, gives the narration no evidence.
+- `plan` makes facts citable; it does not make the narration cite all of them, and it does not check the facts themselves.
+- `plan.json` holds evidence ids, not fact ids. No command prints the whole chain from a sentence to its sources yet.
+- The camera stops at every text it may cite. On a chart that means one short stop for each value and each category.
+
 The link cannot notice that somebody changed a fact's wording, or removed a citation, inside `deck-facts.json` itself. For that, compare its `brief_sha256` with the sha256 of the brief.
 
 ## Limits
 
-- `plan` does not yet cite most of these texts. It offers a text to the narration as evidence only when the text's box covers at least 22.5 % of the slide, and headings, points and chart numbers are smaller than that. Their words still reach the model as context, but the narration's `evidence_refs` stay empty for them. The link from elements to facts is not affected.
 - The files were read with LibreOffice 24.2 only. They have not been opened in PowerPoint or Keynote.
 - The same brief and brand give a byte-identical deck on the same Node version. Another version's zlib may compress differently.
