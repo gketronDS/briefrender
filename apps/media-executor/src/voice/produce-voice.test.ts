@@ -1,0 +1,130 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, test } from 'node:test';
+import type { VideoPlan } from '../../../../packages/contracts/src/video-plan.ts';
+import { assertFfmpegInstalled } from '../testing/markers.ts';
+import { voicePlan } from '../testing/voice-plan.ts';
+import { produceVoice } from './produce-voice.ts';
+import type { VoiceRunResult } from './produce-voice.ts';
+import { silenceDriver } from './silence-driver.ts';
+import type { VoiceEntry } from './voice-file.ts';
+
+await assertFfmpegInstalled();
+const scratch = await mkdtemp(join(tmpdir(), 'briefrender-voice-test-'));
+after(() => rm(scratch, { recursive: true, force: true }));
+
+const sha256 = (data: string | Buffer): string => createHash('sha256').update(data).digest('hex');
+const newJob = (): Promise<string> => mkdtemp(join(scratch, 'job-'));
+const plan = voicePlan([
+  { id: 'scn_01', text: 'Revenue climbs.', duration: 1.237 },
+  { id: 'scn_02', text: '  ' },
+  { id: 'scn_03', text: 'Costs fall.', duration: 0.5 },
+]);
+
+function written(result: VoiceRunResult) {
+  assert.ok(result.status === 'written', JSON.stringify(result));
+  return result;
+}
+
+function issues(result: VoiceRunResult) {
+  assert.ok(result.status === 'refused', JSON.stringify(result));
+  return result.issues;
+}
+
+function counts(result: VoiceRunResult): [made: number, kept: number] {
+  const run = written(result);
+  return [run.madeCount, run.keptCount];
+}
+
+async function readEntries(jobFolder: string): Promise<VoiceEntry[]> {
+  const file = JSON.parse(await readFile(join(jobFolder, 'voice.json'), 'utf8')) as { format: string; scenes: VoiceEntry[] };
+  assert.equal(file.format, 'briefrender-voice/1');
+  return file.scenes;
+}
+
+test('silence writes a WAV of the planned length for each scene with narration', async () => {
+  const jobFolder = await newJob();
+  written(await produceVoice({ jobFolder, plan, driver: silenceDriver() }));
+  const bytes = await readFile(join(jobFolder, 'voice/silence/scn_01.wav'));
+  // 1.237 s at 44.1 kHz is 54,551 whole samples of 2 bytes, after a 44-byte header.
+  assert.equal(bytes.length, 44 + 54_551 * 2);
+  assert.ok(bytes.subarray(44).every((value) => value === 0));
+  const entries = await readEntries(jobFolder);
+  assert.deepStrictEqual(entries.map((entry) => entry.scene_id), ['scn_01', 'scn_03']);
+  assert.deepStrictEqual(entries[0], {
+    scene_id: 'scn_01',
+    file: 'voice/silence/scn_01.wav',
+    sha256: sha256(bytes),
+    duration_ms: 1237,
+    driver: 'silence',
+    voice: null,
+    narration_sha256: sha256('Revenue climbs.'),
+  });
+});
+
+test('a second run with nothing changed regenerates nothing', async () => {
+  const jobFolder = await newJob();
+  assert.deepStrictEqual(counts(await produceVoice({ jobFolder, plan, driver: silenceDriver() })), [2, 0]);
+  const clipPath = join(jobFolder, 'voice/silence/scn_01.wav');
+  const voiceJson = await readFile(join(jobFolder, 'voice.json'));
+  const before = await stat(clipPath);
+  assert.deepStrictEqual(counts(await produceVoice({ jobFolder, plan, driver: silenceDriver() })), [0, 2]);
+  const after = await stat(clipPath);
+  // A rewritten file would be a new one (it is renamed into place).
+  assert.equal(after.ino, before.ino);
+  assert.equal(after.mtimeMs, before.mtimeMs);
+  assert.deepStrictEqual(await readFile(join(jobFolder, 'voice.json')), voiceJson);
+});
+
+test('only the scene whose narration or file changed is made again', async () => {
+  const jobFolder = await newJob();
+  written(await produceVoice({ jobFolder, plan, driver: silenceDriver() }));
+  const edited = structuredClone(plan);
+  Object.assign(edited.scenes[2]?.narration ?? {}, { text: 'Costs fall fast.' });
+  assert.deepStrictEqual(counts(await produceVoice({ jobFolder, plan: edited, driver: silenceDriver() })), [1, 1]);
+  await writeFile(join(jobFolder, 'voice/silence/scn_01.wav'), 'damaged');
+  assert.deepStrictEqual(counts(await produceVoice({ jobFolder, plan: edited, driver: silenceDriver() })), [1, 1]);
+});
+
+// Otherwise render would refuse the entry, say to run voice again, and voice would keep it.
+test('an entry whose recorded length is over the limit is measured again', async () => {
+  const jobFolder = await newJob();
+  written(await produceVoice({ jobFolder, plan, driver: silenceDriver() }));
+  const text = await readFile(join(jobFolder, 'voice.json'), 'utf8');
+  await writeFile(join(jobFolder, 'voice.json'), text.replace('"duration_ms": 1237', '"duration_ms": 999999'));
+  assert.deepStrictEqual(counts(await produceVoice({ jobFolder, plan, driver: silenceDriver() })), [1, 1]);
+  assert.equal((await readEntries(jobFolder))[0]?.duration_ms, 1237);
+});
+
+test('an unusable voice.json is replaced, not trusted and not an error', async () => {
+  const jobFolder = await newJob();
+  await writeFile(join(jobFolder, 'voice.json'), '{"format": NaN}');
+  assert.deepStrictEqual(counts(await produceVoice({ jobFolder, plan, driver: silenceDriver() })), [2, 0]);
+  assert.equal((await readEntries(jobFolder)).length, 2);
+});
+
+async function codesFor(badPlan: VideoPlan): Promise<string[]> {
+  return issues(await produceVoice({ jobFolder: await newJob(), plan: badPlan, driver: silenceDriver() })).map((issue) => issue.code);
+}
+
+test('a plan that cannot be spoken is refused', async () => {
+  assert.deepStrictEqual(await codesFor(voicePlan([{ id: 'scn_01', text: ' ' }])), ['no_narration']);
+  assert.deepStrictEqual(await codesFor(voicePlan([{ id: '../../evil', text: 'Hi.' }])), ['scene_id_unusable']);
+  assert.deepStrictEqual(await codesFor(voicePlan([{ id: 'a', text: 'Hi.' }, { id: 'A', text: 'Hi.' }])), ['scene_id_unusable']);
+  assert.deepStrictEqual(await codesFor(voicePlan([{ id: 'a', text: 'Hi.', duration: 0 }])), ['planned_length_unusable']);
+  assert.deepStrictEqual(await codesFor(voicePlan([{ id: 'a', text: 'Hi.', duration: 1e300 }])), ['planned_length_unusable']);
+  const many = Array.from({ length: 61 }, (_, index) => ({ id: `s${index}`, text: 'Hi.' }));
+  assert.deepStrictEqual(await codesFor(voicePlan(many)), ['too_many_scenes']);
+});
+
+test('a voice folder that is a symlink out of the job folder is not written through', async () => {
+  const jobFolder = await newJob();
+  const outside = await mkdtemp(join(scratch, 'outside-'));
+  await symlink(outside, join(jobFolder, 'voice'));
+  const found = issues(await produceVoice({ jobFolder, plan, driver: silenceDriver() }));
+  assert.deepStrictEqual(found.map((issue) => issue.code), ['voice_folder_outside']);
+  assert.deepStrictEqual(await readdir(outside), []);
+});
