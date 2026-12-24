@@ -10,6 +10,8 @@ import {
   pullRequestUrl,
 } from '../../../../packages/contracts/src/repository-evidence.ts';
 import type { Checks, RepositoryEvidence, RepositoryName } from '../../../../packages/contracts/src/repository-evidence.ts';
+import { createEvidenceBudget } from './evidence-budget.ts';
+import type { EvidenceBudget } from './evidence-budget.ts';
 import type { GitHubClient } from './github-client.ts';
 import { defaultBranchUnusable, unexpectedReply } from './github-errors.ts';
 import { listPullRequests } from './list-pull-requests.ts';
@@ -57,10 +59,12 @@ async function readRepository(client: GitHubClient): Promise<RepositoryName & { 
 }
 
 // Adds what takes further requests: where a merged change got to, and the checks.
-async function readState(client: GitHubClient, facts: PullRequestFacts, defaultBranch: string): Promise<CollectedPullRequest> {
+async function readState(client: GitHubClient, facts: PullRequestFacts, defaultBranch: string, budget: EvidenceBudget): Promise<CollectedPullRequest> {
   const reached_default_branch = await readReachedDefaultBranch(client, facts, defaultBranch);
   const checks = await readChecks(client, facts);
-  return { ...facts, reached_default_branch, checks };
+  const collected = { ...facts, reached_default_branch, checks };
+  budget.spend(collected);
+  return collected;
 }
 
 interface Collected {
@@ -73,8 +77,9 @@ async function collectListed(client: GitHubClient, defaultBranch: string, select
   const requestsNeeded = listed.reduce((sum, facts) => sum + mostRequestsForPullRequest(facts, defaultBranch, withSizes), 0);
   client.checkAllowance(requestsNeeded);
 
+  const budget = createEvidenceBudget();
   const pullRequests = await mapWithLimit(listed, PULL_REQUESTS_AT_ONCE, async (facts) => {
-    const collected = await readState(client, facts, defaultBranch);
+    const collected = await readState(client, facts, defaultBranch, budget);
     if (!withSizes) {
       return collected;
     }
@@ -86,9 +91,10 @@ async function collectListed(client: GitHubClient, defaultBranch: string, select
 
 async function collectNumbers(client: GitHubClient, defaultBranch: string, numbers: number[]): Promise<Collected> {
   client.checkAllowance(mostRequestsForNumbers(numbers.length));
+  const budget = createEvidenceBudget();
   const pullRequests = await mapWithLimit(numbers, PULL_REQUESTS_AT_ONCE, async (number) => {
     const facts = await readPullRequest(client, number);
-    return readState(client, facts, defaultBranch);
+    return readState(client, facts, defaultBranch, budget);
   });
   return { pullRequests, complete: true };
 }

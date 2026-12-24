@@ -25,7 +25,8 @@ export type GitHubErrorCode =
   | 'too_many_pages'
   | 'too_many_pull_requests'
   | 'too_many_checks'
-  | 'checks_incomplete';
+  | 'checks_incomplete'
+  | 'evidence_too_large';
 
 export class GitHubError extends Error {
   readonly code: GitHubErrorCode;
@@ -149,4 +150,9 @@ export function tooManyChecks(commit: string, maxChecks: number): GitHubError {
 
 export function checksIncomplete(commit: string): GitHubError {
   return new GitHubError('checks_incomplete', `GitHub listed fewer checks for commit ${commit} than it says there are, so its state cannot be told; try again.`);
+}
+
+export function evidenceTooLarge(maxChecks: number, maxCharacters: number): GitHubError {
+  const limits = `${maxChecks} checks or ${maxCharacters / 1_000_000} MB of text in all`;
+  return new GitHubError('evidence_too_large', `The pull requests hold more than ${limits}, the most one file can hold; ask for fewer with --since or --pulls.`);
 }
