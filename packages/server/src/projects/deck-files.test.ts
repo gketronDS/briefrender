@@ -62,3 +62,12 @@ test('one path with two hashes is refused', () => {
   const refusal = checkDeckFiles([REFERENCE, { ...REFERENCE, sha256: HASH_B }], [FILE]);
   assert.match(refusal?.message ?? '', /two different hashes for the file "assets\/a\.png"/);
 });
+
+test('a file that is listed twice is refused, in either order', () => {
+  const other = { ...FILE, sha256: HASH_B };
+  const unrelated = { ...FILE, path: 'assets/b.png' };
+  for (const files of [[FILE, other], [other, FILE], [unrelated, FILE, FILE]]) {
+    const refusal = checkDeckFiles([REFERENCE], files);
+    assert.deepEqual(refusal, { code: 'invalid_document', message: 'The file "assets/a.png" is listed twice, so it is not clear which one to save.' });
+  }
+});

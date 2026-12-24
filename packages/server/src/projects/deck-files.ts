@@ -48,6 +48,13 @@ export function deckFileReferences(deck: Deck): FileReference[] {
 // Null when every reference is safe and its file is there with the promised contents.
 export function checkDeckFiles(references: readonly FileReference[], files: readonly LocalFile[]): ProjectRefusal | null {
   const filesByPath = new Map(files.map((file) => [file.path, file]));
+  const listedPaths = new Set<string>();
+  for (const { path } of files) {
+    if (listedPaths.has(path)) {
+      return refusal('invalid_document', `The file ${printable(path)} is listed twice, so it is not clear which one to save.`);
+    }
+    listedPaths.add(path);
+  }
   const hashesByPath = new Map<string, string>();
   for (const reference of references) {
     const earlierHash = hashesByPath.get(reference.path) ?? reference.sha256;
