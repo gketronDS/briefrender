@@ -3,10 +3,14 @@
 // question passes there without a single comparison, so the command must say it.
 import type { CheckFailure, CheckSummary, FactQuestion, NarrationFactCheck } from '../../../packages/contracts/src/fact-check.ts';
 import type { VideoPlan } from '../../../packages/contracts/src/video-plan.ts';
+import type { EvidenceComparison } from '../../orchestrator/director/evidence-comparison.ts';
 import { claimsToAudit, evidenceById } from '../../orchestrator/director/fact-check-claims.ts';
 import { normalizeForMatching } from '../../orchestrator/director/fact-check-text.ts';
 import { ANSWERED_RATE_TO_PASS } from '../../orchestrator/director/fact-check.ts';
 import { safeText } from './check-files.ts';
+
+// Every id is in the summary in plan.json.
+const MAX_IDS_SHOWN = 20;
 
 export interface SceneCheck {
   sceneId: string;
@@ -46,7 +50,7 @@ export function canBeAnswered(question: FactQuestion): boolean {
   return normalizeForMatching(question.expected) !== '';
 }
 
-export function summarize(scenes: SceneCheck[], report: NarrationFactCheck): CheckSummary {
+export function summarize(scenes: SceneCheck[], report: NarrationFactCheck, comparison: EvidenceComparison): CheckSummary {
   const comparedCount = scenes.filter((scene) => scene.isCompared).length;
   const failures: CheckFailure[] = [];
   if (comparedCount === 0) {
@@ -54,6 +58,9 @@ export function summarize(scenes: SceneCheck[], report: NarrationFactCheck): Che
   }
   if (!report.passed) {
     failures.push('not_passed');
+  }
+  if (comparison.differingElementIds.length > 0) {
+    failures.push('evidence_differs');
   }
   return {
     failures,
@@ -64,6 +71,8 @@ export function summarize(scenes: SceneCheck[], report: NarrationFactCheck): Che
     questions_asked: report.questions.length,
     questions_answered: report.questions.filter((question) => question.correct).length,
     questions_unanswerable: report.questions.filter((question) => !canBeAnswered(question)).length,
+    elements_differing: comparison.differingElementIds,
+    elements_not_compared: comparison.notComparedElementIds,
   };
 }
 
@@ -77,6 +86,7 @@ export function resultLines(scenes: SceneCheck[], summary: CheckSummary): string
     lines.push(`Facts stated by the narration: ${answered} of ${asked} (${answeredPercent}%; ${neededPercent}% needed)`);
   }
   lines.push(`Fact check: ${verdict(summary)}`);
+  lines.push(...evidenceLines(summary));
 
   const notCompared = summary.scenes_not_compared;
   if (notCompared.length > 0) {
@@ -86,6 +96,20 @@ export function resultLines(scenes: SceneCheck[], summary: CheckSummary): string
   if (askedOnly.length > 0) {
     const verb = askedOnly.length === 1 ? 'cites' : 'cite';
     lines.push(`Sentences not audited: ${countOf(askedOnly.length, 'scene')} that ${verb} evidence (${idList(askedOnly)}). A wrong number there shows only if it leaves a fact unstated.`);
+  }
+  return lines;
+}
+
+function evidenceLines(summary: CheckSummary): string[] {
+  const { elements_differing: differing, elements_not_compared: notCompared } = summary;
+  const lines: string[] = [];
+  if (differing.length > 0) {
+    const elements = `${countOf(differing.length, 'element')} (${idList(differing)})`;
+    lines.push(`Evidence differs from deck.json: ${elements}. The check ran on evidence the deck does not contain; run the plan step again on this folder.`);
+  }
+  if (notCompared.length > 0) {
+    const pronoun = notCompared.length === 1 ? 'it' : 'them';
+    lines.push(`Evidence not compared with deck.json: ${countOf(notCompared.length, 'element')}, because the deck has no text or values for ${pronoun}.`);
   }
   return lines;
 }
@@ -109,5 +133,7 @@ function countOf(count: number, noun: string): string {
 }
 
 function idList(ids: string[]): string {
-  return ids.map(safeText).join(', ');
+  const shown = ids.slice(0, MAX_IDS_SHOWN).map(safeText).join(', ');
+  const hiddenCount = ids.length - MAX_IDS_SHOWN;
+  return hiddenCount > 0 ? `${shown} and ${hiddenCount} more` : shown;
 }
