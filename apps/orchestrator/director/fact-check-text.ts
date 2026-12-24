@@ -7,6 +7,11 @@
 // Python 3.13's. They agree on every character except those added to Unicode after 15.1.
 import { PYTHON_WHITESPACE, pythonStrip } from './python-text.ts';
 
+// Two numbers count as equal when they differ by at most 1% of the larger one.
+export const NUMBER_TOLERANCE = 0.01;
+// Or by at most this much, so that zero can equal something.
+const ABSOLUTE_TOLERANCE = 1e-9;
+
 // Everything outside Python's `\w`, which is letters, numbers of every kind and '_'.
 // Combining marks are not in `\w`, so a decomposed 'é' falls apart into 'e' and a space.
 const NON_WORD_RUN = /[^\p{L}\p{N}_]+/gu;
@@ -59,4 +64,76 @@ function digitValue(digit: string): number {
     digitsBefore += 1;
   }
   return digitsBefore % 10;
+}
+
+// Python's `math.isclose(a, b, rel_tol=0.01, abs_tol=1e-9)`.
+export function numbersClose(first: number, second: number): boolean {
+  if (first === second) {
+    return true;
+  }
+  if (!Number.isFinite(first) || !Number.isFinite(second)) {
+    return false;
+  }
+  const difference = Math.abs(first - second);
+  const largest = Math.max(Math.abs(first), Math.abs(second));
+  return difference <= NUMBER_TOLERANCE * largest || difference <= ABSOLUTE_TOLERANCE;
+}
+
+// A narration made ready to be searched for many pieces of evidence.
+export interface SearchableNarration {
+  isBlank: boolean;
+  normalized: string;
+  // Ascending, so that the closest number is found without looking at all of them.
+  sortedNumbers: Float64Array;
+}
+
+export function searchableNarration(text: string): SearchableNarration {
+  return {
+    isBlank: pythonStrip(text) === '',
+    normalized: normalizeForMatching(text),
+    sortedNumbers: Float64Array.from(numbersIn(text)).sort(),
+  };
+}
+
+// Whether the narration states the expected text: one contains the other once both are
+// normalized (even inside a word or a longer number), or every number of the expected text
+// has a close number somewhere in the narration.
+export function narrationStates(expected: string, narration: SearchableNarration): boolean {
+  if (narration.isBlank) {
+    return false;
+  }
+  if (eitherContainsTheOther(normalizeForMatching(expected), narration.normalized)) {
+    return true;
+  }
+  const expectedNumbers = numbersIn(expected);
+  if (expectedNumbers.length === 0) {
+    return false;
+  }
+  return expectedNumbers.every((expectedNumber) => hasCloseNumber(narration.sortedNumbers, expectedNumber));
+}
+
+// Two normalized texts; an empty one contains nothing and is contained in nothing.
+function eitherContainsTheOther(first: string, second: string): boolean {
+  if (first === '' || second === '') {
+    return false;
+  }
+  return first.length <= second.length ? second.includes(first) : first.includes(second);
+}
+
+// Closeness only gets worse further away, so if any number is close, then the nearest one
+// at or above the wanted number is, or the nearest one below it.
+function hasCloseNumber(sortedNumbers: Float64Array, wanted: number): boolean {
+  let low = 0;
+  let high = sortedNumbers.length;
+  while (low < high) {
+    const middle = Math.floor((low + high) / 2);
+    if ((sortedNumbers[middle] ?? 0) < wanted) {
+      low = middle + 1;
+    } else {
+      high = middle;
+    }
+  }
+  const atOrAbove = sortedNumbers[low];
+  const below = sortedNumbers[low - 1];
+  return (atOrAbove !== undefined && numbersClose(wanted, atOrAbove)) || (below !== undefined && numbersClose(wanted, below));
 }

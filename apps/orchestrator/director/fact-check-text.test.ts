@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
-import { normalizeForMatching, numbersIn } from './fact-check-text.ts';
+import { narrationStates, normalizeForMatching, numbersClose, numbersIn, searchableNarration } from './fact-check-text.ts';
 
 interface TextCase {
   function: '_numbers_in' | '_norm';
@@ -23,3 +23,34 @@ for (const functionName of ['_numbers_in', '_norm'] as const) {
     }
   });
 }
+
+// The pairs the reference's own tests pin.
+const ANSWER_PAIRS: [expected: string, narration: string, matches: boolean][] = [
+  ['1,200', '1200', true],
+  ['1200', '1.2k', true],
+  ['$3,500,000', '3.5M', true],
+  ['3.5M', 'about 3,500,000 dollars', true],
+  ['45%', '45 percent', true],
+  ['1,234.56', '1234.56', true],
+  ['1,200', '1300', false],
+  ['Berlin', '  BERLIN ', true],
+  ['Berlin', 'Munich', false],
+  ['1,200', '', false],
+];
+
+test("matches answers as the reference's own tests do", () => {
+  for (const [expected, narration, matches] of ANSWER_PAIRS) {
+    assert.equal(narrationStates(expected, searchableNarration(narration)), matches, `${expected} in ${narration}`);
+  }
+});
+
+test('finds a close number exactly when comparing with every number would', () => {
+  const said = [0, 1e-10, 98.9, 99, 101.1, 500, 990, 1009.9, 1010.1, 1010.2, 5e300];
+  for (const wanted of [0, 1e-9, 97.95, 99.99, 100, 102.2, 495, 505, 1000, 1020.4, 5.05e300, 6e300]) {
+    const expected = said.some((number) => numbersClose(wanted, number));
+    const narration = { isBlank: false, normalized: 'zzz', sortedNumbers: Float64Array.from(said) };
+    // Written with toFixed, since numbersIn reads no exponent.
+    const wantedText = wanted < 1 ? wanted.toFixed(12) : BigInt(Math.floor(wanted)).toString() + (wanted % 1).toFixed(6).slice(1);
+    assert.equal(narrationStates(wantedText, narration), expected, wantedText);
+  }
+});
