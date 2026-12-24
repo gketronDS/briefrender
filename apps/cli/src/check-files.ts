@@ -5,12 +5,16 @@ import { chmod, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { z } from 'zod';
 import { fileSystemError } from './plan-files.ts';
 
-// A deck.json or plan.json of a real deck is a few megabytes at most.
-export const MAX_INPUT_BYTES = 32 * 1024 * 1024;
+// A deck.json or plan.json of a real deck is a few megabytes at most: pictures are files of
+// their own. Reading a file as JSON takes many times its size in memory.
+export const MAX_INPUT_BYTES = 8 * 1024 * 1024;
 const MAX_INPUT_MEGABYTES = MAX_INPUT_BYTES / (1024 * 1024);
 // Deeper than any real file. It keeps the recursive steps after it (writing the JSON back,
 // naming a nested label) from running out of stack.
 const MAX_JSON_DEPTH = 100;
+// Objects, lists, texts and numbers together. The most evidence a plan can hold is about
+// 160,000 values. The schema reports every wrong one, so millions could use up the memory.
+const MAX_JSON_VALUES = 300_000;
 
 export type InputFileCode = 'file_unreadable' | 'file_too_large' | 'file_invalid';
 
@@ -75,7 +79,7 @@ export async function readInputFile<T>(
   } catch {
     return invalid('not valid JSON');
   }
-  const valueProblem = findUnwritableValue(raw);
+  const valueProblem = findUnusableValue(raw);
   if (valueProblem !== null) {
     return invalid(valueProblem);
   }
@@ -90,10 +94,11 @@ export async function readInputFile<T>(
   }
 }
 
-// The two things JSON.parse accepts that JSON.stringify cannot write back: a number such as
-// 1e999, which is read as Infinity and would be written as null, and extreme nesting.
-function findUnwritableValue(raw: unknown): string | null {
+// What JSON.parse accepts and the steps after it cannot handle: too many values, extreme
+// nesting, and a number such as 1e999, which is read as Infinity and written as null.
+function findUnusableValue(raw: unknown): string | null {
   let currentLevel: unknown[] = [raw];
+  let valueCount = 1;
   for (let depth = 0; currentLevel.length > 0; depth += 1) {
     if (depth > MAX_JSON_DEPTH) {
       return `nested more than ${MAX_JSON_DEPTH} levels deep`;
@@ -107,8 +112,12 @@ function findUnwritableValue(raw: unknown): string | null {
         for (const member of Object.values(value)) {
           nextLevel.push(member);
         }
+        if (valueCount + nextLevel.length > MAX_JSON_VALUES) {
+          return `it holds more than ${MAX_JSON_VALUES} values`;
+        }
       }
     }
+    valueCount += nextLevel.length;
     currentLevel = nextLevel;
   }
   return null;
@@ -116,7 +125,7 @@ function findUnwritableValue(raw: unknown): string | null {
 
 // The first whole number beyond 9,007,199,254,740,991, or null. JSON.parse rounds such a
 // number to the nearest one it can hold, so writing it back could change its last digits.
-// Call it after findUnwritableValue, which has bounded the nesting.
+// Call it after findUnusableValue, which has bounded the nesting.
 function findInexactInteger(value: unknown): number | null {
   if (typeof value === 'number') {
     return Number.isInteger(value) && !Number.isSafeInteger(value) ? value : null;

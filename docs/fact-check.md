@@ -104,4 +104,4 @@ In the other direction, "Fewer customers left" is not recognised as the evidence
 
 ## Limits
 
-`check` refuses a file over 32 MB, more than 60 scenes, a narration over 10,000 characters, more than 20,000 pieces or 2,000,000 characters of evidence, one piece of evidence over 100,000 characters, a table header over 10,000 characters, and combinations that would take too long to compare: ordinary text takes 2 seconds at most, and text made to be slow about 12. A refused plan is left as it was.
+`check` refuses a file over 8 MB or with more than 300,000 values, more than 60 scenes, a narration over 10,000 characters, more than 20,000 pieces or 2,000,000 characters of evidence, one piece of evidence over 100,000 characters, a table header over 10,000 characters, featured elements whose text, tables and charts in `deck.json` make more than 20,000 pieces of evidence, and combinations that would take too long to compare: ordinary text takes 2 seconds at most, and text made to be slow about 12. A refused plan is left as it was.
