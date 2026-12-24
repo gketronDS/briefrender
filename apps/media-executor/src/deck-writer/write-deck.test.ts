@@ -14,7 +14,7 @@ import { openPptxPackage } from '../pptx/zip.ts';
 import { DEFAULT_BRAND, loadBrand } from './brand.ts';
 import type { Brand } from './brand.ts';
 import { linkFactsToDeck } from './deck-facts.ts';
-import { LOGO_BOX } from './layout.ts';
+import { CONTENT_BOTTOM, LOGO_BOX } from './layout.ts';
 import type { Box } from './layout.ts';
 import { decodePng, pngOf } from './testing/png.ts';
 import type { Pixels } from './testing/png.ts';
@@ -129,7 +129,7 @@ for (const { sample, brandName } of ROUND_TRIPS) {
     assert.deepEqual([...linked.factIdsByElementId.keys()].sort(), Object.keys(deck.elements).sort());
 
     // The pictures: the right size, nothing outside the shapes' boxes, and nothing at all in
-    // the bottom 15 %, where the video draws captions.
+    // the part below the content, where the video draws captions.
     assert.ok(slideImages.status === 'rendered', JSON.stringify(slideImages));
     assert.deepEqual([slideImages.widthPx, slideImages.heightPx], [PICTURE.width, PICTURE.height]);
     for (const [index, image] of slideImages.images.entries()) {
@@ -143,7 +143,9 @@ for (const { sample, brandName } of ROUND_TRIPS) {
         assert.equal(picture.rgb[logoCornerPixel], 0x40, `slide ${index + 1} shows the logo at the top right`);
       }
       assert.equal(strayPixels(picture, brand.colors.background, boxes), 0, `slide ${index + 1}: pixels outside every box`);
-      const captionArea = { ...picture, rgb: picture.rgb.subarray(PICTURE.height * 0.85 * PICTURE.width * 3), height: PICTURE.height * 0.15 };
+      const captionAreaTop = CONTENT_BOTTOM * 2;
+      const captionAreaPixels = picture.rgb.subarray(captionAreaTop * PICTURE.width * 3);
+      const captionArea = { ...picture, rgb: captionAreaPixels, height: PICTURE.height - captionAreaTop };
       assert.equal(strayPixels(captionArea, brand.colors.background, []), 0, `slide ${index + 1}: pixels in the caption area`);
     }
   });

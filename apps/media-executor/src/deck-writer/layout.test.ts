@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { parseBrief } from '../../../../packages/contracts/src/brief.ts';
 import type { Brief } from '../../../../packages/contracts/src/brief.ts';
+import { sampleRenderManifest } from '../../../../packages/contracts/src/testing/sample-render-manifest.ts';
+import { CAPTION_STYLE } from '../../../../packages/render/src/captions.ts';
+import { captionLayout } from '../../../../packages/render/src/frame-at.ts';
 import { DEFAULT_BRAND } from './brand.ts';
 import { layOutBrief, SLIDE_HEIGHT_PT, SLIDE_WIDTH_PT } from './layout.ts';
 import type { SlideShape, TextShape } from './layout.ts';
@@ -47,13 +50,26 @@ test('each text of the brief becomes one shape, in reading order, with its facts
   assert.deepEqual(summary(code).map(([role]) => role), ['heading', 'code_language', 'code']);
 });
 
-test('every shape is inside the slide and above the bottom 15 percent, and no two texts overlap', () => {
+// The highest point a caption can reach, in points on the slide: the top of the band behind a
+// cue with as many lines as the video's caption style allows, from the renderer's own layout.
+function highestCaptionTop(): number {
+  const manifest = sampleRenderManifest();
+  manifest.captions.style = CAPTION_STYLE;
+  const [cue] = manifest.captions.cues;
+  const [line] = cue?.lines ?? [];
+  assert.ok(cue !== undefined && line !== undefined);
+  const fullestCue = { ...cue, lines: Array(CAPTION_STYLE.max_lines).fill(line) };
+  return captionLayout(manifest, fullestCue).band.y * SLIDE_HEIGHT_PT;
+}
+
+test('every shape is inside the slide and above the tallest caption, and no two texts overlap', () => {
+  const captionTop = highestCaptionTop();
   assert.equal(SEVENTY.length, 70);
   assert.equal(NINETY.length, 90);
   for (const shapes of slidesOf(briefWith(EVERY_KIND, 'Subtitle '.repeat(13)))) {
     for (const { box, name } of shapes) {
       assert.ok(box.x >= 0 && box.x + box.width <= SLIDE_WIDTH_PT, name);
-      assert.ok(box.y >= 0 && box.y + box.height <= SLIDE_HEIGHT_PT * 0.85, name);
+      assert.ok(box.y >= 0 && box.y + box.height <= captionTop, `${name} ends at ${box.y + box.height}, a caption starts at ${captionTop}`);
     }
     const texts = textsOf(shapes);
     for (const [index, first] of texts.entries()) {

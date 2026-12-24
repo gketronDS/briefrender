@@ -2,7 +2,7 @@
 // fit. Units are points (1/72 inch); the slide is 960 x 540, so one point is two pixels in a
 // 1920 x 1080 picture. Sizes are fixed: text is never shrunk to fit.
 //
-// Nothing reaches below 85 % of the slide's height: the video draws captions there.
+// Nothing reaches below 80 % of the slide's height: the video draws captions there.
 import { describeCharacter } from '../../../../packages/contracts/src/brief.ts';
 import type { Brief, BriefChart, BriefPoint, BriefSlide } from '../../../../packages/contracts/src/brief.ts';
 import type { Brand } from './brand.ts';
@@ -71,9 +71,11 @@ const CONTENT_WIDTH = SLIDE_WIDTH_PT - 2 * MARGIN;
 // to a brand never makes a brief that fitted stop fitting.
 export const LOGO_BOX: Box = { x: SLIDE_WIDTH_PT - MARGIN - 112, y: 28, width: 112, height: 48 };
 const HEADING_WIDTH = LOGO_BOX.x - MARGIN - 24;
-const CONTENT_TOP = 172;
-// 85 % of the height is 459; this leaves a little air above the caption area.
-const CONTENT_BOTTOM = 450;
+// Just below the heading's box. It cannot move down: a code panel needs the height for 12 lines.
+const CONTENT_TOP = 162;
+// 80 % of the height. A caption of two lines starts at 80.3 % (433.8 points) when the whole
+// slide is shown; layout.test.ts checks this against the renderer's own caption layout.
+export const CONTENT_BOTTOM = 432;
 
 const KICKER_BOX: Box = { x: MARGIN, y: 36, width: HEADING_WIDTH, height: 24 };
 const HEADING_BOX: Box = { x: MARGIN, y: 62, width: HEADING_WIDTH, height: 90 };
@@ -218,7 +220,10 @@ function chartShapes(chart: BriefChart): SlideShape[] {
   return shapes;
 }
 
-const CODE_PADDING = 10;
+// Smaller above and below, where the lines' own spacing adds air. Twelve lines need 230.4 of
+// the 232 points this leaves.
+const CODE_PADDING_ACROSS = 10;
+const CODE_PADDING_DOWN = 6;
 
 function codeShapes(code: Extract<BriefSlide, { kind: 'code' }>['code']): SlideShape[] {
   const shapes: SlideShape[] = [];
@@ -228,10 +233,10 @@ function codeShapes(code: Extract<BriefSlide, { kind: 'code' }>['code']): SlideS
   const top = LABEL_BOX.y + LABEL_BOX.height + 4;
   const panel: Box = { x: MARGIN, y: top, width: CONTENT_WIDTH, height: CONTENT_BOTTOM - top };
   const codeBox: Box = {
-    x: panel.x + CODE_PADDING,
-    y: panel.y + CODE_PADDING,
-    width: panel.width - 2 * CODE_PADDING,
-    height: panel.height - 2 * CODE_PADDING,
+    x: panel.x + CODE_PADDING_ACROSS,
+    y: panel.y + CODE_PADDING_DOWN,
+    width: panel.width - 2 * CODE_PADDING_ACROSS,
+    height: panel.height - 2 * CODE_PADDING_DOWN,
   };
   shapes.push({ kind: 'rectangle', name: 'code panel', box: panel, color: 'tint' });
   shapes.push(textShape('code', 'code', code.text, codeBox, CODE_STYLE, code.fact_ids));
