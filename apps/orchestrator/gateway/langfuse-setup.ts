@@ -19,6 +19,7 @@ export type TracingRefusalCode =
   | 'unknown_tracing_target'
   | 'base_url_missing'
   | 'base_url_invalid'
+  | 'cloud_not_allowed'
   | 'key_missing';
 
 // Why a run that asked for tracing must not start: a code and one plain sentence. The
@@ -32,6 +33,8 @@ export type TracingDecision =
   | { kind: 'off' }
   | { kind: 'on'; settings: LangfuseSettings }
   | { kind: 'refused'; refusal: TracingRefusal };
+
+const LANGFUSE_CLOUD_DOMAIN = 'langfuse.com';
 
 export function readTracingSettings(env: Environment): TracingDecision {
   const target = env.BRIEFRENDER_TRACING ?? '';
@@ -57,6 +60,12 @@ export function readTracingSettings(env: Environment): TracingDecision {
     return refused(
       'base_url_invalid',
       'LANGFUSE_BASE_URL must be a plain http:// or https:// address with no user name, password, ? or # in it.',
+    );
+  }
+  if (isLangfuseCloud(baseUrl) && env.BRIEFRENDER_TRACING_ALLOW_CLOUD !== '1') {
+    return refused(
+      'cloud_not_allowed',
+      "LANGFUSE_BASE_URL points at Langfuse's cloud, not at a server of your own. Use your own server's address, or set BRIEFRENDER_TRACING_ALLOW_CLOUD=1 to send traces to the cloud on purpose.",
     );
   }
 
@@ -90,6 +99,13 @@ function parseBaseUrl(text: string): URL | null {
   const isHttp = url.protocol === 'http:' || url.protocol === 'https:';
   const hasExtras = url.username !== '' || url.password !== '' || url.search !== '' || url.hash !== '';
   return isHttp && !hasExtras ? url : null;
+}
+
+// `hostname` is already lower case with percent escapes decoded, so only the optional dot
+// at the end of a full domain name is left to remove.
+function isLangfuseCloud(url: URL): boolean {
+  const host = url.hostname.endsWith('.') ? url.hostname.slice(0, -1) : url.hostname;
+  return host === LANGFUSE_CLOUD_DOMAIN || host.endsWith(`.${LANGFUSE_CLOUD_DOMAIN}`);
 }
 
 // Without the slashes at the end, because the exporter adds '/api/public/…' to it.

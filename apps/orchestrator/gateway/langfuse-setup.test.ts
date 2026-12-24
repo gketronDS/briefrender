@@ -82,6 +82,28 @@ test('a base URL that is not a plain http or https address is refused without be
   }
 });
 
+test("Langfuse's own cloud is refused unless it is allowed on purpose", () => {
+  const cloudUrls = [
+    'https://cloud.langfuse.com',
+    'https://us.cloud.langfuse.com/',
+    'https://langfuse.com',
+    'https://CLOUD.Langfuse.COM',
+    'https://cloud.langfuse.com.',
+    'https://cloud.langfuse%2Ecom',
+  ];
+  for (const cloudUrl of cloudUrls) {
+    const env = { ...ON, LANGFUSE_BASE_URL: cloudUrl };
+    assert.deepEqual(refusalOf(env), {
+      code: 'cloud_not_allowed',
+      message:
+        "LANGFUSE_BASE_URL points at Langfuse's cloud, not at a server of your own. Use your own server's address, or set BRIEFRENDER_TRACING_ALLOW_CLOUD=1 to send traces to the cloud on purpose.",
+    });
+    assert.equal(refusalOf({ ...env, BRIEFRENDER_TRACING_ALLOW_CLOUD: 'no' }).code, 'cloud_not_allowed');
+    assert.equal(readTracingSettings({ ...env, BRIEFRENDER_TRACING_ALLOW_CLOUD: '1' }).kind, 'on');
+  }
+  assert.equal(readTracingSettings({ ...ON, LANGFUSE_BASE_URL: 'https://notlangfuse.com' }).kind, 'on');
+});
+
 test('a missing key is refused by name', () => {
   for (const name of ['LANGFUSE_PUBLIC_KEY', 'LANGFUSE_SECRET_KEY']) {
     assert.deepEqual(refusalOf({ ...ON, [name]: '' }), {
