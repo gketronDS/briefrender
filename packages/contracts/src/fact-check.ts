@@ -52,6 +52,9 @@ export const CheckSummarySchema = z.looseObject({
   sentences_audited: z.number().int(),
   questions_asked: z.number().int(),
   questions_answered: z.number().int(),
+  // Questions about evidence without a letter or digit, such as an empty table cell. No
+  // narration can answer them, and they count as unanswered in the pass rate.
+  questions_unanswerable: z.number().int(),
 });
 
 export const StoredFactCheckSchema = NarrationFactCheckSchema.extend({ summary: CheckSummarySchema });

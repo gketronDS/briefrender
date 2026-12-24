@@ -99,6 +99,7 @@ test('a supported plan passes, and only fact_check changes in plan.json', async 
   };
   const summary = {
     failures: [], scenes: 1, scenes_compared: 1, scenes_not_compared: [], sentences_audited: 2, questions_asked: 1, questions_answered: 1,
+    questions_unanswerable: 0,
   };
   // The revision is still 4, and the unknown keys (`mood`, `notes`) are still there.
   assert.deepStrictEqual(await readPlan(folder), { ...plan, fact_check: { passed: true, unsupported_claims: [], questions: [question], summary } });
@@ -152,6 +153,40 @@ test('never says a bare "passed" when some scenes were not compared', async () =
   const { summary } = await storedFactCheck(folder);
   assert.deepStrictEqual(summary.scenes_not_compared, ['cited', 'short']);
   assert.equal(summary.scenes_compared, 1);
+});
+
+// One label and one number per piece of evidence, all cited, so only the questions decide.
+function planWithFacts(texts: string[], narration: string): Record<string, unknown> {
+  const plan = planJson([{ text: narration, refs: ['f:0'] }]);
+  const evidence = texts.map((text, index) => ({ id: `f:${index}`, kind: 'axis', text, locator: { axis: `a${index}` } }));
+  (plan.elements as { e: Record<string, unknown> }).e.evidence = evidence;
+  return plan;
+}
+
+test('lists the facts that the narration does not state, the first twenty', async () => {
+  const texts = Array.from({ length: 25 }, (_, index) => String((index + 1) * 1000));
+  const run = await check([await jobFolder(planWithFacts(texts, 'It was 1000 and then 2000.'))]);
+  assert.equal(run.exitCode, 1);
+  const start = 'Facts not stated: 23\n  scn_01: "What does the a2 axis measure?" expects "3000"\n  scn_01: "What does the a3 axis';
+  assert.ok(run.stdout.includes(start), run.stdout);
+  assert.equal(run.stdout.match(/axis measure\?" expects/g)?.length, 20);
+  assert.ok(run.stdout.includes('  and 3 more, listed in plan.json under fact_check\n'), run.stdout);
+});
+
+test('lists a fact that is not stated even when the check passes', async () => {
+  const run = await check([await jobFolder(planWithFacts(['10', '20', '30', '4000'], 'It was 10, 20 and 30, then 9000.'))]);
+  assert.equal(run.exitCode, 0, run.stderr);
+  assert.ok(run.stdout.includes('Facts not stated: 1\n  scn_01: "What does the a3 axis measure?" expects "4000"\n'), run.stdout);
+});
+
+test('counts the questions that no narration can answer apart', async () => {
+  const folder = await jobFolder(planWithFacts(['10', '', ' - ', '20'], 'It was 10.'));
+  const run = await check([folder]);
+  assert.equal(run.exitCode, 1);
+  assert.ok(run.stdout.includes('Facts not stated: 1\n  scn_01: "What does the a3 axis measure?" expects "20"\n'), run.stdout);
+  const sentence = 'Facts that cannot be stated: 2, because the table cell or label is empty or has only punctuation. They count as not stated all the same.';
+  assert.ok(run.stdout.includes(`${sentence}\n`), run.stdout);
+  assert.equal((await storedFactCheck(folder)).summary.questions_unanswerable, 2);
 });
 
 test('says which compared scenes had no sentence audited', async () => {
