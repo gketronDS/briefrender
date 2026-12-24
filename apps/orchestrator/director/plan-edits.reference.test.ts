@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import { parseVideoPlan } from '../../../packages/contracts/src/video-plan.ts';
 import type { VideoPlan } from '../../../packages/contracts/src/video-plan.ts';
 import { applyPlanEdits } from './plan-edits.ts';
+import { pythonSum } from './python-text.ts';
 import { readInputDeck } from './testing/reference-runs.ts';
 
 interface RecordedEdit {
@@ -42,9 +43,13 @@ const fixture = JSON.parse(await readFile(fixtureUrl, 'utf8')) as { plans: Recor
 const deck = await readInputDeck('basic-shapes');
 
 // The recorded case holds only what changed, so the expected plan is the start plus that.
+// One field differs from the reference on purpose, whatever the case: the reference leaves
+// total_duration as it was when a scene's duration changes; here it is always the scenes' sum.
 function expectedPlan(start: VideoPlan, outcome: Extract<EditCase['outcome'], { status: 'edited' }>): VideoPlan {
   const scenes = start.scenes.map((scene) => outcome.changed_scenes[scene.id] ?? scene);
-  return parseVideoPlan({ ...start, ...outcome.changed_fields, scenes });
+  const expected = parseVideoPlan({ ...start, ...outcome.changed_fields, scenes });
+  const totalDuration = pythonSum(expected.scenes.map((scene) => scene.duration));
+  return { ...expected, total_duration: totalDuration };
 }
 
 for (const oneCase of fixture.cases) {
@@ -78,6 +83,17 @@ for (const oneCase of fixture.cases) {
     }
   });
 }
+
+test('the reference leaves total_duration behind when a duration changes; this port does not', async () => {
+  const oneCase = fixture.cases.find((candidate) => candidate.name === 'duration leaves total_duration');
+  assert.ok(oneCase?.outcome.status === 'edited');
+  assert.ok(!('total_duration' in oneCase.outcome.changed_fields));
+  const start = parseVideoPlan(fixture.plans[oneCase.plan]);
+  const result = await applyPlanEdits(start, deck, oneCase, { reassemble: false });
+  assert.ok(result.status === 'edited');
+  assert.notEqual(result.plan.total_duration, start.total_duration);
+  assert.equal(result.plan.total_duration, pythonSum(result.plan.scenes.map((scene) => scene.duration)));
+});
 
 test('every intended difference names a recorded case', () => {
   const names = new Set(fixture.cases.map((oneCase) => oneCase.name));
