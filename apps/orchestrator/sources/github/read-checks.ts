@@ -1,0 +1,83 @@
+// Reads the checks at the commit that says most about a pull request: the merge commit when
+// it has any, and otherwise the head commit.
+import { z } from 'zod';
+import { BoundedTextSchema, CountSchema, MAX_CHECK_RUNS } from '../../../../packages/contracts/src/repository-evidence.ts';
+import type { CheckRun, Checks } from '../../../../packages/contracts/src/repository-evidence.ts';
+import type { GitHubClient } from './github-client.ts';
+import { checksIncomplete, commitNotFound, tooManyChecks } from './github-errors.ts';
+import { parseReply } from './parse-reply.ts';
+import { checkRunOutcome, commitStatusOutcome, summarizeChecks } from './summarize-checks.ts';
+
+const CHECKS_PER_PAGE = 100;
+
+const CheckRunsPageSchema = z.object({
+  total_count: CountSchema,
+  check_runs: z
+    .array(z.object({ name: BoundedTextSchema, status: BoundedTextSchema, conclusion: BoundedTextSchema.nullable() }))
+    .max(CHECKS_PER_PAGE),
+});
+// The reply's own top-level `state` is not read: it says 'pending' when there are no statuses.
+const StatusesPageSchema = z.object({
+  total_count: CountSchema,
+  statuses: z.array(z.object({ context: BoundedTextSchema, state: BoundedTextSchema })).max(CHECKS_PER_PAGE),
+});
+
+interface ChecksPage {
+  totalCount: number;
+  runs: CheckRun[];
+}
+
+function parseCheckRunsPage(raw: unknown): ChecksPage {
+  const page = parseReply(CheckRunsPageSchema, raw, 'check runs');
+  const runs = page.check_runs.map((run) => ({ name: run.name, outcome: checkRunOutcome(run.status, run.conclusion) }));
+  return { totalCount: page.total_count, runs };
+}
+
+function parseStatusesPage(raw: unknown): ChecksPage {
+  const page = parseReply(StatusesPageSchema, raw, 'commit statuses');
+  const runs = page.statuses.map((status) => ({ name: status.context, outcome: commitStatusOutcome(status.state) }));
+  return { totalCount: page.total_count, runs };
+}
+
+// Reads every page of one kind of check. A partial list is refused rather than summarised:
+// the check that failed could be among the missing ones.
+async function readAllPages(client: GitHubClient, commit: string, kind: 'check-runs' | 'status', parsePage: (raw: unknown) => ChecksPage): Promise<CheckRun[]> {
+  const runs: CheckRun[] = [];
+  for (let page = 1; ; page += 1) {
+    const pageSuffix = page === 1 ? '' : `&page=${page}`;
+    const path = `/commits/${commit}/${kind}?per_page=${CHECKS_PER_PAGE}${pageSuffix}`;
+    const { totalCount, runs: pageRuns } = parsePage(await client.get(path, commitNotFound(client.repository, commit)));
+    if (totalCount > MAX_CHECK_RUNS) {
+      throw tooManyChecks(commit, MAX_CHECK_RUNS);
+    }
+    runs.push(...pageRuns);
+    if (runs.length >= totalCount) {
+      return runs;
+    }
+    // Also what ends the loop: every page that does not end it adds at least one check.
+    if (pageRuns.length === 0) {
+      throw checksIncomplete(commit);
+    }
+  }
+}
+
+async function readRunsAt(client: GitHubClient, commit: string): Promise<CheckRun[]> {
+  // One after the other, so that a pull request never has two requests in flight and the
+  // limit on requests at once is simply the number of pull requests read at once.
+  const checkRuns = await readAllPages(client, commit, 'check-runs', parseCheckRunsPage);
+  const statuses = await readAllPages(client, commit, 'status', parseStatusesPage);
+  return [...checkRuns, ...statuses];
+}
+
+export async function readChecks(client: GitHubClient, commits: { head_commit: string; merge_commit: string | null }): Promise<Checks> {
+  const { head_commit: headCommit, merge_commit: mergeCommit } = commits;
+  if (mergeCommit !== null) {
+    const runs = await readRunsAt(client, mergeCommit);
+    // A merge can add no commit of its own; then there is no other commit to look at.
+    if (runs.length > 0 || mergeCommit === headCommit) {
+      return { commit: mergeCommit, commit_kind: 'merge_commit', summary: summarizeChecks(runs), runs };
+    }
+  }
+  const runs = await readRunsAt(client, headCommit);
+  return { commit: headCommit, commit_kind: 'head_commit', summary: summarizeChecks(runs), runs };
+}
