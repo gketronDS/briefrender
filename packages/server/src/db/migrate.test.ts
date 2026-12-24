@@ -3,7 +3,8 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
-import { readMigrations } from './migrate.ts';
+import type { Database } from './database.ts';
+import { migrate, readMigrations } from './migrate.ts';
 
 let folder: string;
 
@@ -33,4 +34,11 @@ test('a gap in the numbers is refused', async () => {
 test('a badly named file is refused', async () => {
   await writeFiles('0001_first.sql', '2-second.sql');
   await assert.rejects(readMigrations(folder), /^Error: Migration file 2-second\.sql is out of place/);
+});
+
+test('a database that does not use UTF-8 is refused', async () => {
+  const sql = { query: async <Row>() => [{ server_encoding: 'SQL_ASCII' }] as Row[] };
+  const database: Database = { write: (work) => work(sql), readSnapshot: (work) => work(sql), close: async () => {} };
+  const result = await migrate(database, [], { now: () => new Date(0) });
+  assert.deepEqual(result, { problem: 'The database must use the UTF-8 encoding, but it uses SQL_ASCII.' });
 });
