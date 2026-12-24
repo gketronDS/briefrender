@@ -1,7 +1,24 @@
-// The lines the `facts` command prints: the result claims only what the
-// comparison established.
-import type { ComparedFact, FactsRecordCheck, OutcomeCounts } from '../../../packages/contracts/src/facts-record-check.ts';
+// The lines the `facts` command prints: one for each fact, and the result, which claims only
+// what the comparison established.
+import type { ComparedFact, FactOutcome, FactsRecordCheck, OutcomeCounts } from '../../../packages/contracts/src/facts-record-check.ts';
+import { printableSentence } from '../../../packages/contracts/src/printable-text.ts';
 import { describeCoverage, describeMoment } from '../../orchestrator/sources/github/describe-record.ts';
+
+const OUTCOME_WORDS: Record<FactOutcome, string> = {
+  agrees: 'agrees',
+  differs: 'differs',
+  not_in_record: 'not in the record',
+  consistent: 'consistent',
+  not_compared: 'not compared',
+};
+
+export function factLine({ fact_id, outcome, reason, pull_request }: ComparedFact): string {
+  const line = `${fact_id}: ${OUTCOME_WORDS[outcome]}. ${printableSentence(reason)}`;
+  const wasMerged = pull_request !== null && pull_request.assessment !== 'in_progress' && pull_request.assessment !== 'dropped';
+  // "Merged" alone is easily read as "delivered", so the record's own sentence follows it. It
+  // can hold a branch name as GitHub gave it.
+  return outcome === 'agrees' && wasMerged ? `${line} ${printableSentence(pull_request.sentence)}` : line;
+}
 
 // True when something was compared and nothing was found to differ.
 export function isConfirmed(counts: OutcomeCounts): boolean {
@@ -14,8 +31,12 @@ export function resultLine({ facts, counts, evidence }: FactsRecordCheck): strin
     ...consistentSentences(facts, counts),
     ...notInRecordSentences(counts),
     ...notComparedSentences(facts, counts),
+    ...deliverySentences(counts, evidence.repository.default_branch),
     `The record was collected on ${describeMoment(evidence.collected_at)} and covers ${describeCoverage(evidence.selection)}.`,
   ];
+  if (!evidence.complete) {
+    sentences.push('The record is not complete: the repository has more pull requests than it lists.');
+  }
   return `Facts: ${sentences.join(' ')}`;
 }
 
@@ -79,4 +100,19 @@ function notComparedSentences(facts: readonly ComparedFact[], { not_compared: to
     }
   }
   return [`${total} ${plural(total, 'was', 'were')} not compared (${parts.join(', ')}).`];
+}
+
+// These pull requests agree with the record, but a reader takes "merged" to mean "delivered".
+function deliverySentences(counts: OutcomeCounts, defaultBranch: string): string[] {
+  const { merged_not_known_in_default_branch: elsewhere, delivered_without_passing_checks: unchecked } = counts;
+  const sentences: string[] = [];
+  if (elsewhere > 0) {
+    const subject = plural(elsewhere, 'merged pull request has a merge commit that is', 'merged pull requests have merge commits that are');
+    sentences.push(`${elsewhere} ${subject} not in ${defaultBranch}, or not known to be.`);
+  }
+  if (unchecked > 0) {
+    const subject = plural(unchecked, 'delivered pull request has', 'delivered pull requests have');
+    sentences.push(`${unchecked} ${subject} checks that did not pass or had no final result.`);
+  }
+  return sentences;
 }

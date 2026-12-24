@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { ComparedFact, FactsRecordCheck } from '../../../packages/contracts/src/facts-record-check.ts';
 import { countOutcomes } from '../../../packages/contracts/src/facts-record-check.ts';
-import { isConfirmed, resultLine } from './facts-summary.ts';
+import { factLine, isConfirmed, resultLine } from './facts-summary.ts';
 
 type Outcome = ComparedFact['outcome'];
 type Assessment = NonNullable<ComparedFact['pull_request']>['assessment'];
@@ -62,6 +62,16 @@ const results: [facts: ComparedFact[], isConfirmed: boolean, line: string][] = [
     `Facts: Nothing was compared, so this is not a confirmation. 2 are not in the repository's record. 1 was not compared (1 cites a person). ${RECORD}`,
   ],
   [[], false, `Facts: Nothing was compared, so this is not a confirmation. ${RECORD}`],
+  [
+    [pullRequest('agrees', 'merged_elsewhere'), pullRequest('agrees', 'delivered_checks_pending'), pullRequest('agrees', 'delivered_checks_failing')], true,
+    "Facts: 3 of 3 agree with the repository's record. 1 merged pull request has a merge commit that is not in main, or not known to be. " +
+      `2 delivered pull requests have checks that did not pass or had no final result. ${RECORD}`,
+  ],
+  [
+    [pullRequest('agrees', 'merged_elsewhere'), pullRequest('agrees', 'merged_reach_unknown'), pullRequest('agrees', 'delivered_checks_failing')], true,
+    "Facts: 3 of 3 agree with the repository's record. 2 merged pull requests have merge commits that are not in main, or not known to be. " +
+      `1 delivered pull request has checks that did not pass or had no final result. ${RECORD}`,
+  ],
 ];
 
 for (const [facts, confirmed, line] of results) {
@@ -72,3 +82,18 @@ for (const [facts, confirmed, line] of results) {
     assert.doesNotMatch(line, /passed/);
   });
 }
+
+test('the result says when the record is not complete', () => {
+  const line = resultLine(checkOf([pullRequest('agrees')], false));
+  assert.ok(line.endsWith(`${RECORD} The record is not complete: the repository has more pull requests than it lists.`), line);
+});
+
+test("a fact's line gives its outcome and reason, and the record's sentence when it agrees and was merged", () => {
+  const line = (fact: ComparedFact) => factLine({ ...fact, fact_id: 'f_one' });
+  assert.equal(line(pullRequest('agrees')), 'f_one: agrees. The reason. Merged on 22 December.');
+  assert.equal(line(pullRequest('agrees', 'in_progress', 'Still in progress.')), 'f_one: agrees. The reason.');
+  assert.equal(line(pullRequest('differs')), 'f_one: differs. The reason.');
+  assert.equal(line(other('document')), 'f_one: not compared. The reason.');
+  assert.equal(line({ ...pullRequest('not_in_record'), pull_request: null }), 'f_one: not in the record. The reason.');
+  assert.equal(line(pullRequest('agrees', 'merged_elsewhere', 'Merged into a\u001b[31m\u202e.')), 'f_one: agrees. The reason. Merged into a\\u001b[31m\\u202e.');
+});
