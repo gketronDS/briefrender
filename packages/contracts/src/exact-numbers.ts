@@ -5,6 +5,8 @@
 export interface InexactNumber {
   written: string;
   read: number;
+  // False for a whole number beyond the safe range that happens to read as itself.
+  changes: boolean;
 }
 
 // `reviver` gets the number's source text as a third argument (Node 21 and later); the
@@ -19,8 +21,9 @@ export function findInexactNumbers(jsonText: string): InexactNumber[] {
   parseWithSource(jsonText, (_key, value, { source }) => {
     if (typeof value === 'number' && source !== undefined) {
       const isUnsafeInteger = Number.isInteger(value) && !Number.isSafeInteger(value);
-      if (isUnsafeInteger || decimalForm(source) !== decimalForm(String(value))) {
-        found.push({ written: source, read: value });
+      const changes = decimalForm(source) !== decimalForm(String(value));
+      if (isUnsafeInteger || changes) {
+        found.push({ written: source, read: value, changes });
       }
     }
     return value;
