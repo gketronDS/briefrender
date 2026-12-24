@@ -215,7 +215,7 @@ npm run cli -- check <folder> [--strict]
 
 This compares the narration in `plan.json` with the deck's evidence by matching words and numbers, prints what it found, and records the result in `plan.json` under `fact_check`. It calls no model. It does not prove that the narration is correct: many wrong sentences pass, and a good plan for a large table can fail. See [The fact check](docs/fact-check.md) for what it can and cannot find.
 
-It is a word-matching check ported from the older pipeline, and it does not compare the sentences of a scene that cites evidence. So on a plan whose scenes all cite evidence, and show no table or chart it can ask about, it compares nothing, says so and exits with 1. A deck written from a brief usually gives such a plan. That is expected until the number audit is added.
+It is a word-matching check ported from the older pipeline, and it does not compare the sentences of a scene that cites evidence. So on a plan whose scenes all cite evidence, and show no table or chart it can ask about, it compares nothing, says so and exits with 1. That is expected until the number audit is added.
 
 ## Give the video a voice (optional)
 
