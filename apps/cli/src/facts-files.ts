@@ -1,7 +1,7 @@
 // Reads the two files the `facts` command compares. Either may be hostile: its size is checked
 // before it is parsed, and what cannot be used becomes one plain sentence.
 import { join } from 'node:path';
-import { printableSentence } from '../../../packages/contracts/src/printable-text.ts';
+import { printableSentence, quoted } from '../../../packages/contracts/src/printable-text.ts';
 import { parseRepositoryEvidence, RepositoryEvidenceError } from '../../../packages/contracts/src/repository-evidence.ts';
 import type { RepositoryEvidence } from '../../../packages/contracts/src/repository-evidence.ts';
 import { parseDeckFacts } from '../../media-executor/src/deck-writer/deck-facts.ts';
@@ -51,9 +51,14 @@ export async function readFactsInputs(folder: string): Promise<{ deckFacts: Deck
   if ('issue' in factRecord) {
     return factRecord;
   }
+  const deckFacts = factRecord.value;
+  const repeatedId = findRepeatedFactId(deckFacts);
+  if (repeatedId !== null) {
+    return refusal('file_invalid', join(folder, DECK_FACTS_FILE), `it defines the fact ${quoted(repeatedId)} more than once.`);
+  }
   // Its own reader already refuses a pull request number that is listed twice.
   const evidence = await readInput(folder, EVIDENCE);
-  return 'issue' in evidence ? evidence : { deckFacts: factRecord.value, evidence: evidence.value };
+  return 'issue' in evidence ? evidence : { deckFacts, evidence: evidence.value };
 }
 
 function refusal(code: FactsInputIssue['code'], path: string, problem: string): { issue: FactsInputIssue } {
@@ -95,4 +100,15 @@ function describeInvalid(error: unknown, kind: string): string {
     return sentence.charAt(0).toLowerCase() + sentence.slice(1);
   }
   return `it is not ${kind} (${firstProblem(error)}).`;
+}
+
+function findRepeatedFactId({ facts }: DeckFacts): string | null {
+  const seenIds = new Set<string>();
+  for (const { id } of facts) {
+    if (seenIds.has(id)) {
+      return id;
+    }
+    seenIds.add(id);
+  }
+  return null;
 }
