@@ -19,6 +19,7 @@ import { parseReply } from './parse-reply.ts';
 import { readChecks } from './read-checks.ts';
 import { readPullRequest } from './read-pull-request.ts';
 import type { PullRequestFacts } from './read-pull-request.ts';
+import { readReachedDefaultBranch } from './read-reach.ts';
 
 // Each pull request is read with one request at a time, so this is also the number of
 // requests in flight.
@@ -35,7 +36,7 @@ export interface EvidenceRequest {
   now: () => Date;
 }
 
-type CollectedPullRequest = PullRequestFacts & { checks: Checks };
+type CollectedPullRequest = PullRequestFacts & { reached_default_branch: boolean | null; checks: Checks };
 
 const RepositoryReplySchema = z.object({ full_name: z.string().max(200), default_branch: BoundedTextSchema });
 
@@ -55,26 +56,33 @@ async function readRepository(client: GitHubClient): Promise<RepositoryName & { 
   return { owner, name, default_branch: reply.default_branch };
 }
 
-async function collectWindow(client: GitHubClient, window: TimeWindow, withSizes: boolean): Promise<CollectedPullRequest[]> {
+// Adds what takes further requests: where a merged change got to, and the checks.
+async function readState(client: GitHubClient, facts: PullRequestFacts, defaultBranch: string): Promise<CollectedPullRequest> {
+  const reached_default_branch = await readReachedDefaultBranch(client, facts, defaultBranch);
+  const checks = await readChecks(client, facts);
+  return { ...facts, reached_default_branch, checks };
+}
+
+async function collectWindow(client: GitHubClient, defaultBranch: string, window: TimeWindow, withSizes: boolean): Promise<CollectedPullRequest[]> {
   const listed = await listPullRequests(client, window);
   const requestsForEach = LEAST_REQUESTS_FOR_CHECKS + (withSizes ? 1 : 0);
   client.checkAllowance(listed.length * requestsForEach);
 
   return mapWithLimit(listed, PULL_REQUESTS_AT_ONCE, async (facts) => {
-    const checks = await readChecks(client, facts);
+    const collected = await readState(client, facts, defaultBranch);
     if (!withSizes) {
-      return { ...facts, checks };
+      return collected;
     }
     const { changed_files, additions, deletions } = await readPullRequest(client, facts.number);
-    return { ...facts, changed_files, additions, deletions, checks };
+    return { ...collected, changed_files, additions, deletions };
   });
 }
 
-async function collectNumbers(client: GitHubClient, numbers: number[]): Promise<CollectedPullRequest[]> {
+async function collectNumbers(client: GitHubClient, defaultBranch: string, numbers: number[]): Promise<CollectedPullRequest[]> {
   client.checkAllowance(numbers.length * (LEAST_REQUESTS_FOR_CHECKS + 1));
   return mapWithLimit(numbers, PULL_REQUESTS_AT_ONCE, async (number) => {
     const facts = await readPullRequest(client, number);
-    return { ...facts, checks: await readChecks(client, facts) };
+    return readState(client, facts, defaultBranch);
   });
 }
 
@@ -86,8 +94,8 @@ export async function collectRepositoryEvidence(client: GitHubClient, request: E
     const { owner, name, default_branch } = await readRepository(client);
     const collected =
       selection.kind === 'numbers'
-        ? await collectNumbers(client, selection.numbers)
-        : await collectWindow(client, selection.window, request.sizes);
+        ? await collectNumbers(client, default_branch, selection.numbers)
+        : await collectWindow(client, default_branch, selection.window, request.sizes);
 
     const byNumber = collected.toSorted((first, second) => first.number - second.number);
     const evidence = {

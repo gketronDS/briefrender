@@ -22,6 +22,7 @@ function pullRequest(outcomes: CheckOutcome[], changes: Partial<PullRequestEvide
     base_branch: 'main',
     head_commit: 'a'.repeat(40),
     merge_commit: MERGE_COMMIT,
+    reached_default_branch: true,
     author_login: 'example-author',
     labels: [],
     checks: { commit: MERGE_COMMIT, commit_kind: 'merge_commit', summary: summarizeChecks(runs), runs },
