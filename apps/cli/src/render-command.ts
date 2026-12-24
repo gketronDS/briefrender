@@ -45,8 +45,7 @@ export interface RenderArguments {
   size: OutputSizeName;
   burnedCaptions: boolean;
   watermarkText: string | null;
-  // Set only when --no-voice was given.
-  noVoice?: true;
+  noVoice: boolean;
 }
 
 function isOutputSizeName(value: string): value is OutputSizeName {
@@ -83,11 +82,13 @@ export function parseRenderArguments(argv: string[]): RenderArguments | null {
   if (watermark !== undefined && watermark.trim() === '') {
     return null;
   }
-  const args: RenderArguments = { folder, size, burnedCaptions: parsed.values['no-burned-captions'] !== true, watermarkText: watermark ?? null };
-  if (parsed.values['no-voice'] === true) {
-    args.noVoice = true;
-  }
-  return args;
+  return {
+    folder,
+    size,
+    burnedCaptions: parsed.values['no-burned-captions'] !== true,
+    watermarkText: watermark ?? null,
+    noVoice: parsed.values['no-voice'] === true,
+  };
 }
 
 function fileErrorCode(error: unknown): string | null {
@@ -227,7 +228,7 @@ export async function runRenderCommand(argv: string[], io: CliIo, options: { too
   const deck = deckRead.value;
   const plan = planRead.value;
 
-  const voice: VoiceTrack = args.noVoice === true ? { status: 'absent' } : await loadVoiceTrack(folder, plan);
+  const voice: VoiceTrack = args.noVoice ? { status: 'absent' } : await loadVoiceTrack(folder, plan);
   if (voice.status === 'refused') {
     printRefusal(io, voice.issues);
     return EXIT_FAILED;
