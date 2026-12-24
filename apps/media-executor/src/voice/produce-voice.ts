@@ -4,13 +4,12 @@ import { realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import { MAX_SCENE_AUDIO_MS } from '../../../../packages/contracts/src/render-manifest.ts';
 import type { Scene, VideoPlan } from '../../../../packages/contracts/src/video-plan.ts';
-import { normalizeCaptionText } from '../../../../packages/render/src/captions.ts';
 import { MAX_SCENES } from '../../../../packages/render/src/render-issues.ts';
 import { movesFitAudio } from '../../../../packages/render/src/scene-timing.ts';
 import { writeFileAtomically } from '../job-files.ts';
 import { measureClip } from './measure-clip.ts';
 import type { VoiceDriver } from './voice-driver.ts';
-import { inspectClip, narrationSha256, readVoiceEntries, VOICE_FILE, voiceFileText } from './voice-file.ts';
+import { hasNarration, inspectClip, narrationSha256, readVoiceEntries, VOICE_FILE, voiceFileText } from './voice-file.ts';
 import type { VoiceEntry } from './voice-file.ts';
 import * as issues from './voice-issues.ts';
 import type { VoiceIssue } from './voice-issues.ts';
@@ -29,10 +28,6 @@ export type VoiceRunResult =
 
 // A scene id becomes a file name, so it may hold only characters that are safe in one.
 const FILE_NAME_ID = /^[A-Za-z0-9_-]{1,100}$/;
-
-export function hasNarration(scene: Scene): boolean {
-  return normalizeCaptionText(scene.narration.text) !== '';
-}
 
 // Problems of the plan as a whole, found before any audio is made.
 function checkPlan(plan: VideoPlan, narrated: Scene[]): VoiceIssue[] {

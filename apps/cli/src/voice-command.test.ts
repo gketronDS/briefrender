@@ -76,7 +76,7 @@ test('silence end to end: voice, then a video with an AAC track timed from the c
   assert.equal(spoken.stdout, `Voice (silence): 3 scenes with narration, 3 made, 0 unchanged, 4.83 s of audio\nWrote ${join(folder, 'voice.json')}\n`);
   const rendered = await render(folder, '--no-burned-captions');
   assert.equal(rendered.exitCode, 0, rendered.stderr);
-  assert.ok(rendered.stdout.includes('Voice: 3 of 3 scenes with narration have audio\n'), rendered.stdout);
+  assert.ok(rendered.stdout.includes('Voice: 3 scenes have audio\n'), rendered.stdout);
   const manifest = await readManifest(folder);
   // ceil(1777 * 30 / 1000) + 6, and so on.
   assert.deepStrictEqual(manifest.scenes.map((scene) => scene.frame_count), [54 + 6, 62 + 6, 31 + 6]);
@@ -187,13 +187,17 @@ test('render refuses a stale or hostile voice.json and writes nothing', async ()
   assert.ok((await render(folder)).stderr.includes('Scene "scn_01": its narration has changed'));
 });
 
-test('a narration with no entry in voice.json is silent, and render says so', async () => {
+test('render never leaves a narrated scene silent by accident', async () => {
   const folder = await freshJob();
   assert.equal((await voice([folder, '--driver', 'silence'])).exitCode, 0);
   await editJson(join(folder, 'voice.json'), (file) => file.scenes.pop());
-  const rendered = await render(folder);
-  assert.equal(rendered.exitCode, 0, rendered.stderr);
-  assert.ok(rendered.stdout.includes('Voice: 1 of 2 scenes with narration have audio; the others are silent for their planned length\n'), rendered.stdout);
+  const refused = await render(folder);
+  assert.equal(refused.exitCode, 1);
+  assert.equal(
+    refused.stderr,
+    'Cannot render: 1 problem(s) found. Nothing was written.\n  Scene "scn_02": it has narration but no audio; run the voice command again, or render with --no-voice.\n',
+  );
+  assert.ok(!(await readdir(folder)).includes('video.mp4'));
 });
 
 test('say uses --voice, or else the voice the plan names', async () => {

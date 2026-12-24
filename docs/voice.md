@@ -31,7 +31,7 @@ A second run keeps a scene when its narration, driver, voice and audio file are 
 
 - A scene with audio lasts as long as the audio, rounded up to a whole frame, plus 6 frames (0.2 s). The plan's estimate is not used.
 - The camera moves are stretched or shortened by the same proportion, and the captions share out the new length.
-- A scene without audio is silent and keeps its planned length. If it has narration, `render` says so.
+- A scene with no narration is silent and keeps its planned length.
 - The track is AAC, 48 kHz, mono, 192 kb/s. A stereo recording is mixed down to mono.
 - After the export, the audio must be as long as the video to within one frame, or the video is not kept.
 
@@ -41,4 +41,4 @@ Limits: one scene's audio lasts at most 120 seconds and its file is at most 100 
 
 ## When render refuses
 
-`render` checks every entry before it writes anything. It refuses when the narration was edited, an audio file changed or went missing, a path leads outside the folder (by name or by a link), or a length is unusable. Each refusal is one line that names the scene. Run `voice` again, or render with `--no-voice`.
+`render` checks every entry before it writes anything. It refuses when the narration was edited, a scene has narration but no audio, an audio file changed or went missing, a path leads outside the folder (by name or by a link), or a length is unusable. Each refusal is one line that names the scene. Run `voice` again, or render with `--no-voice`.
