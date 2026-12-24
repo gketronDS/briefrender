@@ -9,9 +9,9 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { SpanExporter } from '@opentelemetry/sdk-trace-node';
-import * as z from 'zod';
 import { parseDeck } from '../../../packages/contracts/src/deck.ts';
 import type { Deck } from '../../../packages/contracts/src/deck.ts';
+import { printableSentence } from '../../../packages/contracts/src/printable-text.ts';
 import { planNotes } from '../../../packages/contracts/src/video-plan.ts';
 import type { VideoPlan } from '../../../packages/contracts/src/video-plan.ts';
 import { runDirector, tracingVariablesSet } from '../../orchestrator/director/director-graph.ts';
@@ -40,6 +40,7 @@ import {
 } from '../../orchestrator/gateway/usage-ledger.ts';
 import type { ModelCallRecord } from '../../orchestrator/gateway/usage-ledger.ts';
 import type { CliIo } from './cli.ts';
+import { firstProblem } from './input-problem.ts';
 import { PLAN_USAGE_LINE, firstUnpricedModel, parsePlanArguments } from './plan-arguments.ts';
 import type { PlanArguments } from './plan-arguments.ts';
 import { withFactBackedElements } from './plan-facts.ts';
@@ -143,20 +144,8 @@ async function readDeckFolder(folder: string): Promise<Deck | string> {
   try {
     return parseDeck(JSON.parse(deckText));
   } catch (error) {
-    return `Cannot read deck: ${deckPath} is not a deck (${whyNotADeck(error)})`;
+    return `Cannot read deck: ${deckPath} is not a deck (${firstProblem(error)})`;
   }
-}
-
-function whyNotADeck(error: unknown): string {
-  if (error instanceof z.ZodError) {
-    const firstIssue = error.issues[0];
-    const issuePath = firstIssue?.path.join('.') ?? '';
-    return `${issuePath === '' ? '(top level)' : issuePath}: ${firstIssue?.message ?? 'invalid'}`;
-  }
-  if (error instanceof SyntaxError) {
-    return 'not valid JSON';
-  }
-  return error instanceof Error ? error.message : 'unreadable';
 }
 
 function settingsFor(deck: Deck, args: PlanArguments): PlanSettings {
@@ -167,9 +156,9 @@ function settingsFor(deck: Deck, args: PlanArguments): PlanSettings {
   return settings;
 }
 
-// An error's message only (see the top of this file).
+// An error's message only (see the top of this file). It can come from a library.
 function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : 'an unexpected error';
+  return error instanceof Error ? printableSentence(error.message) : 'an unexpected error';
 }
 
 // The preview, or the plain sentence that refuses the deck (too large, unsafe, unsupported).

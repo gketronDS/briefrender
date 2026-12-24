@@ -7,12 +7,12 @@ import { mkdtemp, readdir, readFile, realpath, rename, rm, stat, writeFile } fro
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { performance } from 'node:perf_hooks';
+import { LONG_TEXT, quoted } from '../../../packages/contracts/src/printable-text.ts';
 import type { AudioTrack, RenderManifest } from '../../../packages/contracts/src/render-manifest.ts';
 import { buildFfmpegInvocation, graphFileOptionFor } from '../../../packages/render/src/ffmpeg/filter-graph.ts';
 import type { GraphFileOption } from '../../../packages/render/src/ffmpeg/filter-graph.ts';
 import { lowerManifest } from '../../../packages/render/src/ffmpeg/lower.ts';
 import type { EncoderSettings } from '../../../packages/render/src/ffmpeg/run-plan.ts';
-import { printable } from '../../../packages/render/src/render-issues.ts';
 import { checkFfmpeg, DEFAULT_FFMPEG_TOOLS, exportFailure, ffmpegRunFailure, probeAudio, probeVideo } from './ffmpeg-tools.ts';
 import type { AudioProbe, ExportFailure, FfmpegBuild, FfmpegTools, VideoProbe } from './ffmpeg-tools.ts';
 import { resolveJobFile } from './job-files.ts';
@@ -115,7 +115,7 @@ async function resolveClips(jobFolder: string, manifest: RenderManifest): Promis
     if (scene.audio === undefined) {
       continue;
     }
-    const clipName = `The audio ${printable(scene.audio.path)} for scene ${printable(scene.id)}`;
+    const clipName = `The audio ${quoted(scene.audio.path, LONG_TEXT)} for scene ${quoted(scene.id)}`;
     const resolved = await resolveJobFile(realJobFolder, scene.audio.path);
     if (resolved === 'missing') {
       return exportFailure('audio_missing', `${clipName} is missing from the job folder.`);

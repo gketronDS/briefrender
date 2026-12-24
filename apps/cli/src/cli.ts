@@ -9,6 +9,7 @@ import { parseArgs } from 'node:util';
 import { decomposePptx } from '../../media-executor/src/decompose-pptx.ts';
 import type { DecomposeResult } from '../../media-executor/src/decompose-pptx.ts';
 import { skippedShapes } from '../../../packages/contracts/src/deck.ts';
+import { printableSentence } from '../../../packages/contracts/src/printable-text.ts';
 import { DeckReadError } from '../../media-executor/src/errors.ts';
 import { sniffDeckFormat } from '../../media-executor/src/sniff.ts';
 import type { SlideImagesResult } from '../../media-executor/src/slide-images.ts';
@@ -120,7 +121,7 @@ function describeSlideImages(slideImages: SlideImagesResult): string {
   if (slideImages.status === 'skipped') {
     return 'Slide images: skipped';
   }
-  return `Slide images: unavailable (${slideImages.reason}): ${slideImages.detail}`;
+  return `Slide images: unavailable (${slideImages.reason}): ${printableSentence(slideImages.detail)}`;
 }
 
 export async function runCli(argv: string[], io: CliIo, planEnvironment?: PlanEnvironment): Promise<number> {
@@ -185,7 +186,7 @@ export async function runCli(argv: string[], io: CliIo, planEnvironment?: PlanEn
     await writeFile(deckJsonPath, JSON.stringify(result.deck, null, 2) + '\n');
   } catch (error) {
     if (error instanceof DeckReadError) {
-      io.stderr.write(`Cannot read deck: ${error.message}\n`);
+      io.stderr.write(`Cannot read deck: ${printableSentence(error.message)}\n`);
       return EXIT_FAILED;
     }
     if (isFileSystemError(error)) {
@@ -204,7 +205,7 @@ export async function runCli(argv: string[], io: CliIo, planEnvironment?: PlanEn
     const shapeWord = leftOut.length === 1 ? 'shape' : 'shapes';
     io.stdout.write(`Skipped ${leftOut.length} ${shapeWord}:\n`);
     for (const shape of leftOut) {
-      io.stdout.write(`  ${shape.reason}\n`);
+      io.stdout.write(`  ${printableSentence(shape.reason)}\n`);
     }
   }
   return EXIT_OK;
