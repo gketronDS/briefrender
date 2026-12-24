@@ -1,7 +1,7 @@
 // Runs the collect command in-process against a fake GitHub. No test reaches the network or
 // reads this machine's environment.
 import assert from 'node:assert/strict';
-import filePromises, { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import filePromises, { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -13,6 +13,8 @@ import { CLOSED_UNMERGED, OPEN, pullRequestReply } from '../../orchestrator/sour
 import type { CliIo } from './cli.ts';
 import { COLLECT_USAGE_LINE } from './collect-arguments.ts';
 import { runCollectCommand } from './collect-command.ts';
+import { readFactsInputs } from './facts-files.ts';
+import { factRecord } from './testing/facts-folder.ts';
 
 const TOKEN = 'test-token-not-real';
 const REPOSITORY = 'example-org/example-repo';
@@ -196,3 +198,40 @@ test('a folder that cannot be written is one line, before any request is sent', 
     assert.match(run.stderr, new RegExp(`^Cannot write output: [^\\n]+ \\(${code}\\)\\n$`));
   }
 });
+
+// A character that shows nothing is one character of text and six bytes in the file, where it
+// is written as an escape. A pull request here is about 0.2 million characters and 1.2 MB.
+const UNSEEN_NAME = '\u200b'.repeat(1_000);
+const UNSEEN_RUNS = { json: checkRuns(...Array.from({ length: 100 }, () => 'success')).json };
+UNSEEN_RUNS.json.check_runs.forEach((run) => (run.name = UNSEEN_NAME));
+
+function collectUnseen(folder: string, count: number) {
+  const pullRequests = Array.from({ length: count }, (_, index) => pullRequestReply(index + 1));
+  return collect(['github', REPOSITORY, '--out', folder], { GITHUB_TOKEN: TOKEN }, (path) => {
+    if (path.startsWith('/pulls?')) return { json: path.endsWith('&page=1') ? pullRequests : [] };
+    return path.includes('/check-runs') ? UNSEEN_RUNS : answer(path);
+  });
+}
+
+test('the limit of 20 MB is on the bytes of the file: just under is written, over is refused', async () => {
+  const folder = join(scratch, 'bytes');
+  const path = join(folder, 'repository-evidence.json');
+  const under = await collectUnseen(folder, 16);
+  assert.equal(under.exitCode, 0, under.stderr);
+  const { size } = await stat(path);
+  assert.ok(size > 19_000_000 && size <= 20_000_000, `${size} bytes`);
+  // What `collect` writes, `facts` reads.
+  assert.equal('evidence' in (await readInputsBeside(folder)), true);
+
+  await writeFile(path, 'earlier');
+  const over = await collectUnseen(folder, 17);
+  assert.deepEqual([over.exitCode, over.stdout], [1, '']);
+  assert.match(over.stderr, /^The pull requests hold more than [^\n]+ 20 MB of text in all, [^\n]+\n$/);
+  assert.equal(await readFile(path, 'utf8'), 'earlier');
+  assert.deepEqual(await readdir(folder), ['deck-facts.json', 'repository-evidence.json']);
+});
+
+async function readInputsBeside(folder: string) {
+  await writeFile(join(folder, 'deck-facts.json'), JSON.stringify(factRecord([])));
+  return readFactsInputs(folder);
+}

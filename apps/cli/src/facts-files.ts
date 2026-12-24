@@ -8,6 +8,7 @@ import { parseDeckFacts } from '../../media-executor/src/deck-writer/deck-facts.
 import type { DeckFacts } from '../../media-executor/src/deck-writer/deck-facts.ts';
 import { readFileSafely } from '../../media-executor/src/deck-writer/safe-file.ts';
 import type { FileReading } from '../../media-executor/src/deck-writer/safe-file.ts';
+import { MAX_EVIDENCE_BYTES } from '../../orchestrator/sources/github/evidence-budget.ts';
 import { EVIDENCE_FILE } from './collect-command.ts';
 import { DECK_FACTS_FILE } from './deck-command.ts';
 import { firstProblem } from './input-problem.ts';
@@ -40,7 +41,8 @@ const FACT_RECORD: InputFile<DeckFacts> = {
 
 const EVIDENCE: InputFile<RepositoryEvidence> = {
   name: EVIDENCE_FILE,
-  maxMegabytes: 20,
+  // `collect` measures the bytes it is about to write and writes no larger file.
+  maxMegabytes: MAX_EVIDENCE_BYTES / BYTES_PER_MB,
   writtenBy: 'collect',
   kind: 'a repository evidence file',
   parse: parseRepositoryEvidence,

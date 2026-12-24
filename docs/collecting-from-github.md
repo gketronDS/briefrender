@@ -90,7 +90,7 @@ Before it starts on the pull requests, the command compares the most they can ne
 
 ## Limits
 
-One run handles at most 300 pull requests, 10 pages of the list (if the window is not finished after the tenth, the run is refused rather than cut short), 1,000 check runs and 1,000 commit statuses at a commit, 20 seconds a request, 5 MB a reply, 5 minutes in all, 4 requests at once, and 100,000 checks and 20 MB of text in the whole file. Past any of them it stops with one sentence and writes nothing. It never writes a partial file, and an earlier file stays as it was.
+One run handles at most 300 pull requests, 10 pages of the list (if the window is not finished after the tenth, the run is refused rather than cut short), 1,000 check runs and 1,000 commit statuses at a commit, 20 seconds a request, 5 MB a reply, 5 minutes in all, 4 requests at once, 100,000 checks in the whole file, and 20 MB for the file itself as it is written. Past any of them it stops with one sentence and writes nothing. It never writes a partial file, and an earlier file stays as it was.
 
 It sends requests only to `https://api.github.com`, to addresses it builds itself, and follows no redirect. A repository whose default branch has a name with other characters than letters, digits, `.`, `_`, `-` and `/` is refused, because the name goes into an address. If the repository was renamed, it says so and you run it again with the new name.
 

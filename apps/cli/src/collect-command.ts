@@ -11,6 +11,7 @@ import type { PullRequestEvidence, RepositoryEvidence } from '../../../packages/
 import { assessDelivery } from '../../orchestrator/sources/github/assess-delivery.ts';
 import type { DeliveryAssessment } from '../../orchestrator/sources/github/assess-delivery.ts';
 import { collectRepositoryEvidence } from '../../orchestrator/sources/github/collect-evidence.ts';
+import { checkEvidenceSize } from '../../orchestrator/sources/github/evidence-budget.ts';
 import { createGitHubClient } from '../../orchestrator/sources/github/github-client.ts';
 import { GitHubError, tokenMalformed } from '../../orchestrator/sources/github/github-errors.ts';
 import { newestCountWithoutToken } from '../../orchestrator/sources/github/request-cost.ts';
@@ -63,14 +64,19 @@ function selectionThatFits(args: CollectArguments, hasToken: boolean): CollectAr
   return { kind: 'newest', count: newestCountWithoutToken(args.sizes) };
 }
 
+// The exact text of the file. Titles are other people's text: escaping keeps the file safe to
+// show in a terminal, and the JSON means exactly the same.
+function evidenceText(evidence: RepositoryEvidence): string {
+  const text = `${printableJson(evidence, 2)}\n`;
+  checkEvidenceSize(text);
+  return text;
+}
+
 // Written under a temporary name and renamed, so a reader never sees half a file.
-async function writeEvidence(folder: string, evidence: RepositoryEvidence): Promise<string> {
+async function writeEvidence(folder: string, text: string): Promise<string> {
   await mkdir(folder, { recursive: true });
   const path = join(folder, EVIDENCE_FILE);
   const temporaryPath = `${path}.${randomBytes(6).toString('hex')}.tmp`;
-  // Titles are other people's text: escaping keeps the file safe to show in a terminal, and
-  // the JSON means exactly the same.
-  const text = `${printableJson(evidence, 2)}\n`;
   try {
     await writeFile(temporaryPath, text);
     await rename(temporaryPath, path);
@@ -147,6 +153,7 @@ export async function runCollectCommand(argv: string[], io: CliIo, environment: 
   }
 
   let evidence: RepositoryEvidence;
+  let text: string;
   let requestCount: number;
   try {
     const token = readToken(environment.env);
@@ -157,6 +164,7 @@ export async function runCollectCommand(argv: string[], io: CliIo, environment: 
     }
     const now = environment.now ?? (() => new Date());
     evidence = await collectRepositoryEvidence(client, { selection, sizes: args.sizes, now });
+    text = evidenceText(evidence);
     requestCount = client.requestCount();
   } catch (error) {
     if (!(error instanceof GitHubError)) throw error;
@@ -166,7 +174,7 @@ export async function runCollectCommand(argv: string[], io: CliIo, environment: 
 
   let evidencePath: string;
   try {
-    evidencePath = await writeEvidence(args.folder, evidence);
+    evidencePath = await writeEvidence(args.folder, text);
   } catch (error) {
     const fileError = fileSystemError(error);
     if (fileError === null) throw error;
