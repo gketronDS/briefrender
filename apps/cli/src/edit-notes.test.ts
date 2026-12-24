@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -57,6 +58,18 @@ test('a cleared fact check is said', async () => {
   assert.deepEqual(await notesAfter([['/outline', 'New.']], { plan }), []);
 });
 
+test('each file rendered from another revision is named', async () => {
+  const names = ['video.mp4', 'manifest.json', 'captions.vtt', 'captions.srt', 'render-report.json'];
+  const files = { 'video.mp4': 'v', 'manifest.json': '{"plan_revision":0}', 'captions.vtt': 'c', 'captions.srt': 'c', 'render-report.json': '{}' };
+  const expected = names.map((name) => `${name} was made from revision 0 of the plan; run render again.`);
+  assert.deepEqual(await notesAfter([['/outline', 'New.']], { files }), expected);
+
+  // Without a video only the files that exist are named.
+  assert.deepEqual(await notesAfter([['/outline', 'New.']], { files: { 'manifest.json': '{"plan_revision":0}' } }), expected.slice(1, 2));
+  // A manifest that cannot be read tells nothing about the other files.
+  assert.deepEqual(await notesAfter([['/outline', 'New.']], { files: { 'manifest.json': '[', 'video.mp4': 'v' } }), []);
+});
+
 test('timing that still fits the earlier words or elements is said', async () => {
   const advice = 'because --reassemble was not used; set them in another edit.';
   assert.deepEqual(await notesAfter([NEW_TEXT]), [`Scene "scn_02": duration and camera moves still fit the earlier plan, ${advice}`]);
@@ -71,4 +84,22 @@ test('each scene --reassemble skips is said, with the reason', async () => {
   assert.deepEqual(notes, ['Scene "scn_02" was not reassembled, because an op sets its duration; its camera moves are as they were.']);
   const both = await notesAfter([NEW_TEXT, ['/scenes/scn_02/duration', 2], ['/scenes/scn_02/focus_order', []]], REASSEMBLE);
   assert.deepEqual(both, ['Scene "scn_02" was not reassembled, because ops set its duration and camera moves.']);
+});
+
+test('recorded voice made for the earlier words is said', async () => {
+  const audio = { sha256: 'a'.repeat(64), media_type: 'audio/wav', path: null, url: null };
+  const scenes = startPlan.scenes.map((scene) => ({ ...scene, narration: { ...scene.narration, audio } }));
+  const plan = { ...startPlan, scenes };
+  const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
+  const oldEntries = startPlan.scenes.map((scene) => ({ scene_id: scene.id, narration_sha256: sha256(scene.narration.text) }));
+  const oldVoice = { 'voice.json': JSON.stringify({ scenes: oldEntries }) };
+  assert.deepEqual(await notesAfter([NEW_TEXT], { plan, files: oldVoice, ...REASSEMBLE }), [
+    'Scene "scn_02": narration.audio in plan.json speaks the earlier words; record it again.',
+    'Scene "scn_02": the audio in voice.json speaks the earlier words; run voice again.',
+  ]);
+  assert.deepEqual(await notesAfter([['/scenes/scn_02/duration', 9]], { plan, files: oldVoice }), []);
+
+  const newVoice = { 'voice.json': JSON.stringify({ scenes: [{ scene_id: 'scn_02', narration_sha256: sha256('Short.') }] }) };
+  assert.deepEqual(await notesAfter([NEW_TEXT], { files: newVoice, ...REASSEMBLE }), []);
+  assert.deepEqual(await notesAfter([NEW_TEXT], { files: { 'voice.json': '{"scenes":7}' }, ...REASSEMBLE }), []);
 });
