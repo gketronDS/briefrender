@@ -1,8 +1,51 @@
 // The command-line entry point: it only connects runCli to the real process.
 import { runCli } from './cli.ts';
+import { flushed, ignoreWriteErrors } from './output-drain.ts';
+import type { InterruptSignal, PlanEnvironment } from './plan-command.ts';
+
+const INTERRUPT_SIGNALS: readonly InterruptSignal[] = ['SIGINT', 'SIGTERM', 'SIGHUP'];
+
+// Set when the plan command heard an interruption during a paid run.
+let heardInterruption = false;
+
+// Listens for the three signals on the real process until the returned function is
+// called. While a listener is registered, Node does not end the process on these signals
+// by itself; the plan command removes it as soon as the paid run ends, normally or not.
+function onInterrupt(listener: (signal: InterruptSignal) => void): () => void {
+  const handleSignal = (signal: InterruptSignal) => {
+    if (!heardInterruption) {
+      // From here on the cost lines may go to a pipe whose reader died with the same
+      // signal; see output-drain.ts.
+      ignoreWriteErrors(process.stdout);
+      ignoreWriteErrors(process.stderr);
+    }
+    heardInterruption = true;
+    listener(signal);
+  };
+  for (const signal of INTERRUPT_SIGNALS) {
+    process.on(signal, handleSignal);
+  }
+  return () => {
+    for (const signal of INTERRUPT_SIGNALS) {
+      process.off(signal, handleSignal);
+    }
+  };
+}
 
 // The only place the real environment and the real fetch enter the program: the plan
 // command reads ANTHROPIC_API_KEY (and refuses tracing variables) from `env`.
 const io = { stdout: process.stdout, stderr: process.stderr };
-const planEnvironment = { env: process.env, fetch: globalThis.fetch };
-process.exitCode = await runCli(process.argv.slice(2), io, planEnvironment);
+const planEnvironment: PlanEnvironment = { env: process.env, fetch: globalThis.fetch, onInterrupt };
+const exitCode = await runCli(process.argv.slice(2), io, planEnvironment);
+process.exitCode = exitCode;
+
+if (heardInterruption) {
+  // An interrupted run returns without waiting for the requests still in flight. Their
+  // open connections and timeout timers would keep Node running until each reply arrived
+  // or timed out, so the process is ended here, now that the cost record is written.
+  // It waits for stdout and stderr to drain first: on macOS a pipe (`| tee`) is written
+  // asynchronously, and ending at once could cut off the last cost lines. If the reader
+  // has gone, the drain ends at the write error instead, and the exit code stays 128 + n.
+  await Promise.all([flushed(process.stdout), flushed(process.stderr)]);
+  process.exit();
+}

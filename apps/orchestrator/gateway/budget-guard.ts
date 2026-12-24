@@ -34,21 +34,42 @@ function assertUsableBudget(budget: ApprovedBudget): void {
   }
 }
 
+// What the guard has counted against the approval so far. It only reports: nothing
+// here can raise or reset a limit.
+export interface BudgetGuardCount {
+  // Requests handed to the inner gateway, including failed ones and ones still waiting.
+  requestsSent: number;
+  // Requests still waiting for their reply.
+  requestsInFlight: number;
+  // Known costs, plus the whole ceiling of every request whose cost is not known: one
+  // that failed without a usage report, or one still in flight. Never below what the
+  // provider can bill for the requests sent so far.
+  countedCostUsd: number;
+}
+
+export interface BudgetGuardedGateway extends ModelGateway {
+  readCount(): BudgetGuardCount;
+  // Refuses every later send, before sending, with `reason` as the error's message.
+  // Requests already in flight are not cancelled; their replies still settle.
+  stop(reason: string): void;
+}
+
 export function withBudgetGuard(
   inner: ModelGateway,
   budget: ApprovedBudget,
   table: PriceTable = PRICE_TABLE,
-): ModelGateway {
+): BudgetGuardedGateway {
   assertUsableBudget(budget);
 
   let requestsSent = 0;
+  let requestsInFlight = 0;
   // Dollars for requests that have finished, whether they succeeded or failed.
   let spentUsd = 0;
   // The ceiling of each request still waiting for its reply. Narration calls
   // can run at the same time, so without this a second request would not see
   // the first one's cost and both could pass a budget that fits only one.
   let reservedUsd = 0;
-  // Set when a reply cost more than its ceiling; every later send is refused.
+  // Set when a reply cost more than its ceiling, or by stop(); every later send is refused.
   let stoppedBecause: string | null = null;
 
   // Throws if the request must not go out; otherwise reserves its place in the
@@ -97,6 +118,7 @@ export function withBudgetGuard(
     }
 
     requestsSent += 1;
+    requestsInFlight += 1;
     reservedUsd += ceilingUsd;
     return ceilingUsd;
   }
@@ -111,6 +133,7 @@ export function withBudgetGuard(
 
     spentUsd += costIsKnown ? actualUsd : reservedCeilingUsd;
     reservedUsd -= reservedCeilingUsd;
+    requestsInFlight -= 1;
 
     if (costIsKnown && actualUsd > reservedCeilingUsd && stoppedBecause === null) {
       stoppedBecause =
@@ -159,6 +182,18 @@ export function withBudgetGuard(
 
     sendJson<T>(request: JsonRequest<T>): Promise<ModelReply<T>> {
       return guarded(request, () => inner.sendJson(request));
+    },
+
+    readCount(): BudgetGuardCount {
+      return { requestsSent, requestsInFlight, countedCostUsd: spentUsd + reservedUsd };
+    },
+
+    // The first reason is kept: if the tripwire has already stopped the run, that is
+    // the more useful message.
+    stop(reason: string): void {
+      if (stoppedBecause === null) {
+        stoppedBecause = reason;
+      }
     },
   };
 }

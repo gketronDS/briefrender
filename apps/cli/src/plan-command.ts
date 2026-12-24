@@ -23,19 +23,28 @@ import { formatPreview, previewPlanRun } from '../../orchestrator/director/previ
 import type { RunPreview } from '../../orchestrator/director/preview.ts';
 import { createAnthropicGateway } from '../../orchestrator/gateway/anthropic-gateway.ts';
 import { withBudgetGuard } from '../../orchestrator/gateway/budget-guard.ts';
+import type { BudgetGuardCount, BudgetGuardedGateway } from '../../orchestrator/gateway/budget-guard.ts';
 import { GatewayError } from '../../orchestrator/gateway/model-gateway.ts';
 import { PRICE_TABLE } from '../../orchestrator/gateway/model-prices.ts';
 import { withReplyCache } from '../../orchestrator/gateway/reply-cache.ts';
-import { createUsageLedger, formatCostTable, stageCostRows, withUsageLedger } from '../../orchestrator/gateway/usage-ledger.ts';
-import type { UsageLedger } from '../../orchestrator/gateway/usage-ledger.ts';
+import {
+  createUsageLedger,
+  dollarsRoundedUp,
+  formatCostTable,
+  stageCostRows,
+  withUsageLedger,
+} from '../../orchestrator/gateway/usage-ledger.ts';
+import type { ModelCallRecord } from '../../orchestrator/gateway/usage-ledger.ts';
 import type { CliIo } from './cli.ts';
 import { PLAN_USAGE_LINE, firstUnpricedModel, parsePlanArguments } from './plan-arguments.ts';
 import type { PlanArguments } from './plan-arguments.ts';
 import {
   REPLY_CACHE_FOLDER,
+  appendJsonLine,
   costFileJson,
   fileSystemError,
   findUnwritablePlace,
+  planCostHistoryPath,
   planCostJsonPath,
   planJsonPath,
   totalCostUsd,
@@ -43,16 +52,37 @@ import {
 } from './plan-files.ts';
 import type { ApprovedRun } from './plan-files.ts';
 
+// The signals that interrupt a paid run.
+export type InterruptSignal = 'SIGINT' | 'SIGTERM' | 'SIGHUP';
+
 // What the command may read from the outside world. main.ts passes the real environment
 // and the real fetch; tests pass their own, so no test can reach a model provider.
+//
+// The command checks the key, tracing and custom headers in `env`, but the Anthropic SDK
+// and LangChain read `process.env` themselves. In real use `env` must therefore be the
+// process's own environment (main.ts passes it), or those checks would not cover what
+// the libraries see.
 export interface PlanEnvironment {
   env: Readonly<Record<string, string | undefined>>;
   fetch: typeof fetch;
+  // Registers a listener for Ctrl-C (SIGINT), SIGTERM and a closed terminal (SIGHUP) and
+  // returns the function that removes it. Used only while a paid run is in progress.
+  // main.ts passes one built on `process`; tests pass a fake and fire it themselves.
+  // Without it a paid run cannot be interrupted cleanly, as before.
+  onInterrupt?: (listener: (signal: InterruptSignal) => void) => () => void;
 }
 
 const EXIT_OK = 0;
 const EXIT_FAILED = 1;
 const EXIT_USAGE = 2;
+
+// Shells report a process ended by a signal as 128 plus the signal's number, and an
+// interrupted run exits the same way: 130 for Ctrl-C.
+const SIGNAL_NUMBERS: Record<InterruptSignal, number> = { SIGHUP: 1, SIGINT: 2, SIGTERM: 15 };
+
+function interruptedExitCode(signal: InterruptSignal): number {
+  return 128 + SIGNAL_NUMBERS[signal];
+}
 
 const DIGEST_PATTERN = /^[0-9a-f]{64}$/;
 
@@ -157,18 +187,40 @@ function planLine(plan: VideoPlan): string {
   return `Plan ${plan.id}: ${plan.scenes.length} scenes, ${plan.total_duration.toFixed(1)} s`;
 }
 
-function costLines(ledger: UsageLedger, approved: ApprovedRun): string[] {
-  const spentUsd = totalCostUsd(ledger.records);
+// The guard adds the same costs as the ledger, but not always in the same order when
+// requests run at the same time, so the two sums can differ in their last binary digits.
+// A difference this small is that noise, not a request of unknown cost: the smallest
+// ceiling is far larger.
+const SUM_ORDER_NOISE_USD = 1e-9;
+
+// The line shown only when the guard counted more than the known costs: a request failed
+// without a usage report, or was still in flight. A normal run prints no such line.
+function countedLines(spentUsd: number, counted: BudgetGuardCount): string[] {
+  const countedMoreThanSpent = counted.countedCostUsd - spentUsd > SUM_ORDER_NOISE_USD;
+  if (!countedMoreThanSpent) {
+    return [];
+  }
+  return [`Counted against the approved limit: ${dollarsRoundedUp(counted.countedCostUsd)} (includes requests whose cost is not known)`];
+}
+
+function costLines(records: ModelCallRecord[], approved: ApprovedRun, counted: BudgetGuardCount): string[] {
+  const spentUsd = totalCostUsd(records);
   return [
-    ...formatCostTable(stageCostRows(ledger.records), PRICE_TABLE),
+    ...formatCostTable(stageCostRows(records), PRICE_TABLE),
     `Total: $${spentUsd.toFixed(4)} (approved at most $${approved.maxCostUsd.toFixed(4)})`,
+    ...countedLines(spentUsd, counted),
   ];
 }
 
-// Writes a file and reports a failure as one plain line. Returns false if it failed.
-async function writeOutputFile(io: CliIo, path: string, value: unknown): Promise<boolean> {
+// Writes a file (or, with 'append', adds one line to it) and reports a failure as one
+// plain line. Returns false if it failed.
+async function writeOutputFile(io: CliIo, path: string, value: unknown, how: 'replace' | 'append' = 'replace'): Promise<boolean> {
   try {
-    await writeJsonFile(path, value);
+    if (how === 'append') {
+      await appendJsonLine(path, value);
+    } else {
+      await writeJsonFile(path, value);
+    }
     return true;
   } catch (error) {
     const fileError = fileSystemError(error);
@@ -208,7 +260,7 @@ async function runStandInMode(args: PlanArguments, deck: Deck, settings: PlanSet
   if (!wrotePlan) {
     return EXIT_FAILED;
   }
-  const costFile = costFileJson(gateway.name, null, ledger.records);
+  const costFile = costFileJson(gateway.name, null, null, ledger.records);
   const wroteCost = await writeOutputFile(io, planCostJsonPath(args.folder), costFile);
   if (!wroteCost) {
     return EXIT_FAILED;
@@ -266,27 +318,97 @@ async function runConfirmedMode(
   const cached = withReplyCache(guarded, join(args.folder, REPLY_CACHE_FOLDER));
   const gateway = withUsageLedger(cached, ledger);
 
-  let plan: VideoPlan | null = null;
-  let failure: string | null = null;
+  // The listener stays registered until both cost files are written, so a second signal
+  // arriving with the first (a closed terminal often sends SIGHUP and SIGTERM together)
+  // cannot end the process halfway through the record. It is removed right after the
+  // writes, which take milliseconds, so a person's second Ctrl-C still ends the process
+  // the usual way; the `finally` makes sure it is removed whatever happens.
+  const interruptions = listenForInterruptions(guarded, environment.onInterrupt);
   try {
-    plan = await runDirector(deck, gateway, settings, printStepDone(io));
-  } catch (error) {
-    // Any error, not only PlanError and GatewayError: money may have been spent, so the
-    // cost file is still written below, and only the message is shown.
-    failure = messageOf(error);
-  }
+    const outcome = await Promise.race([
+      directorOutcome(runDirector(deck, gateway, settings, printStepDone(io))),
+      interruptions.interrupted,
+    ]);
 
-  // Money spent is always recorded, whether the run succeeded or not.
-  const wroteCost = await writeOutputFile(io, planCostJsonPath(args.folder), costFileJson(gateway.name, approved, ledger.records));
-  if (failure !== null || plan === null) {
-    io.stderr.write(`Plan failed: ${failure ?? 'no plan was made'}\n`);
-    printLines(io.stdout, costLines(ledger, approved));
-    return EXIT_FAILED;
-  }
+    // Money spent is always recorded, whether the run succeeded, failed or was interrupted:
+    // plan-cost.json for this run, and one more line in the history, which keeps every
+    // earlier run too. After an interruption a reply still in flight can settle later, so
+    // the calls and the guard's count are read once, here, and both files use that reading.
+    const settledRecords = [...ledger.records];
+    const counted = guarded.readCount();
+    const costFile = costFileJson(gateway.name, approved, counted, settledRecords);
+    const wroteCostFile = await writeOutputFile(io, planCostJsonPath(args.folder), costFile);
+    const wroteHistory = await writeOutputFile(io, planCostHistoryPath(args.folder), { ...costFile, outcome: outcome.kind }, 'append');
+    const wroteCost = wroteCostFile && wroteHistory;
+    interruptions.stopListening();
 
-  const wrotePlan = await writeOutputFile(io, planJsonPath(args.folder), plan);
-  printLines(io.stdout, [planLine(plan), ...(wrotePlan ? [`Wrote ${planJsonPath(args.folder)}`] : []), ...costLines(ledger, approved)]);
-  return wroteCost && wrotePlan ? EXIT_OK : EXIT_FAILED;
+    if (outcome.kind === 'interrupted') {
+      const whereRecorded = wroteCost
+        ? `What was sent so far is recorded in ${planCostJsonPath(args.folder)}.`
+        : 'The cost record could not be written.';
+      io.stderr.write(`Interrupted by ${outcome.signal}. ${whereRecorded}\n`);
+      printLines(io.stdout, costLines(settledRecords, approved, counted));
+      return interruptedExitCode(outcome.signal);
+    }
+    if (outcome.kind === 'failed') {
+      io.stderr.write(`Plan failed: ${outcome.message}\n`);
+      printLines(io.stdout, costLines(settledRecords, approved, counted));
+      return EXIT_FAILED;
+    }
+
+    const plan = outcome.plan;
+    const wrotePlan = await writeOutputFile(io, planJsonPath(args.folder), plan);
+    printLines(io.stdout, [planLine(plan), ...(wrotePlan ? [`Wrote ${planJsonPath(args.folder)}`] : []), ...costLines(settledRecords, approved, counted)]);
+    return wroteCost && wrotePlan ? EXIT_OK : EXIT_FAILED;
+  } finally {
+    interruptions.stopListening();
+  }
+}
+
+// How a paid run ended. The kind is also the `outcome` written in the history line.
+type PaidRunOutcome =
+  | { kind: 'ok'; plan: VideoPlan }
+  | { kind: 'failed'; message: string }
+  | { kind: 'interrupted'; signal: InterruptSignal };
+
+// The director's result as an outcome. Any error, not only PlanError and GatewayError:
+// money may have been spent, so the cost files are still written, and only the message
+// is shown. After an interruption nobody waits for this, so it must never reject.
+function directorOutcome(directorRun: Promise<VideoPlan>): Promise<PaidRunOutcome> {
+  return directorRun.then(
+    (plan): PaidRunOutcome => ({ kind: 'ok', plan }),
+    (error: unknown): PaidRunOutcome => ({ kind: 'failed', message: messageOf(error) }),
+  );
+}
+
+interface InterruptionListener {
+  // Settles at the first interruption; never settles without a hook.
+  interrupted: Promise<PaidRunOutcome>;
+  // Removes the listener. Safe to call more than once: only the first call removes it.
+  stopListening: () => void;
+}
+
+// Listens for interruptions of a paid run. On the first one the guard is stopped inside
+// the listener itself, before any other code can run, so no request can start after it.
+// The director is then no longer waited for: a reply already in flight may still arrive
+// and be cached, but every later send is refused. A later signal, while the listener is
+// still registered, changes nothing.
+function listenForInterruptions(guard: BudgetGuardedGateway, onInterrupt: PlanEnvironment['onInterrupt']): InterruptionListener {
+  let removeListener: (() => void) | null = null;
+  const interrupted = new Promise<PaidRunOutcome>((resolve) => {
+    if (onInterrupt === undefined) return;
+    removeListener = onInterrupt((signal) => {
+      guard.stop(`The run was interrupted (${signal}), so nothing more was sent.`);
+      resolve({ kind: 'interrupted', signal });
+    });
+  });
+
+  function stopListening(): void {
+    const remove = removeListener;
+    removeListener = null;
+    remove?.();
+  }
+  return { interrupted, stopListening };
 }
 
 // ── The command ──────────────────────────────────────────────────────────────

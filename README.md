@@ -74,7 +74,7 @@ npm run cli -- plan <folder> (--preview | --stand-in | --confirm-cost <digest>)
     [--annotate-model <id>] [--outline-model <id>] [--narration-model <id>]
 ```
 
-`<folder>` is the folder step 1 wrote. The command reads `deck.json` from it and writes `plan.json`, `plan-cost.json` and the reply cache `model-replies/` into it, so the plan's paths to the deck's pictures stay valid. The plan id is `plan_<deck id>`.
+`<folder>` is the folder step 1 wrote. The command reads `deck.json` from it and writes `plan.json`, `plan-cost.json`, `plan-cost-history.jsonl` (real runs only) and the reply cache `model-replies/` into it, so the plan's paths to the deck's pictures stay valid. The plan id is `plan_<deck id>`.
 
 ### The three modes
 
@@ -117,15 +117,23 @@ A real run is stopped before it can pass "At most": a budget guard checks every 
 
 ### Approval, reruns and the reply cache
 
-Each real run needs its own `--confirm-cost`. The digest covers the deck, the settings, the prompts, the reply formats, the requests that can be listed in advance and the ceiling, so a confirmation is for exactly what was previewed. The command also refuses to run while LangSmith tracing is turned on (it would send the deck's text to LangSmith) or while `ANTHROPIC_CUSTOM_HEADERS` is set, and it checks that the folder can be written before the first request.
+Each real run needs its own `--confirm-cost`. The digest covers the deck, the settings, the prompts, the reply formats, the requests that can be listed in advance and the ceiling, so a confirmation is for exactly what was previewed. A stand-in or real run is refused while LangSmith tracing is turned on (it would send the deck's text to LangSmith); a real run is also refused while `ANTHROPIC_CUSTOM_HEADERS` is set. The command also checks that the folder can be written before the first request.
 
-Every reply is saved in `model-replies/`, so running again after a failure reuses the replies already received at no cost and asks only for what is missing. Running again is a new approval: it needs `--confirm-cost` again. A failed run still writes `plan-cost.json`, because money spent is always recorded. The saved replies contain the deck's text; treat the folder like the deck itself.
+Every reply is saved in `model-replies/`, so running again after a failure reuses the replies already received at no cost and asks only for what is missing. Running again is a new approval: it needs `--confirm-cost` again. A failed or interrupted run still writes `plan-cost.json`. `plan-cost.json` describes the latest run; every real run also adds its record as one line to `plan-cost-history.jsonl`, with its `outcome` (`ok`, `failed` or `interrupted`), so what an earlier run spent stays on record after a rerun. The saved replies contain the deck's text; treat the folder like the deck itself.
+
+### The cost record
+
+`plan-cost.json` and each history line give two figures. `total_cost_usd` adds up the calls whose cost is known. `counted_against_approval` (`requests_sent`, `requests_in_flight`, `cost_usd`) is what the budget guard counted: the known costs plus the whole ceiling of every request whose cost is not known, because it failed without a usage report or was still waiting for its reply. That second figure is never below what can be billed. It is `null` for the stand-in, which has no guard. When the two figures differ, the cost table printed at the end gains one line, `Counted against the approved limit: …`, rounded up.
+
+Ctrl-C (SIGINT), SIGTERM or a closed terminal (SIGHUP) during a real run stops the run: no further request is sent, `plan-cost.json` and the history line are written with `outcome` `interrupted` from the calls finished so far and the guard's count, and `plan.json` is not written. The command prints where the record is and the usual cost lines. A reply still in flight is not waited for. A second Ctrl-C after that ends the process the usual way.
+
+What is not recorded: a crash, a power loss or `kill -9` during a real run leaves no cost record for that run, because the record is written when the run ends. The replies already paid for are still in `model-replies/`, and the next run reuses them at no cost.
 
 A spending limit set in the Anthropic console is the final stop behind all of this.
 
 ### Exit codes
 
-0 when the plan was written (or the preview printed), 1 when the deck could not be read, was refused, the environment was refused, the digest did not match, or the run failed, and 2 for bad usage or a model with no price.
+0 when the plan was written (or the preview printed), 1 when the deck could not be read, was refused, the environment was refused, the digest did not match, or the run failed, and 2 for bad usage or a model with no price. An interrupted real run exits with 128 plus the signal's number: 130 for Ctrl-C (SIGINT), 143 for SIGTERM and 129 for SIGHUP.
 
 ### Known differences from the reference (step 2)
 
@@ -133,12 +141,25 @@ The Python reference is `aacc` `dev` at 6b93724. This step keeps its rules, cons
 
 - (a) No JSON-schema text is appended to prompts. Replies are requested as structured output (`output_config.format`, built from the reply's zod schema).
 - (b) The model is configurable per stage.
-- (c) Every call records its token usage and cost, in `plan-cost.json`.
+- (c) Every call records its token usage and cost, in `plan-cost.json` (and, for real runs, `plan-cost-history.jsonl`).
 - (d) Replies are cached on disk, keyed by a hash of the full request.
 - (e) No fallback hides a failure: errors are typed, with a code and a plain sentence.
-- (f) Deck text that looks like one of the prompt's own tags is neutralised, and a line break inside one evidence span is shown as a space (so are the line breaks `\x85`, `\u2028` and `\u2029`). Ids or kinds outside `[A-Za-z0-9_.:-]` refuse the deck; evidence ids already in the deck are checked the same way, and an element whose id is a whole number is refused. Ids the model cites that do not exist are treated as data when they are repeated in the retry prompt.
+- (f) Deck text that looks like one of the prompt's own tags is neutralised, and a line break inside one evidence span is shown as a space (so are the line breaks `\x85`, `\u2028` and `\u2029`). Ids or kinds outside `[A-Za-z0-9_.:-]` refuse the deck, and so does a deck whose own id is outside them; evidence ids already in the deck are checked the same way, and an element whose id is a whole number is refused. Ids the model cites that do not exist are treated as data when they are repeated in the retry prompt: they are cleaned and cut to 100 characters (before tags are neutralised, so a few more where an id holds tags), where the reference repeats them as they came.
 - (g) A chart whose categories, series or a series' values is present but not a list refuses the deck.
 - (h) Scenes are narrated several at a time (`narrationConcurrency`, default 4), and all are allowed to finish before a failure is reported. The reference narrates one after another and stops at the first failure.
+- (i) The reference's pinned-duration budget (`compute_scene_budgets`, the `target_duration` argument) is not ported. The reference's own production path never used it.
+- (j) Each stage has its own reply limit here (the table above: 256, 4096 and 2048 tokens), where the reference uses 4096 for every call. A reply cut off at its limit fails the run. The reference would keep a cut-off annotation sentence; a cut-off outline or narration reply fails there too, as invalid JSON.
+
+### Known reference quirks (step 2)
+
+These are copied from the reference on purpose, so the plans match it exactly. Each one looks like a mistake; fixing it here would make the plans differ from the reference's, except the last, which changes nothing a user can see.
+
+- **Chart axis titles never become evidence.** The reference reads axis labels from fields (`x_axis`, `y_axis`) that step 1 does not write; step 1 writes `axis_titles`. So narration cannot cite units such as "Revenue (€m)" from a .pptx chart.
+- **Every .pptx chart is audited as missing its title and both axis labels.** The reference reads `title`, `x_axis` and `y_axis`; step 1 writes none of them (it writes `axis_titles`), so all three are always missing. Most charts are also audited as an uncommon chart type, because python-pptx names such as `COLUMN_CLUSTERED` or `LINE_MARKERS` are not in the reference's short list of generic types (`PIE`, `LINE` and `AREA` are in it). The audit summary in the chart's analysis shows these findings and the score is lowered to match.
+- **A slide the outline neither places nor drops is folded into the last-listed scene that starts before it.** It joins the last-listed scene whose first slide comes before it (the first scene if none does), which with an out-of-order outline is not always the nearest one. Slides the outline drops are not folded. Positions are looked up by slide id, so a repeated id would use its last position; step 1 never repeats ids.
+- **A deck with no slides at all gets the whole-number target video length 0 and 0 in the reference** (`derive_target_duration`), not 0.0. The outline prompt prints both the same way ("0"), so no plan differs; this entry is a note so nobody "fixes" the code that mirrors it.
+
+The 400-character cut on the analysis digest is another copied reference behaviour; it is listed under "Known limits" below.
 
 ### Known limits (step 2)
 
