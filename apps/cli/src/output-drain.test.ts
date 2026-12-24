@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Writable } from 'node:stream';
-import { flushed, ignoreWriteErrors } from './output-drain.ts';
+import { flushed, ignoreWriteErrors, writeUnlessReaderGone } from './output-drain.ts';
 
 // A stream whose every write succeeds.
 function workingStream(): Writable {
@@ -57,4 +57,21 @@ test('flushed resolves for a stream that is already destroyed', { timeout: 2_000
   await nextTurns();
   await flushed(stream);
   await nextTurns();
+});
+
+test('writing to a pipe whose reader has gone is no error', { timeout: 2_000 }, async () => {
+  const stream = brokenPipeStream();
+  assert.equal(await writeUnlessReaderGone(stream, 'a line\n'), null);
+  await nextTurns();
+  // A second write finds the stream already closed.
+  assert.equal(await writeUnlessReaderGone(stream, 'a line\n'), null);
+  await nextTurns();
+});
+
+test('any other write error is returned', { timeout: 2_000 }, async () => {
+  const diskFull = Object.assign(new Error('no space'), { code: 'ENOSPC' });
+  const stream = new Writable({ write: (_chunk, _encoding, callback) => callback(diskFull) });
+  assert.equal(await writeUnlessReaderGone(stream, 'a line\n'), diskFull);
+  await nextTurns();
+  assert.equal(await writeUnlessReaderGone(workingStream(), 'a line\n'), null);
 });

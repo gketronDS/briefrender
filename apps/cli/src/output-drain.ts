@@ -1,4 +1,5 @@
-// Waiting for stdout and stderr to drain before an interrupted run ends the process.
+// Writing to stdout and stderr when their reader may be gone, and waiting for them to drain
+// before an interrupted run ends the process.
 //
 // After Ctrl-C on `plan … | tee log`, the signal reaches the whole pipeline, so the reader
 // of stdout may already be gone when the cost lines are written. A write to such a pipe
@@ -27,5 +28,23 @@ export function flushed(stream: Writable): Promise<void> {
     }
     stream.once('error', () => resolve());
     stream.write('', () => resolve());
+  });
+}
+
+// The codes of a write to a pipe with no reader: the first such write, and any after it.
+const READER_GONE_CODES: ReadonlySet<string> = new Set(['EPIPE', 'ERR_STREAM_DESTROYED']);
+
+// Writes the text and waits until it is handed to the system. A reader that has read enough
+// and gone, as in `inspect … | head -1`, is not an error. Any other write error, such as a
+// full disk, is returned; null means there was none.
+export function writeUnlessReaderGone(stream: Writable, text: string): Promise<Error | null> {
+  // The stream also emits the error as an event, which would end the process if nobody listened.
+  ignoreWriteErrors(stream);
+  return new Promise((resolve) => {
+    stream.write(text, (error) => {
+      const code = error && 'code' in error ? String(error.code) : '';
+      const readerIsGone = READER_GONE_CODES.has(code);
+      resolve(readerIsGone ? null : (error ?? null));
+    });
   });
 }
