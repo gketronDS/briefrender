@@ -93,7 +93,7 @@ export function pullRequestNotFound(repository: RepositoryName, number: number):
 }
 
 export function commitNotFound(repository: RepositoryName, commit: string): GitHubError {
-  return new GitHubError('commit_not_found', `GitHub has no checks page for commit ${commit} of ${fullName(repository)}, so its state cannot be told.`);
+  return new GitHubError('commit_not_found', `GitHub cannot find commit ${commit} of ${fullName(repository)}, so its state cannot be told.`);
 }
 
 export function repositoryMoved(repository: RepositoryName): GitHubError {
