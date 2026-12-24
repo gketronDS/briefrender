@@ -1,7 +1,8 @@
 // Runs the collect command in-process against a fake GitHub. No test reaches the network or
 // reads this machine's environment.
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import filePromises, { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -133,6 +134,31 @@ test('a refusal by GitHub is one line, exit code 1, and leaves an earlier file a
   const missing = join(scratch, 'not-made');
   await collect(['github', REPOSITORY, '--out', missing], {}, () => ({ status: 404 }));
   await assert.rejects(readdir(missing), { code: 'ENOENT' });
+});
+
+test('a write that fails halfway leaves the earlier file whole and no temporary file', async (t) => {
+  const folder = join(scratch, 'disk-full');
+  const path = join(folder, 'repository-evidence.json');
+  await mkdir(folder);
+  await writeFile(path, 'earlier');
+  const realWriteFile = filePromises.writeFile;
+  // Writes the first characters and then fails, as a full disk does. syncBuiltinESMExports
+  // makes the command's own import of writeFile see the stand-in, and later the real one.
+  t.mock.method(filePromises, 'writeFile', async (target: string, text: string) => {
+    await realWriteFile(target, text.slice(0, 10));
+    throw Object.assign(new Error('no space left'), { code: 'ENOSPC', path: target });
+  });
+  syncBuiltinESMExports();
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+
+  const run = await collect(['github', REPOSITORY, '--out', folder]);
+  assert.equal(run.exitCode, 1);
+  assert.match(run.stderr, /^Cannot write output: [^\n]+ \(ENOSPC\)\n$/);
+  assert.equal(await readFile(path, 'utf8'), 'earlier');
+  assert.deepEqual(await readdir(folder), ['repository-evidence.json']);
 });
 
 test('bad arguments are one line and exit code 2, and send nothing', async () => {
