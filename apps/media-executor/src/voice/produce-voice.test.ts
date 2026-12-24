@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import type { VideoPlan } from '../../../../packages/contracts/src/video-plan.ts';
+import { toneWav } from '../testing/audio.ts';
 import { assertFfmpegInstalled } from '../testing/markers.ts';
 import { voicePlan } from '../testing/voice-plan.ts';
+import { filesDriver } from './files-driver.ts';
 import { produceVoice } from './produce-voice.ts';
 import type { VoiceRunResult } from './produce-voice.ts';
 import { silenceDriver } from './silence-driver.ts';
@@ -104,6 +106,31 @@ test('an unusable voice.json is replaced, not trusted and not an error', async (
   await writeFile(join(jobFolder, 'voice.json'), '{"format": NaN}');
   assert.deepStrictEqual(counts(await produceVoice({ jobFolder, plan, driver: silenceDriver() })), [2, 0]);
   assert.equal((await readEntries(jobFolder)).length, 2);
+});
+
+test('files finds the supplied clips and never changes them', async () => {
+  const jobFolder = await newJob();
+  await mkdir(join(jobFolder, 'voice'));
+  const first = toneWav(440, 900);
+  await writeFile(join(jobFolder, 'voice/scn_01.wav'), first);
+  const oneMissing = issues(await produceVoice({ jobFolder, plan, driver: filesDriver() }));
+  assert.deepStrictEqual(oneMissing.map((issue) => [issue.code, issue.sceneId]), [['clip_not_supplied', 'scn_03']]);
+  await writeFile(join(jobFolder, 'voice/scn_03.wav'), toneWav(440, 700));
+  const run = written(await produceVoice({ jobFolder, plan, driver: filesDriver() }));
+  assert.deepStrictEqual(run.entries.map((entry) => [entry.file, entry.duration_ms]), [['voice/scn_01.wav', 900], ['voice/scn_03.wav', 700]]);
+  assert.deepStrictEqual(await readFile(join(jobFolder, 'voice/scn_01.wav')), first);
+  // Trying silence afterwards leaves the supplied recording alone.
+  written(await produceVoice({ jobFolder, plan, driver: silenceDriver() }));
+  assert.deepStrictEqual(await readFile(join(jobFolder, 'voice/scn_01.wav')), first);
+});
+
+test('two clips for one scene are refused rather than chosen between', async () => {
+  const jobFolder = await newJob();
+  await mkdir(join(jobFolder, 'voice'));
+  await writeFile(join(jobFolder, 'voice/scn_01.wav'), toneWav(440, 100));
+  await writeFile(join(jobFolder, 'voice/scn_01.mp3'), 'x');
+  const found = issues(await produceVoice({ jobFolder, plan: voicePlan([{ id: 'scn_01', text: 'Hi.' }]), driver: filesDriver() }));
+  assert.equal(found[0]?.message, 'Scene "scn_01": more than one audio file was supplied (voice/scn_01.wav, voice/scn_01.mp3); keep one.');
 });
 
 async function codesFor(badPlan: VideoPlan): Promise<string[]> {
