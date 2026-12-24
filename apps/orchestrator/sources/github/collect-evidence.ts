@@ -28,6 +28,9 @@ const PULL_REQUESTS_AT_ONCE = 4;
 // merge commit needs two more, which cannot be known beforehand.
 const LEAST_REQUESTS_FOR_CHECKS = 2;
 
+// How many are taken when neither dates nor numbers are given.
+export const NEWEST_COUNT = 30;
+
 export interface EvidenceRequest {
   selection: { kind: 'window'; window: TimeWindow } | { kind: 'numbers'; numbers: number[] };
   // Read the size of every pull request. Named pull requests always have theirs: the request
@@ -64,7 +67,8 @@ async function readState(client: GitHubClient, facts: PullRequestFacts, defaultB
 }
 
 async function collectWindow(client: GitHubClient, defaultBranch: string, window: TimeWindow, withSizes: boolean): Promise<CollectedPullRequest[]> {
-  const listed = await listPullRequests(client, window);
+  const hasDates = window.since !== null || window.until !== null;
+  const { pullRequests: listed } = await listPullRequests(client, hasDates ? { kind: 'window', ...window } : { kind: 'newest', count: NEWEST_COUNT });
   const requestsForEach = LEAST_REQUESTS_FOR_CHECKS + (withSizes ? 1 : 0);
   client.checkAllowance(listed.length * requestsForEach);
 
