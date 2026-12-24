@@ -5,13 +5,17 @@ import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
-import { findUnsafeCharacter, UNSAFE_TEXT } from '../../../packages/contracts/src/testing/unsafe-characters.ts';
+import { findUnsafeCharacter, UNSAFE_CHARACTERS, UNSAFE_TEXT } from '../../../packages/contracts/src/testing/unsafe-characters.ts';
 import { readFixtureDeck } from '../../media-executor/src/testing/fixture-decks.ts';
 import { writeMarkerJob } from '../../media-executor/src/testing/marker-job.ts';
 import { makeStoredZip, rezipWith } from '../../media-executor/src/testing/stored-zip.ts';
 import type { StoredZipEntry } from '../../media-executor/src/testing/stored-zip.ts';
+import { FactSchema } from '../../../packages/contracts/src/brief.ts';
+import type { FactSource } from '../../../packages/contracts/src/brief.ts';
+import { sampleEvidence, samplePullRequest } from '../../orchestrator/sources/github/testing/sample-evidence.ts';
 import { runCli } from './cli.ts';
 import { runRenderCommand } from './render-command.ts';
+import { EVIDENCE, factRecord, HEAD_3, MERGE_3, writeFactsFolder } from './testing/facts-folder.ts';
 
 const scratch = await mkdtemp(join(tmpdir(), 'briefrender-safe-printing-'));
 after(() => rm(scratch, { recursive: true, force: true }));
@@ -117,6 +121,41 @@ test('collect: a word of the command line is printed safely', async () => {
   assert.equal(await runCli(['collect', UNSAFE_TEXT], io), 2);
   assertSafe(printed());
 });
+
+// The fact record refuses control characters, but not the ones that only cannot be seen. This
+// is every hostile character that a brief may hold.
+const UNSEEN_TEXT = UNSAFE_CHARACTERS.map(([, character]) => character).filter((character) => FactSchema.shape.statement.safeParse(`x${character}`).success).join('');
+const MERGED: FactSource = { kind: 'pull_request', number: 3, state: 'merged', head_sha: HEAD_3 };
+
+function recordWith(changes: object) {
+  return sampleEvidence([samplePullRequest(3, { head: HEAD_3, merge: MERGE_3, changes })]);
+}
+
+const factsCases: [name: string, record: object, evidence: object, shown: RegExp][] = [
+  ['a key of deck-facts.json', { ...factRecord([]), [UNSAFE_TEXT]: 1 }, EVIDENCE, /\\u001b/],
+  ['a control character in a statement', { ...factRecord([]), facts: [{ id: 'f_a', statement: UNSAFE_TEXT, source: MERGED }] }, EVIDENCE, /U\+001B/],
+  ['a document', factRecord([MERGED, { kind: 'document', name: `x${UNSEEN_TEXT}` }]), EVIDENCE, /\\u200b/],
+  ['a file', factRecord([MERGED, { kind: 'file', path: `x${UNSEEN_TEXT}` }]), EVIDENCE, /\\u200b/],
+  ['a person', factRecord([MERGED, { kind: 'statement', by: `x${UNSEEN_TEXT}` }]), EVIDENCE, /\\u200b/],
+  ['a branch name', factRecord([MERGED]), recordWith({ base_branch: UNSAFE_TEXT, reached_default_branch: false }), /Merged into \\u001b/],
+  // Neither is printed: a title is not compared, and one this long is not GitHub's.
+  ['a title', factRecord([MERGED]), recordWith({ title: UNSAFE_TEXT }), /f_0: agrees/],
+  ['a 5,000-character title', factRecord([MERGED]), { ...EVIDENCE, pull_requests: [{ ...EVIDENCE.pull_requests[0], title: UNSAFE_TEXT.repeat(200).slice(0, 5_000) }] }, /its field "pull_requests\.0\.title"/],
+];
+
+for (const [index, [name, record, evidence, shown]] of factsCases.entries()) {
+  test(`facts: ${name} is printed safely`, async () => {
+    const folder = join(scratch, `facts-${index}`);
+    await writeFactsFolder(folder, record, evidence);
+    const { io, printed } = captureIo();
+    await runCli(['facts', folder], io);
+    assert.equal(findUnsafeCharacter(printed()), null, JSON.stringify(printed()));
+    assert.match(printed(), shown);
+    assert.ok(printed().length < 3_000, `${printed().length} characters`);
+    const written = await readFile(join(folder, 'facts-check.json'), 'utf8').catch(() => '');
+    assert.equal(findUnsafeCharacter(written), null, 'facts-check.json');
+  });
+}
 
 test('decompose: a name inside the deck is printed safely', async () => {
   await mkdir(join(scratch, 'decks'));
