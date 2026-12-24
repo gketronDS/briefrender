@@ -1,0 +1,62 @@
+// Real ffprobe runs on small sound files.
+import assert from 'node:assert/strict';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, test } from 'node:test';
+import { runTestFfmpeg, toneWav } from '../testing/audio.ts';
+import { assertFfmpegInstalled } from '../testing/markers.ts';
+import { measureClip } from './measure-clip.ts';
+
+await assertFfmpegInstalled();
+const scratch = await mkdtemp(join(tmpdir(), 'briefrender-measure-test-'));
+after(() => rm(scratch, { recursive: true, force: true }));
+
+async function measured(name: string): Promise<number> {
+  const result = await measureClip(join(scratch, name), name, 'scn_01', 'ffprobe');
+  assert.ok('durationMs' in result, JSON.stringify(result));
+  return result.durationMs;
+}
+
+async function issueCode(name: string, ffprobe = 'ffprobe'): Promise<string> {
+  const result = await measureClip(join(scratch, name), name, 'scn_01', ffprobe);
+  assert.ok('issue' in result, JSON.stringify(result));
+  return result.issue.code;
+}
+
+test('a WAV is measured to the millisecond', async () => {
+  await writeFile(join(scratch, 'odd.wav'), toneWav(440, 2337));
+  assert.equal(await measured('odd.wav'), 2337);
+});
+
+// Without a length header an MP3's length is guessed from its first frames: here 15.2 s for 10 s.
+test('a variable-rate MP3 with no length header is measured from its packets', async () => {
+  const sources = ['-f', 'lavfi', '-i', 'sine=440:r=44100:d=3', '-f', 'lavfi', '-i', 'anoisesrc=d=7:r=44100:seed=1'];
+  await runTestFfmpeg([...sources, '-filter_complex', '[0][1]concat=n=2:v=0:a=1', '-q:a', '5', '-write_xing', '0', `file:${join(scratch, 'vbr.mp3')}`]);
+  const durationMs = await measured('vbr.mp3');
+  assert.ok(Math.abs(durationMs - 10_000) < 100, String(durationMs));
+});
+
+test('a clip over 120 seconds is audio_too_long', async () => {
+  await writeFile(join(scratch, 'long.wav'), toneWav(0, 121_000, 8000));
+  assert.equal(await issueCode('long.wav'), 'audio_too_long');
+});
+
+test('a file that is not sound, or is empty of sound, is clip_unreadable', async () => {
+  await writeFile(join(scratch, 'text.wav'), 'not a sound file');
+  await writeFile(join(scratch, 'empty.wav'), toneWav(440, 0));
+  assert.equal(await issueCode('text.wav'), 'clip_unreadable');
+  assert.equal(await issueCode('empty.wav'), 'clip_unreadable');
+});
+
+// FFmpeg would read this playlist, and the file it names, if it chose the reader by content.
+test('a playlist named .mp3 is not followed', async () => {
+  await writeFile(join(scratch, 'target.wav'), toneWav(440, 500));
+  await writeFile(join(scratch, 'playlist.mp3'), `#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1,\n${join(scratch, 'target.wav')}\n#EXT-X-ENDLIST\n`);
+  assert.equal(await issueCode('playlist.mp3'), 'clip_unreadable');
+});
+
+test('a missing ffprobe is ffprobe_missing', async () => {
+  await writeFile(join(scratch, 'one.wav'), toneWav(440, 100));
+  assert.equal(await issueCode('one.wav', join(scratch, 'no-such-ffprobe')), 'ffprobe_missing');
+});
