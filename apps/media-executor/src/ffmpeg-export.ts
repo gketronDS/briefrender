@@ -5,7 +5,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { mkdtemp, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { basename, join, resolve, sep } from 'node:path';
+import { basename, join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import type { AudioTrack, RenderManifest } from '../../../packages/contracts/src/render-manifest.ts';
 import { buildFfmpegInvocation, graphFileOptionFor } from '../../../packages/render/src/ffmpeg/filter-graph.ts';
@@ -15,6 +15,7 @@ import type { EncoderSettings } from '../../../packages/render/src/ffmpeg/run-pl
 import { printable } from '../../../packages/render/src/render-issues.ts';
 import { checkFfmpeg, DEFAULT_FFMPEG_TOOLS, exportFailure, ffmpegRunFailure, probeAudio, probeVideo } from './ffmpeg-tools.ts';
 import type { AudioProbe, ExportFailure, FfmpegBuild, FfmpegTools, VideoProbe } from './ffmpeg-tools.ts';
+import { resolveJobFile } from './job-files.ts';
 import { runNativeProgram } from './native-program.ts';
 
 export interface ExportRequest {
@@ -87,23 +88,7 @@ async function checkFont(fontPath: string, manifest: RenderManifest): Promise<Ex
   return exportFailure('font_mismatch', sentence);
 }
 
-// A job-relative path as its real path, which must be a file inside the job folder's real
-// path. realpath follows symlinks, so a link that leads elsewhere is caught; FFmpeg is then
-// given the real paths checked here.
-async function resolveJobFile(realJobFolder: string, relativePath: string): Promise<{ path: string } | 'missing' | 'outside'> {
-  let realFile: string;
-  try {
-    realFile = await realpath(resolve(realJobFolder, relativePath));
-  } catch {
-    return 'missing';
-  }
-  if (!realFile.startsWith(realJobFolder + sep)) {
-    return 'outside';
-  }
-  const isFile = (await stat(realFile)).isFile();
-  return isFile ? { path: realFile } : 'missing';
-}
-
+// Each scene's picture by its real path, which must stay inside the job folder.
 async function resolvePictures(jobFolder: string, manifest: RenderManifest): Promise<{ paths: string[] } | ExportFailure> {
   const realJobFolder = await realpath(jobFolder);
   const paths: string[] = [];
