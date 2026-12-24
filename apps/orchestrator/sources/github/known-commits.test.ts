@@ -33,7 +33,7 @@ for (const [name, commitId, expected] of cases) {
 }
 
 test('one commit in two places is one commit', () => {
-  // Pull request 3 made no commit of its own when it merged, and 5 starts from the same one.
+  // Pull request 3 made no commit of its own when it merged, and 5 has the same head.
   const shared = listKnownCommits(sampleEvidence([samplePullRequest(3, { head: HEAD, merge: HEAD }), samplePullRequest(5, { head: HEAD.toUpperCase() })]));
   const result = findCommit(shared, 'abcdef1');
   assert.ok(typeof result !== 'string');
