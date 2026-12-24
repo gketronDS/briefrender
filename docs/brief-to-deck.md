@@ -162,7 +162,7 @@ When the folder of `deck.json` holds a record that matches it, `plan` offers eve
 
 What does not work yet:
 
-- Headings, kickers and the subtitle carry no fact ids. A slide with nothing else, such as a title slide, gives the narration no evidence.
+- Headings, kickers and the subtitle carry no fact ids. A title slide therefore shows no fact. Its heading can still be cited when it runs to about three lines, because `plan` offers any text that large as evidence; that evidence leads to no fact.
 - `plan` makes facts citable; it does not make the narration cite all of them, and it does not check the facts themselves.
 - `plan.json` holds evidence ids, not fact ids. No command prints the whole chain from a sentence to its sources yet.
 - The camera stops at every text it may cite. On a chart that means one short stop for each value and each category.
