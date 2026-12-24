@@ -21,19 +21,26 @@ const CHART_ROLE_PREFIX = 'chart_';
 
 // The settings with the fact-backed elements added, and which of them are parts of a chart
 // or a code panel. When there is no usable record they are returned as given, so the preview,
-// its digest and the plan are the same as without one.
-export async function withFactBackedElements(settings: PlanSettings, deck: Deck, folder: string, io: CliIo): Promise<PlanSettings> {
+// its digest and the plan are the same as without one. `whatIsMade` completes the sentence
+// about a record that cannot be used; `edit` makes only camera moves from it.
+export async function withFactBackedElements(
+  settings: PlanSettings,
+  deck: Deck,
+  folder: string,
+  io: CliIo,
+  whatIsMade = 'the plan is',
+): Promise<PlanSettings> {
   const record = await readRecord(folder);
   if (record === null) {
     return settings;
   }
   if (typeof record === 'string') {
-    return ignoreRecord(settings, record, io);
+    return ignoreRecord(settings, record, io, whatIsMade);
   }
   const linking = linkFactsToDeck(deck, record);
   if (linking.status === 'refused') {
     // The first reason is enough here: linkFactsToDeck puts a changed deck before every detail.
-    return ignoreRecord(settings, linking.issues[0]?.message ?? 'it does not match deck.json.', io);
+    return ignoreRecord(settings, linking.issues[0]?.message ?? 'it does not match deck.json.', io, whatIsMade);
   }
 
   const factBackedElementIds: string[] = [];
@@ -67,8 +74,8 @@ function findBlocks(deck: Deck, elementIds: string[], roleByElementId: ReadonlyM
   return Object.fromEntries(blocks);
 }
 
-function ignoreRecord(settings: PlanSettings, reason: string, io: CliIo): PlanSettings {
-  io.stderr.write(`Ignored ${DECK_FACTS_FILE}, so the plan is made without it: ${reason}\n`);
+function ignoreRecord(settings: PlanSettings, reason: string, io: CliIo, whatIsMade: string): PlanSettings {
+  io.stderr.write(`Ignored ${DECK_FACTS_FILE}, so ${whatIsMade} made without it: ${reason}\n`);
   return settings;
 }
 

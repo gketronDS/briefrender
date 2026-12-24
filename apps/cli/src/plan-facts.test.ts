@@ -9,6 +9,7 @@ import { parseVideoPlan } from '../../../packages/contracts/src/video-plan.ts';
 import { decomposePptx } from '../../media-executor/src/decompose-pptx.ts';
 import { defaultPlanSettings } from '../../orchestrator/director/plan-settings.ts';
 import { runDeckCommand } from './deck-command.ts';
+import { runEditCommand } from './edit-command.ts';
 import { runPlanCommand } from './plan-command.ts';
 import { withFactBackedElements } from './plan-facts.ts';
 
@@ -75,6 +76,34 @@ test('a chart and a code panel are cited with their labels; the camera stops onl
   assert.equal(textsOf([languageId as string])[0], 'TypeScript');
   assert.ok(code?.narration.evidence_refs.some((ref) => ref.startsWith(`${languageId}:`)));
   assert.deepEqual(code?.focus_order.map((move) => move.element_id), [null, codeId, codeId, null]);
+});
+
+// Gives the scene new words with `edit --reassemble` and returns its camera moves.
+async function movesAfterEdit(folder: string, sceneId: string) {
+  const before = parseVideoPlan(JSON.parse(await readFile(join(folder, 'plan.json'), 'utf8')));
+  const op = { op: 'replace', path: `/scenes/${sceneId}/narration/text`, value: 'The median time fell from 480 to 95 milliseconds after the index.' };
+  const opsPath = join(folder, 'ops.json');
+  await writeFile(opsPath, JSON.stringify({ base_revision: before.revision, ops: [op] }));
+  const { captured, io } = captureIo();
+  assert.equal(await runEditCommand([folder, '--ops', opsPath, '--reassemble'], io), 0, captured.stderr);
+  const edited = parseVideoPlan(JSON.parse(await readFile(join(folder, 'plan.json'), 'utf8')));
+  const scene = edited.scenes.find((candidate) => candidate.id === sceneId);
+  return { moves: scene?.focus_order.map((move) => [move.kind, move.element_id]), stderr: captured.stderr };
+}
+
+test('edit --reassemble keeps the camera on the whole chart, and stops only at the code', async () => {
+  const folder = await jobFolder();
+  await plan(folder, '--stand-in');
+  assert.deepEqual(await movesAfterEdit(folder, 'scn_03'), { moves: [['hold', null]], stderr: '' });
+  assert.equal((await movesAfterEdit(folder, 'scn_04')).moves?.length, 4);
+});
+
+test('edit --reassemble says when it cannot use the fact record', async () => {
+  const folder = await jobFolder();
+  await plan(folder, '--stand-in');
+  await writeFile(join(folder, 'deck-facts.json'), 'not json');
+  const { stderr } = await movesAfterEdit(folder, 'scn_03');
+  assert.equal(stderr, 'Ignored deck-facts.json, so the camera moves are made without it: it is not a fact record.\n');
 });
 
 test('the settings name the block each label, value and category belongs to', async () => {
