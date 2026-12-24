@@ -7,27 +7,32 @@ import type { ComparedFact } from '../../../../packages/contracts/src/facts-reco
 import { quoted } from '../../../../packages/contracts/src/printable-text.ts';
 import type { ChecksSummary, PullRequestEvidence, RepositoryEvidence } from '../../../../packages/contracts/src/repository-evidence.ts';
 import { assessDelivery } from './assess-delivery.ts';
-import { describeCoverage } from './describe-record.ts';
+import type { DeliveryAssessment, DeliveryContext } from './assess-delivery.ts';
+import { describeCoverage, listNumbers } from './describe-record.ts';
 import { findCommit, isBeginningOf, listKnownCommits } from './known-commits.ts';
 import type { KnownCommit } from './known-commits.ts';
 import { summarizeChecks } from './summarize-checks.ts';
 
 // What one fact's comparison found. Text from the brief inside `reason` is already escaped.
-type Comparison = Pick<ComparedFact, 'outcome' | 'reason'> & Partial<Pick<ComparedFact, 'pull_request'>>;
+type Comparison = Pick<ComparedFact, 'outcome' | 'reason'> & Partial<Pick<ComparedFact, 'pull_request' | 'commit_pull_requests'>>;
 
 interface RepositoryRecord {
   evidence: RepositoryEvidence;
   knownCommits: KnownCommit[];
+  // What assessDelivery needs to know.
+  context: DeliveryContext;
 }
 
 type SourceOfKind<Kind extends FactSource['kind']> = Extract<FactSource, { kind: Kind }>;
 
 export function compareFactsWithRecord(facts: readonly Fact[], evidence: RepositoryEvidence): ComparedFact[] {
-  const record = { evidence, knownCommits: listKnownCommits(evidence) };
+  const context = { defaultBranch: evidence.repository.default_branch, collectedAt: evidence.collected_at };
+  const record = { evidence, knownCommits: listKnownCommits(evidence), context };
   return facts.map((fact) => ({
     fact_id: fact.id,
     source_kind: fact.source.kind,
     pull_request: null,
+    commit_pull_requests: [],
     ...compareSource(fact.source, record),
   }));
 }
@@ -37,9 +42,9 @@ function compareSource(source: FactSource, record: RepositoryRecord): Comparison
     case 'pull_request':
       return comparePullRequest(source, record);
     case 'git_commit':
-      return compareCommit(source, record);
+      return compareAtCommit(source.sha, record, (known) => compareCommit(source, known));
     case 'test_run':
-      return compareTestRun(source, record);
+      return compareAtCommit(source.commit, record, (known) => compareTestRun(source, known));
     case 'file':
       return notCompared(`The fact cites the file ${quoted(source.path)}; what a file holds is not in the record.`);
     case 'document':
@@ -77,11 +82,46 @@ function commitNotFound(commitId: string, problem: 'unknown' | 'too_short'): Com
     : notCompared(`The commit id ${commitId} is too short: it begins more than one commit in the record.`);
 }
 
-function compareCommit({ sha }: SourceOfKind<'git_commit'>, { knownCommits }: RepositoryRecord): Comparison {
-  const known = findCommit(knownCommits, sha);
+// A fact about a commit leans on the pull requests that have it, so the line says when one of
+// them was merged without its merge commit reaching the default branch.
+function compareAtCommit(commitId: string, { knownCommits, context }: RepositoryRecord, compare: (known: KnownCommit) => Comparison): Comparison {
+  const known = findCommit(knownCommits, commitId);
   if (typeof known === 'string') {
-    return commitNotFound(sha, known);
+    return commitNotFound(commitId, known);
   }
+  const { outcome, reason } = compare(known);
+  // A merge that made no commit of its own has two places for one pull request.
+  const pullRequests = new Set(known.places.map((place) => place.pullRequest));
+  const commit_pull_requests = [...pullRequests].map((pullRequest) => ({
+    number: pullRequest.number,
+    assessment: assessDelivery(pullRequest, context).assessment,
+  }));
+  const notes = undeliveredNotes(commit_pull_requests, context.defaultBranch);
+  return { outcome, reason: [reason, ...notes].join(' '), commit_pull_requests };
+}
+
+function undeliveredNotes(pullRequests: ComparedFact['commit_pull_requests'], defaultBranch: string): string[] {
+  const numbersOf = (assessment: DeliveryAssessment) => pullRequests.filter((each) => each.assessment === assessment).map(({ number }) => number);
+  const elsewhere = numbersOf('merged_elsewhere');
+  const reachUnknown = numbersOf('merged_reach_unknown');
+  const notes: string[] = [];
+  if (elsewhere.length > 0) {
+    const commits = elsewhere.length === 1 ? 'its merge commit is' : 'their merge commits are';
+    notes.push(`${recordedAsMerged(elsewhere)}, but ${commits} not in ${defaultBranch}.`);
+  }
+  if (reachUnknown.length > 0) {
+    const commits = reachUnknown.length === 1 ? 'its merge commit is' : 'their merge commits are';
+    notes.push(`${recordedAsMerged(reachUnknown)}, but whether ${commits} in ${defaultBranch} is not known.`);
+  }
+  return notes;
+}
+
+function recordedAsMerged(numbers: readonly number[]): string {
+  const [noun, verb] = numbers.length === 1 ? ['request', 'was'] : ['requests', 'were'];
+  return `The record says pull ${noun} ${listNumbers(numbers)} ${verb} merged`;
+}
+
+function compareCommit({ sha }: SourceOfKind<'git_commit'>, known: KnownCommit): Comparison {
   // Pull requests can share a commit; naming the first is enough to find it.
   const place = known.places[0] as KnownCommit['places'][number];
   const { number, state } = place.pullRequest;
@@ -89,11 +129,7 @@ function compareCommit({ sha }: SourceOfKind<'git_commit'>, { knownCommits }: Re
   return { outcome: 'consistent', reason };
 }
 
-function compareTestRun({ commit, passed, failed }: SourceOfKind<'test_run'>, { knownCommits }: RepositoryRecord): Comparison {
-  const known = findCommit(knownCommits, commit);
-  if (typeof known === 'string') {
-    return commitNotFound(commit, known);
-  }
+function compareTestRun({ commit, passed, failed }: SourceOfKind<'test_run'>, known: KnownCommit): Comparison {
   // Pull requests can share a commit. All the checks read there count, so a failure is never hidden.
   const runs = known.places.flatMap((place) => place.checks.runs);
   const where = `at commit ${shortened(commit)}`;
@@ -130,14 +166,13 @@ function countOfFailedTests(count: number): string {
   return count === 1 ? '1 failed test' : `${count} failed tests`;
 }
 
-function comparePullRequest(source: SourceOfKind<'pull_request'>, { evidence, knownCommits }: RepositoryRecord): Comparison {
+function comparePullRequest(source: SourceOfKind<'pull_request'>, { evidence, knownCommits, context }: RepositoryRecord): Comparison {
   const { number, head_sha: factHead } = source;
   const recorded = evidence.pull_requests.find((pullRequest) => pullRequest.number === number);
   if (recorded === undefined) {
     const reason = `The record does not list pull request ${number}: it covers ${describeCoverage(evidence.selection)}.`;
     return { outcome: 'not_in_record', reason };
   }
-  const context = { defaultBranch: evidence.repository.default_branch, collectedAt: evidence.collected_at };
   const pull_request = { number, ...assessDelivery(recorded, context), title_difference: titleDifference(source.title, recorded.title) };
 
   const differences = [stateDifference(source, recorded), headDifference(source, recorded)].filter((difference) => difference !== null);

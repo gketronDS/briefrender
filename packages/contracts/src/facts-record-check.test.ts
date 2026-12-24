@@ -5,11 +5,11 @@ import type { ComparedFact } from './facts-record-check.ts';
 
 function comparedPullRequest(factId: string, number: number, assessment: string, outcome = 'agrees'): ComparedFact {
   const pullRequest = { number, assessment, sentence: 'A sentence about it.', title_difference: null };
-  return { fact_id: factId, source_kind: 'pull_request', outcome, reason: 'why', pull_request: pullRequest } as ComparedFact;
+  return { fact_id: factId, source_kind: 'pull_request', outcome, reason: 'why', pull_request: pullRequest, commit_pull_requests: [] } as ComparedFact;
 }
 
 const DELIVERED = comparedPullRequest('f_one', 1, 'delivered_and_checked');
-const FROM_A_PERSON: ComparedFact = { fact_id: 'f_two', source_kind: 'statement', outcome: 'not_compared', reason: 'why', pull_request: null };
+const FROM_A_PERSON: ComparedFact = { fact_id: 'f_two', source_kind: 'statement', outcome: 'not_compared', reason: 'why', pull_request: null, commit_pull_requests: [] };
 
 function checkOf(facts: ComparedFact[]) {
   return {
@@ -51,6 +51,20 @@ test('counts every outcome, and the ones that merged without being delivered and
     merged_not_known_in_default_branch: 2, delivered_checks_failing: 1, delivered_checks_pending: 1,
     delivered_unchecked: 1, delivered_checked_before_merge: 1, titles_that_differ: 0,
   });
+});
+
+test('counts a pull request once, whether a fact cites it or one of its commits', () => {
+  const aboutCommit = (factId: string, outcome: ComparedFact['outcome'], ...numbers: number[]): ComparedFact => {
+    const commit_pull_requests = numbers.map((number) => ({ number, assessment: 'merged_elsewhere' as const }));
+    return { fact_id: factId, source_kind: 'test_run', outcome, reason: 'why', pull_request: null, commit_pull_requests };
+  };
+  const facts = [
+    comparedPullRequest('f_a', 2, 'merged_elsewhere'),
+    aboutCommit('f_b', 'consistent', 2, 3),
+    // The fact leans on the pull request however its own comparison ended.
+    aboutCommit('f_c', 'not_compared', 4),
+  ];
+  assert.equal(countOutcomes(facts).merged_not_known_in_default_branch, 3);
 });
 
 test('counts the facts whose title is not the one of the record, whatever their outcome', () => {

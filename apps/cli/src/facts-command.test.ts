@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import type { FactSource } from '../../../packages/contracts/src/brief.ts';
 import { FactsRecordCheckSchema } from '../../../packages/contracts/src/facts-record-check.ts';
+import { sampleEvidence, samplePullRequest } from '../../orchestrator/sources/github/testing/sample-evidence.ts';
 import { FACTS_USAGE_LINE, runFactsCommand } from './facts-command.ts';
 import { EVIDENCE, factRecord, HEAD_3, writeFactsFolder } from './testing/facts-folder.ts';
 
@@ -47,6 +48,13 @@ test('exits 0 when a fact agrees and none differs, and ends with the result', as
   ]);
   assert.equal(stderr, '');
   assert.equal(exitCode, 0);
+});
+
+test('the result counts a merge that is not in the default branch when only a commit of it is cited', async () => {
+  const merge = 'd'.repeat(40);
+  const evidence = sampleEvidence([samplePullRequest(3, { head: HEAD_3, merge, changes: { base_branch: 'part-1', reached_default_branch: false } })]);
+  const { stdout } = await run([await factsFolder([{ kind: 'git_commit', sha: merge }], evidence)]);
+  assert.ok(stdout.includes(' 1 merged pull request has a merge commit that is not in main, or not known to be. '), stdout);
 });
 
 test('exits 0 when a fact is only consistent', async () => {

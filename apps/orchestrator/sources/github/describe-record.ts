@@ -25,13 +25,18 @@ export function describeCoverage(selection: Selection): string {
 }
 
 function describeNumbers(numbers: readonly number[]): string {
+  return `only pull ${numbers.length === 1 ? 'request' : 'requests'} ${listNumbers(numbers)}`;
+}
+
+// '12', '12, 15 and 20', or the first ten 'and 2 more'.
+export function listNumbers(numbers: readonly number[]): string {
   if (numbers.length === 1) {
-    return `only pull request ${numbers[0]}`;
+    return `${numbers[0]}`;
   }
   const isTooLong = numbers.length > MAX_NUMBERS_SHOWN;
   const shown = numbers.slice(0, isTooLong ? MAX_NUMBERS_SHOWN : -1);
   const last = isTooLong ? `${numbers.length - MAX_NUMBERS_SHOWN} more` : numbers.at(-1);
-  return `only pull requests ${shown.join(', ')} and ${last}`;
+  return `${shown.join(', ')} and ${last}`;
 }
 
 function describeWindow({ since, until }: TimeWindow): string {

@@ -118,6 +118,7 @@ test("pull_request: a listed one carries the record's own assessment, whatever t
   assert.deepEqual(compareOne(pullRequest(3, 'open', HEAD_3)).pull_request, delivery);
   assert.equal(compareOne(pullRequest(412, 'merged', HEAD_3)).pull_request, null);
   assert.equal(compareOne(testRun(MERGE_3)).pull_request, null);
+  assert.deepEqual(compareOne(pullRequest(3, 'merged', HEAD_3)).commit_pull_requests, []);
 });
 
 test('pull_request: another title is noted and changes no outcome', () => {
@@ -130,6 +131,38 @@ test('pull_request: another title is noted and changes no outcome', () => {
   assert.deepEqual(noted('Something else', 'open').outcome, 'differs');
   assert.deepEqual(noted(recorded.toLowerCase()).title_difference, { fact: recorded.toLowerCase(), record: recorded });
   assert.deepEqual(noted(`  ${recorded} `), { outcome: 'agrees', title_difference: null });
+});
+
+const ELSEWHERE = { base_branch: 'part-1', reached_default_branch: false };
+const UNKNOWN_REACH = { base_branch: 'part-1', reached_default_branch: null };
+const NOT_IN_MAIN = 'The record says pull request 3 was merged, but its merge commit is not in main.';
+
+test('git_commit and test_run: a merge that is not in the default branch, or not known to be, is named on the line', () => {
+  const recordWith = (changes: object) => sampleEvidence([samplePullRequest(3, { head: HEAD_3, merge: MERGE_3, atMerge: ['success'], changes })]);
+  const elsewhere = recordWith(ELSEWHERE);
+  // At the head commit just as at the merge commit, and also when nothing could be compared.
+  for (const source of [{ kind: 'git_commit', sha: MERGE_3 }, { kind: 'git_commit', sha: HEAD_3 }, testRun(MERGE_3), testRun(HEAD_3)] as FactSource[]) {
+    const compared = compareOne(source, elsewhere);
+    assert.ok(compared.reason.endsWith(` ${NOT_IN_MAIN}`), compared.reason);
+    assert.deepEqual(compared.commit_pull_requests, [{ number: 3, assessment: 'merged_elsewhere' }]);
+  }
+  const unknownReach = compareOne(testRun(MERGE_3), recordWith(UNKNOWN_REACH)).reason;
+  assert.ok(unknownReach.endsWith(' The record says pull request 3 was merged, but whether its merge commit is in main is not known.'), unknownReach);
+  const delivered = compareOne(testRun(MERGE_3));
+  assert.deepEqual(delivered.commit_pull_requests, [{ number: 3, assessment: 'delivered_and_checked' }]);
+  assert.ok(delivered.reason.endsWith('were not compared.'), delivered.reason);
+});
+
+test('git_commit: every pull request that shares the commit is named, each once', () => {
+  // The merge of 3 made no commit of its own, so it is in the record twice.
+  const shared = sampleEvidence([
+    samplePullRequest(3, { head: HEAD_3, merge: HEAD_3, changes: ELSEWHERE }),
+    samplePullRequest(5, { head: HEAD_3, merge: MERGE_3, changes: ELSEWHERE }),
+    samplePullRequest(6, { head: HEAD_3 }),
+  ]);
+  const compared = compareOne({ kind: 'git_commit', sha: HEAD_3 }, shared);
+  assert.deepEqual(compared.commit_pull_requests.map(({ number }) => number), [3, 5, 6]);
+  assert.ok(compared.reason.endsWith(' The record says pull requests 3 and 5 were merged, but their merge commits are not in main.'), compared.reason);
 });
 
 test('every fact is compared, in the order of the brief', () => {

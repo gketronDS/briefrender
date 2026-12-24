@@ -44,6 +44,7 @@ By kind of source:
   When the fact gives a title and the record has another, the line shows both and the result counts it. That is only a note and changes no outcome, because people edit titles after the fact is written. Spaces around a title are ignored; everything else must be the same.
 - **`test_run`**: for a fact that counts at least one passed test and no failed one, `consistent` when the checks at that commit passed, and `differs` when one of them did not pass. With no checks, unfinished checks or an unknown commit it is `not compared`. A fact that counts a failed test, or no test at all, is always `not compared`: the line shows what both sides say, and they may be about different runs.
 - **`git_commit`**: `consistent` when it is the head or merge commit of a pull request in the record, else `not compared`.
+  The line of a `test_run` or `git_commit` fact also says when the commit's pull request was merged but its merge commit is not in the default branch, or not known to be.
 - **`file`, `document`, `statement`**: always `not compared`.
 
 A commit id in a brief may be shorter than the record's, 7 digits or more. If it begins two commits in the record, nobody can tell which is meant, so the fact is `not compared` and the line says that the id is too short. A pull request whose state or head commit is different either way still `differs`.
@@ -64,7 +65,7 @@ It also says, whenever it is so:
 - how many facts give a pull request another title than the record does;
 - that the record is not complete.
 
-None of these changes an outcome. The first five are counted among the pull requests that agree, each pull request once. [Collecting from GitHub](collecting-from-github.md) explains the states behind them.
+None of these changes an outcome. The first five count every pull request that a fact leans on: one that a `pull_request` fact agrees with, and one whose head or merge commit a `test_run` or `git_commit` fact cites. Each pull request is counted once, however many facts lean on it. [Collecting from GitHub](collecting-from-github.md) explains the states behind them.
 
 When a fact differs, or cites a pull request that the record does not list, the line starts with `Facts: not confirmed.` For the second case the next line is the command that would collect every pull request the facts cite:
 

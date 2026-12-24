@@ -10,11 +10,11 @@ type Assessment = NonNullable<ComparedFact['pull_request']>['assessment'];
 let nextNumber = 1;
 function pullRequest(outcome: Outcome, assessment: Assessment = 'delivered_and_checked', sentence = 'Merged on 22 December.'): ComparedFact {
   const number = nextNumber++;
-  return { fact_id: `f_pr${number}`, source_kind: 'pull_request', outcome, reason: 'The reason.', pull_request: { number, assessment, sentence, title_difference: null } };
+  return { fact_id: `f_pr${number}`, source_kind: 'pull_request', outcome, reason: 'The reason.', pull_request: { number, assessment, sentence, title_difference: null }, commit_pull_requests: [] };
 }
 
 function other(source_kind: ComparedFact['source_kind'], outcome: Outcome = 'not_compared'): ComparedFact {
-  return { fact_id: `f_other${nextNumber++}`, source_kind, outcome, reason: 'The reason.', pull_request: null };
+  return { fact_id: `f_other${nextNumber++}`, source_kind, outcome, reason: 'The reason.', pull_request: null, commit_pull_requests: [] };
 }
 
 function retitled(fact: ComparedFact, title = 'One title', record = 'Another'): ComparedFact {

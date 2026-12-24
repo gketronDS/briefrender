@@ -2,7 +2,7 @@
 // of a brief (deck-facts.json) with a repository's record (repository-evidence.json).
 // Not to be confused with fact-check.ts, which is about a plan's narration.
 import { z } from 'zod';
-import { BoundedTextSchema, BranchNameSchema, OwnerNameSchema, PullRequestNumberSchema, RepositoryNameSchema, SelectionSchema, TimestampSchema } from './repository-evidence.ts';
+import { BoundedTextSchema, BranchNameSchema, MAX_PULL_REQUESTS, OwnerNameSchema, PullRequestNumberSchema, RepositoryNameSchema, SelectionSchema, TimestampSchema } from './repository-evidence.ts';
 
 export const FACTS_RECORD_CHECK_FORMAT = 'briefrender-facts-check/1';
 
@@ -44,6 +44,9 @@ export const ComparedFactSchema = z.strictObject({
       title_difference: z.strictObject({ fact: BoundedTextSchema, record: BoundedTextSchema }).nullable(),
     })
     .nullable(),
+  // Only for a git_commit or test_run whose commit the record knows: every pull request with
+  // that head or merge commit. Without the sentences, because many can share one commit.
+  commit_pull_requests: z.array(z.strictObject({ number: PullRequestNumberSchema, assessment: AssessmentSchema })).max(MAX_PULL_REQUESTS),
 });
 
 const count = z.number().int().min(0);
@@ -55,7 +58,8 @@ export const OutcomeCountsSchema = z.strictObject({
   not_in_record: count,
   consistent: count,
   not_compared: count,
-  // Pull requests, not facts, among those that agree: "merged" alone would say too much.
+  // Pull requests, not facts: those of a fact that agrees, and those whose commit a fact cites.
+  // "Merged" alone would say too much about them.
   merged_not_known_in_default_branch: count,
   delivered_checks_failing: count,
   delivered_checks_pending: count,
@@ -91,10 +95,13 @@ type Assessment = z.output<typeof AssessmentSchema>;
 
 export function countOutcomes(facts: readonly ComparedFact[]): OutcomeCounts {
   const withOutcome = (outcome: FactOutcome) => facts.filter((fact) => fact.outcome === outcome);
-  // Two facts can cite the same pull request, so its number is counted once.
+  const leanedOn = [
+    ...withOutcome('agrees').flatMap((fact) => fact.pull_request ?? []),
+    ...facts.flatMap((fact) => fact.commit_pull_requests),
+  ];
+  // Two facts can lean on the same pull request, so its number is counted once.
   const pullRequestsAssessed = (...assessments: Assessment[]) => {
-    const agreeing = withOutcome('agrees').flatMap((fact) => fact.pull_request ?? []);
-    return new Set(agreeing.filter(({ assessment }) => assessments.includes(assessment)).map(({ number }) => number)).size;
+    return new Set(leanedOn.filter(({ assessment }) => assessments.includes(assessment)).map(({ number }) => number)).size;
   };
   return {
     facts: facts.length,
