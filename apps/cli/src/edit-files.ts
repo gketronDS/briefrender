@@ -96,6 +96,13 @@ export function readOpsFile(path: string): Promise<FileRead<unknown>> {
   return readDocument(path, 'ops', 'a list of edits', MAX_OPS_FILE_BYTES, (raw) => raw);
 }
 
+// Another file of the job folder, as JSON; null when it is missing or cannot be read. For files
+// that only add information, so a broken one is no reason to refuse.
+export async function readOptionalJson(path: string): Promise<unknown> {
+  const read = await readDocument(path, 'file', 'JSON', MAX_JOB_FILE_BYTES, (raw) => raw);
+  return read.ok ? read.value : null;
+}
+
 // The plan as the text of plan.json. JSON.stringify throws a RangeError on lists nested
 // thousands deep, which a plan or an op can carry in unknown keys.
 export function planFileText(plan: VideoPlan): { ok: true; text: string } | Failure {
