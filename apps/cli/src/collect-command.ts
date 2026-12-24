@@ -12,8 +12,10 @@ import type { DeliveryAssessment } from '../../orchestrator/sources/github/asses
 import { collectRepositoryEvidence } from '../../orchestrator/sources/github/collect-evidence.ts';
 import { createGitHubClient } from '../../orchestrator/sources/github/github-client.ts';
 import { GitHubError, tokenMalformed } from '../../orchestrator/sources/github/github-errors.ts';
+import { newestCountWithoutToken } from '../../orchestrator/sources/github/request-cost.ts';
 import type { CliIo } from './cli.ts';
 import { parseCollectArguments } from './collect-arguments.ts';
+import type { CollectArguments } from './collect-arguments.ts';
 import { fileSystemError } from './plan-files.ts';
 import { escapeInvisible, printable } from './safe-text.ts';
 
@@ -49,6 +51,15 @@ function readToken(env: CollectEnvironment['env']): string | null {
     return token;
   }
   return null;
+}
+
+// Without a token GitHub allows so few requests that the usual number of newest pull requests
+// would not fit; fewer are read instead. Dates and numbers that were asked for stay as asked.
+function selectionThatFits(args: CollectArguments, hasToken: boolean): CollectArguments['selection'] {
+  if (hasToken || args.selection.kind !== 'newest') {
+    return args.selection;
+  }
+  return { kind: 'newest', count: newestCountWithoutToken(args.sizes) };
 }
 
 // Written under a temporary name and renamed, so a reader never sees half a file.
@@ -131,8 +142,12 @@ export async function runCollectCommand(argv: string[], io: CliIo, environment: 
   try {
     const token = readToken(environment.env);
     const client = createGitHubClient({ repository: args.repository, fetch: environment.fetch, token });
+    const selection = selectionThatFits(args, token !== null);
+    if (token === null && selection.kind === 'newest') {
+      io.stdout.write(`No token: reading the newest ${selection.count}\n`);
+    }
     const now = environment.now ?? (() => new Date());
-    evidence = await collectRepositoryEvidence(client, { selection: args.selection, sizes: args.sizes, now });
+    evidence = await collectRepositoryEvidence(client, { selection, sizes: args.sizes, now });
     requestCount = client.requestCount();
   } catch (error) {
     if (!(error instanceof GitHubError)) throw error;

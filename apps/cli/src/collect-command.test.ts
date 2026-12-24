@@ -63,7 +63,8 @@ test('writes the evidence and a summary of what was delivered in what state', as
   // 1 for the repository, 2 pages, 4 for each merged pull request and 2 for each of the others.
   assert.equal(
     run.stdout,
-    `Collected 6 pull requests from ${REPOSITORY}: 4 merged, 1 open, 1 closed without merging\n` +
+    'No token: reading the newest 11\n' +
+      `Collected 6 pull requests from ${REPOSITORY}: 4 merged, 1 open, 1 closed without merging\n` +
       'Checks of the 4 merged ones that reached main: 1 passed, 0 passed only before merging, 1 failing, 1 pending, 1 with no checks\n' +
       'Made 23 requests to GitHub\n' +
       `Wrote ${path}\n`,
@@ -92,10 +93,17 @@ test('counts merges that did not reach the default branch apart, and names their
   assert.ok(run.stdout.includes('\nMerged elsewhere, not known whether in main: 1, into "old"\n'), run.stdout);
 });
 
-test('says so when only the 30 newest were read', async () => {
+test('says so when only the newest were read: 30 with a token, and without one as many as always fit', async () => {
   const many = Array.from({ length: 31 }, (_, index) => pullRequestReply(index + 1));
-  const run = await collect(['github', REPOSITORY, '--out', join(scratch, 'newest')], {}, (path) => (path.startsWith('/pulls?') ? { json: many } : answer(path)));
+  const run = await collect(['github', REPOSITORY, '--out', join(scratch, 'newest')], { GITHUB_TOKEN: TOKEN }, (path) => (path.startsWith('/pulls?') ? { json: many } : answer(path)));
   assert.match(run.stdout, /^Collected 30 pull requests .*\nThese are only the 30 most recently updated; the repository has more\n/);
+
+  const withoutToken = async (...options: string[]) => {
+    const argv = ['github', REPOSITORY, '--out', join(scratch, 'newest'), ...options];
+    return (await collect(argv, {}, (path) => (path.startsWith('/pulls?') ? { json: many } : answer(path)))).stdout;
+  };
+  assert.match(await withoutToken(), /^No token: reading the newest 11\nCollected 11 pull requests /);
+  assert.ok(!(await withoutToken('--since', '2026-04-01')).includes('No token'));
 });
 
 test('sends GITHUB_TOKEN, or else GH_TOKEN, and writes neither anywhere', async () => {

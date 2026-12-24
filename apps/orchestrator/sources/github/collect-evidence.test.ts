@@ -110,6 +110,14 @@ test('does not start reading checks when the allowance cannot cover them', async
   const replies = Array.from({ length: 30 }, (_, index) => pullRequestReply(index + 1));
   const lastPage = { '/pulls?state=all&sort=updated&direction=desc&per_page=100&page=1': { json: replies, headers: { 'x-ratelimit-remaining': '58' } } };
   const run = collect(replies, {}, lastPage);
-  await assert.rejects(run.evidence, { code: 'allowance_too_small', message: /at least 60 requests/ });
+  await assert.rejects(run.evidence, { code: 'allowance_too_small', message: /up to 120 requests/ });
   assert.equal(run.paths().length, 3);
+});
+
+test('checks the allowance for named pull requests before reading the first', async () => {
+  const repository = { json: { full_name: 'example-org/example-repo', default_branch: 'main' }, headers: { 'x-ratelimit-remaining': '59' } };
+  const numbers = Array.from({ length: 10 }, (_, index) => index + 1);
+  const run = collect([], { selection: { kind: 'numbers', numbers } }, { '': repository });
+  await assert.rejects(run.evidence, { code: 'allowance_too_small', message: /up to 60 requests, but GitHub allows only 59 more/ });
+  assert.equal(run.paths().length, 1);
 });

@@ -75,7 +75,7 @@ export function allowanceUsedUp(resetAt: Date | null, hasToken: boolean): GitHub
 
 export function allowanceTooSmall(needed: number, remaining: number, resetAt: Date | null, hasToken: boolean): GitHubError {
   const until = resetAt === null ? 'this hour' : `until ${minuteInUtc(resetAt)}`;
-  const message = `The rest of this collection needs at least ${needed} requests, but GitHub allows only ${remaining} more ${until}; ${allowanceAdvice(hasToken)}.`;
+  const message = `The rest of this collection can need up to ${needed} requests, but GitHub allows only ${remaining} more ${until}; ${allowanceAdvice(hasToken)}.`;
   return new GitHubError('allowance_too_small', message);
 }
 

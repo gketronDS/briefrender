@@ -20,14 +20,11 @@ import { readChecks } from './read-checks.ts';
 import { readPullRequest } from './read-pull-request.ts';
 import type { PullRequestFacts } from './read-pull-request.ts';
 import { readReachedDefaultBranch } from './read-reach.ts';
+import { mostRequestsForNumbers, mostRequestsForPullRequest } from './request-cost.ts';
 
 // Each pull request is read with one request at a time, so this is also the number of
 // requests in flight.
 const PULL_REQUESTS_AT_ONCE = 4;
-// Check runs and commit statuses at one commit. A merged pull request with no checks at its
-// merge commit needs two more, which cannot be known beforehand.
-const LEAST_REQUESTS_FOR_CHECKS = 2;
-
 // How many are taken when neither dates nor numbers are given.
 export const NEWEST_COUNT = 30;
 
@@ -73,8 +70,8 @@ interface Collected {
 
 async function collectListed(client: GitHubClient, defaultBranch: string, selection: ListSelection, withSizes: boolean): Promise<Collected> {
   const { pullRequests: listed, complete } = await listPullRequests(client, selection);
-  const requestsForEach = LEAST_REQUESTS_FOR_CHECKS + (withSizes ? 1 : 0);
-  client.checkAllowance(listed.length * requestsForEach);
+  const requestsNeeded = listed.reduce((sum, facts) => sum + mostRequestsForPullRequest(facts, defaultBranch, withSizes), 0);
+  client.checkAllowance(requestsNeeded);
 
   const pullRequests = await mapWithLimit(listed, PULL_REQUESTS_AT_ONCE, async (facts) => {
     const collected = await readState(client, facts, defaultBranch);
@@ -88,7 +85,7 @@ async function collectListed(client: GitHubClient, defaultBranch: string, select
 }
 
 async function collectNumbers(client: GitHubClient, defaultBranch: string, numbers: number[]): Promise<Collected> {
-  client.checkAllowance(numbers.length * (LEAST_REQUESTS_FOR_CHECKS + 1));
+  client.checkAllowance(mostRequestsForNumbers(numbers.length));
   const pullRequests = await mapWithLimit(numbers, PULL_REQUESTS_AT_ONCE, async (number) => {
     const facts = await readPullRequest(client, number);
     return readState(client, facts, defaultBranch);
