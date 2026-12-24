@@ -72,14 +72,14 @@ function filled<T>(value: T | null, field: string): T {
 
 export function buildDirectorGraph(gateway: ModelGateway, settings: PlanSettings) {
   async function annotateNode(state: DirectorStateValue) {
-    const annotatedDeck = await annotateDeck(state.deck, gateway, settings.annotate);
+    const annotatedDeck = await annotateDeck(state.deck, gateway, settings.annotate, settings.factBackedElementIds);
     return { annotatedDeck };
   }
 
   // The outline request and the rules that turn its reply into scene groups.
   async function outlineNode(state: DirectorStateValue) {
     const annotatedDeck = filled(state.annotatedDeck, 'annotatedDeck');
-    const outlineReply = await requestOutline(annotatedDeck, gateway, settings.outline);
+    const outlineReply = await requestOutline(annotatedDeck, gateway, settings.outline, settings.blockIdByPartId);
     const groups = normalizeSceneGroups(annotatedDeck, outlineReply);
     return { outlineText: outlineReply.outline, groups };
   }
@@ -99,6 +99,7 @@ export function buildDirectorGraph(gateway: ModelGateway, settings: PlanSettings
       outline: filled(state.outlineText, 'outlineText'),
       narrations: filled(state.narrations, 'narrations'),
       jobId: settings.jobId,
+      blockIdByPartId: settings.blockIdByPartId,
       // Voice is chosen in a later step.
       voiceId: null,
     });

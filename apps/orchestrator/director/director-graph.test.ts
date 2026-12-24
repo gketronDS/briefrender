@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Deck } from '../../../packages/contracts/src/deck.ts';
+import type { VideoPlan } from '../../../packages/contracts/src/video-plan.ts';
 import { FIXTURE_DECK_NAMES } from '../../media-executor/src/testing/fixture-decks.ts';
-import type { PlanStage, TextRequest } from '../gateway/model-gateway.ts';
+import type { ModelGateway, PlanStage, TextRequest } from '../gateway/model-gateway.ts';
 import { GatewayError } from '../gateway/model-gateway.ts';
 import { createScriptedGateway } from '../gateway/scripted-gateway.ts';
 import type { ScriptedCall } from '../gateway/scripted-gateway.ts';
 import { runDirector, tracingVariablesSet } from './director-graph.ts';
 import type { DirectorStep } from './director-graph.ts';
+import { createFreeStandInGateway } from './free-stand-in.ts';
 import { PlanError } from './plan-errors.ts';
 import { planDeck } from './plan-deck.ts';
 import { defaultPlanSettings } from './plan-settings.ts';
@@ -38,6 +40,49 @@ test('the graph gives the same plan as planDeck', async () => {
 
   assert.deepStrictEqual(planFromGraph, planFromFunction);
 });
+
+test('both ways of running the planner let narration cite a small fact-backed text', async () => {
+  const deck = await readInputDeck('basic-shapes');
+  const small = Object.values(deck.elements).find((element) => element.kind === 'text' && element.bbox.w * element.bbox.h < 0.1);
+  assert.ok(small !== undefined);
+  const plain = defaultPlanSettings(deck);
+  const withFacts = { ...plain, factBackedElementIds: [small.id] };
+  const citesSmallText = (plan: VideoPlan) =>
+    plan.scenes.some((scene) => scene.narration.evidence_refs.some((ref) => ref.startsWith(`${small.id}:`)));
+
+  assert.equal(citesSmallText(await runDirector(deck, createFreeStandInGateway(), plain)), false);
+  assert.equal(citesSmallText(await runDirector(deck, createFreeStandInGateway(), withFacts)), true);
+  assert.equal(citesSmallText(await planDeck(deck, createFreeStandInGateway(), withFacts)), true);
+});
+
+// The two ways of running the planner must treat the chart parts alike.
+for (const [name, runPlanner] of [['runDirector', runDirector], ['planDeck', planDeck]] as const) {
+  test(`${name} cites chart parts but does not visit them, and sizes the scene as for one element`, async () => {
+    const deck = await readInputDeck('charts');
+    const chartParts = ['el_3_1', 'el_3_2', 'el_3_3'];
+    const settings = { ...defaultPlanSettings(deck), blockIdByPartId: Object.fromEntries(chartParts.map((id) => [id, 'a chart'])) };
+    const standIn = createFreeStandInGateway();
+    const prompts: string[] = [];
+    const recording: ModelGateway = {
+      ...standIn,
+      sendJson: async (request) => {
+        prompts.push(request.prompt);
+        return standIn.sendJson(request);
+      },
+    };
+
+    const lastScene = (await runPlanner(deck, recording, settings)).scenes.at(-1);
+
+    assert.deepEqual(lastScene?.element_ids, [...chartParts, 'el_3_4']);
+    assert.ok(lastScene.narration.evidence_refs.some((ref) => ref.startsWith('el_3_1:')));
+    const visited = lastScene.focus_order.map((move) => move.element_id);
+    assert.deepEqual(visited, [null, 'el_3_4', 'el_3_4', null]);
+    // Units with 1, 2 and 4 featured elements: the last counts as 2, so 15 + 22 + 22 seconds.
+    assert.ok(prompts[0]?.includes('for a 15-59 second video'));
+    const wordLimits = prompts.slice(1).map((prompt) => /at most (\d+) words/.exec(prompt)?.[1]);
+    assert.deepEqual(wordLimits, ['39', '57', '57']);
+  });
+}
 
 function recordedPromptsOf(run: ReferenceRun, stage: PlanStage): string[] {
   return run.calls.filter((call) => call.stage === stage).map((call) => call.prompt);
