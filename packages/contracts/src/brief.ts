@@ -209,7 +209,7 @@ export function readBrief(bytes: Uint8Array): BriefReading {
   }
   const issues = inexactNumbers.map(({ written, read }): BriefIssue => {
     const shownAsWritten = printable(written).slice(1, -1);
-    const message = `The number ${shownAsWritten} cannot be kept exactly (it would read ${read}); round it, or give it as text.`;
+    const message = `The number ${shownAsWritten} cannot be kept exactly (it would read ${read}); round it, or give a fact's value as text.`;
     return { code: 'number_not_exact', message };
   });
   return { status: 'refused', issues };
