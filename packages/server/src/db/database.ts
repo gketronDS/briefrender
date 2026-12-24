@@ -32,6 +32,41 @@ export class ConnectionLostError extends Error {
   }
 }
 
+// PostgreSQL answered, and refused the statement. Its own message, DETAIL, HINT and CONTEXT can
+// all repeat what is in a row, and Node prints every property of an error. So nothing that the
+// server wrote is kept except its short code and two things that come from our own SQL.
+export class StatementRefusedError extends Error {
+  readonly code: string;
+  // The rule that was broken, by the name it has in the migrations.
+  readonly constraint: string | null;
+  // Where in the statement's text the problem is, counted from 1.
+  readonly position: number | null;
+
+  constructor(code: string, constraint: string | null, position: number | null) {
+    super(`The database refused a statement: ${sentenceFor(code)} (${code})`);
+    this.name = 'StatementRefusedError';
+    this.code = code;
+    this.constraint = constraint;
+    this.position = position;
+  }
+}
+
+// The first two characters of a code are its class.
+function sentenceFor(code: string): string {
+  switch (code.slice(0, 2)) {
+    case '22': return 'a value has a form that cannot be stored';
+    case '23': return 'a row breaks a rule of its table';
+    case '25': return 'this transaction does not allow it';
+    case '40': return 'another change got in the way';
+    case '42': return 'it does not fit the tables of this database';
+    case '53': return 'the database has run out of space, memory or connections';
+    case '55': return 'something it needs is in use';
+    case '57': return 'it took too long or was stopped';
+    case 'P0': return 'a rule in the migrations does not allow it';
+    default: return 'it gave no reason that is safe to show';
+  }
+}
+
 // PostgreSQL's code for a statement that waited too long for a lock another transaction holds.
 export function isLockTimeout(error: unknown): boolean {
   return error instanceof Error && 'code' in error && error.code === '55P03';

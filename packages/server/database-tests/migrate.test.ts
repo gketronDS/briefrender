@@ -57,7 +57,7 @@ test('a broken file leaves nothing behind', async () => {
   const migrations = await migrationsFrom({ ...BOTH_FILES, [SECOND]: 'CREATE TABLE second (id integer);\nSELECT no_such_column;' });
   const result = await migrate(testDatabase.database, migrations, clock);
   assert.ok('problem' in result);
-  assert.match(result.problem, /^Migration 0002_second\.sql failed and was not applied: .*no_such_column/);
+  assert.match(result.problem, /^Migration 0002_second\.sql failed and was not applied: .* \(42703\)\. The problem is on line 2\.$/);
   assert.deepEqual(await tableNames(), ['first', 'schema_migrations']);
   assert.deepEqual(await schemaState(testDatabase.database, migrations), { status: 'behind', missing: [SECOND] });
 });

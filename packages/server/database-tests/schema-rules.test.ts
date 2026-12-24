@@ -39,12 +39,12 @@ test('the newest version goes up by one', async () => {
     await sql.query('UPDATE projects SET head_version = 2 WHERE id = $1', [projectId]);
   });
   for (const head of [1, 4]) {
-    await assert.rejects(run('UPDATE projects SET head_version = $1 WHERE id = $2', [head, projectId]), /only goes up by one/);
+    await assert.rejects(run('UPDATE projects SET head_version = $1 WHERE id = $2', [head, projectId]), { constraint: 'head_moves_by_one' });
   }
 });
 
 test('a version out of turn is refused', async () => {
-  await assert.rejects(run(INSERT_VERSION, [WORKSPACE, projectId, 9, randomUUID()]), /version 9 does not follow version 1/);
+  await assert.rejects(run(INSERT_VERSION, [WORKSPACE, projectId, 9, randomUUID()]), { constraint: 'version_is_next' });
 });
 
 test('a deleted version cannot be written again', async () => {
@@ -53,11 +53,11 @@ test('a deleted version cannot be written again', async () => {
     await sql.query('UPDATE projects SET head_version = 2 WHERE id = $1', [projectId]);
     await sql.query('DELETE FROM project_versions WHERE project_id = $1 AND number = 1', [projectId]);
   });
-  await assert.rejects(run(INSERT_VERSION, [WORKSPACE, projectId, 1, randomUUID()]), /version 1 does not follow version 2/);
+  await assert.rejects(run(INSERT_VERSION, [WORKSPACE, projectId, 1, randomUUID()]), { constraint: 'version_is_next' });
 });
 
 test('a project keeps its creation time, and can be renamed', async () => {
-  await assert.rejects(run("UPDATE projects SET created_at = '2020-01-01' WHERE id = $1", [projectId]), /only the name/);
+  await assert.rejects(run("UPDATE projects SET created_at = '2020-01-01' WHERE id = $1", [projectId]), { constraint: 'project_keeps_its_origin' });
   await run("UPDATE projects SET name = 'New name', updated_at = now() WHERE id = $1", [projectId]);
 });
 

@@ -124,6 +124,6 @@ test('a saved version, deck, deck file, object or receipt cannot be changed', as
     mutation_receipts: "UPDATE mutation_receipts SET operation = 'other'",
   };
   for (const [table, change] of Object.entries(changes)) {
-    await assert.rejects(write((sql) => sql.query(change)), { message: `rows in ${table} never change once written` });
+    await assert.rejects(write((sql) => sql.query(change)), { constraint: 'never_changes' }, table);
   }
 });

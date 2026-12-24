@@ -92,10 +92,13 @@ CREATE TABLE mutation_receipts (
   FOREIGN KEY (workspace_id, project_id) REFERENCES projects (workspace_id, id)
 );
 
+-- The code shows no message of PostgreSQL's, because one can repeat row contents. It passes on
+-- the name of the broken rule, so each trigger gives its rule a name, as a constraint has.
+
 -- Saved history is never rewritten. Deleting is not blocked here: F4 will need it.
 CREATE FUNCTION refuse_update() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-  RAISE EXCEPTION 'rows in % never change once written', TG_TABLE_NAME;
+  RAISE EXCEPTION 'rows in % never change once written', TG_TABLE_NAME USING CONSTRAINT = 'never_changes';
 END
 $$;
 CREATE TRIGGER never_changes BEFORE UPDATE ON objects FOR EACH ROW EXECUTE FUNCTION refuse_update();
@@ -112,10 +115,10 @@ CREATE TRIGGER never_changes BEFORE UPDATE ON mutation_receipts FOR EACH ROW EXE
 CREATE FUNCTION check_head_moves_by_one() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   IF NEW.head_version NOT IN (OLD.head_version, OLD.head_version + 1) THEN
-    RAISE EXCEPTION 'the newest version of a project only goes up by one';
+    RAISE EXCEPTION 'the newest version of a project only goes up by one' USING CONSTRAINT = 'head_moves_by_one';
   END IF;
   IF (NEW.workspace_id, NEW.id, NEW.created_at) IS DISTINCT FROM (OLD.workspace_id, OLD.id, OLD.created_at) THEN
-    RAISE EXCEPTION 'only the name, newest version and update time of a project change';
+    RAISE EXCEPTION 'only the name, newest version and update time of a project change' USING CONSTRAINT = 'project_keeps_its_origin';
   END IF;
   RETURN NEW;
 END
@@ -128,7 +131,7 @@ DECLARE
   head integer := (SELECT head_version FROM projects WHERE workspace_id = NEW.workspace_id AND id = NEW.project_id);
 BEGIN
   IF NEW.number <> head + 1 AND NOT (NEW.number = 1 AND head = 1) THEN
-    RAISE EXCEPTION 'version % does not follow version %', NEW.number, head;
+    RAISE EXCEPTION 'version % does not follow version %', NEW.number, head USING CONSTRAINT = 'version_is_next';
   END IF;
   RETURN NEW;
 END

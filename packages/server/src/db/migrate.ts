@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Clock } from '../ports.ts';
-import { ConnectionLostError, isLockTimeout } from './database.ts';
+import { ConnectionLostError, StatementRefusedError, isLockTimeout } from './database.ts';
 import type { Database, SqlRunner } from './database.ts';
 
 export interface Migration {
@@ -92,8 +92,19 @@ async function applyIfMissing(
       return { problem: `Migration ${migration.name} was not applied: another program is still using the database. Try again.` };
     }
     const reason = error instanceof Error ? error.message : String(error);
-    return { problem: `Migration ${migration.name} failed and was not applied: ${reason}` };
+    return { problem: `Migration ${migration.name} failed and was not applied: ${reason}.${placeOf(error, migration)}` };
   }
+}
+
+// PostgreSQL's message would name the problem, but it can repeat row contents; its place in the
+// file is safe to show. Some errors, such as a broken constraint, have no place.
+function placeOf(error: unknown, migration: Migration): string {
+  if (!(error instanceof StatementRefusedError) || error.position === null) {
+    return '';
+  }
+  // PostgreSQL counts whole characters, as spreading the text does; `slice` alone would not.
+  const line = [...migration.sql].slice(0, error.position - 1).join('').split('\n').length;
+  return ` The problem is on line ${line}.`;
 }
 
 async function compareWithApplied(sql: SqlRunner, migrations: readonly Migration[]): Promise<SchemaState> {

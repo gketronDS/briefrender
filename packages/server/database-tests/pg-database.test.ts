@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { after, before, beforeEach, test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { inspect } from 'node:util';
-import { ConnectionLostError, isLockTimeout } from '../src/db/database.ts';
+import { ConnectionLostError, StatementRefusedError, isLockTimeout } from '../src/db/database.ts';
 import type { SqlRunner } from '../src/db/database.ts';
 import { openPgDatabase } from '../src/db/pg-database.ts';
 import { createTestDatabase } from '../src/testing/test-database.ts';
@@ -166,11 +166,37 @@ test('a connection ended during COMMIT says that COMMIT was sent', async () => {
   assert.equal(await savedNotes(), 0); // The pool goes on with a new connection.
 });
 
-test('an error does not repeat what is in the row', async () => {
-  const insertRows = (rows: string) => testDatabase.database.write((sql) => sql.query(`INSERT INTO notes VALUES ${rows}`));
-  const hides = (contents: string) => (error: unknown) => !inspect(error, { showHidden: true }).includes(contents);
-  await assert.rejects(insertRows("(1, 'private words'), (2, NULL)"), hides('Failing row'));
-  await assert.rejects(insertRows("(77123, 'x'), (77123, 'x')"), hides('77123'));
+test('an error holds nothing of what is in the row', async () => {
+  const marker = 'private-words';
+  const { database } = testDatabase;
+  await database.write(async (sql) => {
+    await sql.query("CREATE TABLE rules (id text PRIMARY KEY, owner text REFERENCES rules, size integer CHECK (size < 9), body json, at uuid)");
+    await sql.query('INSERT INTO rules (id) VALUES ($1)', [marker]);
+    await sql.query(`CREATE FUNCTION refuse_row() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN RAISE EXCEPTION 'no %', NEW.id USING DETAIL = NEW.id, HINT = NEW.id; END $$`);
+    await sql.query('CREATE TRIGGER refuse BEFORE UPDATE ON rules FOR EACH ROW EXECUTE FUNCTION refuse_row()');
+  });
+  // The code PostgreSQL gives, the statement, and its values.
+  const refusedStatements: [string, string, unknown[]][] = [
+    ['23505', 'INSERT INTO rules (id) VALUES ($1)', [marker]],
+    ['23503', "INSERT INTO rules (id, owner) VALUES ('a', $1)", [`${marker}-2`]],
+    ['23514', 'INSERT INTO rules (id, size) VALUES ($1, 9)', [`${marker}-3`]],
+    ['23502', 'INSERT INTO rules (id, body) VALUES (NULL, to_json($1::text))', [marker]],
+    ['22P02', "INSERT INTO rules (id, body) VALUES ('b', $1)", [`{"private": "${marker}" oops`]],
+    ['22P02', "INSERT INTO rules (id, at) VALUES ('c', $1)", [marker]],
+    ['22021', 'INSERT INTO rules (id) VALUES ($1)', [`${marker}\0`]],
+    ['P0001', 'UPDATE rules SET size = 1 WHERE id = $1', [marker]],
+    ['42703', `SELECT "${marker}" FROM rules`, []],
+  ];
+  for (const [code, statement, values] of refusedStatements) {
+    await assert.rejects(database.write((sql) => sql.query(statement, values)), (error) => {
+      assert.ok(error instanceof StatementRefusedError);
+      assert.equal(error.code, code);
+      assert.match(error.message, /^The database refused a statement: [A-Za-z ,]+ \([0-9A-Z]{5}\)$/);
+      assert.doesNotMatch(inspect(error, { depth: null, showHidden: true }), /private/);
+      return true;
+    });
+  }
 });
 
 test('waiting for another transaction ends', async () => {

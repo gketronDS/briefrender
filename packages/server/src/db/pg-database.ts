@@ -1,7 +1,7 @@
 // The only file that imports the `pg` driver.
 import { setTimeout as sleep } from 'node:timers/promises';
 import pg from 'pg';
-import { ConnectionLostError } from './database.ts';
+import { ConnectionLostError, StatementRefusedError } from './database.ts';
 import type { Database, SqlRunner } from './database.ts';
 
 const CONNECT_LIMIT_MS = 5_000;
@@ -100,7 +100,7 @@ function watchConnection(client: pg.PoolClient) {
     try {
       return await client.query(text, [...values]);
     } catch (error) {
-      throw isRefusedStatement(error) ? withoutRowContents(error) : noteLoss();
+      throw isRefusedStatement(error) ? safeCopyOf(error) : noteLoss();
     }
   };
   // After a failed statement PostgreSQL answers COMMIT with a rollback and no error. If `work`
@@ -131,10 +131,10 @@ function isRefusedStatement(error: unknown): error is pg.DatabaseError {
   return error instanceof pg.DatabaseError && !closesConnection;
 }
 
-// PostgreSQL's DETAIL line repeats what is in the row, and Node prints every property of an error.
-function withoutRowContents(error: pg.DatabaseError): pg.DatabaseError {
-  delete error.detail;
-  return error;
+// A new error, not the driver's with parts removed: a property that is added later stays out too.
+function safeCopyOf(error: pg.DatabaseError): StatementRefusedError {
+  const position = error.position === undefined ? null : Number(error.position);
+  return new StatementRefusedError(error.code ?? 'XXXXX', error.constraint ?? null, position);
 }
 
 // The driver's own message can hold the host, the port and the user, so only the error's short
