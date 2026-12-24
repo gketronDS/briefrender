@@ -2,7 +2,11 @@
 // spans are kept in memory instead of being sent; no test here opens a connection.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import http from 'node:http';
+import { syncBuiltinESMExports } from 'node:module';
+import { PassThrough, Readable } from 'node:stream';
 import { test } from 'node:test';
+import type { TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import type { ReadableSpan, SpanExporter } from '@opentelemetry/sdk-trace-node';
 import type { Deck } from '../../../packages/contracts/src/deck.ts';
@@ -330,4 +334,76 @@ test('the span limits in the environment do not cut attributes off', () => {
   assert.deepEqual(requestAttributes(limits), complete);
   const generalLimits = { OTEL_ATTRIBUTE_COUNT_LIMIT: '1', OTEL_ATTRIBUTE_VALUE_LENGTH_LIMIT: '3' };
   assert.deepEqual(requestAttributes(generalLimits), complete);
+});
+
+// What the fake server does with each request: answer with this status, or fail with this
+// network error code before any answer.
+type FakeServer = { status: number } | { networkError: string };
+
+// Stands in for http.request, the one call the real exporter sends with, so that no
+// connection is opened. Returns the headers of every request made.
+function fakeHttp(t: TestContext, server: FakeServer): Record<string, string>[] {
+  const headersSeen: Record<string, string>[] = [];
+  const fakeRequest = (_url: URL, options: http.RequestOptions, onResponse: (response: unknown) => void) => {
+    headersSeen.push({ ...(options.headers as Record<string, string>) });
+    const request = Object.assign(new PassThrough(), { setTimeout: () => {}, setHeader: () => {} });
+    request.resume();
+    request.on('end', () => {
+      if ('networkError' in server) {
+        request.emit('error', Object.assign(new Error('fake'), { code: server.networkError }));
+        return;
+      }
+      onResponse(Object.assign(Readable.from([Buffer.from('{}')]), { statusCode: server.status, headers: {} }));
+    });
+    return request;
+  };
+  const requestMock = t.mock.method(http, 'request', fakeRequest as never);
+  // The exporter gets `request` through import('http'), which sees a replaced function only
+  // after this call.
+  syncBuiltinESMExports();
+  t.after(() => {
+    requestMock.mock.restore();
+    syncBuiltinESMExports();
+  });
+  return headersSeen;
+}
+
+// Traces one request with the real exporter and returns what flushTracing says.
+async function flushOneRequest(): Promise<string | null> {
+  const tracing = await startTracing(TRACED_ENV);
+  assert.ok(tracing !== null);
+  await tracing.traceGateway(createFreeStandInGateway()).sendText({
+    stage: 'annotate',
+    label: 'el_1_2',
+    model: 'claude-sonnet-5-5',
+    maxTokens: 10,
+    prompt: 'x',
+  });
+  return flushTracing();
+}
+
+test("another collector's settings neither drop the traces nor add headers to them", async (t) => {
+  const variables = {
+    LANGFUSE_OTEL_MAX_BATCH_SIZE_BYTES: '1',
+    OTEL_EXPORTER_OTLP_HEADERS: 'x-other-service-key=not-real',
+    OTEL_EXPORTER_OTLP_TRACES_HEADERS: 'x-other-traces-key=not-real',
+  };
+  const headersSeen = fakeHttp(t, { status: 200 });
+  Object.assign(process.env, variables);
+  try {
+    assert.equal(await flushOneRequest(), null);
+    // The variables are back once tracing has started.
+    for (const [name, value] of Object.entries(variables)) {
+      assert.equal(process.env[name], value);
+    }
+  } finally {
+    for (const name of Object.keys(variables)) {
+      delete process.env[name];
+    }
+  }
+
+  assert.equal(headersSeen.length, 1);
+  const headerNames = Object.keys(headersSeen[0]!);
+  assert.ok(headerNames.includes('Authorization'));
+  assert.deepEqual(headerNames.filter((name) => name.startsWith('x-other')), []);
 });

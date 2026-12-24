@@ -50,6 +50,11 @@ const VARIABLES_WITHOUT_AN_OPTION = [
   'OTEL_BSP_MAX_QUEUE_SIZE',
   // How long to wait for a batch; too short a time reports a delivered batch as lost.
   'OTEL_BSP_EXPORT_TIMEOUT',
+  // A batch over this size is dropped whole.
+  'LANGFUSE_OTEL_MAX_BATCH_SIZE_BYTES',
+  // Extra headers, often another service's key, that would go to the Langfuse server.
+  'OTEL_EXPORTER_OTLP_HEADERS',
+  'OTEL_EXPORTER_OTLP_TRACES_HEADERS',
 ];
 
 // Names the spans made for model requests, which tells them apart from the step spans.
