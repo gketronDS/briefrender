@@ -121,10 +121,10 @@ function summaryLines(evidence: RepositoryEvidence, requestCount: number): strin
     );
   }
   if (elsewhere.length > 0) {
-    lines.push(`Merged elsewhere, not in ${defaultBranch}: ${elsewhere.length}, into ${branchList(elsewhere)}`);
+    lines.push(`Merged elsewhere, merge commit not in ${defaultBranch}: ${elsewhere.length}, into ${branchList(elsewhere)}`);
   }
   if (reachUnknown.length > 0) {
-    lines.push(`Merged elsewhere, not known whether in ${defaultBranch}: ${reachUnknown.length}, into ${branchList(reachUnknown)}`);
+    lines.push(`Merged elsewhere, not known whether the merge commit is in ${defaultBranch}: ${reachUnknown.length}, into ${branchList(reachUnknown)}`);
   }
   lines.push(`Made ${requestCount} requests to GitHub`);
   return lines;

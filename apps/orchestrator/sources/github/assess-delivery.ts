@@ -11,7 +11,7 @@ export type DeliveryAssessment =
   // Still running, or ended with a result this version does not know.
   | 'delivered_checks_pending'
   | 'delivered_unchecked'
-  // Merged into a branch that is not the default one, and has not reached it.
+  // Merged into a branch that is not the default one, which does not contain the merge commit.
   | 'merged_elsewhere'
   | 'merged_reach_unknown'
   | 'in_progress'
@@ -55,14 +55,14 @@ function countOf(count: number): string {
   return count === 1 ? '1 check' : `${count} checks`;
 }
 
-// Merged, but not known to be in the default branch: nothing is delivered yet, whatever the
-// checks say.
+// Merged, but not known to be in the default branch, whatever the checks say. The sentence
+// speaks of the merge commit only: after a squash or a rebase the content can be there anyway.
 function assessMergedElsewhere(pullRequest: PullRequestEvidence, { defaultBranch, collectedAt }: DeliveryContext): Delivery {
   const merged = `Merged into ${pullRequest.base_branch}${onDay(pullRequest.merged_at, collectedAt)}`;
   if (pullRequest.reached_default_branch === null) {
-    return { assessment: 'merged_reach_unknown', sentence: `${merged}; whether that branch has reached ${defaultBranch} is not known.` };
+    return { assessment: 'merged_reach_unknown', sentence: `${merged}; whether its merge commit is in ${defaultBranch} is not known.` };
   }
-  return { assessment: 'merged_elsewhere', sentence: `${merged}; that branch has not reached ${defaultBranch}.` };
+  return { assessment: 'merged_elsewhere', sentence: `${merged}; its merge commit is not in ${defaultBranch}.` };
 }
 
 interface CheckedCommit {

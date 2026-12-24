@@ -51,8 +51,8 @@ Checks are GitHub's check runs and the older commit statuses together. For a mer
 | --- | --- | --- |
 | `in_progress` | still open | Still in progress; it has not been merged. |
 | `dropped` | closed without being merged | Closed on 12 March without being merged. |
-| `merged_elsewhere` | merged into another branch, and the default branch does not contain it | Merged into feature/part-1 on 12 March; that branch has not reached main. |
-| `merged_reach_unknown` | merged into another branch, and GitHub could not say whether the default branch contains it | Merged into feature/part-1 on 12 March; whether that branch has reached main is not known. |
+| `merged_elsewhere` | merged into another branch, and the default branch does not contain the merge commit | Merged into feature/part-1 on 12 March; its merge commit is not in main. |
+| `merged_reach_unknown` | merged into another branch, and GitHub could not say whether the default branch contains the merge commit | Merged into feature/part-1 on 12 March; whether its merge commit is in main is not known. |
 | `delivered_checks_failing` | in the default branch, but a check did not pass at one of the two commits, or at both | Merged on 12 March, but 1 of its 2 checks did not pass at the merged commit. |
 | `delivered_checks_pending` | in the default branch, but a check was not finished, or its result is not recognised | Merged on 12 March, but 1 of its 2 checks had no result yet at the merged commit. |
 | `delivered_and_checked` | in the default branch, and the checks passed at the merge commit | Merged on 12 March; its 3 checks passed at the merged commit. |
