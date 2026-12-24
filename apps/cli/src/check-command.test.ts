@@ -1,6 +1,6 @@
 // Runs the check command in-process on small job folders.
 import assert from 'node:assert/strict';
-import { chmod, link, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { chmod, link, mkdir, mkdtemp, open, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -246,6 +246,40 @@ test('does not pass on evidence invented for a picture', async () => {
   assert.ok(run.stdout.includes('Evidence differs from deck.json: 1 element (pic).'), run.stdout);
 });
 
+// Writes a file of `pieceCount` equal pieces without ever holding it in memory.
+async function writeInPieces(path: string, start: string, piece: string, pieceCount: number, end: string): Promise<void> {
+  const file = await open(path, 'w');
+  await file.write(start);
+  const block = piece.repeat(10_000);
+  for (let written = 0; written < pieceCount; written += 10_000) {
+    await file.write(block);
+  }
+  await file.write(end);
+  await file.close();
+}
+
+const DECK_START = '{"id":"deck_1","source":{},"units":[],"elements":{"n":{"id":"n","kind":"text","bbox":{"x":0,"y":0,"w":1,"h":1},"content_hash":"h2","text":"';
+
+// From a review: a text of ten million sentences ended in a stack trace after 30 seconds.
+test('refuses a 30 MB deck by its size, before reading it', async () => {
+  const folder = await jobFolder(planJson([SUPPORTED]));
+  await writeInPieces(join(folder, 'deck.json'), DECK_START, 'a. ', 10_000_000, '"}}}');
+  const startedAt = performance.now();
+  const checked = await checkFolder(folder);
+  assert.ok('issue' in checked);
+  assert.equal(checked.issue.code, 'file_too_large');
+  assert.ok(performance.now() - startedAt < 5_000);
+});
+
+test('refuses a deck of too many sentences in one line, before taking evidence from it', async () => {
+  const folder = await jobFolder(planJson([SUPPORTED]));
+  await writeInPieces(join(folder, 'deck.json'), DECK_START, 'a. ', 2_500_000, '"}}}');
+  const checked = await checkFolder(folder);
+  assert.ok('issue' in checked);
+  assert.equal(checked.issue.code, 'too_much_deck_content');
+  assert.match(checked.issue.message, /^The elements of deck\.json that the plan features [^\n]*\.$/);
+});
+
 test('says which compared scenes had no sentence audited', async () => {
   const folder = await jobFolder(planJson([{ text: 'Revenue reached 1,200. The moon is cheese.', refs: ['e:axis:cat0'] }]));
   const run = await check([folder]);
@@ -358,12 +392,14 @@ const REFUSALS: { name: string; plan: unknown; deck?: unknown; code: string; mes
   { name: 'a whole number too large to keep', plan: withNumber('12345678901234567890123'), code: 'file_invalid', message: /\(it holds the whole number 1\.2345678901234568e\+22, which is too large to be kept exactly\)$/ },
   { name: 'a whole number just past the safe range', plan: withNumber('-9007199254740992'), code: 'file_invalid', message: /too large to be kept exactly\)$/ },
   { name: 'extreme nesting', plan: `{"id":${DEEP_JSON}}`, code: 'file_invalid', message: /\(nested more than 100 levels deep\)$/ },
+  // Without the limit, the schema would describe what is wrong with each of them.
+  { name: 'more values than any real plan', plan: `{"scenes":[${'{},'.repeat(400_000)}{}]}`, code: 'file_invalid', message: /\(it holds more than 300000 values\)$/ },
   { name: 'a plan with a field of the wrong type', plan: { ...planJson([]), scenes: 5 }, code: 'file_invalid', message: /\(scenes: .*\)$/ },
   { name: 'a deck that is a list', plan: planJson([]), deck: [], code: 'file_invalid', message: /is not a deck \(\(top level\): .*\)$/ },
   { name: 'a plan for another deck', plan: planJson([], { deck_id: 'x\u001b[31m\u202e' }), code: 'deck_mismatch', message: /from deck "x\\u\{1b\}\[31m\\u\{202e\}", but deck\.json is deck "deck_1"/ },
   { name: 'narration that holds 100,000 numbers', plan: planJson([{ text: '12 '.repeat(100_000) }]), code: 'narration_too_long', message: /^The narration of scene number 1 is longer/ },
   { name: 'too many scenes', plan: planJson(Array<SceneParts>(61).fill(SUPPORTED)), code: 'too_many_scenes', message: /^The plan has 61 scenes/ },
-  { name: 'a file over the size limit', plan: ' '.repeat(MAX_INPUT_BYTES + 1), code: 'file_too_large', message: /is larger than 32 MB$/ },
+  { name: 'a file over the size limit', plan: ' '.repeat(MAX_INPUT_BYTES + 1), code: 'file_too_large', message: /is larger than 8 MB$/ },
 ];
 
 for (const { name, plan, deck, code, message } of REFUSALS) {

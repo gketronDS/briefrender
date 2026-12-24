@@ -8,7 +8,7 @@ import type { EvidenceSpan } from '../../../packages/contracts/src/deck.ts';
 import type { CheckSummary, FactQuestion, NarrationFactCheck, StoredFactCheck, UnsupportedClaim } from '../../../packages/contracts/src/fact-check.ts';
 import { parseVideoPlan } from '../../../packages/contracts/src/video-plan.ts';
 import type { VideoPlan } from '../../../packages/contracts/src/video-plan.ts';
-import { compareEvidenceWithDeck } from '../../orchestrator/director/evidence-comparison.ts';
+import { compareEvidenceWithDeck, findComparisonIssue } from '../../orchestrator/director/evidence-comparison.ts';
 import { closestEvidence, evidenceById } from '../../orchestrator/director/fact-check-claims.ts';
 import { findLimitIssue, findReportIssue } from '../../orchestrator/director/fact-check-limits.ts';
 import type { FactCheckLimitCode } from '../../orchestrator/director/fact-check-limits.ts';
@@ -116,7 +116,7 @@ export async function checkFolder(folder: string): Promise<CheckedPlan | { issue
       'run the plan step again on this folder.';
     return { issue: { code: 'deck_mismatch', message } };
   }
-  const limitIssue = findLimitIssue(plan);
+  const limitIssue = findLimitIssue(plan) ?? findComparisonIssue(plan, deck);
   if (limitIssue !== null) {
     return { issue: limitIssue };
   }

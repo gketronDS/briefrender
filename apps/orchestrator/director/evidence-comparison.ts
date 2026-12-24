@@ -11,7 +11,10 @@ import type { VideoPlan } from '../../../packages/contracts/src/video-plan.ts';
 import { ZERO_USAGE } from '../gateway/model-gateway.ts';
 import type { ModelGateway } from '../gateway/model-gateway.ts';
 import { annotateDeck } from './annotate.ts';
+import { MAX_EVIDENCE_SPANS } from './fact-check-limits.ts';
+import type { FactCheckLimitIssue } from './fact-check-limits.ts';
 import { PlanError } from './plan-errors.ts';
+import { isPlainObject, PYTHON_WHITESPACE } from './python-text.ts';
 
 export interface EvidenceComparison {
   // Elements of the plan that the deck does not have, or whose content or evidence differs.
@@ -19,6 +22,51 @@ export interface EvidenceComparison {
   // Elements whose evidence cannot be judged either way. Always empty today: the plan step
   // gives evidence only from what deck.json holds, so any other evidence differs.
   notComparedElementIds: string[];
+}
+
+// Refuses a deck whose elements would make more evidence than a plan can hold. Run it before
+// compareEvidenceWithDeck, which makes all that evidence. It only counts, and copies nothing.
+export function findComparisonIssue(plan: VideoPlan, deck: Deck): FactCheckLimitIssue | null {
+  let pieceCount = 0;
+  for (const elementId of Object.keys(plan.elements)) {
+    const deckElement = Object.hasOwn(deck.elements, elementId) ? deck.elements[elementId] : undefined;
+    pieceCount += deckElement === undefined ? 0 : countEvidencePieces(deckElement);
+    if (pieceCount > MAX_EVIDENCE_SPANS) {
+      const message =
+        `The elements of deck.json that the plan features hold more than ${MAX_EVIDENCE_SPANS} sentences, table cells and chart values; ` +
+        'split the deck into smaller decks.';
+      return { code: 'too_much_deck_content', message };
+    }
+  }
+  return null;
+}
+
+// About how many pieces of evidence the plan step makes from an element; never too few by
+// more than the two axis labels of a chart.
+function countEvidencePieces(element: VisualElement): number {
+  const cellCount = (element.table ?? []).reduce((total, row) => total + row.length, 0);
+  const chart = element.native_chart ?? {};
+  let chartCount = listLength(chart.categories);
+  for (const series of Array.isArray(chart.series) ? chart.series : []) {
+    chartCount += 1 + (isPlainObject(series) ? listLength(series.values) : 0);
+  }
+  return countSentences(element.text ?? '') + cellCount + chartCount;
+}
+
+function listLength(value: unknown): number {
+  return Array.isArray(value) ? value.length : 0;
+}
+
+// A sentence ends at '.', '!' or '?' with white space after it, as in splitSentences.
+function countSentences(text: string): number {
+  let count = text === '' ? 0 : 1;
+  for (let index = 1; index < text.length; index += 1) {
+    const isAfterEnd = '.!?'.includes(text.charAt(index - 1));
+    if (isAfterEnd && PYTHON_WHITESPACE.test(text.charAt(index))) {
+      count += 1;
+    }
+  }
+  return count;
 }
 
 export async function compareEvidenceWithDeck(plan: VideoPlan, deck: Deck): Promise<EvidenceComparison> {
@@ -45,9 +93,17 @@ function hasSameContent(planElement: VisualElement, deckElement: VisualElement):
   return isSameJson(contentOf(planElement), contentOf(deckElement));
 }
 
+// Piece by piece, stopping at the first difference. Every piece from the deck can repeat one
+// long id or label, so writing them all out at once could need more memory than there is.
 function hasSameEvidence(planEvidence: EvidenceSpan[], deckEvidence: EvidenceSpan[]): boolean {
-  const fieldsOf = ({ id, kind, text, locator }: EvidenceSpan) => ({ id, kind, text, locator });
-  return isSameJson(planEvidence.map(fieldsOf), deckEvidence.map(fieldsOf));
+  if (planEvidence.length !== deckEvidence.length) {
+    return false;
+  }
+  return planEvidence.every((planSpan, index) => {
+    const deckSpan = deckEvidence[index] as EvidenceSpan;
+    const hasSameWords = planSpan.id === deckSpan.id && planSpan.kind === deckSpan.kind && planSpan.text === deckSpan.text;
+    return hasSameWords && isSameJson(planSpan.locator, deckSpan.locator);
+  });
 }
 
 // Equal once written as JSON, which is how the plan got its copy: -0, for one, becomes 0.

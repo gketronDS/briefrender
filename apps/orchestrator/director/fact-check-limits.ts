@@ -30,6 +30,7 @@ export type FactCheckLimitCode =
   | 'table_header_too_long'
   | 'too_much_evidence'
   | 'too_much_to_compare'
+  | 'too_much_deck_content'
   | 'report_too_large';
 
 export interface FactCheckLimitIssue {

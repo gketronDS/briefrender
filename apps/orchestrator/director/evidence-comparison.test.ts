@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { parseDeck } from '../../../packages/contracts/src/deck.ts';
+import type { Deck } from '../../../packages/contracts/src/deck.ts';
 import { parseVideoPlan } from '../../../packages/contracts/src/video-plan.ts';
 import type { VideoPlan } from '../../../packages/contracts/src/video-plan.ts';
 import { FIXTURE_DECK_NAMES } from '../../media-executor/src/testing/fixture-decks.ts';
-import { compareEvidenceWithDeck } from './evidence-comparison.ts';
+import { compareEvidenceWithDeck, findComparisonIssue } from './evidence-comparison.ts';
 import { readInputDeck, readReferenceRun, REFERENCE_SCENARIOS } from './testing/reference-runs.ts';
 
 const SAME = { differingElementIds: [], notComparedElementIds: [] };
@@ -85,3 +87,53 @@ test('evidence on a chart without values differs, since the plan step refuses su
   element.evidence = [];
   assert.deepStrictEqual((await compareEvidenceWithDeck(plan, deck)).differingElementIds, []);
 });
+
+// A deck of these elements, and a plan that copies them with one invented piece of evidence.
+function deckAndPlan(contents: Record<string, unknown>[]): { deck: Deck; plan: VideoPlan } {
+  const elements = Object.fromEntries(contents.map((content, index) => {
+    const id = typeof content.id === 'string' ? content.id : `e${index}`;
+    return [id, { id, bbox: { x: 0, y: 0, w: 1, h: 1 }, content_hash: 'h', ...content }];
+  }));
+  const deck = parseDeck({ id: 'd', source: {}, units: [], elements });
+  const plan = parseVideoPlan({ id: 'p', job_id: 'j', deck_id: 'd', total_duration: 1, scenes: [], elements });
+  for (const element of Object.values(plan.elements)) {
+    element.evidence = [FORGED];
+  }
+  return { deck, plan };
+}
+
+test('refuses elements that make more evidence than a plan can hold, counted over all of them', () => {
+  const contents = [
+    { kind: 'text', text: 'It is 3.5. '.repeat(5000) },
+    { kind: 'table', table: Array(2500).fill(['a', 'b']) },
+    // One piece for each category, each series and each value, and up to two axis labels.
+    { kind: 'chart', native_chart: { categories: Array(5000).fill('c'), series: [{ values: Array(4990).fill(1) }] } },
+  ];
+  const within = deckAndPlan(contents);
+  assert.equal(findComparisonIssue(within.plan, within.deck), null);
+  const over = deckAndPlan([...contents, { kind: 'text', text: 'One. Two. Three. Four. Five. Six. Seven. Eight. Nine.' }]);
+  assert.equal(findComparisonIssue(over.plan, over.deck)?.code, 'too_much_deck_content');
+  // Only the elements the plan copied count.
+  delete over.plan.elements.e3;
+  assert.equal(findComparisonIssue(over.plan, over.deck), null);
+});
+
+test('reads lists and texts of any other type as nothing', () => {
+  const { deck, plan } = deckAndPlan([{ kind: 'chart', native_chart: { categories: 'abc', series: [5, null, { values: 'abc' }] } }]);
+  assert.equal(findComparisonIssue(plan, deck), null);
+});
+
+// Inside the limit, and with one long text that every piece of evidence repeats: written out
+// in full, the evidence would be 18 billion characters.
+const REPEATING_CONTENTS: [name: string, content: Record<string, unknown>][] = [
+  ['a long id', { id: 'i'.repeat(1_000_000), kind: 'text', text: 'a. '.repeat(18_000) }],
+  ['a long label', { kind: 'chart', native_chart: { categories: ['c'.repeat(1_000_000)], series: Array(9_000).fill({ values: [1] }) } }],
+];
+
+for (const [name, content] of REPEATING_CONTENTS) {
+  test(`compares evidence that repeats ${name} without writing it all out`, async () => {
+    const { deck, plan } = deckAndPlan([content]);
+    assert.equal(findComparisonIssue(plan, deck), null);
+    assert.equal((await compareEvidenceWithDeck(plan, deck)).differingElementIds.length, 1);
+  });
+}
