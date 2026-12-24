@@ -88,6 +88,10 @@ export function clipUnreadable(sceneId: string, file: string): VoiceIssue {
   return sceneIssue('clip_unreadable', sceneId, `the length of its audio file ${shorten(file)} cannot be measured; use a sound file whose format matches its name.`);
 }
 
+export function clipCannotBeRead(sceneId: string, file: string, errorCode: string): VoiceIssue {
+  return sceneIssue('clip_unreadable', sceneId, `its audio file ${shorten(file)} cannot be read (${errorCode}); check that you may read it.`);
+}
+
 export function clipNotSupplied(sceneId: string): VoiceIssue {
   return sceneIssue('clip_not_supplied', sceneId, `no audio was supplied; put it in the job folder as voice/${sceneId}.wav, .m4a, .mp3 or .aiff.`);
 }

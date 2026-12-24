@@ -134,10 +134,16 @@ export async function inspectClip(realJobFolder: string, sceneId: string, file: 
   if (resolved === 'outside') {
     return { issue: issues.clipOutsideJobFolder(sceneId, file) };
   }
-  if ((await stat(resolved.path)).size > MAX_CLIP_BYTES) {
-    return { issue: issues.clipTooBig(sceneId, file, MAX_CLIP_BYTES) };
+  try {
+    if ((await stat(resolved.path)).size > MAX_CLIP_BYTES) {
+      return { issue: issues.clipTooBig(sceneId, file, MAX_CLIP_BYTES) };
+    }
+    return { path: resolved.path, sha256: await fileSha256(resolved.path) };
+  } catch (error) {
+    const code = errorCode(error);
+    if (code === null) throw error;
+    return { issue: issues.clipCannotBeRead(sceneId, file, code) };
   }
-  return { path: resolved.path, sha256: await fileSha256(resolved.path) };
 }
 
 async function checkEntry(entry: VoiceEntry, realJobFolder: string, narrations: ReadonlyMap<string, string>): Promise<{ clip: SceneClip } | { issue: VoiceIssue }> {
