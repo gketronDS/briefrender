@@ -1,7 +1,9 @@
 // A traced run through the real director graph and the real Langfuse span processor. The
 // spans are kept in memory instead of being sent; no test here opens a connection.
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import type { ReadableSpan, SpanExporter } from '@opentelemetry/sdk-trace-node';
 import type { Deck } from '../../../packages/contracts/src/deck.ts';
 import { runDirector } from '../director/director-graph.ts';
@@ -265,3 +267,46 @@ test('a server that never answers holds up the end of the run for a limited time
     'The traces could not be sent to http://localhost:3000 (no answer in time). The run itself is not affected.',
   );
 });
+
+const TRACED_RUN_SCRIPT = fileURLToPath(new URL('./testing/traced-stand-in-run.ts', import.meta.url));
+// Far more than a healthy run needs; reached only when the process hangs.
+const CHILD_LIMIT_MS = 20_000;
+
+interface ChildSpan {
+  name: string;
+  attributes: Record<string, unknown>;
+}
+
+// Runs the stand-in, traced, in a process with these extra variables, and returns the spans
+// it delivered. Fails when the process does not end in time or reports a problem.
+function spansDeliveredWith(variables: Record<string, string>): ChildSpan[] {
+  const env = { PATH: process.env.PATH, ...TRACED_ENV, ...variables };
+  const child = spawnSync(process.execPath, [TRACED_RUN_SCRIPT], {
+    env,
+    timeout: CHILD_LIMIT_MS,
+    killSignal: 'SIGKILL',
+    encoding: 'utf8',
+  });
+  assert.equal(child.signal, null, `the run did not end in time with ${JSON.stringify(variables)}`);
+  assert.equal(child.status, 0, child.stderr);
+  const result = JSON.parse(child.stdout) as { problem: string | null; spans: ChildSpan[] };
+  assert.equal(result.problem, null);
+  return result.spans;
+}
+
+// The graph, its four steps, and the charts deck's 11 requests.
+const CHARTS_SPAN_COUNT = 16;
+
+for (const [name, value] of [
+  ['LANGFUSE_FLUSH_AT', '0'],
+  ['LANGFUSE_FLUSH_AT', '-1'],
+  ['LANGFUSE_FLUSH_AT', 'abc'],
+  ['OTEL_BSP_MAX_EXPORT_BATCH_SIZE', '0'],
+  ['OTEL_BSP_MAX_EXPORT_BATCH_SIZE', '-1'],
+  ['OTEL_BSP_MAX_QUEUE_SIZE', '0'],
+  ['OTEL_BSP_EXPORT_TIMEOUT', '1'],
+] as const) {
+  test(`${name}=${value} neither holds up the end of a run nor loses its spans`, () => {
+    assert.equal(spansDeliveredWith({ [name]: value }).length, CHARTS_SPAN_COUNT);
+  });
+}

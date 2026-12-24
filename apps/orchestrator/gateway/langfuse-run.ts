@@ -1,8 +1,9 @@
 // One traced run: the Langfuse exporter, the handler that shows each planning step, and
 // the wrapper that shows each model request under its step.
 //
-// Everything Langfuse's libraries could otherwise take from the environment, and that
-// decides where data goes or what is printed, is set here on purpose.
+// Everything the tracing libraries could otherwise take from the environment, and that
+// decides where data goes, whether it is sent, how long the end of a run takes or what is
+// printed, is set here on purpose.
 import type { BaseCallbackHandler } from '@langchain/core/callbacks/base';
 import { LogLevel, configureGlobalLogger } from '@langfuse/core';
 import { CallbackHandler } from '@langfuse/langchain';
@@ -37,6 +38,20 @@ const SEND_TIMEOUT_SECONDS = 5;
 // The longest the end of a run may wait for its traces.
 export const FLUSH_LIMIT_MS = 10_000;
 
+// Spans wait in memory until this many have ended or this much time has passed (the
+// library's defaults). A batch size of 0 or less makes it loop without end.
+const SPANS_PER_BATCH = 512;
+const BATCH_INTERVAL_SECONDS = 5;
+
+// Variables the libraries read when they are set up and give no option to override. They
+// are hidden for that moment, which leaves the libraries' own defaults.
+const VARIABLES_WITHOUT_AN_OPTION = [
+  // How many spans may wait in memory; 0 drops every one.
+  'OTEL_BSP_MAX_QUEUE_SIZE',
+  // How long to wait for a batch; too short a time reports a delivered batch as lost.
+  'OTEL_BSP_EXPORT_TIMEOUT',
+];
+
 // Names the spans made for model requests, which tells them apart from the step spans.
 const REQUEST_TRACER_NAME = 'briefrender-gateway';
 
@@ -48,18 +63,22 @@ export function startLangfuseRun(settings: LangfuseSettings, exporter?: SpanExpo
   configureGlobalLogger({ level: LogLevel.ERROR });
 
   const runSpans = new RunSpanProcessor();
-  const langfuseProcessor = new LangfuseSpanProcessor({
-    baseUrl: settings.baseUrl,
-    publicKey: settings.publicKey,
-    secretKey: settings.secretKey,
-    timeout: SEND_TIMEOUT_SECONDS,
-    // Media found in a prompt would be uploaded to an address the server chooses, which
-    // may be a host the owner did not name.
-    mediaUploadEnabled: false,
-    // The provider below belongs to this run alone, so every span it makes is ours.
-    shouldExportSpan: () => true,
-    exporter,
-  });
+  const createLangfuseProcessor = () =>
+    new LangfuseSpanProcessor({
+      baseUrl: settings.baseUrl,
+      publicKey: settings.publicKey,
+      secretKey: settings.secretKey,
+      timeout: SEND_TIMEOUT_SECONDS,
+      flushAt: SPANS_PER_BATCH,
+      flushInterval: BATCH_INTERVAL_SECONDS,
+      // Media found in a prompt would be uploaded to an address the server chooses, which
+      // may be a host the owner did not name.
+      mediaUploadEnabled: false,
+      // The provider below belongs to this run alone, so every span it makes is ours.
+      shouldExportSpan: () => true,
+      exporter,
+    });
+  const langfuseProcessor = withVariablesHidden(VARIABLES_WITHOUT_AN_OPTION, createLangfuseProcessor);
   // Order matters: runSpans writes the attributes Langfuse reads before the span is queued.
   const provider = new NodeTracerProvider({ spanProcessors: [runSpans, langfuseProcessor] });
   // Not registered as the process-wide provider: another library that makes OpenTelemetry
@@ -86,6 +105,24 @@ export function startLangfuseRun(settings: LangfuseSettings, exporter?: SpanExpo
       }),
     finish,
   };
+}
+
+// Calls `create` while the named environment variables are unset, then puts them back.
+// `create` runs to its end without a pause, so no other code can see them missing.
+function withVariablesHidden<Created>(names: readonly string[], create: () => Created): Created {
+  const savedValues = names.map((name) => [name, process.env[name]] as const);
+  for (const name of names) {
+    delete process.env[name];
+  }
+  try {
+    return create();
+  } finally {
+    for (const [name, value] of savedValues) {
+      if (value !== undefined) {
+        process.env[name] = value;
+      }
+    }
+  }
 }
 
 // Null when the spans were delivered, otherwise a few words on why not. Never rejects, and
