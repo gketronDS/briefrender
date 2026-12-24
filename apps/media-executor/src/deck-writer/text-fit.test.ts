@@ -31,6 +31,11 @@ test('a space where a line may not break holds the words together', () => {
   assert.equal(countLines('aaa\u00a0aa', box), null);
 });
 
+test('a line is never taken as lower than the 1.2 em that LibreOffice gives every font', () => {
+  assert.equal(regular.lineHeightEm, 1.2); // the font itself declares 1.15
+  assert.ok(findFace('Carlito', 'bold').lineHeightEm > 1.2);
+});
+
 test('characters the font lacks, and marks that stack on others, are named once', () => {
   assert.deepEqual(undrawableCharacters('Zoë → naïve €5', regular), []);
   assert.deepEqual(undrawableCharacters('a😀中😀e\u0301\u200b', regular), ['😀', '中', '\u0301', '\u200b']);

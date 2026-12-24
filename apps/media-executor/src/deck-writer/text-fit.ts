@@ -9,7 +9,7 @@ export type FontStyle = 'regular' | 'bold';
 export interface FontFace {
   family: string;
   style: FontStyle;
-  // Height of one line of text, in em (1 em = the font size).
+  // Height to allow for one line of text, in em (1 em = the font size).
   lineHeightEm: number;
   // Advance width in em, by code point. A character not in the map cannot be used.
   advances: ReadonlyMap<number, number>;
@@ -28,6 +28,10 @@ const SAME_WIDTHS_AS = new Map([
   ['Arial', 'Liberation Sans'],
   ['Calibri', 'Carlito'],
 ]);
+
+// LibreOffice sets the lines of a .pptx 1.2 em apart whatever the font (measured in its
+// pictures); other programs use the height the font declares. The larger one is safe in both.
+const LIBREOFFICE_LINE_HEIGHT_EM = 1.2;
 
 // Kerning and rounding can make a drawn line slightly wider than the sum of its advances.
 const WIDTH_RESERVE = 1.03;
@@ -58,7 +62,8 @@ function loadFaces(): FontFace[] {
         advances.set(firstCodePoint + index, width / face.units_per_em);
       }
     }
-    return { family: face.family, style: face.style, lineHeightEm: face.line_height / face.units_per_em, advances };
+    const lineHeightEm = Math.max(face.line_height / face.units_per_em, LIBREOFFICE_LINE_HEIGHT_EM);
+    return { family: face.family, style: face.style, lineHeightEm, advances };
   });
 }
 

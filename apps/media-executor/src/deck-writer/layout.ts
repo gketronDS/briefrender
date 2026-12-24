@@ -119,9 +119,9 @@ function slideShapes(slide: BriefSlide, subtitle: string | undefined, brand: Bra
       if (slide.points === undefined) {
         return bigHeadingShapes(slide.heading, undefined, undefined, brand);
       }
-      return [...headingShapes(slide.heading, undefined), ...pointShapes(slide.points)];
+      return [...headingShapes(slide.heading, undefined), ...pointShapes(slide.points, brand)];
     case 'points':
-      return [...headingShapes(slide.heading, slide.kicker), ...pointShapes(slide.points)];
+      return [...headingShapes(slide.heading, slide.kicker), ...pointShapes(slide.points, brand)];
     case 'chart':
       return [...headingShapes(slide.heading, slide.kicker), ...chartShapes(slide.chart)];
     case 'code':
@@ -147,9 +147,7 @@ const BIG_HEADING_TOP = 142;
 const BIG_HEADING_MAX_LINES = 3;
 
 function bigHeadingShapes(heading: string, kicker: string | undefined, subtitle: string | undefined, brand: Brand): SlideShape[] {
-  const measure = measureFor(BIG_HEADING_STYLE, CONTENT_WIDTH, brand);
-  const lineCount = Math.min(countLines(heading, measure) ?? 1, BIG_HEADING_MAX_LINES);
-  const headingHeight = Math.ceil(lineCount * measure.face.lineHeightEm * BIG_HEADING_STYLE.sizePt);
+  const headingHeight = textHeight(heading, BIG_HEADING_STYLE, CONTENT_WIDTH, BIG_HEADING_MAX_LINES, brand);
   const headingBox: Box = { x: MARGIN, y: BIG_HEADING_TOP, width: CONTENT_WIDTH, height: headingHeight };
 
   const shapes: SlideShape[] = [{ kind: 'rectangle', name: 'accent bar', box: { x: MARGIN, y: 92, width: 72, height: 6 }, color: 'accent' }];
@@ -166,20 +164,19 @@ function bigHeadingShapes(heading: string, kicker: string | undefined, subtitle:
 
 const POINT_PITCH = 94;
 const POINT_HEIGHT = 70;
+const POINT_MAX_LINES = 2;
 const POINT_MARK_WIDTH = 6;
 const POINT_INDENT = 28;
 
-function pointShapes(points: BriefPoint[]): SlideShape[] {
+function pointShapes(points: BriefPoint[], brand: Brand): SlideShape[] {
   return points.flatMap((point, index) => {
     const name = `point ${index + 1}`;
     const top = CONTENT_TOP + index * POINT_PITCH;
-    const mark: SlideShape = {
-      kind: 'rectangle',
-      name: `${name} mark`,
-      box: { x: MARGIN, y: top, width: POINT_MARK_WIDTH, height: POINT_HEIGHT },
-      color: 'accent',
-    };
     const box: Box = { x: MARGIN + POINT_INDENT, y: top, width: CONTENT_WIDTH - POINT_INDENT, height: POINT_HEIGHT };
+    // The coloured mark beside a point is as tall as the point's lines.
+    const markHeight = textHeight(point.text, POINT_STYLE, box.width, POINT_MAX_LINES, brand);
+    const markBox: Box = { x: MARGIN, y: top, width: POINT_MARK_WIDTH, height: markHeight };
+    const mark: SlideShape = { kind: 'rectangle', name: `${name} mark`, box: markBox, color: 'accent' };
     return [mark, textShape('point', name, point.text, box, POINT_STYLE, point.fact_ids)];
   });
 }
@@ -221,14 +218,14 @@ function chartShapes(chart: BriefChart): SlideShape[] {
   return shapes;
 }
 
-const CODE_PADDING = 12;
+const CODE_PADDING = 10;
 
 function codeShapes(code: Extract<BriefSlide, { kind: 'code' }>['code']): SlideShape[] {
   const shapes: SlideShape[] = [];
   if (code.language !== undefined) {
     shapes.push(textShape('code_language', 'code language', code.language, LABEL_BOX, LABEL_STYLE, code.fact_ids));
   }
-  const top = LABEL_BOX.y + LABEL_BOX.height + 6;
+  const top = LABEL_BOX.y + LABEL_BOX.height + 4;
   const panel: Box = { x: MARGIN, y: top, width: CONTENT_WIDTH, height: CONTENT_BOTTOM - top };
   const codeBox: Box = {
     x: panel.x + CODE_PADDING,
@@ -249,6 +246,14 @@ export function fontFamilyOf(style: TextStyle, brand: Brand): string {
 
 function measureFor(style: TextStyle, widthPt: number, brand: Brand) {
   return { face: findFace(fontFamilyOf(style, brand), style.weight), sizePt: style.sizePt, widthPt };
+}
+
+// The height of the text's lines, but of `maxLines` at most: a longer text is refused later by
+// fitIssues, which sees that it does not fit this height.
+function textHeight(text: string, style: TextStyle, widthPt: number, maxLines: number, brand: Brand): number {
+  const measure = measureFor(style, widthPt, brand);
+  const lineCount = Math.min(countLines(text, measure) ?? 1, maxLines);
+  return Math.ceil(lineCount * measure.face.lineHeightEm * style.sizePt);
 }
 
 function fitIssues(shape: TextShape, place: string, brand: Brand): DeckIssue[] {
