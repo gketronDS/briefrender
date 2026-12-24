@@ -1,0 +1,157 @@
+# From a brief to a deck
+
+A brief is a JSON file: facts, each with its source, and the slides that use them. The `deck` command turns it into a branded PowerPoint file (`.pptx`), and the rest of the pipeline reads that file like any other deck. Nobody has to open PowerPoint, and every claim on a slide can be traced to its source.
+
+```
+npm run cli -- deck <brief.json> --out <deck.pptx> [--brand <brand.json>]
+npm run cli -- decompose <deck.pptx> --out <folder>
+```
+
+`deck` needs no network, no key and no other program. It writes two files: the deck, and `deck-facts.json` beside it. The folder must exist; earlier files with the same names are replaced. Use one folder per deck, because the second file always has the same name.
+
+The exit code is 0 when both files were written, 1 when the brief, the brand or the output cannot be used, and 2 for bad usage. A refused brief writes nothing, and each problem is printed as one sentence with a code.
+
+## The brief
+
+`title`, an optional `subtitle`, 1 to 200 `facts` and 1 to 20 `slides`. The subtitle is shown on the first title slide. The title is stored in the file's properties and is not shown on a slide.
+
+A fact has an `id` (`f` and then 1 to 32 lower-case letters, digits or `_`), a `statement` (up to 300 characters), an optional `value` and a `source`:
+
+| `kind` | Fields |
+| --- | --- |
+| `git_commit` | `sha`, optional `summary` |
+| `pull_request` | `number`, `state` (`open`, `merged` or `closed`), `head_sha`, optional `title` |
+| `test_run` | `command`, `passed`, `failed`, `commit` |
+| `file` | `path` (relative, no `..`), optional `commit`, optional `lines` (`[first, last]`) |
+| `document` | `name`, optional `locator` |
+| `statement` | `by`: a person said so, and code cannot check it again |
+
+The command records sources; it does not check that they are true.
+
+| Slide `kind` | Fields besides `heading` (up to 70 characters) |
+| --- | --- |
+| `title` | optional `kicker` (a short line above the heading, up to 40 characters) |
+| `points` | optional `kicker`, 1 to 3 `points`, each with `text` (up to 90 characters) and `fact_ids` |
+| `chart` | optional `kicker`, `chart`: 2 to 6 `categories` (up to 30 characters) and as many `values` (zero or more), optional `unit`, `fact_ids` |
+| `code` | optional `kicker`, `code`: `text` (up to 12 lines of 80 columns, no tabs), optional `language`, `fact_ids` |
+| `closing` | optional `points` |
+
+Every point, chart and code block must cite at least one fact. Headings, kickers and the subtitle cite none, so keep claims out of them or repeat the claim in a point.
+
+Text sizes are fixed. Text that would not fit is refused, never shrunk, and so is a character the font cannot draw (emoji and scripts other than Latin, Greek and Cyrillic). The bottom 15 % of every slide stays empty, because the video draws captions there.
+
+### Example: a week of pull requests
+
+```json
+{
+  "schema_version": 1,
+  "title": "Checkout team: week of 9 March",
+  "subtitle": "Five pull requests, one still open",
+  "facts": [
+    {
+      "id": "f_retry",
+      "statement": "Pull request 412 adds a retry with a time limit to the payment call.",
+      "source": { "kind": "pull_request", "number": 412, "state": "merged", "head_sha": "9f2c4e1ab07d", "title": "Retry the payment call at most twice" }
+    },
+    {
+      "id": "f_index",
+      "statement": "Pull request 415 adds an index on orders by customer and date.",
+      "source": { "kind": "pull_request", "number": 415, "state": "merged", "head_sha": "17be90c3d5aa", "title": "Index orders by customer and date" }
+    },
+    {
+      "id": "f_refunds",
+      "statement": "Pull request 421 for partial refunds is still open.",
+      "source": { "kind": "pull_request", "number": 421, "state": "open", "head_sha": "c40d77e2f918", "title": "Partial refunds" }
+    },
+    {
+      "id": "f_merged_count",
+      "statement": "Four pull requests were merged this week and one is open.",
+      "value": 4,
+      "source": { "kind": "document", "name": "Pull request list, 9 to 13 March", "locator": "rows 1 to 5" }
+    },
+    {
+      "id": "f_latency",
+      "statement": "Median order lookup took 480 ms before the index and 95 ms after it.",
+      "value": "480 ms to 95 ms",
+      "source": { "kind": "file", "path": "benchmarks/order-lookup.md", "commit": "17be90c3d5aa", "lines": [12, 18] }
+    },
+    {
+      "id": "f_tests",
+      "statement": "The checkout tests pass on the merged code.",
+      "value": 318,
+      "source": { "kind": "test_run", "command": "npm test -- checkout", "passed": 318, "failed": 0, "commit": "5d1e8840bb2c" }
+    },
+    {
+      "id": "f_retry_code",
+      "statement": "The payment call is wrapped by withRetry, with two retries and a 3 second limit.",
+      "source": { "kind": "git_commit", "sha": "9f2c4e1ab07d", "summary": "Retry the payment call at most twice" }
+    },
+    {
+      "id": "f_next",
+      "statement": "Partial refunds are planned to be reviewed on Tuesday.",
+      "source": { "kind": "statement", "by": "The checkout team lead" }
+    }
+  ],
+  "slides": [
+    { "kind": "title", "kicker": "Weekly update", "heading": "Checkout is faster, and payments recover by themselves" },
+    {
+      "kind": "points",
+      "kicker": "Delivered",
+      "heading": "Four pull requests merged",
+      "points": [
+        { "text": "A failed payment call is now retried at most twice (#412)", "fact_ids": ["f_retry", "f_merged_count"] },
+        { "text": "Order lookup uses a new index by customer & date (#415)", "fact_ids": ["f_index"] },
+        { "text": "All 318 checkout tests pass on the merged code", "fact_ids": ["f_tests"] }
+      ]
+    },
+    {
+      "kind": "chart",
+      "kicker": "Result",
+      "heading": "Order lookup: from 480 to 95 milliseconds",
+      "chart": { "categories": ["Before the index", "After the index"], "values": [480, 95], "unit": "Median time in ms", "fact_ids": ["f_latency"] }
+    },
+    {
+      "kind": "code",
+      "kicker": "How it works",
+      "heading": "The payment call gives up after two retries",
+      "code": {
+        "language": "TypeScript",
+        "text": "const receipt = await withRetry(\n  () => payments.charge(order.total),\n  { retries: 2, timeoutMs: 3_000 },\n);\n\nif (receipt.status !== \"paid\") {\n  await orders.markUnpaid(order.id);\n}",
+        "fact_ids": ["f_retry_code"]
+      }
+    },
+    {
+      "kind": "closing",
+      "heading": "Next week",
+      "points": [{ "text": "Partial refunds (#421) are up for review on Tuesday", "fact_ids": ["f_refunds", "f_next"] }]
+    }
+  ]
+}
+```
+
+## The brand
+
+Without `--brand` a plain blue-on-white look is used. A brand file:
+
+```json
+{
+  "name": "Night shift",
+  "colors": { "background": "#101820", "text": "#F4F6F8", "accent": "#F2A33A", "muted": "#9FB0C0" },
+  "font_family": "Inter",
+  "logo": "logo.png"
+}
+```
+
+- `font_family` is one of Liberation Sans (the default), Arial, Carlito, Calibri or Inter. Only these are measured, so only for these can the command tell whether a text fits. The font must be installed where the slide pictures are made.
+- `logo` is a PNG of at most 1 MB and 4000 pixels a side, inside the brand file's folder and not a symbolic link. It is drawn at the top right of every slide.
+
+## Which fact backs which thing on a slide
+
+`deck-facts.json` holds the sha256 of the brief and of the deck, the facts, and one entry per text on a slide: `slide_index`, `shape_id`, `role`, `text` and `fact_ids`. After `decompose`, `linkFactsToDeck(deck, deckFacts)` in `apps/media-executor/src/deck-writer/deck-facts.ts` returns the fact ids of every element in `deck.json`.
+
+It matches on the shape id stored in the file, which `decompose` reports as `source_ref.shape_id`. It never guesses from the text. If the deck was edited or saved again after it was written, the link is refused with the reasons: change the brief and run `deck` again instead of editing the deck.
+
+## Limits
+
+- The files were read with LibreOffice 24.2 only. They have not been opened in PowerPoint or Keynote.
+- The same brief and brand give a byte-identical deck on the same Node version. Another version's zlib may compress differently.
