@@ -1,13 +1,13 @@
 // What render accepts from voice.json, and every hostile or stale one it refuses.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, symlink, truncate, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { toneWav } from '../testing/audio.ts';
 import { voicePlan } from '../testing/voice-plan.ts';
-import { loadVoiceTrack } from './voice-file.ts';
+import { loadVoiceTrack, MAX_CLIP_BYTES } from './voice-file.ts';
 import type { VoiceEntry } from './voice-file.ts';
 import type { VoiceIssue } from './voice-issues.ts';
 
@@ -72,6 +72,43 @@ test('a stale entry is refused and says to run voice again', async () => {
   assert.equal(await codeFor({ scene_id: 'scn_09' }), 'unknown_scene');
   assert.equal(await codeFor({ sha256: 'a'.repeat(64) }), 'clip_changed');
   assert.equal(await codeFor({ file: 'voice/gone.wav' }), 'clip_missing');
+});
+
+test('a path that is not inside the job folder is refused', async () => {
+  for (const file of ['../clip.wav', '/etc/passwd', 'voice/../../clip.wav', 'C:\\clip.wav', '', 'voice//a.wav', 'a\u0000.wav']) {
+    assert.equal(await codeFor({ file }), 'clip_unsafe_path', JSON.stringify(file));
+  }
+});
+
+test('a symlink out of the job folder is refused, and one inside it is not', async () => {
+  const jobFolder = await jobWith(voiceJson({ ...goodEntry, file: 'voice/link.wav' }));
+  const outside = join(scratch, 'outside.wav');
+  await writeFile(outside, clipBytes);
+  await symlink(outside, join(jobFolder, 'voice/link.wav'));
+  assert.equal((await onlyIssue(jobFolder)).code, 'clip_outside_job_folder');
+  await rm(join(jobFolder, 'voice/link.wav'));
+  await symlink('scn_01.wav', join(jobFolder, 'voice/link.wav'));
+  assert.equal((await loadVoiceTrack(jobFolder, plan)).status, 'ready');
+});
+
+test('a file that is not audio by name, or is too big, is refused unread', async () => {
+  assert.equal(await codeFor({ file: 'voice.json' }), 'clip_unsupported');
+  const jobFolder = await jobWith(voiceJson(goodEntry));
+  // A sparse file: large in length, not on disk.
+  await truncate(join(jobFolder, 'voice/scn_01.wav'), MAX_CLIP_BYTES + 1);
+  assert.equal((await onlyIssue(jobFolder)).code, 'clip_too_big');
+});
+
+test('an unusable length is refused', async () => {
+  assert.equal(await codeFor({ duration_ms: 120_001 }), 'audio_too_long');
+  assert.equal(await codeFor({ duration_ms: 9e15 }), 'audio_too_long');
+  for (const durationMs of [0, -5, 1.5, 1e300, null, '500']) {
+    assert.equal(await codeFor({ duration_ms: durationMs }), 'voice_file_invalid', String(durationMs));
+  }
+  for (const literal of ['NaN', 'Infinity', '1e999']) {
+    const text = voiceJson(goodEntry).replace('"duration_ms":500', `"duration_ms":${literal}`);
+    assert.equal((await onlyIssue(await jobWith(text))).code, 'voice_file_invalid', literal);
+  }
 });
 
 test('a voice.json that is not a voice file is refused', async () => {
