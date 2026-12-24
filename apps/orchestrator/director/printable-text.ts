@@ -1,18 +1,22 @@
 // Text that came from a file (an id, a path, narration) may hold terminal control codes or
 // be very long. These helpers make it safe to print on one line.
 
-// What JSON.stringify leaves as it is but a terminal may act on: DEL and the C1 controls,
-// the Unicode line separators, the marks that reverse the reading direction, and U+FEFF.
-const UNSAFE_IN_TERMINAL = /[\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069\ufeff]/g;
+// What JSON.stringify leaves as it is but a terminal may act on or a reader cannot see: DEL and
+// the C1 controls, the Unicode line separators, every format character (\p{Cf}: zero-width
+// characters, direction marks, tag characters, U+FEFF), and every other character that Unicode
+// says to draw as nothing (variation selectors and fillers).
+const UNSAFE_TO_PRINT = /[\u007f-\u009f\u2028\u2029\p{Cf}\p{Default_Ignorable_Code_Point}]/gu;
 
+// One \uXXXX for each UTF-16 unit, as JSON writes a character: two for a tag character.
 function unicodeEscape(character: string): string {
-  return `\\u${character.charCodeAt(0).toString(16).padStart(4, '0')}`;
+  const units = character.split('');
+  return units.map((unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, '0')}`).join('');
 }
 
 // JSON whose every unsafe character is written as \uXXXX. In JSON such characters can stand
 // only inside strings, where the escape means the same character, so the value is unchanged.
 export function printableJson(value: unknown, indent?: number): string {
-  return JSON.stringify(value, null, indent).replace(UNSAFE_IN_TERMINAL, unicodeEscape);
+  return JSON.stringify(value, null, indent).replace(UNSAFE_TO_PRINT, unicodeEscape);
 }
 
 // The first `maxLength` characters, with '…' when some were cut. The loop stops early, so a
