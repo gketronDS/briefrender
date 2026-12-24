@@ -106,3 +106,39 @@ test('checkManifestSpans refuses duplicate scene ids', () => {
   // The exact message: a cue pointing at the second scn_01 would also throw, for another reason.
   assert.throws(() => checkManifestSpans(manifest), /^Error: manifest: scene id scn_01 is used twice$/);
 });
+
+// The sample manifest with a spoken first scene (1.8 s of audio in its 2 s) and a silent second one.
+function manifestWithAudio(): RenderManifest {
+  const manifest = sampleRenderManifest();
+  sceneAt(manifest, 0).audio = { path: 'voice/scn_01.wav', sha256: 'c'.repeat(64), duration_ms: 1800 };
+  manifest.audio_track = { codec: 'aac', sample_rate_hz: 48_000, channels: 1, bitrate_kbps: 192, tail_frames: 6 };
+  return manifest;
+}
+
+test('a manifest with scene audio and an audio track parses and writes back unchanged', () => {
+  const manifest = manifestWithAudio();
+  assert.deepStrictEqual(parseRenderManifest(JSON.parse(JSON.stringify(manifest))), manifest);
+});
+
+test('scene audio longer than 120 seconds, or of no usable length, is refused', () => {
+  for (const durationMs of [120_001, 0, Number.NaN, Infinity]) {
+    const manifest = manifestWithAudio();
+    Object.assign(sceneAt(manifest, 0).audio ?? {}, { duration_ms: durationMs });
+    assert.throws(() => parseRenderManifest(manifest), String(durationMs));
+  }
+});
+
+test('checkManifestSpans refuses audio longer than its scene', () => {
+  const manifest = manifestWithAudio();
+  Object.assign(sceneAt(manifest, 0).audio ?? {}, { duration_ms: 2001 });
+  assert.throws(() => checkManifestSpans(manifest), /^Error: manifest: scene scn_01's audio lasts longer than its 60 frames$/);
+});
+
+test('checkManifestSpans refuses scene audio without a track, and a track without scene audio', () => {
+  const withoutTrack = manifestWithAudio();
+  delete withoutTrack.audio_track;
+  assert.throws(() => checkManifestSpans(withoutTrack), /^Error: manifest: a scene has audio but there is no audio_track$/);
+  const withoutAudio = manifestWithAudio();
+  delete sceneAt(withoutAudio, 0).audio;
+  assert.throws(() => checkManifestSpans(withoutAudio), /^Error: manifest: there is an audio_track but no scene has audio$/);
+});
