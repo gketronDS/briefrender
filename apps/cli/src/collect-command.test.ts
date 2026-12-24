@@ -64,7 +64,7 @@ test('writes the evidence and a summary of what was delivered in what state', as
   assert.equal(
     run.stdout,
     `Collected 6 pull requests from ${REPOSITORY}: 4 merged, 1 open, 1 closed without merging\n` +
-      'Checks of the 4 merged ones that reached main: 1 passed, 1 failing, 1 pending, 1 with no checks\n' +
+      'Checks of the 4 merged ones that reached main: 1 passed, 0 passed only before merging, 1 failing, 1 pending, 1 with no checks\n' +
       'Made 23 requests to GitHub\n' +
       `Wrote ${path}\n`,
   );
@@ -87,7 +87,7 @@ test('counts merges that did not reach the default branch apart, and names their
     if (path.startsWith('/compare/')) return path.includes(commit('5')) ? { status: 502 } : { json: { status: 'behind' } };
     return answer(path);
   });
-  assert.match(run.stdout, /: 5 merged, 0 open, .*\nChecks of the 1 merged one that reached main: 1 passed, 0 failing, 0 pending, 0 with no checks\n/);
+  assert.match(run.stdout, /: 5 merged, 0 open, .*\nChecks of the 1 merged one that reached main: 1 passed, 0 passed only before merging, 0 failing, 0 pending, 0 with no checks\n/);
   assert.ok(run.stdout.includes('\nMerged elsewhere, not in main: 3, into "part-1", "part-\\u202e2"\n'), run.stdout);
   assert.ok(run.stdout.includes('\nMerged elsewhere, not known whether in main: 1, into "old"\n'), run.stdout);
 });

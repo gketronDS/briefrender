@@ -106,7 +106,8 @@ function summaryLines(evidence: RepositoryEvidence, args: CollectArguments, requ
   if (reachedCount > 0) {
     const ones = reachedCount === 1 ? 'one' : 'ones';
     lines.push(
-      `Checks of the ${reachedCount} merged ${ones} that reached ${defaultBranch}: ${count('delivered_and_checked')} passed, ${count('delivered_checks_failing')} failing, ` +
+      `Checks of the ${reachedCount} merged ${ones} that reached ${defaultBranch}: ${count('delivered_and_checked')} passed, ` +
+        `${count('delivered_checked_before_merge')} passed only before merging, ${count('delivered_checks_failing')} failing, ` +
         `${count('delivered_checks_pending')} pending, ${count('delivered_unchecked')} with no checks`,
     );
   }

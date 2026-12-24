@@ -1,10 +1,12 @@
 // What a pull request's recorded state allows anyone to say about it. A pure function of the
 // evidence: the pull request's own title or description never decides the answer.
-import type { CommitChecks, PullRequestEvidence } from '../../../../packages/contracts/src/repository-evidence.ts';
+import type { CheckOutcome, CommitChecks, PullRequestEvidence } from '../../../../packages/contracts/src/repository-evidence.ts';
 import { isFailedOutcome, isUnsettledOutcome } from './summarize-checks.ts';
 
 export type DeliveryAssessment =
   | 'delivered_and_checked'
+  // The checks passed on the pull request's own last commit; none settled the merged result.
+  | 'delivered_checked_before_merge'
   | 'delivered_checks_failing'
   | 'delivered_checks_pending'
   | 'delivered_unchecked'
@@ -41,12 +43,8 @@ function onDay(timestamp: string | null): string {
   return ` on ${date.getUTCDate()} ${MONTHS[date.getUTCMonth()]}`;
 }
 
-// Checks read before the merge do not prove the merged result, so the sentence says which.
-function whereChecked(pullRequest: PullRequestEvidence, checks: CommitChecks): string {
-  return checks.commit === pullRequest.merge_commit
-    ? 'at the merged commit'
-    : 'on the last commit before the merge, not at the merged commit';
-}
+const AT_MERGE = 'at the merged commit';
+const BEFORE_MERGE = 'on the last commit before merging';
 
 function countOf(count: number): string {
   return count === 1 ? '1 check' : `${count} checks`;
@@ -62,32 +60,79 @@ function assessMergedElsewhere(pullRequest: PullRequestEvidence, defaultBranch: 
   return { assessment: 'merged_elsewhere', sentence: `${merged}; that branch has not reached ${defaultBranch}.` };
 }
 
+interface CheckedCommit {
+  checks: CommitChecks;
+  where: string;
+}
+
+// The commits whose checks count. A merge that made no commit of its own has the same checks
+// recorded twice; they are looked at once.
+function checkedCommits({ checks }: PullRequestEvidence): CheckedCommit[] {
+  const { merge_commit: atMerge, head_commit: atHead } = checks;
+  if (atMerge === null) {
+    return [{ checks: atHead, where: BEFORE_MERGE }];
+  }
+  if (atMerge.commit === atHead.commit) {
+    return [{ checks: atMerge, where: AT_MERGE }];
+  }
+  return [{ checks: atMerge, where: AT_MERGE }, { checks: atHead, where: BEFORE_MERGE }];
+}
+
+// '1 of its 2 checks <problem> at the merged commit', for each commit where it is so, or
+// null when it is so at none.
+function describeProblem(commits: CheckedCommit[], hasProblem: (outcome: CheckOutcome) => boolean, problem: string): string | null {
+  const parts: string[] = [];
+  for (const { checks, where } of commits) {
+    const problemCount = checks.runs.filter((run) => hasProblem(run.outcome)).length;
+    if (problemCount > 0) {
+      parts.push(`${problemCount} of its ${countOf(checks.runs.length)} ${problem} ${where}`);
+    }
+  }
+  return parts.length === 0 ? null : parts.join(' and ');
+}
+
+function describePassed(checks: CommitChecks, where: string): string {
+  const all = countOf(checks.runs.length);
+  const passedCount = checks.runs.filter((run) => run.outcome === 'success').length;
+  return passedCount === checks.runs.length
+    ? `its ${all} passed ${where}`
+    : `${passedCount} of its ${all} passed ${where} and the rest were skipped or gave no verdict`;
+}
+
+// Why a pass before the merge says nothing certain about the merged result.
+function describeNothingAtMerge(atMerge: CommitChecks | null): string {
+  if (atMerge === null) {
+    return 'GitHub names no merged commit to look at';
+  }
+  const nothingRan = atMerge.runs.every((run) => run.outcome === 'skipped');
+  return nothingRan ? 'none ran on the merged result' : 'none gave a verdict on the merged result';
+}
+
+// For a change that reached the default branch. The order matters: a failure at either commit
+// outweighs everything, then an unfinished check, and only then does a pass count.
 function assessDelivered(pullRequest: PullRequestEvidence): Delivery {
   const { merge_commit: atMerge, head_commit: atHead } = pullRequest.checks;
-  const checks = atMerge !== null && atMerge.runs.length > 0 ? atMerge : atHead;
   const merged = `Merged${onDay(pullRequest.merged_at)}`;
-  const where = whereChecked(pullRequest, checks);
-  const all = countOf(checks.runs.length);
+  const commits = checkedCommits(pullRequest);
 
-  if (checks.summary === 'failed') {
-    const failedCount = checks.runs.filter((run) => isFailedOutcome(run.outcome)).length;
-    return { assessment: 'delivered_checks_failing', sentence: `${merged}, but ${failedCount} of its ${all} did not pass ${where}.` };
+  const failed = describeProblem(commits, isFailedOutcome, 'did not pass');
+  if (failed !== null) {
+    return { assessment: 'delivered_checks_failing', sentence: `${merged}, but ${failed}.` };
   }
-  if (checks.summary === 'pending') {
-    const unsettledCount = checks.runs.filter((run) => isUnsettledOutcome(run.outcome)).length;
-    return { assessment: 'delivered_checks_pending', sentence: `${merged}, but ${unsettledCount} of its ${all} had no result yet ${where}.` };
+  const unsettled = describeProblem(commits, isUnsettledOutcome, 'had no result yet');
+  if (unsettled !== null) {
+    return { assessment: 'delivered_checks_pending', sentence: `${merged}, but ${unsettled}.` };
   }
-  if (checks.summary === 'none') {
-    const found = checks.runs.length === 0 ? 'no checks were found for it' : 'no check gave a verdict on it';
-    return { assessment: 'delivered_unchecked', sentence: `${merged}; ${found}.` };
+  if (atMerge?.summary === 'passed') {
+    return { assessment: 'delivered_and_checked', sentence: `${merged}; ${describePassed(atMerge, AT_MERGE)}.` };
   }
-
-  const passedCount = checks.runs.filter((run) => run.outcome === 'success').length;
-  const passed =
-    passedCount === checks.runs.length
-      ? `its ${all} passed ${where}`
-      : `${passedCount} of its ${all} passed ${where} and the rest were skipped or gave no verdict`;
-  return { assessment: 'delivered_and_checked', sentence: `${merged}; ${passed}.` };
+  if (atHead.summary === 'passed') {
+    const sentence = `${merged}; ${describePassed(atHead, BEFORE_MERGE)}; ${describeNothingAtMerge(atMerge)}.`;
+    return { assessment: 'delivered_checked_before_merge', sentence };
+  }
+  const nothingFound = commits.every(({ checks }) => checks.runs.length === 0);
+  const found = nothingFound ? 'no checks were found for it' : 'no check gave a verdict on it';
+  return { assessment: 'delivered_unchecked', sentence: `${merged}; ${found}.` };
 }
 
 export function assessDelivery(pullRequest: PullRequestEvidence, context: DeliveryContext): Delivery {
