@@ -2,6 +2,9 @@
 // without a key. Its replies are deterministic and built only from the prompt it is
 // given: it never invents an id, so the plan it produces is valid but plainly not
 // written by a model (the plan's outline says so).
+import { normalizeCaptionText } from '../../../packages/render/src/captions.ts';
+import { loadCaptionFontMetrics, uncoveredCharacters } from '../../../packages/render/src/font-metrics.ts';
+import type { FontMetrics } from '../../../packages/render/src/font-metrics.ts';
 import { ZERO_USAGE } from '../gateway/model-gateway.ts';
 import type { JsonRequest, ModelGateway, ModelReply, TextRequest } from '../gateway/model-gateway.ts';
 import type { NarrationReply } from './narrate.ts';
@@ -13,6 +16,8 @@ export const FREE_STAND_IN_NOTE = 'Written by the free stand-in, not by a model.
 const TEXT_REPLY = 'Summary not written: free stand-in.';
 const OUTLINE_TEXT = 'Free stand-in plan, not written by a model: one scene per slide.';
 const NO_EVIDENCE_SENTENCE = 'This slide has no evidence to quote.';
+// Said, with its citation, in place of evidence that has no drawable character.
+const UNDRAWABLE_TEXT = 'text that captions cannot show';
 // At most this many sentences per scene, one per evidence span.
 const MAX_SENTENCES = 3;
 
@@ -63,10 +68,25 @@ function wordBudgetInPrompt(prompt: string): number {
   return match === null ? 0 : Number(match[1]);
 }
 
+// The text without the characters the caption font cannot draw, because `render` refuses a
+// narration that holds one. The render package decides which those are. A text it can draw is
+// returned exactly as it is; in any other, the spaces left behind become single ones.
+function drawableText(text: string, metrics: FontMetrics): string {
+  // Captions turn every white space into a plain space, so a tab is not a missing character.
+  const captionText = normalizeCaptionText(text);
+  const missing = new Set(uncoveredCharacters(captionText, metrics));
+  if (missing.size === 0) {
+    return text;
+  }
+  const kept = [...captionText].filter((character) => !missing.has(character)).join('');
+  const tidied = normalizeCaptionText(kept);
+  return tidied === '' ? UNDRAWABLE_TEXT : tidied;
+}
+
 // One sentence per evidence span, citing it, for the first three spans. It stops before a
 // sentence that would go over the word budget, but always keeps the first, so a scene with
 // evidence never ends up silent (assembly trims a long narration to the budget anyway).
-function narrationReply(prompt: string): NarrationReply {
+function narrationReply(prompt: string, metrics: FontMetrics): NarrationReply {
   const evidence = evidenceLinesInPrompt(prompt);
   if (evidence.length === 0) {
     return { sentences: [{ text: NO_EVIDENCE_SENTENCE, evidence_refs: [] }] };
@@ -76,7 +96,7 @@ function narrationReply(prompt: string): NarrationReply {
   const sentences: NarrationReply['sentences'] = [];
   let wordCount = 0;
   for (const span of evidence.slice(0, MAX_SENTENCES)) {
-    const text = `The slide shows ${span.text}.`;
+    const text = `The slide shows ${drawableText(span.text, metrics)}.`;
     const sentenceWords = pythonSplitWhitespace(text).length;
     const isFirst = sentences.length === 0;
     if (!isFirst && wordCount + sentenceWords > wordBudget) {
@@ -97,7 +117,10 @@ export function createFreeStandInGateway(): ModelGateway {
     },
 
     async sendJson<T>(request: JsonRequest<T>): Promise<ModelReply<T>> {
-      const reply = request.stage === 'outline' ? outlineReply(request.prompt) : narrationReply(request.prompt);
+      const reply =
+        request.stage === 'outline'
+          ? outlineReply(request.prompt)
+          : narrationReply(request.prompt, await loadCaptionFontMetrics());
       // Parsed with the request's own schema, which also gives the reply the caller's type.
       return { value: request.schema.parse(reply), usage: ZERO_USAGE, fromCache: false };
     },
