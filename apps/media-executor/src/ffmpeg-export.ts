@@ -12,6 +12,7 @@ import { buildFfmpegInvocation, graphFileOptionFor } from '../../../packages/ren
 import type { GraphFileOption } from '../../../packages/render/src/ffmpeg/filter-graph.ts';
 import { lowerManifest } from '../../../packages/render/src/ffmpeg/lower.ts';
 import type { EncoderSettings } from '../../../packages/render/src/ffmpeg/run-plan.ts';
+import { printable } from '../../../packages/render/src/render-issues.ts';
 import { checkFfmpeg, DEFAULT_FFMPEG_TOOLS, exportFailure, ffmpegRunFailure, probeVideo } from './ffmpeg-tools.ts';
 import type { ExportFailure, FfmpegBuild, FfmpegTools, VideoProbe } from './ffmpeg-tools.ts';
 import { runNativeProgram } from './native-program.ts';
@@ -85,30 +86,58 @@ async function checkFont(fontPath: string, manifest: RenderManifest): Promise<Ex
   return exportFailure('font_mismatch', sentence);
 }
 
-// Each scene's picture by its real path, which must be a file inside the job folder's real
+// A job-relative path as its real path, which must be a file inside the job folder's real
 // path. realpath follows symlinks, so a link that leads elsewhere is caught; FFmpeg is then
 // given the real paths checked here.
+async function resolveJobFile(realJobFolder: string, relativePath: string): Promise<{ path: string } | 'missing' | 'outside'> {
+  let realFile: string;
+  try {
+    realFile = await realpath(resolve(realJobFolder, relativePath));
+  } catch {
+    return 'missing';
+  }
+  if (!realFile.startsWith(realJobFolder + sep)) {
+    return 'outside';
+  }
+  const isFile = (await stat(realFile)).isFile();
+  return isFile ? { path: realFile } : 'missing';
+}
+
 async function resolvePictures(jobFolder: string, manifest: RenderManifest): Promise<{ paths: string[] } | ExportFailure> {
   const realJobFolder = await realpath(jobFolder);
   const paths: string[] = [];
   for (const scene of manifest.scenes) {
     const picturePath = scene.picture.path;
-    const missing = exportFailure('picture_missing', `The picture ${picturePath} for scene ${scene.id} is missing from the job folder.`);
-    let realPicture: string;
-    try {
-      realPicture = await realpath(resolve(realJobFolder, picturePath));
-    } catch {
-      return missing;
+    const resolved = await resolveJobFile(realJobFolder, picturePath);
+    if (resolved === 'missing') {
+      return exportFailure('picture_missing', `The picture ${picturePath} for scene ${scene.id} is missing from the job folder.`);
     }
-    if (!realPicture.startsWith(realJobFolder + sep)) {
+    if (resolved === 'outside') {
       const sentence = `The picture ${picturePath} for scene ${scene.id} leads outside the job folder; refusing to read it.`;
       return exportFailure('picture_outside_job_folder', sentence);
     }
-    const isFile = (await stat(realPicture)).isFile();
-    if (!isFile) {
-      return missing;
+    paths.push(resolved.path);
+  }
+  return { paths };
+}
+
+// The clips of the scenes that have audio, in scene order (the order the lowering uses).
+async function resolveClips(jobFolder: string, manifest: RenderManifest): Promise<{ paths: string[] } | ExportFailure> {
+  const realJobFolder = await realpath(jobFolder);
+  const paths: string[] = [];
+  for (const scene of manifest.scenes) {
+    if (scene.audio === undefined) {
+      continue;
     }
-    paths.push(realPicture);
+    const clipName = `The audio ${printable(scene.audio.path)} for scene ${printable(scene.id)}`;
+    const resolved = await resolveJobFile(realJobFolder, scene.audio.path);
+    if (resolved === 'missing') {
+      return exportFailure('audio_missing', `${clipName} is missing from the job folder.`);
+    }
+    if (resolved === 'outside') {
+      return exportFailure('audio_outside_job_folder', `${clipName} leads outside the job folder; refusing to read it.`);
+    }
+    paths.push(resolved.path);
   }
   return { paths };
 }
@@ -135,6 +164,7 @@ interface RunContext {
   build: FfmpegBuild;
   graphOption: GraphFileOption;
   picturePaths: string[];
+  clipPaths: string[];
   workDir: string;
   partialPath: string;
   timeoutMs: number;
@@ -146,6 +176,7 @@ async function runAndKeep(context: RunContext, startedAt: number): Promise<Expor
   const plan = lowerManifest(request.manifest, request.size, request.encoder);
   const paths = {
     picturePaths: context.picturePaths,
+    clipPaths: context.clipPaths,
     fontPath: request.fontPath,
     textDir: workDir,
     graphPath: join(workDir, 'graph.txt'),
@@ -256,7 +287,7 @@ async function checkAndExport(request: ExportRequest, options: ExportOptions): P
   const startedAt = performance.now();
   const tools: FfmpegTools = { ...DEFAULT_FFMPEG_TOOLS, ...options.tools };
 
-  const checked = await checkFfmpeg(tools, request.encoder.encoder);
+  const checked = await checkFfmpeg(tools, request.encoder.encoder, request.manifest.audio_track !== undefined);
   if (checked.status === 'failed') {
     return checked;
   }
@@ -271,6 +302,10 @@ async function checkAndExport(request: ExportRequest, options: ExportOptions): P
   const pictures = await resolvePictures(request.jobFolder, request.manifest);
   if ('status' in pictures) {
     return pictures;
+  }
+  const clips = await resolveClips(request.jobFolder, request.manifest);
+  if ('status' in clips) {
+    return clips;
   }
 
   let workDir: string;
@@ -287,6 +322,7 @@ async function checkAndExport(request: ExportRequest, options: ExportOptions): P
       build: checked.build,
       graphOption: graphOption.option,
       picturePaths: pictures.paths,
+      clipPaths: clips.paths,
       workDir,
       partialPath,
       timeoutMs: options.timeoutMs ?? exportTimeoutMs(request.manifest.total_frames),
