@@ -6,6 +6,7 @@ import { parseArgs } from 'node:util';
 import { parseDeck } from '../../../packages/contracts/src/deck.ts';
 import type { EvidenceSpan } from '../../../packages/contracts/src/deck.ts';
 import type { CheckSummary, FactQuestion, NarrationFactCheck, StoredFactCheck, UnsupportedClaim } from '../../../packages/contracts/src/fact-check.ts';
+import { LONG_TEXT, printableLine, quoted } from '../../../packages/contracts/src/printable-text.ts';
 import { parseVideoPlan } from '../../../packages/contracts/src/video-plan.ts';
 import type { VideoPlan } from '../../../packages/contracts/src/video-plan.ts';
 import { compareEvidenceWithDeck, findComparisonIssue } from '../../orchestrator/director/evidence-comparison.ts';
@@ -13,7 +14,7 @@ import { closestEvidence, evidenceById } from '../../orchestrator/director/fact-
 import { findLimitIssue, findReportIssue } from '../../orchestrator/director/fact-check-limits.ts';
 import type { FactCheckLimitCode } from '../../orchestrator/director/fact-check-limits.ts';
 import { checkPlan } from '../../orchestrator/director/fact-check.ts';
-import { readInputFile, replaceJsonFile, safeText } from './check-files.ts';
+import { readInputFile, replaceJsonFile } from './check-files.ts';
 import type { InputFileCode } from './check-files.ts';
 import { canBeAnswered, checkedScenes, resultLines, summarize } from './check-summary.ts';
 import type { SceneCheck } from './check-summary.ts';
@@ -119,7 +120,7 @@ export async function checkFolder(folder: string): Promise<CheckedPlan | { issue
 
   if (plan.deck_id !== deck.id) {
     const message =
-      `plan.json was made from deck "${safeText(plan.deck_id)}", but deck.json is deck "${safeText(deck.id)}"; ` +
+      `plan.json was made from deck ${quoted(plan.deck_id)}, but deck.json is deck ${quoted(deck.id)}; ` +
       'run the plan step again on this folder.';
     return { issue: { code: 'deck_mismatch', message } };
   }
@@ -161,7 +162,7 @@ function sceneTable(scenes: SceneCheck[]): string[] {
   for (const scene of scenes) {
     const stated = scene.questions.filter((question) => question.correct);
     rows.push([
-      safeText(scene.sceneId),
+      printableLine(scene.sceneId),
       scene.citesEvidence ? '0 (cites evidence)' : String(scene.sentencesAudited),
       String(scene.unsupportedClaims),
       `${stated.length} of ${scene.questions.length}`,
@@ -184,7 +185,7 @@ function claimLines(plan: VideoPlan, claims: UnsupportedClaim[]): string[] {
   const evidence = evidenceById(plan);
   const lines = ['', `Unsupported claims: ${claims.length}, each compared with all ${evidence.size} pieces of evidence in the plan`];
   for (const claim of claims.slice(0, MAX_ITEMS_SHOWN)) {
-    lines.push(`  ${safeText(claim.scene_id)}: "${safeText(claim.claim)}"`);
+    lines.push(`  ${printableLine(claim.scene_id)}: ${quoted(claim.claim, LONG_TEXT)}`);
     lines.push(...closestEvidenceLines(claim.claim, evidence));
   }
   lines.push(...moreLine(claims.length));
@@ -205,7 +206,7 @@ function unstatedFactLines(questions: FactQuestion[]): string[] {
   if (unstated.length > 0) {
     lines.push('', `Facts not stated: ${unstated.length}`);
     for (const { scene_id: sceneId, question, expected } of unstated.slice(0, MAX_ITEMS_SHOWN)) {
-      lines.push(`  ${safeText(sceneId)}: "${safeText(question)}" expects "${safeText(expected)}"`);
+      lines.push(`  ${printableLine(sceneId)}: ${quoted(question, LONG_TEXT)} expects ${quoted(expected, LONG_TEXT)}`);
     }
     lines.push(...moreLine(unstated.length));
   }
@@ -222,6 +223,6 @@ function closestEvidenceLines(claim: string, evidence: ReadonlyMap<string, Evide
     return ['    no evidence shares a word with it'];
   }
   return closest.map(({ span, sharedWords }) => {
-    return `    closest: ${safeText(span.id)} "${safeText(span.text)}" (${sharedWords} of ${claimWords} words)`;
+    return `    closest: ${printableLine(span.id)} ${quoted(span.text, LONG_TEXT)} (${sharedWords} of ${claimWords} words)`;
   });
 }

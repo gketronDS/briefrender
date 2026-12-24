@@ -2,12 +2,12 @@
 // The report itself comes from checkPlan, unchanged. A scene that cites evidence and has no
 // question passes there without a single comparison, so the command must say it.
 import type { CheckFailure, CheckSummary, FactQuestion, NarrationFactCheck } from '../../../packages/contracts/src/fact-check.ts';
+import { printableLine } from '../../../packages/contracts/src/printable-text.ts';
 import type { VideoPlan } from '../../../packages/contracts/src/video-plan.ts';
 import type { EvidenceComparison } from '../../orchestrator/director/evidence-comparison.ts';
 import { claimsToAudit, evidenceById } from '../../orchestrator/director/fact-check-claims.ts';
 import { normalizeForMatching } from '../../orchestrator/director/fact-check-text.ts';
 import { ANSWERED_RATE_TO_PASS } from '../../orchestrator/director/fact-check.ts';
-import { safeText } from './check-files.ts';
 
 // Every id is in the summary in plan.json.
 const MAX_IDS_SHOWN = 20;
@@ -132,7 +132,7 @@ function countOf(count: number, noun: string): string {
 }
 
 function idList(ids: string[]): string {
-  const shown = ids.slice(0, MAX_IDS_SHOWN).map(safeText).join(', ');
+  const shown = ids.slice(0, MAX_IDS_SHOWN).map((id) => printableLine(id)).join(', ');
   const hiddenCount = ids.length - MAX_IDS_SHOWN;
   return hiddenCount > 0 ? `${shown} and ${hiddenCount} more` : shown;
 }

@@ -6,6 +6,7 @@
 import { randomBytes } from 'node:crypto';
 import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { printableJson, quoted } from '../../../packages/contracts/src/printable-text.ts';
 import type { PullRequestEvidence, RepositoryEvidence } from '../../../packages/contracts/src/repository-evidence.ts';
 import { assessDelivery } from '../../orchestrator/sources/github/assess-delivery.ts';
 import type { DeliveryAssessment } from '../../orchestrator/sources/github/assess-delivery.ts';
@@ -18,7 +19,6 @@ import { parseCollectArguments } from './collect-arguments.ts';
 import type { CollectArguments } from './collect-arguments.ts';
 import { findUnwritableOutput } from './output-folder.ts';
 import { fileSystemError } from './plan-files.ts';
-import { escapeInvisible, printable } from './safe-text.ts';
 
 export { COLLECT_USAGE_LINE } from './collect-arguments.ts';
 
@@ -70,7 +70,7 @@ async function writeEvidence(folder: string, evidence: RepositoryEvidence): Prom
   const temporaryPath = `${path}.${randomBytes(6).toString('hex')}.tmp`;
   // Titles are other people's text: escaping keeps the file safe to show in a terminal, and
   // the JSON means exactly the same.
-  const text = `${escapeInvisible(JSON.stringify(evidence, null, 2))}\n`;
+  const text = `${printableJson(evidence, 2)}\n`;
   try {
     await writeFile(temporaryPath, text);
     await rename(temporaryPath, path);
@@ -85,7 +85,7 @@ const MAX_BRANCHES_SHOWN = 5;
 // Up to five branch names, each once. They were written by other people, so they are escaped.
 function branchList(pullRequests: PullRequestEvidence[]): string {
   const names = [...new Set(pullRequests.map((pullRequest) => pullRequest.base_branch))];
-  const shown = names.slice(0, MAX_BRANCHES_SHOWN).map((name) => printable(name)).join(', ');
+  const shown = names.slice(0, MAX_BRANCHES_SHOWN).map((name) => quoted(name)).join(', ');
   const hiddenCount = names.length - MAX_BRANCHES_SHOWN;
   return hiddenCount > 0 ? `${shown} and ${hiddenCount} more` : shown;
 }
