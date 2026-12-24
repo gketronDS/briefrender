@@ -90,8 +90,8 @@ test('counts merges that did not reach the default branch apart, and names their
     return answer(path);
   });
   assert.match(run.stdout, /: 5 merged, 0 open, .*\nChecks of the 1 merged one that reached main: 1 passed, 0 passed only before merging, 0 failing, 0 pending, 0 with no checks\n/);
-  assert.ok(run.stdout.includes('\nMerged elsewhere, not in main: 3, into "part-1", "part-\\u202e2"\n'), run.stdout);
-  assert.ok(run.stdout.includes('\nMerged elsewhere, not known whether in main: 1, into "old"\n'), run.stdout);
+  assert.ok(run.stdout.includes('\nMerged elsewhere, merge commit not in main: 3, into "part-1", "part-\\u202e2"\n'), run.stdout);
+  assert.ok(run.stdout.includes('\nMerged elsewhere, not known whether the merge commit is in main: 1, into "old"\n'), run.stdout);
 });
 
 test('says so when only the newest were read: 30 with a token, and without one as many as always fit', async () => {

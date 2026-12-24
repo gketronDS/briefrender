@@ -95,12 +95,12 @@ const cases: [PullRequestEvidence, string, string][] = [
   [
     pullRequest(['success'], { base_branch: 'feature/part-1', reached_default_branch: false }),
     'merged_elsewhere',
-    'Merged into feature/part-1 on 12 March; that branch has not reached main.',
+    'Merged into feature/part-1 on 12 March; its merge commit is not in main.',
   ],
   [
     pullRequest(['success'], { base_branch: 'feature/part-1', reached_default_branch: null }),
     'merged_reach_unknown',
-    'Merged into feature/part-1 on 12 March; whether that branch has reached main is not known.',
+    'Merged into feature/part-1 on 12 March; whether its merge commit is in main is not known.',
   ],
   [
     pullRequest(['success'], { base_branch: 'feature/part-1', reached_default_branch: true }),
@@ -142,7 +142,7 @@ test('the year is given when it is not the year of the collection', () => {
   assert.equal(sentenceOf(pullRequest([], earlier)), 'Merged on 12 March 2019; no checks were found for it.');
   assert.equal(sentenceOf(pullRequest([], { ...dropped, closed_at: earlier.closed_at })), 'Closed on 12 March 2019 without being merged.');
   const elsewhere = { ...earlier, base_branch: 'old', reached_default_branch: false };
-  assert.equal(sentenceOf(pullRequest([], elsewhere)), 'Merged into old on 12 March 2019; that branch has not reached main.');
+  assert.equal(sentenceOf(pullRequest([], elsewhere)), 'Merged into old on 12 March 2019; its merge commit is not in main.');
   // Both years are UTC years, so a few hours around New Year decide it.
   const newYear = pullRequest([], { merged_at: '2026-12-31T23:59:59Z' });
   assert.match(sentenceOf(newYear, '2027-01-01T00:00:00.000Z'), /31 December 2026/);
