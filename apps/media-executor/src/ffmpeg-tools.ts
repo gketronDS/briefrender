@@ -55,7 +55,7 @@ const FFMPEG_MISSING = 'FFmpeg was not found; install it (for example: sudo apt-
 const FFPROBE_MISSING = 'ffprobe was not found; it comes with FFmpeg, so install FFmpeg or put ffprobe on PATH.';
 
 // The last line of FFmpeg's error output that has text on it, cut to 300 characters.
-function lastErrorLine(stderr: string): string {
+export function lastErrorLine(stderr: string): string {
   const lines = stderr.split('\n').map((line) => line.trim());
   const lastLine = lines.filter((line) => line !== '').at(-1) ?? '(no error output)';
   return lastLine.slice(0, 300);
