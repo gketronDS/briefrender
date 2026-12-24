@@ -3,8 +3,8 @@
 // 1920 x 1080 picture. Sizes are fixed: text is never shrunk to fit.
 //
 // Nothing reaches below 85 % of the slide's height: the video draws captions there.
+import { describeCharacter } from '../../../../packages/contracts/src/brief.ts';
 import type { Brief, BriefChart, BriefPoint, BriefSlide } from '../../../../packages/contracts/src/brief.ts';
-import { describeCharacters } from '../../../../packages/render/src/font-metrics.ts';
 import type { Brand } from './brand.ts';
 import type { DeckIssue } from './deck-issues.ts';
 import { CODE_FONT_FAMILY, countLines, findFace, undrawableCharacters } from './text-fit.ts';
@@ -256,12 +256,21 @@ function textHeight(text: string, style: TextStyle, widthPt: number, maxLines: n
   return Math.ceil(lineCount * measure.face.lineHeightEm * style.sizePt);
 }
 
+// A refusal names at most this many characters, so its sentence stays short.
+const MAX_NAMED_CHARACTERS = 10;
+
+function characterList(characters: string[]): string {
+  const named = characters.slice(0, MAX_NAMED_CHARACTERS).map((character) => describeCharacter(character));
+  const unnamedCount = characters.length - named.length;
+  return named.join(', ') + (unnamedCount > 0 ? ` and ${unnamedCount} more` : '');
+}
+
 function fitIssues(shape: TextShape, place: string, brand: Brand): DeckIssue[] {
   const measure = measureFor(shape.style, shape.box.width, brand);
   const missing = undrawableCharacters(shape.text, measure.face);
   if (missing.length > 0) {
     const family = fontFamilyOf(shape.style, brand);
-    const message = `${place} uses characters that ${family} cannot draw: ${describeCharacters(missing)}; remove or replace them.`;
+    const message = `${place} uses characters that ${family} cannot draw: ${characterList(missing)}; remove or replace them.`;
     return [{ code: 'characters_not_drawable', message }];
   }
   const lineCount = countLines(shape.text, measure);
