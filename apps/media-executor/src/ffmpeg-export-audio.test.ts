@@ -2,16 +2,19 @@
 import assert from 'node:assert/strict';
 import { cp, mkdtemp, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
 import type { RenderManifest } from '../../../packages/contracts/src/render-manifest.ts';
 import { DEFAULT_ENCODER_SETTINGS, OUTPUT_SIZES } from '../../../packages/render/src/ffmpeg/run-plan.ts';
 import { CAPTION_FONT_PATH } from '../../../packages/render/src/font-metrics.ts';
+import { frameAt } from '../../../packages/render/src/frame-at.ts';
 import { exportVideo } from './ffmpeg-export.ts';
 import type { ExportRequest } from './ffmpeg-export.ts';
-import { loudnessByFrame, writeToneClip } from './testing/audio.ts';
+import { checkFfmpeg } from './ffmpeg-tools.ts';
+import { loudnessByFrame, runTestFfmpeg, writeToneClip } from './testing/audio.ts';
+import { writeFakeFfmpeg } from './testing/fake-ffmpeg.ts';
 import { compileMarkerJob, writeMarkerJob } from './testing/marker-job.ts';
-import { assertFfmpegInstalled } from './testing/markers.ts';
+import { assertFfmpegInstalled, decodeGrayFrames, markerEdgeError } from './testing/markers.ts';
 
 await assertFfmpegInstalled();
 
@@ -53,6 +56,21 @@ test('each clip starts on its scene first frame and is over before the tail ends
   }
 });
 
+test('the markers are where frameAt says, within 2 pixels, on both sides of every scene start', async () => {
+  assert.ok(spoken.status === 'exported');
+  const frames = await decodeGrayFrames(spoken.videoPath, SIZE.width, SIZE.height, 1);
+  assert.equal(frames.size, 177);
+  const nearStarts = threeClips.scenes.flatMap((scene) => [scene.first_frame - 1, scene.first_frame]).filter((frame) => frame >= 0);
+  const everyTenth = Array.from({ length: 18 }, (_, index) => index * 10);
+  for (const frameNumber of new Set([...nearStarts, ...everyTenth])) {
+    const view = frameAt(threeClips, frameNumber);
+    const picture = { width: view.picture.width_px, height: view.picture.height_px };
+    const measured = markerEdgeError(frames.get(frameNumber) as Uint8Array, SIZE.width, SIZE.height, view, picture);
+    assert.ok(measured.markersMeasured >= 1, `frame ${frameNumber}: no marker measured`);
+    assert.ok(measured.maxErrorPx <= 2, `frame ${frameNumber}: edge error ${measured.maxErrorPx} px`);
+  }
+});
+
 test('a 440 Hz clip on one scene is loud there and the other scenes are silent', async () => {
   const folder = join(scratch, 'one-tone');
   await cp(job, folder, { recursive: true });
@@ -67,6 +85,26 @@ test('a 440 Hz clip on one scene is loud there and the other scenes are silent',
   assert.ok(Math.min(...loudness.slice(second.first_frame, second.first_frame + 45)) > LOUD);
   assert.ok(Math.max(...loudness.slice(0, second.first_frame - 1)) < SILENT);
   assert.ok(Math.max(...loudness.slice(third.first_frame)) < SILENT);
+});
+
+test('MP3, M4A and AIFF clips are read, stereo included', async () => {
+  const folder = join(scratch, 'formats');
+  await cp(job, folder, { recursive: true });
+  const formatClips = new Map(clips);
+  const targets = [['scn_01', 'voice/a.mp3'], ['scn_02', 'voice/b.m4a'], ['scn_03', 'voice/c.aiff']] as const;
+  for (const [sceneId, path] of targets) {
+    const source = clips.get(sceneId);
+    assert.ok(source !== undefined);
+    await runTestFfmpeg(['-i', `file:${join(folder, source.path)}`, '-ac', '2', '-ar', '44100', `file:${join(folder, path)}`]);
+    formatClips.set(sceneId, { ...source, path });
+  }
+  const manifest = await compileMarkerJob(folder, PLAIN, formatClips);
+  const result = await exportVideo(request(folder, manifest));
+  assert.ok(result.status === 'exported', JSON.stringify(result));
+  const loudness = await loudnessByFrame(result.videoPath);
+  for (const scene of manifest.scenes) {
+    assert.ok(Math.min(...loudness.slice(scene.first_frame + 1, scene.first_frame + 30)) > LOUD, scene.id);
+  }
 });
 
 test('a clip that is missing, or a symlink out of the job folder, is refused', async () => {
@@ -84,4 +122,15 @@ test('a clip that is missing, or a symlink out of the job folder, is refused', a
     code: 'audio_outside_job_folder',
     message: 'The audio "voice/scn_02.wav" for scene "scn_02" leads outside the job folder; refusing to read it. No video was written.',
   });
+});
+
+test('an FFmpeg without the AAC encoder is refused only for a video with audio', async () => {
+  const checks = 'case "$*" in *-encoders*) echo " V....D libx264 x"; exit 0 ;; *) exec "$REAL" "$@" ;; esac';
+  const fake = await writeFakeFfmpeg('exit 99', checks);
+  const tools = { ffmpeg: fake, ffprobe: 'ffprobe' };
+  const withoutAudio = await checkFfmpeg(tools, 'libx264');
+  const withAudio = await checkFfmpeg(tools, 'libx264', true);
+  await rm(dirname(fake), { recursive: true, force: true });
+  assert.equal(withoutAudio.status, 'ready');
+  assert.ok(withAudio.status === 'failed' && withAudio.code === 'encoder_missing' && withAudio.message.includes('no aac encoder'), JSON.stringify(withAudio));
 });
