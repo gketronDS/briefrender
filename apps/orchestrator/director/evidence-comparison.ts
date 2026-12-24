@@ -16,8 +16,8 @@ import { PlanError } from './plan-errors.ts';
 export interface EvidenceComparison {
   // Elements of the plan that the deck does not have, or whose content or evidence differs.
   differingElementIds: string[];
-  // Elements that carry evidence for which the deck has nothing to compare it with, such as
-  // a picture, or a chart whose values are not in the deck.
+  // Elements whose evidence cannot be judged either way. Always empty today: the plan step
+  // gives evidence only from what deck.json holds, so any other evidence differs.
   notComparedElementIds: string[];
 }
 
@@ -30,11 +30,7 @@ export async function compareEvidenceWithDeck(plan: VideoPlan, deck: Deck): Prom
       continue;
     }
     const deckEvidence = await evidenceFromDeck(deck, deckElement);
-    if (deckEvidence === null) {
-      if (planElement.evidence.length > 0) {
-        comparison.notComparedElementIds.push(elementId);
-      }
-    } else if (!hasSameEvidence(planElement.evidence, deckEvidence)) {
+    if (!hasSameEvidence(planElement.evidence, deckEvidence)) {
       comparison.differingElementIds.push(elementId);
     }
   }
@@ -70,20 +66,15 @@ const NO_MODEL: ModelGateway = {
 };
 const UNUSED_SETTINGS = { model: 'none', maxTokens: 1 };
 
-// The evidence the plan step takes from this element, or null when the deck holds nothing to
-// take it from.
-async function evidenceFromDeck(deck: Deck, element: VisualElement): Promise<EvidenceSpan[] | null> {
-  const hasContent = element.text !== null || element.table !== null || element.native_chart !== null || element.evidence.length > 0;
-  if (!hasContent) {
-    return null;
-  }
+// The evidence the plan step takes from this element: none from a picture, and none from a
+// chart it cannot read, because it refuses to plan such a deck.
+async function evidenceFromDeck(deck: Deck, element: VisualElement): Promise<EvidenceSpan[]> {
   try {
     const annotated = await annotateDeck({ ...deck, elements: { [element.id]: element } }, NO_MODEL, UNUSED_SETTINGS);
-    return annotated.elements[element.id]?.evidence ?? null;
+    return annotated.elements[element.id]?.evidence ?? [];
   } catch (error) {
-    // The plan step refuses a chart it cannot read, so it has no evidence for it either.
     if (error instanceof PlanError) {
-      return null;
+      return [];
     }
     throw error;
   }

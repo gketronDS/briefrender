@@ -237,13 +237,13 @@ test('lists at most twenty differing elements', async () => {
   assert.ok(run.stdout.includes(', el19 and 3 more). The check'), run.stdout);
 });
 
-test('reports evidence it cannot compare with the deck, and does not fail for it', async () => {
-  const picture = { ...chartElement(['1,200']), native_chart: null };
-  const folder = await jobFolder(planJson([SUPPORTED], { elements: { ...planElements(), e: picture } }));
-  const run = await check([folder]);
-  assert.equal(run.exitCode, 0, run.stderr);
-  assert.ok(run.stdout.includes('Evidence not compared with deck.json: 1 element, because the deck has no text or values for it.\n'), run.stdout);
-  assert.deepStrictEqual((await storedFactCheck(folder)).summary.elements_not_compared, ['e']);
+test('does not pass on evidence invented for a picture', async () => {
+  const picture = { ...planElements().n, id: 'pic', kind: 'image', text: null };
+  const evidence = [{ id: 'pic:text:0', kind: 'text', text: 'Revenue tripled to 900 billion dollars', locator: {} }];
+  const plan = planJson([{ text: 'Revenue tripled to 900 billion dollars.' }], { elements: { pic: { ...picture, evidence } } });
+  const run = await check([await jobFolder(plan)]);
+  assert.equal(run.exitCode, 1, run.stdout);
+  assert.ok(run.stdout.includes('Evidence differs from deck.json: 1 element (pic).'), run.stdout);
 });
 
 test('says which compared scenes had no sentence audited', async () => {
