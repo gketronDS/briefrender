@@ -53,14 +53,20 @@ testCases([
   ['an id that begins two commits', { kind: 'git_commit', sha: 'ccccccc' }, 'not_compared', 'The commit id ccccccc is too short: it begins more than one commit in the record.'],
 ]);
 
-function testRun(commit: string, failed = 0): FactSource {
-  return { kind: 'test_run', command: 'npm test', passed: 116, failed, commit };
+function testRun(commit: string, failed = 0, passed = 116): FactSource {
+  return { kind: 'test_run', command: 'npm test', passed, failed, commit };
 }
 
 testCases([
   ['a commit whose checks passed', testRun('bbbbbbb'), 'consistent', "The record says the checks at commit bbbbbbb passed. The fact's totals (116 passed, 0 failed) are not in the record and were not compared."],
   ['no failure where the checks failed', testRun('ddddddd1'), 'differs', 'The fact says no test failed at commit ddddddd1, and the record says the checks there did not pass.'],
-  ['a failure where the checks failed', testRun('ddddddd1', 2), 'not_compared', 'The fact says 2 tests failed at commit ddddddd1, and the record says the checks there did not pass; which tests failed is not in the record.'],
+  // A fact that counts a failure is never confirmed, and never contradicted, by the record's checks.
+  ['three failures where the checks passed', testRun('bbbbbbb', 3), 'not_compared', 'The fact counts 3 failed tests at commit bbbbbbb, and the record says the checks there passed; these may be different runs.'],
+  ['exactly one failure where the checks failed', testRun('ddddddd1', 1), 'not_compared', 'The fact counts 1 failed test at commit ddddddd1, and the record says the checks there did not pass; these may be different runs.'],
+  ['a failure where a check is unfinished', testRun('ddddddd2', 1), 'not_compared', 'The fact counts 1 failed test at commit ddddddd2, and the record says the checks there had no final result; these may be different runs.'],
+  ['a failure where there are no checks', testRun('aaaaaaa', 1), 'not_compared', 'The fact counts 1 failed test at commit aaaaaaa, and the record says the checks there gave no verdict; these may be different runs.'],
+  ['no test at all where the checks passed', testRun('bbbbbbb', 0, 0), 'not_compared', 'The fact counts no test at commit bbbbbbb, and the record says the checks there passed; these may be different runs.'],
+  ['no test at all where the checks failed', testRun('ddddddd1', 0, 0), 'not_compared', 'The fact counts no test at commit ddddddd1, and the record says the checks there did not pass; these may be different runs.'],
   ['a commit with an unfinished check', testRun('ddddddd2'), 'not_compared', 'The record has no final result for the checks at commit ddddddd2.'],
   ['a commit without checks', testRun('aaaaaaa'), 'not_compared', 'The record has no check with a verdict at commit aaaaaaa.'],
   ['a commit the record does not know', testRun('1234567'), 'not_compared', 'The record does not know commit 1234567.'],

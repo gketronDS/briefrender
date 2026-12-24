@@ -5,7 +5,7 @@
 import type { Fact, FactSource } from '../../../../packages/contracts/src/brief.ts';
 import type { ComparedFact } from '../../../../packages/contracts/src/facts-record-check.ts';
 import { quoted } from '../../../../packages/contracts/src/printable-text.ts';
-import type { PullRequestEvidence, RepositoryEvidence } from '../../../../packages/contracts/src/repository-evidence.ts';
+import type { ChecksSummary, PullRequestEvidence, RepositoryEvidence } from '../../../../packages/contracts/src/repository-evidence.ts';
 import { assessDelivery } from './assess-delivery.ts';
 import { describeCoverage } from './describe-record.ts';
 import { findCommit, isBeginningOf, listKnownCommits } from './known-commits.ts';
@@ -97,13 +97,21 @@ function compareTestRun({ commit, passed, failed }: SourceOfKind<'test_run'>, { 
   // Pull requests can share a commit. All the checks read there count, so a failure is never hidden.
   const runs = known.places.flatMap((place) => place.checks.runs);
   const where = `at commit ${shortened(commit)}`;
-  switch (summarizeChecks(runs)) {
+  const summary = summarizeChecks(runs);
+  // Such a fact claims no passing run, so checks that passed do not support it. Checks that did
+  // not pass do not support it either: which tests ran, and which failed, is not in the record.
+  if (failed > 0 || passed === 0) {
+    const counted = failed > 0 ? countOfFailedTests(failed) : 'no test';
+    const recorded = `the record says the checks there ${CHECKS_WORDS[summary]}`;
+    return notCompared(`The fact counts ${counted} ${where}, and ${recorded}; these may be different runs.`);
+  }
+  switch (summary) {
     case 'passed': {
       const totals = `The fact's totals (${passed} passed, ${failed} failed) are not in the record and were not compared.`;
       return { outcome: 'consistent', reason: `The record says the checks ${where} passed. ${totals}` };
     }
     case 'failed':
-      return compareWithFailedChecks(failed, where);
+      return { outcome: 'differs', reason: `The fact says no test failed ${where}, and the record says the checks there did not pass.` };
     case 'pending':
       return notCompared(`The record has no final result for the checks ${where}.`);
     case 'none':
@@ -111,13 +119,15 @@ function compareTestRun({ commit, passed, failed }: SourceOfKind<'test_run'>, { 
   }
 }
 
-function compareWithFailedChecks(failedTests: number, where: string): Comparison {
-  const recorded = 'and the record says the checks there did not pass';
-  if (failedTests === 0) {
-    return { outcome: 'differs', reason: `The fact says no test failed ${where}, ${recorded}.` };
-  }
-  const tests = failedTests === 1 ? '1 test' : `${failedTests} tests`;
-  return notCompared(`The fact says ${tests} failed ${where}, ${recorded}; which tests failed is not in the record.`);
+const CHECKS_WORDS: Record<ChecksSummary, string> = {
+  passed: 'passed',
+  failed: 'did not pass',
+  pending: 'had no final result',
+  none: 'gave no verdict',
+};
+
+function countOfFailedTests(count: number): string {
+  return count === 1 ? '1 failed test' : `${count} failed tests`;
 }
 
 function comparePullRequest(source: SourceOfKind<'pull_request'>, { evidence, knownCommits }: RepositoryRecord): Comparison {

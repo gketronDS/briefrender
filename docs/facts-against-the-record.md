@@ -25,7 +25,7 @@ Each fact gets one line and one outcome. What is compared depends on the kind of
 | `agrees` | a pull request is in the record with the same state and the same head commit |
 | `differs` | the record says something else: another state, another head commit, or failed checks at a commit where the fact says no test failed |
 | `not in the record` | the record does not list that pull request |
-| `consistent` | the record knows the commit and nothing in it speaks against the fact, but it does not hold all that the fact says |
+| `consistent` | the record knows the commit, and what it says there fits the fact, but it does not hold all that the fact says |
 | `not compared` | the record has nothing to compare the fact with |
 
 An example of each:
@@ -41,7 +41,7 @@ f_quote: not compared. A person said so ("A. Person"); the record cannot confirm
 By kind of source:
 
 - **`pull_request`**: `agrees`, `differs` or `not in the record`. Another head commit usually means that the pull request changed after the fact was written, but a typing mistake looks the same. When a merged one agrees, the record's own sentence follows, because "merged" does not say that the change reached the default branch or that its checks passed.
-- **`test_run`**: `differs` when the fact says no test failed and a check at that commit did not pass; `consistent` when the checks there passed. With no checks, unfinished checks or an unknown commit it is `not compared`. So is a fact that reports failed tests where the checks failed too.
+- **`test_run`**: for a fact that counts at least one passed test and no failed one, `consistent` when the checks at that commit passed, and `differs` when one of them did not pass. With no checks, unfinished checks or an unknown commit it is `not compared`. A fact that counts a failed test, or no test at all, is always `not compared`: the line shows what both sides say, and they may be about different runs.
 - **`git_commit`**: `consistent` when it is the head or merge commit of a pull request in the record, else `not compared`.
 - **`file`, `document`, `statement`**: always `not compared`.
 
@@ -77,7 +77,7 @@ Exit code 0 does not mean that every fact was confirmed: read the counts. A `dec
 
 - **It trusts the record.** Nothing in `repository-evidence.json` is signed, so somebody who edits the file changes the answer.
 - **It does not read the wording of a fact.** A fact whose statement says "all customers use it" and whose source is a merged pull request agrees, because only the source is compared.
-- **Test totals, files, documents and what people said are not in the record.** A fact that says 116 tests passed is `consistent` when the checks at that commit passed, whatever the number is. That holds even if the fact also counts failed tests; the line shows both totals.
+- **Test totals, files, documents and what people said are not in the record.** A fact that says 116 tests passed is `consistent` when the checks at that commit passed, whatever the number is.
 - **It does not know which repository the brief means.** A brief names no repository. A record of another one shows up as facts that differ or are not in the record.
 - **A record goes stale.** It describes one moment, which the result names. Run `collect` again for a newer one.
 
