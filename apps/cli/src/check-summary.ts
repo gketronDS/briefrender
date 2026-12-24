@@ -121,11 +121,10 @@ function verdict(summary: CheckSummary): string {
   if (summary.failures.length > 0) {
     return 'not passed';
   }
-  if (summary.scenes_not_compared.length === 0) {
-    return 'passed';
-  }
-  const facts = `${summary.questions_answered} of ${summary.questions_asked} facts stated`;
-  return `passed for ${summary.scenes_compared} of ${countOf(summary.scenes, 'scene')} (no unsupported claim; ${facts})`;
+  // Never the bare word "passed": a reader would take it for "the numbers were verified".
+  const isPartial = summary.scenes_not_compared.length > 0;
+  const where = isPartial ? ` in the ${summary.scenes_compared} of ${countOf(summary.scenes, 'scene')} compared` : '';
+  return `no unsupported claim found by word matching${where}. This check does not verify numbers, labels or years.`;
 }
 
 function countOf(count: number, noun: string): string {

@@ -112,7 +112,7 @@ test('a supported plan passes, and only fact_check changes in plan.json', async 
     'scn_01  2               0            1 of 1',
     '',
     'Facts stated by the narration: 1 of 1 (100%; 70% needed)',
-    'Fact check: passed',
+    'Fact check: no unsupported claim found by word matching. This check does not verify numbers, labels or years.',
     `Wrote ${join(folder, 'plan.json')}`,
     '',
   ].join('\n'));
@@ -162,13 +162,13 @@ async function storedFactCheck(folder: string) {
 
 const CITED_WRONG_NUMBER: SceneParts = { text: 'Churn fell to 900 percent.', refs: ['n:text:0'] };
 
-test('never says a bare "passed" when some scenes were not compared', async () => {
+test('never says "passed" when some scenes were not compared', async () => {
   const folder = await jobFolder(planJson([SUPPORTED, { ...CITED_WRONG_NUMBER, id: 'cited' }, { text: 'Thank you.', id: 'short' }]));
   const run = await check([folder]);
   assert.equal(run.exitCode, 0, run.stderr);
-  assert.ok(!run.stdout.includes('Fact check: passed\n'), run.stdout);
+  assert.ok(!run.stdout.includes('passed'), run.stdout);
   const expected = [
-    'Fact check: passed for 1 of 3 scenes (no unsupported claim; 1 of 1 facts stated)',
+    'Fact check: no unsupported claim found by word matching in the 1 of 3 scenes compared. This check does not verify numbers, labels or years.',
     'Not compared: 2 of 3 scenes (cited, short). A wrong number there is not detected by this check.',
   ];
   assert.ok(run.stdout.includes(`${expected.join('\n')}\n`), run.stdout);
