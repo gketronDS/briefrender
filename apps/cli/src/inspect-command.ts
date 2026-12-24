@@ -209,7 +209,7 @@ function idList(ids: string[]): string {
   if (ids.length === 0) {
     return 'nothing';
   }
-  const shown = ids.slice(0, MAX_IDS_PER_SCENE).map(printableLine).join(', ');
+  const shown = ids.slice(0, MAX_IDS_PER_SCENE).map((id) => printableLine(id)).join(', ');
   const notShown = ids.length - MAX_IDS_PER_SCENE;
   return notShown > 0 ? `${shown} and ${notShown} more` : shown;
 }
