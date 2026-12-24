@@ -1,13 +1,19 @@
 // The voice command in-process, and render with the voice.json it writes. Needs FFmpeg.
 import assert from 'node:assert/strict';
-import { cp, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
+import { parseRenderManifest } from '../../../packages/contracts/src/render-manifest.ts';
+import type { RenderManifest } from '../../../packages/contracts/src/render-manifest.ts';
+import { probeAudio, DEFAULT_FFMPEG_TOOLS } from '../../media-executor/src/ffmpeg-tools.ts';
+import { loudnessByFrame, toneWav } from '../../media-executor/src/testing/audio.ts';
 import { writeFakeSay } from '../../media-executor/src/testing/fake-say.ts';
 import { writeMarkerJob } from '../../media-executor/src/testing/marker-job.ts';
-import { assertFfmpegInstalled } from '../../media-executor/src/testing/markers.ts';
+import { frameAt } from '../../../packages/render/src/frame-at.ts';
+import { assertFfmpegInstalled, decodeGrayFrames, markerEdgeError } from '../../media-executor/src/testing/markers.ts';
 import type { CliIo } from './cli.ts';
+import { RENDER_USAGE_LINE, runRenderCommand } from './render-command.ts';
 import { runVoiceCommand, VOICE_USAGE_LINE } from './voice-command.ts';
 import type { VoiceTools } from './voice-command.ts';
 
@@ -40,12 +46,93 @@ async function run(command: (io: CliIo) => Promise<number>): Promise<CommandRun>
 }
 
 const voice = (argv: string[], tools?: VoiceTools): Promise<CommandRun> => run((io) => runVoiceCommand(argv, io, { tools }));
+const render = (folder: string, ...flags: string[]): Promise<CommandRun> => run((io) => runRenderCommand([folder, '--size', '720p', ...flags], io));
+
+async function readManifest(folder: string): Promise<RenderManifest> {
+  return parseRenderManifest(JSON.parse(await readFile(join(folder, 'manifest.json'), 'utf8')));
+}
 
 async function editJson(path: string, change: (value: any) => void): Promise<void> {
   const value = JSON.parse(await readFile(path, 'utf8'));
   change(value);
   await writeFile(path, JSON.stringify(value));
 }
+
+// The marker plan with odd planned lengths, and a narration in all three scenes.
+async function oddLengths(folder: string): Promise<void> {
+  await editJson(join(folder, 'plan.json'), (plan) => {
+    plan.scenes[0].duration = 1.777;
+    plan.scenes[1].duration = 2.041;
+    plan.scenes[2].duration = 1.013;
+    plan.scenes[2].narration.text = 'The end.';
+  });
+}
+
+test('silence end to end: voice, then a video with an AAC track timed from the clips', async () => {
+  const folder = await freshJob();
+  await oddLengths(folder);
+  const spoken = await voice([folder, '--driver', 'silence']);
+  assert.equal(spoken.exitCode, 0, spoken.stderr);
+  assert.equal(spoken.stdout, `Voice (silence): 3 scenes with narration, 3 made, 0 unchanged, 4.83 s of audio\nWrote ${join(folder, 'voice.json')}\n`);
+  const rendered = await render(folder, '--no-burned-captions');
+  assert.equal(rendered.exitCode, 0, rendered.stderr);
+  assert.ok(rendered.stdout.includes('Voice: 3 of 3 scenes with narration have audio\n'), rendered.stdout);
+  const manifest = await readManifest(folder);
+  // ceil(1777 * 30 / 1000) + 6, and so on.
+  assert.deepStrictEqual(manifest.scenes.map((scene) => scene.frame_count), [54 + 6, 62 + 6, 31 + 6]);
+  assert.deepStrictEqual(manifest.scenes.map((scene) => scene.timing_source), ['measured_audio', 'measured_audio', 'measured_audio']);
+  const audio = await probeAudio(join(folder, 'video.mp4'), DEFAULT_FFMPEG_TOOLS, 60_000);
+  assert.ok(audio.status === 'probed' && audio.probe.codec === 'aac');
+  assert.ok(Math.abs(audio.probe.durationSeconds - manifest.total_frames / 30) <= 1 / 30);
+  // The last frame before each scene and its first frame show what the manifest says: scene 2
+  // ends zoomed in and scene 3 starts on the whole slide, so one frame off would be seen.
+  const frames = await decodeGrayFrames(join(folder, 'video.mp4'), 1280, 720, 1);
+  assert.equal(frames.size, manifest.total_frames);
+  for (const scene of manifest.scenes) {
+    for (const frameNumber of [scene.first_frame - 1, scene.first_frame, scene.first_frame + 1].filter((frame) => frame >= 0)) {
+      const view = frameAt(manifest, frameNumber);
+      const measured = markerEdgeError(frames.get(frameNumber) as Uint8Array, 1280, 720, view, { width: view.picture.width_px, height: view.picture.height_px });
+      assert.ok(measured.markersMeasured >= 1 && measured.maxErrorPx <= 2, `frame ${frameNumber}: ${JSON.stringify(measured)}`);
+    }
+  }
+  const report = JSON.parse(await readFile(join(folder, 'render-report.json'), 'utf8'));
+  assert.deepStrictEqual(report.audio, { codec: 'aac', sample_rate_hz: 48_000, channels: 1, bitrate_kbps: 192, clip_count: 3 });
+  const again = await voice([folder, '--driver', 'silence']);
+  assert.ok(again.stdout.startsWith('Voice (silence): 3 scenes with narration, 0 made, 3 unchanged, '), again.stdout);
+});
+
+test('a supplied recording is heard, and a scene with no narration keeps its planned length', async () => {
+  const folder = await freshJob();
+  await mkdir(join(folder, 'voice'));
+  await writeFile(join(folder, 'voice/scn_01.wav'), toneWav(440, 1000));
+  await writeFile(join(folder, 'voice/scn_02.wav'), toneWav(0, 1000));
+  assert.equal((await voice([folder, '--driver', 'files'])).exitCode, 0);
+  const rendered = await render(folder);
+  assert.equal(rendered.exitCode, 0, rendered.stderr);
+  const manifest = await readManifest(folder);
+  assert.deepStrictEqual(manifest.scenes.map((scene) => [scene.frame_count, scene.timing_source]), [[36, 'measured_audio'], [36, 'measured_audio'], [30, 'plan_estimate']]);
+  const loudness = await loudnessByFrame(join(folder, 'video.mp4'));
+  assert.ok(Math.min(...loudness.slice(0, 29)) > 0.1);
+  assert.ok(Math.max(...loudness.slice(33)) < 0.001);
+});
+
+test('--no-voice ignores voice.json, even an unusable one', async () => {
+  const folder = await freshJob();
+  await writeFile(join(folder, 'voice.json'), 'NaN');
+  const refused = await render(folder);
+  assert.equal(refused.exitCode, 1);
+  assert.equal(
+    refused.stderr,
+    'Cannot render: 1 problem(s) found. Nothing was written.\n  voice.json is not a voice file (not valid JSON); run the voice command again, or render with --no-voice.\n',
+  );
+  const silent = await render(folder, '--no-voice');
+  assert.equal(silent.exitCode, 0, silent.stderr);
+  const manifest = await readManifest(folder);
+  assert.equal(manifest.total_frames, 240);
+  assert.ok(!('audio_track' in manifest) && !silent.stdout.includes('Voice:'));
+  const audio = await probeAudio(join(folder, 'video.mp4'), DEFAULT_FFMPEG_TOOLS, 60_000);
+  assert.ok(audio.status === 'failed' && audio.message === 'the file has no audio stream');
+});
 
 test('say uses --voice, or else the voice the plan names', async () => {
   const folder = await freshJob();
@@ -86,4 +173,5 @@ test('usage errors exit 2', async () => {
     const bad = await voice(argv);
     assert.deepStrictEqual([bad.exitCode, bad.stderr], [2, `${VOICE_USAGE_LINE}\n`], JSON.stringify(argv));
   }
+  assert.ok(RENDER_USAGE_LINE.endsWith(' [--no-voice]'));
 });
