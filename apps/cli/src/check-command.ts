@@ -5,15 +5,17 @@ import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { parseDeck } from '../../../packages/contracts/src/deck.ts';
 import type { EvidenceSpan } from '../../../packages/contracts/src/deck.ts';
-import type { NarrationFactCheck, UnsupportedClaim } from '../../../packages/contracts/src/fact-check.ts';
+import type { CheckSummary, NarrationFactCheck, StoredFactCheck, UnsupportedClaim } from '../../../packages/contracts/src/fact-check.ts';
 import { parseVideoPlan } from '../../../packages/contracts/src/video-plan.ts';
 import type { VideoPlan } from '../../../packages/contracts/src/video-plan.ts';
-import { claimsToAudit, closestEvidence, evidenceById } from '../../orchestrator/director/fact-check-claims.ts';
+import { closestEvidence, evidenceById } from '../../orchestrator/director/fact-check-claims.ts';
 import { findLimitIssue, findReportIssue } from '../../orchestrator/director/fact-check-limits.ts';
 import type { FactCheckLimitCode } from '../../orchestrator/director/fact-check-limits.ts';
-import { ANSWERED_RATE_TO_PASS, checkPlan } from '../../orchestrator/director/fact-check.ts';
+import { checkPlan } from '../../orchestrator/director/fact-check.ts';
 import { readInputFile, replaceJsonFile, safeText } from './check-files.ts';
 import type { InputFileCode } from './check-files.ts';
+import { checkedScenes, resultLines, summarize } from './check-summary.ts';
+import type { SceneCheck } from './check-summary.ts';
 import type { CliIo } from './cli.ts';
 import { fileSystemError, planJsonPath } from './plan-files.ts';
 
@@ -42,6 +44,8 @@ export interface CheckIssue {
 interface CheckedPlan {
   plan: VideoPlan;
   report: NarrationFactCheck;
+  scenes: SceneCheck[];
+  summary: CheckSummary;
 }
 
 // argv is what follows 'check'. A blank folder or an unknown option is bad usage (null).
@@ -72,8 +76,8 @@ export async function runCheckCommand(argv: string[], io: CliIo): Promise<number
     return EXIT_FAILED;
   }
 
-  const { plan, report } = checked;
-  const lines = [...sceneTable(plan, report), ...claimLines(plan, report.unsupported_claims), ...resultLines(report)];
+  const { plan, report, scenes, summary } = checked;
+  const lines = [...sceneTable(scenes), ...claimLines(plan, report.unsupported_claims), ...resultLines(scenes, summary)];
   for (const line of lines) {
     io.stdout.write(`${line}\n`);
   }
@@ -82,7 +86,7 @@ export async function runCheckCommand(argv: string[], io: CliIo): Promise<number
   // Today a report with an unsupported claim never passes, so --strict adds nothing yet. It
   // states the caller's demand, and keeps it if the pass rule is ever relaxed.
   const strictFailure = args.strict && report.unsupported_claims.length > 0;
-  return report.passed && !strictFailure ? EXIT_OK : EXIT_FAILED;
+  return summary.failures.length === 0 && !strictFailure ? EXIT_OK : EXIT_FAILED;
 }
 
 // Reads both files, checks the plan and writes the report into plan.json. A refused input
@@ -117,13 +121,17 @@ export async function checkFolder(folder: string): Promise<CheckedPlan | { issue
     return { issue: reportIssue };
   }
 
+  const scenes = checkedScenes(plan, report);
+  const summary = summarize(scenes, report);
+  const storedReport: StoredFactCheck = { ...report, summary };
+
   // The JSON read from the file is written back with only `fact_check` replaced: every other
   // key and value stays, unknown keys too, and no default is filled in. The text is written
   // anew, so spacing, the spelling of a number (5.0 becomes 5, digits past the 17th are
   // dropped) and the place of keys that are whole numbers can change, and of a key that
   // appears twice only the last value was read. `revision` counts edits to the plan and a check is not one: the reference
   // also saves a new report under the same revision.
-  const planJson = { ...(planRead.raw as Record<string, unknown>), fact_check: report };
+  const planJson = { ...(planRead.raw as Record<string, unknown>), fact_check: storedReport };
   try {
     await replaceJsonFile(planPath, planJson);
   } catch (error) {
@@ -131,22 +139,18 @@ export async function checkFolder(folder: string): Promise<CheckedPlan | { issue
     if (fileError === null) throw error;
     return { issue: { code: 'plan_unwritable', message: `Cannot write output: ${planPath} (${fileError.code})` } };
   }
-  return { plan, report };
+  return { plan, report, scenes, summary };
 }
 
-function sceneTable(plan: VideoPlan, report: NarrationFactCheck): string[] {
-  const evidence = evidenceById(plan);
+function sceneTable(scenes: SceneCheck[]): string[] {
   const rows = [['Scene', 'Claims checked', 'Unsupported', 'Facts stated']];
-  for (const scene of plan.scenes) {
-    const { citesEvidence, claims } = claimsToAudit(scene, evidence);
-    const unsupported = report.unsupported_claims.filter((claim) => claim.scene_id === scene.id);
-    const questions = report.questions.filter((question) => question.scene_id === scene.id);
-    const stated = questions.filter((question) => question.correct);
+  for (const scene of scenes) {
+    const stated = scene.questions.filter((question) => question.correct);
     rows.push([
-      safeText(scene.id),
-      citesEvidence ? '0 (cites evidence)' : String(claims.length),
-      String(unsupported.length),
-      `${stated.length} of ${questions.length}`,
+      safeText(scene.sceneId),
+      scene.citesEvidence ? '0 (cites evidence)' : String(scene.sentencesAudited),
+      String(scene.unsupportedClaims),
+      `${stated.length} of ${scene.questions.length}`,
     ]);
   }
   return alignedRows(rows);
@@ -183,18 +187,4 @@ function closestEvidenceLines(claim: string, evidence: ReadonlyMap<string, Evide
   return closest.map(({ span, sharedWords }) => {
     return `    closest: ${safeText(span.id)} "${safeText(span.text)}" (${sharedWords} of ${claimWords} words)`;
   });
-}
-
-function resultLines(report: NarrationFactCheck): string[] {
-  const questionCount = report.questions.length;
-  const statedCount = report.questions.filter((question) => question.correct).length;
-  const neededPercent = ANSWERED_RATE_TO_PASS * 100;
-  const lines = [''];
-  if (questionCount > 0) {
-    // Rounded down, so that 69.9% is never shown as the 70% that would pass.
-    const statedPercent = Math.floor((statedCount * 100) / questionCount);
-    lines.push(`Facts stated by the narration: ${statedCount} of ${questionCount} (${statedPercent}%; ${neededPercent}% needed)`);
-  }
-  lines.push(`Fact check: ${report.passed ? 'passed' : 'not passed'}`);
-  return lines;
 }
