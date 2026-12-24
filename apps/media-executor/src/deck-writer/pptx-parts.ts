@@ -16,6 +16,9 @@ const NAMESPACES =
   'xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"';
 const OFFICE_RELATIONSHIPS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 const PACKAGE_RELATIONSHIPS = 'http://schemas.openxmlformats.org/package/2006/relationships';
+// The namespace of docProps/core.xml. The relationship that points at that part has a type
+// with nearly the same name, which is not a namespace.
+const CORE_PROPERTIES_NAMESPACE = 'http://schemas.openxmlformats.org/package/2006/metadata/core-properties';
 const PRESENTATION_TYPES = 'application/vnd.openxmlformats-officedocument.presentationml';
 // The fixed creation time that keeps two runs byte-identical (the zip's own fixed date).
 const FIXED_TIMESTAMP = '1980-01-01T00:00:00Z';
@@ -252,7 +255,7 @@ function coreProperties(title: string, subtitle: string | undefined): string {
   const subject = subtitle === undefined ? '' : `<dc:subject>${escapeXml(subtitle)}</dc:subject>`;
   const timestamp = (name: string) => `<dcterms:${name} xsi:type="dcterms:W3CDTF">${FIXED_TIMESTAMP}</dcterms:${name}>`;
   return (
-    `${XML_DECLARATION}<cp:coreProperties xmlns:cp="${PACKAGE_RELATIONSHIPS}/metadata/core-properties" ` +
+    `${XML_DECLARATION}<cp:coreProperties xmlns:cp="${CORE_PROPERTIES_NAMESPACE}" ` +
     'xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">' +
     `<dc:title>${escapeXml(title)}</dc:title>${subject}<dc:creator>briefrender</dc:creator>${timestamp('created')}${timestamp('modified')}</cp:coreProperties>`
   );
