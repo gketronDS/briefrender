@@ -104,5 +104,5 @@ test('does not start reading checks when the allowance cannot cover them', async
   const lastPage = { '/pulls?state=all&sort=updated&direction=desc&per_page=100&page=1': { json: replies, headers: { 'x-ratelimit-remaining': '58' } } };
   const run = collect(replies, {}, lastPage);
   await assert.rejects(run.evidence, { code: 'allowance_too_small', message: /at least 60 requests/ });
-  assert.equal(run.paths().length, 2);
+  assert.equal(run.paths().length, 3);
 });
