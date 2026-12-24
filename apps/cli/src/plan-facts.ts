@@ -2,6 +2,7 @@
 // gives the planner the elements that show at least one fact, so narration can cite them.
 // The record is optional: without one, or with one that cannot be used, planning goes on as
 // it does for any other deck.
+import { lstat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Deck } from '../../../packages/contracts/src/deck.ts';
 import { linkFactsToDeck, parseDeckFacts } from '../../media-executor/src/deck-writer/deck-facts.ts';
@@ -44,13 +45,25 @@ function ignoreRecord(settings: PlanSettings, reason: string, io: CliIo): PlanSe
   return settings;
 }
 
+// Opening a link to a missing file gives the same error as opening nothing at all, so the name
+// itself is looked up: lstat does not follow the link.
+async function isLink(path: string): Promise<boolean> {
+  try {
+    return (await lstat(path)).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
 // The record, null when the folder has none, or the reason it cannot be read.
 async function readRecord(folder: string): Promise<DeckFacts | string | null> {
-  const reading = await readFileSafely(join(folder, DECK_FACTS_FILE), { maxBytes: MAX_RECORD_BYTES });
+  const recordPath = join(folder, DECK_FACTS_FILE);
+  const reading = await readFileSafely(recordPath, { maxBytes: MAX_RECORD_BYTES });
   if (reading.status === 'failed') {
     if (reading.reason === 'too_large') return `it is larger than ${MAX_RECORD_BYTES / 1_000_000} MB.`;
     if (reading.reason === 'not_a_file') return 'it is not an ordinary file.';
-    return reading.reason.errorCode === 'ENOENT' ? null : `it cannot be read (${reading.reason.errorCode}).`;
+    if (reading.reason.errorCode !== 'ENOENT') return `it cannot be read (${reading.reason.errorCode}).`;
+    return (await isLink(recordPath)) ? 'it is a link to a file that does not exist.' : null;
   }
   try {
     return parseDeckFacts(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(reading.bytes)));
