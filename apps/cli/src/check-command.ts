@@ -19,6 +19,7 @@ import { canBeAnswered, checkedScenes, resultLines, summarize } from './check-su
 import type { SceneCheck } from './check-summary.ts';
 import type { CliIo } from './cli.ts';
 import { fileSystemError, planJsonPath } from './plan-files.ts';
+import { withPlanLock } from './plan-lock.ts';
 
 export const CHECK_USAGE_LINE = 'Usage: npm run cli -- check <folder> [--strict]';
 
@@ -71,7 +72,13 @@ export async function runCheckCommand(argv: string[], io: CliIo): Promise<number
     return EXIT_USAGE;
   }
 
-  const checked = await checkFolder(args.folder);
+  // Held from the first read to the rename, so an edit made meanwhile cannot be overwritten.
+  const locked = await withPlanLock(args.folder, () => checkFolder(args.folder));
+  if (!locked.ok) {
+    io.stderr.write(`${locked.issue.message}\n`);
+    return EXIT_FAILED;
+  }
+  const checked = locked.value;
   if ('issue' in checked) {
     io.stderr.write(`${checked.issue.message}\n`);
     return EXIT_FAILED;
@@ -96,7 +103,7 @@ export async function runCheckCommand(argv: string[], io: CliIo): Promise<number
 }
 
 // Reads both files, checks the plan and writes the report into plan.json. A refused input
-// leaves plan.json as it was. Exported so that a test can read the refusal's code.
+// leaves plan.json as it was. The caller holds the plan lock. Exported so that a test can read the refusal's code.
 export async function checkFolder(folder: string): Promise<CheckedPlan | { issue: CheckIssue }> {
   const deckRead = await readInputFile(join(folder, 'deck.json'), 'deck', 'a deck', parseDeck, { willBeWrittenBack: false });
   if ('issue' in deckRead) {
