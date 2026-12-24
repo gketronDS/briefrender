@@ -6,8 +6,8 @@
 // anything inside it, so a wrapper placed further in would never see cached replies, nor
 // requests the guard refused before sending. Outermost also means exactly one span per
 // request a stage makes, whatever happens inside.
-import { SpanStatusCode } from '@opentelemetry/api';
-import type { Span, Tracer } from '@opentelemetry/api';
+import { SpanStatusCode, context } from '@opentelemetry/api';
+import type { Context, Span, Tracer } from '@opentelemetry/api';
 import {
   GatewayError,
   type JsonRequest,
@@ -38,10 +38,14 @@ export const SPAN_ATTRIBUTE = {
 export interface TracingOptions {
   // Attach the prompt and the reply text. Off unless asked for: they carry the deck's text.
   includeContent?: boolean;
+  // Asked at each request for the span it belongs under (the planning step now running).
+  // Without it, the request goes under OpenTelemetry's active span, if there is one.
+  parentContext?: () => Context;
 }
 
 export function withTracing(inner: ModelGateway, tracer: Tracer, options: TracingOptions = {}): ModelGateway {
   const includeContent = options.includeContent === true;
+  const parentContext = options.parentContext ?? (() => context.active());
 
   function startSpan(request: TextRequest): Span {
     const attributes = {
@@ -51,7 +55,7 @@ export function withTracing(inner: ModelGateway, tracer: Tracer, options: Tracin
       [SPAN_ATTRIBUTE.model]: request.model,
       [SPAN_ATTRIBUTE.maxTokens]: request.maxTokens,
     };
-    const span = tracer.startSpan(`briefrender.${request.stage}`, { attributes });
+    const span = tracer.startSpan(`briefrender.${request.stage}`, { attributes }, parentContext());
     if (includeContent) {
       span.setAttribute(SPAN_ATTRIBUTE.prompt, request.prompt);
     }

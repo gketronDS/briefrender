@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { SpanStatusCode } from '@opentelemetry/api';
+import { ROOT_CONTEXT, SpanStatusCode, trace } from '@opentelemetry/api';
 import { InMemorySpanExporter, NodeTracerProvider, SimpleSpanProcessor } from '@opentelemetry/sdk-trace-node';
 import type { ReadableSpan } from '@opentelemetry/sdk-trace-node';
 import * as z from 'zod';
@@ -171,4 +171,14 @@ test('a model with no price is traced without a cost, and the reply still arrive
 
   assert.equal(reply.value, REPLY);
   assert.equal(onlySpan(spans()).attributes['briefrender.cost_usd'], undefined);
+});
+
+test('the parent is asked for at each request', async () => {
+  const { tracer, spans } = memoryTracer();
+  const step = tracer.startSpan('step');
+  const parentContext = () => trace.setSpan(ROOT_CONTEXT, step);
+
+  await withTracing(fakeGateway(), tracer, { parentContext }).sendText(TEXT_REQUEST);
+
+  assert.equal(onlySpan(spans()).parentSpanContext?.spanId, step.spanContext().spanId);
 });
