@@ -1,6 +1,153 @@
+// Runs the check command in-process on small job folders.
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
-import { safeText } from './check-files.ts';
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, test } from 'node:test';
+import { readReferenceRun } from '../../orchestrator/director/testing/reference-runs.ts';
+import { CHECK_USAGE_LINE, checkFolder, parseCheckArguments, runCheckCommand } from './check-command.ts';
+import { MAX_INPUT_BYTES, safeText } from './check-files.ts';
+import type { CliIo } from './cli.ts';
+
+const scratch = await mkdtemp(join(tmpdir(), 'briefrender-check-test-'));
+after(() => rm(scratch, { recursive: true, force: true }));
+
+const DECK = { id: 'deck_1', source: {}, units: [], elements: {} };
+
+interface SceneParts {
+  text: string;
+  refs?: string[];
+  id?: string;
+}
+
+// One element with one labelled number and one sentence; every scene features it.
+function planJson(scenes: SceneParts[], extra: Record<string, unknown> = {}): Record<string, unknown> {
+  const evidence = [
+    { id: 'e:0', kind: 'series', text: '1,200', locator: { label: 'Revenue', period: 2019 } },
+    { id: 'e:1', kind: 'text', text: 'Churn fell below two percent', locator: {} },
+  ];
+  return {
+    revision: 4,
+    id: 'plan_1',
+    job_id: 'j',
+    deck_id: 'deck_1',
+    total_duration: 5,
+    scenes: scenes.map(({ text, refs = [], id }, index) => ({
+      id: id ?? `scn_0${index + 1}`, source_unit_id: 'u', element_ids: ['e'], narration: { text, evidence_refs: refs }, duration: 5, mood: 'calm',
+    })),
+    elements: { e: { id: 'e', kind: 'chart', bbox: { x: 0, y: 0, w: 1, h: 1 }, content_hash: 'h', evidence } },
+    notes: ['kept'],
+    ...extra,
+  };
+}
+
+const SUPPORTED: SceneParts = { text: 'Revenue reached 1,200. Churn fell below two percent.' };
+const UNSUPPORTED: SceneParts = { text: 'Our churn moon is cheese.' };
+
+let folderCount = 0;
+// `deck` and `plan` are JSON values, or the exact text of the file; null leaves the file out.
+async function jobFolder(plan: unknown, deck: unknown = DECK): Promise<string> {
+  folderCount += 1;
+  const folder = join(scratch, `job-${folderCount}`);
+  await mkdir(folder);
+  for (const [fileName, content] of [['deck.json', deck], ['plan.json', plan]] as const) {
+    if (content !== null) {
+      await writeFile(join(folder, fileName), typeof content === 'string' ? content : JSON.stringify(content));
+    }
+  }
+  return folder;
+}
+
+async function check(argv: string[]): Promise<{ exitCode: number; stdout: string; stderr: string }> {
+  let stdout = '';
+  let stderr = '';
+  const io: CliIo = { stdout: { write: (text: string) => (stdout += text) }, stderr: { write: (text: string) => (stderr += text) } };
+  const exitCode = await runCheckCommand(argv, io);
+  return { exitCode, stdout, stderr };
+}
+
+async function readPlan(folder: string): Promise<Record<string, unknown>> {
+  return JSON.parse(await readFile(join(folder, 'plan.json'), 'utf8')) as Record<string, unknown>;
+}
+
+test('reads its arguments and refuses bad usage', async () => {
+  assert.deepStrictEqual(parseCheckArguments(['job']), { folder: 'job', strict: false });
+  assert.deepStrictEqual(parseCheckArguments(['--strict', 'job']), { folder: 'job', strict: true });
+  for (const argv of [[], [' '], ['a', 'b'], ['job', '--other'], ['job', '--strict=yes']]) {
+    assert.equal(parseCheckArguments(argv), null, argv.join(' '));
+  }
+  assert.deepStrictEqual(await check([]), { exitCode: 2, stdout: '', stderr: `${CHECK_USAGE_LINE}\n` });
+});
+
+test('too few stated facts fail without any unsupported claim', async () => {
+  const folder = await jobFolder(planJson([{ text: 'Hello there.', refs: ['e:0'] }]));
+  const run = await check([folder]);
+  assert.equal(run.exitCode, 1);
+  assert.ok(run.stdout.includes('Facts stated by the narration: 0 of 1 (0%; 70% needed)\nFact check: not passed\n'), run.stdout);
+});
+
+test('gives the same report when it is run again', async () => {
+  const folder = await jobFolder(planJson([SUPPORTED, UNSUPPORTED]));
+  await check([folder]);
+  const first = await readPlan(folder);
+  await check([folder]);
+  assert.deepStrictEqual(await readPlan(folder), first);
+});
+
+test('checks a plan the reference made', async () => {
+  const { video_plan: plan } = await readReferenceRun('charts', 'standard');
+  const folder = await jobFolder(plan, { ...DECK, id: (plan as { deck_id: string }).deck_id });
+  const run = await check([folder]);
+  assert.equal(run.exitCode, 1, run.stderr);
+  assert.ok(run.stdout.includes('Facts stated by the narration: 2 of 21 (9%; 70% needed)'), run.stdout);
+});
+
+const DEEP_JSON = `${'['.repeat(100_000)}${']'.repeat(100_000)}`;
+const withNumber = (text: string) => JSON.stringify(planJson([SUPPORTED])).replace('"total_duration":5', `"total_duration":${text}`);
+
+const REFUSALS: { name: string; plan: unknown; deck?: unknown; code: string; message: RegExp }[] = [
+  { name: 'no deck.json', plan: planJson([]), deck: null, code: 'file_unreadable', message: /^Cannot read deck: .*deck\.json \(ENOENT\)$/ },
+  { name: 'no plan.json', plan: null, code: 'file_unreadable', message: /^Cannot read plan: .*plan\.json \(ENOENT\)$/ },
+  { name: 'text that is not JSON', plan: '{"id": \u001b[31m', code: 'file_invalid', message: /is not a video plan \(not valid JSON\)$/ },
+  { name: 'NaN', plan: withNumber('NaN'), code: 'file_invalid', message: /\(not valid JSON\)$/ },
+  { name: 'an infinite number', plan: withNumber('1e999'), code: 'file_invalid', message: /\(it holds a number that is too large\)$/ },
+  { name: 'extreme nesting', plan: `{"id":${DEEP_JSON}}`, code: 'file_invalid', message: /\(nested more than 100 levels deep\)$/ },
+  { name: 'a plan with a field of the wrong type', plan: { ...planJson([]), scenes: 5 }, code: 'file_invalid', message: /\(scenes: .*\)$/ },
+  { name: 'a deck that is a list', plan: planJson([]), deck: [], code: 'file_invalid', message: /is not a deck \(\(top level\): .*\)$/ },
+  { name: 'a plan for another deck', plan: planJson([], { deck_id: 'x\u001b[31m\u202e' }), code: 'deck_mismatch', message: /from deck "x\\u\{1b\}\[31m\\u\{202e\}", but deck\.json is deck "deck_1"/ },
+  { name: 'narration that holds 100,000 numbers', plan: planJson([{ text: '12 '.repeat(100_000) }]), code: 'narration_too_long', message: /^The narration of scene number 1 is longer/ },
+  { name: 'too many scenes', plan: planJson(Array<SceneParts>(61).fill(SUPPORTED)), code: 'too_many_scenes', message: /^The plan has 61 scenes/ },
+  { name: 'a file over the size limit', plan: ' '.repeat(MAX_INPUT_BYTES + 1), code: 'file_too_large', message: /is larger than 32 MB$/ },
+];
+
+for (const { name, plan, deck, code, message } of REFUSALS) {
+  test(`refuses ${name} in one line and leaves the folder as it was`, async () => {
+    const folder = await jobFolder(plan, deck === undefined ? DECK : deck);
+    const filesBefore = await readdir(folder);
+    const planBefore = plan === null ? null : await readFile(join(folder, 'plan.json'));
+
+    const checked = await checkFolder(folder);
+    assert.ok('issue' in checked);
+    assert.equal(checked.issue.code, code);
+    assert.match(checked.issue.message, message);
+    const run = await check([folder]);
+    assert.deepStrictEqual(run, { exitCode: 1, stdout: '', stderr: `${checked.issue.message}\n` });
+
+    assert.deepStrictEqual(await readdir(folder), filesBefore);
+    if (planBefore !== null) {
+      assert.ok(planBefore.equals(await readFile(join(folder, 'plan.json'))));
+    }
+  });
+}
+
+test('refuses a device or a folder in place of a file, without reading it', async () => {
+  const deviceFolder = await jobFolder(null);
+  await symlink('/dev/zero', join(deviceFolder, 'plan.json'));
+  assert.match((await check([deviceFolder])).stderr, /plan\.json is not a file\n$/);
+  const nestedFolder = await jobFolder(null);
+  await mkdir(join(nestedFolder, 'plan.json'));
+  assert.match((await check([nestedFolder])).stderr, /plan\.json is not a file\n$/);
+});
 
 test('safeText cuts long text and escapes what a terminal would act on', () => {
   assert.equal(safeText('é "quoted" ٣'), 'é "quoted" ٣');
