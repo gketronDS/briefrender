@@ -7,6 +7,7 @@ import { parseDeck } from '../../../packages/contracts/src/deck.ts';
 import type { NarrationFactCheck } from '../../../packages/contracts/src/fact-check.ts';
 import { parseVideoPlan } from '../../../packages/contracts/src/video-plan.ts';
 import type { VideoPlan } from '../../../packages/contracts/src/video-plan.ts';
+import { claimsToAudit, evidenceById } from '../../orchestrator/director/fact-check-claims.ts';
 import { findLimitIssue, findReportIssue } from '../../orchestrator/director/fact-check-limits.ts';
 import type { FactCheckLimitCode } from '../../orchestrator/director/fact-check-limits.ts';
 import { ANSWERED_RATE_TO_PASS, checkPlan } from '../../orchestrator/director/fact-check.ts';
@@ -66,8 +67,8 @@ export async function runCheckCommand(argv: string[], io: CliIo): Promise<number
     return EXIT_FAILED;
   }
 
-  const { report } = checked;
-  const lines = resultLines(report);
+  const { plan, report } = checked;
+  const lines = [...sceneTable(plan, report), ...resultLines(report)];
   for (const line of lines) {
     io.stdout.write(`${line}\n`);
   }
@@ -123,6 +124,31 @@ export async function checkFolder(folder: string): Promise<CheckedPlan | { issue
     return { issue: { code: 'plan_unwritable', message: `Cannot write output: ${planPath} (${fileError.code})` } };
   }
   return { plan, report };
+}
+
+function sceneTable(plan: VideoPlan, report: NarrationFactCheck): string[] {
+  const evidence = evidenceById(plan);
+  const rows = [['Scene', 'Claims checked', 'Unsupported', 'Facts stated']];
+  for (const scene of plan.scenes) {
+    const { citesEvidence, claims } = claimsToAudit(scene, evidence);
+    const unsupported = report.unsupported_claims.filter((claim) => claim.scene_id === scene.id);
+    const questions = report.questions.filter((question) => question.scene_id === scene.id);
+    const stated = questions.filter((question) => question.correct);
+    rows.push([
+      safeText(scene.id),
+      citesEvidence ? '0 (cites evidence)' : String(claims.length),
+      String(unsupported.length),
+      `${stated.length} of ${questions.length}`,
+    ]);
+  }
+  return alignedRows(rows);
+}
+
+// Pads every column but the last to its widest cell.
+function alignedRows(rows: string[][]): string[] {
+  const columnCount = rows[0]?.length ?? 0;
+  const widths = Array.from({ length: columnCount }, (_, column) => Math.max(...rows.map((row) => row[column]?.length ?? 0)));
+  return rows.map((row) => row.map((cell, column) => cell.padEnd(widths[column] ?? 0)).join('  ').trimEnd());
 }
 
 function resultLines(report: NarrationFactCheck): string[] {

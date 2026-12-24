@@ -79,6 +79,28 @@ test('reads its arguments and refuses bad usage', async () => {
   assert.deepStrictEqual(await check([]), { exitCode: 2, stdout: '', stderr: `${CHECK_USAGE_LINE}\n` });
 });
 
+test('a supported plan passes, and only fact_check changes in plan.json', async () => {
+  const plan = planJson([SUPPORTED]);
+  const folder = await jobFolder(plan);
+  const run = await check([folder, '--strict']);
+  assert.equal(run.exitCode, 0, run.stderr);
+  assert.equal(run.stdout, [
+    'Scene   Claims checked  Unsupported  Facts stated',
+    'scn_01  2               0            1 of 1',
+    '',
+    'Facts stated by the narration: 1 of 1 (100%; 70% needed)',
+    'Fact check: passed',
+    `Wrote ${join(folder, 'plan.json')}`,
+    '',
+  ].join('\n'));
+  const question = {
+    question: 'What was Revenue in 2019?', expected: '1,200', answered: '1,200', correct: true, span_id: 'e:0', scene_id: 'scn_01',
+  };
+  // The revision is still 4, and the unknown keys (`mood`, `notes`) are still there.
+  assert.deepStrictEqual(await readPlan(folder), { ...plan, fact_check: { passed: true, unsupported_claims: [], questions: [question] } });
+  assert.deepStrictEqual((await readdir(folder)).sort(), ['deck.json', 'plan.json']);
+});
+
 test('too few stated facts fail without any unsupported claim', async () => {
   const folder = await jobFolder(planJson([{ text: 'Hello there.', refs: ['e:0'] }]));
   const run = await check([folder]);
