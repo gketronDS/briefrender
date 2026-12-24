@@ -1,5 +1,5 @@
 // Reading and replacing the files the `edit` and `inspect` commands use. Every file is read
-// up to a size limit, and every problem is returned as one plain sentence.
+// up to a size limit, and every problem is returned as a typed issue with one plain sentence.
 import { randomBytes } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { rename, rm, writeFile } from 'node:fs/promises';
@@ -16,20 +16,29 @@ export const MAX_OPS_FILE_BYTES = 1_000_000;
 // A deck full of large charts is some tens of megabytes; a plan is far smaller.
 export const MAX_JOB_FILE_BYTES = 100_000_000;
 
-// `isMissing` is true only when there is no such file.
-export interface FileProblem {
-  problem: string;
-  isMissing: boolean;
-}
-export type FileRead<T> = { ok: true; value: T; text: string } | ({ ok: false } & FileProblem);
+export type FileIssueCode =
+  | 'file_missing'
+  | 'file_unreadable'
+  | 'file_too_large'
+  | 'file_invalid'
+  | 'file_unwritable'
+  | 'plan_too_deep'
+  | 'plan_changed';
 
-function failure(problem: string, isMissing = false): { ok: false } & FileProblem {
-  return { ok: false, problem, isMissing };
+export interface FileIssue {
+  code: FileIssueCode;
+  message: string;
+}
+type Failure = { ok: false; issue: FileIssue };
+export type FileRead<T> = { ok: true; value: T; text: string } | Failure;
+
+function failure(code: FileIssueCode, message: string): Failure {
+  return { ok: false, issue: { code, message } };
 }
 
 // Reads at most one byte more than allowed, so neither a huge file nor an endless one (a
 // device, a pipe) can fill the memory.
-async function readText(path: string, label: string, maxBytes: number): Promise<{ ok: true; text: string } | ({ ok: false } & FileProblem)> {
+async function readText(path: string, label: string, maxBytes: number): Promise<{ ok: true; text: string } | Failure> {
   const chunks: Buffer[] = [];
   try {
     // `end` is the position of the last byte read, so this reads up to maxBytes + 1 bytes.
@@ -39,11 +48,12 @@ async function readText(path: string, label: string, maxBytes: number): Promise<
   } catch (error) {
     const fileError = fileSystemError(error);
     if (fileError === null) throw error;
-    return failure(`Cannot read ${label}: ${path} (${fileError.code})`, fileError.code === 'ENOENT');
+    const code = fileError.code === 'ENOENT' ? 'file_missing' : 'file_unreadable';
+    return failure(code, `Cannot read ${label}: ${path} (${fileError.code})`);
   }
   const bytes = Buffer.concat(chunks);
   if (bytes.length > maxBytes) {
-    return failure(`Cannot read ${label}: ${path} is larger than ${maxBytes / 1_000_000} MB`);
+    return failure('file_too_large', `Cannot read ${label}: ${path} is larger than ${maxBytes / 1_000_000} MB`);
   }
   return { ok: true, text: bytes.toString('utf8') };
 }
@@ -69,7 +79,7 @@ async function readDocument<T>(path: string, label: string, kind: string, maxByt
   try {
     return { ok: true, value: parse(JSON.parse(read.text)), text: read.text };
   } catch (error) {
-    return failure(`Cannot read ${label}: ${path} is not ${kind} (${firstProblem(error)})`);
+    return failure('file_invalid', `Cannot read ${label}: ${path} is not ${kind} (${firstProblem(error)})`);
   }
 }
 
@@ -86,26 +96,40 @@ export function readOpsFile(path: string): Promise<FileRead<unknown>> {
   return readDocument(path, 'ops', 'a list of edits', MAX_OPS_FILE_BYTES, (raw) => raw);
 }
 
+// The plan as the text of plan.json. JSON.stringify throws a RangeError on lists nested
+// thousands deep, which a plan or an op can carry in unknown keys.
+export function planFileText(plan: VideoPlan): { ok: true; text: string } | Failure {
+  try {
+    return { ok: true, text: `${JSON.stringify(plan, null, 2)}\n` };
+  } catch (error) {
+    if (error instanceof RangeError) {
+      return failure('plan_too_deep', 'Cannot edit: the plan or an op holds lists nested too deeply to write. Nothing was changed.');
+    }
+    throw error;
+  }
+}
+
 // Replaces plan.json, unless it no longer holds `expectedText`. The new plan is written in
 // full under a temporary name first, so the check and the rename are next to each other and a
 // reader never sees half a file. Another program that writes in the instant between the two
 // would still be overwritten: a plain file has no "replace if unchanged".
-// Returns the sentence that says why it was not replaced, or null.
-export async function replacePlanFile(folder: string, expectedText: string, newText: string): Promise<string | null> {
+// Returns the issue that says why it was not replaced, or null.
+export async function replacePlanFile(folder: string, expectedText: string, newText: string): Promise<FileIssue | null> {
   const path = planJsonPath(folder);
   const temporaryPath = `${path}.${randomBytes(6).toString('hex')}.tmp`;
   try {
     await writeFile(temporaryPath, newText);
     const current = await readText(path, 'plan', MAX_JOB_FILE_BYTES);
     if (!current.ok || current.text !== expectedText) {
-      return `${path} was changed by another program during this edit, so it was not replaced; read the plan again and redo the edit.`;
+      const message = `${path} was changed by another program during this edit, so it was not replaced; read the plan again and redo the edit.`;
+      return { code: 'plan_changed', message };
     }
     await rename(temporaryPath, path);
     return null;
   } catch (error) {
     const fileError = fileSystemError(error);
     if (fileError === null) throw error;
-    return `Cannot write output: ${path} (${fileError.code})`;
+    return { code: 'file_unwritable', message: `Cannot write output: ${path} (${fileError.code})` };
   } finally {
     await rm(temporaryPath, { force: true });
   }

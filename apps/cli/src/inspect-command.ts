@@ -261,13 +261,13 @@ export async function runInspectCommand(argv: string[], io: CliIo): Promise<numb
   }
   const deckRead = await readDeckFile(args.folder);
   if (!deckRead.ok) {
-    io.stderr.write(`${deckRead.problem}\n`);
+    io.stderr.write(`${deckRead.issue.message}\n`);
     return EXIT_FAILED;
   }
   // A folder with no plan yet is fine; a plan that cannot be read is not.
   const planRead = await readPlanFile(args.folder);
-  if (!planRead.ok && !planRead.isMissing) {
-    io.stderr.write(`${planRead.problem}\n`);
+  if (!planRead.ok && planRead.issue.code !== 'file_missing') {
+    io.stderr.write(`${planRead.issue.message}\n`);
     return EXIT_FAILED;
   }
 

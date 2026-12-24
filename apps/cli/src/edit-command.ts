@@ -7,7 +7,7 @@ import { applyPlanEdits } from '../../orchestrator/director/plan-edits.ts';
 import type { PlanEditResult } from '../../orchestrator/director/plan-edits.ts';
 import { printableLine } from '../../orchestrator/director/printable-text.ts';
 import type { CliIo } from './cli.ts';
-import { readDeckFile, readOpsFile, readPlanFile, replacePlanFile } from './edit-files.ts';
+import { planFileText, readDeckFile, readOpsFile, readPlanFile, replacePlanFile } from './edit-files.ts';
 import { planJsonPath } from './plan-files.ts';
 
 export const EDIT_USAGE_LINE = 'Usage: npm run cli -- edit <folder> --ops <file.json> [--reassemble]';
@@ -39,19 +39,6 @@ export function parseEditArguments(argv: string[]): EditArguments | null {
     return null;
   }
   return { folder, opsPath, reassemble: parsed.values.reassemble === true };
-}
-
-// The plan as the text of plan.json, or null when it cannot be written: JSON.stringify throws
-// a RangeError on lists nested thousands deep, which a plan or an op can carry in unknown keys.
-function planText(plan: VideoPlan): string | null {
-  try {
-    return `${JSON.stringify(plan, null, 2)}\n`;
-  } catch (error) {
-    if (error instanceof RangeError) {
-      return null;
-    }
-    throw error;
-  }
 }
 
 function editedFields(changedPaths: string[], sceneId: string): string[] {
@@ -106,17 +93,17 @@ export async function runEditCommand(argv: string[], io: CliIo, options: { befor
 
   const deckRead = await readDeckFile(args.folder);
   if (!deckRead.ok) {
-    io.stderr.write(`${deckRead.problem}\n`);
+    io.stderr.write(`${deckRead.issue.message}\n`);
     return EXIT_FAILED;
   }
   const planRead = await readPlanFile(args.folder);
   if (!planRead.ok) {
-    io.stderr.write(`${planRead.problem}\n`);
+    io.stderr.write(`${planRead.issue.message}\n`);
     return EXIT_FAILED;
   }
   const opsRead = await readOpsFile(args.opsPath);
   if (!opsRead.ok) {
-    io.stderr.write(`${opsRead.problem}\n`);
+    io.stderr.write(`${opsRead.issue.message}\n`);
     return EXIT_FAILED;
   }
 
@@ -125,16 +112,16 @@ export async function runEditCommand(argv: string[], io: CliIo, options: { befor
     io.stderr.write(refusalLines(result).map((line) => `${line}\n`).join(''));
     return EXIT_FAILED;
   }
-  const newText = planText(result.plan);
-  if (newText === null) {
-    io.stderr.write('Cannot edit: the plan or an op holds lists nested too deeply to write. Nothing was changed.\n');
+  const newFile = planFileText(result.plan);
+  if (!newFile.ok) {
+    io.stderr.write(`${newFile.issue.message}\n`);
     return EXIT_FAILED;
   }
 
   await options.beforeReplace?.();
-  const problem = await replacePlanFile(args.folder, planRead.text, newText);
-  if (problem !== null) {
-    io.stderr.write(`${problem}\n`);
+  const issue = await replacePlanFile(args.folder, planRead.text, newFile.text);
+  if (issue !== null) {
+    io.stderr.write(`${issue.message}\n`);
     return EXIT_FAILED;
   }
   io.stdout.write(summaryLines(planRead.value, result).map((line) => `${line}\n`).join(''));
