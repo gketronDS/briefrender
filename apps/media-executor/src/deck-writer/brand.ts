@@ -4,7 +4,7 @@ import { realpath } from 'node:fs/promises';
 import { dirname, join, posix } from 'node:path';
 import { crc32 } from 'node:zlib';
 import { z } from 'zod';
-import { printable } from '../../../../packages/contracts/src/brief.ts';
+import { quoted } from '../../../../packages/contracts/src/printable-text.ts';
 import { readPngSize } from '../slide-images.ts';
 import { contrastRatio } from './colors.ts';
 import type { DeckIssue, DeckIssueCode } from './deck-issues.ts';
@@ -84,7 +84,7 @@ export async function loadBrand(brandPath: string): Promise<BrandLoading> {
     return { status: 'refused', issues: contrastProblems };
   }
   if (!isSupportedFamily(file.font_family)) {
-    const message = `The brand's font ${printable(file.font_family)} is not one of the fonts this command can measure: ${supportedFamilies().join(', ')}.`;
+    const message = `The brand's font ${quoted(file.font_family)} is not one of the fonts this command can measure: ${supportedFamilies().join(', ')}.`;
     return refused('unsupported_font', message);
   }
   const brand: Brand = { name: file.name, colors: file.colors, fontFamily: file.font_family, logo: null };
@@ -101,7 +101,7 @@ function refused(code: DeckIssueCode, message: string): BrandLoading {
 
 function shapeIssue(issue: z.core.$ZodIssue): DeckIssue {
   const place = issue.path.length === 0 ? 'its top level' : issue.path.join('.');
-  const problem = issue.code === 'unrecognized_keys' ? `unknown field ${printable(issue.keys[0] ?? '')}` : issue.message;
+  const problem = issue.code === 'unrecognized_keys' ? `unknown field ${quoted(issue.keys[0] ?? '')}` : issue.message;
   return { code: 'invalid_brand', message: `The brand file is not valid at ${place}: ${problem}.` };
 }
 
@@ -130,7 +130,7 @@ function readingProblem(reading: Extract<FileReading, { status: 'failed' }>, lim
 // --- the logo ------------------------------------------------------------------------
 
 async function loadLogo(brandFolder: string, logoPath: string): Promise<Logo | DeckIssue> {
-  const shownPath = printable(logoPath);
+  const shownPath = quoted(logoPath);
   if (!isRelativePathInside(logoPath)) {
     const message = `The logo ${shownPath} must be a relative path inside the brand file's folder, with no ".." and no backslash.`;
     return { code: 'unsafe_logo_path', message };

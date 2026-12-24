@@ -5,6 +5,7 @@
 // and are checked by the deck writer, before anything is written.
 import { z } from 'zod';
 import { findInexactNumbers } from './exact-numbers.ts';
+import { codePointName, printableLine, quoted } from './printable-text.ts';
 
 export const BRIEF_SCHEMA_VERSION = 1;
 // 200 facts and 20 slides at their longest come to well under half of this.
@@ -39,35 +40,9 @@ export type BriefReading = { status: 'valid'; brief: Brief } | { status: 'refuse
 // and a terminal acts on them), lone surrogates, U+FFFE and U+FFFF (forbidden in XML),
 // line and paragraph separators, and the marks that reorder text on screen.
 const UNSUPPORTED_CHARACTER = /[\p{Cc}\p{Cs}\ufffe\uffff\u2028\u2029\u202a-\u202e\u2066-\u2069]/u;
-// Characters that show nothing or change how their neighbours look: the ones above, and every
-// format character (\p{Cf}: direction marks, zero-width spaces and joiners, tags). A brief may
-// hold the format characters, because Persian, Hebrew and many emoji need them, but they are
-// never printed as they are. On a slide they are refused, because no deck font draws them.
-const INVISIBLE_CHARACTERS = /[\p{Cc}\p{Cf}\p{Cs}\ufffe\uffff\u2028\u2029]/gu;
-const DRAWS_ALONE = /^[^\p{C}\p{M}\p{Z}]$/u;
-const MAX_PRINTED_CHARACTERS = 80;
-
-function codePointName(character: string): string {
-  const codePoint = character.codePointAt(0) as number;
-  return `U+${codePoint.toString(16).toUpperCase().padStart(4, '0')}`;
-}
-
-// Text taken from a file, safe to show on one line. JSON.stringify adds quotes and escapes
-// C0 controls; the other invisible characters, which could hide or reorder text, are escaped here.
-export function printable(text: string): string {
-  const shortened = text.length > MAX_PRINTED_CHARACTERS ? `${text.slice(0, MAX_PRINTED_CHARACTERS)}…` : text;
-  return JSON.stringify(shortened).replace(INVISIBLE_CHARACTERS, (character) => {
-    // One escape per UTF-16 unit, as JSON writes a character outside the basic plane.
-    const codeUnits = Array.from({ length: character.length }, (_, index) => character.charCodeAt(index));
-    return codeUnits.map((codeUnit) => `\\u${codeUnit.toString(16).padStart(4, '0')}`).join('');
-  });
-}
-
-// 'U+4E2D 中', or the number alone for a character that shows nothing by itself.
-export function describeCharacter(character: string): string {
-  const name = codePointName(character);
-  return DRAWS_ALONE.test(character) ? `${name} ${character}` : name;
-}
+// A brief may hold other characters that show nothing (direction marks, zero-width joiners),
+// because Persian, Hebrew and many emoji need them, but they are never printed as they are (see
+// printable-text.ts). On a slide they are refused, because no deck font draws them.
 
 // `allowLineBreaks` is for code blocks, the only text with more than one line.
 function text(maxLength: number, allowLineBreaks = false) {
@@ -220,7 +195,7 @@ export function readBrief(bytes: Uint8Array): BriefReading {
     return reading;
   }
   const issues = inexactNumbers.map(({ written, read, changes }): BriefIssue => {
-    const shownAsWritten = printable(written).slice(1, -1);
+    const shownAsWritten = printableLine(written);
     const problem = changes ? `cannot be kept exactly (it would read ${read})` : 'is too large to be kept reliably';
     const message = `The number ${shownAsWritten} ${problem}; round it, or give a fact's value as text.`;
     return { code: 'number_not_exact', message };
@@ -245,12 +220,12 @@ function refused(issue: BriefIssue): BriefReading {
 }
 
 // One plain sentence for one schema problem. zod's own messages never repeat a value from
-// the brief, except the names of unknown fields, which are made printable here.
+// the brief, except the names of unknown fields, which are escaped here.
 function shapeIssue(issue: z.core.$ZodIssue): BriefIssue {
   const place = issue.path.length === 0 ? 'its top level' : issue.path.join('.');
   let problem = issue.message;
   if (issue.code === 'unrecognized_keys') {
-    problem = `unknown field ${printable(issue.keys[0] ?? '')}`;
+    problem = `unknown field ${quoted(issue.keys[0] ?? '')}`;
   }
   const isUnsupportedCharacter = issue.code === 'custom' && issue.params?.briefCode === 'unsupported_characters';
   const code = isUnsupportedCharacter ? 'unsupported_characters' : 'invalid_brief';
@@ -272,7 +247,7 @@ function duplicateFactIssues(facts: Fact[]): BriefIssue[] {
   const issues: BriefIssue[] = [];
   for (const fact of facts) {
     if (seen.has(fact.id)) {
-      issues.push({ code: 'duplicate_fact_id', message: `Fact id ${printable(fact.id)} is used more than once; give each fact its own id.` });
+      issues.push({ code: 'duplicate_fact_id', message: `Fact id ${quoted(fact.id)} is used more than once; give each fact its own id.` });
     }
     seen.add(fact.id);
   }
@@ -316,7 +291,7 @@ function citationIssues(place: string, citedIds: string[], knownIds: ReadonlySet
   const unknownIds = citedIds.filter((id) => !knownIds.has(id));
   return unknownIds.map((id) => ({
     code: 'unknown_fact_id',
-    message: `${place} cites ${printable(id)}, which is not a fact in the brief.`,
+    message: `${place} cites ${quoted(id)}, which is not a fact in the brief.`,
   }));
 }
 
