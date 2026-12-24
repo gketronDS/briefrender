@@ -14,6 +14,10 @@ export interface PlanSettings {
   jobId: string;
   // How many scene narration requests may be in flight at once.
   narrationConcurrency: number;
+  // The elements that show a recorded fact, which narration must be able to cite (from
+  // deck-facts.json). Absent when there is no such record. It is a setting because it changes
+  // what a run sends: the preview then counts it, and the digest the owner confirms covers it.
+  factBackedElementIds?: string[];
 }
 
 interface DefaultStageModels {

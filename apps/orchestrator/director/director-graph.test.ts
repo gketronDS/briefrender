@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Deck } from '../../../packages/contracts/src/deck.ts';
+import type { VideoPlan } from '../../../packages/contracts/src/video-plan.ts';
 import { FIXTURE_DECK_NAMES } from '../../media-executor/src/testing/fixture-decks.ts';
 import type { PlanStage, TextRequest } from '../gateway/model-gateway.ts';
 import { GatewayError } from '../gateway/model-gateway.ts';
@@ -8,6 +9,7 @@ import { createScriptedGateway } from '../gateway/scripted-gateway.ts';
 import type { ScriptedCall } from '../gateway/scripted-gateway.ts';
 import { runDirector, tracingVariablesSet } from './director-graph.ts';
 import type { DirectorStep } from './director-graph.ts';
+import { createFreeStandInGateway } from './free-stand-in.ts';
 import { PlanError } from './plan-errors.ts';
 import { planDeck } from './plan-deck.ts';
 import { defaultPlanSettings } from './plan-settings.ts';
@@ -37,6 +39,20 @@ test('the graph gives the same plan as planDeck', async () => {
   const planFromFunction = await planDeck(deck, createScriptedGateway(scriptedCallsOf(run)), settings);
 
   assert.deepStrictEqual(planFromGraph, planFromFunction);
+});
+
+test('both ways of running the planner let narration cite a small fact-backed text', async () => {
+  const deck = await readInputDeck('basic-shapes');
+  const small = Object.values(deck.elements).find((element) => element.kind === 'text' && element.bbox.w * element.bbox.h < 0.1);
+  assert.ok(small !== undefined);
+  const plain = defaultPlanSettings(deck);
+  const withFacts = { ...plain, factBackedElementIds: [small.id] };
+  const citesSmallText = (plan: VideoPlan) =>
+    plan.scenes.some((scene) => scene.narration.evidence_refs.some((ref) => ref.startsWith(`${small.id}:`)));
+
+  assert.equal(citesSmallText(await runDirector(deck, createFreeStandInGateway(), plain)), false);
+  assert.equal(citesSmallText(await runDirector(deck, createFreeStandInGateway(), withFacts)), true);
+  assert.equal(citesSmallText(await planDeck(deck, createFreeStandInGateway(), withFacts)), true);
 });
 
 function recordedPromptsOf(run: ReferenceRun, stage: PlanStage): string[] {
