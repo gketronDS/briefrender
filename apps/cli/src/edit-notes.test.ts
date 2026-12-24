@@ -97,9 +97,55 @@ test('recorded voice made for the earlier words is said', async () => {
     'Scene "scn_02": narration.audio in plan.json speaks the earlier words; record it again.',
     'Scene "scn_02": the audio in voice.json speaks the earlier words; run voice again.',
   ]);
-  assert.deepEqual(await notesAfter([['/scenes/scn_02/duration', 9]], { plan, files: oldVoice }), []);
+  assert.deepEqual(await notesAfter([['/outline', 'New.']], { plan, files: oldVoice }), []);
 
   const newVoice = { 'voice.json': JSON.stringify({ scenes: [{ scene_id: 'scn_02', narration_sha256: sha256('Short.') }] }) };
   assert.deepEqual(await notesAfter([NEW_TEXT], { files: newVoice, ...REASSEMBLE }), []);
   assert.deepEqual(await notesAfter([NEW_TEXT], { files: { 'voice.json': '{"scenes":7}' }, ...REASSEMBLE }), []);
+});
+
+const OLD_MOVES = 'Scene "scn_02": camera moves still fit the earlier duration; set them in another edit.';
+
+test('camera moves left behind by an edit of only the duration are said', async () => {
+  assert.deepEqual(await notesAfter([['/scenes/scn_02/duration', 9]]), [OLD_MOVES]);
+  assert.deepEqual(await notesAfter([['/scenes/scn_02/duration', 9]], REASSEMBLE), [OLD_MOVES]);
+  const sameDuration = startPlan.scenes[1]?.duration;
+  assert.deepEqual(await notesAfter([['/scenes/scn_02/duration', sameDuration]]), []);
+  assert.deepEqual(await notesAfter([['/scenes/scn_02/duration', 9], ['/scenes/scn_02/focus_order', []]]), []);
+});
+
+// voice.json as each driver writes it, for the words `narration` or the plan's own.
+function voiceFile(driver: string, voice: string | null, narration?: string) {
+  const scenes = startPlan.scenes.map((scene) => {
+    const spoken = narration ?? scene.narration.text;
+    return { scene_id: scene.id, narration_sha256: createHash('sha256').update(spoken).digest('hex'), driver, voice };
+  });
+  return { 'voice.json': JSON.stringify({ scenes }) };
+}
+
+test('a new duration that the recorded voice overrules is said, with what to do about it', async () => {
+  const start = 'Scene "scn_02": the new duration was stored, but the video will not show it, because the audio in voice.json sets the length of the scene; render with --no-voice, or';
+  const newRecording = `${start} make a recording of that length and run voice again.`;
+  const newSilence = `${start} delete voice.json and run voice again.`;
+  const duration: [string, unknown] = ['/scenes/scn_02/duration', 9];
+  assert.deepEqual(await notesAfter([duration], { files: voiceFile('say', null) }), [OLD_MOVES, newRecording]);
+  assert.deepEqual(await notesAfter([duration], { files: voiceFile('files', null) }), [OLD_MOVES, newRecording]);
+  assert.deepEqual(await notesAfter([duration], { files: voiceFile('silence', null) }), [OLD_MOVES, newSilence]);
+  assert.deepEqual(await notesAfter([['/scenes/scn_02/focus_order', []]], { files: voiceFile('say', null) }), []);
+
+  // With new words the audio is made again anyway, and silence then takes the new duration.
+  const oldWords = 'Scene "scn_02": the audio in voice.json speaks the earlier words; run voice again.';
+  const both: [string, unknown][] = [NEW_TEXT, duration, ['/scenes/scn_02/focus_order', []]];
+  assert.deepEqual(await notesAfter(both, { files: voiceFile('silence', null) }), [oldWords]);
+  assert.deepEqual(await notesAfter(both, { files: voiceFile('say', null) }), [oldWords, newRecording]);
+});
+
+test('audio made for another voice_id is said', async () => {
+  const note = 'The audio in voice.json was not made with the new voice_id; run voice again.';
+  const newVoice: [string, unknown][] = [['/voice_id', 'Samantha']];
+  assert.deepEqual(await notesAfter(newVoice, { files: voiceFile('say', 'Alex') }), [note]);
+  assert.deepEqual(await notesAfter(newVoice, { files: voiceFile('say', 'Samantha') }), []);
+  // Recordings and silence do not depend on voice_id.
+  assert.deepEqual(await notesAfter(newVoice, { files: voiceFile('files', null) }), []);
+  assert.deepEqual(await notesAfter([['/outline', 'New.']], { files: voiceFile('say', 'Alex') }), []);
 });
