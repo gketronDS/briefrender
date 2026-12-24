@@ -38,9 +38,14 @@ export function mutationReused(): ProjectRefusal {
   return { code: 'mutation_reused', message: 'This request id was already used for a different change, so nothing was saved.' };
 }
 
-// Text that came from a file, shown on one line: JSON.stringify adds quotes and writes a line
-// break or a control character as an escape. Long text is cut, so a sentence stays a sentence.
+// What JSON.stringify leaves as it is but nobody can see, or what reorders the text around it:
+// control and format characters, line separators, and four fillers that count as letters.
+const INVISIBLE_CHARACTER = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\u115f\u1160\u3164\uffa0]/gu;
+
+// Text that came from a file, shown on one line and in quotes. JSON.stringify writes quotes, line
+// breaks, the older control characters and halves of a character pair as escapes. Long text is
+// cut, so a sentence stays a sentence.
 export function printable(text: string): string {
   const shown = text.length > MAX_SHOWN_CHARACTERS ? `${text.slice(0, MAX_SHOWN_CHARACTERS)}…` : text;
-  return JSON.stringify(shown);
+  return JSON.stringify(shown).replace(INVISIBLE_CHARACTER, (character) => `\\u{${character.codePointAt(0)?.toString(16)}}`);
 }
