@@ -1,10 +1,10 @@
 // Reads the words after `collect`. Each mistake has a typed code and one plain sentence.
 import { parseArgs } from 'node:util';
+import { quoted } from '../../../packages/contracts/src/printable-text.ts';
 import { MAX_PULL_REQUESTS, OwnerNameSchema, PullRequestNumberSchema, RepositoryNameSchema } from '../../../packages/contracts/src/repository-evidence.ts';
 import type { RepositoryName } from '../../../packages/contracts/src/repository-evidence.ts';
 import { NEWEST_COUNT } from '../../orchestrator/sources/github/collect-evidence.ts';
 import type { EvidenceRequest } from '../../orchestrator/sources/github/collect-evidence.ts';
-import { printable } from './safe-text.ts';
 
 export const COLLECT_USAGE_LINE =
   'Usage: npm run cli -- collect github <owner>/<repo> --out <folder> [--since <date>] [--until <date>] [--pulls <n,n,...>] [--sizes]';
@@ -90,7 +90,7 @@ function parseSelection(values: { since?: string; until?: string; pulls?: string
     }
     const numbers = parsePullNumbers(values.pulls);
     if (numbers === null) {
-      return refuse('invalid_pulls', `--pulls ${printable(values.pulls)} is not a list of pull request numbers; write whole numbers with commas, such as 12,15.`);
+      return refuse('invalid_pulls', `--pulls ${quoted(values.pulls)} is not a list of pull request numbers; write whole numbers with commas, such as 12,15.`);
     }
     if (numbers.length > MAX_PULL_REQUESTS) {
       return refuse('too_many_pulls', `--pulls names ${numbers.length} pull requests; at most ${MAX_PULL_REQUESTS} can be collected at once.`);
@@ -104,12 +104,12 @@ function parseSelection(values: { since?: string; until?: string; pulls?: string
 
   const since = values.since === undefined ? null : parseDay(values.since, '00:00:00.000');
   if (values.since !== undefined && since === null) {
-    return refuse('invalid_date', `--since ${printable(values.since)} is not a date; write it as 2026-03-01.`);
+    return refuse('invalid_date', `--since ${quoted(values.since)} is not a date; write it as 2026-03-01.`);
   }
   // The last day is inside the window, so it counts to its end.
   const until = values.until === undefined ? null : parseDay(values.until, '23:59:59.999');
   if (values.until !== undefined && until === null) {
-    return refuse('invalid_date', `--until ${printable(values.until)} is not a date; write it as 2026-03-31.`);
+    return refuse('invalid_date', `--until ${quoted(values.until)} is not a date; write it as 2026-03-31.`);
   }
   if (since !== null && until !== null && since > until) {
     return refuse('window_reversed', 'The --since date is after the --until date.');
@@ -126,7 +126,7 @@ export function parseCollectArguments(argv: string[]): { args: CollectArguments 
     return refuse('usage', COLLECT_USAGE_LINE);
   }
   if (source !== 'github') {
-    return refuse('unknown_source', `The only source that can be collected from is github, not ${printable(source)}.`);
+    return refuse('unknown_source', `The only source that can be collected from is github, not ${quoted(source)}.`);
   }
   const folder = words.values.out;
   // A blank --out (often an unset shell variable) would otherwise mean the current folder.
@@ -135,7 +135,7 @@ export function parseCollectArguments(argv: string[]): { args: CollectArguments 
   }
   const repository = parseRepository(repositoryText);
   if (repository === null) {
-    return refuse('invalid_repository', `${printable(repositoryText)} is not a GitHub repository name; write it as <owner>/<repo>.`);
+    return refuse('invalid_repository', `${quoted(repositoryText)} is not a GitHub repository name; write it as <owner>/<repo>.`);
   }
   const parsed = parseSelection(words.values);
   if ('refusal' in parsed) {

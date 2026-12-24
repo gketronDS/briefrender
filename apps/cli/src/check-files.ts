@@ -2,7 +2,7 @@
 // file that cannot be used.
 import { randomBytes } from 'node:crypto';
 import { chmod, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
-import { z } from 'zod';
+import { firstProblem } from './input-problem.ts';
 import { fileSystemError } from './plan-files.ts';
 
 // A deck.json or plan.json of a real deck is a few megabytes at most: pictures are files of
@@ -27,22 +27,6 @@ export interface InputFile<T> {
   // The JSON as it was in the file, and the checked value read from it.
   raw: unknown;
   value: T;
-}
-
-const MAX_SHOWN_CHARACTERS = 300;
-// Line breaks, control characters, the invisible marks that reorder or hide text, halves of
-// a character pair, and the four Hangul fillers, which count as letters but show nothing.
-const INVISIBLE_CHARACTER = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\u115f\u1160\u3164\uffa0]/gu;
-
-// Text from an input file made safe to print on one line of a terminal: cut to a readable
-// length, with every invisible character written as an escape.
-export function safeText(text: string): string {
-  const isCut = text.length > MAX_SHOWN_CHARACTERS;
-  const shown = isCut ? `${text.slice(0, MAX_SHOWN_CHARACTERS)}...` : text;
-  return shown.replace(INVISIBLE_CHARACTER, (character) => {
-    const codePoint = character.codePointAt(0) ?? 0;
-    return `\\u{${codePoint.toString(16)}}`;
-  });
 }
 
 // Reads one JSON input. `label` is 'deck' or 'plan', and `kind` completes "is not ...".
@@ -90,7 +74,7 @@ export async function readInputFile<T>(
   try {
     return { raw, value: parse(raw) };
   } catch (error) {
-    return invalid(safeText(firstProblem(error)));
+    return invalid(firstProblem(error));
   }
 }
 
@@ -140,16 +124,6 @@ function findInexactInteger(value: unknown): number | null {
     }
   }
   return null;
-}
-
-// The first schema problem, as 'scenes.0.duration: <message>'.
-function firstProblem(error: unknown): string {
-  if (error instanceof z.ZodError) {
-    const firstIssue = error.issues[0];
-    const issuePath = firstIssue?.path.join('.') ?? '';
-    return `${issuePath === '' ? '(top level)' : issuePath}: ${firstIssue?.message ?? 'invalid'}`;
-  }
-  return error instanceof Error ? error.message : 'unreadable';
 }
 
 // Written under a temporary name and renamed, so a reader never sees half a file and a

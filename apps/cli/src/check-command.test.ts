@@ -7,7 +7,7 @@ import { after, test } from 'node:test';
 import { StoredFactCheckSchema } from '../../../packages/contracts/src/fact-check.ts';
 import { readInputDeck, readReferenceRun } from '../../orchestrator/director/testing/reference-runs.ts';
 import { CHECK_USAGE_LINE, checkFolder, parseCheckArguments, runCheckCommand } from './check-command.ts';
-import { MAX_INPUT_BYTES, safeText } from './check-files.ts';
+import { MAX_INPUT_BYTES } from './check-files.ts';
 import type { CliIo } from './cli.ts';
 
 const scratch = await mkdtemp(join(tmpdir(), 'briefrender-check-test-'));
@@ -396,7 +396,7 @@ const REFUSALS: { name: string; plan: unknown; deck?: unknown; code: string; mes
   { name: 'more values than any real plan', plan: `{"scenes":[${'{},'.repeat(400_000)}{}]}`, code: 'file_invalid', message: /\(it holds more than 300000 values\)$/ },
   { name: 'a plan with a field of the wrong type', plan: { ...planJson([]), scenes: 5 }, code: 'file_invalid', message: /\(scenes: .*\)$/ },
   { name: 'a deck that is a list', plan: planJson([]), deck: [], code: 'file_invalid', message: /is not a deck \(\(top level\): .*\)$/ },
-  { name: 'a plan for another deck', plan: planJson([], { deck_id: 'x\u001b[31m\u202e' }), code: 'deck_mismatch', message: /from deck "x\\u\{1b\}\[31m\\u\{202e\}", but deck\.json is deck "deck_1"/ },
+  { name: 'a plan for another deck', plan: planJson([], { deck_id: 'x\u001b[31m\u202e' }), code: 'deck_mismatch', message: /from deck "x\\u001b\[31m\\u202e", but deck\.json is deck "deck_1"/ },
   { name: 'narration that holds 100,000 numbers', plan: planJson([{ text: '12 '.repeat(100_000) }]), code: 'narration_too_long', message: /^The narration of scene number 1 is longer/ },
   { name: 'too many scenes', plan: planJson(Array<SceneParts>(61).fill(SUPPORTED)), code: 'too_many_scenes', message: /^The plan has 61 scenes/ },
   { name: 'a file over the size limit', plan: ' '.repeat(MAX_INPUT_BYTES + 1), code: 'file_too_large', message: /is larger than 8 MB$/ },
@@ -440,14 +440,7 @@ test('takes a 100,000-letter token of evidence, unknown refs and odd scripts wit
   element!.evidence = [{ id: 'n:text:0', kind: 'text', text: element!.text, locator: { sentence: 0 } }];
   const run = await check([await jobFolder(plan)]);
   assert.equal(run.exitCode, 1, run.stderr);
-  assert.ok(run.stdout.includes('a\\u{a}b'), run.stdout);
+  assert.ok(run.stdout.includes('a\\nb'), run.stdout);
   assert.ok(!run.stdout.includes('\u202e'));
   assert.ok(run.stdout.length < 5000);
-});
-
-test('safeText cuts long text and escapes what a terminal would act on', () => {
-  assert.equal(safeText('é "quoted" ٣'), 'é "quoted" ٣');
-  assert.equal(safeText('a\r\n\u001b[2J\u009b\u2028\ud800'), 'a\\u{d}\\u{a}\\u{1b}[2J\\u{9b}\\u{2028}\\u{d800}');
-  assert.equal(safeText('a\u115f\u1160\u3164\uffa0'), 'a\\u{115f}\\u{1160}\\u{3164}\\u{ffa0}');
-  assert.equal(safeText('x'.repeat(301)), `${'x'.repeat(300)}...`);
 });

@@ -4,12 +4,11 @@ import { randomBytes } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { chmod, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { z } from 'zod';
 import { parseDeck } from '../../../packages/contracts/src/deck.ts';
 import type { Deck } from '../../../packages/contracts/src/deck.ts';
 import { parseVideoPlan } from '../../../packages/contracts/src/video-plan.ts';
 import type { VideoPlan } from '../../../packages/contracts/src/video-plan.ts';
-import { printableLine } from '../../../packages/contracts/src/printable-text.ts';
+import { firstProblem } from './input-problem.ts';
 import { fileSystemError, planJsonPath } from './plan-files.ts';
 
 export const MAX_OPS_FILE_BYTES = 1_000_000;
@@ -63,19 +62,6 @@ async function readText(path: string, label: string, maxBytes: number): Promise<
   } catch {
     return failure('file_not_utf8', `Cannot read ${label}: ${path} is not UTF-8 text; save it as UTF-8`);
   }
-}
-
-// The first problem in one line. A key in the file can be any text, so the path is escaped.
-function firstProblem(error: unknown): string {
-  if (error instanceof z.ZodError) {
-    const issue = error.issues[0];
-    const issuePath = printableLine(issue?.path.join('.') ?? '');
-    return `${issuePath === '' ? '(top level)' : issuePath}: ${printableLine(issue?.message ?? 'invalid')}`;
-  }
-  if (error instanceof SyntaxError) {
-    return 'not valid JSON';
-  }
-  return error instanceof Error ? printableLine(error.message) : 'unreadable';
 }
 
 async function readDocument<T>(path: string, label: string, kind: string, maxBytes: number, parse: (raw: unknown) => T): Promise<FileRead<T>> {
