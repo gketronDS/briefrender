@@ -52,18 +52,21 @@ async function readAllPages(client: GitHubClient, commit: string, kind: 'check-r
   // A check that finishes while the pages are read can move the others, so one can be listed
   // twice and another not at all. Counting the distinct ones notices that.
   const runs = new Map<string, CheckRun>();
+  // The largest total any page gave, so that a later page with a smaller one cannot hide a check.
+  let expectedCount = 0;
   for (let page = 1; ; page += 1) {
     const pageSuffix = page === 1 ? '' : `&page=${page}`;
     const path = `/commits/${commit}/${kind}?per_page=${CHECKS_PER_PAGE}${pageSuffix}`;
     const { totalCount, runs: pageRuns } = parsePage(await client.get(path, commitNotFound(client.repository, commit)));
-    if (totalCount > MAX_CHECK_RUNS) {
+    expectedCount = Math.max(expectedCount, totalCount);
+    if (expectedCount > MAX_CHECK_RUNS) {
       throw tooManyChecks(commit, MAX_CHECK_RUNS);
     }
     const countBefore = runs.size;
     for (const [key, run] of pageRuns) {
       runs.set(key, run);
     }
-    if (runs.size >= totalCount) {
+    if (runs.size >= expectedCount) {
       return [...runs.values()];
     }
     // Also what ends the loop: every page that does not end it adds at least one new check.
