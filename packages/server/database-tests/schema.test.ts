@@ -2,10 +2,11 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { after, before, test } from 'node:test';
 import type { SqlRunner } from '../src/db/database.ts';
+import { LOCAL_PRINCIPAL, objectKey } from '../src/ports.ts';
 import { createTestDatabase } from '../src/testing/test-database.ts';
 import type { TestDatabase } from '../src/testing/test-database.ts';
 
-const LOCAL_WORKSPACE = '00000000-0000-4000-8000-000000000001';
+const LOCAL_WORKSPACE = LOCAL_PRINCIPAL.workspaceId;
 const DECK_HASH = 'a'.repeat(64);
 const FILE_HASH = 'b'.repeat(64);
 
@@ -33,8 +34,12 @@ async function insertVersion(sql: SqlRunner, projectId: string, number: number):
   await sql.query(statement, [LOCAL_WORKSPACE, projectId, number, randomUUID(), DECK_HASH]);
 }
 
-async function insertObject(sql: SqlRunner, workspaceId: string, key: string): Promise<void> {
+async function insertObject(sql: SqlRunner, workspaceId: string, key = objectKey(workspaceId, FILE_HASH)): Promise<void> {
   await sql.query("INSERT INTO objects VALUES ($1, $2, 3, 'image/png', $3, now())", [workspaceId, FILE_HASH, key]);
+}
+
+async function insertDeckFile(sql: SqlRunner, projectId: string, path: string): Promise<void> {
+  await sql.query('INSERT INTO deck_files VALUES ($1, $2, $3, $4, $5)', [LOCAL_WORKSPACE, projectId, DECK_HASH, path, FILE_HASH]);
 }
 
 async function savedProject(deckBody?: string): Promise<string> {
@@ -90,23 +95,26 @@ test("a deck file cannot use another workspace's object", async () => {
   const attempt = write(async (sql) => {
     const otherWorkspace = randomUUID();
     await sql.query("INSERT INTO workspaces VALUES ($1, 'Other', now())", [otherWorkspace]);
-    await insertObject(sql, otherWorkspace, 'other-key');
-    await sql.query("INSERT INTO deck_files VALUES ($1, $2, $3, 'assets/x.png', $4)", [LOCAL_WORKSPACE, projectId, DECK_HASH, FILE_HASH]);
+    await insertObject(sql, otherWorkspace);
+    await insertDeckFile(sql, projectId, 'assets/x.png');
   });
   await assert.rejects(attempt, { constraint: 'deck_files_workspace_id_object_sha256_fkey' });
 });
 
-test('an object key that is an address is refused', async () => {
-  const attempt = write((sql) => insertObject(sql, LOCAL_WORKSPACE, 'https://files.example/x'));
-  await assert.rejects(attempt, { constraint: 'objects_object_key_check' });
+test('an object key that is an address or leads elsewhere is refused', async () => {
+  const otherWorkspacesKey = objectKey(randomUUID(), FILE_HASH);
+  const otherFilesKey = objectKey(LOCAL_WORKSPACE, 'c'.repeat(64));
+  for (const key of ['https://files.example/x', '../../etc/passwd', otherWorkspacesKey, otherFilesKey]) {
+    await assert.rejects(write((sql) => insertObject(sql, LOCAL_WORKSPACE, key)), { constraint: 'objects_key_is_own' });
+  }
 });
 
 test('a saved version, deck, deck file, object or receipt cannot be changed', async () => {
   const projectId = await savedProject();
   await write(async (sql) => {
-    await insertObject(sql, LOCAL_WORKSPACE, 'local-key');
-    await sql.query("INSERT INTO deck_files VALUES ($1, $2, $3, 'assets/x.png', $4)", [LOCAL_WORKSPACE, projectId, DECK_HASH, FILE_HASH]);
-    await sql.query("INSERT INTO mutation_receipts VALUES ($1, 'm-1', 'saveVersion', 'hash', $2, '{}', now())", [LOCAL_WORKSPACE, projectId]);
+    await insertObject(sql, LOCAL_WORKSPACE);
+    await insertDeckFile(sql, projectId, 'assets/x.png');
+    await sql.query("INSERT INTO mutation_receipts VALUES ($1, 'local', 'm-1', 'saveVersion', 'hash', $2, '{}', now())", [LOCAL_WORKSPACE, projectId]);
   });
   const changes = {
     project_versions: "UPDATE project_versions SET actor = 'someone'",

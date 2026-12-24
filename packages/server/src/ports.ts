@@ -43,3 +43,12 @@ export class ObjectStoreError extends Error {
     this.code = code;
   }
 }
+
+// Who asks for an operation. Until people can sign in there is one: the local user, in the
+// workspace that the first migration creates.
+export interface Principal {
+  workspaceId: string;
+  actor: string;
+}
+
+export const LOCAL_PRINCIPAL: Principal = { workspaceId: '00000000-0000-4000-8000-000000000001', actor: 'local' };
