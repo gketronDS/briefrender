@@ -8,6 +8,7 @@
 // policy, no LangChain model classes (the reply cache already makes a rerun cost only
 // what is missing). Without this file, planDeck does the same work; replacing the graph
 // means deleting this file and calling planDeck.
+import type { BaseCallbackHandler } from '@langchain/core/callbacks/base';
 import { Annotation, END, START, StateGraph } from '@langchain/langgraph';
 import type { Deck } from '../../../packages/contracts/src/deck.ts';
 import type { VideoPlan } from '../../../packages/contracts/src/video-plan.ts';
@@ -39,6 +40,9 @@ export function tracingVariablesSet(env: Readonly<Record<string, string | undefi
 }
 
 export type DirectorStep = 'annotate' | 'outline' | 'narrate' | 'assemble';
+
+// What a trace calls the whole graph; without it LangGraph's default name is 'LangGraph'.
+const DIRECTOR_RUN_NAME = 'briefrender.plan';
 
 const DIRECTOR_STEPS: readonly DirectorStep[] = ['annotate', 'outline', 'narrate', 'assemble'];
 
@@ -120,12 +124,14 @@ export function buildDirectorGraph(gateway: ModelGateway, settings: PlanSettings
 }
 
 // Runs the graph and returns the plan. `onStepDone` is called with each step's name as it
-// finishes, in order. A stage's error reaches the caller as it was thrown.
+// finishes, in order. A stage's error reaches the caller as it was thrown. `callbacks` are
+// LangChain handlers told when the graph and each node start and end (used for tracing).
 export async function runDirector(
   deck: Deck,
   gateway: ModelGateway,
   settings: PlanSettings,
   onStepDone?: (step: DirectorStep) => void,
+  callbacks: BaseCallbackHandler[] = [],
 ): Promise<VideoPlan> {
   // The same checks planDeck makes, before any node runs, so a bad deck or setting costs nothing.
   checkPlanInputs(deck, settings);
@@ -133,7 +139,7 @@ export async function runDirector(
   const graph = buildDirectorGraph(gateway, settings);
   const input = { deck, annotatedDeck: null, outlineText: null, groups: null, narrations: null, plan: null };
   // 'updates' yields one chunk per finished node: { <node name>: <the fields it returned> }.
-  const updates = await graph.stream(input, { streamMode: 'updates' });
+  const updates = await graph.stream(input, { streamMode: 'updates', runName: DIRECTOR_RUN_NAME, callbacks });
 
   let plan: VideoPlan | null = null;
   for await (const update of updates) {
