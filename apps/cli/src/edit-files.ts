@@ -111,8 +111,8 @@ export function planFileText(plan: VideoPlan): { ok: true; text: string } | Fail
 
 // Replaces plan.json, unless it no longer holds `expectedText`. The new plan is written in
 // full under a temporary name first, so the check and the rename are next to each other and a
-// reader never sees half a file. Another program that writes in the instant between the two
-// would still be overwritten: a plain file has no "replace if unchanged".
+// reader never sees half a file. The caller holds the plan lock, which keeps other commands
+// out; the check is for programs that do not know the lock, such as a text editor.
 // Returns the issue that says why it was not replaced, or null.
 export async function replacePlanFile(folder: string, expectedText: string, newText: string): Promise<FileIssue | null> {
   const path = planJsonPath(folder);
