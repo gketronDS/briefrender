@@ -1,4 +1,5 @@
 // The only file that imports the `pg` driver.
+import { setTimeout as sleep } from 'node:timers/promises';
 import pg from 'pg';
 import { ConnectionLostError } from './database.ts';
 import type { Database, SqlRunner } from './database.ts';
@@ -11,6 +12,11 @@ const ANSWER_LIMIT_MS = 35_000; // The driver stops waiting: the server no longe
 const LOCK_LIMIT_MS = 10_000;
 const IDLE_IN_TRANSACTION_LIMIT_MS = 60_000;
 const MAX_RUNS = 3;
+// Two writers that blocked each other would do it again if the loser came back at once: it could
+// lock its first row before the winner has woken up. The pause is random so that two losers do
+// not come back together.
+const SHORTEST_PAUSE_MS = 20;
+const LONGEST_PAUSE_MS = 70;
 const CONFLICT_CODES = ['40001', '40P01']; // serialization failure, deadlock
 
 type Work<T> = (sql: SqlRunner) => Promise<T>;
@@ -49,6 +55,7 @@ async function writeWithRetries<T>(pool: pg.Pool, work: Work<T>): Promise<T> {
         throw error;
       }
     }
+    await sleep(SHORTEST_PAUSE_MS + Math.random() * (LONGEST_PAUSE_MS - SHORTEST_PAUSE_MS));
   }
 }
 

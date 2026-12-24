@@ -106,9 +106,16 @@ test('a deadlock is retried', async () => {
   let writersHoldingOneRow = 0;
   let releaseWriters = (): void => {};
   const bothHoldOneRow = new Promise<void>((resolve) => { releaseWriters = resolve; });
+  let reportFinished = (): void => {};
+  const oneFinished = new Promise<void>((resolve) => { reportFinished = resolve; });
   // Each writer waits until the other holds its first row, so the first attempts must collide.
+  // PostgreSQL ends one of them. That one runs again only after the other has finished, so this
+  // test does not depend on time; the next test looks at the pause that `write` makes itself.
   const updateBoth = (firstId: number, secondId: number) => database.write(async (sql) => {
     runs += 1;
+    if (runs > 2) {
+      await oneFinished;
+    }
     await sql.query('UPDATE notes SET body = body || $1 WHERE id = $2', ['+', firstId]);
     writersHoldingOneRow += 1;
     if (writersHoldingOneRow === 2) {
@@ -117,20 +124,22 @@ test('a deadlock is retried', async () => {
     await bothHoldOneRow;
     await sql.query('UPDATE notes SET body = body || $1 WHERE id = $2', ['+', secondId]);
   });
-  await Promise.all([updateBoth(1, 2), updateBoth(2, 1)]);
+  await Promise.all([updateBoth(1, 2).then(reportFinished), updateBoth(2, 1).then(reportFinished)]);
   assert.equal(runs, 3);
   const bodies = await database.readSnapshot((sql) => sql.query('SELECT body FROM notes ORDER BY id'));
   assert.deepEqual(bodies, [{ body: 'text++' }, { body: 'text++' }]);
 });
 
-test('a conflict that never ends is reported after 3 runs', async () => {
-  let runs = 0;
+test('a conflict that never ends is reported after 3 runs, with a pause before each new one', async () => {
+  const startedAt: number[] = [];
   const attempt = testDatabase.database.write(async (sql) => {
-    runs += 1;
+    startedAt.push(performance.now());
     await sql.query("DO $$ BEGIN RAISE EXCEPTION 'conflict' USING ERRCODE = '40001'; END $$");
   });
   await assert.rejects(attempt, { code: '40001' });
-  assert.equal(runs, 3);
+  assert.equal(startedAt.length, 3);
+  // A timer may fire a moment early, so this asks for a little less than the shortest pause.
+  assert.ok(startedAt[1] - startedAt[0] > 18 && startedAt[2] - startedAt[1] > 18, `runs started at ${startedAt.join(', ')}`);
 });
 
 test('a connection ended before COMMIT says so', async () => {
