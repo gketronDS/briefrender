@@ -5,6 +5,8 @@ import { test } from 'node:test';
 import type { Deck } from '../../../packages/contracts/src/deck.ts';
 import { parseVideoPlan } from '../../../packages/contracts/src/video-plan.ts';
 import type { Scene, VideoPlan } from '../../../packages/contracts/src/video-plan.ts';
+import { compileManifest } from '../../../packages/render/src/compile-manifest.ts';
+import { loadCaptionFontMetrics } from '../../../packages/render/src/font-metrics.ts';
 import { FIXTURE_DECK_NAMES } from '../../media-executor/src/testing/fixture-decks.ts';
 import { buildFocusOrder } from './assemble.ts';
 import { elementEvidence, findDeckElement } from './deck-evidence.ts';
@@ -184,4 +186,88 @@ test('reassembly refuses a scene that already featured an element the deck does 
   const scenes = plan.scenes.map((scene) => ({ ...scene, element_ids: ['gone'] }));
   const result = await edit([replace('/scenes/scn_02/narration/text', 'New.')], { plan: { ...plan, scenes }, reassemble: true });
   assert.deepEqual(issueCodes(result), ['unknown_element']);
+});
+
+// ── A plan or ops that cannot be used ────────────────────────────────────────
+
+const OUTLINE_OP = replace('/outline', 'New.');
+
+test('a plan that does not fit the deck is refused before any op is read', async () => {
+  assert.deepEqual(issueCodes(await edit([], { plan: { ...plan, deck_id: 'deck_other' } })), ['deck_mismatch']);
+  const sameIds = plan.scenes.map((scene) => ({ ...scene, id: 'scn_01' }));
+  assert.deepEqual(issueCodes(await edit([OUTLINE_OP], { plan: { ...plan, scenes: sameIds } })), ['duplicate_scene_id', 'duplicate_scene_id']);
+  const otherUnit = plan.scenes.map((scene) => ({ ...scene, source_unit_id: 'unit_9' }));
+  assert.equal(issueCodes(await edit([OUTLINE_OP], { plan: { ...plan, scenes: otherUnit } }))[0], 'unknown_unit');
+});
+
+test('ops of the wrong outer shape are refused', async () => {
+  for (const edits of [null, [], 'x', {}, { ops: [OUTLINE_OP] }, { base_revision: 0.5, ops: [OUTLINE_OP] }, { base_revision: 0, ops: {} }]) {
+    assert.deepEqual(issueCodes(await applyPlanEdits(plan, deck, edits, { reassemble: false })), ['edits_invalid'], JSON.stringify(edits));
+  }
+  for (const op of [null, 'x', []]) {
+    assert.deepEqual(issueCodes(await edit([op])), ['op_invalid']);
+  }
+});
+
+test('500 ops are applied and 501 or 10,000 are refused', async () => {
+  assert.equal(editedPlan(await edit(Array(500).fill(OUTLINE_OP))).outline, 'New.');
+  assert.deepEqual(issueCodes(await edit(Array(501).fill(OUTLINE_OP))), ['too_many_ops']);
+  assert.deepEqual(issueCodes(await edit(Array(10_000).fill(OUTLINE_OP))), ['too_many_ops']);
+});
+
+test('every problem is reported, each with the number of its op', async () => {
+  const result = await edit([replace('/id', 'x'), OUTLINE_OP, replace('/scenes/~0~1/duration', 3), replace('/voice_id', 4)]);
+  assert.equal(result.status, 'refused');
+  assert.deepEqual(result.issues.map((issue) => issue.code), ['path_not_editable', 'unknown_scene', 'value_invalid']);
+  assert.deepEqual(result.issues.map((issue) => issue.message.split(':')[0]), ['Op 1', 'Op 3', 'Op 4']);
+});
+
+test('a message shows text from the file escaped and cut short', async () => {
+  const hostilePath = `/\u001b[2J\u009b2J\u202e\n${'x'.repeat(500_000)}`;
+  const result = await edit([replace(hostilePath, 'x')]);
+  assert.equal(result.status, 'refused');
+  const message = result.issues[0]?.message ?? '';
+  assert.ok(message.length < 400, `${message.length}`);
+  assert.doesNotMatch(message, /[\u0000-\u001f\u007f-\u009f\u202e]/);
+});
+
+test('numbers that are not usable seconds are refused', async () => {
+  for (const duration of [NaN, Infinity, -Infinity]) {
+    assert.deepEqual(issueCodes(await edit([replace('/scenes/scn_02/duration', duration)])), ['value_invalid']);
+  }
+  assert.deepEqual(issueCodes(await edit([replace('/scenes/scn_02/duration', 601)])), ['too_long']);
+});
+
+test('lists are bounded', async () => {
+  const refs = Array(1_001).fill('el_2_3:table_cell:0.0');
+  const move = { kind: 'hold', start: 0, duration: 1 };
+  assert.deepEqual(issueCodes(await edit([replace('/scenes/scn_02/narration/evidence_refs', refs)])), ['value_invalid']);
+  assert.deepEqual(issueCodes(await edit([replace('/scenes/scn_02/focus_order', Array(1_001).fill(move))])), ['value_invalid']);
+});
+
+test('a revision that cannot be raised is refused', async () => {
+  const result = await edit([OUTLINE_OP], { plan: { ...plan, revision: Number.MAX_SAFE_INTEGER } });
+  assert.deepEqual(issueCodes(result), ['plan_invalid']);
+});
+
+test('camera boxes outside the slide are kept, and render keeps the camera inside the frame', async () => {
+  const boxes = [{ x: -5, y: 7, w: 0.2, h: 0.2 }, { x: 1.7e308, y: -1.7e308, w: 1.7e308, h: -1 }, { x: 0, y: 0, w: 0, h: 0 }];
+  const moves = boxes.map((bbox, index) => ({ kind: 'pan', element_id: null, bbox, start: index, duration: 1 }));
+  const edited = editedPlan(await edit([replace('/scenes/scn_02/focus_order', moves)]));
+  assert.deepEqual(sceneOf(edited, 'scn_02').focus_order, moves);
+
+  const background = { sha256: 'a'.repeat(64), media_type: 'image/png', path: 'assets/a.png', url: null };
+  const picturedDeck = { ...deck, units: deck.units.map((unit) => ({ ...unit, background })) };
+  const compiled = compileManifest({
+    deck: picturedDeck,
+    plan: edited,
+    pictureSizes: new Map([['assets/a.png', { width: 1920, height: 1080 }]]),
+    metrics: await loadCaptionFontMetrics(),
+    options: { burnedCaptions: true, watermarkText: null },
+  });
+  assert.equal(compiled.status, 'ready', JSON.stringify(compiled));
+  for (const segment of compiled.manifest.scenes[1]?.camera.segments ?? []) {
+    assert.ok(segment.to.x >= 0 && segment.to.x + 1 / segment.to.zoom <= 1 + 1e-9);
+    assert.ok(segment.to.y >= 0 && segment.to.y + 1 / segment.to.zoom <= 1 + 1e-9);
+  }
 });
