@@ -1,21 +1,30 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { clipped, printableJson, printableLine, quoted } from './printable-text.ts';
+import { clipped, describeCharacter, printableJson, printableLine, printableSentence, quoted } from './printable-text.ts';
+import { UNSAFE_CHARACTERS } from './testing/unsafe-characters.ts';
 
-// Characters nobody sees: a zero-width space and joiner, a word joiner, a soft hyphen, a
-// Mongolian vowel separator, a variation selector, a Hangul filler, a direction mark and a tag
-// letter (outside the first 65,536 characters, so two UTF-16 units).
-const INVISIBLE = ['\u200b', '\u200d', '\u2060', '\u00ad', '\u180e', '\ufe0f', '\u3164', '\u202e', '\u{e0041}'];
-
-test('invisible characters are written as escapes', () => {
-  for (const character of INVISIBLE) {
+test('every character a terminal may act on or nobody can see is written as an escape', () => {
+  for (const [name, character] of UNSAFE_CHARACTERS) {
     const text = `a${character}b`;
     for (const printed of [printableJson(text), quoted(text), `"${printableLine(text)}"`]) {
-      assert.match(printed, /^"a(\\u[0-9a-f]{4}){1,2}b"$/);
-      assert.equal(JSON.parse(printed), text, 'the escape still means the same character');
+      assert.match(printed, /^"a(\\u[0-9a-f]{4}|\\[nrtbf]){1,2}b"$/, name);
+      assert.equal(JSON.parse(printed), text, `${name}: the escape still means the same character`);
     }
+    assert.match(printableSentence(text), /^a(\\u[0-9a-f]{4}){1,2}b$/, name);
   }
   assert.equal(quoted('\u{e0041}'), '"\\udb40\\udc41"');
+});
+
+test('a sentence keeps its quotes, and indented JSON keeps its line breaks', () => {
+  assert.equal(printableSentence('Scene "a\\b" \u001b[2J\n'), 'Scene "a\\b" \\u001b[2J\\u000a');
+  assert.equal(printableJson({ a: '\u202e\n' }, 2), '{\n  "a": "\\u202e\\n"\n}');
+});
+
+test('a character is named, and shown only when it draws something by itself', () => {
+  assert.equal(describeCharacter('中'), 'U+4E2D 中');
+  for (const hidden of ['\u200f', '\u0301', '\u3164', '\u001b']) {
+    assert.match(describeCharacter(hidden), /^U\+[0-9A-F]{4}$/);
+  }
 });
 
 test('ordinary text is printed as it is', () => {
@@ -27,4 +36,6 @@ test('ordinary text is printed as it is', () => {
 test('text is cut by characters, and the cut is shown', () => {
   assert.equal(clipped('😀😀😀', 2), '😀😀…');
   assert.equal(clipped('😀😀', 2), '😀😀');
+  assert.equal(quoted('x'.repeat(1_000_000)), `"${'x'.repeat(80)}…"`);
+  assert.equal(printableLine('x'.repeat(200), { maxLength: 100 }), `${'x'.repeat(100)}…`);
 });
