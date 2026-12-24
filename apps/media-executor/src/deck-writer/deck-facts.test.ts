@@ -58,6 +58,8 @@ test('three shapes with the same text are told apart, without looking at the tex
   assert.ok(linked.status === 'linked');
   const factIds = originalDeck.units[0]?.element_ids.map((id) => linked.factIdsByElementId.get(id));
   assert.deepEqual(factIds, [[], ['f1'], ['f2', 'f1']]);
+  const roles = originalDeck.units[0]?.element_ids.map((id) => linked.roleByElementId.get(id));
+  assert.deepEqual(roles, ['heading', 'point', 'point']);
 });
 
 test('a deck with another hash is refused, even when every text is the same', () => {

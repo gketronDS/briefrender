@@ -60,6 +60,19 @@ test('with a matching fact record, every scene that shows a fact cites evidence'
   assert.ok(others.every((count) => count > 0), String(others));
 });
 
+test('a chart is cited but held in full frame, and the unit and language labels are neither cited nor visited', async () => {
+  const folder = await jobFolder();
+  await plan(folder, '--stand-in');
+  const written = parseVideoPlan(JSON.parse(await readFile(join(folder, 'plan.json'), 'utf8')));
+  const [, , chart, code] = written.scenes;
+  const textsOf = (ids: string[] = []) => ids.map((id) => written.elements[id]?.text);
+  assert.deepEqual(textsOf(chart?.element_ids), ['480', 'Before the index', '95', 'After the index']);
+  assert.deepEqual(chart?.focus_order.map((move) => [move.kind, move.element_id]), [['hold', null]]);
+  assert.match(chart?.narration.text ?? '', /^The slide shows 480\./);
+  assert.equal(code?.element_ids.length, 1);
+  assert.match(code?.narration.text ?? '', /^The slide shows const receipt/);
+});
+
 test('with no fact record, plan says nothing about it and only the large code block is cited', async () => {
   const folder = await jobFolder();
   await rm(join(folder, 'deck-facts.json'));
