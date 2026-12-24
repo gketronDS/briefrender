@@ -19,6 +19,7 @@ export type BriefIssueCode =
   | 'duplicate_fact_id'
   | 'unknown_fact_id'
   | 'claim_without_fact'
+  | 'subtitle_without_title_slide'
   | 'chart_length_mismatch'
   | 'negative_chart_value';
 
@@ -208,7 +209,7 @@ export function parseBrief(raw: unknown): BriefReading {
     return { status: 'refused', issues: parsed.error.issues.map(shapeIssue) };
   }
   const brief = parsed.data;
-  const issues = [...duplicateFactIssues(brief.facts), ...slideIssues(brief)];
+  const issues = [...subtitleIssues(brief), ...duplicateFactIssues(brief.facts), ...slideIssues(brief)];
   return issues.length > 0 ? { status: 'refused', issues } : { status: 'valid', brief };
 }
 
@@ -227,6 +228,16 @@ function shapeIssue(issue: z.core.$ZodIssue): BriefIssue {
   const isUnsupportedCharacter = issue.code === 'custom' && issue.params?.briefCode === 'unsupported_characters';
   const code = isUnsupportedCharacter ? 'unsupported_characters' : 'invalid_brief';
   return { code, message: `The brief is not valid at ${place}: ${problem}.` };
+}
+
+// The subtitle is shown on the first title slide. Without one it would vanish from the deck.
+function subtitleIssues(brief: Brief): BriefIssue[] {
+  const hasTitleSlide = brief.slides.some((slide) => slide.kind === 'title');
+  if (brief.subtitle === undefined || hasTitleSlide) {
+    return [];
+  }
+  const message = 'The brief has a subtitle but no title slide to show it on; add a title slide or remove the subtitle.';
+  return [{ code: 'subtitle_without_title_slide', message }];
 }
 
 function duplicateFactIssues(facts: Fact[]): BriefIssue[] {
