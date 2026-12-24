@@ -197,6 +197,24 @@ test('two clips for one scene are refused rather than chosen between', async () 
   assert.equal(found[0]?.message, 'Scene "scn_01": more than one audio file was supplied (voice/scn_01.wav, voice/scn_01.mp3); keep one.');
 });
 
+test('a recording of an unsupported type is named, not reported as missing', async () => {
+  for (const name of ['scn_01.ogg', 'scn_01.flac', 'scn_01.WAV']) {
+    const jobFolder = await newJob();
+    await mkdir(join(jobFolder, 'voice'));
+    await writeFile(join(jobFolder, 'voice', name), 'x');
+    // Not this scene's recording, so it is not mentioned.
+    await writeFile(join(jobFolder, 'voice/scn_010.ogg'), 'x');
+    const found = issues(await produceVoice({ jobFolder, plan: voicePlan([{ id: 'scn_01', text: 'Hi.' }]), driver: filesDriver() }));
+    assert.deepStrictEqual(found, [
+      {
+        code: 'clip_unsupported',
+        sceneId: 'scn_01',
+        message: `Scene "scn_01": its recording "voice/${name}" cannot be used; supply a file whose name ends in .wav, .m4a, .mp3 or .aiff, in small letters.`,
+      },
+    ]);
+  }
+});
+
 test('a second recording for a scene already recorded is refused, not passed over', async () => {
   const jobFolder = await newJob();
   const onePlan = voicePlan([{ id: 'scn_01', text: 'Hi.' }]);

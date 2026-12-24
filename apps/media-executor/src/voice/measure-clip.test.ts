@@ -33,11 +33,13 @@ async function writeRecording(name: string): Promise<Buffer> {
   return readFile(join(scratch, name));
 }
 
-async function issueCode(name: string, ffprobe = 'ffprobe'): Promise<string> {
+async function issueFor(name: string, ffprobe = 'ffprobe') {
   const result = await measureClip(join(scratch, name), name, 'scn_01', ffprobe);
   assert.ok('issue' in result, JSON.stringify(result));
-  return result.issue.code;
+  return result.issue;
 }
+const issueCode = async (name: string, ffprobe?: string): Promise<string> => (await issueFor(name, ffprobe)).code;
+const issueMessage = async (name: string): Promise<string> => (await issueFor(name)).message;
 
 test('a WAV is measured to the millisecond', async () => {
   await writeFile(join(scratch, 'odd.wav'), toneWav(440, 2337));
@@ -79,6 +81,13 @@ test('a recording that cannot be decoded in the middle is marked as maybe damage
 test('a clip over 120 seconds is audio_too_long', async () => {
   await writeFile(join(scratch, 'long.wav'), toneWav(0, 121_000, 8000));
   assert.equal(await issueCode('long.wav'), 'audio_too_long');
+  assert.match(await issueMessage('long.wav'), /^The audio of scene "scn_01" lasts 121 seconds; /);
+});
+
+// Only 130 seconds are looked at, so the true length is not known and no number is made up.
+test('a much longer clip is said to last more than 120 seconds', async () => {
+  await writeFile(join(scratch, 'hour.wav'), toneWav(0, 3_600_000, 8000));
+  assert.match(await issueMessage('hour.wav'), /^The audio of scene "scn_01" lasts more than 120 seconds; one scene's audio can last at most 120 seconds\. /);
 });
 
 test('a file that is not sound, or is empty of sound, is clip_unreadable', async () => {

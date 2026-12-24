@@ -78,7 +78,9 @@ export async function measureClip(clipPath: string, file: string, sceneId: strin
   }
   const durationMs = Math.round(lengthInSeconds(answer) * 1000);
   if (durationMs > MAX_SCENE_AUDIO_MS) {
-    return { issue: clipTooLong(sceneId, durationMs) };
+    // Packets up to the end of the listing mean that the clip goes on past it.
+    const listingWasCut = lastPacketEnd(answer) >= LISTED_SECONDS - 1;
+    return { issue: clipTooLong(sceneId, listingWasCut ? null : durationMs) };
   }
   return durationMs >= 1 ? { durationMs, mayBeDamaged: looksDamaged(answer, run.stderr) } : unreadable;
 }
