@@ -1,6 +1,6 @@
 // Real exports with an audio track, at 720p. Needs FFmpeg.
 import assert from 'node:assert/strict';
-import { cp, mkdtemp, rm, symlink } from 'node:fs/promises';
+import { cp, mkdtemp, readdir, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
@@ -40,6 +40,17 @@ const clips = new Map([
 ]);
 const threeClips = await compileMarkerJob(job, PLAIN, clips);
 const spoken = await exportVideo(request(job, threeClips));
+
+test('the video has an AAC track as long as the picture', () => {
+  assert.ok(spoken.status === 'exported', JSON.stringify(spoken));
+  // ceil(2337 * 30 / 1000) + 6 = 77, 54 + 6 = 60, 34 + 6 = 40.
+  assert.deepStrictEqual(threeClips.scenes.map((scene) => scene.frame_count), [77, 60, 40]);
+  assert.equal(spoken.probe.frames, 177);
+  assert.equal(spoken.audioProbe?.codec, 'aac');
+  assert.equal(spoken.audioProbe?.sampleRate, 48_000);
+  assert.equal(spoken.audioProbe?.channels, 1);
+  assert.ok(Math.abs((spoken.audioProbe?.durationSeconds ?? 0) - 177 / 30) <= 1 / 30);
+});
 
 test('each clip starts on its scene first frame and is over before the tail ends', async () => {
   assert.ok(spoken.status === 'exported');
@@ -122,6 +133,29 @@ test('a clip that is missing, or a symlink out of the job folder, is refused', a
     code: 'audio_outside_job_folder',
     message: 'The audio "voice/scn_02.wav" for scene "scn_02" leads outside the job folder; refusing to read it. No video was written.',
   });
+});
+
+test('a video whose audio is missing or too short is not kept', async () => {
+  const folder = join(scratch, 'bad-output');
+  await cp(job, folder, { recursive: true });
+  await rm(join(folder, 'video.mp4'), { force: true });
+  const good = join(job, 'video.mp4');
+  const silent = join(scratch, 'silent.mp4');
+  const short = join(scratch, 'short.mp4');
+  await runTestFfmpeg(['-i', `file:${good}`, '-an', '-c', 'copy', `file:${silent}`]);
+  await runTestFfmpeg(['-i', `file:${good}`, '-c:v', 'copy', '-af', 'atrim=end=5', `file:${short}`]);
+  const expected = [
+    [silent, /^The exported video could not be checked \(the file has no audio stream\), so it was not kept\.$/],
+    [short, /^The exported video has 5\.\d\d s of audio, where the manifest asks for 5\.90 s of audio, so it was not kept\.$/],
+  ] as const;
+  for (const [file, message] of expected) {
+    const fake = await writeFakeFfmpeg(`cp '${file}' "$last"`);
+    const result = await exportVideo(request(folder, threeClips), { tools: { ffmpeg: fake } });
+    await rm(dirname(fake), { recursive: true, force: true });
+    assert.ok(result.status === 'failed' && result.code === 'output_check_failed', JSON.stringify(result));
+    assert.match(result.message, message);
+  }
+  assert.ok(!(await readdir(folder)).includes('video.mp4'));
 });
 
 test('an FFmpeg without the AAC encoder is refused only for a video with audio', async () => {

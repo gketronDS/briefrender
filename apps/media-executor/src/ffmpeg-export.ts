@@ -7,14 +7,14 @@ import { mkdtemp, readdir, readFile, realpath, rename, rm, stat, writeFile } fro
 import { tmpdir } from 'node:os';
 import { basename, join, resolve, sep } from 'node:path';
 import { performance } from 'node:perf_hooks';
-import type { RenderManifest } from '../../../packages/contracts/src/render-manifest.ts';
+import type { AudioTrack, RenderManifest } from '../../../packages/contracts/src/render-manifest.ts';
 import { buildFfmpegInvocation, graphFileOptionFor } from '../../../packages/render/src/ffmpeg/filter-graph.ts';
 import type { GraphFileOption } from '../../../packages/render/src/ffmpeg/filter-graph.ts';
 import { lowerManifest } from '../../../packages/render/src/ffmpeg/lower.ts';
 import type { EncoderSettings } from '../../../packages/render/src/ffmpeg/run-plan.ts';
 import { printable } from '../../../packages/render/src/render-issues.ts';
-import { checkFfmpeg, DEFAULT_FFMPEG_TOOLS, exportFailure, ffmpegRunFailure, probeVideo } from './ffmpeg-tools.ts';
-import type { ExportFailure, FfmpegBuild, FfmpegTools, VideoProbe } from './ffmpeg-tools.ts';
+import { checkFfmpeg, DEFAULT_FFMPEG_TOOLS, exportFailure, ffmpegRunFailure, probeAudio, probeVideo } from './ffmpeg-tools.ts';
+import type { AudioProbe, ExportFailure, FfmpegBuild, FfmpegTools, VideoProbe } from './ffmpeg-tools.ts';
 import { runNativeProgram } from './native-program.ts';
 
 export interface ExportRequest {
@@ -34,7 +34,8 @@ export interface ExportOptions {
 
 export type ExportResult =
   // `encoder` is the request's, as used for this video, so the build record cannot drift from it.
-  | { status: 'exported'; videoPath: string; encoder: EncoderSettings; build: FfmpegBuild; probe: VideoProbe; fileSizeBytes: number; wallClockMs: number }
+  // `audioProbe` is there only for a video with an audio track.
+  | { status: 'exported'; videoPath: string; encoder: EncoderSettings; build: FfmpegBuild; probe: VideoProbe; audioProbe?: AudioProbe; fileSizeBytes: number; wallClockMs: number }
   | ExportFailure;
 
 // The time limit grows with the video: 60 s plus 2 s per second of video (a 300 s video with
@@ -158,6 +159,24 @@ function describeMismatch(probe: VideoProbe, manifest: RenderManifest, size: { w
   return `The exported video has ${mismatch[0]}, where the manifest asks for ${mismatch[1]}, so it was not kept.`;
 }
 
+// The same for the audio stream, whose length must equal the video's within one frame.
+function describeAudioMismatch(probe: AudioProbe, track: AudioTrack, totalFrames: number): string | null {
+  const videoSeconds = totalFrames / 30;
+  const lengthMatches = Math.abs(probe.durationSeconds - videoSeconds) <= 1 / 30;
+  const wantedLength = `${videoSeconds.toFixed(2)} s of audio`;
+  const checks: [actual: string, expected: string][] = [
+    [`${probe.codec} audio`, `${track.codec} audio`],
+    [`${probe.sampleRate} Hz audio`, `${track.sample_rate_hz} Hz audio`],
+    [`${probe.channels} audio channel(s)`, `${track.channels} audio channel(s)`],
+    [lengthMatches ? wantedLength : `${probe.durationSeconds.toFixed(2)} s of audio`, wantedLength],
+  ];
+  const mismatch = checks.find(([actual, expected]) => actual !== expected);
+  if (mismatch === undefined) {
+    return null;
+  }
+  return `The exported video has ${mismatch[0]}, where the manifest asks for ${mismatch[1]}, so it was not kept.`;
+}
+
 interface RunContext {
   request: ExportRequest;
   tools: FfmpegTools;
@@ -201,11 +220,25 @@ async function runAndKeep(context: RunContext, startedAt: number): Promise<Expor
     return { status: 'failed', code: 'output_check_failed', message: mismatch };
   }
 
+  const audioTrack = request.manifest.audio_track;
+  let audioProbe: AudioProbe | undefined;
+  if (audioTrack !== undefined) {
+    const audioProbed = await probeAudio(partialPath, tools, probeTimeoutMs(request.manifest.total_frames));
+    if (audioProbed.status === 'failed') {
+      return { status: 'failed', code: 'output_check_failed', message: `The exported video could not be checked (${audioProbed.message}), so it was not kept.` };
+    }
+    const audioMismatch = describeAudioMismatch(audioProbed.probe, audioTrack, request.manifest.total_frames);
+    if (audioMismatch !== null) {
+      return { status: 'failed', code: 'output_check_failed', message: audioMismatch };
+    }
+    audioProbe = audioProbed.probe;
+  }
+
   const videoPath = join(request.jobFolder, request.outputFileName);
   await rename(partialPath, videoPath);
   const fileSizeBytes = (await stat(videoPath)).size;
   const wallClockMs = performance.now() - startedAt;
-  return { status: 'exported', videoPath, encoder: request.encoder, build, probe: probed.probe, fileSizeBytes, wallClockMs };
+  return { status: 'exported', videoPath, encoder: request.encoder, build, probe: probed.probe, ...(audioProbe === undefined ? {} : { audioProbe }), fileSizeBytes, wallClockMs };
 }
 
 // A file-system error (a full disk, a folder where the video should go, a file that vanished)
