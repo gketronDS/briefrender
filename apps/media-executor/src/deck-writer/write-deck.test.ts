@@ -9,6 +9,7 @@ import { readBrief } from '../../../../packages/contracts/src/brief.ts';
 import type { Brief } from '../../../../packages/contracts/src/brief.ts';
 import type { Deck, VisualElement } from '../../../../packages/contracts/src/deck.ts';
 import { decomposePptx } from '../decompose-pptx.ts';
+import { allChildElements, parseXmlBytes } from '../pptx/xml.ts';
 import { openPptxPackage } from '../pptx/zip.ts';
 import { DEFAULT_BRAND, loadBrand } from './brand.ts';
 import type { Brand } from './brand.ts';
@@ -165,6 +166,26 @@ test('the package holds one theme, one master, one layout and at most one pictur
   for (const folder of ['ppt/theme/', 'ppt/slideMasters/slideMaster', 'ppt/slideLayouts/slideLayout', 'ppt/media/']) {
     assert.equal(names.filter((name) => name.startsWith(folder)).length, 1, folder);
   }
+});
+
+test('the document properties are in the namespaces of the Open Packaging standard', async () => {
+  const { brief, written } = await write('week-of-pull-requests', DEFAULT_BRAND);
+  const { parts } = await openPptxPackage(written.pptx);
+  const root = parseXmlBytes(parts.get('docProps/core.xml') as Uint8Array, 'docProps/core.xml').documentElement;
+  assert.ok(root !== null);
+  // The namespace, not the relationship type of the same name (which has '/relationships' in it).
+  const coreProperties = 'http://schemas.openxmlformats.org/package/2006/metadata/core-properties';
+  const dublinCore = 'http://purl.org/dc/elements/1.1/';
+  const dublinCoreTerms = 'http://purl.org/dc/terms/';
+  assert.deepEqual([root.namespaceURI, root.localName], [coreProperties, 'coreProperties']);
+  const properties = allChildElements(root).map((element) => [element.namespaceURI, element.localName, element.textContent]);
+  assert.deepEqual(properties, [
+    [dublinCore, 'title', brief.title],
+    [dublinCore, 'subject', brief.subtitle],
+    [dublinCore, 'creator', 'briefrender'],
+    [dublinCoreTerms, 'created', '1980-01-01T00:00:00Z'],
+    [dublinCoreTerms, 'modified', '1980-01-01T00:00:00Z'],
+  ]);
 });
 
 test('a brand name with markup in it stays text', async () => {
