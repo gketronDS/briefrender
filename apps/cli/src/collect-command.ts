@@ -92,7 +92,8 @@ function branchList(pullRequests: PullRequestEvidence[]): string {
 function summaryLines(evidence: RepositoryEvidence, requestCount: number): string[] {
   const pullRequests = evidence.pull_requests;
   const defaultBranch = evidence.repository.default_branch;
-  const assessed = pullRequests.map((pullRequest) => ({ pullRequest, assessment: assessDelivery(pullRequest, { defaultBranch }).assessment }));
+  const context = { defaultBranch, collectedAt: evidence.collected_at };
+  const assessed = pullRequests.map((pullRequest) => ({ pullRequest, assessment: assessDelivery(pullRequest, context).assessment }));
   const withAssessment = (assessment: DeliveryAssessment) => assessed.filter((each) => each.assessment === assessment).map((each) => each.pullRequest);
   const count = (assessment: DeliveryAssessment) => withAssessment(assessment).length;
 
