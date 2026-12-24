@@ -8,17 +8,16 @@ import { join, resolve, sep } from 'node:path';
 // path. realpath follows symlinks, so a link that leads elsewhere is caught; programs are then
 // given the real paths checked here.
 export async function resolveJobFile(realJobFolder: string, relativePath: string): Promise<{ path: string } | 'missing' | 'outside'> {
-  let realFile: string;
   try {
-    realFile = await realpath(resolve(realJobFolder, relativePath));
+    const realFile = await realpath(resolve(realJobFolder, relativePath));
+    if (!realFile.startsWith(realJobFolder + sep)) {
+      return 'outside';
+    }
+    const isFile = (await stat(realFile)).isFile();
+    return isFile ? { path: realFile } : 'missing';
   } catch {
     return 'missing';
   }
-  if (!realFile.startsWith(realJobFolder + sep)) {
-    return 'outside';
-  }
-  const isFile = (await stat(realFile)).isFile();
-  return isFile ? { path: realFile } : 'missing';
 }
 
 // Creates a folder inside the job folder, one name at a time, and gives its real path. Each
