@@ -2,7 +2,8 @@
 // captions.vtt, captions.srt, video.mp4 and render-report.json in the same folder.
 // It reads the inputs, measures the pictures, compiles the manifest, writes it and the caption
 // files, exports the video with one FFmpeg run, and records how the video was made.
-// It never changes deck.json or plan.json, and it makes no network call.
+// With a voice.json (from the voice command) the video also gets the narration's audio.
+// It never changes deck.json, plan.json or voice.json, and it makes no network call.
 import { createHash } from 'node:crypto';
 import { readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -18,15 +19,19 @@ import type { PictureSize } from '../../../packages/render/src/compile-manifest.
 import { DEFAULT_ENCODER_SETTINGS, OUTPUT_SIZES } from '../../../packages/render/src/ffmpeg/run-plan.ts';
 import type { OutputSizeName } from '../../../packages/render/src/ffmpeg/run-plan.ts';
 import { CAPTION_FONT_PATH, loadCaptionFontMetrics } from '../../../packages/render/src/font-metrics.ts';
+import type { SceneClip } from '../../../packages/render/src/scene-timing.ts';
 import { toSrt, toWebVtt } from '../../../packages/render/src/sidecars.ts';
 import { exportVideo } from '../../media-executor/src/ffmpeg-export.ts';
 import type { ExportResult } from '../../media-executor/src/ffmpeg-export.ts';
 import type { FfmpegTools } from '../../media-executor/src/ffmpeg-tools.ts';
 import { writeFileAtomically } from '../../media-executor/src/job-files.ts';
 import { readPngSize } from '../../media-executor/src/slide-images.ts';
+import { hasNarration } from '../../media-executor/src/voice/produce-voice.ts';
+import { loadVoiceTrack } from '../../media-executor/src/voice/voice-file.ts';
+import type { VoiceTrack } from '../../media-executor/src/voice/voice-file.ts';
 import type { CliIo } from './cli.ts';
 
-export const RENDER_USAGE_LINE = 'Usage: npm run cli -- render <folder> [--size 1080p|720p] [--no-burned-captions] [--watermark <text>]';
+export const RENDER_USAGE_LINE = 'Usage: npm run cli -- render <folder> [--size 1080p|720p] [--no-burned-captions] [--watermark <text>] [--no-voice]';
 
 const EXIT_OK = 0;
 const EXIT_FAILED = 1;
@@ -41,6 +46,8 @@ export interface RenderArguments {
   size: OutputSizeName;
   burnedCaptions: boolean;
   watermarkText: string | null;
+  // Set only when --no-voice was given.
+  noVoice?: true;
 }
 
 function isOutputSizeName(value: string): value is OutputSizeName {
@@ -59,6 +66,7 @@ export function parseRenderArguments(argv: string[]): RenderArguments | null {
         size: { type: 'string' },
         'no-burned-captions': { type: 'boolean' },
         watermark: { type: 'string' },
+        'no-voice': { type: 'boolean' },
       },
     });
   } catch {
@@ -76,7 +84,11 @@ export function parseRenderArguments(argv: string[]): RenderArguments | null {
   if (watermark !== undefined && watermark.trim() === '') {
     return null;
   }
-  return { folder, size, burnedCaptions: parsed.values['no-burned-captions'] !== true, watermarkText: watermark ?? null };
+  const args: RenderArguments = { folder, size, burnedCaptions: parsed.values['no-burned-captions'] !== true, watermarkText: watermark ?? null };
+  if (parsed.values['no-voice'] === true) {
+    args.noVoice = true;
+  }
+  return args;
 }
 
 function fileErrorCode(error: unknown): string | null {
@@ -100,7 +112,7 @@ function firstProblem(error: unknown): string {
 }
 
 // Reads one JSON input. Returns the parsed value, or the sentence that says why it cannot.
-async function readInput<T>(path: string, label: 'deck' | 'plan', kind: string, parse: (raw: unknown) => T): Promise<{ value: T } | { problem: string }> {
+export async function readInput<T>(path: string, label: 'deck' | 'plan', kind: string, parse: (raw: unknown) => T): Promise<{ value: T } | { problem: string }> {
   let text: string;
   try {
     text = await readFile(path, 'utf8');
@@ -141,6 +153,17 @@ function sha256Hex(text: string): string {
   return createHash('sha256').update(text).digest('hex');
 }
 
+// The report's `audio` key, only for a video with an audio track.
+function audioReportJson(manifest: RenderManifest) {
+  const track = manifest.audio_track;
+  if (track === undefined) {
+    return {};
+  }
+  const clipCount = manifest.scenes.filter((scene) => scene.audio !== undefined).length;
+  const { codec, sample_rate_hz, channels, bitrate_kbps } = track;
+  return { audio: { codec, sample_rate_hz, channels, bitrate_kbps, clip_count: clipCount } };
+}
+
 // The build record (D19): which FFmpeg, which settings, and what came out. The encoder settings
 // are the ones the export reports it used. Exported for its test.
 export function reportJson(manifest: RenderManifest, manifestSha256: string, exported: Extract<ExportResult, { status: 'exported' }>) {
@@ -162,6 +185,7 @@ export function reportJson(manifest: RenderManifest, manifestSha256: string, exp
     burned_captions: manifest.captions.burned_in,
     watermark: manifest.watermark?.text ?? null,
     cue_count: manifest.captions.cues.length,
+    ...audioReportJson(manifest),
   };
 }
 
@@ -174,6 +198,22 @@ function manifestLines(manifest: RenderManifest, folder: string): string[] {
     `Captions: ${cueCount} cues, ${captionMode}`,
     `Wrote ${join(folder, MANIFEST_FILE)}, ${join(folder, 'captions.vtt')} and ${join(folder, 'captions.srt')}`,
   ];
+}
+
+// How many of the spoken scenes have audio. A scene left silent is said out loud here, since the
+// video alone would not show whether that was meant.
+function voiceLine(plan: VideoPlan, clips: ReadonlyMap<string, SceneClip>): string {
+  const narrated = plan.scenes.filter(hasNarration);
+  const spokenCount = narrated.filter((scene) => clips.has(scene.id)).length;
+  const silentNote = spokenCount < narrated.length ? '; the others are silent for their planned length' : '';
+  return `Voice: ${spokenCount} of ${narrated.length} scenes with narration have audio${silentNote}`;
+}
+
+function printRefusal(io: CliIo, issues: { message: string }[]): void {
+  io.stderr.write(`Cannot render: ${issues.length} problem(s) found. Nothing was written.\n`);
+  for (const issue of issues) {
+    io.stderr.write(`  ${issue.message}\n`);
+  }
 }
 
 export async function runRenderCommand(argv: string[], io: CliIo, options: { tools?: Partial<FfmpegTools> } = {}): Promise<number> {
@@ -197,14 +237,18 @@ export async function runRenderCommand(argv: string[], io: CliIo, options: { too
   const deck = deckRead.value;
   const plan = planRead.value;
 
+  const voice: VoiceTrack = args.noVoice === true ? { status: 'absent' } : await loadVoiceTrack(folder, plan);
+  if (voice.status === 'refused') {
+    printRefusal(io, voice.issues);
+    return EXIT_FAILED;
+  }
+  const clips = voice.status === 'ready' ? voice.clips : undefined;
+
   const pictureSizes = await measurePictures(folder, deck, plan);
   const metrics = await loadCaptionFontMetrics();
-  const compiled = compileManifest({ deck, plan, pictureSizes, metrics, options: { burnedCaptions: args.burnedCaptions, watermarkText: args.watermarkText } });
+  const compiled = compileManifest({ deck, plan, pictureSizes, metrics, options: { burnedCaptions: args.burnedCaptions, watermarkText: args.watermarkText }, clips });
   if (compiled.status === 'refused') {
-    io.stderr.write(`Cannot render: ${compiled.issues.length} problem(s) found. Nothing was written.\n`);
-    for (const issue of compiled.issues) {
-      io.stderr.write(`  ${issue.message}\n`);
-    }
+    printRefusal(io, compiled.issues);
     return EXIT_FAILED;
   }
   const manifest = compiled.manifest;
@@ -229,6 +273,9 @@ export async function runRenderCommand(argv: string[], io: CliIo, options: { too
   }
   for (const line of manifestLines(manifest, folder)) {
     io.stdout.write(`${line}\n`);
+  }
+  if (clips !== undefined) {
+    io.stdout.write(`${voiceLine(plan, clips)}\n`);
   }
 
   const size = OUTPUT_SIZES[args.size];
