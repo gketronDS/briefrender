@@ -10,14 +10,74 @@
 // Pure: it reads and writes no file and changes none of its inputs. It is async only because
 // the planner's annotator, which supplies the evidence ids, is.
 import type { Deck, SourceUnit, VisualElement } from '../../../packages/contracts/src/deck.ts';
+import { VideoPlanSchema } from '../../../packages/contracts/src/video-plan.ts';
 import type { Scene, VideoPlan } from '../../../packages/contracts/src/video-plan.ts';
 import { FPS, sceneFrameCount } from '../../../packages/render/src/frame-time.ts';
 import { MAX_TOTAL_FRAMES } from '../../../packages/render/src/render-issues.ts';
+import { buildFocusOrder, sceneDurations } from './assemble.ts';
 import { elementEvidence, findDeckElement } from './deck-evidence.ts';
 import { collectRefs } from './narrate.ts';
 import * as issues from './plan-edit-issues.ts';
 import type { PlanEditIssue } from './plan-edit-issues.ts';
+import { readEditsEnvelope, readOps } from './plan-edit-ops.ts';
 import type { PlanEdits, SceneEdits } from './plan-edit-ops.ts';
+import { pythonSplitWhitespace, pythonSum } from './python-text.ts';
+
+export interface PlanEditOptions {
+  reassemble: boolean;
+}
+
+export type PlanEditResult =
+  | { status: 'edited'; plan: VideoPlan; changedPaths: string[]; reassembledSceneIds: string[] }
+  | { status: 'refused'; issues: PlanEditIssue[] };
+
+function refused(found: PlanEditIssue[]): PlanEditResult {
+  return { status: 'refused', issues: found };
+}
+
+export async function applyPlanEdits(plan: VideoPlan, deck: Deck, edits: unknown, options: PlanEditOptions): Promise<PlanEditResult> {
+  const planIssues = checkPlanFitsDeck(plan, deck);
+  if (planIssues.length > 0) {
+    return refused(planIssues);
+  }
+
+  const envelope = readEditsEnvelope(edits);
+  if (!envelope.ok) {
+    return refused(envelope.issues);
+  }
+  // The reference applies a stale edit anyway when nobody changed the same paths since. That
+  // needs its table of past changes; a job folder has none, so every stale edit is refused.
+  if (envelope.value.baseRevision !== plan.revision) {
+    return refused([issues.staleRevision(envelope.value.baseRevision, plan.revision)]);
+  }
+  const sceneIds = new Set(plan.scenes.map((scene) => scene.id));
+  const readResult = readOps(envelope.value.ops, sceneIds);
+  if (!readResult.ok) {
+    return refused(readResult.issues);
+  }
+  const planEdits = readResult.value;
+
+  const editedPlan = withEdits(plan, planEdits);
+  const referenceIssues = await checkEditedReferences(editedPlan, deck, planEdits);
+  if (referenceIssues.length > 0) {
+    return refused(referenceIssues);
+  }
+  const elements = await withNewlyFeaturedElements(editedPlan, deck, planEdits);
+
+  const reassembledSceneIds = options.reassemble ? sceneIdsToReassemble(plan, planEdits) : [];
+  const reassembly = options.reassemble ? reassemble(editedPlan, deck, new Set(reassembledSceneIds)) : { plan: editedPlan, issues: [] };
+  const finalIssues = [...reassembly.issues, ...checkDurations(reassembly.plan)];
+  if (finalIssues.length > 0) {
+    return refused(finalIssues);
+  }
+
+  const validated = VideoPlanSchema.safeParse({ ...reassembly.plan, elements, revision: plan.revision + 1 });
+  if (!validated.success) {
+    // For example a revision past the largest whole number JSON readers agree on.
+    return refused([issues.planInvalid()]);
+  }
+  return { status: 'edited', plan: validated.data, changedPaths: planEdits.changedPaths, reassembledSceneIds };
+}
 
 // ── Checks ───────────────────────────────────────────────────────────────────
 
@@ -166,4 +226,50 @@ async function withNewlyFeaturedElements(editedPlan: VideoPlan, deck: Deck, plan
     }
   }
   return elements;
+}
+
+// ── Reassembly ───────────────────────────────────────────────────────────────
+
+// The scenes whose narration text or featured elements are really different now, except those
+// whose ops set the duration or the camera moves: what the editor chose is never overwritten.
+function sceneIdsToReassemble(planBefore: VideoPlan, planEdits: PlanEdits): string[] {
+  const changedScenes = planBefore.scenes.filter((scene) => {
+    const sceneEdits = planEdits.scenes.get(scene.id) ?? {};
+    const setsTiming = sceneEdits.duration !== undefined || sceneEdits.focusOrder !== undefined;
+    const textChanged = sceneEdits.narrationText !== undefined && sceneEdits.narrationText !== scene.narration.text;
+    const elementsChanged = sceneEdits.elementIds !== undefined && !isSameList(sceneEdits.elementIds, scene.element_ids);
+    return !setsTiming && (textChanged || elementsChanged);
+  });
+  return changedScenes.map((scene) => scene.id);
+}
+
+function isSameList(left: string[], right: string[]): boolean {
+  return left.length === right.length && left.every((entry, index) => entry === right[index]);
+}
+
+function reassemble(plan: VideoPlan, deck: Deck, sceneIds: ReadonlySet<string>): { plan: VideoPlan; issues: PlanEditIssue[] } {
+  // The planner times all the scenes together, because it shortens every scene when the video
+  // would pass its length limit. Here too, but only the listed scenes take their new duration.
+  const wordCounts = plan.scenes.map((scene) => pythonSplitWhitespace(scene.narration.text).length);
+  const plannerDurations = sceneDurations(wordCounts);
+
+  const found: PlanEditIssue[] = [];
+  const scenes = plan.scenes.map((scene, index) => {
+    if (!sceneIds.has(scene.id)) {
+      return scene;
+    }
+    const featured: VisualElement[] = [];
+    for (const elementId of scene.element_ids) {
+      const element = findDeckElement(deck, elementId);
+      if (element === undefined) {
+        found.push(issues.elementNotInDeck(scene.id, elementId));
+      } else {
+        featured.push(element);
+      }
+    }
+    const duration = plannerDurations[index] as number;
+    return { ...scene, duration, focus_order: buildFocusOrder(featured, duration) };
+  });
+  const totalDuration = pythonSum(scenes.map((scene) => scene.duration));
+  return { plan: { ...plan, scenes, total_duration: totalDuration }, issues: found };
 }
