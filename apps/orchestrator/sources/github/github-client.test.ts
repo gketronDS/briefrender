@@ -106,3 +106,11 @@ test('stop ends the requests in flight and refuses later ones', async () => {
   await assert.rejects(client.get('/pulls'), { code: 'network_error' });
   assert.equal(github.requests.length, 1);
 });
+
+test('a collection that needs more requests than GitHub still allows is refused before they are sent', async () => {
+  const { client } = clientFor({ json: [], headers: { 'x-ratelimit-remaining': '58', 'x-ratelimit-reset': '1775052300' } }, { token: null });
+  client.checkAllowance(1_000); // Nothing is known before the first reply.
+  await client.get('/pulls');
+  client.checkAllowance(58);
+  assert.throws(() => client.checkAllowance(60), { code: 'allowance_too_small', message: /at least 60 requests, but GitHub allows only 58 more until 2026-04-01 14:05 UTC/ });
+});

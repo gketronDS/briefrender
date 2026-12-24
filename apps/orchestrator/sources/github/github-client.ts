@@ -6,9 +6,10 @@
 // address found in a reply or a header is never requested, and no redirect is followed.
 import { OwnerNameSchema, RepositoryNameSchema } from '../../../../packages/contracts/src/repository-evidence.ts';
 import type { RepositoryName } from '../../../../packages/contracts/src/repository-evidence.ts';
-import { GitHubError, networkError, repositoryNotFound, requestTimedOut, tookTooLong, unexpectedReply } from './github-errors.ts';
+import { GitHubError, allowanceTooSmall, networkError, repositoryNotFound, requestTimedOut, tookTooLong, unexpectedReply } from './github-errors.ts';
 import { readBoundedText } from './read-body.ts';
-import { refusalForStatus } from './reply-status.ts';
+import { readAllowance, refusalForStatus } from './reply-status.ts';
+import type { RequestAllowance } from './reply-status.ts';
 
 const API_BASE = 'https://api.github.com';
 const MAX_REPLY_BYTES = 5_000_000;
@@ -35,6 +36,8 @@ export interface GitHubClient {
   // that the repository does not exist.
   get(path: string, notFound?: GitHubError): Promise<unknown>;
   requestCount(): number;
+  // Throws when GitHub's last reply said fewer requests are left than are needed.
+  checkAllowance(requestsNeeded: number): void;
   // Ends the requests in flight and refuses later ones: used once a collection has failed.
   stop(): void;
 }
@@ -60,9 +63,12 @@ export function createGitHubClient(options: GitHubClientOptions): GitHubClient {
   const inFlight = new Set<AbortController>();
   let stopped = false;
   let requestCount = 0;
+  // What GitHub's latest reply said is left; null until a reply has said so.
+  let allowance: RequestAllowance | null = null;
 
   async function fetchText(url: string, signal: AbortSignal, notFound: GitHubError): Promise<string> {
     const response = await sendRequest(url, { method: 'GET', headers, redirect: 'manual', signal });
+    allowance = readAllowance(response.headers) ?? allowance;
     if (response.status !== 200) {
       response.body?.cancel().catch(() => {});
       throw refusalForStatus(response, { repository, hasToken, notFound });
@@ -116,6 +122,12 @@ export function createGitHubClient(options: GitHubClientOptions): GitHubClient {
     },
 
     requestCount: () => requestCount,
+
+    checkAllowance(requestsNeeded) {
+      if (allowance !== null && allowance.remaining < requestsNeeded) {
+        throw allowanceTooSmall(requestsNeeded, allowance.remaining, allowance.resetAt, hasToken);
+      }
+    },
 
     stop() {
       stopped = true;
