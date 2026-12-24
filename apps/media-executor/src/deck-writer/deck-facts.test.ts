@@ -88,6 +88,25 @@ test('two elements with one shape id are refused, not matched to the same facts 
   assert.deepEqual(linked.issues.map((issue) => issue.code), ['shape_missing', 'unknown_shape']);
 });
 
+test('a record whose citations do not hold is not linked', () => {
+  const [first, second] = facts.facts;
+  assert.ok(first && second);
+  const citesNobody = { ...facts, shapes: facts.shapes.map((shape) => ({ ...shape, fact_ids: shape.fact_ids.length > 0 ? ['f_nobody'] : [] })) };
+  const lacksCitedFact = { ...facts, facts: [first] };
+  const repeatsFact = { ...facts, facts: [first, second, { ...second, statement: 'another' }] };
+  const cases: [DeckFacts, string[], RegExp][] = [
+    [citesNobody, ['undefined_fact', 'undefined_fact'], /^Slide 1: the text "Same" cites the fact "f_nobody", which deck-facts\.json does not define\.$/],
+    [lacksCitedFact, ['undefined_fact'], /cites the fact "f2"/],
+    [repeatsFact, ['duplicate_fact'], /^deck-facts\.json defines the fact "f2" more than once\.$/],
+  ];
+  for (const [record, codes, message] of cases) {
+    const linked = linkFactsToDeck(originalDeck, record);
+    assert.ok(linked.status === 'refused', codes[0]);
+    assert.deepEqual(linked.issues.map((issue) => issue.code), codes);
+    assert.match(linked.issues[0]?.message ?? '', message);
+  }
+});
+
 test('a damaged sidecar is refused when it is read', () => {
   assert.throws(() => parseDeckFacts({ ...facts, deck_sha256: 'x' }));
   assert.throws(() => parseDeckFacts({ ...facts, extra: true }));

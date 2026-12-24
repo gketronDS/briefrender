@@ -40,7 +40,13 @@ export function parseDeckFacts(raw: unknown): DeckFacts {
   return DeckFactsSchema.parse(raw);
 }
 
-export type LinkIssueCode = 'deck_changed' | 'text_changed' | 'shape_missing' | 'unknown_shape';
+export type LinkIssueCode =
+  | 'deck_changed'
+  | 'text_changed'
+  | 'shape_missing'
+  | 'unknown_shape'
+  | 'undefined_fact'
+  | 'duplicate_fact';
 
 export interface LinkIssue {
   code: LinkIssueCode;
@@ -53,7 +59,7 @@ export type FactLinking =
   | { status: 'refused'; issues: LinkIssue[] };
 
 export function linkFactsToDeck(deck: Deck, deckFacts: DeckFacts): FactLinking {
-  const issues: LinkIssue[] = [];
+  const issues: LinkIssue[] = citationIssues(deckFacts);
   // decompose records the hash of the .pptx it read. Any change to the file changes it, so
   // the checks after it mostly say what the change was.
   if (deck.source.sha256 !== deckFacts.deck_sha256) {
@@ -84,6 +90,29 @@ export function linkFactsToDeck(deck: Deck, deckFacts: DeckFacts): FactLinking {
     issues.push({ code: 'unknown_shape', message: `Element ${printable(elementId)} is not in deck-facts.json, so nothing says which facts back it.` });
   }
   return issues.length > 0 ? { status: 'refused', issues } : { status: 'linked', factIdsByElementId };
+}
+
+// The record is a file on disk, so its own citations are checked again: every fact is defined
+// once, and every cited fact is defined. (A cited fact that was removed looks the same as one
+// that never existed.)
+function citationIssues(deckFacts: DeckFacts): LinkIssue[] {
+  const issues: LinkIssue[] = [];
+  const definedIds = new Set<string>();
+  for (const { id } of deckFacts.facts) {
+    if (definedIds.has(id)) {
+      issues.push({ code: 'duplicate_fact', message: `deck-facts.json defines the fact ${printable(id)} more than once.` });
+    }
+    definedIds.add(id);
+  }
+  for (const shape of deckFacts.shapes) {
+    for (const factId of shape.fact_ids) {
+      if (!definedIds.has(factId)) {
+        const message = `Slide ${shape.slide_index}: the text ${printable(shape.text)} cites the fact ${printable(factId)}, which deck-facts.json does not define.`;
+        issues.push({ code: 'undefined_fact', message });
+      }
+    }
+  }
+  return issues;
 }
 
 function shapeKey(slideIndex: unknown, shapeId: unknown): string {
