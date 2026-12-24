@@ -17,6 +17,8 @@ export type ProjectRefusalCode =
   | 'too_large'
   | 'too_many_files';
 
+const MAX_SHOWN_CHARACTERS = 200;
+
 export interface ProjectRefusal {
   code: ProjectRefusalCode;
   message: string;
@@ -34,4 +36,11 @@ export function projectBusy(): ProjectRefusal {
 
 export function mutationReused(): ProjectRefusal {
   return { code: 'mutation_reused', message: 'This request id was already used for a different change, so nothing was saved.' };
+}
+
+// Text that came from a file, shown on one line: JSON.stringify adds quotes and writes a line
+// break or a control character as an escape. Long text is cut, so a sentence stays a sentence.
+export function printable(text: string): string {
+  const shown = text.length > MAX_SHOWN_CHARACTERS ? `${text.slice(0, MAX_SHOWN_CHARACTERS)}…` : text;
+  return JSON.stringify(shown);
 }
