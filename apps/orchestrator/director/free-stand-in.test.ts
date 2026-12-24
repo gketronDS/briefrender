@@ -195,3 +195,26 @@ test('the free stand-in leaves out characters the caption font cannot draw, and 
     { text: 'The slide shows two  spaces — Привет €15.', evidence_refs: ['span:2'] },
   ]);
 });
+
+test('requests made together are answered in the order they were made', async () => {
+  // The planner narrates several scenes at once, and the cost record lists the calls as they
+  // finish. Repeated, because the order of independent file reads is only sometimes wrong.
+  for (let round = 0; round < 60; round += 1) {
+    const gateway = createFreeStandInGateway();
+    const finished: string[] = [];
+    const requests = ['scn_01', 'scn_02', 'scn_03', 'scn_04'].map(async (label) => {
+      await gateway.sendJson({
+        stage: 'narration',
+        label,
+        model: 'none',
+        maxTokens: 1,
+        prompt: '',
+        schemaName: 'NarrationReply',
+        schema: NarrationReplySchema,
+      });
+      finished.push(label);
+    });
+    await Promise.all(requests);
+    assert.deepEqual(finished, ['scn_01', 'scn_02', 'scn_03', 'scn_04'], `round ${round}`);
+  }
+});

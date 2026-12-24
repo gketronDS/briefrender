@@ -109,6 +109,11 @@ function narrationReply(prompt: string, metrics: FontMetrics): NarrationReply {
 }
 
 export function createFreeStandInGateway(): ModelGateway {
+  // Read once, at the first narration. Scenes are narrated several at a time: if each read the
+  // file for itself, the replies would come back in a different order from run to run, and so
+  // would the calls in plan-cost.json.
+  let fontMetrics: Promise<FontMetrics> | null = null;
+
   return {
     name: 'free-stand-in',
 
@@ -117,10 +122,13 @@ export function createFreeStandInGateway(): ModelGateway {
     },
 
     async sendJson<T>(request: JsonRequest<T>): Promise<ModelReply<T>> {
-      const reply =
-        request.stage === 'outline'
-          ? outlineReply(request.prompt)
-          : narrationReply(request.prompt, await loadCaptionFontMetrics());
+      let reply;
+      if (request.stage === 'outline') {
+        reply = outlineReply(request.prompt);
+      } else {
+        fontMetrics ??= loadCaptionFontMetrics();
+        reply = narrationReply(request.prompt, await fontMetrics);
+      }
       // Parsed with the request's own schema, which also gives the reply the caller's type.
       return { value: request.schema.parse(reply), usage: ZERO_USAGE, fromCache: false };
     },
