@@ -222,6 +222,35 @@ test('reassembly refuses a scene that already featured an element the deck does 
   assert.deepEqual(issueCodes(result), ['unknown_element']);
 });
 
+// ── The fact check, and what changed ─────────────────────────────────────────
+
+test('an edit to anything the fact check reads clears it; any other edit keeps it', async () => {
+  const factCheck = { passed: true, unsupported_claims: [], questions: [] };
+  const checkedPlan = { ...plan, fact_check: factCheck };
+  const scene = sceneOf(plan, 'scn_02');
+  const cases: [unknown[], object | null][] = [
+    [[replace('/scenes/scn_02/narration/text', 'Revenue was nine billion.')], null],
+    [[replace('/scenes/scn_02/narration/evidence_refs', [])], null],
+    [FEATURE_THE_HEADING, null],
+    [[replace('/outline', 'New.'), replace('/scenes/scn_02/duration', 9), replace('/scenes/scn_02/focus_order', [])], factCheck],
+    // Replaced by what was already there: the check still describes these words.
+    [[replace('/scenes/scn_02/narration/text', scene.narration.text), replace('/scenes/scn_02/element_ids', scene.element_ids)], factCheck],
+  ];
+  for (const [ops, expected] of cases) {
+    assert.deepEqual(editedPlan(await edit(ops, { plan: checkedPlan })).fact_check, expected, JSON.stringify(ops));
+  }
+});
+
+test('the result says what really changed in each edited scene', async () => {
+  const sameText = replace('/scenes/scn_01/narration/text', sceneOf(plan, 'scn_01').narration.text);
+  const result = await edit([...FEATURE_THE_HEADING, replace('/scenes/scn_02/duration', 9), sameText]);
+  assert.ok(result.status === 'edited');
+  assert.deepEqual(result.sceneChanges, [
+    { sceneId: 'scn_01', textChanged: false, evidenceRefsChanged: false, elementsChanged: false, setsDuration: false, setsCameraMoves: false },
+    { sceneId: 'scn_02', textChanged: false, evidenceRefsChanged: true, elementsChanged: true, setsDuration: true, setsCameraMoves: false },
+  ]);
+});
+
 // ── A plan or ops that cannot be used ────────────────────────────────────────
 
 const OUTLINE_OP = replace('/outline', 'New.');

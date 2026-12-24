@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
+import { isDeepStrictEqual } from 'node:util';
 import { parseVideoPlan } from '../../../packages/contracts/src/video-plan.ts';
 import type { CameraMove, VideoPlan } from '../../../packages/contracts/src/video-plan.ts';
 import { paddedBbox } from './assemble.ts';
@@ -44,17 +45,20 @@ const fixture = JSON.parse(await readFile(fixtureUrl, 'utf8')) as { plans: Recor
 const deck = await readInputDeck('basic-shapes');
 
 // The recorded case holds only what changed, so the expected plan is the start plus that.
-// Two things differ from the reference on purpose, whatever the case:
+// Three things differ from the reference on purpose, whatever the case:
 // - the reference leaves total_duration as it was when a scene's duration changes; here it is
 //   always the scenes' sum;
 // - the reference stores a camera move that names an element but has no box as it came; here
-//   the move gets the element's box, padded as the planner pads it.
+//   the move gets the element's box, padded as the planner pads it;
+// - the reference keeps fact_check; here an edit to anything the check reads clears it.
 function expectedPlan(start: VideoPlan, outcome: Extract<EditCase['outcome'], { status: 'edited' }>): VideoPlan {
   const scenes = start.scenes.map((scene) => outcome.changed_scenes[scene.id] ?? scene);
   const expected = parseVideoPlan({ ...start, ...outcome.changed_fields, scenes });
   const totalDuration = pythonSum(expected.scenes.map((scene) => scene.duration));
   const boxedScenes = expected.scenes.map((scene) => ({ ...scene, focus_order: scene.focus_order.map(withElementBox) }));
-  return { ...expected, scenes: boxedScenes, total_duration: totalDuration };
+  const checkedWords = (plan: VideoPlan) => plan.scenes.map(({ narration, element_ids }) => [narration.text, narration.evidence_refs, element_ids]);
+  const factCheck = isDeepStrictEqual(checkedWords(start), checkedWords(expected)) ? expected.fact_check : null;
+  return { ...expected, scenes: boxedScenes, total_duration: totalDuration, fact_check: factCheck };
 }
 
 function withElementBox(move: CameraMove): CameraMove {
