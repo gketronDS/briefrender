@@ -91,3 +91,11 @@ test('bad arguments are one line and exit code 2, and send nothing', async () =>
   }
   assert.equal((await collect([])).stderr, `${COLLECT_USAGE_LINE}\n`);
 });
+
+test('a folder that cannot be written is one line', async () => {
+  const file = join(scratch, 'a-file');
+  await writeFile(file, '');
+  const run = await collect(['github', REPOSITORY, '--out', file]);
+  assert.equal(run.exitCode, 1);
+  assert.match(run.stderr, /^Cannot write output: .*a-file.* \((EEXIST|ENOTDIR)\)\n$/);
+});

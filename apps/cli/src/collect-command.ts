@@ -12,6 +12,7 @@ import { createGitHubClient } from '../../orchestrator/sources/github/github-cli
 import { GitHubError, tokenMalformed } from '../../orchestrator/sources/github/github-errors.ts';
 import type { CliIo } from './cli.ts';
 import { parseCollectArguments } from './collect-arguments.ts';
+import { fileSystemError } from './plan-files.ts';
 import { escapeInvisible } from './safe-text.ts';
 
 export { COLLECT_USAGE_LINE } from './collect-arguments.ts';
@@ -86,7 +87,16 @@ export async function runCollectCommand(argv: string[], io: CliIo, environment: 
     return EXIT_FAILED;
   }
 
-  const evidencePath = await writeEvidence(args.folder, evidence);
+  let evidencePath: string;
+  try {
+    evidencePath = await writeEvidence(args.folder, evidence);
+  } catch (error) {
+    const fileError = fileSystemError(error);
+    if (fileError === null) throw error;
+    io.stderr.write(`Cannot write output: ${fileError.path ?? args.folder} (${fileError.code})\n`);
+    return EXIT_FAILED;
+  }
+
   io.stdout.write(`Wrote ${evidencePath}\n`);
   return EXIT_OK;
 }
