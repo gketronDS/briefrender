@@ -76,6 +76,22 @@ const results: [facts: ComparedFact[], isConfirmed: boolean, line: string][] = [
     "Facts: not confirmed. 2 of 3 cite a pull request that the repository's record does not list. Nothing was compared, so this is not a confirmation. " +
       `1 was not compared (1 cites a person). ${RECORD}`,
   ],
+  // So is one that could not be compared. It is not named again among the facts of other kinds.
+  [
+    [pullRequest('agrees'), pullRequest('not_compared'), other('document')], false,
+    "Facts: not confirmed. 1 of 3 cites a pull request that could not be compared with the repository's record, because its commit id is too short. " +
+      `1 agrees with it. 1 was not compared (1 cites a document). ${RECORD}`,
+  ],
+  [
+    [pullRequest('differs'), pullRequest('not_in_record'), pullRequest('not_compared'), pullRequest('not_compared')], false,
+    "Facts: not confirmed. 1 of 4 differs from the repository's record. 1 cites a pull request that it does not list. " +
+      `2 cite a pull request that could not be compared with it, because its commit id is too short. ${RECORD}`,
+  ],
+  [
+    [pullRequest('not_compared')], false,
+    "Facts: not confirmed. 1 of 1 cites a pull request that could not be compared with the repository's record, because its commit id is too short. " +
+      `Nothing was compared, so this is not a confirmation. ${RECORD}`,
+  ],
   [[], false, `Facts: Nothing was compared, so this is not a confirmation. ${RECORD}`],
   // One clause for each, always in this order and only when there is something to count.
   [

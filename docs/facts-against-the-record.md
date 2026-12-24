@@ -47,7 +47,7 @@ By kind of source:
   The line of a `test_run` or `git_commit` fact also says when the commit's pull request was merged but its merge commit is not in the default branch, or not known to be.
 - **`file`, `document`, `statement`**: always `not compared`.
 
-A commit id in a brief may be shorter than the record's, 7 digits or more. If it begins two commits in the record, nobody can tell which is meant, so the fact is `not compared` and the line says that the id is too short. A pull request whose state or head commit is different either way still `differs`.
+A commit id in a brief may be shorter than the record's, 7 digits or more. If it begins two commits in the record, nobody can tell which is meant, so the fact is `not compared` and the line asks for more digits. For a `pull_request` fact that also means that the run is not confirmed. A pull request whose state or head commit is different either way still `differs`.
 
 ## The result
 
@@ -67,7 +67,7 @@ It also says, whenever it is so:
 
 None of these changes an outcome. The first five count every pull request that a fact leans on: one that a `pull_request` fact agrees with, and one whose head or merge commit a `test_run` or `git_commit` fact cites. Each pull request is counted once, however many facts lean on it. [Collecting from GitHub](collecting-from-github.md) explains the states behind them.
 
-When a fact differs, or cites a pull request that the record does not list, the line starts with `Facts: not confirmed.` For the second case the next line is the command that would collect every pull request the facts cite:
+When a fact differs, or cites a pull request that the record does not list or that could not be compared, the line starts with `Facts: not confirmed.` and says how many facts there are of each. When the record does not list a pull request, the next line is the command that would collect every pull request the facts cite:
 
 ```
 Facts: not confirmed. 1 of 12 cites a pull request that the repository's record does not list. 5 agree with it. ...
@@ -82,11 +82,11 @@ The facts that differ come after all this, last on the screen.
 
 | Code | When |
 | --- | --- |
-| 0 | at least one fact agrees or is consistent, none differs, and the record lists every pull request the facts cite |
-| 1 | a fact differs, a cited pull request is not in the record, nothing was compared, a file is missing or cannot be used, or the result cannot be written |
+| 0 | at least one fact agrees or is consistent, none differs, and every `pull_request` fact agrees |
+| 1 | a fact differs, a cited pull request is not in the record or could not be compared, nothing was compared, a file is missing or cannot be used, or the result cannot be written |
 | 2 | bad usage |
 
-Exit code 0 does not mean that every fact was confirmed. A fact about a file, a document, a person or a commit that the record does not know is `not compared` and does not fail the run: read the counts. A `deck-facts.json` over 2 MB or a `repository-evidence.json` over 20 MB is refused before it is parsed. After any refusal nothing is written, and an earlier `facts-check.json` stays as it was.
+Exit code 0 does not mean that every fact was confirmed. A fact of any other kind than `pull_request` that is `not compared` does not fail the run: one about a file, a document or a person, a commit that the record does not know, or a test run that counts failures. Read the counts. A `deck-facts.json` over 2 MB or a `repository-evidence.json` over 20 MB is refused before it is parsed. After any refusal nothing is written, and an earlier `facts-check.json` stays as it was.
 
 ## What it cannot know
 

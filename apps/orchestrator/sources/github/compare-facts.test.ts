@@ -50,7 +50,7 @@ testCases([
   ['a merge commit', { kind: 'git_commit', sha: 'BBBBBBB' }, 'consistent', 'Commit BBBBBBB is the merge commit of pull request 3, which the record lists as merged.'],
   ['a head commit', { kind: 'git_commit', sha: HEAD_5 }, 'consistent', 'Commit ccccccc50000 is the head commit of pull request 5, which the record lists as open.'],
   ['a commit the record does not know', { kind: 'git_commit', sha: '1234567' }, 'not_compared', 'The record does not know commit 1234567.'],
-  ['an id that begins two commits', { kind: 'git_commit', sha: 'ccccccc' }, 'not_compared', 'The commit id ccccccc is too short: it begins more than one commit in the record.'],
+  ['an id that begins two commits', { kind: 'git_commit', sha: 'ccccccc' }, 'not_compared', 'The commit id ccccccc is too short: it begins more than one commit in the record; write more of its digits.'],
 ]);
 
 function testRun(commit: string, failed = 0, passed = 116): FactSource {
@@ -70,7 +70,7 @@ testCases([
   ['a commit with an unfinished check', testRun('ddddddd2'), 'not_compared', 'The record has no final result for the checks at commit ddddddd2.'],
   ['a commit without checks', testRun('aaaaaaa'), 'not_compared', 'The record has no check with a verdict at commit aaaaaaa.'],
   ['a commit the record does not know', testRun('1234567'), 'not_compared', 'The record does not know commit 1234567.'],
-  ['an id that begins two commits', testRun('ddddddd'), 'not_compared', 'The commit id ddddddd is too short: it begins more than one commit in the record.'],
+  ['an id that begins two commits', testRun('ddddddd'), 'not_compared', 'The commit id ddddddd is too short: it begins more than one commit in the record; write more of its digits.'],
 ]);
 
 test('test_run: a failed check outweighs a pass when two pull requests share the commit', () => {
@@ -95,7 +95,7 @@ testCases([
     `The fact says pull request 3 was closed without merging, and the record says it was merged. The fact says the head commit of pull request 3 was 1234567, and the record says ${HEAD_3}: the pull request may have changed after the fact was written.`,
   ],
   ['a number that is not listed', pullRequest(412, 'merged', HEAD_3), 'not_in_record', 'The record does not list pull request 412: it covers pull requests from 21 to 24 December 2026.'],
-  ['an id that begins two commits', pullRequest(5, 'open', 'ccccccc'), 'not_compared', 'The commit id ccccccc is too short: it begins more than one commit in the record.'],
+  ['an id that begins two commits', pullRequest(5, 'open', 'ccccccc'), 'not_compared', 'The commit id ccccccc is too short: it begins more than one commit in the record; write more of its digits.'],
   // The id does not matter then: the state is different whichever commit was meant.
   ['another state, with an id that begins two commits', pullRequest(5, 'merged', 'ccccccc'), 'differs', 'The fact says pull request 5 was merged, and the record says it was open.'],
   // Two commits begin so, and neither is the head of pull request 3.

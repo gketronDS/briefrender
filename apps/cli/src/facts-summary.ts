@@ -33,10 +33,11 @@ export function factLine({ fact_id, outcome, reason, pull_request }: ComparedFac
   return parts.join(' ');
 }
 
-// True when something was compared, nothing was found to differ, and the record lists every pull
-// request the facts cite.
+// True when something was compared, nothing was found to differ, and every fact that cites a
+// pull request agrees. Facts of other kinds may stay without a comparison.
 export function isConfirmed(counts: OutcomeCounts): boolean {
-  return counts.differs === 0 && counts.not_in_record === 0 && counts.agrees + counts.consistent > 0;
+  const { differs, not_in_record, pull_request_facts_not_compared, agrees, consistent } = counts;
+  return differs + not_in_record + pull_request_facts_not_compared === 0 && agrees + consistent > 0;
 }
 
 export function resultLine({ facts, counts, evidence }: FactsRecordCheck): string {
@@ -58,28 +59,33 @@ function plural(count: number, one: string, many: string): string {
   return count === 1 ? one : many;
 }
 
-function openingSentences({ facts, agrees, differs, not_in_record: unlisted, consistent }: OutcomeCounts): string[] {
-  const sentences: string[] = [];
-  if (differs + unlisted > 0) {
-    sentences.push('not confirmed.');
-  }
-  if (differs > 0) {
-    sentences.push(`${differs} of ${facts} ${plural(differs, 'differs', 'differ')} from the repository's record.`);
-  }
-  if (unlisted > 0) {
-    const cite = plural(unlisted, 'cites', 'cite');
-    // The first sentence gives the total and names the record; a second one need not.
-    const [count, record] = differs > 0 ? [`${unlisted}`, 'it'] : [`${unlisted} of ${facts}`, "the repository's record"];
-    sentences.push(`${count} ${cite} a pull request that ${record} does not list.`);
-  }
+function openingSentences(counts: OutcomeCounts): string[] {
+  const { facts, agrees, consistent, differs } = counts;
+  const problems = problemSentences(counts);
+  const opening = problems.length > 0 ? ['not confirmed.', ...problems] : [];
   if (agrees + consistent + differs === 0) {
-    sentences.push('Nothing was compared, so this is not a confirmation.');
-  } else if (sentences.length === 0) {
-    sentences.push(`${agrees} of ${facts} ${plural(agrees, 'agrees', 'agree')} with the repository's record.`);
-  } else if (agrees > 0) {
-    sentences.push(`${agrees} ${plural(agrees, 'agrees', 'agree')} with it.`);
+    return [...opening, 'Nothing was compared, so this is not a confirmation.'];
   }
-  return sentences;
+  if (problems.length === 0) {
+    return [`${agrees} of ${facts} ${plural(agrees, 'agrees', 'agree')} with the repository's record.`];
+  }
+  return agrees > 0 ? [...opening, `${agrees} ${plural(agrees, 'agrees', 'agree')} with it.`] : opening;
+}
+
+// Why the facts are not confirmed. The first sentence gives the total and names the record; the
+// ones after it need not.
+function problemSentences({ facts, differs, not_in_record, pull_request_facts_not_compared }: OutcomeCounts): string[] {
+  const problems: [count: number, describe: (record: string) => string][] = [
+    [differs, (record) => `${plural(differs, 'differs', 'differ')} from ${record}`],
+    [not_in_record, (record) => `${plural(not_in_record, 'cites', 'cite')} a pull request that ${record} does not list`],
+    [
+      pull_request_facts_not_compared,
+      (record) =>
+        `${plural(pull_request_facts_not_compared, 'cites', 'cite')} a pull request that could not be compared with ${record}, because its commit id is too short`,
+    ],
+  ];
+  const found = problems.filter(([count]) => count > 0);
+  return found.map(([count, describe], index) => (index === 0 ? `${count} of ${facts} ${describe("the repository's record")}.` : `${count} ${describe('it')}.`));
 }
 
 // Says what "consistent" leaves open for the kinds of fact that are.
@@ -97,18 +103,18 @@ function consistentSentences(facts: readonly ComparedFact[], { consistent }: Out
   return [`${consistent} ${plural(consistent, 'is', 'are')} consistent with it (${unknown} not in the record).`];
 }
 
-// In the order they are printed.
+// In the order they are printed. Pull requests are not here: problemSentences names them.
 const CITED_SOURCES: [ComparedFact['source_kind'], string][] = [
   ['document', 'a document'],
   ['file', 'a file'],
   ['statement', 'a person'],
   ['test_run', 'a test run'],
   ['git_commit', 'a commit'],
-  ['pull_request', 'a pull request'],
 ];
 
 // '5 were not compared (4 cite a document, 1 a person).' The verb stands only once.
-function notComparedSentences(facts: readonly ComparedFact[], { not_compared: total }: OutcomeCounts): string[] {
+function notComparedSentences(facts: readonly ComparedFact[], { not_compared, pull_request_facts_not_compared }: OutcomeCounts): string[] {
+  const total = not_compared - pull_request_facts_not_compared;
   if (total === 0) {
     return [];
   }

@@ -58,6 +58,8 @@ export const OutcomeCountsSchema = z.strictObject({
   not_in_record: count,
   consistent: count,
   not_compared: count,
+  // The part of not_compared that cites a pull request: its commit id is too short.
+  pull_request_facts_not_compared: count,
   // Pull requests, not facts: those of a fact that agrees, and those whose commit a fact cites.
   // "Merged" alone would say too much about them.
   merged_not_known_in_default_branch: count,
@@ -110,6 +112,7 @@ export function countOutcomes(facts: readonly ComparedFact[]): OutcomeCounts {
     not_in_record: withOutcome('not_in_record').length,
     consistent: withOutcome('consistent').length,
     not_compared: withOutcome('not_compared').length,
+    pull_request_facts_not_compared: withOutcome('not_compared').filter((fact) => fact.source_kind === 'pull_request').length,
     merged_not_known_in_default_branch: pullRequestsAssessed('merged_elsewhere', 'merged_reach_unknown'),
     delivered_checks_failing: pullRequestsAssessed('delivered_checks_failing'),
     delivered_checks_pending: pullRequestsAssessed('delivered_checks_pending'),

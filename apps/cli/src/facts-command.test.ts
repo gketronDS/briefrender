@@ -91,6 +91,15 @@ test('exits 1 when the record does not list a cited pull request, and says how t
   assert.equal(withoutDifference.exitCode, 1);
 });
 
+test('exits 1 when the commit id of a pull request fact is too short, whatever else agrees', async () => {
+  const evidence = sampleEvidence([samplePullRequest(3, { head: HEAD_3 }), samplePullRequest(5, { head: 'aaaaaaa5'.padEnd(40, '0') })]);
+  const open: FactSource = { kind: 'pull_request', number: 3, state: 'open', head_sha: HEAD_3 };
+  const { exitCode, stdout } = await run([await factsFolder([open, { ...open, head_sha: 'aaaaaaa' }], evidence)]);
+  assert.ok(stdout.includes('f_1: not compared. The commit id aaaaaaa is too short: it begins more than one commit in the record; write more of its digits.\n'), stdout);
+  assert.ok(stdout.includes('\nFacts: not confirmed. 1 of 2 cites a pull request that could not be compared '), stdout);
+  assert.equal(exitCode, 1);
+});
+
 test('exits 0 when only a commit is unknown to the record', async () => {
   const unknown = '1234567';
   const sources: FactSource[] = [AGREES, { kind: 'git_commit', sha: unknown }, { kind: 'test_run', command: 'npm test', passed: 1, failed: 0, commit: unknown }];

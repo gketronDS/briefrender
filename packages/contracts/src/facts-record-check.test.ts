@@ -49,7 +49,7 @@ test('counts every outcome, and the ones that merged without being delivered and
   assert.deepEqual(counts, {
     facts: 10, agrees: 8, differs: 1, not_in_record: 0, consistent: 0, not_compared: 1,
     merged_not_known_in_default_branch: 2, delivered_checks_failing: 1, delivered_checks_pending: 1,
-    delivered_unchecked: 1, delivered_checked_before_merge: 1, titles_that_differ: 0,
+    delivered_unchecked: 1, delivered_checked_before_merge: 1, titles_that_differ: 0, pull_request_facts_not_compared: 0,
   });
 });
 
@@ -65,6 +65,11 @@ test('counts a pull request once, whether a fact cites it or one of its commits'
     aboutCommit('f_c', 'not_compared', 4),
   ];
   assert.equal(countOutcomes(facts).merged_not_known_in_default_branch, 3);
+});
+
+test('counts apart the pull request facts that could not be compared', () => {
+  const counts = countOutcomes([comparedPullRequest('f_a', 2, 'in_progress', 'not_compared'), DELIVERED, FROM_A_PERSON]);
+  assert.deepEqual([counts.not_compared, counts.pull_request_facts_not_compared], [2, 1]);
 });
 
 test('counts the facts whose title is not the one of the record, whatever their outcome', () => {

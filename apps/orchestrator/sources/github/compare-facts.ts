@@ -79,7 +79,7 @@ function shortened(commitId: string): string {
 function commitNotFound(commitId: string, problem: 'unknown' | 'too_short'): Comparison {
   return problem === 'unknown'
     ? notCompared(`The record does not know commit ${shortened(commitId)}.`)
-    : notCompared(`The commit id ${commitId} is too short: it begins more than one commit in the record.`);
+    : notCompared(`The commit id ${commitId} is too short: it begins more than one commit in the record; write more of its digits.`);
 }
 
 // A fact about a commit leans on the pull requests that have it, so the line says when one of
