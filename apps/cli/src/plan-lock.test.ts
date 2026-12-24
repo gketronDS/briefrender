@@ -6,6 +6,7 @@ import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
+import type { TestContext } from 'node:test';
 import { parseVideoPlan } from '../../../packages/contracts/src/video-plan.ts';
 import { readInputDeck, readReferenceRun } from '../../orchestrator/director/testing/reference-runs.ts';
 import { withPlanLock } from './plan-lock.ts';
@@ -44,7 +45,7 @@ test('a folder that cannot hold the lock is refused', async () => {
 // ── Real processes ───────────────────────────────────────────────────────────
 
 // Says "ready", waits for a line, then edits. With "hold" it waits again in the middle of the
-// edit, for a line that never comes.
+// edit, for another line.
 const childScript = join(folder, 'child.mjs');
 const childSource = `
 import { once } from 'node:events';
@@ -57,8 +58,10 @@ process.exitCode = await runEditCommand([folder, '--ops', ops], { stdout: proces
 process.stdin.destroy();
 `;
 
-async function startEdit(jobFolder: string, opsPath: string, mode: string): Promise<ChildProcess> {
+// The child is killed when its test ends: one left waiting would keep a failed test run alive.
+async function startEdit(t: TestContext, jobFolder: string, opsPath: string, mode: string): Promise<ChildProcess> {
   const child = spawn(process.execPath, [childScript, jobFolder, opsPath, mode], { stdio: ['pipe', 'pipe', 'ignore'] });
+  t.after(() => child.kill('SIGKILL'));
   await once(child.stdout as NodeJS.ReadableStream, 'data');
   return child;
 }
@@ -75,11 +78,11 @@ async function writeJob(): Promise<string[]> {
   return outlines;
 }
 
-test('of two processes editing the same revision at once, exactly one succeeds and its edit is kept', { timeout: 120_000 }, async () => {
+test('of two processes editing the same revision at once, exactly one succeeds and its edit is kept', { timeout: 120_000 }, async (t) => {
   const outlines = await writeJob();
   for (let round = 0; round < 15; round += 1) {
     await writeFile(planPath, JSON.stringify(startPlan));
-    const children = await Promise.all(outlines.map((outline) => startEdit(folder, join(folder, `${outline}.json`), 'go')));
+    const children = await Promise.all(outlines.map((outline) => startEdit(t, folder, join(folder, `${outline}.json`), 'go')));
     const exits = children.map((child) => once(child, 'exit'));
     children.forEach((child) => child.stdin?.write('go\n'));
     const exitCodes = (await Promise.all(exits)).map(([exitCode]) => exitCode as number);
@@ -90,10 +93,26 @@ test('of two processes editing the same revision at once, exactly one succeeds a
   assert.ok(!(await readdir(folder)).includes('plan.json.lock'));
 });
 
-test('an edit ended by a signal removes its lock and leaves the plan', { timeout: 60_000 }, async () => {
+test('an edit in another process is refused while the first one is under way', { timeout: 60_000 }, async (t) => {
+  await writeJob();
+  // The first edit has read the plan and stops just before it replaces it.
+  const first = await startEdit(t, folder, join(folder, 'first.json'), 'hold');
+  first.stdin?.write('go\n');
+  await once(first.stdout as NodeJS.ReadableStream, 'data');
+
+  const second = await startEdit(t, folder, join(folder, 'second.json'), 'go');
+  second.stdin?.write('go\n');
+  assert.deepEqual(await once(second, 'exit'), [1, null]);
+
+  first.stdin?.write('go on\n');
+  assert.deepEqual(await once(first, 'exit'), [0, null]);
+  assert.equal(JSON.parse(await readFile(planPath, 'utf8')).outline, 'first');
+});
+
+test('an edit ended by a signal removes its lock and leaves the plan', { timeout: 60_000 }, async (t) => {
   await writeJob();
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
-    const child = await startEdit(folder, join(folder, 'first.json'), 'hold');
+    const child = await startEdit(t, folder, join(folder, 'first.json'), 'hold');
     child.stdin?.write('go\n');
     await once(child.stdout as NodeJS.ReadableStream, 'data');
     assert.ok((await readdir(folder)).includes('plan.json.lock'));
