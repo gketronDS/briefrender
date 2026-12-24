@@ -1,0 +1,133 @@
+// Collects the evidence about one repository: which pull requests, then the checks (and, when
+// asked for, the sizes) of each, and last the whole document, checked against its contract.
+import { z } from 'zod';
+import {
+  BoundedTextSchema,
+  BranchNameSchema,
+  REPOSITORY_EVIDENCE_SCHEMA_VERSION,
+  RepositoryEvidenceSchema,
+  pullRequestId,
+  pullRequestUrl,
+} from '../../../../packages/contracts/src/repository-evidence.ts';
+import type { Checks, RepositoryEvidence, RepositoryName } from '../../../../packages/contracts/src/repository-evidence.ts';
+import { createEvidenceBudget } from './evidence-budget.ts';
+import type { EvidenceBudget } from './evidence-budget.ts';
+import type { GitHubClient } from './github-client.ts';
+import { defaultBranchUnusable, unexpectedReply } from './github-errors.ts';
+import { listPullRequests } from './list-pull-requests.ts';
+import type { ListSelection } from './list-pull-requests.ts';
+import { mapWithLimit } from './map-with-limit.ts';
+import { parseReply } from './parse-reply.ts';
+import { readChecks } from './read-checks.ts';
+import { readPullRequest } from './read-pull-request.ts';
+import type { PullRequestFacts } from './read-pull-request.ts';
+import { readReachedDefaultBranch } from './read-reach.ts';
+import { mostRequestsForNumbers, mostRequestsForPullRequest } from './request-cost.ts';
+
+// Each pull request is read with one request at a time, so this is also the number of
+// requests in flight.
+const PULL_REQUESTS_AT_ONCE = 4;
+// How many are taken when neither dates nor numbers are given.
+export const NEWEST_COUNT = 30;
+
+export interface EvidenceRequest {
+  selection: ListSelection | { kind: 'numbers'; numbers: number[] };
+  // Read the size of every pull request. Named pull requests always have theirs: the request
+  // that finds them reports it.
+  sizes: boolean;
+  now: () => Date;
+}
+
+type CollectedPullRequest = PullRequestFacts & { reached_default_branch: boolean | null; checks: Checks };
+
+const RepositoryReplySchema = z.object({ full_name: z.string().max(200), default_branch: BoundedTextSchema });
+
+// GitHub ignores upper and lower case in names. The evidence uses the name as GitHub writes
+// it, so that the ids are the same however the name was typed.
+async function readRepository(client: GitHubClient): Promise<RepositoryName & { default_branch: string }> {
+  const reply = parseReply(RepositoryReplySchema, await client.get(''), 'the repository');
+  const askedFor = `${client.repository.owner}/${client.repository.name}`;
+  if (reply.full_name.toLowerCase() !== askedFor.toLowerCase()) {
+    throw unexpectedReply('the repository', 'it is about another repository');
+  }
+  // Checked by itself, for a sentence of its own: it is a real name, only not one we can use.
+  if (!BranchNameSchema.safeParse(reply.default_branch).success) {
+    throw defaultBranchUnusable(client.repository);
+  }
+  const [owner = '', name = ''] = reply.full_name.split('/');
+  return { owner, name, default_branch: reply.default_branch };
+}
+
+// Adds what takes further requests: where a merged change got to, and the checks.
+async function readState(client: GitHubClient, facts: PullRequestFacts, defaultBranch: string, budget: EvidenceBudget): Promise<CollectedPullRequest> {
+  const reached_default_branch = await readReachedDefaultBranch(client, facts, defaultBranch);
+  const checks = await readChecks(client, facts);
+  const collected = { ...facts, reached_default_branch, checks };
+  budget.spend(collected);
+  return collected;
+}
+
+interface Collected {
+  pullRequests: CollectedPullRequest[];
+  complete: boolean;
+}
+
+async function collectListed(client: GitHubClient, defaultBranch: string, selection: ListSelection, withSizes: boolean): Promise<Collected> {
+  const { pullRequests: listed, complete } = await listPullRequests(client, selection);
+  const requestsNeeded = listed.reduce((sum, facts) => sum + mostRequestsForPullRequest(facts, defaultBranch, withSizes), 0);
+  client.checkAllowance(requestsNeeded);
+
+  const budget = createEvidenceBudget();
+  const pullRequests = await mapWithLimit(listed, PULL_REQUESTS_AT_ONCE, async (facts) => {
+    const collected = await readState(client, facts, defaultBranch, budget);
+    if (!withSizes) {
+      return collected;
+    }
+    const { changed_files, additions, deletions } = await readPullRequest(client, facts.number);
+    return { ...collected, changed_files, additions, deletions };
+  });
+  return { pullRequests, complete };
+}
+
+async function collectNumbers(client: GitHubClient, defaultBranch: string, numbers: number[]): Promise<Collected> {
+  client.checkAllowance(mostRequestsForNumbers(numbers.length));
+  const budget = createEvidenceBudget();
+  const pullRequests = await mapWithLimit(numbers, PULL_REQUESTS_AT_ONCE, async (number) => {
+    const facts = await readPullRequest(client, number);
+    return readState(client, facts, defaultBranch, budget);
+  });
+  return { pullRequests, complete: true };
+}
+
+export async function collectRepositoryEvidence(client: GitHubClient, request: EvidenceRequest): Promise<RepositoryEvidence> {
+  // Taken before the first request: the evidence is at least as recent as it says.
+  const collectedAt = request.now().toISOString();
+  const { selection } = request;
+  try {
+    const { owner, name, default_branch } = await readRepository(client);
+    const collected =
+      selection.kind === 'numbers'
+        ? await collectNumbers(client, default_branch, selection.numbers)
+        : await collectListed(client, default_branch, selection, request.sizes);
+
+    const byNumber = collected.pullRequests.toSorted((first, second) => first.number - second.number);
+    const evidence = {
+      schema_version: REPOSITORY_EVIDENCE_SCHEMA_VERSION,
+      repository: { host: 'github.com', owner, name, default_branch },
+      collected_at: collectedAt,
+      selection: selection.kind === 'numbers' ? { kind: 'numbers', numbers: byNumber.map((pullRequest) => pullRequest.number) } : selection,
+      complete: collected.complete,
+      incomplete_reason: collected.complete ? null : 'newest_limit',
+      pull_requests: byNumber.map((pullRequest) => ({
+        // Built, not copied: the address in GitHub's reply could lead anywhere.
+        id: pullRequestId({ owner, name }, pullRequest.number),
+        url: pullRequestUrl({ owner, name }, pullRequest.number),
+        ...pullRequest,
+      })),
+    };
+    return parseReply(RepositoryEvidenceSchema, evidence, 'the repository');
+  } finally {
+    // After a failure the other pull requests may still have requests in flight.
+    client.stop();
+  }
+}
