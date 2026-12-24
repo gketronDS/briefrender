@@ -1,6 +1,6 @@
 // Real ffprobe runs on small sound files.
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -16,6 +16,21 @@ async function measured(name: string): Promise<number> {
   const result = await measureClip(join(scratch, name), name, 'scn_01', 'ffprobe');
   assert.ok('durationMs' in result, JSON.stringify(result));
   return result.durationMs;
+}
+
+async function mayBeDamaged(name: string): Promise<boolean> {
+  const result = await measureClip(join(scratch, name), name, 'scn_01', 'ffprobe');
+  assert.ok('durationMs' in result, JSON.stringify(result));
+  return result.mayBeDamaged;
+}
+
+// A 6-second recording in one format, whole.
+async function writeRecording(name: string): Promise<Buffer> {
+  await writeFile(join(scratch, 'source.wav'), toneWav(440, 6000));
+  // +faststart puts the index first, so a cut-off M4A can still be opened.
+  const options = name.endsWith('.m4a') ? ['-movflags', '+faststart'] : [];
+  await runTestFfmpeg(['-y', '-i', `file:${join(scratch, 'source.wav')}`, ...options, `file:${join(scratch, name)}`]);
+  return readFile(join(scratch, name));
 }
 
 async function issueCode(name: string, ffprobe = 'ffprobe'): Promise<string> {
@@ -34,7 +49,31 @@ test('a variable-rate MP3 with no length header is measured from its packets', a
   const sources = ['-f', 'lavfi', '-i', 'sine=440:r=44100:d=3', '-f', 'lavfi', '-i', 'anoisesrc=d=7:r=44100:seed=1'];
   await runTestFfmpeg([...sources, '-filter_complex', '[0][1]concat=n=2:v=0:a=1', '-q:a', '5', '-write_xing', '0', `file:${join(scratch, 'vbr.mp3')}`]);
   const durationMs = await measured('vbr.mp3');
+  // Its stated length is wrong, which looks the same as a recording that was cut off.
+  assert.equal(await mayBeDamaged('vbr.mp3'), true);
   assert.ok(Math.abs(durationMs - 10_000) < 100, String(durationMs));
+});
+
+test('a recording that was cut off half way is measured, and marked as maybe damaged', async () => {
+  for (const name of ['cut.wav', 'cut.mp3', 'cut.m4a', 'cut.aiff']) {
+    const whole = await writeRecording(name);
+    assert.equal(await mayBeDamaged(name), false, `whole ${name}`);
+    // A whole number of samples, so only the missing end can give the cut away.
+    const halfLength = 44 + Math.floor(whole.length / 8) * 4;
+    await writeFile(join(scratch, name), whole.subarray(0, halfLength));
+    assert.equal(await mayBeDamaged(name), true, name);
+    assert.ok((await measured(name)) < 4000, name);
+  }
+});
+
+test('a recording that cannot be decoded in the middle is marked as maybe damaged', async () => {
+  const bytes = await writeRecording('middle.m4a');
+  // Overwritten with a fixed pattern of bytes that is not sound.
+  for (let index = Math.floor(bytes.length * 0.4); index < bytes.length * 0.6; index += 1) {
+    bytes[index] = (index * 7919) & 255;
+  }
+  await writeFile(join(scratch, 'middle.m4a'), bytes);
+  assert.equal(await mayBeDamaged('middle.m4a'), true);
 });
 
 test('a clip over 120 seconds is audio_too_long', async () => {

@@ -98,6 +98,14 @@ export function clipCannotBeRead(sceneId: string, file: string, errorCode: strin
   return sceneIssue('clip_unreadable', sceneId, `its audio file ${shorten(file)} cannot be read (${errorCode}); check that you may read it.`);
 }
 
+// Not a refusal: the voice and render commands print it and go on.
+export function damageWarning(sceneId: string, file: string): string {
+  return (
+    `Warning: scene ${shorten(sceneId)}: its audio file ${shorten(file)} may be damaged ` +
+    '(its stated length does not match its sound, or part of it cannot be decoded); listen to it, as some narration may be missing.'
+  );
+}
+
 export function clipNotSupplied(sceneId: string): VoiceIssue {
   return sceneIssue('clip_not_supplied', sceneId, `no audio was supplied; put it in the job folder as voice/${sceneId}.wav, .m4a, .mp3 or .aiff.`);
 }
