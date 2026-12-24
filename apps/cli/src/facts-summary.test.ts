@@ -77,15 +77,25 @@ const results: [facts: ComparedFact[], isConfirmed: boolean, line: string][] = [
       `1 was not compared (1 cites a person). ${RECORD}`,
   ],
   [[], false, `Facts: Nothing was compared, so this is not a confirmation. ${RECORD}`],
+  // One clause for each, always in this order and only when there is something to count.
   [
-    [pullRequest('agrees', 'merged_elsewhere'), pullRequest('agrees', 'delivered_checks_pending'), pullRequest('agrees', 'delivered_checks_failing')], true,
-    "Facts: 3 of 3 agree with the repository's record. 1 merged pull request has a merge commit that is not in main, or not known to be. " +
-      `2 delivered pull requests have checks that did not pass or had no final result. ${RECORD}`,
+    [
+      pullRequest('agrees', 'delivered_checked_before_merge'), pullRequest('agrees', 'delivered_unchecked'), pullRequest('agrees', 'delivered_checks_pending'),
+      pullRequest('agrees', 'delivered_checks_failing'), pullRequest('agrees', 'merged_elsewhere'),
+    ], true,
+    "Facts: 5 of 5 agree with the repository's record. 1 merged pull request has a merge commit that is not in main, or not known to be. " +
+      '1 delivered pull request has checks that did not pass. 1 delivered pull request has checks without a final result. ' +
+      `1 delivered pull request has no checks, or none that gave a verdict. 1 delivered pull request was checked only before merging. ${RECORD}`,
   ],
   [
-    [pullRequest('agrees', 'merged_elsewhere'), pullRequest('agrees', 'merged_reach_unknown'), pullRequest('agrees', 'delivered_checks_failing')], true,
-    "Facts: 3 of 3 agree with the repository's record. 2 merged pull requests have merge commits that are not in main, or not known to be. " +
-      `1 delivered pull request has checks that did not pass or had no final result. ${RECORD}`,
+    [
+      ...times(2, () => pullRequest('agrees', 'delivered_checked_before_merge')), ...times(2, () => pullRequest('agrees', 'delivered_unchecked')),
+      ...times(2, () => pullRequest('agrees', 'delivered_checks_pending')), ...times(2, () => pullRequest('agrees', 'delivered_checks_failing')),
+      pullRequest('agrees', 'merged_elsewhere'), pullRequest('agrees', 'merged_reach_unknown'),
+    ], true,
+    "Facts: 10 of 10 agree with the repository's record. 2 merged pull requests have merge commits that are not in main, or not known to be. " +
+      '2 delivered pull requests have checks that did not pass. 2 delivered pull requests have checks without a final result. ' +
+      `2 delivered pull requests have no checks, or none that gave a verdict. 2 delivered pull requests were checked only before merging. ${RECORD}`,
   ],
   [[retitled(pullRequest('agrees'))], true, `Facts: 1 of 1 agrees with the repository's record. 1 fact gives a pull request another title than the record does. ${RECORD}`],
   [

@@ -123,19 +123,21 @@ function notComparedSentences(facts: readonly ComparedFact[], { not_compared: to
   return [`${total} ${plural(total, 'was', 'were')} not compared (${parts.join(', ')}).`];
 }
 
-// These pull requests agree with the record, but a reader takes "merged" to mean "delivered".
+// These pull requests agree with the record, but a reader takes "merged" to mean "delivered and
+// checked". From the most serious to the least; the guide lists them in the same order.
 function deliverySentences(counts: OutcomeCounts, defaultBranch: string): string[] {
-  const { merged_not_known_in_default_branch: elsewhere, delivered_without_passing_checks: unchecked } = counts;
-  const sentences: string[] = [];
-  if (elsewhere > 0) {
-    const subject = plural(elsewhere, 'merged pull request has a merge commit that is', 'merged pull requests have merge commits that are');
-    sentences.push(`${elsewhere} ${subject} not in ${defaultBranch}, or not known to be.`);
-  }
-  if (unchecked > 0) {
-    const subject = plural(unchecked, 'delivered pull request has', 'delivered pull requests have');
-    sentences.push(`${unchecked} ${subject} checks that did not pass or had no final result.`);
-  }
-  return sentences;
+  const clauses: [count: number, one: string, many: string][] = [
+    [
+      counts.merged_not_known_in_default_branch,
+      `merged pull request has a merge commit that is not in ${defaultBranch}, or not known to be`,
+      `merged pull requests have merge commits that are not in ${defaultBranch}, or not known to be`,
+    ],
+    [counts.delivered_checks_failing, 'delivered pull request has checks that did not pass', 'delivered pull requests have checks that did not pass'],
+    [counts.delivered_checks_pending, 'delivered pull request has checks without a final result', 'delivered pull requests have checks without a final result'],
+    [counts.delivered_unchecked, 'delivered pull request has no checks, or none that gave a verdict', 'delivered pull requests have no checks, or none that gave a verdict'],
+    [counts.delivered_checked_before_merge, 'delivered pull request was checked only before merging', 'delivered pull requests were checked only before merging'],
+  ];
+  return clauses.filter(([count]) => count > 0).map(([count, one, many]) => `${count} ${plural(count, one, many)}.`);
 }
 
 function titleSentences({ titles_that_differ: count }: OutcomeCounts): string[] {

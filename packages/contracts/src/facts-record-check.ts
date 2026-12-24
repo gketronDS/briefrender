@@ -57,7 +57,10 @@ export const OutcomeCountsSchema = z.strictObject({
   not_compared: count,
   // Pull requests, not facts, among those that agree: "merged" alone would say too much.
   merged_not_known_in_default_branch: count,
-  delivered_without_passing_checks: count,
+  delivered_checks_failing: count,
+  delivered_checks_pending: count,
+  delivered_unchecked: count,
+  delivered_checked_before_merge: count,
   // Facts, whatever their outcome.
   titles_that_differ: count,
 });
@@ -101,7 +104,10 @@ export function countOutcomes(facts: readonly ComparedFact[]): OutcomeCounts {
     consistent: withOutcome('consistent').length,
     not_compared: withOutcome('not_compared').length,
     merged_not_known_in_default_branch: pullRequestsAssessed('merged_elsewhere', 'merged_reach_unknown'),
-    delivered_without_passing_checks: pullRequestsAssessed('delivered_checks_failing', 'delivered_checks_pending'),
+    delivered_checks_failing: pullRequestsAssessed('delivered_checks_failing'),
+    delivered_checks_pending: pullRequestsAssessed('delivered_checks_pending'),
+    delivered_unchecked: pullRequestsAssessed('delivered_unchecked'),
+    delivered_checked_before_merge: pullRequestsAssessed('delivered_checked_before_merge'),
     titles_that_differ: facts.filter((fact) => fact.pull_request !== null && fact.pull_request.title_difference !== null).length,
   };
 }

@@ -57,11 +57,14 @@ Facts: 5 of 12 agree with the repository's record. 2 are consistent with it (tes
 It also says, whenever it is so:
 
 - how many merged pull requests have a merge commit that is not in the default branch, or not known to be;
-- how many delivered ones have checks that did not pass or had no final result;
+- how many delivered ones have checks that did not pass;
+- how many delivered ones have checks without a final result;
+- how many delivered ones have no checks, or none that gave a verdict;
+- how many delivered ones were checked only before merging;
 - how many facts give a pull request another title than the record does;
 - that the record is not complete.
 
-The first two do not change an outcome, because what the fact says does agree with the record. They are counted among the pull requests that agree, each pull request once. [Collecting from GitHub](collecting-from-github.md) explains the states behind them.
+None of these changes an outcome. The first five are counted among the pull requests that agree, each pull request once. [Collecting from GitHub](collecting-from-github.md) explains the states behind them.
 
 When a fact differs, or cites a pull request that the record does not list, the line starts with `Facts: not confirmed.` For the second case the next line is the command that would collect every pull request the facts cite:
 
