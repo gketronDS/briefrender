@@ -114,3 +114,34 @@ test('a collection that needs more requests than GitHub still allows is refused 
   client.checkAllowance(58);
   assert.throws(() => client.checkAllowance(60), { code: 'allowance_too_small', message: /can need up to 60 requests, but GitHub allows only 58 more until 2026-04-01 14:05 UTC/ });
 });
+
+// The next three use the limits the command really runs with, on a clock the test moves.
+test('by default a reply may be 5 MB and no larger', async () => {
+  const jsonOf = (bytes: number) => `"${'x'.repeat(bytes - 2)}"`;
+  assert.equal(String(await clientFor({ body: jsonOf(5_000_000) }).client.get('/pulls')).length, 4_999_998);
+  assert.equal((await refusal({ body: jsonOf(5_000_001) })).code, 'reply_too_large');
+});
+
+test('by default a request may take 20 seconds and no longer', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { client } = clientFor({}, { fetch: neverAnswers });
+  let outcome = 'waiting';
+  const request = client.get('/pulls').catch((error: { code: string }) => (outcome = error.code));
+  t.mock.timers.tick(19_999);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(outcome, 'waiting');
+  t.mock.timers.tick(1);
+  await request;
+  assert.equal(outcome, 'request_timed_out');
+});
+
+test('by default a collection may take 5 minutes and no longer', async (t) => {
+  let now = 1_000;
+  t.mock.method(performance, 'now', () => now);
+  const { github, client } = clientFor({ json: [] });
+  now += 290_000;
+  await client.get('/pulls');
+  now += 10_000;
+  await assert.rejects(client.get('/pulls'), { code: 'took_too_long', message: /longer than 5 minutes/ });
+  assert.equal(github.requests.length, 1);
+});
