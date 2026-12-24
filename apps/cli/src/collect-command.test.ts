@@ -22,7 +22,7 @@ const commit = (digit: string) => digit.repeat(40);
 const checkRuns = (...conclusions: (string | null)[]) => ({
   json: {
     total_count: conclusions.length,
-    check_runs: conclusions.map((conclusion) => ({ name: 'test', status: conclusion === null ? 'in_progress' : 'completed', conclusion })),
+    check_runs: conclusions.map((conclusion, id) => ({ id, name: 'test', status: conclusion === null ? 'in_progress' : 'completed', conclusion })),
   },
 });
 

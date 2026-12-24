@@ -19,7 +19,7 @@ function collect(pullRequests: Record<string, unknown>[], request: Partial<Evide
     if (path.startsWith('/pulls?')) return { json: path.endsWith('&page=1') ? pullRequests : [] };
     const byNumber = pullRequests.find((reply) => path === `/pulls/${String(reply.number)}`);
     if (byNumber !== undefined) return { json: { ...byNumber, ...SIZES } };
-    if (path.includes('/check-runs')) return { json: { total_count: 1, check_runs: [{ name: 'test', status: 'completed', conclusion: 'success' }] } };
+    if (path.includes('/check-runs')) return { json: { total_count: 1, check_runs: [{ id: 1, name: 'test', status: 'completed', conclusion: 'success' }] } };
     if (path.startsWith('/compare/')) return { json: { status: 'diverged' } };
     if (path.includes('/status')) return { json: { state: 'pending', total_count: 0, statuses: [] } };
     return { status: 404 };

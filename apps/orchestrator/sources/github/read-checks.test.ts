@@ -6,7 +6,7 @@ import { createFakeGitHub } from './testing/fake-github.ts';
 import type { FakeReply } from './testing/fake-github.ts';
 import { HEAD_COMMIT, MERGE_COMMIT } from './testing/sample-replies.ts';
 
-const passedRun = { name: 'test', status: 'completed', conclusion: 'success' };
+const passedRun = { id: 1, name: 'test', status: 'completed', conclusion: 'success' };
 const noRuns = { json: { total_count: 0, check_runs: [] } };
 // GitHub's answer for a commit with no statuses at all: it still says 'pending'.
 const noStatuses = { json: { state: 'pending', total_count: 0, statuses: [] } };
@@ -61,14 +61,29 @@ test('a merge that made no new commit is read once and recorded for both', async
 });
 
 test('a failure on the second page of checks is not missed', async () => {
-  const firstPage = Array.from({ length: 100 }, () => passedRun);
+  const firstPage = Array.from({ length: 100 }, (_, index) => ({ ...passedRun, id: index + 1 }));
   const replies = {
     [runsPath(HEAD_COMMIT)]: { json: { total_count: 101, check_runs: firstPage } },
-    [`${runsPath(HEAD_COMMIT)}&page=2`]: { json: { total_count: 101, check_runs: [{ ...passedRun, conclusion: 'failure' }] } },
+    [`${runsPath(HEAD_COMMIT)}&page=2`]: { json: { total_count: 101, check_runs: [{ ...passedRun, id: 101, conclusion: 'failure' }] } },
   };
   const { checks } = await read(replies, notMerged);
   assert.equal(checks.head_commit.runs.length, 101);
   assert.equal(checks.head_commit.summary, 'failed');
+});
+
+test('a check listed on two pages is counted once, and the ones it pushed out are missed aloud', async () => {
+  const firstPage = Array.from({ length: 100 }, (_, index) => ({ ...passedRun, id: index + 1 }));
+  const secondPath = `${runsPath(HEAD_COMMIT)}&page=2`;
+  const withSecondPage = (check_runs: object[], total_count: number) => ({
+    [runsPath(HEAD_COMMIT)]: { json: { total_count, check_runs: firstPage } },
+    [secondPath]: { json: { total_count, check_runs } },
+  });
+  const overlapping = await read(withSecondPage([firstPage[99] ?? {}, { ...passedRun, id: 101 }], 101), notMerged);
+  assert.equal(overlapping.checks.head_commit.runs.length, 101);
+  await assert.rejects(read(withSecondPage(firstPage, 150), notMerged), { code: 'checks_incomplete' });
+
+  const twice = { context: 'deploy', state: 'success' };
+  await assert.rejects(read({ [statusPath(HEAD_COMMIT)]: { json: { total_count: 2, statuses: [twice, twice] } } }, notMerged), { code: 'checks_incomplete' });
 });
 
 test('refuses when GitHub lists fewer checks than it counts, or more than the limit', async () => {
