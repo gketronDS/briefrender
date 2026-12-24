@@ -97,3 +97,12 @@ test('the time limit for the whole collection ends a request early and stops the
   await assert.rejects(client.get('/pulls'), { code: 'took_too_long' });
   assert.equal(github.requests.length, 1);
 });
+
+test('stop ends the requests in flight and refuses later ones', async () => {
+  const { github, client } = clientFor({ body: new ReadableStream() });
+  const inFlight = assert.rejects(client.get('/pulls'), { code: 'network_error' });
+  client.stop();
+  await inFlight;
+  await assert.rejects(client.get('/pulls'), { code: 'network_error' });
+  assert.equal(github.requests.length, 1);
+});

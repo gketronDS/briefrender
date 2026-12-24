@@ -35,6 +35,8 @@ export interface GitHubClient {
   // that the repository does not exist.
   get(path: string, notFound?: GitHubError): Promise<unknown>;
   requestCount(): number;
+  // Ends the requests in flight and refuses later ones: used once a collection has failed.
+  stop(): void;
 }
 
 export function createGitHubClient(options: GitHubClientOptions): GitHubClient {
@@ -55,6 +57,8 @@ export function createGitHubClient(options: GitHubClientOptions): GitHubClient {
     headers.Authorization = `Bearer ${options.token}`;
   }
 
+  const inFlight = new Set<AbortController>();
+  let stopped = false;
   let requestCount = 0;
 
   async function fetchText(url: string, signal: AbortSignal, notFound: GitHubError): Promise<string> {
@@ -81,6 +85,7 @@ export function createGitHubClient(options: GitHubClientOptions): GitHubClient {
       controller.signal.addEventListener('abort', () => reject(controller.signal.reason), { once: true });
     });
     const timer = setTimeout(() => controller.abort(timeoutError), Math.min(timeLeftMs, limits.requestTimeoutMs));
+    inFlight.add(controller);
     requestCount += 1;
     try {
       return await Promise.race([fetchText(url, controller.signal, notFound), aborted]);
@@ -91,6 +96,7 @@ export function createGitHubClient(options: GitHubClientOptions): GitHubClient {
       throw networkError();
     } finally {
       clearTimeout(timer);
+      inFlight.delete(controller);
     }
   }
 
@@ -98,6 +104,9 @@ export function createGitHubClient(options: GitHubClientOptions): GitHubClient {
     repository,
 
     async get(path, notFound = repositoryNotFound(repository, hasToken)) {
+      if (stopped) {
+        throw networkError();
+      }
       const text = await fetchTextInTime(`${API_BASE}/repos/${owner}/${name}${path}`, notFound);
       try {
         return JSON.parse(text) as unknown;
@@ -107,5 +116,13 @@ export function createGitHubClient(options: GitHubClientOptions): GitHubClient {
     },
 
     requestCount: () => requestCount,
+
+    stop() {
+      stopped = true;
+      // Nobody is shown this error: the one that made the collection fail came first.
+      for (const controller of inFlight) {
+        controller.abort(networkError());
+      }
+    },
   };
 }
