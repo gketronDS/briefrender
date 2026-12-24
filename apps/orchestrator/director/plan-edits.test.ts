@@ -8,7 +8,7 @@ import type { Scene, VideoPlan } from '../../../packages/contracts/src/video-pla
 import { compileManifest } from '../../../packages/render/src/compile-manifest.ts';
 import { loadCaptionFontMetrics } from '../../../packages/render/src/font-metrics.ts';
 import { FIXTURE_DECK_NAMES } from '../../media-executor/src/testing/fixture-decks.ts';
-import { buildFocusOrder } from './assemble.ts';
+import { buildFocusOrder, paddedBbox } from './assemble.ts';
 import { elementEvidence, findDeckElement } from './deck-evidence.ts';
 import { applyPlanEdits } from './plan-edits.ts';
 import type { PlanEditResult } from './plan-edits.ts';
@@ -96,6 +96,40 @@ test('a scene may cite only evidence of its featured elements', async () => {
 test('a camera move may target only an element of the deck', async () => {
   const move = { kind: 'zoom_in', element_id: 'nope', start: 0, duration: 1 };
   assert.deepEqual(issueCodes(await edit([replace('/scenes/scn_02/focus_order', [move, move])])), ['unknown_element']);
+});
+
+function moveTo(elementId: string) {
+  return [replace('/scenes/scn_02/focus_order', [{ kind: 'zoom_in', element_id: elementId, start: 0, duration: 2 }])];
+}
+
+test('a camera move that names an element but has no box gets the box of the element', async () => {
+  const picture = findDeckElement(deck, 'el_2_2');
+  assert.ok(picture);
+  const [move] = sceneOf(editedPlan(await edit(moveTo('el_2_2'))), 'scn_02').focus_order;
+  assert.deepEqual(move, { kind: 'zoom_in', element_id: 'el_2_2', bbox: paddedBbox(picture.bbox), start: 0, duration: 2 });
+
+  // A box that is given wins, and a move that names no element stays without one.
+  const bbox = { x: 0.2, y: 0.2, w: 0.1, h: 0.1 };
+  const moves = [
+    { kind: 'pan', element_id: 'el_2_2', bbox, start: 0, duration: 1 },
+    { kind: 'zoom_out', element_id: null, bbox: null, start: 1, duration: 1 },
+  ];
+  const kept = editedPlan(await edit([replace('/scenes/scn_02/focus_order', moves)]));
+  assert.deepEqual(sceneOf(kept, 'scn_02').focus_order, moves);
+});
+
+test('a camera move with no box is refused when its element cannot give one', async () => {
+  assert.deepEqual(issueCodes(await edit(moveTo('nope'))), ['unknown_element']);
+  // On another slide: its box would point at the wrong place of this one.
+  assert.deepEqual(issueCodes(await edit(moveTo('el_1_1'))), ['unknown_element']);
+
+  const picture = findDeckElement(deck, 'el_2_2');
+  assert.ok(picture);
+  for (const bbox of [{ x: 0.5, y: 0.5, w: 0, h: 0 }, { x: 1.5, y: 0.1, w: 0.2, h: 0.2 }]) {
+    const elements = { ...deck.elements, el_2_2: { ...picture, bbox } };
+    const result = await edit(moveTo('el_2_2'), { deck: { ...deck, elements } });
+    assert.deepEqual(issueCodes(result), ['element_without_box']);
+  }
 });
 
 test('the evidence worked out with no model is the evidence the reference recorded', async () => {
