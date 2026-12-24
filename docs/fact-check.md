@@ -54,7 +54,13 @@ Not compared: 1 of 3 scenes (scn_03). A wrong number there is not detected by th
 Sentences not audited: 1 scene that cites evidence (scn_01). A wrong number there shows only if it leaves a fact unstated.
 ```
 
-Read the last lines even when the check passes. "passed for 1 of 3 scenes" says nothing about the other two. The first twenty unstated facts are always listed, because one of them can be the only trace of a wrong number.
+When the check passes, the result line reads:
+
+```
+Fact check: no unsupported claim found by word matching. This check does not verify numbers, labels or years.
+```
+
+It never says only "passed". Read the lines after it too: they name the scenes that were not compared. The first twenty unstated facts are always listed, because one of them can be the only trace of a wrong number.
 
 The exit code is 0 when the check passed, 1 when it did not or when a file was refused, and 2 for a wrong command line. `--strict` makes any unsupported claim exit 1. Today that is already so without it, because a plan with an unsupported claim never passes.
 
