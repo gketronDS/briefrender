@@ -8,6 +8,8 @@ import { z } from 'zod';
 export const BRIEF_SCHEMA_VERSION = 1;
 // 200 facts and 20 slides at their longest come to well under half of this.
 export const MAX_BRIEF_BYTES = 1_000_000;
+export const MAX_CODE_LINES = 12;
+export const MAX_CODE_COLUMNS = 80;
 
 export type BriefIssueCode =
   | 'brief_too_large'
@@ -131,11 +133,36 @@ const kicker = text(40).optional();
 export const PointSchema = z.strictObject({ text: text(90), fact_ids: factIds });
 const points = z.array(PointSchema).min(1).max(3);
 
+export const ChartSchema = z.strictObject({
+  categories: z.array(text(30)).min(2).max(6),
+  // The upper limit keeps a value's text plain digits (1e21 would read "1e+21").
+  values: z.array(z.number().max(1e15)).min(2).max(6),
+  unit: text(20).optional(),
+  fact_ids: factIds,
+});
+
+function codeText() {
+  const longestCode = MAX_CODE_LINES * (MAX_CODE_COLUMNS + 1);
+  return text(longestCode, true).superRefine((value, context) => {
+    const lines = value.split('\n');
+    if (lines.length > MAX_CODE_LINES) {
+      context.addIssue({ code: 'custom', message: `at most ${MAX_CODE_LINES} lines are allowed` });
+    }
+    if (lines.some((line) => [...line].length > MAX_CODE_COLUMNS)) {
+      context.addIssue({ code: 'custom', message: `at most ${MAX_CODE_COLUMNS} columns are allowed on a line` });
+    }
+  });
+}
+
+export const CodeSchema = z.strictObject({ text: codeText(), language: text(20).optional(), fact_ids: factIds });
+
 export const SlideSchema = z.discriminatedUnion(
   'kind',
   [
     z.strictObject({ kind: z.literal('title'), heading, kicker }),
     z.strictObject({ kind: z.literal('points'), heading, kicker, points }),
+    z.strictObject({ kind: z.literal('chart'), heading, kicker, chart: ChartSchema }),
+    z.strictObject({ kind: z.literal('code'), heading, kicker, code: CodeSchema }),
     z.strictObject({ kind: z.literal('closing'), heading, points: points.optional() }),
   ],
   { error: 'kind must be title, points, chart, code or closing' },
@@ -152,6 +179,7 @@ export const BriefSchema = z.strictObject({
 export type FactSource = z.output<typeof FactSourceSchema>;
 export type Fact = z.output<typeof FactSchema>;
 export type BriefPoint = z.output<typeof PointSchema>;
+export type BriefChart = z.output<typeof ChartSchema>;
 export type BriefSlide = z.output<typeof SlideSchema>;
 export type Brief = z.output<typeof BriefSchema>;
 
@@ -221,6 +249,9 @@ function slideIssues(brief: Brief): BriefIssue[] {
     for (const claim of claimsOf(slide)) {
       issues.push(...citationIssues(`${slideName}, ${claim.name}`, claim.factIds, knownIds));
     }
+    if (slide.kind === 'chart') {
+      issues.push(...chartIssues(`${slideName}, the chart`, slide.chart));
+    }
   }
   return issues;
 }
@@ -230,6 +261,10 @@ function claimsOf(slide: BriefSlide): { name: string; factIds: string[] }[] {
   switch (slide.kind) {
     case 'title':
       return [];
+    case 'chart':
+      return [{ name: 'the chart', factIds: slide.chart.fact_ids }];
+    case 'code':
+      return [{ name: 'the code block', factIds: slide.code.fact_ids }];
     case 'points':
     case 'closing':
       return (slide.points ?? []).map((point, index) => ({ name: `point ${index + 1}`, factIds: point.fact_ids }));
@@ -245,4 +280,18 @@ function citationIssues(place: string, citedIds: string[], knownIds: ReadonlySet
     code: 'unknown_fact_id',
     message: `${place} cites ${printable(id)}, which is not a fact in the brief.`,
   }));
+}
+
+function chartIssues(place: string, chart: BriefChart): BriefIssue[] {
+  const issues: BriefIssue[] = [];
+  if (chart.categories.length !== chart.values.length) {
+    const message = `${place} has ${chart.categories.length} categories but ${chart.values.length} values; give one value per category.`;
+    issues.push({ code: 'chart_length_mismatch', message });
+  }
+  // Bars grow upwards from one baseline, so a negative value has no honest picture.
+  const negativeValue = chart.values.find((value) => value < 0);
+  if (negativeValue !== undefined) {
+    issues.push({ code: 'negative_chart_value', message: `${place} has the negative value ${negativeValue}; only zero and above can be drawn.` });
+  }
+  return issues;
 }

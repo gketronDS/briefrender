@@ -17,6 +17,8 @@ function validBrief() {
     slides: [
       { kind: 'title', heading: 'What we delivered' },
       { kind: 'points', heading: 'Done', points: [{ text: 'Two merged', fact_ids: ['f1'] }] },
+      { kind: 'chart', heading: 'Tests', chart: { categories: ['pass', 'fail'], values: [9, 0], unit: 'tests', fact_ids: ['f2'] } },
+      { kind: 'code', heading: 'How', code: { text: 'npm test\n  --all', language: 'sh', fact_ids: ['f2'] } },
       { kind: 'closing', heading: 'Next' },
     ] as Record<string, unknown>[],
   };
@@ -70,6 +72,18 @@ test('a file source cannot leave the repository, and its lines are in order', ()
   assertOneIssue(brief, 'invalid_brief', /lines: the first line must not come after the last/);
 });
 
+test('a point, a chart and a code block that cite no fact are refused', () => {
+  const brief = validBrief();
+  brief.slides[1] = { kind: 'points', heading: 'Done', points: [{ text: 'Two merged', fact_ids: [] }, { text: 'No list at all' }] };
+  brief.slides[2] = { kind: 'chart', heading: 'T', chart: { categories: ['a', 'b'], values: [1, 2], fact_ids: [] } };
+  brief.slides[3] = { kind: 'code', heading: 'H', code: { text: 'x', fact_ids: [] } };
+  brief.slides[4] = { kind: 'closing', heading: 'Next', points: [{ text: 'More', fact_ids: [] }] };
+  const issues = issuesOf(brief);
+  assert.deepEqual(issues.map((issue) => issue.code), Array(5).fill('claim_without_fact'));
+  assert.equal(issues[1]?.message, 'Slide 2, point 2 cites no fact; add the id of at least one fact to its fact_ids.');
+  assert.match(issues[2]?.message ?? '', /^Slide 3, the chart cites no fact/);
+});
+
 test('a duplicate fact id and an unknown fact id are refused', () => {
   const duplicate = validBrief();
   (duplicate.facts[1] as { id: string }).id = 'f1';
@@ -79,6 +93,27 @@ test('a duplicate fact id and an unknown fact id are refused', () => {
   const unknown = validBrief();
   unknown.slides[1] = { kind: 'points', heading: 'Done', points: [{ text: 'x', fact_ids: ['f1', 'f9'] }] };
   assertOneIssue(unknown, 'unknown_fact_id', /^Slide 2, point 1 cites "f9", which is not a fact in the brief/);
+});
+
+test('a chart needs one value per category, and no negative value', () => {
+  const brief = validBrief();
+  brief.slides[2] = { kind: 'chart', heading: 'T', chart: { categories: ['a', 'b'], values: [1, 2, 3], fact_ids: ['f2'] } };
+  assertOneIssue(brief, 'chart_length_mismatch', /^Slide 3, the chart has 2 categories but 3 values/);
+  brief.slides[2] = { kind: 'chart', heading: 'T', chart: { categories: ['a', 'b'], values: [1, -2], fact_ids: ['f2'] } };
+  assertOneIssue(brief, 'negative_chart_value', /^Slide 3, the chart has the negative value -2/);
+});
+
+test('code is at most 12 lines of 80 columns', () => {
+  const withCode = (text: string) => {
+    const brief = validBrief();
+    brief.slides[3] = { kind: 'code', heading: 'H', code: { text, fact_ids: ['f2'] } };
+    return brief;
+  };
+  const longest = Array(12).fill('x'.repeat(80)).join('\n');
+  assert.equal(parseBrief(withCode(longest)).status, 'valid');
+  assertOneIssue(withCode(`${longest}\n`), 'invalid_brief', /at most 12 lines/);
+  assertOneIssue(withCode('x'.repeat(81)), 'invalid_brief', /at most 80 columns/);
+  assertOneIssue(withCode('a\tb'), 'unsupported_characters', /U\+0009/);
 });
 
 test('control, bidirectional, surrogate and XML-forbidden characters are refused and named, not shown', () => {
