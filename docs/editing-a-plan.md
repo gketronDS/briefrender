@@ -128,7 +128,7 @@ video.mp4 was made from revision 0 of the plan; run render again.
 
 The command prints one sentence per problem, changes nothing and exits with 1 (bad usage exits with 2). It is also refused when another program changes `plan.json` while the edit is being worked out.
 
-Only one command at a time can change a plan. While `edit` runs, the folder holds `plan.json.lock`, and a second edit is refused. The file is removed when the command ends, also after Ctrl-C. If the computer or the process was killed the file can stay behind; the refusal names it, and you can delete it once no command is running.
+Only one command at a time can change a plan. While `edit`, `check` or `plan` works on it, the folder holds `plan.json.lock`, and a second one of them is refused (`plan --preview` writes nothing and is not). The file is removed when the command ends, also after Ctrl-C. If the computer or the process was killed the file can stay behind; the refusal names it, and you can delete it once no command is running.
 
 ## What `inspect` shows
 

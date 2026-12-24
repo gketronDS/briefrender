@@ -56,6 +56,7 @@ import {
   writeJsonFile,
 } from './plan-files.ts';
 import type { ApprovedRun } from './plan-files.ts';
+import { withPlanLock } from './plan-lock.ts';
 
 // The signals that interrupt a paid run.
 export type InterruptSignal = 'SIGINT' | 'SIGTERM' | 'SIGHUP';
@@ -482,8 +483,18 @@ export async function runPlanCommand(argv: string[], io: CliIo, environment: Pla
   if (args.mode.kind === 'preview') {
     return runPreviewMode(args, deck, settings, io);
   }
-  if (args.mode.kind === 'stand-in') {
-    return runStandInMode(args, deck, settings, io, environment);
+
+  // Both other modes write plan.json. The lock is taken before the first request, so a run is
+  // refused while it still costs nothing, and held until everything is written.
+  const { mode } = args;
+  const locked = await withPlanLock(args.folder, () => {
+    return mode.kind === 'stand-in'
+      ? runStandInMode(args, deck, settings, io, environment)
+      : runConfirmedMode(args, mode.digest, deck, settings, io, environment);
+  });
+  if (!locked.ok) {
+    io.stderr.write(`${locked.issue.message}\n`);
+    return EXIT_FAILED;
   }
-  return runConfirmedMode(args, args.mode.digest, deck, settings, io, environment);
+  return locked.value;
 }

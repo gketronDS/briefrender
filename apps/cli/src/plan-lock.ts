@@ -48,7 +48,13 @@ export async function withPlanLock<T>(folder: string, work: () => Promise<T>): P
   const removeLock = () => rmSync(path, { force: true });
   // With a listener Node no longer ends the process on the signal, so it is sent again once
   // the listener is gone. The process then ends as it would have without a lock.
+  // A paid plan run listens for the same signals itself: it still has its cost record to write
+  // and then ends on its own, so the lock stays until then and the signal is left to it.
   const removeLockAndEnd = (signal: NodeJS.Signals) => {
+    const isHandledElsewhere = process.listenerCount(signal) > 1;
+    if (isHandledElsewhere) {
+      return;
+    }
     removeLock();
     stopListening();
     process.kill(process.pid, signal);
