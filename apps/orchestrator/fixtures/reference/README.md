@@ -24,6 +24,12 @@ These files are what the Python reference produced for each fixture deck. The st
 - `python-text-cases.json`: results of the Python built-ins and helpers whose text behaviour the TypeScript must copy (`repr`, `json.dumps`, `round`, `format`, `str.split`, and so on).
 - `plan-edit-cases.json`: results of the reference's `update_plan` for accepted and refused edits. Written by its own script, `record_plan_edit_reference.py`; see "Plan edits" below.
 
+The fact check has its own three files, written by `record_fact_check_reference.py` (also not committed, run the same way with this folder as its only argument). It reads the twelve runs above and runs the reference's `check_plan` with no gateway:
+
+- `fact-check-runs.json`: the report for each of the twelve recorded plans, as `{deck, scenario, report}`.
+- `fact-check-cases.json`: the report for small made-up plans, as `{name, plan, report}`; the name says which rule the plan is about.
+- `fact-check-text-cases.json`: results of the reference's `_numbers_in` and `_norm`, as `{function, input, output}`.
+
 ## Scenarios
 
 - `standard`: well-behaved replies. One scene per unit, narration that cites real evidence ids.
@@ -36,7 +42,7 @@ Each `prompt` is exactly what the reference passed to its gateway. The reference
 
 ## Never edit by hand
 
-All files except `plan-edit-cases.json` are written together by one run of the script. To change one, change the script and regenerate every file; a second run into another folder must produce no difference (`diff -r`).
+All files of a script are written together by one run of it: the twelve runs and the two case files by the first, `plan-edit-cases.json` and the three fact-check files each by its own. To change one, change its script and regenerate every file of that script; a second run into another folder must produce no difference (`diff -r`).
 
 ## Case shapes
 
