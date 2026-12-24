@@ -4,6 +4,7 @@ import { chmod, link, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writ
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
+import { StoredFactCheckSchema } from '../../../packages/contracts/src/fact-check.ts';
 import { readReferenceRun } from '../../orchestrator/director/testing/reference-runs.ts';
 import { CHECK_USAGE_LINE, checkFolder, parseCheckArguments, runCheckCommand } from './check-command.ts';
 import { MAX_INPUT_BYTES, safeText } from './check-files.ts';
@@ -96,8 +97,11 @@ test('a supported plan passes, and only fact_check changes in plan.json', async 
   const question = {
     question: 'What was Revenue in 2019?', expected: '1,200', answered: '1,200', correct: true, span_id: 'e:0', scene_id: 'scn_01',
   };
+  const summary = {
+    failures: [], scenes: 1, scenes_compared: 1, scenes_not_compared: [], sentences_audited: 2, questions_asked: 1, questions_answered: 1,
+  };
   // The revision is still 4, and the unknown keys (`mood`, `notes`) are still there.
-  assert.deepStrictEqual(await readPlan(folder), { ...plan, fact_check: { passed: true, unsupported_claims: [], questions: [question] } });
+  assert.deepStrictEqual(await readPlan(folder), { ...plan, fact_check: { passed: true, unsupported_claims: [], questions: [question], summary } });
   assert.deepStrictEqual((await readdir(folder)).sort(), ['deck.json', 'plan.json']);
 });
 
@@ -119,6 +123,7 @@ test('an unsupported claim fails, with or without --strict, and shows the eviden
       '',
       'Facts stated by the narration: 1 of 1 (100%; 70% needed)',
       'Fact check: not passed',
+      'Not compared: 1 of 3 scenes (scn_03). A wrong number there is not detected by this check.',
       `Wrote ${join(folder, 'plan.json')}`,
       '',
     ].join('\n'));
@@ -126,6 +131,61 @@ test('an unsupported claim fails, with or without --strict, and shows the eviden
   const factCheck = (await readPlan(folder)).fact_check as { passed: boolean; unsupported_claims: unknown[] };
   assert.equal(factCheck.passed, false);
   assert.equal(factCheck.unsupported_claims.length, 1);
+});
+
+async function storedFactCheck(folder: string) {
+  return StoredFactCheckSchema.parse((await readPlan(folder)).fact_check);
+}
+
+const CITED_WRONG_NUMBER: SceneParts = { text: 'Churn fell to 900 percent.', refs: ['e:1'] };
+
+test('never says a bare "passed" when some scenes were not compared', async () => {
+  const folder = await jobFolder(planJson([SUPPORTED, { ...CITED_WRONG_NUMBER, id: 'cited' }, { text: 'Thank you.', id: 'short' }]));
+  const run = await check([folder]);
+  assert.equal(run.exitCode, 0, run.stderr);
+  assert.ok(!run.stdout.includes('Fact check: passed\n'), run.stdout);
+  const expected = [
+    'Fact check: passed for 1 of 3 scenes (no unsupported claim; 1 of 1 facts stated)',
+    'Not compared: 2 of 3 scenes (cited, short). A wrong number there is not detected by this check.',
+  ];
+  assert.ok(run.stdout.includes(`${expected.join('\n')}\n`), run.stdout);
+  const { summary } = await storedFactCheck(folder);
+  assert.deepStrictEqual(summary.scenes_not_compared, ['cited', 'short']);
+  assert.equal(summary.scenes_compared, 1);
+});
+
+test('says which compared scenes had no sentence audited', async () => {
+  const folder = await jobFolder(planJson([{ text: 'Revenue reached 1,200. The moon is cheese.', refs: ['e:0'] }]));
+  const run = await check([folder]);
+  assert.equal(run.exitCode, 0);
+  const warning = 'Sentences not audited: 1 scene that cites evidence (scn_01). A wrong number there shows only if it leaves a fact unstated.';
+  assert.ok(run.stdout.includes(`${warning}\n`), run.stdout);
+});
+
+test('does not pass when nothing at all was compared', async () => {
+  for (const scenes of [[], [CITED_WRONG_NUMBER], [{ text: '' }, { text: 'Thank you.' }]]) {
+    const plan = planJson(scenes);
+    if (scenes.length > 0) {
+      const element = (plan.elements as { e: { evidence: unknown[] } }).e;
+      element.evidence.shift();
+    }
+    const folder = await jobFolder(plan);
+    const run = await check([folder]);
+    assert.equal(run.exitCode, 1);
+    assert.ok(run.stdout.includes('Fact check: Nothing was compared, so this is not a pass.\n'), run.stdout);
+    assert.ok(!run.stdout.includes('passed'), run.stdout);
+    const stored = await storedFactCheck(folder);
+    assert.equal(stored.passed, true);
+    assert.deepStrictEqual(stored.summary.failures, ['nothing_compared']);
+  }
+});
+
+test('counts two scenes with one id each on its own', async () => {
+  const folder = await jobFolder(planJson([{ text: 'Hi.', id: 'same' }, { text: 'Revenue reached 1,200.', id: 'same' }]));
+  await check([folder]);
+  const { summary } = await storedFactCheck(folder);
+  // The question is answered from the last scene with the id, so the first was not compared.
+  assert.deepStrictEqual(summary.scenes_not_compared, ['same']);
 });
 
 test('too few stated facts fail without any unsupported claim', async () => {
