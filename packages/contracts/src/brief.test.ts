@@ -95,6 +95,13 @@ test('a duplicate fact id and an unknown fact id are refused', () => {
   assertOneIssue(unknown, 'unknown_fact_id', /^Slide 2, point 1 cites "f9", which is not a fact in the brief/);
 });
 
+test('a subtitle with no title slide to show it is refused, not dropped', () => {
+  const brief = { ...validBrief(), subtitle: 'Numbers are unaudited' };
+  assert.equal(parseBrief(brief).status, 'valid');
+  brief.slides = brief.slides.slice(1);
+  assertOneIssue(brief, 'subtitle_without_title_slide', /^The brief has a subtitle but no title slide to show it on; add a title slide or remove the subtitle\.$/);
+});
+
 test('a chart needs one value per category, and no negative value', () => {
   const brief = validBrief();
   brief.slides[2] = { kind: 'chart', heading: 'T', chart: { categories: ['a', 'b'], values: [1, 2, 3], fact_ids: ['f2'] } };

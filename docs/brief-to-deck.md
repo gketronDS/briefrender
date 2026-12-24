@@ -13,7 +13,7 @@ The exit code is 0 when both files were written, 1 when the brief, the brand or 
 
 ## The brief
 
-`title`, an optional `subtitle`, 1 to 200 `facts` and 1 to 20 `slides`. The subtitle is shown on the first title slide. The title is stored in the file's properties and is not shown on a slide.
+`title`, an optional `subtitle`, 1 to 200 `facts` and 1 to 20 `slides`. The subtitle is shown on the first title slide; a brief with a subtitle and no title slide is refused. The title is stored in the file's properties and is not shown on a slide.
 
 A fact has an `id` (`f` and then 1 to 32 lower-case letters, digits or `_`), a `statement` (up to 300 characters), an optional `value` and a `source`:
 
