@@ -34,6 +34,24 @@ export function flushed(stream: Writable): Promise<void> {
 // The codes of a write to a pipe with no reader: the first such write, and any after it.
 const READER_GONE_CODES: ReadonlySet<string> = new Set(['EPIPE', 'ERR_STREAM_DESTROYED']);
 
+function isReaderGone(error: Error): boolean {
+  return 'code' in error && READER_GONE_CODES.has(String(error.code));
+}
+
+// For the whole life of a command, whichever it is: main.ts calls this on stdout and stderr
+// before anything is written. A reader that has read enough and gone, as in `edit … | head -1`,
+// does not stop the command, which goes on and ends with its own exit code. Any other write
+// error, such as a full disk, is thrown and ends the process, just as if this listener were not
+// there, unless another listener is there to handle it.
+export function ignoreReaderGone(stream: Writable): void {
+  stream.on('error', (error: Error) => {
+    const isHandledElsewhere = stream.listenerCount('error') > 1;
+    if (!isReaderGone(error) && !isHandledElsewhere) {
+      throw error;
+    }
+  });
+}
+
 // Writes the text and waits until it is handed to the system. A reader that has read enough
 // and gone, as in `inspect … | head -1`, is not an error. Any other write error, such as a
 // full disk, is returned; null means there was none.
@@ -42,9 +60,8 @@ export function writeUnlessReaderGone(stream: Writable, text: string): Promise<E
   ignoreWriteErrors(stream);
   return new Promise((resolve) => {
     stream.write(text, (error) => {
-      const code = error && 'code' in error ? String(error.code) : '';
-      const readerIsGone = READER_GONE_CODES.has(code);
-      resolve(readerIsGone ? null : (error ?? null));
+      const isRealProblem = error instanceof Error && !isReaderGone(error);
+      resolve(isRealProblem ? error : null);
     });
   });
 }
