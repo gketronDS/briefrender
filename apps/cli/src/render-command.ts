@@ -3,8 +3,8 @@
 // It reads the inputs, measures the pictures, compiles the manifest, writes it and the caption
 // files, exports the video with one FFmpeg run, and records how the video was made.
 // It never changes deck.json or plan.json, and it makes no network call.
-import { createHash, randomBytes } from 'node:crypto';
-import { readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { z } from 'zod';
@@ -22,6 +22,7 @@ import { toSrt, toWebVtt } from '../../../packages/render/src/sidecars.ts';
 import { exportVideo } from '../../media-executor/src/ffmpeg-export.ts';
 import type { ExportResult } from '../../media-executor/src/ffmpeg-export.ts';
 import type { FfmpegTools } from '../../media-executor/src/ffmpeg-tools.ts';
+import { writeFileAtomically } from '../../media-executor/src/job-files.ts';
 import { readPngSize } from '../../media-executor/src/slide-images.ts';
 import type { CliIo } from './cli.ts';
 
@@ -130,17 +131,6 @@ async function measurePictures(folder: string, deck: Deck, plan: VideoPlan): Pro
     }
   }
   return sizes;
-}
-
-// Written under a temporary name and renamed, so a reader never sees half a file.
-async function writeFileAtomically(path: string, content: string): Promise<void> {
-  const temporaryPath = `${path}.${randomBytes(6).toString('hex')}.tmp`;
-  try {
-    await writeFile(temporaryPath, content);
-    await rename(temporaryPath, path);
-  } finally {
-    await rm(temporaryPath, { force: true });
-  }
 }
 
 function jsonText(value: unknown): string {
