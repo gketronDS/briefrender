@@ -51,7 +51,7 @@ export async function listPullRequests(client: GitHubClient, window: TimeWindow)
 
   for (let page = 1; page <= MAX_PAGES; page += 1) {
     const raw = await client.get(`/pulls?state=all&sort=updated&direction=desc&per_page=${PULL_REQUESTS_PER_PAGE}&page=${page}`);
-    const listed = parsePullRequestPage(raw, client.repository);
+    const listed = parsePullRequestPage(raw);
     if (listed.length === 0) {
       return [...kept.values()];
     }

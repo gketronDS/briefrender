@@ -8,17 +8,15 @@ import { CLOSED_UNMERGED, HEAD_COMMIT, MERGE_COMMIT, OPEN, pullRequestReply } fr
 const REPOSITORY = { owner: 'example-org', name: 'example-repo' };
 
 function readOne(reply: unknown) {
-  const [facts] = parsePullRequestPage([reply], REPOSITORY);
+  const [facts] = parsePullRequestPage([reply]);
   assert.ok(facts !== undefined);
   return facts;
 }
 
 test('reads a merged pull request, without its description or any address from the reply', () => {
   assert.deepEqual(readOne(pullRequestReply(3)), {
-    id: 'github:example-org/example-repo#3',
     number: 3,
     title: 'Change 3',
-    url: 'https://github.com/example-org/example-repo/pull/3',
     state: 'merged',
     draft: false,
     created_at: '2026-03-10T09:00:00Z',
@@ -56,7 +54,7 @@ const hostile: [string, unknown, RegExp][] = [
 ];
 for (const [name, reply, field] of hostile) {
   test(`refuses ${name} in one short sentence`, () => {
-    assert.throws(() => parsePullRequestPage([reply], REPOSITORY), (error: { code: string; message: string }) => {
+    assert.throws(() => parsePullRequestPage([reply]), (error: { code: string; message: string }) => {
       assert.equal(error.code, 'unexpected_reply');
       assert.match(error.message, field);
       assert.ok(error.message.length < 200, error.message);
@@ -66,9 +64,9 @@ for (const [name, reply, field] of hostile) {
 }
 
 test('refuses a page that is not a list, or is longer than was asked for', () => {
-  assert.throws(() => parsePullRequestPage({ message: 'hello' }, REPOSITORY), { code: 'unexpected_reply' });
+  assert.throws(() => parsePullRequestPage({ message: 'hello' }), { code: 'unexpected_reply' });
   const longPage = Array.from({ length: 101 }, (_, index) => pullRequestReply(index + 1));
-  assert.throws(() => parsePullRequestPage(longPage, REPOSITORY), { code: 'unexpected_reply' });
+  assert.throws(() => parsePullRequestPage(longPage), { code: 'unexpected_reply' });
 });
 
 function clientAnswering(json: unknown, status = 200) {

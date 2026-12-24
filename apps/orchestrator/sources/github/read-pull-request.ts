@@ -1,5 +1,6 @@
 // Turns GitHub's description of a pull request into the fields the evidence keeps. The
-// description text (`body`) and every address in the reply are dropped here.
+// description text (`body`) and every address in the reply are dropped here; the evidence's
+// own id and address are built later, from the repository's name and the number.
 import { z } from 'zod';
 import {
   BoundedTextSchema,
@@ -8,10 +9,8 @@ import {
   MAX_LABELS,
   PullRequestNumberSchema,
   TimestampSchema,
-  pullRequestId,
-  pullRequestUrl,
 } from '../../../../packages/contracts/src/repository-evidence.ts';
-import type { PullRequestEvidence, RepositoryName } from '../../../../packages/contracts/src/repository-evidence.ts';
+import type { PullRequestEvidence } from '../../../../packages/contracts/src/repository-evidence.ts';
 import type { GitHubClient } from './github-client.ts';
 import { pullRequestNotFound, unexpectedReply } from './github-errors.ts';
 import { parseReply } from './parse-reply.ts';
@@ -53,14 +52,11 @@ function stateOf(reply: PullRequestReply): PullRequestEvidence['state'] {
   return reply.merged_at === null ? 'closed_unmerged' : 'merged';
 }
 
-function toFacts(reply: PullRequestReply, repository: RepositoryName) {
+function toFacts(reply: PullRequestReply) {
   const state = stateOf(reply);
   return {
-    id: pullRequestId(repository, reply.number),
     number: reply.number,
     title: reply.title,
-    // Built, not copied: the reply's own address could lead anywhere.
-    url: pullRequestUrl(repository, reply.number),
     state,
     draft: reply.draft,
     created_at: reply.created_at,
@@ -77,12 +73,12 @@ function toFacts(reply: PullRequestReply, repository: RepositoryName) {
   };
 }
 
-// Everything the evidence keeps about a pull request except its checks.
+// Everything the evidence keeps about a pull request except its checks, id and address.
 export type PullRequestFacts = ReturnType<typeof toFacts> & Partial<PullRequestSizes>;
 
-export function parsePullRequestPage(raw: unknown, repository: RepositoryName): PullRequestFacts[] {
+export function parsePullRequestPage(raw: unknown): PullRequestFacts[] {
   const replies = parseReply(PullRequestPageSchema, raw, 'the pull requests');
-  return replies.map((reply) => toFacts(reply, repository));
+  return replies.map((reply) => toFacts(reply));
 }
 
 // One pull request by its number. Only this request reports the sizes.
@@ -94,5 +90,5 @@ export async function readPullRequest(client: GitHubClient, number: number): Pro
   if (reply.number !== number) {
     throw unexpectedReply(what, 'it is about another pull request');
   }
-  return { ...toFacts(reply, client.repository), ...sizes };
+  return { ...toFacts(reply), ...sizes };
 }
