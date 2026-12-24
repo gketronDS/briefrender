@@ -7,7 +7,7 @@ import { createFakeGitHub } from './testing/fake-github.ts';
 import type { FakeReply } from './testing/fake-github.ts';
 import { HEAD_COMMIT, MERGE_COMMIT, OPEN, pullRequestReply } from './testing/sample-replies.ts';
 
-const NEWEST: EvidenceRequest['selection'] = { kind: 'window', window: { since: null, until: null } };
+const NEWEST: EvidenceRequest['selection'] = { kind: 'newest', count: 30 };
 const SIZES = { changed_files: 2, additions: 10, deletions: 1 };
 
 // Answers for a repository with the given pull requests, each with one passed check run.
@@ -34,7 +34,7 @@ test('collects the pull requests sorted by number, each with its checks', async 
   const evidence = await run.evidence;
   assert.equal(evidence.collected_at, '2026-04-01T08:00:00.000Z');
   assert.deepEqual(evidence.repository, { host: 'github.com', owner: 'example-org', name: 'example-repo', default_branch: 'main' });
-  assert.deepEqual(evidence.window, { since: null, until: null });
+  assert.deepEqual([evidence.selection, evidence.complete, evidence.incomplete_reason], [NEWEST, true, null]);
   assert.deepEqual(evidence.pull_requests.map((pullRequest) => [pullRequest.id, pullRequest.url, pullRequest.state]), [
     ['github:example-org/example-repo#3', 'https://github.com/example-org/example-repo/pull/3', 'open'],
     ['github:example-org/example-repo#12', 'https://github.com/example-org/example-repo/pull/12', 'merged'],
@@ -45,6 +45,12 @@ test('collects the pull requests sorted by number, each with its checks', async 
   });
   assert.ok(!('additions' in (evidence.pull_requests[1] ?? {})));
   assert.ok(run.paths().every((path) => !/^\/pulls\/\d/.test(path)));
+});
+
+test('the file says when it holds only the newest pull requests', async () => {
+  const selection = { kind: 'newest', count: 2 } as const;
+  const evidence = await collect([1, 2, 3].map((number) => pullRequestReply(number)), { selection }).evidence;
+  assert.deepEqual([evidence.selection, evidence.complete, evidence.incomplete_reason], [selection, false, 'newest_limit']);
 });
 
 test('sizes come from one more request for each pull request', async () => {
@@ -58,6 +64,7 @@ test('named pull requests are read one by one, without the list, and with their 
   const run = collect([pullRequestReply(12), pullRequestReply(3)], { selection: { kind: 'numbers', numbers: [12, 3] } });
   const evidence = await run.evidence;
   assert.deepEqual(evidence.pull_requests.map((pullRequest) => [pullRequest.number, pullRequest.additions]), [[3, 10], [12, 10]]);
+  assert.deepEqual([evidence.selection, evidence.complete], [{ kind: 'numbers', numbers: [3, 12] }, true]);
   assert.ok(run.paths().every((path) => !path.startsWith('/pulls?')));
 });
 

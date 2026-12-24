@@ -9,12 +9,11 @@ import { join } from 'node:path';
 import type { PullRequestEvidence, RepositoryEvidence } from '../../../packages/contracts/src/repository-evidence.ts';
 import { assessDelivery } from '../../orchestrator/sources/github/assess-delivery.ts';
 import type { DeliveryAssessment } from '../../orchestrator/sources/github/assess-delivery.ts';
-import { NEWEST_COUNT, collectRepositoryEvidence } from '../../orchestrator/sources/github/collect-evidence.ts';
+import { collectRepositoryEvidence } from '../../orchestrator/sources/github/collect-evidence.ts';
 import { createGitHubClient } from '../../orchestrator/sources/github/github-client.ts';
 import { GitHubError, tokenMalformed } from '../../orchestrator/sources/github/github-errors.ts';
 import type { CliIo } from './cli.ts';
 import { parseCollectArguments } from './collect-arguments.ts';
-import type { CollectArguments } from './collect-arguments.ts';
 import { fileSystemError } from './plan-files.ts';
 import { escapeInvisible, printable } from './safe-text.ts';
 
@@ -79,7 +78,7 @@ function branchList(pullRequests: PullRequestEvidence[]): string {
   return hiddenCount > 0 ? `${shown} and ${hiddenCount} more` : shown;
 }
 
-function summaryLines(evidence: RepositoryEvidence, args: CollectArguments, requestCount: number): string[] {
+function summaryLines(evidence: RepositoryEvidence, requestCount: number): string[] {
   const pullRequests = evidence.pull_requests;
   const defaultBranch = evidence.repository.default_branch;
   const assessed = pullRequests.map((pullRequest) => ({ pullRequest, assessment: assessDelivery(pullRequest, { defaultBranch }).assessment }));
@@ -94,10 +93,8 @@ function summaryLines(evidence: RepositoryEvidence, args: CollectArguments, requ
   ];
 
   // Without this line a default run could be taken for the repository's whole history.
-  const { selection } = args;
-  const hasNoDates = selection.kind === 'window' && selection.window.since === null && selection.window.until === null;
-  if (hasNoDates && pullRequests.length === NEWEST_COUNT) {
-    lines.push(`No dates were given, so only the ${NEWEST_COUNT} most recently updated were read`);
+  if (!evidence.complete) {
+    lines.push(`These are only the ${pullRequests.length} most recently updated; the repository has more`);
   }
   const elsewhere = withAssessment('merged_elsewhere');
   const reachUnknown = withAssessment('merged_reach_unknown');
@@ -153,7 +150,7 @@ export async function runCollectCommand(argv: string[], io: CliIo, environment: 
     return EXIT_FAILED;
   }
 
-  for (const line of [...summaryLines(evidence, args, requestCount), `Wrote ${evidencePath}`]) {
+  for (const line of [...summaryLines(evidence, requestCount), `Wrote ${evidencePath}`]) {
     io.stdout.write(`${line}\n`);
   }
   return EXIT_OK;
