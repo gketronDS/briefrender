@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { MAX_BRIEF_BYTES, parseBrief, printable, readBrief } from './brief.ts';
+import { describeCharacter, MAX_BRIEF_BYTES, parseBrief, printable, readBrief } from './brief.ts';
 import type { BriefIssue } from './brief.ts';
 
 const SHA = '4be1c02d9f';
@@ -205,6 +205,21 @@ test('a number that keeps its value is accepted, however it is written', () => {
   }
   const longNumber = readBrief(briefTextWith('fact value', `0.${'0'.repeat(400_000)}1`));
   assert.equal(longNumber.status === 'refused' && longNumber.issues[0]?.code, 'number_not_exact');
+});
+
+test('invisible characters are escaped wherever file text is printed', () => {
+  // Direction marks, zero-width space and joiners, a byte-order mark, and an invisible tag
+  // character that takes two UTF-16 units.
+  assert.equal(printable('a\u200e\u200f\u200b\u200d\ufeffb\u{e0041}'), '"a\\u200e\\u200f\\u200b\\u200d\\ufeffb\\udb40\\udc41"');
+  assert.equal(describeCharacter('\u200f'), 'U+200F');
+  assert.equal(describeCharacter('\u0301'), 'U+0301');
+  assert.equal(describeCharacter('中'), 'U+4E2D 中');
+});
+
+test('a fact may hold joiners and direction marks, which some scripts and emoji need', () => {
+  const brief = validBrief();
+  (brief.facts[0] as { statement: string }).statement = 'Release 👩‍💻 by می‌خواهم \u200f(1)';
+  assert.equal(parseBrief(brief).status, 'valid');
 });
 
 test('printable shows file text on one line, escaped and shortened', () => {

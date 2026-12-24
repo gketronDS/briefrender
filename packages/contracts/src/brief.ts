@@ -39,7 +39,12 @@ export type BriefReading = { status: 'valid'; brief: Brief } | { status: 'refuse
 // and a terminal acts on them), lone surrogates, U+FFFE and U+FFFF (forbidden in XML),
 // line and paragraph separators, and the marks that reorder text on screen.
 const UNSUPPORTED_CHARACTER = /[\p{Cc}\p{Cs}\ufffe\uffff\u2028\u2029\u202a-\u202e\u2066-\u2069]/u;
-const UNSUPPORTED_CHARACTERS = new RegExp(UNSUPPORTED_CHARACTER, 'gu');
+// Characters that show nothing or change how their neighbours look: the ones above, and every
+// format character (\p{Cf}: direction marks, zero-width spaces and joiners, tags). A brief may
+// hold the format characters, because Persian, Hebrew and many emoji need them, but they are
+// never printed as they are. On a slide they are refused, because no deck font draws them.
+const INVISIBLE_CHARACTERS = /[\p{Cc}\p{Cf}\p{Cs}\ufffe\uffff\u2028\u2029]/gu;
+const DRAWS_ALONE = /^[^\p{C}\p{M}\p{Z}]$/u;
 const MAX_PRINTED_CHARACTERS = 80;
 
 function codePointName(character: string): string {
@@ -48,13 +53,20 @@ function codePointName(character: string): string {
 }
 
 // Text taken from a file, safe to show on one line. JSON.stringify adds quotes and escapes
-// C0 controls; the characters it leaves alone but a terminal may act on are escaped here.
+// C0 controls; the other invisible characters, which could hide or reorder text, are escaped here.
 export function printable(text: string): string {
   const shortened = text.length > MAX_PRINTED_CHARACTERS ? `${text.slice(0, MAX_PRINTED_CHARACTERS)}…` : text;
-  return JSON.stringify(shortened).replace(UNSUPPORTED_CHARACTERS, (character) => {
-    const codeUnit = character.charCodeAt(0);
-    return `\\u${codeUnit.toString(16).padStart(4, '0')}`;
+  return JSON.stringify(shortened).replace(INVISIBLE_CHARACTERS, (character) => {
+    // One escape per UTF-16 unit, as JSON writes a character outside the basic plane.
+    const codeUnits = Array.from({ length: character.length }, (_, index) => character.charCodeAt(index));
+    return codeUnits.map((codeUnit) => `\\u${codeUnit.toString(16).padStart(4, '0')}`).join('');
   });
+}
+
+// 'U+4E2D 中', or the number alone for a character that shows nothing by itself.
+export function describeCharacter(character: string): string {
+  const name = codePointName(character);
+  return DRAWS_ALONE.test(character) ? `${name} ${character}` : name;
 }
 
 // `allowLineBreaks` is for code blocks, the only text with more than one line.

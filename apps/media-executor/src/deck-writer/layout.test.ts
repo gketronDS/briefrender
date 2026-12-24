@@ -105,4 +105,9 @@ test('characters the font cannot draw are refused by name', () => {
   const [issue] = issuesOf([{ kind: 'title', heading: 'Ship it 🚀' }]);
   assert.equal(issue?.code, 'characters_not_drawable');
   assert.match(issue?.message ?? '', /^Slide 1, heading uses characters that Liberation Sans cannot draw: U\+1F680 🚀/);
+
+  const [invisible] = issuesOf([{ kind: 'title', heading: 'a\u200f\u200bb' }]);
+  assert.equal(invisible?.message, 'Slide 1, heading uses characters that Liberation Sans cannot draw: U+200F, U+200B; remove or replace them.');
+  const [many] = issuesOf([{ kind: 'title', heading: '一二三四五六七八九十百千' }]);
+  assert.match(many?.message ?? '', /U\+5341 十 and 2 more; remove/);
 });

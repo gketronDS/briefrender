@@ -26,7 +26,7 @@ A fact has an `id` (`f` and then 1 to 32 lower-case letters, digits or `_`), a `
 | `document` | `name`, optional `locator` |
 | `statement` | `by`: a person said so, and code cannot check it again |
 
-The command records sources; it does not check that they are true.
+The command records sources; it does not check that they are true. Facts may use any script and emoji, including the invisible joiners and direction marks those need; the command prints such marks as escapes. Control characters, and marks that reverse the order of text, are refused everywhere.
 
 | Slide `kind` | Fields besides `heading` (up to 70 characters) |
 | --- | --- |
