@@ -9,7 +9,7 @@ import { parseDeck } from '../../../packages/contracts/src/deck.ts';
 import type { Deck } from '../../../packages/contracts/src/deck.ts';
 import { parseVideoPlan } from '../../../packages/contracts/src/video-plan.ts';
 import type { VideoPlan } from '../../../packages/contracts/src/video-plan.ts';
-import { printableLine } from '../../orchestrator/director/printable-text.ts';
+import { printableLine } from '../../../packages/contracts/src/printable-text.ts';
 import { fileSystemError, planJsonPath } from './plan-files.ts';
 
 export const MAX_OPS_FILE_BYTES = 1_000_000;

@@ -7,7 +7,7 @@ import type { Scene, VideoPlan } from '../../../packages/contracts/src/video-pla
 import { applyPlanEdits } from '../../orchestrator/director/plan-edits.ts';
 import type { PlanEditResult } from '../../orchestrator/director/plan-edits.ts';
 import { defaultPlanSettings } from '../../orchestrator/director/plan-settings.ts';
-import { printableLine } from '../../orchestrator/director/printable-text.ts';
+import { printableLine } from '../../../packages/contracts/src/printable-text.ts';
 import type { CliIo } from './cli.ts';
 import { planFileText, readDeckFile, readOpsFile, readPlanFile, replacePlanFile } from './edit-files.ts';
 import { editNotes } from './edit-notes.ts';

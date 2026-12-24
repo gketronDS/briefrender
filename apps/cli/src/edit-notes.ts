@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import type { VideoPlan } from '../../../packages/contracts/src/video-plan.ts';
 import type { PlanEditResult, SceneChange } from '../../orchestrator/director/plan-edits.ts';
-import { quoted } from '../../orchestrator/director/printable-text.ts';
+import { quoted } from '../../../packages/contracts/src/printable-text.ts';
 import { readOptionalJson } from './edit-files.ts';
 
 type EditedPlan = Extract<PlanEditResult, { status: 'edited' }>;
