@@ -158,10 +158,10 @@ test('a connection ended during COMMIT says that COMMIT was sent', async () => {
 });
 
 test('an error does not repeat what is in the row', async () => {
-  const attempt = testDatabase.database.write((sql) => sql.query("INSERT INTO notes VALUES (1, 'private words'), (2, NULL)"));
-  const twice = testDatabase.database.write((sql) => sql.query("INSERT INTO notes VALUES (77123, 'x'), (77123, 'x')"));
-  await assert.rejects(attempt, (error) => !inspect(error, { showHidden: true }).includes('Failing row'));
-  await assert.rejects(twice, (error) => !inspect(error, { showHidden: true }).includes('77123'));
+  const insertRows = (rows: string) => testDatabase.database.write((sql) => sql.query(`INSERT INTO notes VALUES ${rows}`));
+  const hides = (contents: string) => (error: unknown) => !inspect(error, { showHidden: true }).includes(contents);
+  await assert.rejects(insertRows("(1, 'private words'), (2, NULL)"), hides('Failing row'));
+  await assert.rejects(insertRows("(77123, 'x'), (77123, 'x')"), hides('77123'));
 });
 
 test('waiting for another transaction ends', async () => {
