@@ -194,7 +194,7 @@ test('a number that would change when it is read is refused', () => {
   for (const [place, written, shown] of cases) {
     const reading = readBrief(briefTextWith(place, written));
     assert.ok(reading.status === 'refused', written);
-    const message = `The number ${written} cannot be kept exactly (it would read ${shown}); round it, or give it as text.`;
+    const message = `The number ${written} cannot be kept exactly (it would read ${shown}); round it, or give a fact's value as text.`;
     assert.deepEqual(reading.issues, [{ code: 'number_not_exact', message }]);
   }
 });
