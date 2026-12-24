@@ -36,3 +36,8 @@ const MAX_QUOTED_LENGTH = 80;
 export function quoted(text: string): string {
   return printableJson(clipped(text, MAX_QUOTED_LENGTH));
 }
+
+// Text from a file inside a message, escaped and cut like `quoted` but without the quotes.
+export function printableLine(text: string): string {
+  return quoted(text).slice(1, -1);
+}
