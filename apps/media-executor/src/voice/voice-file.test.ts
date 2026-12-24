@@ -69,7 +69,10 @@ test('a stale entry is refused and says to run voice again', async () => {
     sceneId: 'scn_01',
     message: 'Scene "scn_01": its narration has changed since its audio was made; run the voice command again, or render with --no-voice.',
   });
-  assert.equal(await codeFor({ scene_id: 'scn_09' }), 'unknown_scene');
+  // Its entry names another scene, so scn_01 itself has none.
+  const renamed = await loadVoiceTrack(await jobWith(voiceJson({ ...goodEntry, scene_id: 'scn_09' })), plan);
+  assert.ok(renamed.status === 'refused');
+  assert.deepStrictEqual(renamed.issues.map((found) => [found.code, found.sceneId]), [['unknown_scene', 'scn_09'], ['narration_without_audio', 'scn_01']]);
   assert.equal(await codeFor({ sha256: 'a'.repeat(64) }), 'clip_changed');
   assert.equal(await codeFor({ file: 'voice/gone.wav' }), 'clip_missing');
 });
