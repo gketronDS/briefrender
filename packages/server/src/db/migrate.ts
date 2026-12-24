@@ -1,10 +1,12 @@
 // Applies the numbered SQL files in packages/server/migrations, each once and in order.
+// The README there has the rules for writing one.
 import { createHash } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Clock } from '../ports.ts';
 import { ConnectionLostError, StatementRefusedError, isLockTimeout } from './database.ts';
 import type { Database, SqlRunner } from './database.ts';
+import { findTransactionCommand } from './transaction-commands.ts';
 
 export interface Migration {
   number: number;
@@ -35,6 +37,10 @@ export async function readMigrations(folder: string): Promise<Migration[]> {
       throw new Error(`Migration file ${name} is out of place: the next name must start with ${expectedStart}_ and use only a-z, 0-9 and _.`);
     }
     const sql = await readFile(join(folder, name), 'utf8');
+    const command = findTransactionCommand(sql);
+    if (command !== null) {
+      throw new Error(`Migration file ${name} holds the command ${command}; each file already runs in a transaction of its own, so remove it.`);
+    }
     return { number, name, sql, sha256: createHash('sha256').update(sql, 'utf8').digest('hex') };
   }));
 }

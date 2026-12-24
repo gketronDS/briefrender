@@ -31,6 +31,12 @@ test('a gap in the numbers is refused', async () => {
   await assert.rejects(readMigrations(folder), /^Error: Migration file 0003_third\.sql is out of place: .*0002_/);
 });
 
+test('a file that ends its own transaction is refused before anything runs', async () => {
+  await writeFile(join(folder, '0001_first.sql'), 'CREATE TABLE a (id integer);\nCOMMIT;\nSELECT no_such_column;');
+  const sentence = 'Migration file 0001_first.sql holds the command COMMIT; each file already runs in a transaction of its own, so remove it.';
+  await assert.rejects(readMigrations(folder), { message: sentence });
+});
+
 test('a badly named file is refused', async () => {
   await writeFiles('0001_first.sql', '2-second.sql');
   await assert.rejects(readMigrations(folder), /^Error: Migration file 2-second\.sql is out of place/);
