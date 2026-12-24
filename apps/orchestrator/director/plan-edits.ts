@@ -1,9 +1,12 @@
 // Edits a VideoPlan with no model: all the ops are applied, or none. The edit rules are the
 // Python reference's (aacc dev@6b93724, `update_plan`; the ops themselves are read in
-// plan-edit-ops.ts). After an edit `revision` is one higher. `fact_check` and a scene's
-// measured narration audio stay as they were, as in the reference.
+// plan-edit-ops.ts). After an edit `revision` is one higher. A scene's measured
+// narration audio stays as it was, as in the reference.
 //
-// Difference from the reference: `total_duration` is always the sum of the scenes' durations,
+// Difference from the reference: an edit that changes anything the fact check reads clears
+// `fact_check`, so it never describes words it did not check. The reference keeps it.
+//
+// Difference: `total_duration` is always the sum of the scenes' durations,
 // which is the length `render` produces. The reference leaves the old total.
 // Difference: a camera move that names an element but has no box gets that element's box,
 // because `render` reads only the box. The reference stores such a move, which does nothing.
@@ -32,8 +35,19 @@ export interface PlanEditOptions {
   reassemble: boolean;
 }
 
+// What the ops did to one scene. "Changed" means the value is really different now; "sets"
+// means an op named the field, whatever its value.
+export interface SceneChange {
+  sceneId: string;
+  textChanged: boolean;
+  evidenceRefsChanged: boolean;
+  elementsChanged: boolean;
+  setsDuration: boolean;
+  setsCameraMoves: boolean;
+}
+
 export type PlanEditResult =
-  | { status: 'edited'; plan: VideoPlan; changedPaths: string[]; reassembledSceneIds: string[] }
+  | { status: 'edited'; plan: VideoPlan; changedPaths: string[]; sceneChanges: SceneChange[]; reassembledSceneIds: string[] }
   | { status: 'refused'; issues: PlanEditIssue[] };
 
 function refused(found: PlanEditIssue[]): PlanEditResult {
@@ -70,7 +84,8 @@ export async function applyPlanEdits(plan: VideoPlan, deck: Deck, edits: unknown
   const boxedPlan = withCameraBoxes(editedPlan, deck, planEdits);
   const elements = await withNewlyFeaturedElements(editedPlan, deck, planEdits);
 
-  const reassembledSceneIds = options.reassemble ? sceneIdsToReassemble(plan, planEdits) : [];
+  const sceneChanges = findSceneChanges(plan, planEdits);
+  const reassembledSceneIds = options.reassemble ? sceneIdsToReassemble(sceneChanges) : [];
   const reassembly = options.reassemble ? reassemble(boxedPlan, deck, new Set(reassembledSceneIds)) : { plan: boxedPlan, issues: [] };
   const finalIssues = [...reassembly.issues, ...checkDurations(reassembly.plan)];
   if (finalIssues.length > 0) {
@@ -81,6 +96,7 @@ export async function applyPlanEdits(plan: VideoPlan, deck: Deck, edits: unknown
     ...reassembly.plan,
     elements,
     revision: plan.revision + 1,
+    fact_check: sceneChanges.some(changesCheckedWords) ? null : plan.fact_check,
     // Summed as assembleVideoPlan sums it.
     total_duration: pythonSum(reassembly.plan.scenes.map((scene) => scene.duration)),
   });
@@ -88,7 +104,7 @@ export async function applyPlanEdits(plan: VideoPlan, deck: Deck, edits: unknown
     // For example a revision past the largest whole number JSON readers agree on.
     return refused([issues.planInvalid()]);
   }
-  return { status: 'edited', plan: validated.data, changedPaths: planEdits.changedPaths, reassembledSceneIds };
+  return { status: 'edited', plan: validated.data, changedPaths: planEdits.changedPaths, sceneChanges, reassembledSceneIds };
 }
 
 // ── Checks ───────────────────────────────────────────────────────────────────
@@ -276,23 +292,46 @@ async function withNewlyFeaturedElements(editedPlan: VideoPlan, deck: Deck, plan
   return elements;
 }
 
-// ── Reassembly ───────────────────────────────────────────────────────────────
+// ── What changed ─────────────────────────────────────────────────────────────
 
-// The scenes whose narration text or featured elements are really different now, except those
-// whose ops set the duration or the camera moves: what the editor chose is never overwritten.
-function sceneIdsToReassemble(planBefore: VideoPlan, planEdits: PlanEdits): string[] {
-  const changedScenes = planBefore.scenes.filter((scene) => {
-    const sceneEdits = planEdits.scenes.get(scene.id) ?? {};
-    const setsTiming = sceneEdits.duration !== undefined || sceneEdits.focusOrder !== undefined;
-    const textChanged = sceneEdits.narrationText !== undefined && sceneEdits.narrationText !== scene.narration.text;
-    const elementsChanged = sceneEdits.elementIds !== undefined && !isSameList(sceneEdits.elementIds, scene.element_ids);
-    return !setsTiming && (textChanged || elementsChanged);
-  });
-  return changedScenes.map((scene) => scene.id);
+// One entry per scene the ops name, in playback order.
+function findSceneChanges(planBefore: VideoPlan, planEdits: PlanEdits): SceneChange[] {
+  const changes: SceneChange[] = [];
+  for (const scene of planBefore.scenes) {
+    const edits = planEdits.scenes.get(scene.id);
+    if (edits !== undefined) {
+      changes.push({
+        sceneId: scene.id,
+        textChanged: edits.narrationText !== undefined && edits.narrationText !== scene.narration.text,
+        evidenceRefsChanged: edits.evidenceRefs !== undefined && !isSameList(edits.evidenceRefs, scene.narration.evidence_refs),
+        elementsChanged: edits.elementIds !== undefined && !isSameList(edits.elementIds, scene.element_ids),
+        setsDuration: edits.duration !== undefined,
+        setsCameraMoves: edits.focusOrder !== undefined,
+      });
+    }
+  }
+  return changes;
+}
+
+// The fact check compares the narration with the evidence it cites and the featured elements.
+function changesCheckedWords(change: SceneChange): boolean {
+  return change.textChanged || change.evidenceRefsChanged || change.elementsChanged;
 }
 
 function isSameList(left: string[], right: string[]): boolean {
   return left.length === right.length && left.every((entry, index) => entry === right[index]);
+}
+
+// ── Reassembly ───────────────────────────────────────────────────────────────
+
+// The scenes whose narration text or featured elements changed, except those whose ops set the
+// duration or the camera moves: what the editor chose is never overwritten.
+function sceneIdsToReassemble(sceneChanges: SceneChange[]): string[] {
+  const toReassemble = sceneChanges.filter((change) => {
+    const setsTiming = change.setsDuration || change.setsCameraMoves;
+    return !setsTiming && (change.textChanged || change.elementsChanged);
+  });
+  return toReassemble.map((change) => change.sceneId);
 }
 
 function reassemble(plan: VideoPlan, deck: Deck, sceneIds: ReadonlySet<string>): { plan: VideoPlan; issues: PlanEditIssue[] } {
