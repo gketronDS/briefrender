@@ -8,7 +8,8 @@ import { FPS, sceneFrameCount } from './frame-time.ts';
 // (0.2 s) leave a breath between scenes.
 export const AUDIO_TAIL_FRAMES = 6;
 
-// The reference encodes AAC at 192 kb/s and sets no channel count; every voice it has is mono.
+// The reference encodes AAC at 192 kb/s and sets no channel count, so its track follows its
+// clips. Its silence is mono; its speech is assumed to be mono too (not checked).
 export const AUDIO_TRACK: AudioTrack = {
   codec: 'aac',
   sample_rate_hz: 48_000,
