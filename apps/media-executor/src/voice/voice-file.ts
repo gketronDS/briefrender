@@ -1,10 +1,18 @@
 // voice.json: which audio file speaks each scene, and what it was made from. The voice command
 // writes it and the render command reads it. Between the two, anyone may have edited it, the
 // plan or the audio, so every entry is checked again before it is used.
-import { readFile, stat } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { createReadStream } from 'node:fs';
+import { readFile, realpath, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
+import { MAX_SCENE_AUDIO_MS } from '../../../../packages/contracts/src/render-manifest.ts';
+import type { VideoPlan } from '../../../../packages/contracts/src/video-plan.ts';
+import { isSafeRelativePath } from '../../../../packages/render/src/compile-manifest.ts';
+import { demuxerForClip } from '../../../../packages/render/src/ffmpeg/audio-steps.ts';
 import { MAX_SCENES } from '../../../../packages/render/src/render-issues.ts';
+import type { SceneClip } from '../../../../packages/render/src/scene-timing.ts';
+import { resolveJobFile } from '../job-files.ts';
 import * as issues from './voice-issues.ts';
 import type { VoiceIssue } from './voice-issues.ts';
 
@@ -13,6 +21,8 @@ const VOICE_FILE_FORMAT = 'briefrender-voice/1';
 
 // 60 entries take about 25 KB.
 const MAX_VOICE_FILE_BYTES = 1_000_000;
+// 120 seconds of 96 kHz, 32-bit stereo WAV is 92 MB.
+export const MAX_CLIP_BYTES = 100_000_000;
 
 const hexSha256 = z.string().regex(/^[0-9a-f]{64}$/);
 
@@ -36,8 +46,17 @@ const VoiceFileSchema = z.object({
 
 export type VoiceEntry = z.output<typeof VoiceEntrySchema>;
 
+export type VoiceTrack =
+  | { status: 'absent' }
+  | { status: 'ready'; clips: Map<string, SceneClip> }
+  | { status: 'refused'; issues: VoiceIssue[] };
+
 export function voiceFileText(entries: VoiceEntry[]): string {
   return JSON.stringify({ format: VOICE_FILE_FORMAT, scenes: entries }, null, 2) + '\n';
+}
+
+export function narrationSha256(narration: string): string {
+  return createHash('sha256').update(narration).digest('hex');
 }
 
 function errorCode(error: unknown): string | null {
@@ -88,4 +107,81 @@ export async function readVoiceEntries(jobFolder: string): Promise<{ entries: Vo
     return read;
   }
   return read.text === null ? null : parseVoiceText(read.text);
+}
+
+// Read in pieces, so a large file is never held in memory whole.
+async function fileSha256(path: string): Promise<string> {
+  const hash = createHash('sha256');
+  for await (const chunk of createReadStream(path)) {
+    hash.update(chunk as Buffer);
+  }
+  return hash.digest('hex');
+}
+
+// One audio file named by a path from a file: checked to be inside the job folder and of a
+// usable kind and size before any of it is read, then hashed.
+export async function inspectClip(realJobFolder: string, sceneId: string, file: string): Promise<{ path: string; sha256: string } | { issue: VoiceIssue }> {
+  if (!isSafeRelativePath(file)) {
+    return { issue: issues.clipUnsafePath(sceneId, file) };
+  }
+  if (demuxerForClip(file) === null) {
+    return { issue: issues.clipUnsupported(sceneId, file) };
+  }
+  const resolved = await resolveJobFile(realJobFolder, file);
+  if (resolved === 'missing') {
+    return { issue: issues.clipMissing(sceneId, file) };
+  }
+  if (resolved === 'outside') {
+    return { issue: issues.clipOutsideJobFolder(sceneId, file) };
+  }
+  if ((await stat(resolved.path)).size > MAX_CLIP_BYTES) {
+    return { issue: issues.clipTooBig(sceneId, file, MAX_CLIP_BYTES) };
+  }
+  return { path: resolved.path, sha256: await fileSha256(resolved.path) };
+}
+
+async function checkEntry(entry: VoiceEntry, realJobFolder: string, narrations: ReadonlyMap<string, string>): Promise<{ clip: SceneClip } | { issue: VoiceIssue }> {
+  const sceneId = entry.scene_id;
+  const narration = narrations.get(sceneId);
+  if (narration === undefined) {
+    return { issue: issues.unknownScene(sceneId) };
+  }
+  if (narrationSha256(narration) !== entry.narration_sha256) {
+    return { issue: issues.narrationChanged(sceneId) };
+  }
+  if (entry.duration_ms > MAX_SCENE_AUDIO_MS) {
+    return { issue: issues.clipTooLong(sceneId, entry.duration_ms) };
+  }
+  const inspected = await inspectClip(realJobFolder, sceneId, entry.file);
+  if ('issue' in inspected) {
+    return inspected;
+  }
+  if (inspected.sha256 !== entry.sha256) {
+    return { issue: issues.clipChanged(sceneId, entry.file) };
+  }
+  return { clip: { path: entry.file, sha256: entry.sha256, durationMs: entry.duration_ms } };
+}
+
+// What the render command uses: every entry's clip by scene id, or every reason it cannot be.
+export async function loadVoiceTrack(jobFolder: string, plan: VideoPlan): Promise<VoiceTrack> {
+  const read = await readVoiceEntries(jobFolder);
+  if (read === null) {
+    return { status: 'absent' };
+  }
+  if ('issue' in read) {
+    return { status: 'refused', issues: [read.issue] };
+  }
+  const realJobFolder = await realpath(jobFolder);
+  const narrations = new Map(plan.scenes.map((scene) => [scene.id, scene.narration.text]));
+  const clips = new Map<string, SceneClip>();
+  const found: VoiceIssue[] = [];
+  for (const entry of read.entries) {
+    const checked = await checkEntry(entry, realJobFolder, narrations);
+    if ('issue' in checked) {
+      found.push(checked.issue);
+    } else {
+      clips.set(entry.scene_id, checked.clip);
+    }
+  }
+  return found.length > 0 ? { status: 'refused', issues: found } : { status: 'ready', clips };
 }
