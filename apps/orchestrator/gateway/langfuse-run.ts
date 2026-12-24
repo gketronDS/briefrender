@@ -11,7 +11,7 @@ import { LangfuseSpanProcessor } from '@langfuse/otel';
 import { createObservationAttributes, setLangfuseTracerProvider } from '@langfuse/tracing';
 import { ROOT_CONTEXT, trace } from '@opentelemetry/api';
 import type { Context } from '@opentelemetry/api';
-import { NodeTracerProvider } from '@opentelemetry/sdk-trace-node';
+import { AlwaysOnSampler, NodeTracerProvider } from '@opentelemetry/sdk-trace-node';
 import type { ReadableSpan, Span, SpanExporter, SpanProcessor } from '@opentelemetry/sdk-trace-node';
 import { PlanError } from '../director/plan-errors.ts';
 import type { LangfuseSettings } from './langfuse-setup.ts';
@@ -80,7 +80,12 @@ export function startLangfuseRun(settings: LangfuseSettings, exporter?: SpanExpo
     });
   const langfuseProcessor = withVariablesHidden(VARIABLES_WITHOUT_AN_OPTION, createLangfuseProcessor);
   // Order matters: runSpans writes the attributes Langfuse reads before the span is queued.
-  const provider = new NodeTracerProvider({ spanProcessors: [runSpans, langfuseProcessor] });
+  const provider = new NodeTracerProvider({
+    // Without a sampler, OTEL_TRACES_SAMPLER decides, and could drop every span of a run that
+    // has said it is traced.
+    sampler: new AlwaysOnSampler(),
+    spanProcessors: [runSpans, langfuseProcessor],
+  });
   // Not registered as the process-wide provider: another library that makes OpenTelemetry
   // spans must not have them sent along. Only Langfuse's handler is pointed at it.
   setLangfuseTracerProvider(provider);
