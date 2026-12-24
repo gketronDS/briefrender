@@ -1,13 +1,14 @@
 // What a pull request's recorded state allows anyone to say about it. A pure function of the
 // evidence: the pull request's own title or description never decides the answer.
 import type { CheckOutcome, CommitChecks, PullRequestEvidence } from '../../../../packages/contracts/src/repository-evidence.ts';
-import { isFailedOutcome, isUnsettledOutcome } from './summarize-checks.ts';
+import { isFailedOutcome } from './summarize-checks.ts';
 
 export type DeliveryAssessment =
   | 'delivered_and_checked'
   // The checks passed on the pull request's own last commit; none settled the merged result.
   | 'delivered_checked_before_merge'
   | 'delivered_checks_failing'
+  // Still running, or ended with a result this version does not know.
   | 'delivered_checks_pending'
   | 'delivered_unchecked'
   // Merged into a branch that is not the default one, and has not reached it.
@@ -119,9 +120,12 @@ function assessDelivered(pullRequest: PullRequestEvidence): Delivery {
   if (failed !== null) {
     return { assessment: 'delivered_checks_failing', sentence: `${merged}, but ${failed}.` };
   }
-  const unsettled = describeProblem(commits, isUnsettledOutcome, 'had no result yet');
-  if (unsettled !== null) {
-    return { assessment: 'delivered_checks_pending', sentence: `${merged}, but ${unsettled}.` };
+  // Neither is a pass, but they are not the same: one is still running, the other has ended.
+  const unfinished = describeProblem(commits, (outcome) => outcome === 'pending', 'had no result yet');
+  const unrecognised = describeProblem(commits, (outcome) => outcome === 'unknown', 'ended with a result that is not recognised');
+  const unsettled = [unfinished, unrecognised].filter((part) => part !== null);
+  if (unsettled.length > 0) {
+    return { assessment: 'delivered_checks_pending', sentence: `${merged}, but ${unsettled.join(' and ')}.` };
   }
   if (atMerge?.summary === 'passed') {
     return { assessment: 'delivered_and_checked', sentence: `${merged}; ${describePassed(atMerge, AT_MERGE)}.` };

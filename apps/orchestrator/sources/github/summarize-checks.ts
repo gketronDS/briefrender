@@ -10,20 +10,24 @@ const CHECK_RUN_CONCLUSIONS: ReadonlySet<string> = new Set<CheckOutcome>([
   'skipped',
   'timed_out',
   'action_required',
+  'startup_failure',
   'stale',
 ]);
 const COMMIT_STATUS_STATES: ReadonlySet<string> = new Set<CheckOutcome>(['success', 'failure', 'error', 'pending']);
 
-const FAILED_OUTCOMES: ReadonlySet<CheckOutcome> = new Set<CheckOutcome>(['failure', 'error', 'timed_out', 'cancelled', 'action_required']);
+const FAILED_OUTCOMES: ReadonlySet<CheckOutcome> = new Set<CheckOutcome>([
+  'failure',
+  'error',
+  'timed_out',
+  'cancelled',
+  'action_required',
+  'startup_failure',
+]);
 // 'unknown' is here so that a word GitHub adds later can never be read as a pass.
 const UNSETTLED_OUTCOMES: ReadonlySet<CheckOutcome> = new Set<CheckOutcome>(['pending', 'unknown']);
 
 export function isFailedOutcome(outcome: CheckOutcome): boolean {
   return FAILED_OUTCOMES.has(outcome);
-}
-
-export function isUnsettledOutcome(outcome: CheckOutcome): boolean {
-  return UNSETTLED_OUTCOMES.has(outcome);
 }
 
 // A check run has a conclusion only once its status is 'completed'; any other status, known
@@ -48,7 +52,7 @@ export function summarizeChecks(runs: readonly CheckRun[]): CommitChecks['summar
   if (runs.some((run) => isFailedOutcome(run.outcome))) {
     return 'failed';
   }
-  if (runs.some((run) => isUnsettledOutcome(run.outcome))) {
+  if (runs.some((run) => UNSETTLED_OUTCOMES.has(run.outcome))) {
     return 'pending';
   }
   if (runs.some((run) => run.outcome === 'success')) {

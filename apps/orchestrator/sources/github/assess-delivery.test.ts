@@ -79,6 +79,16 @@ const cases: [PullRequestEvidence, string, string][] = [
   ],
   [pullRequest(['success', 'failure']), 'delivered_checks_failing', 'Merged on 12 March, but 1 of its 2 checks did not pass at the merged commit.'],
   [pullRequest(['success', 'pending']), 'delivered_checks_pending', 'Merged on 12 March, but 1 of its 2 checks had no result yet at the merged commit.'],
+  [
+    pullRequest(['success', 'unknown']),
+    'delivered_checks_pending',
+    'Merged on 12 March, but 1 of its 2 checks ended with a result that is not recognised at the merged commit.',
+  ],
+  [
+    pullRequest(['pending'], {}, ['success', 'unknown']),
+    'delivered_checks_pending',
+    'Merged on 12 March, but 1 of its 1 check had no result yet at the merged commit and 1 of its 2 checks ended with a result that is not recognised on the last commit before merging.',
+  ],
   [pullRequest([]), 'delivered_unchecked', 'Merged on 12 March; no checks were found for it.'],
   [pullRequest(['skipped']), 'delivered_unchecked', 'Merged on 12 March; no check gave a verdict on it.'],
   [
