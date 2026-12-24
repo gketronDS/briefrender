@@ -233,8 +233,38 @@ export function pullRequestUrl(repository: RepositoryName, number: number): stri
   return `https://github.com/${repository.owner}/${repository.name}/pull/${number}`;
 }
 
-// Reads the evidence from parsed JSON, with the same schema_version rule as parseDeck.
+// Why a file cannot be used, in one plain sentence. It names the first field that does not fit
+// and never repeats the file's content, which can be anything.
+export class RepositoryEvidenceError extends Error {
+  readonly code = 'evidence_unusable';
+
+  constructor(problem: string) {
+    super(`This is not a repository evidence file that this version can use (${problem}); collect it again.`);
+    this.name = 'RepositoryEvidenceError';
+  }
+}
+
+function describeFirstProblem(issue: z.core.$ZodIssue | undefined): string {
+  // The path holds only list positions and field names from the schemas above.
+  const field = issue?.path.join('.') ?? '';
+  if (field === '') {
+    return 'it is not a JSON object';
+  }
+  // The messages of our own rules ('custom') are plain; zod's own are written for programmers.
+  return issue?.code === 'custom' ? `its field "${field}": ${issue.message}` : `its field "${field}" is missing or not usable`;
+}
+
+// Reads the evidence from parsed JSON, with the same schema_version rule as parseDeck. A file
+// that does not fit, one in an earlier format included, throws a RepositoryEvidenceError.
 export function parseRepositoryEvidence(raw: unknown): RepositoryEvidence {
-  checkSchemaVersion(raw);
-  return RepositoryEvidenceSchema.parse(raw);
+  try {
+    checkSchemaVersion(raw);
+  } catch {
+    throw new RepositoryEvidenceError('its field "schema_version" is missing or not usable');
+  }
+  const parsed = RepositoryEvidenceSchema.safeParse(raw);
+  if (!parsed.success) {
+    throw new RepositoryEvidenceError(describeFirstProblem(parsed.error.issues[0]));
+  }
+  return parsed.data;
 }
