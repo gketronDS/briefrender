@@ -1,6 +1,6 @@
 // The voice command in-process, and render with the voice.json it writes. Needs FFmpeg.
 import assert from 'node:assert/strict';
-import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -132,6 +132,43 @@ test('--no-voice ignores voice.json, even an unusable one', async () => {
   assert.ok(!('audio_track' in manifest) && !silent.stdout.includes('Voice:'));
   const audio = await probeAudio(join(folder, 'video.mp4'), DEFAULT_FFMPEG_TOOLS, 60_000);
   assert.ok(audio.status === 'failed' && audio.message === 'the file has no audio stream');
+});
+
+test('render refuses a stale or hostile voice.json and writes nothing', async () => {
+  const folder = await freshJob();
+  assert.equal((await voice([folder, '--driver', 'silence'])).exitCode, 0);
+  const good = await readFile(join(folder, 'voice.json'), 'utf8');
+  await writeFile(join(scratch, 'outside.wav'), toneWav(440, 100));
+  await symlink(join(scratch, 'outside.wav'), join(folder, 'voice/link.wav'));
+  const before = (await readdir(folder)).sort();
+  const cases: [change: (entry: Record<string, unknown>) => void, expected: string][] = [
+    [(entry) => (entry.narration_sha256 = 'a'.repeat(64)), 'its narration has changed since its audio was made'],
+    [(entry) => (entry.file = '../outside.wav'), 'is not a path inside the job folder'],
+    [(entry) => (entry.file = 'voice/link.wav'), 'leads outside the job folder'],
+    [(entry) => (entry.sha256 = 'a'.repeat(64)), 'is not the one voice.json records'],
+    [(entry) => (entry.duration_ms = 86_400_000), 'lasts 86400 seconds; one scene\'s audio can last at most 120 seconds'],
+  ];
+  for (const [change, expected] of cases) {
+    await writeFile(join(folder, 'voice.json'), good);
+    await editJson(join(folder, 'voice.json'), (file) => change(file.scenes[0]));
+    const refused = await render(folder);
+    assert.equal(refused.exitCode, 1, expected);
+    assert.ok(refused.stderr.startsWith('Cannot render: 1 problem(s) found. Nothing was written.\n') && refused.stderr.includes(expected), refused.stderr);
+    assert.deepStrictEqual((await readdir(folder)).sort(), before);
+  }
+  // A plan edited after the voice step is the everyday case.
+  await writeFile(join(folder, 'voice.json'), good);
+  await editJson(join(folder, 'plan.json'), (plan) => (plan.scenes[0].narration.text = 'Edited.'));
+  assert.ok((await render(folder)).stderr.includes('Scene "scn_01": its narration has changed'));
+});
+
+test('a narration with no entry in voice.json is silent, and render says so', async () => {
+  const folder = await freshJob();
+  assert.equal((await voice([folder, '--driver', 'silence'])).exitCode, 0);
+  await editJson(join(folder, 'voice.json'), (file) => file.scenes.pop());
+  const rendered = await render(folder);
+  assert.equal(rendered.exitCode, 0, rendered.stderr);
+  assert.ok(rendered.stdout.includes('Voice: 1 of 2 scenes with narration have audio; the others are silent for their planned length\n'), rendered.stdout);
 });
 
 test('say uses --voice, or else the voice the plan names', async () => {
