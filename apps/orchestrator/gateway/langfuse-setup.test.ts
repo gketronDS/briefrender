@@ -89,6 +89,8 @@ test("Langfuse's own cloud is refused unless it is allowed on purpose", () => {
     'https://langfuse.com',
     'https://CLOUD.Langfuse.COM',
     'https://cloud.langfuse.com.',
+    'https://cloud.langfuse.com..',
+    'https://langfuse.com...',
     'https://cloud.langfuse%2Ecom',
   ];
   for (const cloudUrl of cloudUrls) {

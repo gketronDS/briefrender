@@ -106,10 +106,13 @@ function parseBaseUrl(text: string): URL | null {
   return isHttp && !hasExtras ? url : null;
 }
 
-// `hostname` is already lower case with percent escapes decoded, so only the optional dot
-// at the end of a full domain name is left to remove.
+// `hostname` is already lower case with percent escapes decoded. A full domain name may end
+// in a dot; every dot at the end is removed, so adding more does not get past the check.
 function isLangfuseCloud(url: URL): boolean {
-  const host = url.hostname.endsWith('.') ? url.hostname.slice(0, -1) : url.hostname;
+  let host = url.hostname;
+  while (host.endsWith('.')) {
+    host = host.slice(0, -1);
+  }
   return host === LANGFUSE_CLOUD_DOMAIN || host.endsWith(`.${LANGFUSE_CLOUD_DOMAIN}`);
 }
 
