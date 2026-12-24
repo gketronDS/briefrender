@@ -106,17 +106,23 @@ test('the caption band is drawn during cues and nowhere else', async () => {
   }
 });
 
+// Delete TMPDIR if it was unset: assigning undefined to process.env stores the text "undefined".
+async function withTmpdir<T>(folder: string, run: () => Promise<T>): Promise<T> {
+  const saved = process.env.TMPDIR;
+  process.env.TMPDIR = folder;
+  try {
+    return await run();
+  } finally {
+    if (saved === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = saved;
+  }
+}
+
 test('an export adds only video.mp4 to the job folder and leaves no temporary folder', async () => {
   const folder = await copyOfJob();
   const ownTmp = await mkdtemp(join(scratch, 'tmp-'));
   const before = await listing(folder);
-  const savedTmpdir = process.env.TMPDIR;
-  process.env.TMPDIR = ownTmp;
-  try {
-    await exported(await exportVideo(request(folder, plainManifest)));
-  } finally {
-    process.env.TMPDIR = savedTmpdir;
-  }
+  await withTmpdir(ownTmp, async () => exported(await exportVideo(request(folder, plainManifest))));
   assert.deepStrictEqual(await listing(folder), [...before, 'video.mp4'].sort());
   assert.deepStrictEqual(await readdir(ownTmp), []);
 });
@@ -298,14 +304,7 @@ test('a folder named video.mp4 in the way is export_write_failed, and cleanup st
   await mkdir(join(folder, 'video.mp4'));
   const before = await listing(folder);
   const ownTmp = await mkdtemp(join(scratch, 'tmp-'));
-  const savedTmpdir = process.env.TMPDIR;
-  process.env.TMPDIR = ownTmp;
-  let result: ExportResult;
-  try {
-    result = await exportVideo(request(folder, plainManifest));
-  } finally {
-    process.env.TMPDIR = savedTmpdir;
-  }
+  const result = await withTmpdir(ownTmp, () => exportVideo(request(folder, plainManifest)));
   const target = join(folder, 'video.mp4');
   assert.deepStrictEqual(result, {
     status: 'failed',
