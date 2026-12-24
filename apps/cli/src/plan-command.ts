@@ -38,6 +38,7 @@ import type { ModelCallRecord } from '../../orchestrator/gateway/usage-ledger.ts
 import type { CliIo } from './cli.ts';
 import { PLAN_USAGE_LINE, firstUnpricedModel, parsePlanArguments } from './plan-arguments.ts';
 import type { PlanArguments } from './plan-arguments.ts';
+import { withFactBackedElements } from './plan-facts.ts';
 import {
   REPLY_CACHE_FOLDER,
   appendJsonLine,
@@ -440,7 +441,7 @@ export async function runPlanCommand(argv: string[], io: CliIo, environment: Pla
     return EXIT_FAILED;
   }
   // The job id is the deck id, so the plan id is plan_<deck id>.
-  const settings = settingsFor(deck, args);
+  const settings = await withFactBackedElements(settingsFor(deck, args), deck, args.folder, io);
 
   if (args.mode.kind === 'preview') {
     return runPreviewMode(args, deck, settings, io);
