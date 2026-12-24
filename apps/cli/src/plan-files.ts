@@ -3,6 +3,7 @@
 import { randomUUID } from 'node:crypto';
 import { appendFile, mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { findOutsideLink, writeFileAtomically } from '../../media-executor/src/job-files.ts';
 import type { BudgetGuardCount } from '../../orchestrator/gateway/budget-guard.ts';
 import type { ModelGateway } from '../../orchestrator/gateway/model-gateway.ts';
 import { PRICE_TABLE } from '../../orchestrator/gateway/model-prices.ts';
@@ -106,12 +107,22 @@ export function costFileJson(
 }
 
 export async function writeJsonFile(path: string, value: unknown): Promise<void> {
-  await writeFile(path, JSON.stringify(value, null, 2) + '\n');
+  await writeFileAtomically(path, JSON.stringify(value, null, 2) + '\n');
 }
 
 // Adds one line of JSON to the end of the file, creating the file if needed.
 export async function appendJsonLine(path: string, value: unknown): Promise<void> {
   await appendFile(path, JSON.stringify(value) + '\n');
+}
+
+// Everything a run writes into the folder: the free stand-in writes only the first two.
+const STAND_IN_OUTPUTS = ['plan.json', 'plan-cost.json'];
+const PAID_RUN_OUTPUTS = [...STAND_IN_OUTPUTS, 'plan-cost-history.jsonl', REPLY_CACHE_FOLDER];
+
+// The path of an output that is a link out of the folder, or null. Looked for before the first
+// request, because a paid run must be able to keep what it pays for.
+export function findPlanOutputLink(folder: string, mode: 'stand-in' | 'confirm-cost'): Promise<string | null> {
+  return findOutsideLink(folder, mode === 'stand-in' ? STAND_IN_OUTPUTS : PAID_RUN_OUTPUTS);
 }
 
 export interface UnwritablePlace {

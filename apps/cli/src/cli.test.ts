@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { link, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -312,3 +312,37 @@ for (const [name, usageLine] of Object.entries(COMMAND_USAGE_LINES)) {
     assert.equal(run.stderr, `${usageLine}\n`);
   });
 }
+
+test('decompose refuses an output that is a link out of the folder, and writes nothing', async () => {
+  await withTempDir(async (tempDir) => {
+    const outside = join(tempDir, 'outside');
+    await mkdir(outside);
+    await writeFile(join(outside, 'file'), 'not yours');
+    for (const [name, target] of [['deck.json', join(outside, 'file')], ['assets', outside]] as const) {
+      const outputDir = join(tempDir, `out-${name}`);
+      await mkdir(outputDir);
+      await symlink(target, join(outputDir, name));
+      const run = await runCommand(['decompose', fixtureDeckPath('basic-shapes'), '--out', outputDir, '--skip-slide-images']);
+      assert.equal(run.exitCode, 1);
+      const sentence = `Cannot write output: ${join(outputDir, name)} is a link that leads outside the folder, or nowhere; remove that link and run again. Nothing was written.\n`;
+      assert.equal(run.stderr, sentence);
+      assert.deepEqual(await readdir(outputDir), [name]);
+    }
+    assert.deepEqual(await readdir(outside), ['file']);
+    assert.equal(await readFile(join(outside, 'file'), 'utf8'), 'not yours');
+  });
+});
+
+test('decompose replaces deck.json whole and never writes it in place', async () => {
+  await withTempDir(async (tempDir) => {
+    const deckJsonPath = join(tempDir, 'deck.json');
+    await writeFile(deckJsonPath, 'the earlier deck');
+    // A second name for the same file: writing in place would change it too.
+    await link(deckJsonPath, join(tempDir, 'earlier'));
+    const run = await runCommand(['decompose', fixtureDeckPath('basic-shapes'), '--out', tempDir, '--skip-slide-images']);
+    assert.equal(run.exitCode, 0, run.stderr);
+    assert.equal(await readFile(join(tempDir, 'earlier'), 'utf8'), 'the earlier deck');
+    assert.deepEqual(await readWrittenDeck(deckJsonPath), await readReferenceDeckJson('basic-shapes'));
+    assert.deepEqual((await readdir(tempDir)).sort(), ['assets', 'deck.json', 'earlier']);
+  });
+});
