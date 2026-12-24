@@ -144,6 +144,7 @@ Without `--brand` a plain blue-on-white look is used. A brand file:
 }
 ```
 
+- `colors` are written as `#RRGGBB`. `text`, `accent` and `muted` each need a contrast of at least 3 to 1 with `background` (the WCAG 2 minimum for large text), because all three are used for text.
 - `font_family` is one of Liberation Sans (the default), Arial, Carlito, Calibri or Inter. Only these are measured, so only for these can the command tell whether a text fits. The font must be installed where the slide pictures are made.
 - `logo` is a PNG of at most 1 MB and 4000 pixels a side, inside the brand file's folder and not a symbolic link. It is drawn at the top right of every slide.
 

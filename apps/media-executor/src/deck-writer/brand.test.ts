@@ -59,6 +59,17 @@ test('colours that are not #RRGGBB, unknown fields and unmeasured fonts are refu
   await assertRefused(' '.repeat(200_000), 'invalid_brand', /larger than/);
 });
 
+test('colours that cannot be read on the background are refused', async () => {
+  for (const name of ['text', 'accent', 'muted'] as const) {
+    const colors = { ...COLORS, [name]: COLORS.background };
+    await assertRefused({ name: 'A', colors }, 'low_contrast', new RegExp(`^The brand's ${name} colour #101820 cannot be read on its background #101820: the contrast is 1\\.0, and at least 3 is needed\\.$`));
+  }
+  // Grey on white: #959595 has a contrast of 2.98 and #949494 of 3.03.
+  const greyOnWhite = (text: string) => ({ name: 'A', colors: { background: '#ffffff', text, accent: '#000000', muted: '#000000' } });
+  await assertRefused(greyOnWhite('#959595'), 'low_contrast', /the contrast is 2\.9,/);
+  assert.equal((await load(greyOnWhite('#949494'))).status, 'loaded');
+});
+
 test('a logo outside the brand folder, or reached through a symlink, is refused', async () => {
   const outside = await mkdtemp(join(tmpdir(), 'brand-outside-'));
   await writeFile(join(outside, 'secret.png'), pngOf(8, 8));
