@@ -1,0 +1,264 @@
+[
+  {
+    "function": "_numbers_in",
+    "input": "Revenue grew 12% to $1.2k",
+    "output": [
+      12.0,
+      1200.0
+    ]
+  },
+  {
+    "function": "_numbers_in",
+    "input": "no digits here",
+    "output": []
+  },
+  {
+    "function": "_numbers_in",
+    "input": "1,2,,3",
+    "output": [
+      123.0
+    ]
+  },
+  {
+    "function": "_numbers_in",
+    "input": "1.2.3",
+    "output": [
+      1.2,
+      3.0
+    ]
+  },
+  {
+    "function": "_numbers_in",
+    "input": "5 %",
+    "output": [
+      5.0
+    ]
+  },
+  {
+    "function": "_numbers_in",
+    "input": "5 k",
+    "output": [
+      5000.0
+    ]
+  },
+  {
+    "function": "_numbers_in",
+    "input": "5 km",
+    "output": [
+      5.0
+    ]
+  },
+  {
+    "function": "_numbers_in",
+    "input": "5kB",
+    "output": [
+      5.0
+    ]
+  },
+  {
+    "function": "_numbers_in",
+    "input": "3 billion",
+    "output": [
+      3.0
+    ]
+  },
+  {
+    "function": "_numbers_in",
+    "input": "3B",
+    "output": [
+      3000000000.0
+    ]
+  },
+  {
+    "function": "_numbers_in",
+    "input": "$ 5",
+    "output": [
+      5.0
+    ]
+  },
+  {
+    "function": "_numbers_in",
+    "input": "$€5",
+    "output": [
+      5.0
+    ]
+  },
+  {
+    "function": "_numbers_in",
+    "input": "1,",
+    "output": [
+      1.0
+    ]
+  },
+  {
+    "function": "_numbers_in",
+    "input": "007",
+    "output": [
+      7.0
+    ]
+  },
+  {
+    "function": "_numbers_in",
+    "input": "1e5",
+    "output": [
+      1.0,
+      5.0
+    ]
+  },
+  {
+    "function": "_numbers_in",
+    "input": "٣٫٥",
+    "output": [
+      3.0,
+      5.0
+    ]
+  },
+  {
+    "function": "_numbers_in",
+    "input": "３５",
+    "output": [
+      35.0
+    ]
+  },
+  {
+    "function": "_numbers_in",
+    "input": "𝟗𝟘",
+    "output": [
+      90.0
+    ]
+  },
+  {
+    "function": "_numbers_in",
+    "input": "5 m",
+    "output": [
+      5000000.0
+    ]
+  },
+  {
+    "function": "_numbers_in",
+    "input": "5  m",
+    "output": [
+      5.0
+    ]
+  },
+  {
+    "function": "_numbers_in",
+    "input": "5\nk",
+    "output": [
+      5000.0
+    ]
+  },
+  {
+    "function": "_numbers_in",
+    "input": "1.5M2",
+    "output": [
+      1500000.0,
+      2.0
+    ]
+  },
+  {
+    "function": "_numbers_in",
+    "input": "10-20",
+    "output": [
+      10.0,
+      20.0
+    ]
+  },
+  {
+    "function": "_numbers_in",
+    "input": "½",
+    "output": []
+  },
+  {
+    "function": "_numbers_in",
+    "input": "Ⅷ",
+    "output": []
+  },
+  {
+    "function": "_numbers_in",
+    "input": "5İ",
+    "output": [
+      5.0
+    ]
+  },
+  {
+    "function": "_numbers_in",
+    "input": "5kİ",
+    "output": [
+      5.0
+    ]
+  },
+  {
+    "function": "_numbers_in",
+    "input": "0.1",
+    "output": [
+      0.1
+    ]
+  },
+  {
+    "function": "_numbers_in",
+    "input": "123456789012345678901234567890",
+    "output": [
+      1.2345678901234568e+29
+    ]
+  },
+  {
+    "function": "_numbers_in",
+    "input": "1.7976931348623157",
+    "output": [
+      1.7976931348623157
+    ]
+  },
+  {
+    "function": "_numbers_in",
+    "input": "2,5",
+    "output": [
+      25.0
+    ]
+  },
+  {
+    "function": "_norm",
+    "input": "Hello, World!",
+    "output": "hello world"
+  },
+  {
+    "function": "_norm",
+    "input": "snake_case x²",
+    "output": "snake_case x²"
+  },
+  {
+    "function": "_norm",
+    "input": "áb",
+    "output": "a b"
+  },
+  {
+    "function": "_norm",
+    "input": " \u001c ",
+    "output": ""
+  },
+  {
+    "function": "_norm",
+    "input": "ΑΣ ΑΣΑ",
+    "output": "ας ασα"
+  },
+  {
+    "function": "_norm",
+    "input": "İI",
+    "output": "i i"
+  },
+  {
+    "function": "_norm",
+    "input": "½ Ⅷ 一",
+    "output": "½ ⅷ 一"
+  },
+  {
+    "function": "_norm",
+    "input": "‏אב‎",
+    "output": "אב"
+  },
+  {
+    "function": "_norm",
+    "input": "ﬁ ß ẞ",
+    "output": "ﬁ ß ß"
+  }
+]
