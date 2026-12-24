@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { parseDeck } from '../../../packages/contracts/src/deck.ts';
 import type { EvidenceSpan } from '../../../packages/contracts/src/deck.ts';
-import type { CheckSummary, NarrationFactCheck, StoredFactCheck, UnsupportedClaim } from '../../../packages/contracts/src/fact-check.ts';
+import type { CheckSummary, FactQuestion, NarrationFactCheck, StoredFactCheck, UnsupportedClaim } from '../../../packages/contracts/src/fact-check.ts';
 import { parseVideoPlan } from '../../../packages/contracts/src/video-plan.ts';
 import type { VideoPlan } from '../../../packages/contracts/src/video-plan.ts';
 import { closestEvidence, evidenceById } from '../../orchestrator/director/fact-check-claims.ts';
@@ -14,7 +14,7 @@ import type { FactCheckLimitCode } from '../../orchestrator/director/fact-check-
 import { checkPlan } from '../../orchestrator/director/fact-check.ts';
 import { readInputFile, replaceJsonFile, safeText } from './check-files.ts';
 import type { InputFileCode } from './check-files.ts';
-import { checkedScenes, resultLines, summarize } from './check-summary.ts';
+import { canBeAnswered, checkedScenes, resultLines, summarize } from './check-summary.ts';
 import type { SceneCheck } from './check-summary.ts';
 import type { CliIo } from './cli.ts';
 import { fileSystemError, planJsonPath } from './plan-files.ts';
@@ -26,7 +26,7 @@ const EXIT_FAILED = 1;
 const EXIT_USAGE = 2;
 
 // A longer list is in plan.json; the terminal shows the first ones.
-const MAX_CLAIMS_SHOWN = 20;
+const MAX_ITEMS_SHOWN = 20;
 const CLOSEST_EVIDENCE_SHOWN = 3;
 
 export interface CheckArguments {
@@ -77,7 +77,12 @@ export async function runCheckCommand(argv: string[], io: CliIo): Promise<number
   }
 
   const { plan, report, scenes, summary } = checked;
-  const lines = [...sceneTable(scenes), ...claimLines(plan, report.unsupported_claims), ...resultLines(scenes, summary)];
+  const lines = [
+    ...sceneTable(scenes),
+    ...claimLines(plan, report.unsupported_claims),
+    ...unstatedFactLines(report.questions),
+    ...resultLines(scenes, summary),
+  ];
   for (const line of lines) {
     io.stdout.write(`${line}\n`);
   }
@@ -169,12 +174,35 @@ function claimLines(plan: VideoPlan, claims: UnsupportedClaim[]): string[] {
   }
   const evidence = evidenceById(plan);
   const lines = ['', `Unsupported claims: ${claims.length}, each compared with all ${evidence.size} pieces of evidence in the plan`];
-  for (const claim of claims.slice(0, MAX_CLAIMS_SHOWN)) {
+  for (const claim of claims.slice(0, MAX_ITEMS_SHOWN)) {
     lines.push(`  ${safeText(claim.scene_id)}: "${safeText(claim.claim)}"`);
     lines.push(...closestEvidenceLines(claim.claim, evidence));
   }
-  if (claims.length > MAX_CLAIMS_SHOWN) {
-    lines.push(`  and ${claims.length - MAX_CLAIMS_SHOWN} more, listed in plan.json under fact_check`);
+  lines.push(...moreLine(claims.length));
+  return lines;
+}
+
+function moreLine(itemCount: number): string[] {
+  const hiddenCount = itemCount - MAX_ITEMS_SHOWN;
+  return hiddenCount > 0 ? [`  and ${hiddenCount} more, listed in plan.json under fact_check`] : [];
+}
+
+// In a scene that cites evidence, an unstated fact is the only trace of a wrong number, so
+// these are shown even when the check passes.
+function unstatedFactLines(questions: FactQuestion[]): string[] {
+  const unstated = questions.filter((question) => !question.correct && canBeAnswered(question));
+  const unanswerableCount = questions.filter((question) => !canBeAnswered(question)).length;
+  const lines: string[] = [];
+  if (unstated.length > 0) {
+    lines.push('', `Facts not stated: ${unstated.length}`);
+    for (const { scene_id: sceneId, question, expected } of unstated.slice(0, MAX_ITEMS_SHOWN)) {
+      lines.push(`  ${safeText(sceneId)}: "${safeText(question)}" expects "${safeText(expected)}"`);
+    }
+    lines.push(...moreLine(unstated.length));
+  }
+  if (unanswerableCount > 0) {
+    const reason = 'because the table cell or label is empty or has only punctuation';
+    lines.push('', `Facts that cannot be stated: ${unanswerableCount}, ${reason}. They count as not stated all the same.`);
   }
   return lines;
 }

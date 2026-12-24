@@ -63,6 +63,7 @@ export function summarize(scenes: SceneCheck[], report: NarrationFactCheck): Che
     sentences_audited: scenes.reduce((total, scene) => total + scene.sentencesAudited, 0),
     questions_asked: report.questions.length,
     questions_answered: report.questions.filter((question) => question.correct).length,
+    questions_unanswerable: report.questions.filter((question) => !canBeAnswered(question)).length,
   };
 }
 
