@@ -59,13 +59,14 @@ export type FactLinking =
   | { status: 'refused'; issues: LinkIssue[] };
 
 export function linkFactsToDeck(deck: Deck, deckFacts: DeckFacts): FactLinking {
-  const issues: LinkIssue[] = citationIssues(deckFacts);
-  // decompose records the hash of the .pptx it read. Any change to the file changes it, so
-  // the checks after it mostly say what the change was.
+  const issues: LinkIssue[] = [];
+  // decompose records the hash of the .pptx it read. Any change to the file changes it, so it
+  // is checked first, and the checks after it mostly say what the change was.
   if (deck.source.sha256 !== deckFacts.deck_sha256) {
     const message = 'deck.json was not made from the .pptx that deck-facts.json describes; run deck and decompose again.';
     issues.push({ code: 'deck_changed', message });
   }
+  issues.push(...citationIssues(deckFacts));
 
   // Elements not matched yet. Each match removes its element, so none is used twice and the
   // ones left at the end are shapes this code did not write.
