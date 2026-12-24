@@ -5,6 +5,7 @@
 import type { Brand, BrandColors, Logo } from './brand.ts';
 import { fontFamilyOf, LOGO_BOX, SLIDE_HEIGHT_PT, SLIDE_WIDTH_PT } from './layout.ts';
 import type { Box, RectangleShape, ShapeColor, SlideShape, TextShape } from './layout.ts';
+import type { ZipEntry } from './zip-writer.ts';
 
 // EMU (English Metric Units) are the file's unit of length.
 const EMU_PER_POINT = 12_700;
@@ -13,13 +14,52 @@ const NAMESPACES =
   'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" ' +
   'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" ' +
   'xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"';
+const OFFICE_RELATIONSHIPS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+const PACKAGE_RELATIONSHIPS = 'http://schemas.openxmlformats.org/package/2006/relationships';
+const PRESENTATION_TYPES = 'application/vnd.openxmlformats-officedocument.presentationml';
+// The fixed creation time that keeps two runs byte-identical (the zip's own fixed date).
+const FIXED_TIMESTAMP = '1980-01-01T00:00:00Z';
 
 const THEME_COLOR: Record<ShapeColor, string> = { text: 'tx1', accent: 'accent1', muted: 'accent2', tint: 'accent3' };
+
+export interface DeckDocument {
+  title: string;
+  subtitle: string | undefined;
+  slides: SlideShape[][];
+  brand: Brand;
+}
 
 // Shape ids are unique in the whole deck, not only on their slide: the first shape of slide 3
 // is 301. `decompose` reports them as `source_ref.shape_id`, the key to a shape's facts.
 export function shapeIdOf(slideNumber: number, shapeIndex: number): number {
   return slideNumber * 100 + shapeIndex + 1;
+}
+
+// Every part, in the one order they are written in.
+export function pptxParts(deck: DeckDocument): ZipEntry[] {
+  const { brand, slides } = deck;
+  const slideNumbers = slides.map((_, index) => index + 1);
+  const parts: ZipEntry[] = [
+    { name: '[Content_Types].xml', data: contentTypes(slideNumbers) },
+    { name: '_rels/.rels', data: packageRelationships() },
+    { name: 'docProps/core.xml', data: coreProperties(deck.title, deck.subtitle) },
+    { name: 'ppt/presentation.xml', data: presentation(slideNumbers) },
+    { name: 'ppt/_rels/presentation.xml.rels', data: presentationRelationships(slideNumbers) },
+    { name: 'ppt/theme/theme1.xml', data: theme(brand) },
+    { name: 'ppt/slideMasters/slideMaster1.xml', data: slideMaster(brand.logo) },
+    { name: 'ppt/slideMasters/_rels/slideMaster1.xml.rels', data: masterRelationships(brand.logo !== null) },
+    { name: 'ppt/slideLayouts/slideLayout1.xml', data: slideLayout() },
+    { name: 'ppt/slideLayouts/_rels/slideLayout1.xml.rels', data: relationships([['slideMaster', '../slideMasters/slideMaster1.xml']]) },
+  ];
+  for (const [index, shapes] of slides.entries()) {
+    const slideNumber = index + 1;
+    parts.push({ name: `ppt/slides/slide${slideNumber}.xml`, data: slidePart(shapes, slideNumber, brand) });
+    parts.push({ name: `ppt/slides/_rels/slide${slideNumber}.xml.rels`, data: relationships([['slideLayout', '../slideLayouts/slideLayout1.xml']]) });
+  }
+  if (brand.logo !== null) {
+    parts.push({ name: 'ppt/media/logo.png', data: brand.logo.png });
+  }
+  return parts;
 }
 
 // For element text and for attributes in double quotes. Characters that XML forbids were
@@ -167,4 +207,70 @@ function mixColors(base: string, added: string, share: number): string {
     return mixed.toString(16).padStart(2, '0');
   });
   return `#${channels.join('')}`;
+}
+
+// --- the package -----------------------------------------------------------------------------
+
+// Relationship ids are rId1, rId2 and so on, in the order given.
+function relationships(targets: [type: string, target: string][]): string {
+  const items = targets.map(([type, target], index) => `<Relationship Id="rId${index + 1}" Type="${OFFICE_RELATIONSHIPS}/${type}" Target="${target}"/>`);
+  return `${XML_DECLARATION}<Relationships xmlns="${PACKAGE_RELATIONSHIPS}">${items.join('')}</Relationships>`;
+}
+
+function masterRelationships(hasLogo: boolean): string {
+  const targets: [string, string][] = [['slideLayout', '../slideLayouts/slideLayout1.xml'], ['theme', '../theme/theme1.xml']];
+  return relationships(hasLogo ? [...targets, ['image', '../media/logo.png']] : targets);
+}
+
+// The slides come first, so slide N is rIdN.
+function presentationRelationships(slideNumbers: number[]): string {
+  const slideTargets = slideNumbers.map((number): [string, string] => ['slide', `slides/slide${number}.xml`]);
+  return relationships([...slideTargets, ['slideMaster', 'slideMasters/slideMaster1.xml'], ['theme', 'theme/theme1.xml']]);
+}
+
+function presentation(slideNumbers: number[]): string {
+  const masterRelationshipId = `rId${slideNumbers.length + 1}`;
+  // Slide ids start at 256 by the format's rule.
+  const slideIds = slideNumbers.map((number) => `<p:sldId id="${255 + number}" r:id="rId${number}"/>`).join('');
+  return (
+    `${XML_DECLARATION}<p:presentation ${NAMESPACES}>` +
+    `<p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="${masterRelationshipId}"/></p:sldMasterIdLst>` +
+    `<p:sldIdLst>${slideIds}</p:sldIdLst>` +
+    `<p:sldSz cx="${emu(SLIDE_WIDTH_PT)}" cy="${emu(SLIDE_HEIGHT_PT)}"/><p:notesSz cx="6858000" cy="9144000"/></p:presentation>`
+  );
+}
+
+function packageRelationships(): string {
+  return (
+    `${XML_DECLARATION}<Relationships xmlns="${PACKAGE_RELATIONSHIPS}">` +
+    `<Relationship Id="rId1" Type="${OFFICE_RELATIONSHIPS}/officeDocument" Target="ppt/presentation.xml"/>` +
+    `<Relationship Id="rId2" Type="${PACKAGE_RELATIONSHIPS}/metadata/core-properties" Target="docProps/core.xml"/></Relationships>`
+  );
+}
+
+function coreProperties(title: string, subtitle: string | undefined): string {
+  const subject = subtitle === undefined ? '' : `<dc:subject>${escapeXml(subtitle)}</dc:subject>`;
+  const timestamp = (name: string) => `<dcterms:${name} xsi:type="dcterms:W3CDTF">${FIXED_TIMESTAMP}</dcterms:${name}>`;
+  return (
+    `${XML_DECLARATION}<cp:coreProperties xmlns:cp="${PACKAGE_RELATIONSHIPS}/metadata/core-properties" ` +
+    'xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">' +
+    `<dc:title>${escapeXml(title)}</dc:title>${subject}<dc:creator>briefrender</dc:creator>${timestamp('created')}${timestamp('modified')}</cp:coreProperties>`
+  );
+}
+
+function contentTypes(slideNumbers: number[]): string {
+  const overrides: [string, string][] = [
+    ['/docProps/core.xml', 'application/vnd.openxmlformats-package.core-properties+xml'],
+    ['/ppt/presentation.xml', `${PRESENTATION_TYPES}.presentation.main+xml`],
+    ['/ppt/theme/theme1.xml', 'application/vnd.openxmlformats-officedocument.theme+xml'],
+    ['/ppt/slideMasters/slideMaster1.xml', `${PRESENTATION_TYPES}.slideMaster+xml`],
+    ['/ppt/slideLayouts/slideLayout1.xml', `${PRESENTATION_TYPES}.slideLayout+xml`],
+    ...slideNumbers.map((number): [string, string] => [`/ppt/slides/slide${number}.xml`, `${PRESENTATION_TYPES}.slide+xml`]),
+  ];
+  const overrideXml = overrides.map(([part, type]) => `<Override PartName="${part}" ContentType="${type}"/>`).join('');
+  return (
+    `${XML_DECLARATION}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">` +
+    '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
+    `<Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/>${overrideXml}</Types>`
+  );
 }
