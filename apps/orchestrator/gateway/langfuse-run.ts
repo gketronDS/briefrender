@@ -150,11 +150,18 @@ async function problemSending(sending: Promise<void>): Promise<string | null> {
   return problem;
 }
 
-// The exporter's error has the HTTP status as `code`. Its message is not shown: it can
-// quote the server's answer.
+// The network error codes that mean no connection was made.
+const UNREACHABLE_CODES: readonly unknown[] = ['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH'];
+
+// The exporter's error has as its `code` an HTTP status or a network error's name, or it has
+// none (a busy server that stayed busy, a batch over the size limit). Its message is not
+// shown: it can quote the server's answer.
 function whyNotSent(error: unknown): string {
-  const hasHttpStatus = error instanceof Error && 'code' in error && typeof error.code === 'number';
-  return hasHttpStatus ? `HTTP ${error.code}` : 'the server could not be reached';
+  const code = error instanceof Error && 'code' in error ? error.code : undefined;
+  if (typeof code === 'number') {
+    return `HTTP ${code}`;
+  }
+  return UNREACHABLE_CODES.includes(code) ? 'the server could not be reached' : 'the batch could not be delivered';
 }
 
 // Shows the graph and each of its nodes as a step. Langfuse's handler would attach every

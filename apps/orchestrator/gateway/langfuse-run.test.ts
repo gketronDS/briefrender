@@ -407,3 +407,18 @@ test("another collector's settings neither drop the traces nor add headers to th
   assert.ok(headerNames.includes('Authorization'));
   assert.deepEqual(headerNames.filter((name) => name.startsWith('x-other')), []);
 });
+
+for (const { server, reason } of [
+  { server: { networkError: 'ECONNREFUSED' }, reason: 'the server could not be reached' },
+  // Reached, but it did not take the batch.
+  { server: { status: 503 }, reason: 'the batch could not be delivered' },
+  { server: { status: 401 }, reason: 'HTTP 401' },
+]) {
+  test(`a delivery that ends in ${JSON.stringify(server)} is reported as: ${reason}`, async (t) => {
+    fakeHttp(t, server);
+    assert.equal(
+      await flushOneRequest(),
+      `The traces could not be sent to http://localhost:3000 (${reason}). The run itself is not affected.`,
+    );
+  });
+}
