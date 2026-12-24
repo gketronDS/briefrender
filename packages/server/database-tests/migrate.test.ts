@@ -3,7 +3,8 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
-import { migrate, readMigrations, schemaState } from '../src/db/migrate.ts';
+import { MIGRATION_LOCK, migrate, readMigrations, schemaState } from '../src/db/migrate.ts';
+import { openPgDatabase } from '../src/db/pg-database.ts';
 import type { Migration } from '../src/db/migrate.ts';
 import type { Clock } from '../src/ports.ts';
 import { createTestDatabase } from '../src/testing/test-database.ts';
@@ -84,4 +85,16 @@ test('a database ahead of the code is refused', async () => {
   const olderCode = migrations.slice(0, 1);
   assert.deepEqual(await schemaState(testDatabase.database, olderCode), { status: 'ahead' });
   assert.deepEqual(await migrate(testDatabase.database, olderCode, clock), { problem: 'This database was made by a newer Briefrender.' });
+});
+
+test('a run that waits too long for another says to try again', async () => {
+  const migrations = await migrationsFrom(BOTH_FILES);
+  const impatient = openPgDatabase(testDatabase.url, { lockMs: 100 });
+  await testDatabase.database.write(async (sql) => {
+    await sql.query('SELECT pg_advisory_xact_lock($1)', [MIGRATION_LOCK]);
+    const result = await migrate(impatient, migrations, clock);
+    assert.ok('problem' in result);
+    assert.match(result.problem, /^Migration 0001_first\.sql was not applied: .* Try again\.$/);
+  });
+  await impatient.close();
 });

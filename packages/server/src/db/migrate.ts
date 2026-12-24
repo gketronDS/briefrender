@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Clock } from '../ports.ts';
-import { ConnectionLostError } from './database.ts';
+import { ConnectionLostError, isLockTimeout } from './database.ts';
 import type { Database, SqlRunner } from './database.ts';
 
 export interface Migration {
@@ -24,7 +24,7 @@ export type SchemaState =
 
 const FILE_NAME = /^(\d{4})_[a-z0-9_]+\.sql$/;
 // Any fixed number works; every run of the migrations must ask for the same one.
-const MIGRATION_LOCK = 7_205_001;
+export const MIGRATION_LOCK = 7_205_001;
 
 export async function readMigrations(folder: string): Promise<Migration[]> {
   const fileNames = (await readdir(folder)).filter((name) => name.endsWith('.sql')).sort();
@@ -87,6 +87,9 @@ async function applyIfMissing(
   } catch (error) {
     if (error instanceof ConnectionLostError) {
       throw error;
+    }
+    if (isLockTimeout(error)) {
+      return { problem: `Migration ${migration.name} was not applied: another program is still using the database. Try again.` };
     }
     const reason = error instanceof Error ? error.message : String(error);
     return { problem: `Migration ${migration.name} failed and was not applied: ${reason}` };

@@ -6,17 +6,28 @@ import type { Database, SqlRunner } from './database.ts';
 const CONNECT_LIMIT_MS = 5_000;
 const STATEMENT_LIMIT_MS = 30_000; // PostgreSQL stops the statement and says so.
 const ANSWER_LIMIT_MS = 35_000; // The driver stops waiting: the server no longer answers at all.
+// How long one save may wait for another, and how long a program may stand still inside a
+// transaction. PostgreSQL has no limit of its own, so a frozen program could block a project.
+const LOCK_LIMIT_MS = 10_000;
+const IDLE_IN_TRANSACTION_LIMIT_MS = 60_000;
 const MAX_RUNS = 3;
 const CONFLICT_CODES = ['40001', '40P01']; // serialization failure, deadlock
 
 type Work<T> = (sql: SqlRunner) => Promise<T>;
 
-export function openPgDatabase(url: string): Database {
+export interface WaitLimits {
+  lockMs?: number;
+  idleInTransactionMs?: number;
+}
+
+export function openPgDatabase(url: string, limits: WaitLimits = {}): Database {
   const pool = new pg.Pool({
     connectionString: url,
     connectionTimeoutMillis: CONNECT_LIMIT_MS,
     statement_timeout: STATEMENT_LIMIT_MS,
     query_timeout: ANSWER_LIMIT_MS,
+    lock_timeout: limits.lockMs ?? LOCK_LIMIT_MS,
+    idle_in_transaction_session_timeout: limits.idleInTransactionMs ?? IDLE_IN_TRANSACTION_LIMIT_MS,
   });
   // A waiting connection can be closed by the server. The pool replaces it, but without a
   // listener Node would end the program.
@@ -82,7 +93,7 @@ function watchConnection(client: pg.PoolClient) {
     try {
       return await client.query(text, [...values]);
     } catch (error) {
-      throw isRefusedStatement(error) ? error : noteLoss();
+      throw isRefusedStatement(error) ? withoutRowContents(error) : noteLoss();
     }
   };
   // After a failed statement PostgreSQL answers COMMIT with a rollback and no error. If `work`
@@ -107,10 +118,16 @@ function watchConnection(client: pg.PoolClient) {
 // True when PostgreSQL answered and the connection still works. Any other failure means that no
 // answer came, or that the server closed the connection: class 08, 57P (shutdown, terminated)
 // and 25P03 (idle for too long inside a transaction).
-function isRefusedStatement(error: unknown): boolean {
+function isRefusedStatement(error: unknown): error is pg.DatabaseError {
   const code = errorCode(error) ?? '';
   const closesConnection = code.startsWith('08') || code.startsWith('57P') || code === '25P03';
   return error instanceof pg.DatabaseError && !closesConnection;
+}
+
+// PostgreSQL's DETAIL line repeats what is in the row, and Node prints every property of an error.
+function withoutRowContents(error: pg.DatabaseError): pg.DatabaseError {
+  delete error.detail;
+  return error;
 }
 
 // The driver's own message can hold the host, the port and the user, so only the error's short

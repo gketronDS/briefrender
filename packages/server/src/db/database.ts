@@ -31,3 +31,8 @@ export class ConnectionLostError extends Error {
     this.commitWasSent = commitWasSent;
   }
 }
+
+// PostgreSQL's code for a statement that waited too long for a lock another transaction holds.
+export function isLockTimeout(error: unknown): boolean {
+  return error instanceof Error && 'code' in error && error.code === '55P03';
+}

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, test } from 'node:test';
-import { ConnectionLostError } from '../src/db/database.ts';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { inspect } from 'node:util';
+import { ConnectionLostError, isLockTimeout } from '../src/db/database.ts';
 import type { SqlRunner } from '../src/db/database.ts';
 import { openPgDatabase } from '../src/db/pg-database.ts';
 import { createTestDatabase } from '../src/testing/test-database.ts';
@@ -72,13 +74,20 @@ test('a snapshot cannot write', async () => {
 });
 
 test('an error never contains the address', async () => {
-  const addresses = ['postgresql://someone:hunter2@127.0.0.1:1/projects', 'postgresql://someone:hunter2@bad host/projects'];
+  const addresses = [
+    'postgresql://someone:hunter2@127.0.0.1:1/projects',
+    // Malformed: Node's own error for these holds the whole address in a property.
+    'postgresql://someone:hunter2@bad host/projects',
+    'postgresql://someone:hunter2@127.0.0.1:not-a-port/projects',
+    'postgresql://someone:hunter2%zz@127.0.0.1:1/projects',
+  ];
   for (const address of addresses) {
     const database = openPgDatabase(address);
     await assert.rejects(database.write(countNotes), (error) => {
       assert.ok(error instanceof ConnectionLostError);
       assert.equal(error.commitWasSent, false);
-      const everythingPrinted = `${error.stack} ${JSON.stringify(error)} ${String(error.cause)}`;
+      assert.equal(error.cause, undefined);
+      const everythingPrinted = inspect(error, { depth: null, showHidden: true });
       assert.match(error.message, /^The database cannot be reached \(.+\)\.$/);
       assert.doesNotMatch(everythingPrinted, /hunter2|someone|127\.0\.0\.1|bad host/);
       return true;
@@ -146,4 +155,41 @@ test('a connection ended during COMMIT says that COMMIT was sent', async () => {
   });
   await assert.rejects(attempt, (error) => error instanceof ConnectionLostError && error.commitWasSent);
   assert.equal(await savedNotes(), 0); // The pool goes on with a new connection.
+});
+
+test('an error does not repeat what is in the row', async () => {
+  const attempt = testDatabase.database.write((sql) => sql.query("INSERT INTO notes VALUES (1, 'private words'), (2, NULL)"));
+  const twice = testDatabase.database.write((sql) => sql.query("INSERT INTO notes VALUES (77123, 'x'), (77123, 'x')"));
+  await assert.rejects(attempt, (error) => !inspect(error, { showHidden: true }).includes('Failing row'));
+  await assert.rejects(twice, (error) => !inspect(error, { showHidden: true }).includes('77123'));
+});
+
+test('waiting for another transaction ends', async () => {
+  const impatient = openPgDatabase(testDatabase.url, { lockMs: 100 });
+  try {
+    await testDatabase.database.write(async (sql) => {
+      await addNote(sql, 1);
+      const waiting = impatient.write((other) => other.query('LOCK TABLE notes'));
+      await assert.rejects(waiting, isLockTimeout);
+    });
+  } finally {
+    await impatient.close();
+  }
+});
+
+test('a transaction that stands still is ended', async () => {
+  const strict = openPgDatabase(testDatabase.url, { idleInTransactionMs: 100 });
+  const attempt = strict.write(async (sql) => {
+    await addNote(sql, 1);
+    await sleep(400);
+  });
+  await assert.rejects(attempt, (error) => error instanceof ConnectionLostError && !error.commitWasSent);
+  assert.equal(await savedNotes(), 0);
+  await strict.close();
+});
+
+test('both limits are set without being asked for', async () => {
+  const limits = await testDatabase.database.readSnapshot((sql) => sql.query(
+    "SELECT current_setting('lock_timeout') AS lock, current_setting('idle_in_transaction_session_timeout') AS idle"));
+  assert.deepEqual(limits, [{ lock: '10s', idle: '1min' }]);
 });
