@@ -72,7 +72,7 @@ function filled<T>(value: T | null, field: string): T {
 
 export function buildDirectorGraph(gateway: ModelGateway, settings: PlanSettings) {
   async function annotateNode(state: DirectorStateValue) {
-    const annotatedDeck = await annotateDeck(state.deck, gateway, settings.annotate);
+    const annotatedDeck = await annotateDeck(state.deck, gateway, settings.annotate, settings.factBackedElementIds);
     return { annotatedDeck };
   }
 
