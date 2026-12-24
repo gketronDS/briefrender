@@ -10,6 +10,8 @@ export const REPOSITORY_EVIDENCE_SCHEMA_VERSION = 1;
 
 export const MAX_PULL_REQUESTS = 300;
 export const MAX_CHECK_RUNS = 1_000;
+// In one file, at every commit of every pull request together.
+export const MAX_TOTAL_CHECKS = 100_000;
 export const MAX_LABELS = 200;
 // Generous on purpose: GitHub's own limits are lower, so only a reply that did not come from
 // GitHub as we know it goes past them.
@@ -170,6 +172,10 @@ export const RepositoryEvidenceSchema = z
     message: 'does not fit the pull requests listed',
   })
   .superRefine((evidence, context) => {
+    const totalChecks = evidence.pull_requests.reduce((sum, { checks }) => sum + (checks.merge_commit?.runs.length ?? 0) + checks.head_commit.runs.length, 0);
+    if (totalChecks > MAX_TOTAL_CHECKS) {
+      context.addIssue({ code: 'custom', path: ['pull_requests'], message: `must not hold more than ${MAX_TOTAL_CHECKS} checks in all` });
+    }
     let previousNumber = 0;
     for (const [index, pullRequest] of evidence.pull_requests.entries()) {
       const { id, number, url } = pullRequest;

@@ -91,6 +91,15 @@ test('rejects pull requests that are repeated, out of order or too many', () => 
   rejected(Array.from({ length: MAX_PULL_REQUESTS + 1 }, (_, index) => index + 1));
 });
 
+test('rejects more checks in all than one file may hold', () => {
+  const runs = Array.from({ length: 2_000 }, () => ({ name: 'test', outcome: 'success' }));
+  const full = (number: number) => {
+    const pullRequest = mergedPullRequest(number);
+    return { ...pullRequest, checks: { merge_commit: { ...pullRequest.checks.merge_commit, runs }, head_commit: { commit: HEAD_COMMIT, summary: 'passed', runs } } };
+  };
+  assert.throws(() => parseRepositoryEvidence(evidenceWith(Array.from({ length: 26 }, (_, index) => full(index + 1)))), /more than 100000 checks/);
+});
+
 test('says how the pull requests were chosen and whether that is all of them', () => {
   const raw = evidenceWith([mergedPullRequest(3), mergedPullRequest(12)]);
   const accepts = (changes: object) => assert.doesNotThrow(() => parseRepositoryEvidence({ ...raw, ...changes }), JSON.stringify(changes));

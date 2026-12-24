@@ -144,6 +144,21 @@ test('bad arguments are one line and exit code 2, and send nothing', async () =>
   assert.equal((await collect([])).stderr, `${COLLECT_USAGE_LINE}\n`);
 });
 
+test('replies that are each within their limits but too much together are refused in one line', async () => {
+  // 100 checks with names of 1,000 control characters: 0.6 MB, far below the limit of one reply.
+  const heavyRuns = Array.from({ length: 100 }, (_, id) => ({ id, name: '\u0001'.repeat(1_000), status: 'completed', conclusion: 'success' }));
+  const heavy = { body: JSON.stringify({ total_count: 100, check_runs: heavyRuns }) };
+  const many = Array.from({ length: 30 }, (_, index) => pullRequestReply(index + 1));
+  const folder = join(scratch, 'heavy');
+  const run = await collect(['github', REPOSITORY, '--out', folder], { GITHUB_TOKEN: TOKEN }, (path) => {
+    if (path.endsWith('&page=1')) return { json: many };
+    return path.includes('/check-runs') ? heavy : answer(path);
+  });
+  assert.equal(run.exitCode, 1);
+  assert.match(run.stderr, /^The pull requests hold more than [^\n]+\n$/);
+  await assert.rejects(readdir(folder), { code: 'ENOENT' });
+});
+
 test('a folder that cannot be written is one line', async () => {
   const file = join(scratch, 'a-file');
   await writeFile(file, '');
