@@ -38,6 +38,8 @@ export const CheckFailureSchema = z.enum([
   'not_passed',
   // No sentence was audited and no question could be answered, in the whole plan.
   'nothing_compared',
+  // The plan's copy of the evidence is not what its deck holds.
+  'evidence_differs',
 ]);
 
 // What the `check` command adds beside the report: how much of the plan was compared.
@@ -55,6 +57,10 @@ export const CheckSummarySchema = z.looseObject({
   // Questions about evidence without a letter or digit, such as an empty table cell. No
   // narration can answer them, and they count as unanswered in the pass rate.
   questions_unanswerable: z.number().int(),
+  // Ids of the elements whose copy in the plan differs from the deck, and of those whose
+  // evidence the deck has nothing to compare with.
+  elements_differing: z.array(z.string()),
+  elements_not_compared: z.array(z.string()),
 });
 
 export const StoredFactCheckSchema = NarrationFactCheckSchema.extend({ summary: CheckSummarySchema });

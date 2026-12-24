@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { StoredFactCheckSchema } from '../../../packages/contracts/src/fact-check.ts';
-import { readReferenceRun } from '../../orchestrator/director/testing/reference-runs.ts';
+import { readInputDeck, readReferenceRun } from '../../orchestrator/director/testing/reference-runs.ts';
 import { CHECK_USAGE_LINE, checkFolder, parseCheckArguments, runCheckCommand } from './check-command.ts';
 import { MAX_INPUT_BYTES, safeText } from './check-files.ts';
 import type { CliIo } from './cli.ts';
@@ -21,12 +21,27 @@ interface SceneParts {
   id?: string;
 }
 
-// One element with one labelled number and one sentence; every scene features it.
+const box = { x: 0, y: 0, w: 1, h: 1 };
+
+// A chart whose one category is the number 1,200, and a sentence, each with the evidence the
+// plan step takes from it.
+function planElements(): Record<string, Record<string, unknown>> {
+  return {
+    e: chartElement(['1,200']),
+    n: {
+      id: 'n', kind: 'text', bbox: box, content_hash: 'h2', text: 'Churn fell below two percent',
+      evidence: [{ id: 'n:text:0', kind: 'text', text: 'Churn fell below two percent', locator: { sentence: 0 } }],
+    },
+  };
+}
+
+// Each category becomes one question: "What does the x axis measure?".
+function chartElement(categories: string[]): Record<string, unknown> {
+  const evidence = categories.map((text, index) => ({ id: `e:axis:cat${index}`, kind: 'axis', text, locator: { axis: 'x', category: index } }));
+  return { id: 'e', kind: 'chart', bbox: box, content_hash: 'h', native_chart: { categories, series: [] }, evidence };
+}
+
 function planJson(scenes: SceneParts[], extra: Record<string, unknown> = {}): Record<string, unknown> {
-  const evidence = [
-    { id: 'e:0', kind: 'series', text: '1,200', locator: { label: 'Revenue', period: 2019 } },
-    { id: 'e:1', kind: 'text', text: 'Churn fell below two percent', locator: {} },
-  ];
   return {
     revision: 4,
     id: 'plan_1',
@@ -34,9 +49,9 @@ function planJson(scenes: SceneParts[], extra: Record<string, unknown> = {}): Re
     deck_id: 'deck_1',
     total_duration: 5,
     scenes: scenes.map(({ text, refs = [], id }, index) => ({
-      id: id ?? `scn_0${index + 1}`, source_unit_id: 'u', element_ids: ['e'], narration: { text, evidence_refs: refs }, duration: 5, mood: 'calm',
+      id: id ?? `scn_0${index + 1}`, source_unit_id: 'u', element_ids: ['e', 'n'], narration: { text, evidence_refs: refs }, duration: 5, mood: 'calm',
     })),
-    elements: { e: { id: 'e', kind: 'chart', bbox: { x: 0, y: 0, w: 1, h: 1 }, content_hash: 'h', evidence } },
+    elements: planElements(),
     notes: ['kept'],
     ...extra,
   };
@@ -45,9 +60,16 @@ function planJson(scenes: SceneParts[], extra: Record<string, unknown> = {}): Re
 const SUPPORTED: SceneParts = { text: 'Revenue reached 1,200. Churn fell below two percent.' };
 const UNSUPPORTED: SceneParts = { text: 'Our churn moon is cheese.' };
 
+// The deck a plan was made from: the same elements, which hold no evidence at that stage.
+function deckOf(plan: unknown): unknown {
+  const isPlan = typeof plan === 'object' && plan !== null && 'elements' in plan;
+  const elements = Object.entries(isPlan ? (plan.elements as ReturnType<typeof planElements>) : planElements());
+  return { ...DECK, elements: Object.fromEntries(elements.map(([id, element]) => [id, { ...element, evidence: [] }])) };
+}
+
 let folderCount = 0;
 // `deck` and `plan` are JSON values, or the exact text of the file; null leaves the file out.
-async function jobFolder(plan: unknown, deck: unknown = DECK): Promise<string> {
+async function jobFolder(plan: unknown, deck: unknown = deckOf(plan)): Promise<string> {
   folderCount += 1;
   const folder = join(scratch, `job-${folderCount}`);
   await mkdir(folder);
@@ -95,11 +117,11 @@ test('a supported plan passes, and only fact_check changes in plan.json', async 
     '',
   ].join('\n'));
   const question = {
-    question: 'What was Revenue in 2019?', expected: '1,200', answered: '1,200', correct: true, span_id: 'e:0', scene_id: 'scn_01',
+    question: 'What does the x axis measure?', expected: '1,200', answered: '1,200', correct: true, span_id: 'e:axis:cat0', scene_id: 'scn_01',
   };
   const summary = {
     failures: [], scenes: 1, scenes_compared: 1, scenes_not_compared: [], sentences_audited: 2, questions_asked: 1, questions_answered: 1,
-    questions_unanswerable: 0,
+    questions_unanswerable: 0, elements_differing: [], elements_not_compared: [],
   };
   // The revision is still 4, and the unknown keys (`mood`, `notes`) are still there.
   assert.deepStrictEqual(await readPlan(folder), { ...plan, fact_check: { passed: true, unsupported_claims: [], questions: [question], summary } });
@@ -107,7 +129,7 @@ test('a supported plan passes, and only fact_check changes in plan.json', async 
 });
 
 test('an unsupported claim fails, with or without --strict, and shows the evidence searched', async () => {
-  const folder = await jobFolder(planJson([SUPPORTED, UNSUPPORTED, { text: 'The moon is cheese.', refs: ['e:1'] }]));
+  const folder = await jobFolder(planJson([SUPPORTED, UNSUPPORTED, { text: 'The moon is cheese.', refs: ['n:text:0'] }]));
   for (const argv of [[folder], [folder, '--strict']]) {
     const run = await check(argv);
     assert.equal(run.exitCode, 1);
@@ -120,7 +142,7 @@ test('an unsupported claim fails, with or without --strict, and shows the eviden
       '',
       'Unsupported claims: 1, each compared with all 2 pieces of evidence in the plan',
       '  scn_02: "Our churn moon is cheese."',
-      '    closest: e:1 "Churn fell below two percent" (1 of 5 words)',
+      '    closest: n:text:0 "Churn fell below two percent" (1 of 5 words)',
       '',
       'Facts stated by the narration: 1 of 1 (100%; 70% needed)',
       'Fact check: not passed',
@@ -138,7 +160,7 @@ async function storedFactCheck(folder: string) {
   return StoredFactCheckSchema.parse((await readPlan(folder)).fact_check);
 }
 
-const CITED_WRONG_NUMBER: SceneParts = { text: 'Churn fell to 900 percent.', refs: ['e:1'] };
+const CITED_WRONG_NUMBER: SceneParts = { text: 'Churn fell to 900 percent.', refs: ['n:text:0'] };
 
 test('never says a bare "passed" when some scenes were not compared', async () => {
   const folder = await jobFolder(planJson([SUPPORTED, { ...CITED_WRONG_NUMBER, id: 'cited' }, { text: 'Thank you.', id: 'short' }]));
@@ -155,19 +177,16 @@ test('never says a bare "passed" when some scenes were not compared', async () =
   assert.equal(summary.scenes_compared, 1);
 });
 
-// One label and one number per piece of evidence, all cited, so only the questions decide.
+// One question per text, in a scene that cites evidence, so only the questions decide.
 function planWithFacts(texts: string[], narration: string): Record<string, unknown> {
-  const plan = planJson([{ text: narration, refs: ['f:0'] }]);
-  const evidence = texts.map((text, index) => ({ id: `f:${index}`, kind: 'axis', text, locator: { axis: `a${index}` } }));
-  (plan.elements as { e: Record<string, unknown> }).e.evidence = evidence;
-  return plan;
+  return planJson([{ text: narration, refs: ['e:axis:cat0'] }], { elements: { e: chartElement(texts) } });
 }
 
 test('lists the facts that the narration does not state, the first twenty', async () => {
   const texts = Array.from({ length: 25 }, (_, index) => String((index + 1) * 1000));
   const run = await check([await jobFolder(planWithFacts(texts, 'It was 1000 and then 2000.'))]);
   assert.equal(run.exitCode, 1);
-  const start = 'Facts not stated: 23\n  scn_01: "What does the a2 axis measure?" expects "3000"\n  scn_01: "What does the a3 axis';
+  const start = 'Facts not stated: 23\n  scn_01: "What does the x axis measure?" expects "3000"\n  scn_01: "What does the x axis';
   assert.ok(run.stdout.includes(start), run.stdout);
   assert.equal(run.stdout.match(/axis measure\?" expects/g)?.length, 20);
   assert.ok(run.stdout.includes('  and 3 more, listed in plan.json under fact_check\n'), run.stdout);
@@ -176,21 +195,59 @@ test('lists the facts that the narration does not state, the first twenty', asyn
 test('lists a fact that is not stated even when the check passes', async () => {
   const run = await check([await jobFolder(planWithFacts(['10', '20', '30', '4000'], 'It was 10, 20 and 30, then 9000.'))]);
   assert.equal(run.exitCode, 0, run.stderr);
-  assert.ok(run.stdout.includes('Facts not stated: 1\n  scn_01: "What does the a3 axis measure?" expects "4000"\n'), run.stdout);
+  assert.ok(run.stdout.includes('Facts not stated: 1\n  scn_01: "What does the x axis measure?" expects "4000"\n'), run.stdout);
 });
 
 test('counts the questions that no narration can answer apart', async () => {
   const folder = await jobFolder(planWithFacts(['10', '', ' - ', '20'], 'It was 10.'));
   const run = await check([folder]);
   assert.equal(run.exitCode, 1);
-  assert.ok(run.stdout.includes('Facts not stated: 1\n  scn_01: "What does the a3 axis measure?" expects "20"\n'), run.stdout);
+  assert.ok(run.stdout.includes('Facts not stated: 1\n  scn_01: "What does the x axis measure?" expects "20"\n'), run.stdout);
   const sentence = 'Facts that cannot be stated: 2, because the table cell or label is empty or has only punctuation. They count as not stated all the same.';
   assert.ok(run.stdout.includes(`${sentence}\n`), run.stdout);
   assert.equal((await storedFactCheck(folder)).summary.questions_unanswerable, 2);
 });
 
+test('does not pass on evidence that the deck does not contain', async () => {
+  const honest = planJson([{ text: 'Revenue tripled to 900 billion dollars.' }]);
+  const forged = structuredClone(honest);
+  const { e: chart, n: sentence } = forged.elements as ReturnType<typeof planElements>;
+  sentence!.evidence = [{ id: 'n:text:0', kind: 'text', text: 'Revenue tripled to 900 billion dollars', locator: { sentence: 0 } }];
+  chart!.native_chart = null;
+  chart!.evidence = [];
+
+  const folder = await jobFolder(forged, deckOf(honest));
+  const run = await check([folder]);
+  assert.equal(run.exitCode, 1);
+  const expected = [
+    'Fact check: not passed',
+    'Evidence differs from deck.json: 2 elements (e, n). The check ran on evidence the deck does not contain; run the plan step again on this folder.',
+  ];
+  assert.ok(run.stdout.includes(`${expected.join('\n')}\n`), run.stdout);
+  const stored = await storedFactCheck(folder);
+  assert.equal(stored.passed, true);
+  assert.deepStrictEqual(stored.summary.failures, ['evidence_differs']);
+  assert.deepStrictEqual(stored.summary.elements_differing, ['e', 'n']);
+});
+
+test('lists at most twenty differing elements', async () => {
+  const elements = Object.fromEntries(Array.from({ length: 23 }, (_, index) => [`el${index}`, { ...planElements().n, id: `el${index}` }]));
+  const run = await check([await jobFolder(planJson([SUPPORTED], { elements }), DECK)]);
+  assert.ok(run.stdout.includes('23 elements (el0, el1,'), run.stdout);
+  assert.ok(run.stdout.includes(', el19 and 3 more). The check'), run.stdout);
+});
+
+test('reports evidence it cannot compare with the deck, and does not fail for it', async () => {
+  const picture = { ...chartElement(['1,200']), native_chart: null };
+  const folder = await jobFolder(planJson([SUPPORTED], { elements: { ...planElements(), e: picture } }));
+  const run = await check([folder]);
+  assert.equal(run.exitCode, 0, run.stderr);
+  assert.ok(run.stdout.includes('Evidence not compared with deck.json: 1 element, because the deck has no text or values for it.\n'), run.stdout);
+  assert.deepStrictEqual((await storedFactCheck(folder)).summary.elements_not_compared, ['e']);
+});
+
 test('says which compared scenes had no sentence audited', async () => {
-  const folder = await jobFolder(planJson([{ text: 'Revenue reached 1,200. The moon is cheese.', refs: ['e:0'] }]));
+  const folder = await jobFolder(planJson([{ text: 'Revenue reached 1,200. The moon is cheese.', refs: ['e:axis:cat0'] }]));
   const run = await check([folder]);
   assert.equal(run.exitCode, 0);
   const warning = 'Sentences not audited: 1 scene that cites evidence (scn_01). A wrong number there shows only if it leaves a fact unstated.';
@@ -199,12 +256,7 @@ test('says which compared scenes had no sentence audited', async () => {
 
 test('does not pass when nothing at all was compared', async () => {
   for (const scenes of [[], [CITED_WRONG_NUMBER], [{ text: '' }, { text: 'Thank you.' }]]) {
-    const plan = planJson(scenes);
-    if (scenes.length > 0) {
-      const element = (plan.elements as { e: { evidence: unknown[] } }).e;
-      element.evidence.shift();
-    }
-    const folder = await jobFolder(plan);
+    const folder = await jobFolder(planJson(scenes, { elements: { n: planElements().n } }));
     const run = await check([folder]);
     assert.equal(run.exitCode, 1);
     assert.ok(run.stdout.includes('Fact check: Nothing was compared, so this is not a pass.\n'), run.stdout);
@@ -224,14 +276,14 @@ test('counts two scenes with one id each on its own', async () => {
 });
 
 test('too few stated facts fail without any unsupported claim', async () => {
-  const folder = await jobFolder(planJson([{ text: 'Hello there.', refs: ['e:0'] }]));
+  const folder = await jobFolder(planJson([{ text: 'Hello there.', refs: ['e:axis:cat0'] }]));
   const run = await check([folder]);
   assert.equal(run.exitCode, 1);
   assert.ok(run.stdout.includes('Facts stated by the narration: 0 of 1 (0%; 70% needed)\nFact check: not passed\n'), run.stdout);
 });
 
 test('accepts the largest safe whole number in the plan, and any in the deck, which is not rewritten', async () => {
-  const deck = JSON.stringify(DECK).replace('"source":{}', '"source":{"rows":12345678901234567890123}');
+  const deck = JSON.stringify(deckOf(null)).replace('"source":{}', '"source":{"rows":12345678901234567890123}');
   const folder = await jobFolder(withNumber('9007199254740991'), deck);
   const run = await check([folder]);
   assert.equal(run.exitCode, 0, run.stderr);
@@ -281,7 +333,7 @@ test('gives the same report when it is run again', async () => {
 
 test('checks a plan the reference made', async () => {
   const { video_plan: plan } = await readReferenceRun('charts', 'standard');
-  const folder = await jobFolder(plan, { ...DECK, id: (plan as { deck_id: string }).deck_id });
+  const folder = await jobFolder(plan, await readInputDeck('charts'));
   const run = await check([folder]);
   assert.equal(run.exitCode, 1, run.stderr);
   assert.ok(run.stdout.includes('Facts stated by the narration: 2 of 21 (9%; 70% needed)'), run.stdout);
@@ -316,7 +368,7 @@ const REFUSALS: { name: string; plan: unknown; deck?: unknown; code: string; mes
 
 for (const { name, plan, deck, code, message } of REFUSALS) {
   test(`refuses ${name} in one line and leaves the folder as it was`, async () => {
-    const folder = await jobFolder(plan, deck === undefined ? DECK : deck);
+    const folder = await jobFolder(plan, deck);
     const filesBefore = await readdir(folder);
     const planBefore = plan === null ? null : await readFile(join(folder, 'plan.json'));
 
@@ -347,8 +399,9 @@ test('takes a 100,000-letter token of evidence, unknown refs and odd scripts wit
   const plan = planJson([
     { text: 'המכירות עלו השנה. e\u0301\u0301\u0301 \u202ereversed words here.', refs: ['no-such-id', '__proto__'], id: 'a\nb' },
   ]);
-  const elements = plan.elements as { e: { evidence: { text: string }[] } };
-  elements.e.evidence[1]!.text = 'x'.repeat(100_000);
+  const { n: element } = plan.elements as ReturnType<typeof planElements>;
+  element!.text = 'x'.repeat(100_000);
+  element!.evidence = [{ id: 'n:text:0', kind: 'text', text: element!.text, locator: { sentence: 0 } }];
   const run = await check([await jobFolder(plan)]);
   assert.equal(run.exitCode, 1, run.stderr);
   assert.ok(run.stdout.includes('a\\u{a}b'), run.stdout);

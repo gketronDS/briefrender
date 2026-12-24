@@ -8,6 +8,7 @@ import type { EvidenceSpan } from '../../../packages/contracts/src/deck.ts';
 import type { CheckSummary, FactQuestion, NarrationFactCheck, StoredFactCheck, UnsupportedClaim } from '../../../packages/contracts/src/fact-check.ts';
 import { parseVideoPlan } from '../../../packages/contracts/src/video-plan.ts';
 import type { VideoPlan } from '../../../packages/contracts/src/video-plan.ts';
+import { compareEvidenceWithDeck } from '../../orchestrator/director/evidence-comparison.ts';
 import { closestEvidence, evidenceById } from '../../orchestrator/director/fact-check-claims.ts';
 import { findLimitIssue, findReportIssue } from '../../orchestrator/director/fact-check-limits.ts';
 import type { FactCheckLimitCode } from '../../orchestrator/director/fact-check-limits.ts';
@@ -127,7 +128,8 @@ export async function checkFolder(folder: string): Promise<CheckedPlan | { issue
   }
 
   const scenes = checkedScenes(plan, report);
-  const summary = summarize(scenes, report);
+  const comparison = await compareEvidenceWithDeck(plan, deck);
+  const summary = summarize(scenes, report, comparison);
   const storedReport: StoredFactCheck = { ...report, summary };
 
   // The JSON read from the file is written back with only `fact_check` replaced: every other
