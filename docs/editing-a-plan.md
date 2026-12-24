@@ -113,6 +113,9 @@ Nothing else is changed or deleted. After `Wrote …` the command prints one lin
 | the fact check | it was cleared | run `check` again |
 | `video.mp4`, `manifest.json`, `captions.vtt`, `captions.srt`, `render-report.json` | the manifest was made from another revision | run `render` again |
 | a scene's duration or camera moves | its words or elements changed without `--reassemble` | set them in another edit |
+| a scene's camera moves | an op changed only its duration | set them in another edit |
+| a scene's new duration | the folder has a `voice.json`, so the scene's audio sets its length and the video does not show the new one | render with `--no-voice`, or make a recording of that length (for silence, delete `voice.json`) and run `voice` again |
+| the audio in `voice.json` | `voice_id` changed and `say` spoke with another voice | run `voice` again |
 | a scene `--reassemble` skipped | an op set its duration or camera moves | set the other one too, if it no longer fits |
 | a scene's `narration.audio`, or its entry in `voice.json` | the audio speaks the earlier words | record the voice again |
 

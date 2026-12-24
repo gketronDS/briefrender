@@ -16,7 +16,8 @@ export async function editNotes(folder: string, before: VideoPlan, edited: Edite
   return [
     ...factCheckNotes(before, edited.plan),
     ...edited.sceneChanges.flatMap(timingNote),
-    ...(await voiceNotes(folder, edited)),
+    ...oldMovesNotes(before, edited),
+    ...(await voiceNotes(folder, before, edited)),
     ...(await renderedFileNotes(folder, edited.plan.revision)),
   ];
 }
@@ -59,12 +60,74 @@ function skippedNote(change: SceneChange): string[] {
   return [`${start} an op sets its camera moves; its duration is as it was.`];
 }
 
-// The two fields of voice.json that say which words a clip speaks.
-const VoiceFileSchema = z.object({ scenes: z.array(z.object({ scene_id: z.string(), narration_sha256: z.string() })) });
+// The scenes whose duration an op really changed.
+function newDurationIds(before: VideoPlan, edited: EditedPlan): Set<string> {
+  const oldDurations = new Map(before.scenes.map((scene) => [scene.id, scene.duration]));
+  const changed = edited.plan.scenes.filter((scene) => scene.duration !== oldDurations.get(scene.id));
+  const changedIds = new Set(changed.map((scene) => scene.id));
+  const setByOps = edited.sceneChanges.filter((change) => change.setsDuration && changedIds.has(change.sceneId));
+  return new Set(setByOps.map((change) => change.sceneId));
+}
 
-async function voiceNotes(folder: string, edited: EditedPlan): Promise<string[]> {
+// The two notes above speak of new words or elements. A duration on its own also leaves the
+// camera moves behind, and --reassemble does not time them again.
+function oldMovesNotes(before: VideoPlan, edited: EditedPlan): string[] {
+  const durationIds = newDurationIds(before, edited);
+  const durationOnly = edited.sceneChanges.filter((change) => {
+    return durationIds.has(change.sceneId) && !change.textChanged && !change.elementsChanged && !change.setsCameraMoves;
+  });
+  return durationOnly.map((change) => `Scene ${quoted(change.sceneId)}: camera moves still fit the earlier duration; set them in another edit.`);
+}
+
+// The fields of voice.json that say which words a clip speaks, and who made it.
+const VoiceEntrySchema = z.object({
+  scene_id: z.string(),
+  narration_sha256: z.string(),
+  driver: z.string().optional(),
+  voice: z.string().nullable().optional(),
+});
+type VoiceEntry = z.output<typeof VoiceEntrySchema>;
+const VoiceFileSchema = z.object({ scenes: z.array(VoiceEntrySchema) });
+
+async function voiceNotes(folder: string, before: VideoPlan, edited: EditedPlan): Promise<string[]> {
   const voiceFile = VoiceFileSchema.safeParse(await readOptionalJson(join(folder, 'voice.json')));
   const voiceEntries = voiceFile.success ? voiceFile.data.scenes : [];
+  return [
+    ...oldWordsNotes(voiceEntries, edited),
+    ...overruledDurationNotes(voiceEntries, before, edited),
+    ...oldVoiceNotes(voiceEntries, before, edited.plan),
+  ];
+}
+
+// `render` takes a scene's length from its audio. Running `voice` again keeps a clip whose words
+// have not changed, so that alone would not help.
+function overruledDurationNotes(voiceEntries: VoiceEntry[], before: VideoPlan, edited: EditedPlan): string[] {
+  const durationIds = newDurationIds(before, edited);
+  const newWordsIds = new Set(edited.sceneChanges.filter((change) => change.textChanged).map((change) => change.sceneId));
+  const notes: string[] = [];
+  for (const entry of voiceEntries.filter((candidate) => durationIds.has(candidate.scene_id))) {
+    const isSilence = entry.driver === 'silence';
+    // New words make a new silence, which has the new duration.
+    if (isSilence && newWordsIds.has(entry.scene_id)) {
+      continue;
+    }
+    const advice = isSilence ? 'delete voice.json and run voice again' : 'make a recording of that length and run voice again';
+    notes.push(
+      `Scene ${quoted(entry.scene_id)}: the new duration was stored, but the video will not show it, because the audio in voice.json ` +
+        `sets the length of the scene; render with --no-voice, or ${advice}.`,
+    );
+  }
+  return notes;
+}
+
+// Only the `say` driver speaks with the plan's voice_id.
+function oldVoiceNotes(voiceEntries: VoiceEntry[], before: VideoPlan, after: VideoPlan): string[] {
+  const hasOldVoice = voiceEntries.some((entry) => entry.driver === 'say' && entry.voice !== after.voice_id);
+  const isStale = before.voice_id !== after.voice_id && hasOldVoice;
+  return isStale ? ['The audio in voice.json was not made with the new voice_id; run voice again.'] : [];
+}
+
+function oldWordsNotes(voiceEntries: VoiceEntry[], edited: EditedPlan): string[] {
   const spokenHashes = new Map(voiceEntries.map((entry) => [entry.scene_id, entry.narration_sha256]));
   const editedTextIds = new Set(edited.sceneChanges.filter((change) => change.textChanged).map((change) => change.sceneId));
 

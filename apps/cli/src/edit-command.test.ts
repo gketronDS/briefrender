@@ -88,6 +88,7 @@ test('an edit writes the new plan and prints one line per edited scene', async (
     `Plan ${startPlan.id}: revision 1, 25.8 s`,
     `Wrote ${join(folder, 'plan.json')}`,
     'Scene "scn_02": duration and camera moves still fit the earlier plan, because --reassemble was not used; set them in another edit.',
+    'Scene "scn_01": camera moves still fit the earlier duration; set them in another edit.',
     '',
   ]);
   const plan = await readPlan(folder);
