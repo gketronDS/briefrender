@@ -25,7 +25,7 @@ There is no paid voice yet. The place for one is marked in `apps/media-executor/
 
 `voice` writes `voice.json` when every scene with narration has its audio. Each entry holds `scene_id`, `file`, `sha256`, `duration_ms`, `driver`, `voice` and `narration_sha256`.
 
-A second run keeps a scene when its narration, driver, voice and audio file are all unchanged, and makes only the others. A changed planned length alone does not remake a `silence` clip; delete `voice.json` to start again.
+A second run keeps a scene when its narration, driver, voice and audio file are all unchanged, and makes only the others. Two recordings for one scene (say `scn_01.wav` and a new take `scn_01.m4a`) are always refused, also when one of them was used before: delete the one you do not want. A changed planned length alone does not remake a `silence` clip; delete `voice.json` to start again.
 
 A recording that looks damaged is still used. `voice` and `render` print a `Warning:` line that names the scene, its entry gets `maybe_damaged`, and `render-report.json` lists the scene under `audio.maybe_damaged_scenes`. The signs are a stated length that does not match the sound, or sound that cannot be decoded. A whole file can show the first sign too, for example an MP3 with a varying bit rate and no stated length. Damage inside a WAV or AIFF cannot be seen: any bytes are valid sound there.
 

@@ -25,5 +25,5 @@ async function findClip(request: VoiceRequest): Promise<VoiceClipResult> {
 }
 
 export function filesDriver(): VoiceDriver {
-  return { name: 'files', voice: null, produce: findClip };
+  return { name: 'files', voice: null, findsExistingFile: true, produce: findClip };
 }

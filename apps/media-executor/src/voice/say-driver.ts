@@ -67,5 +67,5 @@ export function sayDriver(voice: string | null, program = 'say'): { driver: Voic
   if (voice !== null && !VOICE_NAME.test(voice)) {
     return { issue: voiceNameInvalid(voice) };
   }
-  return { driver: { name: 'say', voice, produce: (request) => speak(request, voice, program) } };
+  return { driver: { name: 'say', voice, findsExistingFile: false, produce: (request) => speak(request, voice, program) } };
 }
