@@ -100,7 +100,7 @@ function firstProblem(error: unknown): string {
 }
 
 // Reads one JSON input. Returns the parsed value, or the sentence that says why it cannot.
-async function readInput<T>(path: string, label: 'deck' | 'plan', kind: string, parse: (raw: unknown) => T): Promise<{ value: T } | { problem: string }> {
+export async function readInput<T>(path: string, label: 'deck' | 'plan', kind: string, parse: (raw: unknown) => T): Promise<{ value: T } | { problem: string }> {
   let text: string;
   try {
     text = await readFile(path, 'utf8');
