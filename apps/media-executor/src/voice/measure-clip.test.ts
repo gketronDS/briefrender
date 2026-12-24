@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
+import { runNativeProgram } from '../native-program.ts';
 import { runTestFfmpeg, toneWav } from '../testing/audio.ts';
 import { assertFfmpegInstalled } from '../testing/markers.ts';
 import { measureClip } from './measure-clip.ts';
@@ -97,11 +98,15 @@ test('a file that is not sound, or is empty of sound, is clip_unreadable', async
   assert.equal(await issueCode('empty.wav'), 'clip_unreadable');
 });
 
-// FFmpeg would read this playlist, and the file it names, if it chose the reader by content.
-test('a playlist named .mp3 is not followed', async () => {
+// A concat script names other files to read. Choosing the reader by content, ffprobe opens the
+// script whatever it is called; the first check shows that, so the second one means something.
+test('a concat script named .mp3 is not followed', async () => {
   await writeFile(join(scratch, 'target.wav'), toneWav(440, 500));
-  await writeFile(join(scratch, 'playlist.mp3'), `#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1,\n${join(scratch, 'target.wav')}\n#EXT-X-ENDLIST\n`);
-  assert.equal(await issueCode('playlist.mp3'), 'clip_unreadable');
+  const script = join(scratch, 'script.mp3');
+  await writeFile(script, 'ffconcat version 1.0\nfile target.wav\n');
+  const byContent = await runNativeProgram('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_name', '-of', 'csv=p=0', `file:${script}`], { timeoutMs: 60_000 });
+  assert.ok(byContent.outcome === 'finished' && byContent.stdout.trim() === 'pcm_s16le', JSON.stringify(byContent));
+  assert.equal(await issueCode('script.mp3'), 'clip_unreadable');
 });
 
 test('a missing ffprobe is ffprobe_missing', async () => {

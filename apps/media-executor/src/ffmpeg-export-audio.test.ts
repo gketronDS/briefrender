@@ -135,7 +135,7 @@ test('a clip that is missing, or a symlink out of the job folder, is refused', a
   });
 });
 
-test('a video whose audio is missing or too short is not kept', async () => {
+test('a video whose audio is missing, of another length or in stereo is not kept', async () => {
   const folder = join(scratch, 'bad-output');
   await cp(job, folder, { recursive: true });
   await rm(join(folder, 'video.mp4'), { force: true });
@@ -144,7 +144,14 @@ test('a video whose audio is missing or too short is not kept', async () => {
   const short = join(scratch, 'short.mp4');
   await runTestFfmpeg(['-i', `file:${good}`, '-an', '-c', 'copy', `file:${silent}`]);
   await runTestFfmpeg(['-i', `file:${good}`, '-c:v', 'copy', '-af', 'atrim=end=5', `file:${short}`]);
+  // Two frames short: more than the one frame allowed, less than anyone would hear.
+  const twoFramesShort = join(scratch, 'two-frames-short.mp4');
+  await runTestFfmpeg(['-i', `file:${good}`, '-c:v', 'copy', '-af', `atrim=end_sample=${175 * 1600}`, `file:${twoFramesShort}`]);
+  const stereo = join(scratch, 'stereo.mp4');
+  await runTestFfmpeg(['-i', `file:${good}`, '-c:v', 'copy', '-ac', '2', '-af', `atrim=end_sample=${177 * 1600}`, `file:${stereo}`]);
   const expected = [
+    [twoFramesShort, /^The exported video has 5\.8\d s of audio, where the manifest asks for 5\.90 s of audio, so it was not kept\.$/],
+    [stereo, /^The exported video has 2 audio channel\(s\), where the manifest asks for 1 audio channel\(s\), so it was not kept\.$/],
     [silent, /^The exported video could not be checked \(the file has no audio stream\), so it was not kept\.$/],
     [short, /^The exported video has 5\.\d\d s of audio, where the manifest asks for 5\.90 s of audio, so it was not kept\.$/],
   ] as const;

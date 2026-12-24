@@ -105,6 +105,15 @@ test('a symlink out of the job folder is refused, and one inside it is not', asy
   assert.equal((await loadVoiceTrack(jobFolder, plan)).status, 'ready');
 });
 
+test('a sibling folder whose name starts like the job folder is outside it', async () => {
+  const jobFolder = await jobWith(voiceJson({ ...goodEntry, file: 'voice/link.wav' }));
+  const sibling = `${jobFolder}-evil`;
+  await mkdir(sibling);
+  await writeFile(join(sibling, 'clip.wav'), clipBytes);
+  await symlink(join(sibling, 'clip.wav'), join(jobFolder, 'voice/link.wav'));
+  assert.equal((await onlyIssue(jobFolder)).code, 'clip_outside_job_folder');
+});
+
 test('a file that is not audio by name, or is too big, is refused unread', async () => {
   assert.equal(await codeFor({ file: 'voice.json' }), 'clip_unsupported');
   const jobFolder = await jobWith(voiceJson(goodEntry));
