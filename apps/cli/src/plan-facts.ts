@@ -21,8 +21,9 @@ const LABEL_ROLES: ReadonlySet<string> = new Set(['chart_unit', 'code_language']
 // The deck writer's roles for the texts of a chart all start with this.
 const CHART_ROLE_PREFIX = 'chart_';
 
-// The settings with the fact-backed elements added, and which of them are chart parts. When there is no usable record they are
-// returned as given, so the preview, its digest and the plan are the same as without one.
+// The settings with the fact-backed elements added, and which of them are chart parts. When
+// there is no usable record they are returned as given, so the preview, its digest and the
+// plan are the same as without one.
 export async function withFactBackedElements(settings: PlanSettings, deck: Deck, folder: string, io: CliIo): Promise<PlanSettings> {
   const record = await readRecord(folder);
   if (record === null) {

@@ -158,14 +158,16 @@ Without `--brand` a plain blue-on-white look is used. A brand file:
 
 It matches on the shape id stored in the file, which `decompose` reports as `source_ref.shape_id`. It never guesses from the text. If the deck was edited or saved again after it was written, the link is refused with the reasons: change the brief and run `deck` again instead of editing the deck. A record that cites a fact it does not define, or defines one twice, is refused too.
 
-When the folder of `deck.json` holds a record that matches it, `plan` offers every text that cites a fact to the narration as evidence, however small the text is. The narration can then cite each point, chart unit, value and category, code block and code language, and `evidence_refs` in `plan.json` lead back to the facts. When the record does not match, `plan` prints one sentence saying that it was ignored and why, and plans as it does for any other deck.
+When the folder of `deck.json` holds a record that matches it, `plan` offers the texts that cite a fact to the narration as evidence, however small they are: each point, chart value, chart category and code block. `evidence_refs` in `plan.json` then lead back to the facts. Two small labels are left out, although the record lists their facts: a chart's unit and a code block's language. They are not offered as evidence, and the camera does not stop at them.
+
+A chart's values and categories are evidence, not camera stops: the camera shows the whole slide while the narration speaks about the chart. When `plan` sets a scene's word limit and the length of the video, all of them together count as one element. When the record does not match, `plan` prints one sentence saying that it was ignored and why, and plans as it does for any other deck.
 
 What does not work yet:
 
 - Headings, kickers and the subtitle carry no fact ids. A title slide therefore shows no fact. Its heading can still be cited when it runs to about three lines, because `plan` offers any text that large as evidence; that evidence leads to no fact.
 - `plan` makes facts citable; it does not make the narration cite all of them, and it does not check the facts themselves.
 - `plan.json` holds evidence ids, not fact ids. No command prints the whole chain from a sentence to its sources yet.
-- The camera stops at every text it may cite. On a chart that means one short stop for each value and each category.
+- Because a chart's unit is not offered as evidence, the narration may give a value without its unit. Name the unit in a point when it must be said.
 
 The link cannot notice that somebody changed a fact's wording, or removed a citation, inside `deck-facts.json` itself. For that, compare its `brief_sha256` with the sha256 of the brief.
 
