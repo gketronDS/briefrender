@@ -8,6 +8,7 @@
 // its cause or a stack trace, which could carry request details.
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import type { SpanExporter } from '@opentelemetry/sdk-trace-node';
 import * as z from 'zod';
 import { parseDeck } from '../../../packages/contracts/src/deck.ts';
 import type { Deck } from '../../../packages/contracts/src/deck.ts';
@@ -24,7 +25,10 @@ import type { RunPreview } from '../../orchestrator/director/preview.ts';
 import { createAnthropicGateway } from '../../orchestrator/gateway/anthropic-gateway.ts';
 import { withBudgetGuard } from '../../orchestrator/gateway/budget-guard.ts';
 import type { BudgetGuardCount, BudgetGuardedGateway } from '../../orchestrator/gateway/budget-guard.ts';
+import type { RunTracing } from '../../orchestrator/gateway/langfuse-run.ts';
+import { readTracingSettings, startTracing } from '../../orchestrator/gateway/langfuse-setup.ts';
 import { GatewayError } from '../../orchestrator/gateway/model-gateway.ts';
+import type { ModelGateway } from '../../orchestrator/gateway/model-gateway.ts';
 import { PRICE_TABLE } from '../../orchestrator/gateway/model-prices.ts';
 import { withReplyCache } from '../../orchestrator/gateway/reply-cache.ts';
 import {
@@ -71,6 +75,9 @@ export interface PlanEnvironment {
   // main.ts passes one built on `process`; tests pass a fake and fire it themselves.
   // Without it a paid run cannot be interrupted cleanly, as before.
   onInterrupt?: (listener: (signal: InterruptSignal) => void) => () => void;
+  // Where a traced run's spans go instead of the Langfuse server named in `env`. Only
+  // tests set it, to keep them in memory. The caller sends the spans with flushTracing().
+  traceExporter?: SpanExporter;
 }
 
 const EXIT_OK = 0;
@@ -98,6 +105,10 @@ function environmentRefusal(args: PlanArguments, env: PlanEnvironment['env']): s
   const tracingVariable = tracingVariablesSet(env)[0];
   if (tracingVariable !== undefined) {
     return `LangSmith tracing is turned on (${tracingVariable}), which would send the deck's text to LangSmith. Unset it and run again.`;
+  }
+  const tracing = readTracingSettings(env);
+  if (tracing.kind === 'refused') {
+    return tracing.refusal.message;
   }
   if (args.mode.kind === 'stand-in') {
     return null;
@@ -231,6 +242,22 @@ async function writeOutputFile(io: CliIo, path: string, value: unknown, how: 're
   }
 }
 
+// ── Tracing ──────────────────────────────────────────────────────────────────
+
+// Starts tracing this run and says so, or returns null when tracing is off.
+async function startRunTracing(io: CliIo, environment: PlanEnvironment): Promise<RunTracing | null> {
+  const tracing = await startTracing(environment.env, environment.traceExporter);
+  if (tracing !== null) {
+    io.stdout.write(`${tracing.startLine}\n`);
+  }
+  return tracing;
+}
+
+// Outermost, so replies from the cache are traced too (see gateway/tracing.ts).
+function tracedGateway(gateway: ModelGateway, tracing: RunTracing | null): ModelGateway {
+  return tracing === null ? gateway : tracing.traceGateway(gateway);
+}
+
 // ── The three modes ──────────────────────────────────────────────────────────
 
 async function runPreviewMode(args: PlanArguments, deck: Deck, settings: PlanSettings, io: CliIo): Promise<number> {
@@ -243,13 +270,20 @@ async function runPreviewMode(args: PlanArguments, deck: Deck, settings: PlanSet
   return EXIT_OK;
 }
 
-async function runStandInMode(args: PlanArguments, deck: Deck, settings: PlanSettings, io: CliIo): Promise<number> {
+async function runStandInMode(
+  args: PlanArguments,
+  deck: Deck,
+  settings: PlanSettings,
+  io: CliIo,
+  environment: PlanEnvironment,
+): Promise<number> {
   const ledger = createUsageLedger();
-  const gateway = withUsageLedger(createFreeStandInGateway(), ledger);
+  const tracing = await startRunTracing(io, environment);
+  const gateway = tracedGateway(withUsageLedger(createFreeStandInGateway(), ledger), tracing);
 
   let plan: VideoPlan;
   try {
-    plan = await runDirector(deck, gateway, settings, printStepDone(io));
+    plan = await runDirector(deck, gateway, settings, printStepDone(io), tracing?.callbacks);
   } catch (error) {
     io.stderr.write(`Plan failed: ${messageOf(error)}\n`);
     return EXIT_FAILED;
@@ -311,13 +345,15 @@ async function runConfirmedMode(
 
   // From the inside out: the Anthropic client; the budget guard, which refuses any request
   // past the approved count or cost; the reply cache, outside the guard so a cached reply
-  // uses none of the budget; the ledger, which records every call including cached ones.
+  // uses none of the budget; the ledger, which records every call including cached ones;
+  // tracing, when it is on.
   const approved: ApprovedRun = { digest: preview.digest, maxRequests: preview.maxRequests, maxCostUsd: preview.maxCostUsd };
   const ledger = createUsageLedger();
+  const tracing = await startRunTracing(io, environment);
   const anthropic = createAnthropicGateway({ apiKey, fetch: environment.fetch });
   const guarded = withBudgetGuard(anthropic, { maxRequests: approved.maxRequests, maxCostUsd: approved.maxCostUsd });
   const cached = withReplyCache(guarded, join(args.folder, REPLY_CACHE_FOLDER));
-  const gateway = withUsageLedger(cached, ledger);
+  const gateway = tracedGateway(withUsageLedger(cached, ledger), tracing);
 
   // The listener stays registered until both cost files are written, so a second signal
   // arriving with the first (a closed terminal often sends SIGHUP and SIGTERM together)
@@ -327,7 +363,7 @@ async function runConfirmedMode(
   const interruptions = listenForInterruptions(guarded, environment.onInterrupt);
   try {
     const outcome = await Promise.race([
-      directorOutcome(runDirector(deck, gateway, settings, printStepDone(io))),
+      directorOutcome(runDirector(deck, gateway, settings, printStepDone(io), tracing?.callbacks)),
       interruptions.interrupted,
     ]);
 
@@ -447,7 +483,7 @@ export async function runPlanCommand(argv: string[], io: CliIo, environment: Pla
     return runPreviewMode(args, deck, settings, io);
   }
   if (args.mode.kind === 'stand-in') {
-    return runStandInMode(args, deck, settings, io);
+    return runStandInMode(args, deck, settings, io, environment);
   }
   return runConfirmedMode(args, args.mode.digest, deck, settings, io, environment);
 }
