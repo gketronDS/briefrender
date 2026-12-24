@@ -1,0 +1,92 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { MAX_PULL_REQUESTS, parseRepositoryEvidence, pullRequestId, pullRequestUrl } from './repository-evidence.ts';
+
+const HEAD_COMMIT = 'a'.repeat(40);
+const MERGE_COMMIT = 'b'.repeat(40);
+
+function mergedPullRequest(number: number) {
+  return {
+    id: `github:example-org/example-repo#${number}`,
+    number,
+    title: 'Run the tests on every change',
+    url: `https://github.com/example-org/example-repo/pull/${number}`,
+    state: 'merged',
+    draft: false,
+    created_at: '2026-03-10T09:00:00Z',
+    updated_at: '2026-03-12T10:00:00Z',
+    merged_at: '2026-03-12T10:00:00Z' as string | null,
+    closed_at: '2026-03-12T10:00:00Z' as string | null,
+    base_branch: 'main',
+    head_commit: HEAD_COMMIT,
+    merge_commit: MERGE_COMMIT as string | null,
+    author_login: 'example-author' as string | null,
+    labels: ['ci'],
+    changed_files: 2,
+    additions: 10,
+    deletions: 1,
+    checks: { commit: MERGE_COMMIT, commit_kind: 'merge_commit', summary: 'passed', runs: [{ name: 'test', outcome: 'success' }] },
+  };
+}
+
+function evidenceWith(pullRequests: unknown[]) {
+  return {
+    schema_version: 1,
+    repository: { host: 'github.com', owner: 'example-org', name: 'example-repo', default_branch: 'main' },
+    collected_at: '2026-04-01T08:00:00.000Z',
+    window: { since: '2026-03-01T00:00:00.000Z', until: null },
+    pull_requests: pullRequests,
+  };
+}
+
+test('reads an evidence file and writes it back unchanged, unknown fields included', () => {
+  const raw = { ...evidenceWith([mergedPullRequest(3), { ...mergedPullRequest(12), future_field: [1] }]), another: 'field' };
+  assert.deepEqual(JSON.parse(JSON.stringify(parseRepositoryEvidence(raw))), raw);
+});
+
+test('sizes, the author and the merge commit may be absent', () => {
+  const { changed_files, additions, deletions, ...withoutSizes } = mergedPullRequest(3);
+  const parsed = parseRepositoryEvidence(evidenceWith([{ ...withoutSizes, author_login: null, merge_commit: null }]));
+  assert.equal(parsed.pull_requests[0]?.additions, undefined);
+  assert.equal(parsed.pull_requests[0]?.author_login, null);
+});
+
+test('builds the id and the address of a pull request', () => {
+  assert.equal(pullRequestId({ owner: 'example-org', name: 'example-repo' }, 7), 'github:example-org/example-repo#7');
+  assert.equal(pullRequestUrl({ owner: 'example-org', name: 'example-repo' }, 7), 'https://github.com/example-org/example-repo/pull/7');
+});
+
+const badPullRequests: [string, object][] = [
+  ['an id of another repository', { id: 'github:example-org/other#3' }],
+  ['an address on another host', { url: 'https://example.com/example-org/example-repo/pull/3' }],
+  ['an unknown state', { state: 'shipped' }],
+  ['merged without a merge time', { merged_at: null }],
+  ['open with a merge time', { state: 'open', closed_at: null }],
+  ['closed without a closing time', { state: 'closed_unmerged', merged_at: null, closed_at: null }],
+  ['a commit that is not hexadecimal', { head_commit: '../../etc' }],
+  ['a time that is not ISO', { created_at: 'yesterday' }],
+  ['a million-character title', { title: 'x'.repeat(1_000_000) }],
+  ['too many labels', { labels: Array.from({ length: 1_000 }, () => 'label') }],
+  ['an unknown check outcome', { checks: { ...mergedPullRequest(3).checks, runs: [{ name: 'test', outcome: 'great' }] } }],
+];
+for (const [name, change] of badPullRequests) {
+  test(`rejects ${name}`, () => {
+    assert.throws(() => parseRepositoryEvidence(evidenceWith([{ ...mergedPullRequest(3), ...change }])), { name: 'ZodError' });
+  });
+}
+
+test('rejects pull requests that are repeated, out of order or too many', () => {
+  const rejected = (numbers: number[]) => assert.throws(() => parseRepositoryEvidence(evidenceWith(numbers.map(mergedPullRequest))), { name: 'ZodError' });
+  rejected([3, 3]);
+  rejected([12, 3]);
+  rejected(Array.from({ length: MAX_PULL_REQUESTS + 1 }, (_, index) => index + 1));
+});
+
+test('rejects another host, an unsafe repository name and a bad schema_version', () => {
+  const raw = evidenceWith([]);
+  assert.throws(() => parseRepositoryEvidence({ ...raw, repository: { ...raw.repository, host: 'example.com' } }));
+  for (const name of ['..', '.', 'a/b', 'a b', '', 'x'.repeat(101)]) {
+    assert.throws(() => parseRepositoryEvidence({ ...raw, repository: { ...raw.repository, name } }), `name ${name}`);
+  }
+  assert.throws(() => parseRepositoryEvidence({ ...raw, schema_version: 0 }), /schema_version/);
+});

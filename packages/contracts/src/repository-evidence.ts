@@ -1,0 +1,151 @@
+// The repository evidence contract: what a repository's pull requests delivered, and in what
+// state, as `collect` writes it to repository-evidence.json. Like deck.ts, field names are
+// snake_case because they are the on-disk format, and objects are "loose" so unknown keys from
+// a newer writer survive. Every known string and list is bounded: the text in it (titles,
+// labels, check names) was written by other people.
+import { z } from 'zod';
+import { checkSchemaVersion } from './deck.ts';
+
+export const REPOSITORY_EVIDENCE_SCHEMA_VERSION = 1;
+
+export const MAX_PULL_REQUESTS = 300;
+export const MAX_CHECK_RUNS = 1_000;
+export const MAX_LABELS = 200;
+// Generous on purpose: GitHub's own limits are lower, so only a reply that did not come from
+// GitHub as we know it goes past them.
+export const MAX_TEXT_LENGTH = 1_000;
+
+// The characters GitHub allows in an owner's and a repository's name. Both are put into
+// request paths, so nothing here may let '/', '%', '?', '#' or a '..' name through.
+export const OwnerNameSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,38}$/);
+export const RepositoryNameSchema = z
+  .string()
+  .regex(/^[A-Za-z0-9._-]{1,100}$/)
+  .refine((name) => name !== '.' && name !== '..', 'not a repository name');
+
+// A Git commit id: 40 hexadecimal characters (SHA-1) or 64 (SHA-256).
+export const CommitIdSchema = z.string().regex(/^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$/);
+export const PullRequestNumberSchema = z.number().int().min(1).max(999_999_999);
+export const TimestampSchema = z.string().max(40).pipe(z.iso.datetime());
+export const BoundedTextSchema = z.string().max(MAX_TEXT_LENGTH);
+export const CountSchema = z.number().int().min(0);
+
+export const CheckOutcomeSchema = z.enum([
+  'success',
+  'failure',
+  'error',
+  'timed_out',
+  'cancelled',
+  'action_required',
+  'neutral',
+  'skipped',
+  'stale',
+  // Not finished yet.
+  'pending',
+  // Finished, but with a result this version does not know.
+  'unknown',
+]);
+
+export const CheckRunSchema = z.looseObject({ name: BoundedTextSchema, outcome: CheckOutcomeSchema });
+
+export const ChecksSchema = z.looseObject({
+  // The commit the checks were read at, and which of the pull request's two commits that is.
+  commit: CommitIdSchema,
+  commit_kind: z.enum(['merge_commit', 'head_commit']),
+  summary: z.enum(['passed', 'failed', 'pending', 'none']),
+  runs: z.array(CheckRunSchema).max(MAX_CHECK_RUNS * 2), // check runs and commit statuses together
+});
+
+export const PullRequestEvidenceSchema = z
+  .looseObject({
+    // `github:<owner>/<name>#<number>`; see pullRequestId.
+    id: z.string().max(200),
+    number: PullRequestNumberSchema,
+    title: BoundedTextSchema,
+    url: z.string().max(300),
+    state: z.enum(['merged', 'open', 'closed_unmerged']),
+    draft: z.boolean(),
+    created_at: TimestampSchema,
+    updated_at: TimestampSchema,
+    merged_at: TimestampSchema.nullable(),
+    closed_at: TimestampSchema.nullable(),
+    base_branch: BoundedTextSchema,
+    head_commit: CommitIdSchema,
+    // Null unless the pull request was merged.
+    merge_commit: CommitIdSchema.nullable(),
+    // Null when the author's account no longer exists.
+    author_login: BoundedTextSchema.nullable(),
+    labels: z.array(BoundedTextSchema).max(MAX_LABELS),
+    // Present only when the sizes were asked for.
+    changed_files: CountSchema.optional(),
+    additions: CountSchema.optional(),
+    deletions: CountSchema.optional(),
+    checks: ChecksSchema,
+  })
+  .refine((pullRequest) => (pullRequest.state === 'merged') === (pullRequest.merged_at !== null), {
+    path: ['merged_at'],
+    message: 'must be set for a merged pull request and only for one',
+  })
+  .refine((pullRequest) => pullRequest.state !== 'closed_unmerged' || pullRequest.closed_at !== null, {
+    path: ['closed_at'],
+    message: 'must be set for a closed pull request',
+  });
+
+export const RepositorySchema = z.looseObject({
+  host: z.literal('github.com'),
+  owner: OwnerNameSchema,
+  name: RepositoryNameSchema,
+  default_branch: BoundedTextSchema,
+});
+
+export const RepositoryEvidenceSchema = z
+  .looseObject({
+    schema_version: z.number().int().default(REPOSITORY_EVIDENCE_SCHEMA_VERSION),
+    repository: RepositorySchema,
+    collected_at: TimestampSchema,
+    // The time window that was asked for; null where that end was left open.
+    window: z.looseObject({ since: TimestampSchema.nullable(), until: TimestampSchema.nullable() }),
+    // Sorted by number, each number once.
+    pull_requests: z.array(PullRequestEvidenceSchema).max(MAX_PULL_REQUESTS),
+  })
+  .superRefine((evidence, context) => {
+    let previousNumber = 0;
+    for (const [index, pullRequest] of evidence.pull_requests.entries()) {
+      const { id, number, url } = pullRequest;
+      if (number <= previousNumber) {
+        context.addIssue({ code: 'custom', path: ['pull_requests', index, 'number'], message: 'must be sorted, each number once' });
+      }
+      if (id !== pullRequestId(evidence.repository, number)) {
+        context.addIssue({ code: 'custom', path: ['pull_requests', index, 'id'], message: 'does not match the repository and number' });
+      }
+      if (url !== pullRequestUrl(evidence.repository, number)) {
+        context.addIssue({ code: 'custom', path: ['pull_requests', index, 'url'], message: 'does not match the repository and number' });
+      }
+      previousNumber = number;
+    }
+  });
+
+export type CheckOutcome = z.output<typeof CheckOutcomeSchema>;
+export type CheckRun = z.output<typeof CheckRunSchema>;
+export type Checks = z.output<typeof ChecksSchema>;
+export type PullRequestEvidence = z.output<typeof PullRequestEvidenceSchema>;
+export type RepositoryEvidence = z.output<typeof RepositoryEvidenceSchema>;
+
+export interface RepositoryName {
+  owner: string;
+  name: string;
+}
+
+export function pullRequestId(repository: RepositoryName, number: number): string {
+  return `github:${repository.owner}/${repository.name}#${number}`;
+}
+
+export function pullRequestUrl(repository: RepositoryName, number: number): string {
+  return `https://github.com/${repository.owner}/${repository.name}/pull/${number}`;
+}
+
+// Reads the evidence from parsed JSON, with the same schema_version rule as parseDeck.
+export function parseRepositoryEvidence(raw: unknown): RepositoryEvidence {
+  checkSchemaVersion(raw);
+  return RepositoryEvidenceSchema.parse(raw);
+}
