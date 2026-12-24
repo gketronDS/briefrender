@@ -1,0 +1,89 @@
+# Facts against the record
+
+A brief gives every fact a source, and a person or an agent typed that source by hand. This command compares the sources with what `collect` read from GitHub, so that a wrong state or commit id is noticed before it is in a video.
+
+```
+npm run cli -- facts <folder>
+```
+
+It reads two files in the folder and writes a third:
+
+| File | Written by | What it holds |
+| --- | --- | --- |
+| `deck-facts.json` | `deck <brief.json> --out <folder>/deck.pptx` | every fact of the brief, with its source |
+| `repository-evidence.json` | `collect github <owner>/<repo> --out <folder>` | what GitHub said about each pull request, and when |
+| `facts-check.json` | this command | the outcome of each fact, the counts, and which two files were compared |
+
+No model is asked and nothing is sent over the network.
+
+## The outcomes
+
+Each fact gets one line and one outcome. What is compared depends on the kind of its source.
+
+| Outcome | Meaning |
+| --- | --- |
+| `agrees` | a pull request is in the record with the same state and the same head commit |
+| `differs` | the record says something else: another state, another head commit, or failed checks at a commit where the fact says no test failed |
+| `not in the record` | the record does not list that pull request |
+| `consistent` | the record knows the commit and nothing in it speaks against the fact, but it does not hold all that the fact says |
+| `not compared` | the record has nothing to compare the fact with |
+
+An example of each:
+
+```
+f_index: agrees. The record says pull request 3 was merged, with the same head commit (aaaaaaa30000). Merged on 22 December; its 1 check passed at the merged commit.
+f_export: differs. The fact says pull request 5 was merged, and the record says it was open.
+f_old: not in the record. The record does not list pull request 412: it covers pull requests from 21 to 24 December 2026.
+f_tests: consistent. The record says the checks at commit bbbbbbb30000 passed. The fact's totals (116 passed, 0 failed) are not in the record and were not compared.
+f_quote: not compared. A person said so ("A. Person"); the record cannot confirm that.
+```
+
+By kind of source:
+
+- **`pull_request`**: `agrees`, `differs` or `not in the record`. Another head commit usually means that the pull request changed after the fact was written, but a typing mistake looks the same. When a merged one agrees, the record's own sentence follows, because "merged" does not say that the change reached the default branch or that its checks passed.
+- **`test_run`**: `differs` when the fact says no test failed and a check at that commit did not pass; `consistent` when the checks there passed. With no checks, unfinished checks or an unknown commit it is `not compared`. So is a fact that reports failed tests where the checks failed too.
+- **`git_commit`**: `consistent` when it is the head or merge commit of a pull request in the record, else `not compared`.
+- **`file`, `document`, `statement`**: always `not compared`.
+
+A commit id in a brief may be shorter than the record's, 7 digits or more. If it begins two commits in the record, nobody can tell which is meant, so the fact is `not compared` and the line says that the id is too short. A pull request whose state or head commit is different either way still `differs`.
+
+## The result
+
+```
+Facts: 5 of 12 agree with the repository's record. 2 are consistent with it (test totals are not in the record). 5 were not compared (4 cite a document, 1 a person). The record was collected on 24 December 2026 at 07:12 UTC and covers pull requests from 21 to 24 December 2026.
+```
+
+It also says, whenever it is so:
+
+- how many merged pull requests have a merge commit that is not in the default branch, or not known to be;
+- how many delivered ones have checks that did not pass or had no final result;
+- that the record is not complete.
+
+The first two do not change an outcome, because what the fact says does agree with the record. They are counted among the pull requests that agree, each pull request once. [Collecting from GitHub](collecting-from-github.md) explains the states behind them.
+
+When a fact differs, the line starts with `Facts: not confirmed.` and the facts that differ come after it, last on the screen.
+
+## Exit codes
+
+| Code | When |
+| --- | --- |
+| 0 | at least one fact agrees or is consistent, and none differs |
+| 1 | a fact differs, nothing was compared, a file is missing or cannot be used, or the result cannot be written |
+| 2 | bad usage |
+
+Exit code 0 does not mean that every fact was confirmed: read the counts. A `deck-facts.json` over 2 MB or a `repository-evidence.json` over 20 MB is refused before it is parsed. After any refusal nothing is written, and an earlier `facts-check.json` stays as it was.
+
+## What it cannot know
+
+- **It trusts the record.** Nothing in `repository-evidence.json` is signed, so somebody who edits the file changes the answer.
+- **It does not read the wording of a fact.** A fact whose statement says "all customers use it" and whose source is a merged pull request agrees, because only the source is compared.
+- **Test totals, files, documents and what people said are not in the record.** A fact that says 116 tests passed is `consistent` when the checks at that commit passed, whatever the number is. That holds even if the fact also counts failed tests; the line shows both totals.
+- **It does not know which repository the brief means.** A brief names no repository. A record of another one shows up as facts that differ or are not in the record.
+- **A record goes stale.** It describes one moment, which the result names. Run `collect` again for a newer one.
+
+## Where the code is
+
+- `apps/orchestrator/sources/github/compare-facts.ts` decides the outcomes. `compareFactsWithRecord` takes the facts and the evidence and returns a list; it opens no file, so another step can call it.
+- `apps/orchestrator/sources/github/known-commits.ts` finds a commit by the beginning of its id.
+- `apps/cli/src/facts-command.ts` reads (`facts-files.ts`), compares, writes and prints (`facts-summary.ts`).
+- `packages/contracts/src/facts-record-check.ts` describes `facts-check.json`. `fact-check.ts` beside it is about something else: a plan's narration.

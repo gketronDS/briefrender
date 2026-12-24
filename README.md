@@ -43,7 +43,15 @@ If you have no deck yet, write a brief instead: a JSON file of facts, each with 
 npm run cli -- collect github <owner>/<repo> --out <folder> [--since <date>] [--until <date>] [--pulls <n,n,...>] [--sizes]
 ```
 
-This writes a repository's pull requests to `repository-evidence.json`, with the state of each: merged or not, and whether its checks passed. It only reads from GitHub. No other command reads the file yet. A public repository needs no token, but without one GitHub allows few requests. See [Collecting from GitHub](docs/collecting-from-github.md).
+This writes a repository's pull requests to `repository-evidence.json`, with the state of each: merged or not, and whether its checks passed. It only reads from GitHub. `facts` compares a brief's facts with it (see the next section). A public repository needs no token, but without one GitHub allows few requests. See [Collecting from GitHub](docs/collecting-from-github.md).
+
+## Compare a brief's facts with that record (optional)
+
+```
+npm run cli -- facts <folder>
+```
+
+When `deck` and `collect` have both written into the folder, this compares the two: `deck-facts.json`, what the brief says, with `repository-evidence.json`, what GitHub said. It prints a line for every fact and a result, and writes `facts-check.json`. It exits with 1 when a fact differs from the record, or when nothing could be compared. It uses no model, no key and no network, and it does not read the wording of a fact, only its source. See [Facts against the record](docs/facts-against-the-record.md).
 
 ## Decompose a deck (pipeline step 1)
 
