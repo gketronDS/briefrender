@@ -2,6 +2,7 @@
 // manifest; the builder (filter-graph.ts) turns it into arguments and a filter graph. Nothing
 // here knows the manifest, and nothing here is a free-form FFmpeg string.
 import type { Viewport } from '../../../contracts/src/render-manifest.ts';
+import type { AudioPlan } from './audio-steps.ts';
 
 export type OutputSizeName = '1080p' | '720p';
 
@@ -100,4 +101,6 @@ export interface FfmpegRunPlan {
   // One per drawn line. A text never contains a line break (it would start a new line).
   textFiles: { name: string; text: string }[];
   encoder: EncoderSettings;
+  // Left out for a video with no audio track.
+  audio?: AudioPlan;
 }

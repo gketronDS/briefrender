@@ -2,6 +2,7 @@
 // strings in the graph are file paths, escaped in escape.ts; all text drawn on the video is read
 // by `drawtext` from files with expansion turned off, so it is never parsed as graph syntax.
 import { join } from 'node:path';
+import { audioChains, audioOutputArgs, clipInputArgs } from './audio-steps.ts';
 import { escapeFilterPath } from './escape.ts';
 import type { CameraStep, Corners, FfmpegRunPlan, Overlay, SceneSteps } from './run-plan.ts';
 import type { Viewport } from '../../../contracts/src/render-manifest.ts';
@@ -140,6 +141,9 @@ export function buildFilterGraph(plan: FfmpegRunPlan, fontPath: string, textDir:
   const overlays = plan.overlays.map((overlay) => overlayFilter(overlay, fontPath, textDir));
   const tail = [concat, ...overlays].join(',');
   parts.push(`${tail}[video]`);
+  if (plan.audio !== undefined) {
+    parts.push(...audioChains(plan.audio, plan.picturePaths.length));
+  }
   return parts.join(';');
 }
 
@@ -171,6 +175,8 @@ export function graphFileOptionFor(ffmpegVersion: string): GraphFileOption | nul
 export interface InvocationPaths {
   // All absolute.
   picturePaths: string[];
+  // One per clip in the plan's audio; left out for a silent video.
+  clipPaths?: string[];
   fontPath: string;
   textDir: string;
   graphPath: string;
@@ -191,6 +197,8 @@ export function buildFfmpegInvocation(plan: FfmpegRunPlan, paths: InvocationPath
   // one file: by default it reads '%d' in a name as a numbered pattern (job%d -> job1), so it
   // could open a file the job-folder check never saw. `loop` still repeats the one frame.
   const inputs = paths.picturePaths.flatMap((picturePath) => ['-f', 'image2', '-pattern_type', 'none', '-i', `file:${picturePath}`]);
+  const clipInputs = plan.audio === undefined ? [] : clipInputArgs(plan.audio, paths.clipPaths ?? []);
+  const audioOutput = plan.audio === undefined ? ['-an'] : audioOutputArgs(plan.audio);
   const encoder = plan.encoder;
   const args = [
     // No reading from standard input, errors only, never overwrite.
@@ -200,11 +208,12 @@ export function buildFfmpegInvocation(plan: FfmpegRunPlan, paths: InvocationPath
     'error',
     '-n',
     ...inputs,
+    ...clipInputs,
     graphOption,
     paths.graphPath,
     '-map',
     '[video]',
-    '-an',
+    ...audioOutput,
     '-c:v',
     encoder.encoder,
     '-preset',
