@@ -5,6 +5,8 @@
 //
 // Difference from the reference: `total_duration` is always the sum of the scenes' durations,
 // which is the length `render` produces. The reference leaves the old total.
+// Difference: a camera move that names an element but has no box gets that element's box,
+// because `render` reads only the box. The reference stores such a move, which does nothing.
 //
 // Two extensions the reference does not have:
 // - an op may replace a scene's `element_ids`;
@@ -17,7 +19,7 @@ import { VideoPlanSchema } from '../../../packages/contracts/src/video-plan.ts';
 import type { Scene, VideoPlan } from '../../../packages/contracts/src/video-plan.ts';
 import { FPS, sceneFrameCount } from '../../../packages/render/src/frame-time.ts';
 import { MAX_TOTAL_FRAMES } from '../../../packages/render/src/render-issues.ts';
-import { buildFocusOrder, sceneDurations } from './assemble.ts';
+import { buildFocusOrder, paddedBbox, sceneDurations } from './assemble.ts';
 import { elementEvidence, findDeckElement } from './deck-evidence.ts';
 import { collectRefs } from './narrate.ts';
 import * as issues from './plan-edit-issues.ts';
@@ -65,10 +67,11 @@ export async function applyPlanEdits(plan: VideoPlan, deck: Deck, edits: unknown
   if (referenceIssues.length > 0) {
     return refused(referenceIssues);
   }
+  const boxedPlan = withCameraBoxes(editedPlan, deck, planEdits);
   const elements = await withNewlyFeaturedElements(editedPlan, deck, planEdits);
 
   const reassembledSceneIds = options.reassemble ? sceneIdsToReassemble(plan, planEdits) : [];
-  const reassembly = options.reassemble ? reassemble(editedPlan, deck, new Set(reassembledSceneIds)) : { plan: editedPlan, issues: [] };
+  const reassembly = options.reassemble ? reassemble(boxedPlan, deck, new Set(reassembledSceneIds)) : { plan: boxedPlan, issues: [] };
   const finalIssues = [...reassembly.issues, ...checkDurations(reassembly.plan)];
   if (finalIssues.length > 0) {
     return refused(finalIssues);
@@ -126,7 +129,7 @@ async function checkEditedReferences(editedPlan: VideoPlan, deck: Deck, planEdit
     }
     const elementIssues = [
       ...checkFeaturedElements(scene, sceneEdits, units.get(scene.source_unit_id), deck),
-      ...checkCameraTargets(scene, sceneEdits, deck),
+      ...checkCameraTargets(scene, sceneEdits, units.get(scene.source_unit_id), deck),
     ];
     found.push(...elementIssues);
     // With a wrong element id every citation would look wrong too, so that is said once.
@@ -153,18 +156,36 @@ function checkFeaturedElements(scene: Scene, sceneEdits: SceneEdits, unit: Sourc
   return found;
 }
 
-// A camera move may name the element it targets. Its box is not checked: the planner writes
-// boxes past the slide's edge for elements that hang over it, and render keeps the camera
-// inside the frame whatever the box.
-function checkCameraTargets(scene: Scene, sceneEdits: SceneEdits, deck: Deck): PlanEditIssue[] {
-  const targetIds = new Set((sceneEdits.focusOrder ?? []).map((move) => move.element_id));
-  const found: PlanEditIssue[] = [];
-  for (const elementId of targetIds) {
-    if (elementId !== null && findDeckElement(deck, elementId) === undefined) {
-      found.push(issues.elementNotInDeck(scene.id, elementId));
+// A camera move may name the element it targets. With no box of its own it takes the element's
+// box, so the element must be on this scene's slide and have a box. A box that is given is not
+// checked: the planner writes boxes past the slide's edge for elements that hang over it, and
+// render keeps the camera inside the frame whatever the box.
+function checkCameraTargets(scene: Scene, sceneEdits: SceneEdits, unit: SourceUnit | undefined, deck: Deck): PlanEditIssue[] {
+  const idsOnUnit = new Set(unit?.element_ids ?? []);
+  // Keyed by element id, so an element many moves name is reported once.
+  const found = new Map<string, PlanEditIssue>();
+  for (const move of sceneEdits.focusOrder ?? []) {
+    const elementId = move.element_id;
+    if (elementId === null) {
+      continue;
+    }
+    const element = findDeckElement(deck, elementId);
+    if (element === undefined) {
+      found.set(elementId, issues.elementNotInDeck(scene.id, elementId));
+    } else if (move.bbox === null && !idsOnUnit.has(elementId)) {
+      found.set(elementId, issues.elementNotOnUnit(scene.id, elementId, scene.source_unit_id));
+    } else if (move.bbox === null && !hasVisibleBox(element)) {
+      found.set(elementId, issues.elementWithoutBox(scene.id, elementId));
     }
   }
-  return found;
+  return [...found.values()];
+}
+
+// False for a box of no size, and for one wholly outside the slide: cutting the padded box to
+// the slide then gives a negative width or height. A line (no height, or no width) is visible.
+function hasVisibleBox(element: VisualElement): boolean {
+  const box = paddedBbox(element.bbox);
+  return box.w >= 0 && box.h >= 0 && Math.max(box.w, box.h) > 0;
 }
 
 // The planner's rule for a model's narration: a scene may cite only the evidence of its
@@ -219,6 +240,24 @@ function withSceneEdits(scene: Scene, sceneEdits: SceneEdits): Scene {
       evidence_refs: sceneEdits.evidenceRefs ?? scene.narration.evidence_refs,
     },
   };
+}
+
+// Gives each edited camera move with an element but no box the element's box, padded as the
+// planner pads it. checkCameraTargets has made sure that there is one.
+function withCameraBoxes(plan: VideoPlan, deck: Deck, planEdits: PlanEdits): VideoPlan {
+  const scenes = plan.scenes.map((scene) => {
+    const editedMoves = planEdits.scenes.get(scene.id)?.focusOrder;
+    if (editedMoves === undefined) {
+      return scene;
+    }
+    const focusOrder = editedMoves.map((move) => {
+      const element = move.element_id === null ? undefined : findDeckElement(deck, move.element_id);
+      const needsBox = move.bbox === null && element !== undefined;
+      return needsBox ? { ...move, bbox: paddedBbox(element.bbox) } : move;
+    });
+    return { ...scene, focus_order: focusOrder };
+  });
+  return { ...plan, scenes };
 }
 
 // plan.elements holds a copy of every featured element, so the plan is self-contained. A newly

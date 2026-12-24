@@ -19,6 +19,7 @@ export type PlanEditIssueCode =
   | 'unknown_scene'
   | 'value_invalid'
   | 'unknown_element'
+  | 'element_without_box'
   | 'unknown_evidence'
   | 'scene_duration_invalid'
   | 'too_long'
@@ -99,6 +100,11 @@ export function elementNotOnUnit(sceneId: string, elementId: string, unitId: str
 export function elementNotInDeck(sceneId: string, elementId: string): PlanEditIssue {
   const message = `Scene ${quoted(sceneId)}: ${quoted(elementId)} is not an element in deck.json.`;
   return { code: 'unknown_element', sceneId, message };
+}
+
+export function elementWithoutBox(sceneId: string, elementId: string): PlanEditIssue {
+  const message = `Scene ${quoted(sceneId)}: ${quoted(elementId)} has no box on the slide, so a camera move to it needs a bbox of its own.`;
+  return { code: 'element_without_box', sceneId, message };
 }
 
 export function unknownEvidence(sceneId: string, firstUnknownId: string, unknownCount: number): PlanEditIssue {
