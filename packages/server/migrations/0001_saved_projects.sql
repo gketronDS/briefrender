@@ -104,8 +104,11 @@ CREATE TRIGGER never_changes BEFORE UPDATE ON deck_files FOR EACH ROW EXECUTE FU
 CREATE TRIGGER never_changes BEFORE UPDATE ON project_versions FOR EACH ROW EXECUTE FUNCTION refuse_update();
 CREATE TRIGGER never_changes BEFORE UPDATE ON mutation_receipts FOR EACH ROW EXECUTE FUNCTION refuse_update();
 
--- Versions are numbered 1, 2, 3 ... with no gap, and the newest number only goes up by one.
--- So a version that was deleted cannot be written again with other contents.
+-- A second line of defence for the version numbers. The database enforces that head_version only
+-- stays or goes up by one, that it names a version that exists, and that a new version is number
+-- head_version + 1, or number 1 while head_version is 1. It does not enforce the rest: a lone
+-- version 1 could be deleted and written again in one transaction, and a version could be added
+-- without moving head_version. The code prevents both, under the project lock.
 CREATE FUNCTION check_head_moves_by_one() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   IF NEW.head_version NOT IN (OLD.head_version, OLD.head_version + 1) THEN
@@ -119,7 +122,7 @@ END
 $$;
 CREATE TRIGGER head_moves_by_one BEFORE UPDATE ON projects FOR EACH ROW EXECUTE FUNCTION check_head_moves_by_one();
 
--- A version is inserted before head_version moves to it; version 1 comes with its new project.
+-- The code inserts a version before it moves head_version; version 1 comes with its new project.
 CREATE FUNCTION check_version_is_next() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
   head integer := (SELECT head_version FROM projects WHERE workspace_id = NEW.workspace_id AND id = NEW.project_id);
