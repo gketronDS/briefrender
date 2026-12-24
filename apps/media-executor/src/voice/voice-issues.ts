@@ -6,6 +6,7 @@ export type VoiceIssueCode =
   | 'voice_file_invalid'
   | 'unknown_scene'
   | 'narration_changed'
+  | 'narration_without_audio'
   | 'clip_unsafe_path'
   | 'clip_outside_job_folder'
   | 'clip_missing'
@@ -59,6 +60,10 @@ export function unknownScene(sceneId: string): VoiceIssue {
 
 export function narrationChanged(sceneId: string): VoiceIssue {
   return sceneIssue('narration_changed', sceneId, `its narration has changed since its audio was made; ${RUN_VOICE_AGAIN}`);
+}
+
+export function narrationWithoutAudio(sceneId: string): VoiceIssue {
+  return sceneIssue('narration_without_audio', sceneId, `it has narration but no audio; ${RUN_VOICE_AGAIN}`);
 }
 
 export function clipUnsafePath(sceneId: string, file: string): VoiceIssue {

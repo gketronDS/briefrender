@@ -7,7 +7,8 @@ import { readFile, realpath, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { MAX_SCENE_AUDIO_MS } from '../../../../packages/contracts/src/render-manifest.ts';
-import type { VideoPlan } from '../../../../packages/contracts/src/video-plan.ts';
+import type { Scene, VideoPlan } from '../../../../packages/contracts/src/video-plan.ts';
+import { normalizeCaptionText } from '../../../../packages/render/src/captions.ts';
 import { isSafeRelativePath } from '../../../../packages/render/src/compile-manifest.ts';
 import { demuxerForClip } from '../../../../packages/render/src/ffmpeg/audio-steps.ts';
 import { MAX_SCENES } from '../../../../packages/render/src/render-issues.ts';
@@ -53,6 +54,10 @@ export type VoiceTrack =
 
 export function voiceFileText(entries: VoiceEntry[]): string {
   return JSON.stringify({ format: VOICE_FILE_FORMAT, scenes: entries }, null, 2) + '\n';
+}
+
+export function hasNarration(scene: Scene): boolean {
+  return normalizeCaptionText(scene.narration.text) !== '';
 }
 
 export function narrationSha256(narration: string): string {
@@ -187,6 +192,14 @@ export async function loadVoiceTrack(jobFolder: string, plan: VideoPlan): Promis
       found.push(checked.issue);
     } else {
       clips.set(entry.scene_id, checked.clip);
+    }
+  }
+  // The voice command writes an entry for every scene with narration, so a missing one means the
+  // plan or the file changed since. Refused, so that a video is never half-voiced by accident.
+  const listed = new Set(read.entries.map((entry) => entry.scene_id));
+  for (const scene of plan.scenes) {
+    if (hasNarration(scene) && !listed.has(scene.id)) {
+      found.push(issues.narrationWithoutAudio(scene.id));
     }
   }
   return found.length > 0 ? { status: 'refused', issues: found } : { status: 'ready', clips };

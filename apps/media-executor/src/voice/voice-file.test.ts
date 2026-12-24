@@ -15,7 +15,7 @@ const scratch = await mkdtemp(join(tmpdir(), 'briefrender-voice-file-test-'));
 after(() => rm(scratch, { recursive: true, force: true }));
 
 const sha256 = (data: string | Buffer): string => createHash('sha256').update(data).digest('hex');
-const plan = voicePlan([{ id: 'scn_01', text: 'Revenue climbs.' }, { id: 'scn_02', text: 'Costs fall.' }]);
+const plan = voicePlan([{ id: 'scn_01', text: 'Revenue climbs.' }, { id: 'scn_02', text: ' ' }]);
 const clipBytes = toneWav(440, 500);
 const goodEntry: VoiceEntry = {
   scene_id: 'scn_01',
@@ -56,7 +56,7 @@ test('no voice.json is absent', async () => {
   assert.deepStrictEqual(await loadVoiceTrack(await mkdtemp(join(scratch, 'none-')), plan), { status: 'absent' });
 });
 
-test('a matching entry gives the scene its clip; a scene without one is left out', async () => {
+test('a matching entry gives the scene its clip; a scene with no narration is left out', async () => {
   const track = await loadVoiceTrack(await jobWith(voiceJson(goodEntry)), plan);
   assert.ok(track.status === 'ready', JSON.stringify(track));
   assert.deepStrictEqual([...track.clips], [['scn_01', { path: 'voice/scn_01.wav', sha256: goodEntry.sha256, durationMs: 500 }]]);
@@ -72,6 +72,17 @@ test('a stale entry is refused and says to run voice again', async () => {
   assert.equal(await codeFor({ scene_id: 'scn_09' }), 'unknown_scene');
   assert.equal(await codeFor({ sha256: 'a'.repeat(64) }), 'clip_changed');
   assert.equal(await codeFor({ file: 'voice/gone.wav' }), 'clip_missing');
+});
+
+test('a scene with narration but no entry is refused, by name', async () => {
+  const sentence = (sceneId: string): string => `Scene "${sceneId}": it has narration but no audio; run the voice command again, or render with --no-voice.`;
+  // Words were added to a silent scene after the voice step.
+  const wordsAdded = voicePlan([{ id: 'scn_01', text: 'Revenue climbs.' }, { id: 'scn_02', text: 'Costs fall.' }]);
+  const partly = await loadVoiceTrack(await jobWith(voiceJson(goodEntry)), wordsAdded);
+  assert.deepStrictEqual(partly, { status: 'refused', issues: [{ code: 'narration_without_audio', sceneId: 'scn_02', message: sentence('scn_02') }] });
+  const empty = await loadVoiceTrack(await jobWith(voiceJson()), wordsAdded);
+  assert.ok(empty.status === 'refused');
+  assert.deepStrictEqual(empty.issues.map((issue) => issue.message), [sentence('scn_01'), sentence('scn_02')]);
 });
 
 test('a path that is not inside the job folder is refused', async () => {

@@ -19,14 +19,12 @@ import type { PictureSize } from '../../../packages/render/src/compile-manifest.
 import { DEFAULT_ENCODER_SETTINGS, OUTPUT_SIZES } from '../../../packages/render/src/ffmpeg/run-plan.ts';
 import type { OutputSizeName } from '../../../packages/render/src/ffmpeg/run-plan.ts';
 import { CAPTION_FONT_PATH, loadCaptionFontMetrics } from '../../../packages/render/src/font-metrics.ts';
-import type { SceneClip } from '../../../packages/render/src/scene-timing.ts';
 import { toSrt, toWebVtt } from '../../../packages/render/src/sidecars.ts';
 import { exportVideo } from '../../media-executor/src/ffmpeg-export.ts';
 import type { ExportResult } from '../../media-executor/src/ffmpeg-export.ts';
 import type { FfmpegTools } from '../../media-executor/src/ffmpeg-tools.ts';
 import { writeFileAtomically } from '../../media-executor/src/job-files.ts';
 import { readPngSize } from '../../media-executor/src/slide-images.ts';
-import { hasNarration } from '../../media-executor/src/voice/produce-voice.ts';
 import { loadVoiceTrack } from '../../media-executor/src/voice/voice-file.ts';
 import type { VoiceTrack } from '../../media-executor/src/voice/voice-file.ts';
 import type { CliIo } from './cli.ts';
@@ -200,15 +198,6 @@ function manifestLines(manifest: RenderManifest, folder: string): string[] {
   ];
 }
 
-// How many of the spoken scenes have audio. A scene left silent is said out loud here, since the
-// video alone would not show whether that was meant.
-function voiceLine(plan: VideoPlan, clips: ReadonlyMap<string, SceneClip>): string {
-  const narrated = plan.scenes.filter(hasNarration);
-  const spokenCount = narrated.filter((scene) => clips.has(scene.id)).length;
-  const silentNote = spokenCount < narrated.length ? '; the others are silent for their planned length' : '';
-  return `Voice: ${spokenCount} of ${narrated.length} scenes with narration have audio${silentNote}`;
-}
-
 function printRefusal(io: CliIo, issues: { message: string }[]): void {
   io.stderr.write(`Cannot render: ${issues.length} problem(s) found. Nothing was written.\n`);
   for (const issue of issues) {
@@ -275,7 +264,7 @@ export async function runRenderCommand(argv: string[], io: CliIo, options: { too
     io.stdout.write(`${line}\n`);
   }
   if (clips !== undefined) {
-    io.stdout.write(`${voiceLine(plan, clips)}\n`);
+    io.stdout.write(`Voice: ${clips.size} scenes have audio\n`);
   }
 
   const size = OUTPUT_SIZES[args.size];
