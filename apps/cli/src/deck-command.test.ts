@@ -42,7 +42,7 @@ test('deck writes the .pptx and deck-facts.json, and decompose links back to eve
   const facts = parseDeckFacts(JSON.parse(await readFile(join(folder, 'deck-facts.json'), 'utf8')));
   const linked = linkFactsToDeck(read, facts);
   assert.ok(linked.status === 'linked');
-  assert.deepEqual(linked.factIdsByElementId.get(read.units[1]?.element_ids[2] as string), ['f_retry', 'f_merged_count']);
+  assert.deepEqual(linked.factIdsByElementId.get(read.units[1]?.element_ids[2] as string), ['f_merged_count', 'f_refunds']);
 });
 
 test('a brand changes the deck, and a second run replaces the files', async () => {
@@ -148,6 +148,23 @@ test('the brief is never overwritten by the output', async () => {
   assert.equal(run.exitCode, 1);
   assert.match(run.stderr, /would replace an input file/);
   assert.deepEqual(await readFile(briefPath), await readFile(SAMPLE_BRIEF));
+});
+
+test('the sample brief follows the guide: its headings, kickers and subtitle claim nothing', async () => {
+  const brief = JSON.parse(await readFile(SAMPLE_BRIEF, 'utf8'));
+  const untraced = [brief.subtitle, ...brief.slides.flatMap((slide: { heading: string; kicker?: string }) => [slide.heading, slide.kicker ?? ''])];
+  for (const text of untraced) {
+    // Figures, counts and results belong in points, which cite facts.
+    assert.doesNotMatch(text, /\d|\b(one|two|three|four|five|faster|recover|merged|gives up)\b/i);
+  }
+  // Every fact of the sample is used by some claim, so nothing was lost by moving claims.
+  const cited = new Set(JSON.stringify(brief.slides).match(/f_[a-z_]+/g));
+  assert.deepEqual([...cited].sort(), brief.facts.map((fact: { id: string }) => fact.id).sort());
+
+  const guide = await readFile(new URL('../../../docs/brief-to-deck.md', import.meta.url), 'utf8');
+  const firstParagraph = guide.split('\n\n')[1] ?? '';
+  assert.match(firstParagraph, /every point, chart and code block/i);
+  assert.match(firstParagraph, /headings, kickers and the subtitle/i);
 });
 
 test('the example in docs/brief-to-deck.md is the sample brief', async () => {
