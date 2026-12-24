@@ -87,12 +87,19 @@ function readDocument<T>(fileName: string, json: unknown, parse: (raw: unknown) 
   if (isNestedTooDeeply(json)) {
     throw new Refused('invalid_document', `${fileName} is nested more than ${MAX_NESTING} levels deep, so it cannot be saved.`);
   }
+  if (!isObject(json)) {
+    throw new Refused('invalid_document', `${fileName} does not hold a JSON object, so it cannot be saved.`);
+  }
   try {
     return parse(json);
   } catch (error) {
     const place = error instanceof z.ZodError ? error.issues[0].path.join('.') : 'schema_version';
     throw new Refused('invalid_document', `${fileName} does not have the expected shape; the first problem is at ${printable(place)}.`);
   }
+}
+
+function isObject(json: unknown): boolean {
+  return typeof json === 'object' && json !== null && !Array.isArray(json);
 }
 
 function checkPlan(plan: VideoPlan, deck: Deck): void {

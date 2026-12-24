@@ -74,7 +74,8 @@ export function withoutPostgresSettings(env: NodeJS.ProcessEnv): NodeJS.ProcessE
 
 export async function startTestCluster(programs: string): Promise<TestCluster> {
   const serverUser = await userForServer();
-  // Directly under /tmp: a socket path must be short, and macOS's own temporary folder is long.
+  // A short fixed path on purpose, and not the system's temporary folder: a socket path may have
+  // only about 100 characters, and macOS's own temporary folder uses up half of that.
   // mkdtemp makes the folder with mode 0700, which matters: the cluster trusts every connection.
   const folder = await mkdtemp('/tmp/briefrender-pg-');
   const dataFolder = join(folder, 'data');

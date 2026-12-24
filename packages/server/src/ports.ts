@@ -29,6 +29,8 @@ export interface ObjectStore {
   putFile(object: StoredObject, sourcePath: string): Promise<void>;
   // Checks the bytes on the way out, and leaves no file behind when they are wrong.
   getFile(object: StoredObject, destinationPath: string): Promise<void>;
+  // Whether a file of the right size is there. It does not read the bytes, so it also says true
+  // for a damaged file of that size; only getFile finds that out.
   has(object: StoredObject): Promise<boolean>;
 }
 

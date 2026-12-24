@@ -42,6 +42,13 @@ test('a plan for another deck, a wrong shape and a missing file are refused', ()
   assert.match(refusal({ files: [] }), /^file_missing: /);
 });
 
+test('a document that is not an object is refused in words that say so', () => {
+  for (const deckJson of [null, [], 'deck', 3]) {
+    assert.equal(refusal({ deckJson }), 'invalid_document: deck.json does not hold a JSON object, so it cannot be saved.');
+  }
+  assert.equal(refusal({ planJson: [] }), 'invalid_document: plan.json does not hold a JSON object, so it cannot be saved.');
+});
+
 test('hostile text is one plain sentence', () => {
   assert.match(refusal({ deckJson: sampleDeck({ extra: nested(10_000) }) }), /^invalid_document: deck\.json is nested more than 200 levels deep/);
   assert.match(refusal({ planJson: samplePlan({ extra: nested(10_000) }) }), /^invalid_document: plan\.json is nested/);
