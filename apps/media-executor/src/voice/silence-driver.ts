@@ -26,5 +26,5 @@ async function writeSilence(request: VoiceRequest): Promise<VoiceClipResult> {
 }
 
 export function silenceDriver(): VoiceDriver {
-  return { name: 'silence', voice: null, produce: writeSilence };
+  return { name: 'silence', voice: null, findsExistingFile: false, produce: writeSilence };
 }

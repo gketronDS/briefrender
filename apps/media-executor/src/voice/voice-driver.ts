@@ -24,6 +24,9 @@ export interface VoiceDriver {
   name: VoiceDriverName;
   // The voice name recorded in voice.json, or null when the driver has no choice of voice.
   voice: string | null;
+  // True when produce only looks for a file the user made. Looking is free, so it is done for
+  // every scene on every run: a second recording may have appeared since.
+  findsExistingFile: boolean;
   // Makes or finds one scene's audio file, and gives its path relative to the job folder.
   produce(request: VoiceRequest): Promise<VoiceClipResult>;
 }

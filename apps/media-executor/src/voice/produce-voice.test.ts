@@ -197,6 +197,18 @@ test('two clips for one scene are refused rather than chosen between', async () 
   assert.equal(found[0]?.message, 'Scene "scn_01": more than one audio file was supplied (voice/scn_01.wav, voice/scn_01.mp3); keep one.');
 });
 
+test('a second recording for a scene already recorded is refused, not passed over', async () => {
+  const jobFolder = await newJob();
+  const onePlan = voicePlan([{ id: 'scn_01', text: 'Hi.' }]);
+  await mkdir(join(jobFolder, 'voice'));
+  await writeFile(join(jobFolder, 'voice/scn_01.wav'), toneWav(440, 500));
+  assert.deepStrictEqual(counts(await produceVoice({ jobFolder, plan: onePlan, driver: filesDriver() })), [1, 0]);
+  assert.deepStrictEqual(counts(await produceVoice({ jobFolder, plan: onePlan, driver: filesDriver() })), [0, 1]);
+  await writeFile(join(jobFolder, 'voice/scn_01.m4a'), 'a new take');
+  const found = issues(await produceVoice({ jobFolder, plan: onePlan, driver: filesDriver() }));
+  assert.deepStrictEqual(found.map((issue) => issue.message), ['Scene "scn_01": more than one audio file was supplied (voice/scn_01.wav, voice/scn_01.m4a); keep one.']);
+});
+
 async function codesFor(badPlan: VideoPlan): Promise<string[]> {
   return issues(await produceVoice({ jobFolder: await newJob(), plan: badPlan, driver: silenceDriver() })).map((issue) => issue.code);
 }

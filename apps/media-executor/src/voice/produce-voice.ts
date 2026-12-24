@@ -8,7 +8,7 @@ import { MAX_SCENES } from '../../../../packages/render/src/render-issues.ts';
 import { movesFitAudio } from '../../../../packages/render/src/scene-timing.ts';
 import { writeFileAtomically } from '../job-files.ts';
 import { measureClip } from './measure-clip.ts';
-import type { VoiceDriver } from './voice-driver.ts';
+import type { VoiceClipResult, VoiceDriver } from './voice-driver.ts';
 import { hasNarration, inspectClip, narrationSha256, readVoiceEntries, VOICE_FILE, voiceFileText } from './voice-file.ts';
 import type { VoiceEntry } from './voice-file.ts';
 import * as issues from './voice-issues.ts';
@@ -69,9 +69,30 @@ async function isStillRight(entry: VoiceEntry, scene: Scene, driver: VoiceDriver
   return 'sha256' in inspected && inspected.sha256 === entry.sha256;
 }
 
+function askDriver(scene: Scene, driver: VoiceDriver, realJobFolder: string): Promise<VoiceClipResult> {
+  return driver.produce({ sceneId: scene.id, narration: scene.narration.text, plannedSeconds: scene.duration, realJobFolder });
+}
+
+// The entry of a scene that can be left alone, null when its audio must be made or measured
+// again, or the driver's refusal.
+async function keptEntry(before: VoiceEntry | undefined, scene: Scene, driver: VoiceDriver, realJobFolder: string): Promise<{ entry: VoiceEntry } | { issue: VoiceIssue } | null> {
+  if (before === undefined || !(await isStillRight(before, scene, driver, realJobFolder))) {
+    return null;
+  }
+  if (driver.findsExistingFile) {
+    const looked = await askDriver(scene, driver, realJobFolder);
+    if (looked.status === 'refused') {
+      return { issue: looked.issue };
+    }
+    if (looked.file !== before.file) {
+      return null;
+    }
+  }
+  return { entry: before };
+}
+
 async function makeEntry(scene: Scene, driver: VoiceDriver, realJobFolder: string, ffprobe: string): Promise<{ entry: VoiceEntry } | { issue: VoiceIssue }> {
-  const narration = scene.narration.text;
-  const produced = await driver.produce({ sceneId: scene.id, narration, plannedSeconds: scene.duration, realJobFolder });
+  const produced = await askDriver(scene, driver, realJobFolder);
   if (produced.status === 'refused') {
     return { issue: produced.issue };
   }
@@ -90,7 +111,7 @@ async function makeEntry(scene: Scene, driver: VoiceDriver, realJobFolder: strin
     duration_ms: measured.durationMs,
     driver: driver.name,
     voice: driver.voice,
-    narration_sha256: narrationSha256(narration),
+    narration_sha256: narrationSha256(scene.narration.text),
     ...(measured.mayBeDamaged ? { maybe_damaged: true as const } : {}),
   };
   return { entry };
@@ -111,9 +132,8 @@ export async function produceVoice(run: VoiceRun): Promise<VoiceRunResult> {
   const found: VoiceIssue[] = [];
   let keptCount = 0;
   for (const scene of narrated) {
-    const before = earlier.get(scene.id);
-    const isKept = before !== undefined && (await isStillRight(before, scene, driver, realJobFolder));
-    const result = isKept ? { entry: before } : await makeEntry(scene, driver, realJobFolder, run.ffprobe ?? 'ffprobe');
+    const kept = await keptEntry(earlier.get(scene.id), scene, driver, realJobFolder);
+    const result = kept ?? await makeEntry(scene, driver, realJobFolder, run.ffprobe ?? 'ffprobe');
     if ('issue' in result) {
       found.push(result.issue);
       // An issue of no one scene (a missing program) would only repeat for the others.
@@ -127,7 +147,7 @@ export async function produceVoice(run: VoiceRun): Promise<VoiceRunResult> {
       continue;
     }
     entries.push(result.entry);
-    if (isKept) {
+    if (kept !== null) {
       keptCount += 1;
     }
   }
