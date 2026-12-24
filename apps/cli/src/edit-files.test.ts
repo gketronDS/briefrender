@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { chmod, mkdir, mkdtemp, rm, stat, truncate, writeFile } from 'node:fs/promises';
+import { chmod, link, mkdir, mkdtemp, readFile, rm, stat, truncate, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -64,6 +64,17 @@ test('replacing plan.json keeps its permissions', async () => {
     assert.equal(await replacePlanFile(folder, 'old', 'old'), null);
     assert.equal((await stat(path)).mode & 0o777, mode);
   }
+});
+
+test('plan.json is replaced by a rename, never written in place', async () => {
+  const folder = await folderWithPlan('old');
+  // A second name for the same file: it shows any write into the file, and keeps the old text
+  // when the name plan.json moves to a new file.
+  const secondName = join(folder, 'second-name');
+  await link(join(folder, 'plan.json'), secondName);
+  assert.equal(await replacePlanFile(folder, 'old', 'new'), null);
+  assert.equal(await readFile(join(folder, 'plan.json'), 'utf8'), 'new');
+  assert.equal(await readFile(secondName, 'utf8'), 'old');
 });
 
 test('every refusal to write the plan has a typed code', async () => {
