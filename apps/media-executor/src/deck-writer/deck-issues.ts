@@ -5,6 +5,7 @@ import type { BriefIssue } from '../../../../packages/contracts/src/brief.ts';
 export type DeckIssueCode =
   | 'brand_unreadable'
   | 'invalid_brand'
+  | 'low_contrast'
   | 'unsupported_font'
   | 'unsafe_logo_path'
   | 'logo_unreadable'

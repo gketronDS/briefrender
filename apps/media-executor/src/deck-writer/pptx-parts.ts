@@ -3,6 +3,7 @@
 // theme colours, and the logo is drawn by the master, so it is on every slide without being a
 // shape of any slide (the deck reader would otherwise list it once per slide).
 import type { Brand, BrandColors, Logo } from './brand.ts';
+import { mixColors } from './colors.ts';
 import { fontFamilyOf, LOGO_BOX, SLIDE_HEIGHT_PT, SLIDE_WIDTH_PT } from './layout.ts';
 import type { Box, RectangleShape, ShapeColor, SlideShape, TextShape } from './layout.ts';
 import type { ZipEntry } from './zip-writer.ts';
@@ -199,17 +200,6 @@ function themeColors(colors: BrandColors): string {
     ['hlink', accent], ['folHlink', muted],
   ];
   return slots.map(([slot, color]) => `<a:${slot}><a:srgbClr val="${color.slice(1).toUpperCase()}"/></a:${slot}>`).join('');
-}
-
-// `share` of `added` mixed into `base`, both #RRGGBB.
-function mixColors(base: string, added: string, share: number): string {
-  const channels = [1, 3, 5].map((start) => {
-    const baseChannel = Number.parseInt(base.slice(start, start + 2), 16);
-    const addedChannel = Number.parseInt(added.slice(start, start + 2), 16);
-    const mixed = Math.round(baseChannel * (1 - share) + addedChannel * share);
-    return mixed.toString(16).padStart(2, '0');
-  });
-  return `#${channels.join('')}`;
 }
 
 // --- the package -----------------------------------------------------------------------------

@@ -6,6 +6,7 @@ import { crc32 } from 'node:zlib';
 import { z } from 'zod';
 import { printable } from '../../../../packages/contracts/src/brief.ts';
 import { readPngSize } from '../slide-images.ts';
+import { contrastRatio } from './colors.ts';
 import type { DeckIssue, DeckIssueCode } from './deck-issues.ts';
 import { fileErrorCode, readFileSafely } from './safe-file.ts';
 import type { FileReading } from './safe-file.ts';
@@ -38,6 +39,10 @@ const MAX_BRAND_BYTES = 100_000;
 const MAX_LOGO_BYTES = 1_000_000;
 // A small file can unpack to an enormous picture; LibreOffice would have to hold it in memory.
 const MAX_LOGO_SIDE_PX = 4000;
+
+// WCAG 2 asks for a contrast of at least 3 for large text. The text, accent and muted colours
+// all colour some text (points, kickers and labels), so each must meet it.
+const MIN_CONTRAST = 3;
 
 export const DEFAULT_BRAND: Brand = {
   name: 'Briefrender',
@@ -74,6 +79,10 @@ export async function loadBrand(brandPath: string): Promise<BrandLoading> {
   }
 
   const file = parsed.data;
+  const contrastProblems = contrastIssues(file.colors);
+  if (contrastProblems.length > 0) {
+    return { status: 'refused', issues: contrastProblems };
+  }
   if (!isSupportedFamily(file.font_family)) {
     const message = `The brand's font ${printable(file.font_family)} is not one of the fonts this command can measure: ${supportedFamilies().join(', ')}.`;
     return refused('unsupported_font', message);
@@ -94,6 +103,22 @@ function shapeIssue(issue: z.core.$ZodIssue): DeckIssue {
   const place = issue.path.length === 0 ? 'its top level' : issue.path.join('.');
   const problem = issue.code === 'unrecognized_keys' ? `unknown field ${printable(issue.keys[0] ?? '')}` : issue.message;
   return { code: 'invalid_brand', message: `The brand file is not valid at ${place}: ${problem}.` };
+}
+
+function contrastIssues(colors: BrandColors): DeckIssue[] {
+  const issues: DeckIssue[] = [];
+  for (const name of ['text', 'accent', 'muted'] as const) {
+    const contrast = contrastRatio(colors[name], colors.background);
+    if (contrast < MIN_CONTRAST) {
+      // Cut, not rounded, so 2.98 is not printed as "3.0, and at least 3 is needed".
+      const shownContrast = (Math.floor(contrast * 10) / 10).toFixed(1);
+      const message =
+        `The brand's ${name} colour ${colors[name]} cannot be read on its background ${colors.background}: ` +
+        `the contrast is ${shownContrast}, and at least ${MIN_CONTRAST} is needed.`;
+      issues.push({ code: 'low_contrast', message });
+    }
+  }
+  return issues;
 }
 
 function readingProblem(reading: Extract<FileReading, { status: 'failed' }>, limit: string): string {
