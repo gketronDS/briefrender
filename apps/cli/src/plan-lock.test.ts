@@ -10,6 +10,9 @@ import { parseVideoPlan } from '../../../packages/contracts/src/video-plan.ts';
 import { readInputDeck, readReferenceRun } from '../../orchestrator/director/testing/reference-runs.ts';
 import { withPlanLock } from './plan-lock.ts';
 
+// Everything awaited at the top comes before the first test: once the registered tests are done,
+// `after` removes the folder, even if the file is still waiting to register more.
+const startPlan = parseVideoPlan((await readReferenceRun('basic-shapes', 'standard')).video_plan);
 const folder = await mkdtemp(join(tmpdir(), 'briefrender-plan-lock-test-'));
 after(() => rm(folder, { recursive: true, force: true }));
 const lockPath = join(folder, 'plan.json.lock');
@@ -39,8 +42,6 @@ test('a folder that cannot hold the lock is refused', async () => {
 });
 
 // ── Real processes ───────────────────────────────────────────────────────────
-
-const startPlan = parseVideoPlan((await readReferenceRun('basic-shapes', 'standard')).video_plan);
 
 // Says "ready", waits for a line, then edits. With "hold" it waits again in the middle of the
 // edit, for a line that never comes.
