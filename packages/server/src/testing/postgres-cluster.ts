@@ -7,7 +7,7 @@ import { promisify } from 'node:util';
 
 const run = promisify(execFile);
 
-const NEEDED_PROGRAMS = ['initdb', 'pg_ctl', 'postgres', 'psql'];
+const NEEDED_PROGRAMS = ['initdb', 'pg_ctl', 'postgres', 'psql', 'createdb', 'dropdb'];
 const INSTALL_ADVICE = 'install PostgreSQL 16 (Homebrew: postgresql@16, Debian and Ubuntu: postgresql-16) or set BRIEFRENDER_PG_BIN to the folder that holds them.';
 // Homebrew does not put a versioned PostgreSQL on the PATH, and neither does Debian.
 const COMMON_FOLDERS = [
