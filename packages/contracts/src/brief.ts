@@ -4,6 +4,7 @@
 // string and list has a limit. Limits on what fits on a slide depend on the brand's font
 // and are checked by the deck writer, before anything is written.
 import { z } from 'zod';
+import { findInexactNumbers } from './exact-numbers.ts';
 
 export const BRIEF_SCHEMA_VERSION = 1;
 // 200 facts and 20 slides at their longest come to well under half of this.
@@ -21,7 +22,8 @@ export type BriefIssueCode =
   | 'claim_without_fact'
   | 'subtitle_without_title_slide'
   | 'chart_length_mismatch'
-  | 'negative_chart_value';
+  | 'negative_chart_value'
+  | 'number_not_exact';
 
 export interface BriefIssue {
   code: BriefIssueCode;
@@ -186,19 +188,31 @@ export type Brief = z.output<typeof BriefSchema>;
 
 // --- reading -------------------------------------------------------------------------
 
-// The file's bytes to a Brief: size first, then JSON, then the rules of parseBrief.
+// The file's bytes to a Brief: size first, then JSON, then the rules of parseBrief, and last
+// that no number changed on the way in (which only the text can show).
 export function readBrief(bytes: Uint8Array): BriefReading {
   if (bytes.length > MAX_BRIEF_BYTES) {
     return refused({ code: 'brief_too_large', message: `The brief is larger than ${MAX_BRIEF_BYTES / 1_000_000} MB.` });
   }
   let raw: unknown;
+  let jsonText: string;
   try {
-    const jsonText = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    jsonText = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
     raw = JSON.parse(jsonText);
   } catch {
     return refused({ code: 'not_json', message: 'The brief is not valid JSON text in UTF-8.' });
   }
-  return parseBrief(raw);
+  const reading = parseBrief(raw);
+  const inexactNumbers = reading.status === 'valid' ? findInexactNumbers(jsonText) : [];
+  if (inexactNumbers.length === 0) {
+    return reading;
+  }
+  const issues = inexactNumbers.map(({ written, read }): BriefIssue => {
+    const shownAsWritten = printable(written).slice(1, -1);
+    const message = `The number ${shownAsWritten} cannot be kept exactly (it would read ${read}); round it, or give it as text.`;
+    return { code: 'number_not_exact', message };
+  });
+  return { status: 'refused', issues };
 }
 
 // Checks the shape first. Only a brief with the right shape is checked for how its slides

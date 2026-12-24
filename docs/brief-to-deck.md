@@ -38,6 +38,8 @@ The command records sources; it does not check that they are true.
 
 Every point, chart and code block must cite at least one fact. Headings, kickers and the subtitle cite none, so keep claims out of them or repeat the claim in a point.
 
+Numbers are shown in their shortest form, without grouping: `2.50` is shown as `2.5`, `1250000` as `1250000`, and `0.0000001` as `1e-7`. Chart values are always numbers, so put a rounded or formatted figure in a point's text. A fact's `value` may be text, which is kept as written (`"2.50"`). A number that cannot be kept exactly is refused: one with more than about 15 digits, or a whole number beyond 9007199254740991.
+
 Text sizes are fixed. Text that would not fit is refused, never shrunk, and so is a character the font cannot draw (emoji and scripts other than Latin, Greek and Cyrillic). The bottom 15 % of every slide stays empty, because the video draws captions there.
 
 ### Example: a week of pull requests

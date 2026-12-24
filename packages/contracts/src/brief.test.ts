@@ -172,6 +172,41 @@ test('readBrief refuses a 10 MB file before parsing it, and text that is not JSO
   assert.equal(readBrief(Buffer.from(JSON.stringify(validBrief()))).status, 'valid');
 });
 
+// The brief as JSON text, with `number` written exactly as given.
+function briefTextWith(place: 'fact value' | 'chart value', number: string): Uint8Array {
+  const brief = validBrief();
+  if (place === 'fact value') {
+    (brief.facts[0] as { value: unknown }).value = 'NUMBER';
+  } else {
+    brief.slides[2] = { kind: 'chart', heading: 'T', chart: { categories: ['a', 'b'], values: ['NUMBER', 1], fact_ids: ['f2'] } };
+  }
+  return Buffer.from(JSON.stringify(brief).replace('"NUMBER"', number));
+}
+
+test('a number that would change when it is read is refused', () => {
+  const cases: ['fact value' | 'chart value', string, string][] = [
+    ['fact value', '9007199254740993', '9007199254740992'],
+    ['fact value', '9007199254740992', '9007199254740992'],
+    ['fact value', '0.1000000000000000055', '0.1'],
+    ['chart value', '999999999999999.95', '1000000000000000'],
+    ['chart value', '1e-400', '0'],
+  ];
+  for (const [place, written, shown] of cases) {
+    const reading = readBrief(briefTextWith(place, written));
+    assert.ok(reading.status === 'refused', written);
+    const message = `The number ${written} cannot be kept exactly (it would read ${shown}); round it, or give it as text.`;
+    assert.deepEqual(reading.issues, [{ code: 'number_not_exact', message }]);
+  }
+});
+
+test('a number that keeps its value is accepted, however it is written', () => {
+  for (const written of ['2.50', '-0.10', '0', '0.000', '1e3', '1.5E+3', '120e-2', '0.0000001', '9007199254740991', '480']) {
+    assert.equal(readBrief(briefTextWith('fact value', written)).status, 'valid', written);
+  }
+  const longNumber = readBrief(briefTextWith('fact value', `0.${'0'.repeat(400_000)}1`));
+  assert.equal(longNumber.status === 'refused' && longNumber.issues[0]?.code, 'number_not_exact');
+});
+
 test('printable shows file text on one line, escaped and shortened', () => {
   assert.equal(printable('a"b\n'), '"a\\"b\\n"');
   assert.equal(printable('\u001b[31m\u009b\u202e'), '"\\u001b[31m\\u009b\\u202e"');
