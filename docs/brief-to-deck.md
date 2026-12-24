@@ -153,5 +153,6 @@ It matches on the shape id stored in the file, which `decompose` reports as `sou
 
 ## Limits
 
+- `plan` does not yet cite most of these texts. It offers a text to the narration as evidence only when the text's box covers at least 22.5 % of the slide, and headings, points and chart numbers are smaller than that. Their words still reach the model as context, but the narration's `evidence_refs` stay empty for them. The link from elements to facts is not affected.
 - The files were read with LibreOffice 24.2 only. They have not been opened in PowerPoint or Keynote.
 - The same brief and brand give a byte-identical deck on the same Node version. Another version's zlib may compress differently.
