@@ -112,5 +112,5 @@ test('a collection that needs more requests than GitHub still allows is refused 
   client.checkAllowance(1_000); // Nothing is known before the first reply.
   await client.get('/pulls');
   client.checkAllowance(58);
-  assert.throws(() => client.checkAllowance(60), { code: 'allowance_too_small', message: /at least 60 requests, but GitHub allows only 58 more until 2026-04-01 14:05 UTC/ });
+  assert.throws(() => client.checkAllowance(60), { code: 'allowance_too_small', message: /can need up to 60 requests, but GitHub allows only 58 more until 2026-04-01 14:05 UTC/ });
 });
