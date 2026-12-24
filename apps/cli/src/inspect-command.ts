@@ -5,6 +5,7 @@
 // says how much it left out.
 // See docs/editing-a-plan.md.
 import { posix } from 'node:path';
+import { Writable } from 'node:stream';
 import { parseArgs } from 'node:util';
 import type { BBox, Deck, SourceUnit } from '../../../packages/contracts/src/deck.ts';
 import type { Scene, VideoPlan } from '../../../packages/contracts/src/video-plan.ts';
@@ -12,6 +13,7 @@ import { elementEvidence, findDeckElement } from '../../orchestrator/director/de
 import { clipped, printableJson, printableLine } from '../../orchestrator/director/printable-text.ts';
 import type { CliIo } from './cli.ts';
 import { readDeckFile, readPlanFile } from './edit-files.ts';
+import { writeUnlessReaderGone } from './output-drain.ts';
 
 export const INSPECT_USAGE_LINE = 'Usage: npm run cli -- inspect <folder> [--json]';
 
@@ -26,6 +28,8 @@ const TEXT_LENGTH = 80;
 const NARRATION_LENGTH = 4_000;
 const MAX_EVIDENCE_PER_ELEMENT = 20;
 const MAX_IDS_PER_SCENE = 100;
+// For the slides, and again for the plan, so a large deck never hides the plan.
+const MAX_SECTION_LENGTH = 100_000;
 
 // The report, in the shape and with the key names --json prints.
 interface ElementReport {
@@ -235,12 +239,24 @@ function planLines(plan: PlanReport | null): string[] {
   return [...lines, ...plan.scenes.flatMap(sceneLines)];
 }
 
+// The first lines, up to MAX_SECTION_LENGTH characters in all, and a last line that counts the rest.
+function boundedLines(lines: string[], subject: string): string[] {
+  let length = 0;
+  const firstLeftOut = lines.findIndex((line) => {
+    length += line.length;
+    return length > MAX_SECTION_LENGTH;
+  });
+  if (firstLeftOut === -1) {
+    return lines;
+  }
+  const leftOutCount = lines.length - firstLeftOut;
+  return [...lines.slice(0, firstLeftOut), `and ${leftOutCount} more lines about the ${subject}; use --json for everything`];
+}
+
 function reportText(report: FolderReport): string {
-  const lines = [
-    `Deck ${printableLine(report.deck_id)}: ${report.units.length} slides`,
-    ...report.units.flatMap(unitLines),
-    ...planLines(report.plan),
-  ];
+  const deckLine = `Deck ${printableLine(report.deck_id)}: ${report.units.length} slides`;
+  const slideLines = [deckLine, ...report.units.flatMap(unitLines)];
+  const lines = [...boundedLines(slideLines, 'slides'), ...boundedLines(planLines(report.plan), 'plan')];
   return lines.map((line) => `${line}\n`).join('');
 }
 
@@ -258,6 +274,33 @@ function parseInspectArguments(argv: string[]): { folder: string; json: boolean 
   } catch {
     return null;
   }
+}
+
+interface OutputIssue {
+  code: 'json_too_long' | 'output_unwritable';
+  message: string;
+}
+
+// A JavaScript string can hold about 500 MB; JSON.stringify throws a RangeError past that.
+function reportJson(report: FolderReport): string | OutputIssue {
+  try {
+    return `${printableJson(report, 2)}\n`;
+  } catch (error) {
+    if (error instanceof RangeError) {
+      return { code: 'json_too_long', message: 'Cannot inspect: the JSON is too long to print; leave out --json.' };
+    }
+    throw error;
+  }
+}
+
+// The real stdout is a stream, whose reader can go away; the tests' stand-in only collects text.
+async function writeOutput(stdout: CliIo['stdout'], output: string): Promise<OutputIssue | null> {
+  if (!(stdout instanceof Writable)) {
+    stdout.write(output);
+    return null;
+  }
+  const error = await writeUnlessReaderGone(stdout, output);
+  return error === null ? null : { code: 'output_unwritable', message: `Cannot write output: ${printableLine(error.message)}` };
 }
 
 export async function runInspectCommand(argv: string[], io: CliIo): Promise<number> {
@@ -279,6 +322,11 @@ export async function runInspectCommand(argv: string[], io: CliIo): Promise<numb
   }
 
   const report = await folderReport(deckRead.value, planRead.ok ? planRead.value : null);
-  io.stdout.write(args.json ? `${printableJson(report, 2)}\n` : reportText(report));
+  const output = args.json ? reportJson(report) : reportText(report);
+  const issue = typeof output === 'string' ? await writeOutput(io.stdout, output) : output;
+  if (issue !== null) {
+    io.stderr.write(`${issue.message}\n`);
+    return EXIT_FAILED;
+  }
   return EXIT_OK;
 }

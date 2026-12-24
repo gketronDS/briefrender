@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -157,6 +159,39 @@ test('--json gives every id in full, and the text form counts what it leaves out
   assert.match(text, /, features [^\n]* and 30 more\n/);
   assert.match(text, /\n {2}cites [^\n]* and 30 more\n/);
   assert.match(text, /\n {2}narration "[^\n]*…" and 1000 more characters\n/);
+});
+
+// 3,000 slides with every element of the fixture deck: several megabytes of JSON.
+async function bigJobFolder(): Promise<string> {
+  const allIds = Object.keys(deck.elements);
+  const units = Array.from({ length: 3_000 }, (_, index) => ({ ...(deck.units[0] as Deck['units'][number]), id: `unit_${index}`, element_ids: allIds }));
+  return jobFolder({ ...deck, units }, plan);
+}
+
+test('the text form is bounded in all, says what it left out, and still shows the plan', async () => {
+  const folder = await bigJobFolder();
+  const text = (await inspect([folder])).stdout;
+  assert.ok(text.length < 250_000, `${text.length}`);
+  assert.match(text, /\nand \d+ more lines about the slides; use --json for everything\n/);
+  assert.match(text, /\nPlan plan_parity: revision 0, 3 scenes/);
+  const report = JSON.parse((await inspect([folder, '--json'])).stdout);
+  assert.equal(report.units.length, 3_000);
+});
+
+test('a reader that stops early, as head does, ends the command quietly', { timeout: 60_000 }, async () => {
+  const folder = await bigJobFolder();
+  const script = join(scratch, 'inspect.mjs');
+  const commandUrl = new URL('./inspect-command.ts', import.meta.url).href;
+  await writeFile(script, `import { runInspectCommand } from ${JSON.stringify(commandUrl)};\nprocess.exitCode = await runInspectCommand(process.argv.slice(2), process);\n`);
+  for (const flags of [[], ['--json']]) {
+    const child = spawn(process.execPath, [script, folder, ...flags], { stdio: ['ignore', 'pipe', 'pipe'] });
+    let stderr = '';
+    child.stderr.on('data', (chunk) => (stderr += chunk));
+    child.stdout.once('data', () => child.stdout.destroy());
+    const [exitCode] = await once(child, 'close');
+    assert.equal(stderr, '');
+    assert.equal(exitCode, 0);
+  }
 });
 
 test('a missing or broken deck or plan is one sentence', async () => {
