@@ -4,8 +4,11 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { SpanStatusCode } from '@opentelemetry/api';
 import { InMemorySpanExporter, NodeTracerProvider, SimpleSpanProcessor } from '@opentelemetry/sdk-trace-node';
 import type { ReadableSpan } from '@opentelemetry/sdk-trace-node';
+import { withBudgetGuard } from './budget-guard.ts';
+import { GatewayError } from './model-gateway.ts';
 import type { JsonRequest, ModelGateway, ModelReply, TextRequest, TokenUsage } from './model-gateway.ts';
 import { withReplyCache } from './reply-cache.ts';
 import { withTracing } from './tracing.ts';
@@ -22,9 +25,10 @@ const TEXT_REQUEST: TextRequest = {
   prompt: PROMPT,
 };
 
-// A gateway that answers every request.
-function fakeGateway(): ModelGateway {
+// A gateway that answers every request, or fails every request with `failure`.
+function fakeGateway(failure?: Error): ModelGateway {
   function answer<T>(value: T): ModelReply<T> {
+    if (failure !== undefined) throw failure;
     return { value, usage: USAGE, fromCache: false };
   }
   return {
@@ -90,6 +94,49 @@ test('a reply from the cache is traced too, at no cost', async () => {
   } finally {
     await rm(cacheFolder, { recursive: true, force: true });
   }
+});
+
+test('a failed request is rethrown unchanged and traced with its code, not its message', async () => {
+  const { tracer, spans } = memoryTracer();
+  const failure = new GatewayError('provider_error', 'Secret message', { requestLabel: 'el_1_2' });
+
+  await assert.rejects(withTracing(fakeGateway(failure), tracer).sendText(TEXT_REQUEST), (error) => error === failure);
+
+  const span = onlySpan(spans());
+  assert.equal(span.attributes['briefrender.outcome'], 'failed');
+  assert.equal(span.attributes['briefrender.error_code'], 'provider_error');
+  // What it cost is not known, so no cost is claimed.
+  assert.equal(span.attributes['briefrender.cost_usd'], undefined);
+  assert.deepEqual(span.status, { code: SpanStatusCode.ERROR, message: 'provider_error' });
+  assert.ok(!JSON.stringify([span.attributes, span.status, span.events]).includes('Secret'));
+});
+
+test('a failed request that was billed is traced with the tokens and cost it used', async () => {
+  const { tracer, spans } = memoryTracer();
+  const failure = new GatewayError('invalid_reply', 'cut off', { usage: USAGE });
+
+  await assert.rejects(withTracing(fakeGateway(failure), tracer).sendText(TEXT_REQUEST));
+
+  const span = onlySpan(spans());
+  assert.equal(span.attributes['gen_ai.usage.output_tokens'], 20);
+  assert.equal(span.attributes['briefrender.cost_usd'], 0.0004);
+});
+
+test('an error that is not a GatewayError is traced as unexpected_error', async () => {
+  const { tracer, spans } = memoryTracer();
+
+  await assert.rejects(withTracing(fakeGateway(new Error('Secret')), tracer).sendText(TEXT_REQUEST));
+
+  assert.equal(onlySpan(spans()).attributes['briefrender.error_code'], 'unexpected_error');
+});
+
+test('a request the budget guard refuses is traced as refused, though nothing was sent', async () => {
+  const { tracer, spans } = memoryTracer();
+  const guarded = withBudgetGuard(fakeGateway(), { maxRequests: 0, maxCostUsd: 1 });
+
+  await assert.rejects(withTracing(guarded, tracer).sendText(TEXT_REQUEST));
+
+  assert.equal(onlySpan(spans()).attributes['briefrender.error_code'], 'over_approved_budget');
 });
 
 test('a model with no price is traced without a cost, and the reply still arrives', async () => {

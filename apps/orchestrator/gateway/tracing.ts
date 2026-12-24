@@ -6,8 +6,16 @@
 // anything inside it, so a wrapper placed further in would never see cached replies, nor
 // requests the guard refused before sending. Outermost also means exactly one span per
 // request a stage makes, whatever happens inside.
+import { SpanStatusCode } from '@opentelemetry/api';
 import type { Span, Tracer } from '@opentelemetry/api';
-import type { JsonRequest, ModelGateway, ModelReply, TextRequest, TokenUsage } from './model-gateway.ts';
+import {
+  GatewayError,
+  type JsonRequest,
+  type ModelGateway,
+  type ModelReply,
+  type TextRequest,
+  type TokenUsage,
+} from './model-gateway.ts';
 import { costUsd } from './model-prices.ts';
 
 // The attribute names. The `gen_ai.` ones are OpenTelemetry's names for model requests.
@@ -22,6 +30,7 @@ export const SPAN_ATTRIBUTE = {
   costUsd: 'briefrender.cost_usd',
   fromCache: 'briefrender.from_cache',
   outcome: 'briefrender.outcome',
+  errorCode: 'briefrender.error_code',
 } as const;
 
 export function withTracing(inner: ModelGateway, tracer: Tracer): ModelGateway {
@@ -46,6 +55,9 @@ export function withTracing(inner: ModelGateway, tracer: Tracer): ModelGateway {
       const reply = await send();
       recordReply(span, request, reply);
       return reply;
+    } catch (error) {
+      recordFailure(span, request, error);
+      throw error;
     } finally {
       span.end();
     }
@@ -71,6 +83,19 @@ function recordReply(span: Span, request: TextRequest, reply: ModelReply<unknown
   recordCost(span, reply.fromCache ? 0 : knownCostUsd(request.model, reply.usage));
   span.setAttribute(SPAN_ATTRIBUTE.fromCache, reply.fromCache);
   span.setAttribute(SPAN_ATTRIBUTE.outcome, 'ok');
+}
+
+// Only the error's code is recorded. A message or a cause may quote what was sent.
+function recordFailure(span: Span, request: TextRequest, error: unknown): void {
+  const errorCode = error instanceof GatewayError ? error.code : 'unexpected_error';
+  const billedUsage = error instanceof GatewayError ? error.usage : null;
+  if (billedUsage !== null) {
+    recordTokens(span, billedUsage);
+    recordCost(span, knownCostUsd(request.model, billedUsage));
+  }
+  span.setAttribute(SPAN_ATTRIBUTE.outcome, 'failed');
+  span.setAttribute(SPAN_ATTRIBUTE.errorCode, errorCode);
+  span.setStatus({ code: SpanStatusCode.ERROR, message: errorCode });
 }
 
 function recordTokens(span: Span, usage: TokenUsage): void {
