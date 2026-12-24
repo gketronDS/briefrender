@@ -4,10 +4,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { parseDeck } from '../../../packages/contracts/src/deck.ts';
 import { parseVideoPlan } from '../../../packages/contracts/src/video-plan.ts';
 import { decomposePptx } from '../../media-executor/src/decompose-pptx.ts';
+import { defaultPlanSettings } from '../../orchestrator/director/plan-settings.ts';
 import { runDeckCommand } from './deck-command.ts';
 import { runPlanCommand } from './plan-command.ts';
+import { withFactBackedElements } from './plan-facts.ts';
 
 const SAMPLE_BRIEF = fileURLToPath(new URL('../../media-executor/src/deck-writer/samples/week-of-pull-requests.brief.json', import.meta.url));
 const scratch = await mkdtemp(join(tmpdir(), 'plan-facts-test-'));
@@ -60,17 +63,35 @@ test('with a matching fact record, every scene that shows a fact cites evidence'
   assert.ok(others.every((count) => count > 0), String(others));
 });
 
-test('a chart is cited but held in full frame, and the unit and language labels are neither cited nor visited', async () => {
+test('a chart and a code panel are cited with their labels; the camera stops only at the code', async () => {
   const folder = await jobFolder();
   await plan(folder, '--stand-in');
   const written = parseVideoPlan(JSON.parse(await readFile(join(folder, 'plan.json'), 'utf8')));
   const [, , chart, code] = written.scenes;
   const textsOf = (ids: string[] = []) => ids.map((id) => written.elements[id]?.text);
-  assert.deepEqual(textsOf(chart?.element_ids), ['480', 'Before the index', '95', 'After the index']);
+  assert.deepEqual(textsOf(chart?.element_ids), ['Median time in ms', '480', 'Before the index', '95', 'After the index']);
   assert.deepEqual(chart?.focus_order.map((move) => [move.kind, move.element_id]), [['hold', null]]);
-  assert.match(chart?.narration.text ?? '', /^The slide shows 480\./);
-  assert.equal(code?.element_ids.length, 1);
-  assert.match(code?.narration.text ?? '', /^The slide shows const receipt/);
+  const [languageId, codeId] = code?.element_ids ?? [];
+  assert.equal(textsOf([languageId as string])[0], 'TypeScript');
+  assert.ok(code?.narration.evidence_refs.some((ref) => ref.startsWith(`${languageId}:`)));
+  assert.deepEqual(code?.focus_order.map((move) => move.element_id), [null, codeId, codeId, null]);
+});
+
+test('the settings name the block each label, value and category belongs to', async () => {
+  const folder = await jobFolder();
+  const deck = parseDeck(JSON.parse(await readFile(join(folder, 'deck.json'), 'utf8')));
+  const settings = await withFactBackedElements(defaultPlanSettings(deck), deck, folder, captureIo().io);
+  const idOf = (text: string) => Object.values(deck.elements).find((element) => element.text?.startsWith(text))?.id as string;
+  const chart = 'chart on slide 3';
+  assert.deepEqual(settings.blockIdByPartId, {
+    [idOf('Median time')]: chart,
+    [idOf('480')]: chart,
+    [idOf('Before the index')]: chart,
+    [idOf('95')]: chart,
+    [idOf('After the index')]: chart,
+    [idOf('TypeScript')]: idOf('const receipt'),
+  });
+  assert.equal(settings.factBackedElementIds?.length, 12);
 });
 
 test('with no fact record, plan says nothing about it and only the large code block is cited', async () => {

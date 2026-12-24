@@ -15,15 +15,13 @@ import { DECK_FACTS_FILE } from './deck-command.ts';
 // A record holds its brief's facts and texts, and a brief is at most 1 MB.
 const MAX_RECORD_BYTES = 5_000_000;
 
-// Small labels above a chart or a code block ('Median time in ms', 'TypeScript'). They carry
-// their block's facts but say nothing on their own, so the narration is not offered them.
-const LABEL_ROLES: ReadonlySet<string> = new Set(['chart_unit', 'code_language']);
-// The deck writer's roles for the texts of a chart all start with this.
+// The deck writer's roles for the texts of a chart all start with this: its unit, its values
+// and its categories.
 const CHART_ROLE_PREFIX = 'chart_';
 
-// The settings with the fact-backed elements added, and which of them are chart parts. When
-// there is no usable record they are returned as given, so the preview, its digest and the
-// plan are the same as without one.
+// The settings with the fact-backed elements added, and which of them are parts of a chart
+// or a code panel. When there is no usable record they are returned as given, so the preview,
+// its digest and the plan are the same as without one.
 export async function withFactBackedElements(settings: PlanSettings, deck: Deck, folder: string, io: CliIo): Promise<PlanSettings> {
   const record = await readRecord(folder);
   if (record === null) {
@@ -39,18 +37,34 @@ export async function withFactBackedElements(settings: PlanSettings, deck: Deck,
   }
 
   const factBackedElementIds: string[] = [];
-  const chartPartElementIds: string[] = [];
   for (const [elementId, factIds] of linking.factIdsByElementId) {
-    const role = linking.roleByElementId.get(elementId) ?? '';
-    if (factIds.length === 0 || LABEL_ROLES.has(role)) {
-      continue;
-    }
-    factBackedElementIds.push(elementId);
-    if (role.startsWith(CHART_ROLE_PREFIX)) {
-      chartPartElementIds.push(elementId);
+    if (factIds.length > 0) {
+      factBackedElementIds.push(elementId);
     }
   }
-  return { ...settings, factBackedElementIds, chartPartElementIds };
+  const blockIdByPartId = findBlocks(deck, factBackedElementIds, linking.roleByElementId);
+  return { ...settings, factBackedElementIds, blockIdByPartId };
+}
+
+// The block of every element that is a part of one (see PlanSettings). A slide holds at most
+// one chart or one code panel, so the slide number tells which block a part belongs to.
+function findBlocks(deck: Deck, elementIds: string[], roleByElementId: ReadonlyMap<string, string>): Record<string, string> {
+  const slideOf = (elementId: string) => String(deck.elements[elementId]?.source_ref.slide);
+  const codeIds = elementIds.filter((elementId) => roleByElementId.get(elementId) === 'code');
+  const codeIdBySlide = new Map(codeIds.map((codeId) => [slideOf(codeId), codeId]));
+
+  const blocks: [string, string][] = [];
+  for (const elementId of elementIds) {
+    const role = roleByElementId.get(elementId) ?? '';
+    const codeId = codeIdBySlide.get(slideOf(elementId));
+    if (role.startsWith(CHART_ROLE_PREFIX)) {
+      // The spaces keep this name apart from every element id.
+      blocks.push([elementId, `chart on slide ${slideOf(elementId)}`]);
+    } else if (role === 'code_language' && codeId !== undefined) {
+      blocks.push([elementId, codeId]);
+    }
+  }
+  return Object.fromEntries(blocks);
 }
 
 function ignoreRecord(settings: PlanSettings, reason: string, io: CliIo): PlanSettings {

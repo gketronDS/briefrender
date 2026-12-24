@@ -60,7 +60,7 @@ for (const [name, runPlanner] of [['runDirector', runDirector], ['planDeck', pla
   test(`${name} cites chart parts but does not visit them, and sizes the scene as for one element`, async () => {
     const deck = await readInputDeck('charts');
     const chartParts = ['el_3_1', 'el_3_2', 'el_3_3'];
-    const settings = { ...defaultPlanSettings(deck), chartPartElementIds: chartParts };
+    const settings = { ...defaultPlanSettings(deck), blockIdByPartId: Object.fromEntries(chartParts.map((id) => [id, 'a chart'])) };
     const standIn = createFreeStandInGateway();
     const prompts: string[] = [];
     const recording: ModelGateway = {

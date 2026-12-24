@@ -116,8 +116,8 @@ test('the digest changes when the deck, a model, max tokens, the job id or the p
     const second = await previewPlanRun(deck, { ...settings, factBackedElementIds: [secondId] });
     assert.equal(new Set([original.digest, first.digest, second.digest]).size, 3);
   });
-  await t.test('the chart parts', async () => {
-    const changed = await previewPlanRun(deck, { ...settings, chartPartElementIds: Object.keys(deck.elements) });
+  await t.test('the parts of a block', async () => {
+    const changed = await previewPlanRun(deck, { ...settings, blockIdByPartId: { [Object.keys(deck.elements)[0] as string]: 'a chart' } });
     assert.notEqual(changed.digest, original.digest);
   });
   await t.test('the price date', async () => {

@@ -44,7 +44,7 @@ test('the outline window for the charts deck is 15-73 seconds', async () => {
 test('chart parts of one slide count as one element in the outline window, and stay featurable', async () => {
   const deck = await annotatedDeckOf('charts');
   // Unit 3 has four featurable elements; taken as chart parts they count as one: 15 + 22 + 15.
-  const chartParts = ['el_3_1', 'el_3_2', 'el_3_3', 'el_3_4'];
+  const chartParts = { el_3_1: 'a chart', el_3_2: 'a chart', el_3_3: 'a chart', el_3_4: 'a chart' };
   const prompt = buildOutlinePrompt(deck, undefined, chartParts);
   assert.equal(prompt, buildOutlinePrompt(deck).replace('15-73 second', '15-52 second'));
 });

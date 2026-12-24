@@ -219,13 +219,11 @@ export async function narrateScene(
   group: SceneGroup,
   outlineText: string,
   settings: StageSettings,
-  chartPartElementIds: readonly string[] = [],
+  blockIdByPartId: Readonly<Record<string, string>> = {},
 ): Promise<SceneNarration> {
   const featured = featuredElementsOf(deck, group);
   const knownRefs = new Set(featured.flatMap((element) => element.evidence.map((span) => span.id)));
-  // Every featured element is on the scene's primary unit (normalizeSceneGroups, step 4), so
-  // its chart parts belong to one slide.
-  const countedElements = countForSceneLength(group.featuredElementIds, chartPartElementIds);
+  const countedElements = countForSceneLength(group.featuredElementIds, blockIdByPartId);
   const prompt = buildNarrationPrompt(deck, group.unitIds, featured, outlineText, provisionalWordBudget(countedElements));
 
   const firstReply = await requestNarration(gateway, sceneId, prompt, settings);
@@ -284,7 +282,7 @@ export async function narrateScenes(
       const sceneId = ids[sceneIndex] as string;
       const group = groups[sceneIndex] as SceneGroup;
       try {
-        const narration = await narrateScene(gateway, deck, sceneId, group, outlineText, settings.narration, settings.chartPartElementIds);
+        const narration = await narrateScene(gateway, deck, sceneId, group, outlineText, settings.narration, settings.blockIdByPartId);
         outcomes[sceneIndex] = { status: 'fulfilled', value: narration };
       } catch (error) {
         outcomes[sceneIndex] = { status: 'rejected', reason: error };

@@ -79,7 +79,7 @@ export function buildDirectorGraph(gateway: ModelGateway, settings: PlanSettings
   // The outline request and the rules that turn its reply into scene groups.
   async function outlineNode(state: DirectorStateValue) {
     const annotatedDeck = filled(state.annotatedDeck, 'annotatedDeck');
-    const outlineReply = await requestOutline(annotatedDeck, gateway, settings.outline, settings.chartPartElementIds);
+    const outlineReply = await requestOutline(annotatedDeck, gateway, settings.outline, settings.blockIdByPartId);
     const groups = normalizeSceneGroups(annotatedDeck, outlineReply);
     return { outlineText: outlineReply.outline, groups };
   }
@@ -99,7 +99,7 @@ export function buildDirectorGraph(gateway: ModelGateway, settings: PlanSettings
       outline: filled(state.outlineText, 'outlineText'),
       narrations: filled(state.narrations, 'narrations'),
       jobId: settings.jobId,
-      chartPartElementIds: settings.chartPartElementIds,
+      blockIdByPartId: settings.blockIdByPartId,
       // Voice is chosen in a later step.
       voiceId: null,
     });
