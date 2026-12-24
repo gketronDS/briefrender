@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -93,6 +93,16 @@ test('a record that does not match, or cannot be read, is ignored with one sente
     assert.equal(await readFile(join(folder, 'plan.json'), 'utf8'), planWithoutRecord);
     assert.equal((await plan(folder, '--preview')).stdout, previewWithoutRecord);
   }
+});
+
+test('a record that is a link to a missing file is ignored with one sentence, not in silence', async () => {
+  const folder = await jobFolder();
+  const recordPath = join(folder, 'deck-facts.json');
+  await rm(recordPath);
+  await symlink('no-such-file.json', recordPath);
+  const { stderr } = await plan(folder, '--stand-in');
+  assert.equal(stderr, 'Ignored deck-facts.json, so the plan is made without it: it is a link to a file that does not exist.\n');
+  assert.deepEqual(await evidencePerScene(folder), [0, 0, 0, 1, 0]);
 });
 
 test('the preview counts what the record changes, so its digest differs', async () => {
