@@ -47,6 +47,7 @@ export async function readInputFile<T>(
   label: string,
   kind: string,
   parse: (raw: unknown) => T,
+  options: { willBeWrittenBack: boolean },
 ): Promise<InputFile<T> | { issue: InputFileIssue }> {
   let text: string;
   try {
@@ -78,6 +79,10 @@ export async function readInputFile<T>(
   if (valueProblem !== null) {
     return invalid(valueProblem);
   }
+  const inexactInteger = options.willBeWrittenBack ? findInexactInteger(raw) : null;
+  if (inexactInteger !== null) {
+    return invalid(`it holds the whole number ${inexactInteger}, which is too large to be kept exactly`);
+  }
   try {
     return { raw, value: parse(raw) };
   } catch (error) {
@@ -105,6 +110,25 @@ function findUnwritableValue(raw: unknown): string | null {
       }
     }
     currentLevel = nextLevel;
+  }
+  return null;
+}
+
+// The first whole number beyond 9,007,199,254,740,991, or null. JSON.parse rounds such a
+// number to the nearest one it can hold, so writing it back could change its last digits.
+// Call it after findUnwritableValue, which has bounded the nesting.
+function findInexactInteger(value: unknown): number | null {
+  if (typeof value === 'number') {
+    return Number.isInteger(value) && !Number.isSafeInteger(value) ? value : null;
+  }
+  if (typeof value !== 'object' || value === null) {
+    return null;
+  }
+  for (const member of Object.values(value)) {
+    const found = findInexactInteger(member);
+    if (found !== null) {
+      return found;
+    }
   }
   return null;
 }
