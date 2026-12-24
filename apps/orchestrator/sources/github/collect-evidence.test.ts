@@ -64,6 +64,12 @@ test('uses the name as GitHub writes it, and refuses a reply about another repos
   await assert.rejects(collect([], {}, named('example-org/other')).evidence, { code: 'unexpected_reply' });
 });
 
+test('refuses a repository whose default branch cannot go into a request path', async () => {
+  const run = collect([], {}, { '': { json: { full_name: 'example-org/example-repo', default_branch: 'main?x=\u202e' } } });
+  await assert.rejects(run.evidence, { code: 'default_branch_unusable', message: /^The default branch of example-org\/example-repo has a name this command cannot use/ });
+  assert.equal(run.paths().length, 1);
+});
+
 test('has at most four requests in flight', async () => {
   const run = collect(Array.from({ length: 12 }, (_, index) => pullRequestReply(index + 1)));
   await run.evidence;

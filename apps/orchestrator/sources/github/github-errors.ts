@@ -13,6 +13,7 @@ export type GitHubErrorCode =
   | 'repository_not_found'
   | 'pull_request_not_found'
   | 'commit_not_found'
+  | 'default_branch_unusable'
   | 'repository_moved'
   | 'github_unavailable'
   | 'unexpected_status'
@@ -98,6 +99,11 @@ export function commitNotFound(repository: RepositoryName, commit: string): GitH
 
 export function repositoryMoved(repository: RepositoryName): GitHubError {
   return new GitHubError('repository_moved', `The repository ${fullName(repository)} was renamed or moved; run again with its new name.`);
+}
+
+export function defaultBranchUnusable(repository: RepositoryName): GitHubError {
+  const allowed = "letters, digits, '.', '_', '-' and '/'";
+  return new GitHubError('default_branch_unusable', `The default branch of ${fullName(repository)} has a name this command cannot use; it accepts only ${allowed}.`);
 }
 
 export function githubUnavailable(status: number): GitHubError {

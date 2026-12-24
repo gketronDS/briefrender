@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { MAX_PULL_REQUESTS, parseRepositoryEvidence, pullRequestId, pullRequestUrl } from './repository-evidence.ts';
+import { BranchNameSchema, MAX_PULL_REQUESTS, parseRepositoryEvidence, pullRequestId, pullRequestUrl } from './repository-evidence.ts';
 
 const HEAD_COMMIT = 'a'.repeat(40);
 const MERGE_COMMIT = 'b'.repeat(40);
@@ -89,4 +89,13 @@ test('rejects another host, an unsafe repository name and a bad schema_version',
     assert.throws(() => parseRepositoryEvidence({ ...raw, repository: { ...raw.repository, name } }), `name ${name}`);
   }
   assert.throws(() => parseRepositoryEvidence({ ...raw, schema_version: 0 }), /schema_version/);
+});
+
+test('accepts ordinary branch names and rejects one that could change a request path', () => {
+  for (const name of ['main', 'release/2026.1', '_a-b']) {
+    assert.ok(BranchNameSchema.safeParse(name).success, name);
+  }
+  for (const name of ['', '/main', 'main/', 'a//b', 'a..b', '../x', 'a/./b', '.main', 'a?b', 'a#b', 'a%2fb', 'a b', 'main\n', 'x'.repeat(256)]) {
+    assert.ok(!BranchNameSchema.safeParse(name).success, name);
+  }
 });
