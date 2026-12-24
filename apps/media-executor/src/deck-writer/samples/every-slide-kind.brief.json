@@ -1,0 +1,112 @@
+{
+  "schema_version": 1,
+  "title": "Every slide kind at its limits",
+  "subtitle": "A subtitle that is long enough to need a second line on the title slide, with an ampersand & a <tag> in it, to be sure.",
+  "facts": [
+    {
+      "id": "f1",
+      "statement": "This brief exercises the layout; it reports nothing.",
+      "source": {
+        "kind": "statement",
+        "by": "The deck writer's tests"
+      }
+    }
+  ],
+  "slides": [
+    {
+      "kind": "title",
+      "kicker": "A kicker of exactly forty characters, ok",
+      "heading": "What the platform team delivered this week and what comes after it all"
+    },
+    {
+      "kind": "points",
+      "kicker": "A kicker of exactly forty characters, ok",
+      "heading": "What the platform team delivered this week and what comes after it all",
+      "points": [
+        {
+          "text": "Reviewers now see the failing check first, so most changes were merged on the day opened..",
+          "fact_ids": [
+            "f1"
+          ]
+        },
+        {
+          "text": "Quotes \"like these\", <b>tags</b> & ampersands &amp; entities stay just as they were typed",
+          "fact_ids": [
+            "f1"
+          ]
+        },
+        {
+          "text": "Zoë's café — naïve, façade; Привет, Ελλάδα; 3 × 4 ≤ 12 → €15 ± 2; [a] / (b) ! ok? ~99.95 %",
+          "fact_ids": [
+            "f1"
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "chart",
+      "kicker": "Six columns",
+      "heading": "What the platform team delivered this week and what comes after it all",
+      "chart": {
+        "categories": [
+          "January to the end of February",
+          "March & April",
+          "<May>",
+          "\"June\"",
+          "July",
+          "August to October"
+        ],
+        "values": [
+          1250000,
+          980000.5,
+          0,
+          1,
+          640000,
+          1250000
+        ],
+        "unit": "Requests a day, mean",
+        "fact_ids": [
+          "f1"
+        ]
+      }
+    },
+    {
+      "kind": "code",
+      "kicker": "Twelve lines of eighty columns",
+      "heading": "What the platform team delivered this week and what comes after it all",
+      "code": {
+        "text": "01 <&>\"' ─│┌┐ {x: [y]} <&>\"' ─│┌┐ {x: [y]} <&>\"' ─│┌┐ {x: [y]} <&>\"' ─│┌┐ {x: [y\n02 <&>\"' ─│┌┐ {x: [y]} <&>\"' ─│┌┐ {x: [y]} <&>\"' ─│┌┐ {x: [y]} <&>\"' ─│┌┐ {x: [y\n03 <&>\"' ─│┌┐ {x: [y]} <&>\"' ─│┌┐ {x: [y]} <&>\"' ─│┌┐ {x: [y]} <&>\"' ─│┌┐ {x: [y\n04 <&>\"' ─│┌┐ {x: [y]} <&>\"' ─│┌┐ {x: [y]} <&>\"' ─│┌┐ {x: [y]} <&>\"' ─│┌┐ {x: [y\n05 <&>\"' ─│┌┐ {x: [y]} <&>\"' ─│┌┐ {x: [y]} <&>\"' ─│┌┐ {x: [y]} <&>\"' ─│┌┐ {x: [y\n06 <&>\"' ─│┌┐ {x: [y]} <&>\"' ─│┌┐ {x: [y]} <&>\"' ─│┌┐ {x: [y]} <&>\"' ─│┌┐ {x: [y\n07 <&>\"' ─│┌┐ {x: [y]} <&>\"' ─│┌┐ {x: [y]} <&>\"' ─│┌┐ {x: [y]} <&>\"' ─│┌┐ {x: [y\n08 <&>\"' ─│┌┐ {x: [y]} <&>\"' ─│┌┐ {x: [y]} <&>\"' ─│┌┐ {x: [y]} <&>\"' ─│┌┐ {x: [y\n09 <&>\"' ─│┌┐ {x: [y]} <&>\"' ─│┌┐ {x: [y]} <&>\"' ─│┌┐ {x: [y]} <&>\"' ─│┌┐ {x: [y\n10 <&>\"' ─│┌┐ {x: [y]} <&>\"' ─│┌┐ {x: [y]} <&>\"' ─│┌┐ {x: [y]} <&>\"' ─│┌┐ {x: [y\n11 <&>\"' ─│┌┐ {x: [y]} <&>\"' ─│┌┐ {x: [y]} <&>\"' ─│┌┐ {x: [y]} <&>\"' ─│┌┐ {x: [y\n12 <&>\"' ─│┌┐ {x: [y]} <&>\"' ─│┌┐ {x: [y]} <&>\"' ─│┌┐ {x: [y]} <&>\"' ─│┌┐ {x: [y",
+        "language": "Any language at all!",
+        "fact_ids": [
+          "f1"
+        ]
+      }
+    },
+    {
+      "kind": "code",
+      "heading": "Blank lines and indents are kept",
+      "code": {
+        "text": "\n    four spaces in\n\n\nlast line   ",
+        "fact_ids": [
+          "f1"
+        ]
+      }
+    },
+    {
+      "kind": "closing",
+      "heading": "What the platform team delivered this week and what comes after it all",
+      "points": [
+        {
+          "text": "Reviewers now see the failing check first, so most changes were merged on the day opened..",
+          "fact_ids": [
+            "f1"
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "closing",
+      "heading": "Thank you"
+    }
+  ]
+}

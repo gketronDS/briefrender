@@ -1,0 +1,84 @@
+{
+  "schema_version": 1,
+  "title": "Checkout team: week of 9 March",
+  "subtitle": "Five pull requests, one still open",
+  "facts": [
+    {
+      "id": "f_retry",
+      "statement": "Pull request 412 adds a retry with a time limit to the payment call.",
+      "source": { "kind": "pull_request", "number": 412, "state": "merged", "head_sha": "9f2c4e1ab07d", "title": "Retry the payment call at most twice" }
+    },
+    {
+      "id": "f_index",
+      "statement": "Pull request 415 adds an index on orders by customer and date.",
+      "source": { "kind": "pull_request", "number": 415, "state": "merged", "head_sha": "17be90c3d5aa", "title": "Index orders by customer and date" }
+    },
+    {
+      "id": "f_refunds",
+      "statement": "Pull request 421 for partial refunds is still open.",
+      "source": { "kind": "pull_request", "number": 421, "state": "open", "head_sha": "c40d77e2f918", "title": "Partial refunds" }
+    },
+    {
+      "id": "f_merged_count",
+      "statement": "Four pull requests were merged this week and one is open.",
+      "value": 4,
+      "source": { "kind": "document", "name": "Pull request list, 9 to 13 March", "locator": "rows 1 to 5" }
+    },
+    {
+      "id": "f_latency",
+      "statement": "Median order lookup took 480 ms before the index and 95 ms after it.",
+      "value": "480 ms to 95 ms",
+      "source": { "kind": "file", "path": "benchmarks/order-lookup.md", "commit": "17be90c3d5aa", "lines": [12, 18] }
+    },
+    {
+      "id": "f_tests",
+      "statement": "The checkout tests pass on the merged code.",
+      "value": 318,
+      "source": { "kind": "test_run", "command": "npm test -- checkout", "passed": 318, "failed": 0, "commit": "5d1e8840bb2c" }
+    },
+    {
+      "id": "f_retry_code",
+      "statement": "The payment call is wrapped by withRetry, with two retries and a 3 second limit.",
+      "source": { "kind": "git_commit", "sha": "9f2c4e1ab07d", "summary": "Retry the payment call at most twice" }
+    },
+    {
+      "id": "f_next",
+      "statement": "Partial refunds are planned to be reviewed on Tuesday.",
+      "source": { "kind": "statement", "by": "The checkout team lead" }
+    }
+  ],
+  "slides": [
+    { "kind": "title", "kicker": "Weekly update", "heading": "Checkout is faster, and payments recover by themselves" },
+    {
+      "kind": "points",
+      "kicker": "Delivered",
+      "heading": "Four pull requests merged",
+      "points": [
+        { "text": "A failed payment call is now retried at most twice (#412)", "fact_ids": ["f_retry", "f_merged_count"] },
+        { "text": "Order lookup uses a new index by customer & date (#415)", "fact_ids": ["f_index"] },
+        { "text": "All 318 checkout tests pass on the merged code", "fact_ids": ["f_tests"] }
+      ]
+    },
+    {
+      "kind": "chart",
+      "kicker": "Result",
+      "heading": "Order lookup: from 480 to 95 milliseconds",
+      "chart": { "categories": ["Before the index", "After the index"], "values": [480, 95], "unit": "Median time in ms", "fact_ids": ["f_latency"] }
+    },
+    {
+      "kind": "code",
+      "kicker": "How it works",
+      "heading": "The payment call gives up after two retries",
+      "code": {
+        "language": "TypeScript",
+        "text": "const receipt = await withRetry(\n  () => payments.charge(order.total),\n  { retries: 2, timeoutMs: 3_000 },\n);\n\nif (receipt.status !== \"paid\") {\n  await orders.markUnpaid(order.id);\n}",
+        "fact_ids": ["f_retry_code"]
+      }
+    },
+    {
+      "kind": "closing",
+      "heading": "Next week",
+      "points": [{ "text": "Partial refunds (#421) are up for review on Tuesday", "fact_ids": ["f_refunds", "f_next"] }]
+    }
+  ]
+}
