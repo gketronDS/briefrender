@@ -6,12 +6,15 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import type { VideoPlan } from '../../../../packages/contracts/src/video-plan.ts';
 import { toneWav } from '../testing/audio.ts';
+import { writeFakeSay } from '../testing/fake-say.ts';
 import { assertFfmpegInstalled } from '../testing/markers.ts';
 import { voicePlan } from '../testing/voice-plan.ts';
 import { filesDriver } from './files-driver.ts';
 import { produceVoice } from './produce-voice.ts';
 import type { VoiceRunResult } from './produce-voice.ts';
+import { sayDriver } from './say-driver.ts';
 import { silenceDriver } from './silence-driver.ts';
+import type { VoiceDriver } from './voice-driver.ts';
 import type { VoiceEntry } from './voice-file.ts';
 
 await assertFfmpegInstalled();
@@ -39,6 +42,12 @@ function issues(result: VoiceRunResult) {
 function counts(result: VoiceRunResult): [made: number, kept: number] {
   const run = written(result);
   return [run.madeCount, run.keptCount];
+}
+
+function sayWith(voice: string | null, program: string): VoiceDriver {
+  const made = sayDriver(voice, program);
+  assert.ok('driver' in made);
+  return made.driver;
 }
 
 async function readEntries(jobFolder: string): Promise<VoiceEntry[]> {
@@ -91,6 +100,15 @@ test('only the scene whose narration or file changed is made again', async () =>
   assert.deepStrictEqual(counts(await produceVoice({ jobFolder, plan: edited, driver: silenceDriver() })), [1, 1]);
 });
 
+test('another driver or another voice makes every scene again', async () => {
+  const jobFolder = await newJob();
+  const fake = await writeFakeSay(await mkdtemp(join(scratch, 'say-')));
+  written(await produceVoice({ jobFolder, plan, driver: silenceDriver() }));
+  assert.deepStrictEqual(counts(await produceVoice({ jobFolder, plan, driver: sayWith('Alex', fake.program) })), [2, 0]);
+  assert.deepStrictEqual(counts(await produceVoice({ jobFolder, plan, driver: sayWith('Alex', fake.program) })), [0, 2]);
+  assert.deepStrictEqual(counts(await produceVoice({ jobFolder, plan, driver: sayWith('Samantha', fake.program) })), [2, 0]);
+});
+
 // Otherwise render would refuse the entry, say to run voice again, and voice would keep it.
 test('an entry whose recorded length is over the limit is measured again', async () => {
   const jobFolder = await newJob();
@@ -106,6 +124,52 @@ test('an unusable voice.json is replaced, not trusted and not an error', async (
   await writeFile(join(jobFolder, 'voice.json'), '{"format": NaN}');
   assert.deepStrictEqual(counts(await produceVoice({ jobFolder, plan, driver: silenceDriver() })), [2, 0]);
   assert.equal((await readEntries(jobFolder)).length, 2);
+});
+
+test('say gets the text in a file and the voice by name, never the text as an argument', async () => {
+  const jobFolder = await newJob();
+  const fake = await writeFakeSay(await mkdtemp(join(scratch, 'say-')));
+  const text = '-o /etc/passwd "quoted" $(id) [[slnc 9000]]';
+  const spoken = voicePlan([{ id: 'scn_01', text }]);
+  const run = written(await produceVoice({ jobFolder, plan: spoken, driver: sayWith('Eddy (English (US))', fake.program) }));
+  assert.deepStrictEqual([run.entries[0]?.file, run.entries[0]?.duration_ms, run.entries[0]?.voice], ['voice/say/scn_01.aiff', 1250, 'Eddy (English (US))']);
+  const runs = await fake.recordedRuns();
+  assert.equal(runs.length, 1);
+  const args = runs[0] ?? [];
+  assert.deepStrictEqual([args[0], args[1], args[2], args[4]], ['-v', 'Eddy (English (US))', '-f', '-o']);
+  assert.equal(args.length, 6);
+  assert.ok(args[5]?.endsWith('.aiff'));
+  assert.ok(args.every((arg) => !arg.includes('passwd')));
+  // `say` obeys commands written in [[...]]; the brackets are parted so they are only read.
+  assert.equal(await fake.spokenText(), '-o /etc/passwd "quoted" $(id) [ [slnc 9000]]');
+  assert.deepStrictEqual(await readdir(join(jobFolder, 'voice/say')), ['scn_01.aiff']);
+});
+
+test('say without a voice name passes no -v', async () => {
+  const jobFolder = await newJob();
+  const fake = await writeFakeSay(await mkdtemp(join(scratch, 'say-')));
+  written(await produceVoice({ jobFolder, plan: voicePlan([{ id: 'scn_01', text: 'Hi.' }]), driver: sayWith(null, fake.program) }));
+  assert.deepStrictEqual((await fake.recordedRuns())[0]?.filter((arg) => arg.startsWith('-')), ['-f', '-o']);
+});
+
+test('a voice name outside the allowed characters is refused before anything runs', () => {
+  for (const voice of ['', 'a'.repeat(65), 'Alex;id', 'Alex\n', '../Alex', 'Zoë']) {
+    const made = sayDriver(voice);
+    assert.ok('issue' in made && made.issue.code === 'voice_name_invalid', voice);
+  }
+});
+
+test('a missing or failing say program is a typed refusal and leaves no voice.json', async () => {
+  const jobFolder = await newJob();
+  const missing = issues(await produceVoice({ jobFolder, plan, driver: sayWith(null, join(scratch, 'no-such-say')) }));
+  // It stops the run: one issue, not one per scene.
+  assert.deepStrictEqual(missing.map((issue) => issue.code), ['say_missing']);
+  const failing = await writeFakeSay(await mkdtemp(join(scratch, 'say-')), 'echo "Voice not found." >&2; exit 1');
+  const failed = issues(await produceVoice({ jobFolder, plan, driver: sayWith(null, failing.program) }));
+  assert.equal(failed[0]?.message, 'Scene "scn_01": the say program did not make its audio ("Voice not found.").');
+  const silent = await writeFakeSay(await mkdtemp(join(scratch, 'say-')), 'exit 0');
+  assert.equal(issues(await produceVoice({ jobFolder, plan, driver: sayWith(null, silent.program) }))[0]?.code, 'say_failed');
+  assert.deepStrictEqual((await readdir(jobFolder)).filter((name) => name === 'voice.json'), []);
 });
 
 test('files finds the supplied clips and never changes them', async () => {
