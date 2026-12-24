@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import type { BBox, VisualElement } from '../../../packages/contracts/src/deck.ts';
 import {
   buildFocusOrder,
+  countForSceneLength,
   deriveTargetDuration,
   paddedBbox,
   sceneDurations,
@@ -77,6 +78,14 @@ test('sceneTargetSeconds is 8, 15 and 45 for 0, 1 and 6 featured elements', () =
 
 test('deriveTargetDuration([1, 2, 4]) is [15, 73]', () => {
   assert.deepStrictEqual(deriveTargetDuration([1, 2, 4]), [15, 73]);
+});
+
+test('countForSceneLength counts all chart parts as one element', () => {
+  assert.equal(countForSceneLength(['A', 'B', 'C']), 3);
+  assert.equal(countForSceneLength(['A', 'B', 'C', 'D'], ['B', 'C', 'D', 'on_another_slide']), 2);
+  assert.equal(countForSceneLength(['B', 'C'], ['B', 'C']), 1);
+  assert.equal(countForSceneLength(['A'], ['B']), 1);
+  assert.equal(countForSceneLength([], ['B']), 0);
 });
 
 test('trimToWordBudget keeps at most the budget of words', () => {

@@ -22,7 +22,7 @@ export async function planDeck(deck: Deck, gateway: ModelGateway, settings: Plan
   checkPlanInputs(deck, settings);
 
   const annotatedDeck = await annotateDeck(deck, gateway, settings.annotate, settings.factBackedElementIds);
-  const outlineReply = await requestOutline(annotatedDeck, gateway, settings.outline);
+  const outlineReply = await requestOutline(annotatedDeck, gateway, settings.outline, settings.chartPartElementIds);
   const groups = normalizeSceneGroups(annotatedDeck, outlineReply);
   const narrations = await narrateScenes(gateway, annotatedDeck, groups, outlineReply.outline, settings);
 
@@ -32,6 +32,7 @@ export async function planDeck(deck: Deck, gateway: ModelGateway, settings: Plan
     outline: outlineReply.outline,
     narrations,
     jobId: settings.jobId,
+    chartPartElementIds: settings.chartPartElementIds,
     // Voice is chosen in a later step.
     voiceId: null,
   });

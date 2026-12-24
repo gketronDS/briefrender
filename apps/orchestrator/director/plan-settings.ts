@@ -18,6 +18,10 @@ export interface PlanSettings {
   // deck-facts.json). Absent when there is no such record. It is a setting because it changes
   // what a run sends: the preview then counts it, and the digest the owner confirms covers it.
   factBackedElementIds?: string[];
+  // Those of them that are parts of one chart: its values and categories. They can be cited
+  // like any other, but the camera does not visit them, and when a scene's length is planned
+  // all parts on one slide count as one element.
+  chartPartElementIds?: string[];
 }
 
 interface DefaultStageModels {
