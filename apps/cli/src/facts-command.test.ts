@@ -1,0 +1,103 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, test } from 'node:test';
+import type { FactSource } from '../../../packages/contracts/src/brief.ts';
+import { FactsRecordCheckSchema } from '../../../packages/contracts/src/facts-record-check.ts';
+import { FACTS_USAGE_LINE, runFactsCommand } from './facts-command.ts';
+import { EVIDENCE, factRecord, HEAD_3, writeFactsFolder } from './testing/facts-folder.ts';
+
+const scratch = await mkdtemp(join(tmpdir(), 'briefrender-facts-command-'));
+after(() => rm(scratch, { recursive: true, force: true }));
+
+const AGREES: FactSource = { kind: 'pull_request', number: 3, state: 'merged', head_sha: HEAD_3 };
+const DIFFERS: FactSource = { kind: 'pull_request', number: 5, state: 'merged', head_sha: 'ccccccc5' };
+const CONSISTENT: FactSource = { kind: 'git_commit', sha: 'bbbbbbb' };
+const PERSON: FactSource = { kind: 'statement', by: 'A. Person' };
+
+const RECORD_LINE = 'The record was collected on 24 December 2026 at 07:12 UTC and covers pull requests from 21 to 24 December 2026.';
+const AGREES_LINE = 'agrees. The record says pull request 3 was merged, with the same head commit (aaaaaaa30000). Merged on 22 December; its 1 check passed at the merged commit.';
+
+let folderCount = 0;
+async function factsFolder(sources: FactSource[], evidence: unknown = EVIDENCE): Promise<string> {
+  folderCount += 1;
+  const folder = join(scratch, `job-${folderCount}`);
+  await writeFactsFolder(folder, factRecord(sources), evidence);
+  return folder;
+}
+
+async function run(argv: string[]) {
+  let stdout = '';
+  let stderr = '';
+  const io = { stdout: { write: (text: string) => (stdout += text) }, stderr: { write: (text: string) => (stderr += text) } };
+  const exitCode = await runFactsCommand(argv, io);
+  return { exitCode, stdout, stderr };
+}
+
+test('exits 0 when a fact agrees and none differs, and ends with the result', async () => {
+  const folder = await factsFolder([PERSON, AGREES]);
+  const { exitCode, stdout, stderr } = await run([folder]);
+  assert.deepEqual(stdout.split('\n'), [
+    'f_0: not compared. A person said so ("A. Person"); the record cannot confirm that.',
+    `f_1: ${AGREES_LINE}`,
+    `Wrote ${join(folder, 'facts-check.json')}`,
+    `Facts: 1 of 2 agrees with the repository's record. 1 was not compared (1 cites a person). ${RECORD_LINE}`,
+    '',
+  ]);
+  assert.equal(stderr, '');
+  assert.equal(exitCode, 0);
+});
+
+test('exits 0 when a fact is only consistent', async () => {
+  assert.equal((await run([await factsFolder([CONSISTENT])])).exitCode, 0);
+});
+
+test('exits 1 when a fact differs, with the facts that differ last on the screen', async () => {
+  const folder = await factsFolder([DIFFERS, AGREES]);
+  const { exitCode, stdout } = await run([folder]);
+  assert.deepEqual(stdout.split('\n'), [
+    `f_1: ${AGREES_LINE}`,
+    `Wrote ${join(folder, 'facts-check.json')}`,
+    `Facts: not confirmed. 1 of 2 differs from the repository's record. 1 agrees with it. ${RECORD_LINE}`,
+    'f_0: differs. The fact says pull request 5 was merged, and the record says it was open.',
+    '',
+  ]);
+  assert.equal(exitCode, 1);
+});
+
+test('exits 1 when nothing was compared', async () => {
+  const { exitCode, stdout } = await run([await factsFolder([PERSON])]);
+  assert.ok(stdout.includes('Facts: Nothing was compared, so this is not a confirmation.'), stdout);
+  assert.equal(exitCode, 1);
+});
+
+test('writes what it found, and which files it compared', async () => {
+  const folder = await factsFolder([AGREES, PERSON]);
+  await run([folder]);
+  const written = JSON.parse(await readFile(join(folder, 'facts-check.json'), 'utf8'));
+  assert.deepEqual(FactsRecordCheckSchema.parse(written), written);
+  assert.deepEqual(written.fact_record, { brief_sha256: 'a'.repeat(64), deck_sha256: 'b'.repeat(64) });
+  const { repository, collected_at, selection, complete } = EVIDENCE;
+  assert.deepEqual(written.evidence, { repository, collected_at, selection, complete });
+  assert.deepEqual(written.facts.map((fact: { outcome: string }) => fact.outcome), ['agrees', 'not_compared']);
+  assert.equal(written.facts[0].pull_request.assessment, 'delivered_and_checked');
+  assert.deepEqual(await readdir(folder), ['deck-facts.json', 'facts-check.json', 'repository-evidence.json']);
+});
+
+test('a file that cannot be used is one sentence, and an earlier result stays as it was', async () => {
+  const folder = await factsFolder([AGREES], '{');
+  const evidencePath = join(folder, 'repository-evidence.json');
+  const message = `Cannot read ${evidencePath}: it is not a repository evidence file (not valid JSON).\n`;
+  assert.deepEqual(await run([folder]), { exitCode: 1, stdout: '', stderr: message });
+  assert.deepEqual(await readdir(folder), ['deck-facts.json', 'repository-evidence.json']);
+  await writeFile(join(folder, 'facts-check.json'), 'earlier');
+  await run([folder]);
+  assert.equal(await readFile(join(folder, 'facts-check.json'), 'utf8'), 'earlier');
+});
+
+test('exits 2 for bad usage', async () => {
+  for (const argv of [[], ['  '], ['a', 'b'], ['a', '--strict']]) {
+    assert.deepEqual(await run(argv), { exitCode: 2, stdout: '', stderr: `${FACTS_USAGE_LINE}\n` });
+  }
+});
