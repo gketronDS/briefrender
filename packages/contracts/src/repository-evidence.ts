@@ -81,6 +81,9 @@ export const PullRequestEvidenceSchema = z
     head_commit: CommitIdSchema,
     // Null unless the pull request was merged.
     merge_commit: CommitIdSchema.nullable(),
+    // Whether the merged change is contained in the repository's default branch. Null when that
+    // is not known, and always null for a pull request that was not merged.
+    reached_default_branch: z.boolean().nullable(),
     // Null when the author's account no longer exists.
     author_login: BoundedTextSchema.nullable(),
     labels: z.array(BoundedTextSchema).max(MAX_LABELS),
@@ -97,6 +100,10 @@ export const PullRequestEvidenceSchema = z
   .refine((pullRequest) => pullRequest.state !== 'closed_unmerged' || pullRequest.closed_at !== null, {
     path: ['closed_at'],
     message: 'must be set for a closed pull request',
+  })
+  .refine((pullRequest) => pullRequest.state === 'merged' || pullRequest.reached_default_branch === null, {
+    path: ['reached_default_branch'],
+    message: 'must be null unless the pull request was merged',
   });
 
 export const RepositorySchema = z.looseObject({
@@ -120,6 +127,10 @@ export const RepositoryEvidenceSchema = z
     let previousNumber = 0;
     for (const [index, pullRequest] of evidence.pull_requests.entries()) {
       const { id, number, url } = pullRequest;
+      const isMergedIntoDefault = pullRequest.state === 'merged' && pullRequest.base_branch === evidence.repository.default_branch;
+      if (isMergedIntoDefault && pullRequest.reached_default_branch !== true) {
+        context.addIssue({ code: 'custom', path: ['pull_requests', index, 'reached_default_branch'], message: 'must be true when merged into the default branch' });
+      }
       if (number <= previousNumber) {
         context.addIssue({ code: 'custom', path: ['pull_requests', index, 'number'], message: 'must be sorted, each number once' });
       }

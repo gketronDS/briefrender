@@ -20,6 +20,7 @@ function collect(pullRequests: Record<string, unknown>[], request: Partial<Evide
     const byNumber = pullRequests.find((reply) => path === `/pulls/${String(reply.number)}`);
     if (byNumber !== undefined) return { json: { ...byNumber, ...SIZES } };
     if (path.includes('/check-runs')) return { json: { total_count: 1, check_runs: [{ name: 'test', status: 'completed', conclusion: 'success' }] } };
+    if (path.startsWith('/compare/')) return { json: { status: 'diverged' } };
     if (path.includes('/status')) return { json: { state: 'pending', total_count: 0, statuses: [] } };
     return { status: 404 };
   });
@@ -68,6 +69,15 @@ test('refuses a repository whose default branch cannot go into a request path', 
   const run = collect([], {}, { '': { json: { full_name: 'example-org/example-repo', default_branch: 'main?x=\u202e' } } });
   await assert.rejects(run.evidence, { code: 'default_branch_unusable', message: /^The default branch of example-org\/example-repo has a name this command cannot use/ });
   assert.equal(run.paths().length, 1);
+});
+
+test('records whether each merged change reached the default branch', async () => {
+  const elsewhere = pullRequestReply(4, { base: { ref: 'feature/part-1' } });
+  const run = collect([pullRequestReply(3), elsewhere, pullRequestReply(5, OPEN)]);
+  assert.deepEqual((await run.evidence).pull_requests.map((pullRequest) => pullRequest.reached_default_branch), [true, false, null]);
+  assert.equal(run.paths().filter((path) => path.startsWith('/compare/')).length, 1);
+  const named = collect([elsewhere], { selection: { kind: 'numbers', numbers: [4] } });
+  assert.equal((await named.evidence).pull_requests[0]?.reached_default_branch, false);
 });
 
 test('has at most four requests in flight', async () => {
