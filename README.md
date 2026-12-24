@@ -110,7 +110,7 @@ Preview: count the requests, estimate the cost and print the digest. It sends no
 npm run cli -- plan path/to/output-folder --preview
 ```
 
-Free stand-in: write a complete `plan.json` without a model, a key or the network. Its outline and narration are mechanical (one scene per slide, sentences that repeat the slide's text without the characters the captions cannot draw) and the plan's notes say `Written by the free stand-in, not by a model.` Use it to check that a deck goes through and to work on later steps for free.
+Free stand-in: write a complete `plan.json` without a model, a key or the network. Its outline and narration are mechanical (one scene per slide, sentences that repeat the slide's text without the characters the captions cannot draw, and no words for a slide with no text to cite) and the plan's notes say `Written by the free stand-in, not by a model.` Use it to check that a deck goes through and to work on later steps for free.
 
 ```
 npm run cli -- plan path/to/output-folder --stand-in

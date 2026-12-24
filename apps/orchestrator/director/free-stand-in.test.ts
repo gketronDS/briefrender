@@ -7,6 +7,7 @@ import { FIXTURE_DECK_NAMES } from '../../media-executor/src/testing/fixture-dec
 import { ZERO_USAGE } from '../gateway/model-gateway.ts';
 import type { JsonRequest, ModelGateway, TextRequest, TokenUsage } from '../gateway/model-gateway.ts';
 import { annotateDeck } from './annotate.ts';
+import { checkPlan } from './fact-check.ts';
 import { createFreeStandInGateway } from './free-stand-in.ts';
 import { NarrationReplySchema, buildNarrationPrompt } from './narrate.ts';
 import { OutlineReplySchema, buildOutlinePrompt, eligibleElements } from './outline.ts';
@@ -59,6 +60,12 @@ test('the free stand-in plans every fixture deck with no model', async (t) => {
       for (const ref of citedRefs(plan)) {
         assert.ok(knownIds.has(ref), `the plan cites ${ref}, which no element has`);
       }
+      // A slide with nothing to quote gets no words, because words with no evidence are an
+      // unsupported claim to the fact check.
+      for (const scene of plan.scenes) {
+        assert.equal(scene.narration.text === '', scene.narration.evidence_refs.length === 0, scene.id);
+      }
+      assert.deepEqual((await checkPlan(plan)).unsupported_claims, []);
       assert.ok(plan.outline.startsWith('Free stand-in plan'));
       assert.ok(usages.length > 0);
       for (const usage of usages) {
@@ -193,6 +200,19 @@ test('the free stand-in leaves out characters the caption font cannot draw, and 
     { text: 'The slide shows text that captions cannot show.', evidence_refs: ['span:1'] },
     // Nothing was left out here, so the text is quoted exactly.
     { text: 'The slide shows two  spaces — Привет €15.', evidence_refs: ['span:2'] },
+  ]);
+});
+
+test('a slide without evidence gets no narration', async () => {
+  assert.deepStrictEqual(await standInSentences([]), []);
+});
+
+test('a word is left out whole when leaving out one character would join two digits', async () => {
+  const sentences = await standInSentences(['up 3\u22154 of 12\u{1F680}\u{1F680}5.5 users', '3\u{1F680}4', 'Q\u{1F680}4 a1\u{1F680}b 7\u{1F680}']);
+  assert.deepStrictEqual(sentences.map((sentence) => sentence.text), [
+    'The slide shows up of users.',
+    'The slide shows text that captions cannot show.',
+    'The slide shows Q4 a1b 7.',
   ]);
 });
 

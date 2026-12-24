@@ -32,7 +32,7 @@ unit_2: picture 8304042e….png, title "Quarterly results"
     ...
     evidence el_2_3:table_cell:1.1 "42"
     ...
-Plan plan_deck_7a11d20a815b8274: revision 0, 3 scenes, 10.4 s
+Plan plan_deck_7a11d20a815b8274: revision 0, 3 scenes, 9.0 s
 ...
 scn_02: shows unit_2, 5.00 s, features el_2_3
   narration "The slide shows Region. The slide shows Sales Q1–Q2. The slide shows ."
@@ -60,7 +60,7 @@ npm run cli -- edit my-job --ops ops.json --reassemble
 
 ```
 Edited scn_02: element_ids, narration/text, narration/evidence_refs; reassembled: duration 5.00 s to 5.00 s, 6 camera moves
-Plan plan_deck_7a11d20a815b8274: revision 1, 10.4 s
+Plan plan_deck_7a11d20a815b8274: revision 1, 9.0 s
 Wrote my-job/plan.json
 ```
 
