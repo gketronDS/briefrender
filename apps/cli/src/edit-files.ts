@@ -2,7 +2,7 @@
 // up to a size limit, and every problem is returned as a typed issue with one plain sentence.
 import { randomBytes } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { rename, rm, writeFile } from 'node:fs/promises';
+import { chmod, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { parseDeck } from '../../../packages/contracts/src/deck.ts';
@@ -20,6 +20,7 @@ export type FileIssueCode =
   | 'file_missing'
   | 'file_unreadable'
   | 'file_too_large'
+  | 'file_not_utf8'
   | 'file_invalid'
   | 'file_unwritable'
   | 'plan_too_deep'
@@ -55,7 +56,13 @@ async function readText(path: string, label: string, maxBytes: number): Promise<
   if (bytes.length > maxBytes) {
     return failure('file_too_large', `Cannot read ${label}: ${path} is larger than ${maxBytes / 1_000_000} MB`);
   }
-  return { ok: true, text: bytes.toString('utf8') };
+  try {
+    // `fatal` refuses bytes that are not UTF-8 instead of replacing them with U+FFFD, which an
+    // edit would then write into the plan. A byte-order mark at the start is dropped.
+    return { ok: true, text: new TextDecoder('utf-8', { fatal: true }).decode(bytes) };
+  } catch {
+    return failure('file_not_utf8', `Cannot read ${label}: ${path} is not UTF-8 text; save it as UTF-8`);
+  }
 }
 
 // The first problem in one line. A key in the file can be any text, so the path is escaped.
@@ -125,7 +132,11 @@ export async function replacePlanFile(folder: string, expectedText: string, newT
   const path = planJsonPath(folder);
   const temporaryPath = `${path}.${randomBytes(6).toString('hex')}.tmp`;
   try {
-    await writeFile(temporaryPath, newText);
+    // The new file gets the permissions of the old one. It starts readable by its owner only,
+    // so a private plan is never open to others, not even for a moment.
+    const { mode } = await stat(path);
+    await writeFile(temporaryPath, newText, { mode: 0o600 });
+    await chmod(temporaryPath, mode & 0o777);
     const current = await readText(path, 'plan', MAX_JOB_FILE_BYTES);
     if (!current.ok || current.text !== expectedText) {
       const message = `${path} was changed by another program during this edit, so it was not replaced; read the plan again and redo the edit.`;

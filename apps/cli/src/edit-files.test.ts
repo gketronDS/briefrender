@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, truncate, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, rm, stat, truncate, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -42,6 +42,28 @@ test('a plan.json over 100 MB is refused by its size, not parsed', async () => {
   await truncate(join(folder, 'plan.json'), 100_000_001);
   const read = await readPlanFile(folder);
   assert.deepEqual(read, { ok: false, issue: { code: 'file_too_large', message: `Cannot read plan: ${join(folder, 'plan.json')} is larger than 100 MB` } });
+});
+
+test('an ops file is read as strict UTF-8, with or without a byte-order mark', async () => {
+  const path = join(await folderWithPlan(), 'ops.json');
+  // 0xe9 is an accented e in Latin-1; alone it is not UTF-8.
+  await writeFile(path, Buffer.from([0x22, 0x63, 0x61, 0x66, 0xe9, 0x22]));
+  const latin1 = await readOpsFile(path);
+  assert.deepEqual(latin1, { ok: false, issue: { code: 'file_not_utf8', message: `Cannot read ops: ${path} is not UTF-8 text; save it as UTF-8` } });
+
+  await writeFile(path, '\ufeff{"base_revision": 0}');
+  const withMark = await readOpsFile(path);
+  assert.deepEqual(withMark.ok && withMark.value, { base_revision: 0 });
+});
+
+test('replacing plan.json keeps its permissions', async () => {
+  const folder = await folderWithPlan('old');
+  const path = join(folder, 'plan.json');
+  for (const mode of [0o600, 0o664, 0o644]) {
+    await chmod(path, mode);
+    assert.equal(await replacePlanFile(folder, 'old', 'old'), null);
+    assert.equal((await stat(path)).mode & 0o777, mode);
+  }
 });
 
 test('every refusal to write the plan has a typed code', async () => {
