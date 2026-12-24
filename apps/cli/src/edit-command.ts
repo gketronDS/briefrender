@@ -9,6 +9,7 @@ import { printableLine } from '../../orchestrator/director/printable-text.ts';
 import type { CliIo } from './cli.ts';
 import { planFileText, readDeckFile, readOpsFile, readPlanFile, replacePlanFile } from './edit-files.ts';
 import { planJsonPath } from './plan-files.ts';
+import { withPlanLock } from './plan-lock.ts';
 
 export const EDIT_USAGE_LINE = 'Usage: npm run cli -- edit <folder> --ops <file.json> [--reassemble]';
 
@@ -82,15 +83,28 @@ function refusalLines(result: Extract<PlanEditResult, { status: 'refused' }>): s
   ];
 }
 
-// `beforeReplace` runs after the edit is worked out and before plan.json is replaced. Tests
-// use it to change the file at that moment.
-export async function runEditCommand(argv: string[], io: CliIo, options: { beforeReplace?: () => Promise<void> } = {}): Promise<number> {
+export interface EditOptions {
+  // Runs after the edit is worked out and before plan.json is replaced. Tests use it to change
+  // the file at that moment.
+  beforeReplace?: () => Promise<void>;
+}
+
+export async function runEditCommand(argv: string[], io: CliIo, options: EditOptions = {}): Promise<number> {
   const args = parseEditArguments(argv);
   if (args === null) {
     io.stderr.write(`${EDIT_USAGE_LINE}\n`);
     return EXIT_USAGE;
   }
+  // Held from the first read to the rename, so no other edit can slip in between.
+  const locked = await withPlanLock(args.folder, () => editPlanFile(args, io, options));
+  if (!locked.ok) {
+    io.stderr.write(`${locked.issue.message}\n`);
+    return EXIT_FAILED;
+  }
+  return locked.value;
+}
 
+async function editPlanFile(args: EditArguments, io: CliIo, options: EditOptions): Promise<number> {
   const deckRead = await readDeckFile(args.folder);
   if (!deckRead.ok) {
     io.stderr.write(`${deckRead.issue.message}\n`);
