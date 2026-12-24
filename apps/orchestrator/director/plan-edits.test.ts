@@ -6,9 +6,11 @@ import type { Deck } from '../../../packages/contracts/src/deck.ts';
 import { parseVideoPlan } from '../../../packages/contracts/src/video-plan.ts';
 import type { Scene, VideoPlan } from '../../../packages/contracts/src/video-plan.ts';
 import { FIXTURE_DECK_NAMES } from '../../media-executor/src/testing/fixture-decks.ts';
+import { buildFocusOrder } from './assemble.ts';
 import { elementEvidence, findDeckElement } from './deck-evidence.ts';
 import { applyPlanEdits } from './plan-edits.ts';
 import type { PlanEditResult } from './plan-edits.ts';
+import { pythonSum } from './python-text.ts';
 import { REFERENCE_SCENARIOS, readInputDeck, readReferenceRun } from './testing/reference-runs.ts';
 
 // Slide unit_2 has a heading (el_2_1), a picture (el_2_2) and a table (el_2_3); the plan's
@@ -116,4 +118,70 @@ test('a chart whose data cannot be read has no evidence', async () => {
   const table = findDeckElement(deck, 'el_2_3');
   assert.ok(table);
   assert.deepEqual(await elementEvidence(deck, { ...table, kind: 'chart', native_chart: null }), []);
+});
+
+// ── Reassembly ───────────────────────────────────────────────────────────────
+
+test('reassembly gives a changed scene the planner\'s duration and camera moves', async () => {
+  const text = Array.from({ length: 26 }, () => 'word').join(' ');
+  const ops = [...FEATURE_THE_HEADING, replace('/scenes/scn_02/narration/text', text)];
+  const result = await edit(ops, { reassemble: true });
+  const edited = editedPlan(result);
+  assert.deepEqual(result.status === 'edited' && result.reassembledSceneIds, ['scn_02']);
+
+  const scene = sceneOf(edited, 'scn_02');
+  const heading = findDeckElement(deck, 'el_2_1');
+  assert.ok(heading);
+  assert.equal(scene.duration, 10); // 26 words at 2.6 words a second
+  assert.deepEqual(scene.focus_order, buildFocusOrder([heading], 10));
+  assert.deepEqual(sceneOf(edited, 'scn_01'), sceneOf(plan, 'scn_01'));
+  assert.equal(edited.total_duration, pythonSum(edited.scenes.map((each) => each.duration)));
+});
+
+test('restoring the narration and reassembling gives back the plan the reference assembled', async () => {
+  const originalOps = plan.scenes.map((scene) => replace(`/scenes/${scene.id}/narration/text`, scene.narration.text));
+  const changedOps = originalOps.map((op) => ({ ...op, value: 'Something else.' }));
+  const changed = editedPlan(await edit(changedOps, { reassemble: true }));
+  assert.equal(changed.total_duration, 6); // three scenes at the 2 second floor
+  const restored = editedPlan(await edit(originalOps, { plan: changed, reassemble: true }));
+  assert.deepEqual(restored, { ...plan, revision: 2 });
+});
+
+test('reassembly keeps the timing or camera moves an op sets', async () => {
+  const text = replace('/scenes/scn_02/narration/text', 'Short.');
+  const withDuration = editedPlan(await edit([text, replace('/scenes/scn_02/duration', 20)], { reassemble: true }));
+  assert.equal(sceneOf(withDuration, 'scn_02').duration, 20);
+  assert.deepEqual(sceneOf(withDuration, 'scn_02').focus_order, sceneOf(plan, 'scn_02').focus_order);
+  assert.equal(withDuration.total_duration, pythonSum(withDuration.scenes.map((scene) => scene.duration)));
+
+  const withMoves = editedPlan(await edit([text, replace('/scenes/scn_02/focus_order', [])], { reassemble: true }));
+  assert.deepEqual(sceneOf(withMoves, 'scn_02').focus_order, []);
+  assert.equal(sceneOf(withMoves, 'scn_02').duration, sceneOf(plan, 'scn_02').duration);
+});
+
+test('reassembly leaves alone a scene whose text and elements did not really change', async () => {
+  const handTimed = { ...plan, scenes: plan.scenes.map((scene) => ({ ...scene, duration: 9, focus_order: [] })) };
+  const sameText = replace('/scenes/scn_02/narration/text', sceneOf(plan, 'scn_02').narration.text);
+  const sameElements = replace('/scenes/scn_02/element_ids', ['el_2_3']);
+  const result = await edit([sameText, sameElements, replace('/outline', 'New.')], { plan: handTimed, reassemble: true });
+  assert.deepEqual(result.status === 'edited' && result.reassembledSceneIds, []);
+  assert.deepEqual(editedPlan(result).scenes, handTimed.scenes);
+  assert.equal(editedPlan(result).total_duration, 27);
+});
+
+test('reassembly shortens a scene as the planner does when the video would pass 300 seconds', async () => {
+  const longText = Array.from({ length: 200 }, () => 'word').join(' ');
+  const baseScene = sceneOf(plan, 'scn_02');
+  const scenes = Array.from({ length: 10 }, (_, index) => ({ ...baseScene, id: `scn_${index}`, narration: { ...baseScene.narration, text: longText } }));
+  const longPlan = { ...plan, scenes };
+  const edited = editedPlan(await edit([replace('/scenes/scn_3/narration/text', `${longText} more`)], { plan: longPlan, reassemble: true }));
+  assert.equal(sceneOf(edited, 'scn_3').duration, 45 * (300 / 450));
+  // The text itself is never cut: it is the editor's.
+  assert.equal(sceneOf(edited, 'scn_3').narration.text, `${longText} more`);
+});
+
+test('reassembly refuses a scene that already featured an element the deck does not have', async () => {
+  const scenes = plan.scenes.map((scene) => ({ ...scene, element_ids: ['gone'] }));
+  const result = await edit([replace('/scenes/scn_02/narration/text', 'New.')], { plan: { ...plan, scenes }, reassemble: true });
+  assert.deepEqual(issueCodes(result), ['unknown_element']);
 });
