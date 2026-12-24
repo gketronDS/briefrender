@@ -49,6 +49,18 @@ test('hostile text is one plain sentence', () => {
   assert.match(refusal({ deckJson: sampleDeck({ id: 'd\0' }), planJson: null }), /^invalid_document: deck\.json has the id/);
 });
 
+// Each number is written on a line of its own, 195 levels deep, so the text would be about 590 MB:
+// more than a string in Node can hold.
+test('a small document whose text would be huge is refused', () => {
+  const numbers = nested(194);
+  let innermost = numbers;
+  while (innermost.length > 0) {
+    innermost = innermost[0] as unknown[];
+  }
+  innermost.push(new Array(1_500_000).fill(1));
+  assert.match(refusal({ deckJson: sampleDeck({ extra: numbers }) }), /^too_large: deck\.json would be larger than 50 MB when saved, so it cannot be saved\.$/);
+});
+
 test('each limit just over is refused', () => {
   assert.match(refusal({ deckJson: sampleDeck({ extra: 'x'.repeat(MAX_DOCUMENT_BYTES) }) }), /^too_large: deck\.json/);
   assert.match(refusal({ files: [{ ...PICTURE, sizeBytes: MAX_FILE_BYTES + 1 }] }), /^too_large: The file/);

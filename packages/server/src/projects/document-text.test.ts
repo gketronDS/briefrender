@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
-import { documentText, sha256Hex, withFactCheck, withoutFactCheck } from './document-text.ts';
+import { documentText, documentTextBytes, sha256Hex, withFactCheck, withoutFactCheck } from './document-text.ts';
 
 const FIXTURE_DECK = new URL('../../../../apps/media-executor/fixtures/decks/basic-shapes.deck.json', import.meta.url);
 
@@ -62,4 +62,17 @@ test('a value that is not an object is returned as it is', () => {
     assert.deepEqual(withoutFactCheck(value), value);
     assert.deepEqual(withFactCheck(value, {}), value);
   }
+});
+
+test('the size is measured without making the text', async () => {
+  const deck: unknown = JSON.parse(await readFile(FIXTURE_DECK, 'utf8'));
+  const awkward = { empty: {}, none: [], 'k"é': [[], {}, [1.5, -0, 1e21], { a: null, b: true }], text: 'é\n\u0000\ud800😀' };
+  for (const value of [deck, samplePlan(), awkward, [], {}, null, 'é', 3]) {
+    assert.equal(documentTextBytes(value, Infinity), Buffer.byteLength(documentText(value)));
+  }
+});
+
+test('measuring stops soon after the limit', () => {
+  const measured = documentTextBytes([['a'.repeat(60), 'b'.repeat(60)], new Array(1_000).fill(1)], 100);
+  assert.ok(measured > 100 && measured < 200, String(measured));
 });

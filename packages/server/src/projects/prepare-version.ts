@@ -7,7 +7,7 @@ import { parseVideoPlan } from '../../../contracts/src/video-plan.ts';
 import type { VideoPlan } from '../../../contracts/src/video-plan.ts';
 import { checkDeckFiles, deckFileReferences } from './deck-files.ts';
 import type { LocalFile } from './deck-files.ts';
-import { documentText, sha256Hex, withoutFactCheck } from './document-text.ts';
+import { documentText, documentTextBytes, sha256Hex, withoutFactCheck } from './document-text.ts';
 import { MAX_NESTING, isNestedTooDeeply } from './json-nesting.ts';
 import { printable } from './refusals.ts';
 import type { ProjectRefusal, ProjectRefusalCode } from './refusals.ts';
@@ -132,9 +132,8 @@ function chooseDeckFiles(deck: Deck, files: LocalFile[]): LocalFile[] {
 }
 
 function boundedText(fileName: string, json: unknown): string {
-  const text = documentText(json);
-  if (Buffer.byteLength(text) > MAX_DOCUMENT_BYTES) {
-    throw new Refused('too_large', `${fileName} is larger than 50 MB, so it cannot be saved.`);
+  if (documentTextBytes(json, MAX_DOCUMENT_BYTES) > MAX_DOCUMENT_BYTES) {
+    throw new Refused('too_large', `${fileName} would be larger than 50 MB when saved, so it cannot be saved.`);
   }
-  return text;
+  return documentText(json);
 }
