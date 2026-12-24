@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { after, before, beforeEach, test } from 'node:test';
-import { LOCAL_PRINCIPAL } from '../src/ports.ts';
+import { LOCAL_PRINCIPAL, objectKey } from '../src/ports.ts';
 import { createTestDatabase } from '../src/testing/test-database.ts';
 import type { TestDatabase } from '../src/testing/test-database.ts';
 
@@ -71,9 +71,17 @@ test('empty or impossible values are refused', async () => {
   await assert.rejects(run(INSERT_RECEIPT, [WORKSPACE, 'cat', '', projectId]), { constraint: 'mutation_receipts_request_sha256_check' });
   await assert.rejects(run(INSERT_PLAN, [WORKSPACE, projectId, randomUUID(), 0, 'null']), { constraint: 'project_versions_plan_body_check' });
   await assert.rejects(run(INSERT_PLAN, [WORKSPACE, projectId, randomUUID(), -1, '{}']), { constraint: 'project_versions_plan_revision_check' });
-  for (const path of ['../plan.json', 'assets/../plan.json', 'assets/..']) {
-    const insertFile = 'INSERT INTO deck_files VALUES ($1, $2, $3, $4, $5)';
-    await assert.rejects(run(insertFile, [WORKSPACE, projectId, DECK_HASH, path, DECK_HASH]), { constraint: 'deck_files_path_check' });
-  }
   await run(INSERT_PLAN, [WORKSPACE, projectId, randomUUID(), 0, '{"name": "\\u0000"}']);
+});
+
+test('a deck file outside the assets folder is refused', async () => {
+  const insertFile = 'INSERT INTO deck_files VALUES ($1, $2, $3, $4, $5)';
+  const outside = ['', '/etc/passwd', '/assets/x.png', 'C:\\x.png', 'plan.json', 'deck.json', 'project.json', 'assets', 'assets/'];
+  const climbing = ['../plan.json', 'assets/../plan.json', 'assets/..', 'assets\\..\\plan.json', 'assets/a\\..\\b', 'assets/..\\b'];
+  for (const path of [...outside, ...climbing]) {
+    await assert.rejects(run(insertFile, [WORKSPACE, projectId, DECK_HASH, path, DECK_HASH]), { constraint: 'deck_files_path_check' }, path);
+  }
+  const objectValues = [WORKSPACE, DECK_HASH, objectKey(WORKSPACE, DECK_HASH)];
+  await run("INSERT INTO objects VALUES ($1, $2, 3, 'image/png', $3, now())", objectValues);
+  await run(insertFile, [WORKSPACE, projectId, DECK_HASH, 'assets/a..b.png', DECK_HASH]);
 });

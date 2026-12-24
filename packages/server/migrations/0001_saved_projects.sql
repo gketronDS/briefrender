@@ -44,7 +44,10 @@ CREATE TABLE deck_files (
   workspace_id uuid NOT NULL,
   project_id uuid NOT NULL,
   deck_sha256 text NOT NULL,
-  path text NOT NULL CHECK (path !~ '(^|/)[.][.](/|$)'),   -- 'assets/<sha256>.png'
+  -- 'assets/<sha256>.png'. Always inside assets/, so never empty, absolute, or the name of
+  -- another project file such as plan.json; and with no '..' part between slashes of either kind.
+  -- The code checks more: no backslash, colon or NUL at all, and no empty or '.' part.
+  path text NOT NULL CHECK (path LIKE 'assets/_%' AND path !~ '(^|[/\\])[.][.]([/\\]|$)'),
   object_sha256 text NOT NULL,
   PRIMARY KEY (workspace_id, project_id, deck_sha256, path),
   FOREIGN KEY (workspace_id, project_id, deck_sha256) REFERENCES decks (workspace_id, project_id, sha256),
