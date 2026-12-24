@@ -1,5 +1,6 @@
-// The `decompose` command: read a .pptx deck, write deck.json, its pictures and
-// (unless skipped) one picture per slide into a folder, and say what happened.
+// The command line: `decompose` (step 1) reads a .pptx deck and writes deck.json, its
+// pictures and (unless skipped) one picture per slide into a folder; `plan` (step 2,
+// in plan-command.ts) turns that folder's deck.json into plan.json.
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -10,13 +11,27 @@ import { DeckReadError } from '../../media-executor/src/errors.ts';
 import { sniffDeckFormat } from '../../media-executor/src/sniff.ts';
 import { printable } from './printable.ts';
 import type { SlideImagesResult } from '../../media-executor/src/slide-images.ts';
+import { PLAN_USAGE_LINE } from './plan-arguments.ts';
+import { runPlanCommand } from './plan-command.ts';
+import type { PlanEnvironment } from './plan-command.ts';
 
 export interface CliIo {
   stdout: { write(text: string): unknown };
   stderr: { write(text: string): unknown };
 }
 
+// The first line is the decompose usage, the second the plan usage, lined up under it.
 const USAGE_LINE = 'Usage: npm run cli -- decompose <deck.pptx> --out <folder> [--skip-slide-images]';
+const USAGE_TEXT = `${USAGE_LINE}\n       ${PLAN_USAGE_LINE}\n`;
+
+// Used when the caller passes no environment: no key and a fetch that refuses, so a
+// plan run started this way can preview or use the stand-in but never send anything.
+const NO_NETWORK_ENVIRONMENT: PlanEnvironment = {
+  env: {},
+  fetch: async () => {
+    throw new Error('No network access was given to this command.');
+  },
+};
 
 const EXIT_OK = 0;
 const EXIT_FAILED = 1;
@@ -82,10 +97,14 @@ function describeSlideImages(slideImages: SlideImagesResult): string {
   return `Slide images: unavailable (${slideImages.reason}): ${printable(slideImages.detail)}`;
 }
 
-export async function runCli(argv: string[], io: CliIo): Promise<number> {
+export async function runCli(argv: string[], io: CliIo, planEnvironment?: PlanEnvironment): Promise<number> {
+  if (argv[0] === 'plan') {
+    return runPlanCommand(argv, io, planEnvironment ?? NO_NETWORK_ENVIRONMENT);
+  }
+
   const args = parseDecomposeArguments(argv);
   if (args === null) {
-    io.stderr.write(`${USAGE_LINE}\n`);
+    io.stderr.write(USAGE_TEXT);
     return EXIT_USAGE;
   }
 

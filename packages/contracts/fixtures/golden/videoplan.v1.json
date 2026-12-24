@@ -1,0 +1,89 @@
+{
+  "schema_version": 1,
+  "revision": 3,
+  "id": "plan-01HZX3VAB2C4D6E8F0G2H4J6K8",
+  "job_id": "550e8400-e29b-41d4-a716-446655440000",
+  "deck_id": "deck-01HZX3V9K7Q8R2T4W6Y8A0C2E4",
+  "scenes": [
+    {
+      "id": "scene-1",
+      "source_unit_id": "unit-1",
+      "background": {
+        "sha256": "aa8f6e1c2d3b4a5968778695a4b3c2d1e0f9a8b7c6d5e4f3a2b1c0d9e8f7a6b5",
+        "media_type": "image/png",
+        "path": "/data/jobs/j1/assets/aa8f6e1c.png",
+        "url": null
+      },
+      "element_ids": ["el-chart-1"],
+      "narration": {
+        "text": "APAC revenue reached 42 million dollars, growing 23 percent year over year.",
+        "evidence_refs": ["ev-1", "ev-2"],
+        "duration": 5.2,
+        "audio": {
+          "sha256": "9988776655443322110ffeeddccbbaa99887766554433221100ffeeddccbbaa9",
+          "media_type": "audio/mpeg",
+          "path": "/data/jobs/j1/assets/tts-scene-1.mp3",
+          "url": null
+        }
+      },
+      "focus_order": [
+        {"kind": "hold", "element_id": null, "bbox": null, "start": 0.0, "duration": 1.5},
+        {
+          "kind": "zoom_in",
+          "element_id": "el-chart-1",
+          "bbox": {"x": 0.08, "y": 0.18, "w": 0.64, "h": 0.54},
+          "start": 1.5,
+          "duration": 2.0
+        },
+        {"kind": "zoom_out", "element_id": null, "bbox": null, "start": 3.5, "duration": 1.7}
+      ],
+      "duration": 5.2
+    },
+    {
+      "id": "scene-2",
+      "source_unit_id": "unit-2",
+      "background": null,
+      "element_ids": ["el-table-1"],
+      "narration": {
+        "text": "The table breaks revenue down by region.",
+        "evidence_refs": ["ev-2"],
+        "duration": 3.1,
+        "audio": null
+      },
+      "focus_order": [
+        {"kind": "cut", "element_id": "el-table-1", "bbox": null, "start": 0.0, "duration": 3.1}
+      ],
+      "duration": 3.1
+    }
+  ],
+  "outline": "Open on the revenue chart, then drill into the regional table.",
+  "voice_id": "voice-nova",
+  "resolution": [1920, 1080],
+  "total_duration": 8.3,
+  "fact_check": {
+    "passed": true,
+    "unsupported_claims": [],
+    "questions": [
+      {"scene_id": "scene-1", "question": "What was APAC revenue?", "answer": "42 million", "answerable": true}
+    ]
+  },
+  "elements": {
+    "el-chart-1": {
+      "id": "el-chart-1",
+      "kind": "chart",
+      "bbox": {"x": 0.1, "y": 0.2, "w": 0.6, "h": 0.5},
+      "z_order": 1,
+      "source_ref": {"slide": 1, "shape_id": 7},
+      "content_hash": "c1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2",
+      "raster": null,
+      "text": null,
+      "table": null,
+      "native_chart": {"type": "bar", "series": ["Q1", "Q2", "Q3"], "axes": {"y": "Revenue ($M)"}},
+      "analysis": null,
+      "evidence": [
+        {"id": "ev-1", "kind": "axis", "text": "Revenue ($M)", "locator": {"axis": "y"}}
+      ],
+      "featurability": 0.92
+    }
+  }
+}

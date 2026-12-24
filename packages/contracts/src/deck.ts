@@ -74,14 +74,21 @@ export type Deck = z.output<typeof DeckSchema>;
 // the current one is kept as given: unknown fields round-trip, so there is nothing
 // to migrate (and at version 1 there are no migrations at all).
 export function parseDeck(raw: unknown): Deck {
-  const declaredVersion = isRecord(raw) ? raw.schema_version : undefined;
-  if (declaredVersion !== undefined) {
-    const isValidVersion = typeof declaredVersion === 'number' && Number.isInteger(declaredVersion) && declaredVersion >= 1;
-    if (!isValidVersion) {
-      throw new Error(`invalid schema_version ${JSON.stringify(declaredVersion)}: must be an integer >= 1`);
-    }
-  }
+  checkSchemaVersion(raw);
   return DeckSchema.parse(raw);
+}
+
+// Throws if the document declares a schema_version that is not an integer >= 1.
+// A document with no schema_version passes (it means 1). Shared by every contract.
+export function checkSchemaVersion(raw: unknown): void {
+  const declaredVersion = isRecord(raw) ? raw.schema_version : undefined;
+  if (declaredVersion === undefined) {
+    return;
+  }
+  const isValidVersion = typeof declaredVersion === 'number' && Number.isInteger(declaredVersion) && declaredVersion >= 1;
+  if (!isValidVersion) {
+    throw new Error(`invalid schema_version ${JSON.stringify(declaredVersion)}: must be an integer >= 1`);
+  }
 }
 
 // A shape the reader could not understand and left out of the deck. Loose like

@@ -1,0 +1,105 @@
+// A stand-in for the model that costs nothing, so the whole plan step can be tried
+// without a key. Its replies are deterministic and built only from the prompt it is
+// given: it never invents an id, so the plan it produces is valid but plainly not
+// written by a model (the plan's outline says so).
+import { ZERO_USAGE } from '../gateway/model-gateway.ts';
+import type { JsonRequest, ModelGateway, ModelReply, TextRequest } from '../gateway/model-gateway.ts';
+import type { NarrationReply } from './narrate.ts';
+import type { OutlineReply } from './outline.ts';
+import { pythonSplitWhitespace } from './python-text.ts';
+
+export const FREE_STAND_IN_NOTE = 'Written by the free stand-in, not by a model.';
+
+const TEXT_REPLY = 'Summary not written: free stand-in.';
+const OUTLINE_TEXT = 'Free stand-in plan, not written by a model: one scene per slide.';
+const NO_EVIDENCE_SENTENCE = 'This slide has no evidence to quote.';
+// At most this many sentences per scene, one per evidence span.
+const MAX_SENTENCES = 3;
+
+// A real unit tag as the outline prompt writes it. Deck text cannot fake one: its '<'
+// before a prompt tag name has become '&lt;' (neutralizePromptTags), and ids are limited
+// to [A-Za-z0-9_.:-] (assertPromptSafeDeck).
+const UNIT_TAG = /<unit id="([A-Za-z0-9_.:-]+)"/g;
+
+// The narration prompt's evidence block: '<evidence>' on its own line, the span lines,
+// '</evidence>' on its own line. Deck text cannot fake these tags either, so the first
+// match is the real block.
+const EVIDENCE_BLOCK = /\n<evidence>\n([\s\S]*?)\n<\/evidence>\n/;
+// One evidence line: `- [id] "text"`. The text is one line (evidenceLineText).
+const EVIDENCE_LINE = /^- \[([A-Za-z0-9_.:-]+)\] "(.*)"$/;
+// The word budget sentence of the narration prompt.
+const WORD_BUDGET = /Aim for at most (\d+) words/;
+
+interface EvidenceLine {
+  id: string;
+  text: string;
+}
+
+function unitIdsInPrompt(prompt: string): string[] {
+  return [...prompt.matchAll(UNIT_TAG)].map((match) => match[1] as string);
+}
+
+// One scene per unit, in prompt order. No featured ids: normalisation then features every
+// eligible element of the unit.
+function outlineReply(prompt: string): OutlineReply {
+  const scenes = unitIdsInPrompt(prompt).map((unitId) => ({ unit_ids: [unitId], featured_element_ids: [], summary: '' }));
+  return { outline: OUTLINE_TEXT, scenes, dropped_unit_ids: [] };
+}
+
+function evidenceLinesInPrompt(prompt: string): EvidenceLine[] {
+  const block = EVIDENCE_BLOCK.exec(prompt)?.[1] ?? '';
+  const lines: EvidenceLine[] = [];
+  for (const line of block.split('\n')) {
+    const match = EVIDENCE_LINE.exec(line);
+    if (match !== null) {
+      lines.push({ id: match[1] as string, text: match[2] as string });
+    }
+  }
+  return lines;
+}
+
+function wordBudgetInPrompt(prompt: string): number {
+  const match = WORD_BUDGET.exec(prompt);
+  return match === null ? 0 : Number(match[1]);
+}
+
+// One sentence per evidence span, citing it, for the first three spans. It stops before a
+// sentence that would go over the word budget, but always keeps the first, so a scene with
+// evidence never ends up silent (assembly trims a long narration to the budget anyway).
+function narrationReply(prompt: string): NarrationReply {
+  const evidence = evidenceLinesInPrompt(prompt);
+  if (evidence.length === 0) {
+    return { sentences: [{ text: NO_EVIDENCE_SENTENCE, evidence_refs: [] }] };
+  }
+
+  const wordBudget = wordBudgetInPrompt(prompt);
+  const sentences: NarrationReply['sentences'] = [];
+  let wordCount = 0;
+  for (const span of evidence.slice(0, MAX_SENTENCES)) {
+    const text = `The slide shows ${span.text}.`;
+    const sentenceWords = pythonSplitWhitespace(text).length;
+    const isFirst = sentences.length === 0;
+    if (!isFirst && wordCount + sentenceWords > wordBudget) {
+      break;
+    }
+    sentences.push({ text, evidence_refs: [span.id] });
+    wordCount += sentenceWords;
+  }
+  return { sentences };
+}
+
+export function createFreeStandInGateway(): ModelGateway {
+  return {
+    name: 'free-stand-in',
+
+    async sendText(_request: TextRequest): Promise<ModelReply<string>> {
+      return { value: TEXT_REPLY, usage: ZERO_USAGE, fromCache: false };
+    },
+
+    async sendJson<T>(request: JsonRequest<T>): Promise<ModelReply<T>> {
+      const reply = request.stage === 'outline' ? outlineReply(request.prompt) : narrationReply(request.prompt);
+      // Parsed with the request's own schema, which also gives the reply the caller's type.
+      return { value: request.schema.parse(reply), usage: ZERO_USAGE, fromCache: false };
+    },
+  };
+}
