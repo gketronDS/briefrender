@@ -101,6 +101,33 @@ test('a supported plan passes, and only fact_check changes in plan.json', async 
   assert.deepStrictEqual((await readdir(folder)).sort(), ['deck.json', 'plan.json']);
 });
 
+test('an unsupported claim fails, with or without --strict, and shows the evidence searched', async () => {
+  const folder = await jobFolder(planJson([SUPPORTED, UNSUPPORTED, { text: 'The moon is cheese.', refs: ['e:1'] }]));
+  for (const argv of [[folder], [folder, '--strict']]) {
+    const run = await check(argv);
+    assert.equal(run.exitCode, 1);
+    assert.equal(run.stderr, '');
+    assert.equal(run.stdout, [
+      'Scene   Claims checked      Unsupported  Facts stated',
+      'scn_01  2                   0            1 of 1',
+      'scn_02  1                   1            0 of 0',
+      'scn_03  0 (cites evidence)  0            0 of 0',
+      '',
+      'Unsupported claims: 1, each compared with all 2 pieces of evidence in the plan',
+      '  scn_02: "Our churn moon is cheese."',
+      '    closest: e:1 "Churn fell below two percent" (1 of 5 words)',
+      '',
+      'Facts stated by the narration: 1 of 1 (100%; 70% needed)',
+      'Fact check: not passed',
+      `Wrote ${join(folder, 'plan.json')}`,
+      '',
+    ].join('\n'));
+  }
+  const factCheck = (await readPlan(folder)).fact_check as { passed: boolean; unsupported_claims: unknown[] };
+  assert.equal(factCheck.passed, false);
+  assert.equal(factCheck.unsupported_claims.length, 1);
+});
+
 test('too few stated facts fail without any unsupported claim', async () => {
   const folder = await jobFolder(planJson([{ text: 'Hello there.', refs: ['e:0'] }]));
   const run = await check([folder]);
@@ -122,6 +149,13 @@ test('checks a plan the reference made', async () => {
   const run = await check([folder]);
   assert.equal(run.exitCode, 1, run.stderr);
   assert.ok(run.stdout.includes('Facts stated by the narration: 2 of 21 (9%; 70% needed)'), run.stdout);
+});
+
+test('shows only the first twenty of many unsupported claims', async () => {
+  const folder = await jobFolder(planJson([{ text: 'Zebras eat grass. '.repeat(25) }]));
+  const run = await check([folder]);
+  assert.equal(run.stdout.match(/"Zebras eat grass\."/g)?.length, 20);
+  assert.ok(run.stdout.includes('    no evidence shares a word with it\n  and 5 more, listed in plan.json under fact_check\n'), run.stdout);
 });
 
 const DEEP_JSON = `${'['.repeat(100_000)}${']'.repeat(100_000)}`;
@@ -169,6 +203,19 @@ test('refuses a device or a folder in place of a file, without reading it', asyn
   const nestedFolder = await jobFolder(null);
   await mkdir(join(nestedFolder, 'plan.json'));
   assert.match((await check([nestedFolder])).stderr, /plan\.json is not a file\n$/);
+});
+
+test('takes a 1 MB token of evidence, unknown refs and odd scripts without trouble', async () => {
+  const plan = planJson([
+    { text: 'המכירות עלו השנה. e\u0301\u0301\u0301 \u202ereversed words here.', refs: ['no-such-id', '__proto__'], id: 'a\nb' },
+  ]);
+  const elements = plan.elements as { e: { evidence: { text: string }[] } };
+  elements.e.evidence[1]!.text = 'x'.repeat(1_000_000);
+  const run = await check([await jobFolder(plan)]);
+  assert.equal(run.exitCode, 1, run.stderr);
+  assert.ok(run.stdout.includes('a\\u{a}b'), run.stdout);
+  assert.ok(!run.stdout.includes('\u202e'));
+  assert.ok(run.stdout.length < 5000);
 });
 
 test('safeText cuts long text and escapes what a terminal would act on', () => {

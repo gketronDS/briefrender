@@ -4,10 +4,11 @@
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { parseDeck } from '../../../packages/contracts/src/deck.ts';
-import type { NarrationFactCheck } from '../../../packages/contracts/src/fact-check.ts';
+import type { EvidenceSpan } from '../../../packages/contracts/src/deck.ts';
+import type { NarrationFactCheck, UnsupportedClaim } from '../../../packages/contracts/src/fact-check.ts';
 import { parseVideoPlan } from '../../../packages/contracts/src/video-plan.ts';
 import type { VideoPlan } from '../../../packages/contracts/src/video-plan.ts';
-import { claimsToAudit, evidenceById } from '../../orchestrator/director/fact-check-claims.ts';
+import { claimsToAudit, closestEvidence, evidenceById } from '../../orchestrator/director/fact-check-claims.ts';
 import { findLimitIssue, findReportIssue } from '../../orchestrator/director/fact-check-limits.ts';
 import type { FactCheckLimitCode } from '../../orchestrator/director/fact-check-limits.ts';
 import { ANSWERED_RATE_TO_PASS, checkPlan } from '../../orchestrator/director/fact-check.ts';
@@ -21,6 +22,10 @@ export const CHECK_USAGE_LINE = 'Usage: npm run cli -- check <folder> [--strict]
 const EXIT_OK = 0;
 const EXIT_FAILED = 1;
 const EXIT_USAGE = 2;
+
+// A longer list is in plan.json; the terminal shows the first ones.
+const MAX_CLAIMS_SHOWN = 20;
+const CLOSEST_EVIDENCE_SHOWN = 3;
 
 export interface CheckArguments {
   folder: string;
@@ -68,7 +73,7 @@ export async function runCheckCommand(argv: string[], io: CliIo): Promise<number
   }
 
   const { plan, report } = checked;
-  const lines = [...sceneTable(plan, report), ...resultLines(report)];
+  const lines = [...sceneTable(plan, report), ...claimLines(plan, report.unsupported_claims), ...resultLines(report)];
   for (const line of lines) {
     io.stdout.write(`${line}\n`);
   }
@@ -149,6 +154,32 @@ function alignedRows(rows: string[][]): string[] {
   const columnCount = rows[0]?.length ?? 0;
   const widths = Array.from({ length: columnCount }, (_, column) => Math.max(...rows.map((row) => row[column]?.length ?? 0)));
   return rows.map((row) => row.map((cell, column) => cell.padEnd(widths[column] ?? 0)).join('  ').trimEnd());
+}
+
+function claimLines(plan: VideoPlan, claims: UnsupportedClaim[]): string[] {
+  if (claims.length === 0) {
+    return [];
+  }
+  const evidence = evidenceById(plan);
+  const lines = ['', `Unsupported claims: ${claims.length}, each compared with all ${evidence.size} pieces of evidence in the plan`];
+  for (const claim of claims.slice(0, MAX_CLAIMS_SHOWN)) {
+    lines.push(`  ${safeText(claim.scene_id)}: "${safeText(claim.claim)}"`);
+    lines.push(...closestEvidenceLines(claim.claim, evidence));
+  }
+  if (claims.length > MAX_CLAIMS_SHOWN) {
+    lines.push(`  and ${claims.length - MAX_CLAIMS_SHOWN} more, listed in plan.json under fact_check`);
+  }
+  return lines;
+}
+
+function closestEvidenceLines(claim: string, evidence: ReadonlyMap<string, EvidenceSpan>): string[] {
+  const { claimWords, closest } = closestEvidence(claim, evidence, CLOSEST_EVIDENCE_SHOWN);
+  if (closest.length === 0) {
+    return ['    no evidence shares a word with it'];
+  }
+  return closest.map(({ span, sharedWords }) => {
+    return `    closest: ${safeText(span.id)} "${safeText(span.text)}" (${sharedWords} of ${claimWords} words)`;
+  });
 }
 
 function resultLines(report: NarrationFactCheck): string[] {
