@@ -63,15 +63,25 @@ test('an element the deck does not have differs, whatever its name', async () =>
   assert.deepStrictEqual((await compareEvidenceWithDeck(plan, deck)).differingElementIds, ['constructor', 'ghost']);
 });
 
-test('sets apart evidence for which the deck has nothing to compare it with', async () => {
+const FORGED = { id: 'x', kind: 'text', text: 'Revenue tripled to 900 billion dollars', locator: {} };
+
+test('evidence on a picture differs, since the plan step takes none from it', async () => {
+  const plan = await chartsPlan();
+  const deck = await readInputDeck('groups-and-pictures');
+  const picture = Object.values(deck.elements).find((element) => element.kind === 'image')!;
+  plan.elements = { [picture.id]: structuredClone(picture) };
+  assert.deepStrictEqual(await compareEvidenceWithDeck(plan, deck), SAME);
+  plan.elements[picture.id]!.evidence = [FORGED];
+  assert.deepStrictEqual(await compareEvidenceWithDeck(plan, deck), { ...SAME, differingElementIds: [picture.id] });
+});
+
+test('evidence on a chart without values differs, since the plan step refuses such a chart', async () => {
   const plan = await chartsPlan();
   const deck = await readInputDeck('charts');
-  // A chart that is only a picture, in the deck and in the plan alike.
   const [elementId, element] = Object.entries(plan.elements)[0]!;
   element.native_chart = null;
   deck.elements[elementId]!.native_chart = null;
-  assert.deepStrictEqual(await compareEvidenceWithDeck(plan, deck), { ...SAME, notComparedElementIds: [elementId] });
-  // With no evidence there is nothing to compare, and nothing to report.
+  assert.deepStrictEqual((await compareEvidenceWithDeck(plan, deck)).differingElementIds, [elementId]);
   element.evidence = [];
-  assert.deepStrictEqual(await compareEvidenceWithDeck(plan, deck), SAME);
+  assert.deepStrictEqual((await compareEvidenceWithDeck(plan, deck)).differingElementIds, []);
 });

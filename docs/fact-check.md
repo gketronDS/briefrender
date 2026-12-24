@@ -29,7 +29,7 @@ At least 70% of the questions must be answered.
 
 **2. Does narration without evidence make claims?** When a scene cites no evidence that exists in the plan, each of its sentences of three words or more is a claim. A claim is supported when it contains a piece of evidence, is contained in one, or shares at least 70% of its different words with one. Any evidence in the plan counts, not only the scene's own.
 
-**3. Is the evidence the deck's?** The copy in `plan.json` must be what the plan step takes from `deck.json`: the same text, table, chart values and content hash for each element, and the same evidence. If any element differs, the check does not pass. Evidence for which the deck holds nothing to compare it with, such as a chart that is only a picture, is counted in one line and does not fail the check.
+**3. Is the evidence the deck's?** The copy in `plan.json` must be what the plan step takes from `deck.json`: the same text, table, chart values and content hash for each element, and the same evidence. Evidence on an element that the plan step takes none from, such as a picture, counts as a difference too. If any element differs, the check does not pass.
 
 The check passes when there is no unsupported claim, enough questions are answered, the evidence is the deck's, and at least one thing was compared.
 
