@@ -54,8 +54,9 @@ export interface LinkIssue {
 }
 
 export type FactLinking =
-  // One entry for every element of the deck; an empty list for a text that cites no facts.
-  | { status: 'linked'; factIdsByElementId: Map<string, string[]> }
+  // Both maps have one entry for every element of the deck: the facts it cites (an empty list
+  // for a text that cites none), and its role as the record gives it ('point', 'chart_value').
+  | { status: 'linked'; factIdsByElementId: Map<string, string[]>; roleByElementId: Map<string, string> }
   | { status: 'refused'; issues: LinkIssue[] };
 
 export function linkFactsToDeck(deck: Deck, deckFacts: DeckFacts): FactLinking {
@@ -73,6 +74,7 @@ export function linkFactsToDeck(deck: Deck, deckFacts: DeckFacts): FactLinking {
   const unmatched = new Map<string, VisualElement>(Object.entries(deck.elements));
   const elementIdsByShape = indexByShape(unmatched);
   const factIdsByElementId = new Map<string, string[]>();
+  const roleByElementId = new Map<string, string>();
   for (const shape of deckFacts.shapes) {
     const elementId = elementIdsByShape.get(shapeKey(shape.slide_index, shape.shape_id));
     const element = elementId === undefined ? undefined : unmatched.get(elementId);
@@ -86,11 +88,12 @@ export function linkFactsToDeck(deck: Deck, deckFacts: DeckFacts): FactLinking {
       issues.push({ code: 'text_changed', message });
     }
     factIdsByElementId.set(elementId, shape.fact_ids);
+    roleByElementId.set(elementId, shape.role);
   }
   for (const elementId of unmatched.keys()) {
     issues.push({ code: 'unknown_shape', message: `Element ${printable(elementId)} is not in deck-facts.json, so nothing says which facts back it.` });
   }
-  return issues.length > 0 ? { status: 'refused', issues } : { status: 'linked', factIdsByElementId };
+  return issues.length > 0 ? { status: 'refused', issues } : { status: 'linked', factIdsByElementId, roleByElementId };
 }
 
 // The record is a file on disk, so its own citations are checked again: every fact is defined

@@ -15,7 +15,13 @@ import { DECK_FACTS_FILE } from './deck-command.ts';
 // A record holds its brief's facts and texts, and a brief is at most 1 MB.
 const MAX_RECORD_BYTES = 5_000_000;
 
-// The settings with the fact-backed elements added. When there is no usable record they are
+// Small labels above a chart or a code block ('Median time in ms', 'TypeScript'). They carry
+// their block's facts but say nothing on their own, so the narration is not offered them.
+const LABEL_ROLES: ReadonlySet<string> = new Set(['chart_unit', 'code_language']);
+// The deck writer's roles for the texts of a chart all start with this.
+const CHART_ROLE_PREFIX = 'chart_';
+
+// The settings with the fact-backed elements added, and which of them are chart parts. When there is no usable record they are
 // returned as given, so the preview, its digest and the plan are the same as without one.
 export async function withFactBackedElements(settings: PlanSettings, deck: Deck, folder: string, io: CliIo): Promise<PlanSettings> {
   const record = await readRecord(folder);
@@ -32,12 +38,18 @@ export async function withFactBackedElements(settings: PlanSettings, deck: Deck,
   }
 
   const factBackedElementIds: string[] = [];
+  const chartPartElementIds: string[] = [];
   for (const [elementId, factIds] of linking.factIdsByElementId) {
-    if (factIds.length > 0) {
-      factBackedElementIds.push(elementId);
+    const role = linking.roleByElementId.get(elementId) ?? '';
+    if (factIds.length === 0 || LABEL_ROLES.has(role)) {
+      continue;
+    }
+    factBackedElementIds.push(elementId);
+    if (role.startsWith(CHART_ROLE_PREFIX)) {
+      chartPartElementIds.push(elementId);
     }
   }
-  return { ...settings, factBackedElementIds };
+  return { ...settings, factBackedElementIds, chartPartElementIds };
 }
 
 function ignoreRecord(settings: PlanSettings, reason: string, io: CliIo): PlanSettings {
