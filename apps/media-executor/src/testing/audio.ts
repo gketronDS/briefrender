@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { SceneClip } from '../../../../packages/render/src/scene-timing.ts';
 import { runNativeProgram } from '../native-program.ts';
+import { wavHeader } from '../voice/wav.ts';
 
 const SAMPLE_RATE = 48_000;
 const SAMPLES_PER_FRAME = SAMPLE_RATE / 30;
@@ -13,24 +14,12 @@ const SAMPLES_PER_FRAME = SAMPLE_RATE / 30;
 // A 16-bit mono WAV of a steady tone at half volume; 0 Hz gives silence.
 export function toneWav(frequencyHz: number, durationMs: number, sampleRate = SAMPLE_RATE): Buffer {
   const sampleCount = Math.round((durationMs * sampleRate) / 1000);
-  const bytes = Buffer.alloc(44 + sampleCount * 2);
-  bytes.write('RIFF', 0, 'latin1');
-  bytes.writeUInt32LE(36 + sampleCount * 2, 4);
-  bytes.write('WAVEfmt ', 8, 'latin1');
-  bytes.writeUInt32LE(16, 16);
-  bytes.writeUInt16LE(1, 20);
-  bytes.writeUInt16LE(1, 22);
-  bytes.writeUInt32LE(sampleRate, 24);
-  bytes.writeUInt32LE(sampleRate * 2, 28);
-  bytes.writeUInt16LE(2, 32);
-  bytes.writeUInt16LE(16, 34);
-  bytes.write('data', 36, 'latin1');
-  bytes.writeUInt32LE(sampleCount * 2, 40);
+  const samples = Buffer.alloc(sampleCount * 2);
   for (let index = 0; index < sampleCount; index += 1) {
     const value = Math.sin((2 * Math.PI * frequencyHz * index) / sampleRate);
-    bytes.writeInt16LE(Math.round(value * 16_384), 44 + index * 2);
+    samples.writeInt16LE(Math.round(value * 16_384), index * 2);
   }
-  return bytes;
+  return Buffer.concat([wavHeader(sampleCount, sampleRate), samples]);
 }
 
 // Writes the tone into the job folder and describes it the way the compiler wants it.
