@@ -17,6 +17,7 @@ test('every character a terminal may act on or nobody can see is written as an e
 
 test('a sentence keeps its quotes, and indented JSON keeps its line breaks', () => {
   assert.equal(printableSentence('Scene "a\\b" \u001b[2J\n'), 'Scene "a\\b" \\u001b[2J\\u000a');
+  assert.equal(printableSentence('x'.repeat(100_000)), `${'x'.repeat(1_000)}…`);
   assert.equal(printableJson({ a: '\u202e\n' }, 2), '{\n  "a": "\\u202e\\n"\n}');
 });
 

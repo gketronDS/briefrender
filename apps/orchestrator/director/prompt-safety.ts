@@ -6,6 +6,7 @@
 // sanitizeForPrompt (same cap, same characters), then neutralizePromptTags.
 // The recorded fixture decks contain none of these patterns, so parity is unaffected.
 import type { Deck, EvidenceSpan } from '../../../packages/contracts/src/deck.ts';
+import { quoted } from '../../../packages/contracts/src/printable-text.ts';
 import { PlanError } from './plan-errors.ts';
 
 // The tag names the step 2 prompts use.
@@ -97,7 +98,7 @@ function assertSafeIdAndKind(what: 'unit' | 'element', id: string, kind: string)
   if (!isSafe) {
     throw new PlanError(
       'invalid_deck',
-      `The deck has a ${what} (${JSON.stringify(id)}, kind ${JSON.stringify(kind)}) whose id or kind uses a character ` +
+      `The deck has a ${what} (${quoted(id)}, kind ${quoted(kind)}) whose id or kind uses a character ` +
         'outside letters, digits and _ . : -, so it cannot be put into a prompt safely.',
     );
   }
@@ -108,7 +109,7 @@ function assertSafeEvidenceIds(elementId: string, evidence: readonly EvidenceSpa
   if (hasUnsafeId) {
     throw new PlanError(
       'invalid_deck',
-      `The deck's element ${JSON.stringify(elementId)} has an evidence id that uses a character ` +
+      `The deck's element ${quoted(elementId)} has an evidence id that uses a character ` +
         'outside letters, digits and _ . : -, so it cannot be put into a prompt safely.',
     );
   }
@@ -118,7 +119,7 @@ function assertKeyIsOwnId(elementKey: string, elementId: string): void {
   if (elementKey !== elementId) {
     throw new PlanError(
       'invalid_deck',
-      `The deck lists element ${JSON.stringify(elementId)} under the key ${JSON.stringify(elementKey)}; ` +
+      `The deck lists element ${quoted(elementId)} under the key ${quoted(elementKey)}; ` +
         'each element must be listed under its own id.',
     );
   }
@@ -128,7 +129,7 @@ function assertNotWholeNumberKey(elementKey: string): void {
   if (WHOLE_NUMBER_KEY.test(elementKey)) {
     throw new PlanError(
       'invalid_deck',
-      `The deck has an element whose id ${JSON.stringify(elementKey)} is a whole number; such ids would be read ` +
+      `The deck has an element whose id ${quoted(elementKey)} is a whole number; such ids would be read ` +
         `out of the deck's order, so rename it (for example el_${elementKey}).`,
     );
   }

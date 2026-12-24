@@ -18,10 +18,14 @@ function unicodeEscape(character: string): string {
   return units.map((unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, '0')}`).join('');
 }
 
-// A whole sentence that may hold text from a file, on one line. Quotes stay as they are and
-// nothing is cut, so use `quoted` or `printableLine` for the text itself where you can.
+// Longer than any sentence the commands write themselves.
+const MAX_SENTENCE_LENGTH = 1_000;
+
+// A whole sentence that may already hold text from a file or from another program, on one line.
+// Its quotes stay as they are. Where you write the sentence yourself, use `quoted` or
+// `printableLine` on the text inside it instead.
 export function printableSentence(sentence: string): string {
-  return sentence.replace(UNSAFE_PATTERN, unicodeEscape);
+  return clipped(sentence, MAX_SENTENCE_LENGTH).replace(UNSAFE_PATTERN, unicodeEscape);
 }
 
 // JSON whose every unsafe character is written as \uXXXX. In JSON such characters can stand

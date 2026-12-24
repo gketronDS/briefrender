@@ -1,5 +1,7 @@
 // Why a plan cannot be rendered: one typed issue per problem, each with one plain sentence
 // that says what is wrong and what to do. The compiler collects them; the command prints them.
+// Text from an input file goes through `quoted` or `printableLine`.
+import { LONG_TEXT, printableLine, quoted } from '../../contracts/src/printable-text.ts';
 import { MAX_SCENE_AUDIO_MS } from '../../contracts/src/render-manifest.ts';
 import { describeCharacters } from './font-metrics.ts';
 
@@ -38,12 +40,6 @@ export interface RenderIssue {
 
 const SPLIT_ADVICE = 'Split the deck into smaller decks.';
 
-// Text taken from an input file, shown exactly and on one line: JSON.stringify adds quotes and
-// writes a line break, a quote or a control character as an escape.
-export function printable(text: string): string {
-  return JSON.stringify(text);
-}
-
 export function noScenes(): RenderIssue {
   return { code: 'no_scenes', sceneId: null, message: 'The plan has no scenes, so there is nothing to render.' };
 }
@@ -69,51 +65,51 @@ export function audioTooLong(sceneId: string, durationMs: number | null): Render
   const maxSeconds = MAX_SCENE_AUDIO_MS / 1000;
   const length = durationMs === null ? `more than ${maxSeconds}` : String(durationMs / 1000);
   const message =
-    `The audio of scene ${printable(sceneId)} lasts ${length} seconds; ` +
+    `The audio of scene ${quoted(sceneId)} lasts ${length} seconds; ` +
     `one scene's audio can last at most ${maxSeconds} seconds. Shorten its narration.`;
   return { code: 'audio_too_long', sceneId, message };
 }
 
 export function cameraTimesInvalid(sceneId: string): RenderIssue {
-  const message = `Scene ${printable(sceneId)} has a planned length or camera times that cannot be fitted to its audio; run the plan step again.`;
+  const message = `Scene ${quoted(sceneId)} has a planned length or camera times that cannot be fitted to its audio; run the plan step again.`;
   return { code: 'camera_times_invalid', sceneId, message };
 }
 
 export function deckMismatch(planDeckId: string, deckId: string): RenderIssue {
-  const message = `plan.json was made from deck ${planDeckId}, but deck.json is deck ${deckId}; run the plan step again on this folder.`;
+  const message = `plan.json was made from deck ${printableLine(planDeckId)}, but deck.json is deck ${printableLine(deckId)}; run the plan step again on this folder.`;
   return { code: 'deck_mismatch', sceneId: null, message };
 }
 
 // The manifest finds scenes and their cues by id, so each id must be used once.
 export function duplicateSceneId(sceneId: string): RenderIssue {
-  const message = `Scene ${printable(sceneId)} appears more than once in plan.json; run the plan step again.`;
+  const message = `Scene ${quoted(sceneId)} appears more than once in plan.json; run the plan step again.`;
   return { code: 'duplicate_scene_id', sceneId, message };
 }
 
 export function sceneDurationInvalid(sceneId: string, duration: number): RenderIssue {
-  const message = `Scene ${sceneId} has no usable duration (${String(duration)}); run the plan step again.`;
+  const message = `Scene ${printableLine(sceneId)} has no usable duration (${String(duration)}); run the plan step again.`;
   return { code: 'scene_duration_invalid', sceneId, message };
 }
 
 export function unknownUnit(sceneId: string, unitId: string): RenderIssue {
-  const message = `Scene ${sceneId} shows ${unitId}, which is not in deck.json; run the plan step again on this folder.`;
+  const message = `Scene ${printableLine(sceneId)} shows ${printableLine(unitId)}, which is not in deck.json; run the plan step again on this folder.`;
   return { code: 'unknown_unit', sceneId, message };
 }
 
 export function missingSlidePicture(sceneId: string, unitId: string): RenderIssue {
   const message =
-    `Scene ${sceneId} needs the picture of slide ${unitId}, but deck.json has none; ` +
+    `Scene ${printableLine(sceneId)} needs the picture of slide ${printableLine(unitId)}, but deck.json has none; ` +
     'run decompose again without --skip-slide-images, with LibreOffice installed.';
   return { code: 'missing_slide_picture', sceneId, message };
 }
 
 export function unsafePicturePath(sceneId: string, unitId: string, path: string): RenderIssue {
-  const message = `The picture of slide ${unitId} (${printable(path)}) is not a path inside the job folder; refusing to read it.`;
+  const message = `The picture of slide ${printableLine(unitId)} (${quoted(path, LONG_TEXT)}) is not a path inside the job folder; refusing to read it.`;
   return { code: 'unsafe_picture_path', sceneId, message };
 }
 
 export function pictureUnreadable(sceneId: string, unitId: string, path: string): RenderIssue {
-  const message = `The picture of slide ${unitId} (${path}) is missing or is not a PNG file; run decompose again.`;
+  const message = `The picture of slide ${printableLine(unitId)} (${printableLine(path, LONG_TEXT)}) is missing or is not a PNG file; run decompose again.`;
   return { code: 'picture_unreadable', sceneId, message };
 }
 
@@ -121,7 +117,7 @@ export function pictureUnreadable(sceneId: string, unitId: string, path: string)
 // removes the need for the font to draw them (coordinator's ruling).
 export function narrationUncovered(sceneId: string, characters: string[]): RenderIssue {
   const message =
-    `Scene ${sceneId}: the narration uses characters the caption font (Inter) cannot draw: ${describeCharacters(characters)}; ` +
+    `Scene ${printableLine(sceneId)}: the narration uses characters the caption font (Inter) cannot draw: ${describeCharacters(characters)}; ` +
     'edit the narration, or render with --no-burned-captions.';
   return { code: 'uncovered_characters', sceneId, message };
 }
@@ -133,7 +129,7 @@ export function watermarkUncovered(characters: string[]): RenderIssue {
 
 export function narrationTooDense(sceneId: string, cueCount: number, frameCount: number): RenderIssue {
   const message =
-    `Scene ${sceneId}: the narration needs ${cueCount} caption cues but the scene has only ${frameCount} frames; ` +
+    `Scene ${printableLine(sceneId)}: the narration needs ${cueCount} caption cues but the scene has only ${frameCount} frames; ` +
     'shorten the narration or lengthen the scene.';
   return { code: 'narration_too_dense', sceneId, message };
 }

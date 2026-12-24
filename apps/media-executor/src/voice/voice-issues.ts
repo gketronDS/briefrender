@@ -1,6 +1,7 @@
 // Why a voice track cannot be made or used: one typed issue per problem, each with one plain
 // sentence, in the style of packages/render/src/render-issues.ts.
-import { audioTooLong, cameraTimesInvalid, MAX_SCENES, printable } from '../../../../packages/render/src/render-issues.ts';
+import { LONG_TEXT, quoted } from '../../../../packages/contracts/src/printable-text.ts';
+import { audioTooLong, cameraTimesInvalid, MAX_SCENES } from '../../../../packages/render/src/render-issues.ts';
 
 export type VoiceIssueCode =
   | 'voice_file_invalid'
@@ -39,7 +40,7 @@ export interface VoiceIssue {
 const RUN_VOICE_AGAIN = 'run the voice command again, or render with --no-voice.';
 
 function shorten(text: string): string {
-  return printable(text.slice(0, 300));
+  return quoted(text, LONG_TEXT);
 }
 
 function sceneIssue(code: VoiceIssueCode, sceneId: string, sentence: string): VoiceIssue {

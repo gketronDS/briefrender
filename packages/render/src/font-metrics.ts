@@ -5,6 +5,7 @@
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
+import { describeCharacter } from '../../contracts/src/printable-text.ts';
 import type { ManifestFont } from '../../contracts/src/render-manifest.ts';
 
 export const CAPTION_FONT_PATH: string = fileURLToPath(new URL('../fonts/Inter-SemiBold.otf', import.meta.url));
@@ -86,15 +87,11 @@ export function uncoveredCharacters(text: string, metrics: FontMetrics): string[
 // characters the text has.
 const MAX_DESCRIBED_CHARACTERS = 10;
 
-// 'U+1F600 😀, U+4E2D 中'. A control character is named by its number alone (it has no picture).
+// 'U+1F600 😀, U+4E2D 中'. A character that shows nothing by itself is named by its number alone.
 // Past the first 10, the rest are counted: '… U+4E2D 中 and 3 more'.
 export function describeCharacters(characters: string[]): string {
   const named = characters.slice(0, MAX_DESCRIBED_CHARACTERS);
-  const described = named.map((character) => {
-    const codePoint = character.codePointAt(0) as number;
-    const name = `U+${codePoint.toString(16).toUpperCase().padStart(4, '0')}`;
-    return isControlCharacter(codePoint) ? name : `${name} ${character}`;
-  });
+  const described = named.map((character) => describeCharacter(character));
   const list = described.join(', ');
   const notNamedCount = characters.length - named.length;
   return notNamedCount > 0 ? `${list} and ${notNamedCount} more` : list;
