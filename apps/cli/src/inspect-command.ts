@@ -10,7 +10,7 @@ import { parseArgs } from 'node:util';
 import type { BBox, Deck, SourceUnit } from '../../../packages/contracts/src/deck.ts';
 import type { Scene, VideoPlan } from '../../../packages/contracts/src/video-plan.ts';
 import { elementEvidence, findDeckElement } from '../../orchestrator/director/deck-evidence.ts';
-import { clipped, printableJson, printableLine } from '../../orchestrator/director/printable-text.ts';
+import { clipped, printableJson, printableLine } from '../../../packages/contracts/src/printable-text.ts';
 import type { CliIo } from './cli.ts';
 import { readDeckFile, readPlanFile } from './edit-files.ts';
 import { writeUnlessReaderGone } from './output-drain.ts';

@@ -1,6 +1,6 @@
 // Why an edit is refused: one typed issue per problem, each with one plain sentence, in the
 // style of packages/render/src/render-issues.ts. Text from a file goes through `quoted`.
-import { quoted } from './printable-text.ts';
+import { quoted } from '../../../packages/contracts/src/printable-text.ts';
 
 export const MAX_EDIT_OPS = 500;
 // The most entries one evidence_refs, element_ids or focus_order may have.
