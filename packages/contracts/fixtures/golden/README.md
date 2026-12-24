@@ -1,0 +1,1 @@
+`deck.v1.json` is a byte copy of `packages/shared-types/tests/golden/deck.v1.json` from the `aacc` repository, branch `dev`, at commit 6b93724. It is the Python reference's golden `Deck` document, used to prove that the zod `Deck` contract reads and writes the same shape. Never edit it; if the contract and this file disagree, the contract is wrong.
