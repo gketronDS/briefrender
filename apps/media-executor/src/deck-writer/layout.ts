@@ -3,8 +3,8 @@
 // 1920 x 1080 picture. Sizes are fixed: text is never shrunk to fit.
 //
 // Nothing reaches below 80 % of the slide's height: the video draws captions there.
-import { describeCharacter } from '../../../../packages/contracts/src/brief.ts';
 import type { Brief, BriefChart, BriefPoint, BriefSlide } from '../../../../packages/contracts/src/brief.ts';
+import { describeCharacter } from '../../../../packages/contracts/src/printable-text.ts';
 import type { Brand } from './brand.ts';
 import type { DeckIssue } from './deck-issues.ts';
 import { CODE_FONT_FAMILY, countLines, findFace, undrawableCharacters } from './text-fit.ts';

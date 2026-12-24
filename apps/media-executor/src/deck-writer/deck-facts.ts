@@ -5,7 +5,8 @@
 // `source_ref.shape_id`. An element's own id (`el_2_5`) is its position on the slide, so it
 // moves when somebody adds, removes or reorders shapes; a shape id stays with its shape.
 import { z } from 'zod';
-import { FactSchema, printable } from '../../../../packages/contracts/src/brief.ts';
+import { FactSchema } from '../../../../packages/contracts/src/brief.ts';
+import { quoted } from '../../../../packages/contracts/src/printable-text.ts';
 import type { Deck, VisualElement } from '../../../../packages/contracts/src/deck.ts';
 
 export const DECK_FACTS_FORMAT = 'briefrender-deck-facts/1';
@@ -79,19 +80,19 @@ export function linkFactsToDeck(deck: Deck, deckFacts: DeckFacts): FactLinking {
     const elementId = elementIdsByShape.get(shapeKey(shape.slide_index, shape.shape_id));
     const element = elementId === undefined ? undefined : unmatched.get(elementId);
     if (elementId === undefined || element === undefined) {
-      issues.push({ code: 'shape_missing', message: `Slide ${shape.slide_index}: the text ${printable(shape.text)} is no longer in the deck.` });
+      issues.push({ code: 'shape_missing', message: `Slide ${shape.slide_index}: the text ${quoted(shape.text)} is no longer in the deck.` });
       continue;
     }
     unmatched.delete(elementId);
     if (element.text !== shape.text) {
-      const message = `Slide ${shape.slide_index}: the text ${printable(shape.text)} now reads ${printable(element.text ?? '')}.`;
+      const message = `Slide ${shape.slide_index}: the text ${quoted(shape.text)} now reads ${quoted(element.text ?? '')}.`;
       issues.push({ code: 'text_changed', message });
     }
     factIdsByElementId.set(elementId, shape.fact_ids);
     roleByElementId.set(elementId, shape.role);
   }
   for (const elementId of unmatched.keys()) {
-    issues.push({ code: 'unknown_shape', message: `Element ${printable(elementId)} is not in deck-facts.json, so nothing says which facts back it.` });
+    issues.push({ code: 'unknown_shape', message: `Element ${quoted(elementId)} is not in deck-facts.json, so nothing says which facts back it.` });
   }
   return issues.length > 0 ? { status: 'refused', issues } : { status: 'linked', factIdsByElementId, roleByElementId };
 }
@@ -104,14 +105,14 @@ function citationIssues(deckFacts: DeckFacts): LinkIssue[] {
   const definedIds = new Set<string>();
   for (const { id } of deckFacts.facts) {
     if (definedIds.has(id)) {
-      issues.push({ code: 'duplicate_fact', message: `deck-facts.json defines the fact ${printable(id)} more than once.` });
+      issues.push({ code: 'duplicate_fact', message: `deck-facts.json defines the fact ${quoted(id)} more than once.` });
     }
     definedIds.add(id);
   }
   for (const shape of deckFacts.shapes) {
     for (const factId of shape.fact_ids) {
       if (!definedIds.has(factId)) {
-        const message = `Slide ${shape.slide_index}: the text ${printable(shape.text)} cites the fact ${printable(factId)}, which deck-facts.json does not define.`;
+        const message = `Slide ${shape.slide_index}: the text ${quoted(shape.text)} cites the fact ${quoted(factId)}, which deck-facts.json does not define.`;
         issues.push({ code: 'undefined_fact', message });
       }
     }
