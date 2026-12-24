@@ -2,6 +2,9 @@
 // one may work on the file at a time, the others are refused in one sentence, and the lock file
 // is gone however a command ends. No request leaves this machine: every fetch here is a fake.
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
+import { once } from 'node:events';
 import { existsSync } from 'node:fs';
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -13,6 +16,7 @@ import { runCheckCommand } from './check-command.ts';
 import type { CliIo } from './cli.ts';
 import { runEditCommand } from './edit-command.ts';
 import { runPlanCommand } from './plan-command.ts';
+import type { InterruptSignal, PlanEnvironment } from './plan-command.ts';
 import { planLockPath, withPlanLock } from './plan-lock.ts';
 
 const KEY_ENV = { ANTHROPIC_API_KEY: 'test-key-not-real' };
@@ -127,4 +131,141 @@ test('plan holds the lock from its first step until plan.json is written', async
   assert.equal(await runPlanCommand(['plan', folder, '--stand-in'], io, { env: {}, fetch: failingFetch().fetch }), 0);
   assert.deepEqual(lockSeen, [true, true, true, true]);
   assert.ok(!existsSync(planLockPath(folder)));
+});
+
+// ── The lock file is gone afterwards ─────────────────────────────────────────
+
+test('check removes the lock when it refuses a file', async (t) => {
+  const { folder } = await writeJob(t);
+  await writeFile(join(folder, 'plan.json'), 'not JSON');
+  assert.equal(await runCheckCommand([folder], captureIo().io), 1);
+  assert.ok(!existsSync(planLockPath(folder)));
+});
+
+test('a paid run removes the lock when it is refused, when it fails and when it is interrupted', async (t) => {
+  const { folder } = await writeJob(t);
+  const digest = await previewDigest(folder);
+
+  const wrongDigest = '0'.repeat(64);
+  const refused = await runPlanCommand(['plan', folder, '--confirm-cost', wrongDigest], captureIo().io, { env: KEY_ENV, fetch: failingFetch().fetch });
+  assert.equal(refused, 1);
+  assert.ok(!existsSync(planLockPath(folder)), 'refused');
+
+  const { calls, fetch } = failingFetch();
+  const failed = await runPlanCommand(['plan', folder, '--confirm-cost', digest], captureIo().io, { env: KEY_ENV, fetch });
+  assert.equal(failed, 1);
+  assert.ok(calls.count > 0);
+  assert.ok(!existsSync(planLockPath(folder)), 'failed');
+
+  // Interrupted by the command's own hook at the first request, which is never answered.
+  let interrupt: (signal: InterruptSignal) => void = () => {};
+  const environment: PlanEnvironment = {
+    env: KEY_ENV,
+    fetch: (() => {
+      interrupt('SIGINT');
+      return new Promise(() => {});
+    }) as unknown as typeof globalThis.fetch,
+    onInterrupt: (listener) => {
+      interrupt = listener;
+      return () => {};
+    },
+  };
+  assert.equal(await runPlanCommand(['plan', folder, '--confirm-cost', digest], captureIo().io, environment), 130);
+  assert.ok(!existsSync(planLockPath(folder)), 'interrupted');
+});
+
+// ── Real processes ───────────────────────────────────────────────────────────
+
+// Starts a script that says "ready" and then waits for a line on stdin. The child is killed when
+// its test ends: one left waiting would keep a failed test run alive.
+async function startChild(t: TestContext, folder: string, source: string, args: string[]): Promise<ChildProcess> {
+  const scriptPath = join(folder, 'child.mjs');
+  await writeFile(scriptPath, source);
+  const child = spawn(process.execPath, [scriptPath, ...args], { stdio: ['pipe', 'pipe', 'pipe'] });
+  t.after(() => child.kill('SIGKILL'));
+  await once(child.stdout as NodeJS.ReadableStream, 'data');
+  return child;
+}
+
+async function stderrAndExit(child: ChildProcess): Promise<{ stderr: string; exit: unknown[] }> {
+  let stderr = '';
+  child.stderr?.setEncoding('utf8').on('data', (text: string) => (stderr += text));
+  const exit = await once(child, 'close');
+  return { stderr, exit };
+}
+
+const raceSource = `
+import { once } from 'node:events';
+import { runCli } from ${JSON.stringify(new URL('./cli.ts', import.meta.url).href)};
+process.stdout.write('ready');
+await once(process.stdin, 'data');
+process.exitCode = await runCli(process.argv.slice(2), { stdout: { write() {} }, stderr: process.stderr });
+process.stdin.destroy();
+`;
+
+test('check and edit started at the same moment never lose an update', { timeout: 120_000 }, async (t) => {
+  const { folder, opsPath } = await writeJob(t);
+  for (let round = 0; round < 10; round += 1) {
+    await writeFile(join(folder, 'plan.json'), startPlanText);
+    const edit = await startChild(t, folder, raceSource, ['edit', folder, '--ops', opsPath]);
+    const check = await startChild(t, folder, raceSource, ['check', folder]);
+    const results = Promise.all([stderrAndExit(edit), stderrAndExit(check)]);
+    edit.stdin?.write('go\n');
+    check.stdin?.write('go\n');
+    const [editResult, checkResult] = await results;
+
+    // Each one either did its work, which must still be in the file, or was refused by the lock.
+    const plan = JSON.parse(await readFile(join(folder, 'plan.json'), 'utf8')) as Record<string, unknown>;
+    const editWasRefused = editResult.stderr === lockedMessage(folder);
+    const checkWasRefused = checkResult.stderr === lockedMessage(folder);
+    assert.ok(!(editWasRefused && checkWasRefused), `round ${round}: one of them works`);
+    assert.equal(editResult.stderr, editWasRefused ? lockedMessage(folder) : '', `round ${round}`);
+    assert.equal(checkResult.stderr, checkWasRefused ? lockedMessage(folder) : '', `round ${round}`);
+    assert.equal(plan.outline, editWasRefused ? startPlan.outline : 'edited', `round ${round}`);
+    assert.equal((plan.fact_check ?? null) === null, checkWasRefused, `round ${round}`);
+    assert.ok(!existsSync(planLockPath(folder)), `round ${round}`);
+  }
+});
+
+// A paid run with a made-up key and a fake fetch that never answers. It listens for signals as
+// main.ts does, and ends the process as main.ts does. The command removes its listener right
+// after it has written the cost record; the lock must still be there at that moment.
+const paidRunSource = `
+import { existsSync } from 'node:fs';
+import { runPlanCommand } from ${JSON.stringify(new URL('./plan-command.ts', import.meta.url).href)};
+const [folder, digest] = process.argv.slice(2);
+const lockPath = folder + '/plan.json.lock';
+const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'];
+const environment = {
+  env: ${JSON.stringify(KEY_ENV)},
+  fetch: () => { process.stdout.write('sending'); setInterval(() => {}, 1_000); return new Promise(() => {}); },
+  onInterrupt: (listener) => {
+    signals.forEach((signal) => process.on(signal, listener));
+    return () => {
+      if (!existsSync(lockPath)) process.stderr.write('the lock was removed too early\\n');
+      signals.forEach((signal) => process.off(signal, listener));
+    };
+  },
+};
+const io = { stdout: { write() {} }, stderr: process.stderr };
+process.exit(await runPlanCommand(['plan', folder, '--confirm-cost', digest], io, environment));
+`;
+
+test('a signal during a paid run still leaves the cost record, and no lock', { timeout: 60_000 }, async (t) => {
+  const { folder } = await writeJob(t);
+  const digest = await previewDigest(folder);
+  for (const [signal, expectedExitCode] of [['SIGINT', 130], ['SIGTERM', 143], ['SIGHUP', 129]] as const) {
+    await rm(join(folder, 'plan-cost.json'), { force: true });
+    // The first thing this child prints is that a request is on its way.
+    const child = await startChild(t, folder, paidRunSource, [folder, digest]);
+    assert.ok(existsSync(planLockPath(folder)), signal);
+    child.kill(signal);
+    const { stderr, exit } = await stderrAndExit(child);
+
+    const recordPath = join(folder, 'plan-cost.json');
+    assert.equal(stderr, `Interrupted by ${signal}. What was sent so far is recorded in ${recordPath}.\n`);
+    assert.deepEqual(exit, [expectedExitCode, null]);
+    assert.ok(existsSync(recordPath), signal);
+    assert.ok(!existsSync(planLockPath(folder)), signal);
+  }
 });
