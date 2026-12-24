@@ -290,3 +290,10 @@ test('plan with no mode prints the usage and exits 2', async () => {
     assert.ok(run.stderr.includes('npm run cli -- plan <folder> (--preview | --stand-in | --confirm-cost <digest>)'), run.stderr);
   });
 });
+
+test('render with no folder prints the usage and exits 2', async () => {
+  const run = await runCommand(['render'], { PATH: process.env.PATH });
+
+  assert.equal(run.exitCode, 2);
+  assert.ok(run.stderr.includes('Usage: npm run cli -- render <folder> [--size 1080p|720p] [--no-burned-captions] [--watermark <text>]'), run.stderr);
+});
