@@ -66,6 +66,9 @@ function headChecks(changes: object) {
   return { ...mergedPullRequest(3).checks, head_commit: { commit: HEAD_COMMIT, summary: 'none', runs: [], ...changes } };
 }
 
+// Merged into another branch, where GitHub names no merge commit to compare.
+const elsewhereWithoutCommit = { base_branch: 'feature/part-1', merge_commit: null, checks: { ...headChecks({}), merge_commit: null }, reached_default_branch: null };
+
 const badPullRequests: [string, object][] = [
   ['an id of another repository', { id: 'github:example-org/other#3' }],
   ['an address on another host', { url: 'https://example.com/example-org/example-repo/pull/3' }],
@@ -87,6 +90,9 @@ const badPullRequests: [string, object][] = [
   ['merge checks read at another commit', { checks: { ...mergedPullRequest(3).checks, merge_commit: { commit: HEAD_COMMIT, summary: 'none', runs: [] } } }],
   ['checks at a merge commit that is not named', { merge_commit: null }],
   ['no checks at a merge commit that is named', { checks: { ...mergedPullRequest(3).checks, merge_commit: null } }],
+  ['two results for one commit', { merge_commit: HEAD_COMMIT, checks: { merge_commit: { commit: HEAD_COMMIT, summary: 'passed', runs: [{ name: 'a', outcome: 'success' }] }, head_commit: { commit: HEAD_COMMIT, summary: 'failed', runs: [{ name: 'a', outcome: 'failure' }] } } }],
+  ['reaching the default branch with no merge commit', { ...elsewhereWithoutCommit, reached_default_branch: true }],
+  ['known not to reach the default branch with no merge commit', { ...elsewhereWithoutCommit, reached_default_branch: false }],
   ['checks at the merge commit alone', { checks: { merge_commit: mergedPullRequest(3).checks.merge_commit } }],
 ];
 for (const [name, change] of badPullRequests) {
@@ -159,6 +165,23 @@ test('a file that does not fit is refused in one sentence that repeats nothing f
   for (const raw of [null, 'hello', [], 7]) {
     assert.match(refusalOf(raw), /can use \(it is not a JSON object\); collect/);
   }
+});
+
+test('accepts one result recorded for a merge with no commit of its own, and reach that is not known', () => {
+  const same = { commit: HEAD_COMMIT, summary: 'failed', runs: [{ name: 'a', outcome: 'failure' }] };
+  const fastForward = { ...mergedPullRequest(3), merge_commit: HEAD_COMMIT, checks: { merge_commit: same, head_commit: { ...same } } };
+  assert.doesNotThrow(() => parseRepositoryEvidence(evidenceWith([fastForward, { ...mergedPullRequest(4), ...elsewhereWithoutCommit }])));
+});
+
+test('rejects a pull request outside the window the file says it covers', () => {
+  const march = { kind: 'window', since: '2026-03-01T00:00:00.000Z', until: '2026-03-12T10:00:00.000Z' };
+  const accepts = (changes: object, selection: object) => assert.doesNotThrow(() => parseRepositoryEvidence({ ...evidenceWith([{ ...mergedPullRequest(3), ...changes }]), selection }));
+  const rejects = (changes: object, selection: object) =>
+    assert.throws(() => parseRepositoryEvidence({ ...evidenceWith([{ ...mergedPullRequest(3), ...changes }]), selection }), { code: 'evidence_unusable', message: /window/ });
+  // Merged exactly at the end, and updated later: the time of the merge decides.
+  accepts({ updated_at: '2026-05-01T00:00:00Z' }, march);
+  rejects({ merged_at: '2026-03-12T10:00:01Z' }, march);
+  rejects({ merged_at: '2026-02-28T23:59:59Z' }, { ...march, until: null });
 });
 
 test('accepts ordinary branch names and rejects one that could change a request path', () => {
