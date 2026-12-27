@@ -15,7 +15,7 @@ import { runDirector } from '../../orchestrator/director/director-graph.ts';
 import { FREE_STAND_IN_NOTE } from '../../orchestrator/director/free-stand-in.ts';
 import { defaultPlanSettings } from '../../orchestrator/director/plan-settings.ts';
 import { previewPlanRun } from '../../orchestrator/director/preview.ts';
-import { readReferenceRun } from '../../orchestrator/director/testing/reference-runs.ts';
+import { readInputDeck, readReferenceRun } from '../../orchestrator/director/testing/reference-runs.ts';
 import type { ReferenceRun } from '../../orchestrator/director/testing/reference-runs.ts';
 import { createAnthropicGateway } from '../../orchestrator/gateway/anthropic-gateway.ts';
 import { withBudgetGuard } from '../../orchestrator/gateway/budget-guard.ts';
@@ -26,6 +26,7 @@ import type { MessagesRequestBody } from '../../orchestrator/gateway/model-gatew
 import { createFakeAnthropicFetch } from '../../orchestrator/gateway/testing/fake-anthropic.ts';
 import type { FakeAnswer } from '../../orchestrator/gateway/testing/fake-anthropic.ts';
 import { MemoryTraceExporter } from '../../orchestrator/gateway/testing/memory-trace-exporter.ts';
+import { runCheckCommand } from './check-command.ts';
 import type { CliIo } from './cli.ts';
 import { runPlanCommand } from './plan-command.ts';
 import type { InterruptSignal, PlanEnvironment } from './plan-command.ts';
@@ -841,6 +842,21 @@ test('--preview is not traced', async () => {
 });
 
 // ── Where the output goes ────────────────────────────────────────────────────
+
+test('a stand-in plan of a deck with only short texts has words, and `check` finds no unsupported claim', async () => {
+  await withDeckFolder(async (folder) => {
+    await writeFile(join(folder, 'deck.json'), JSON.stringify(await readInputDeck('groups-and-pictures')));
+    const captured = captureIo();
+    assert.equal(await runPlanCommand(['plan', folder, '--stand-in'], captured.io, environment({}, refusingFetch)), 0, captured.stderr());
+    const plan = parseVideoPlan(JSON.parse(await readFile(join(folder, 'plan.json'), 'utf8')));
+    assert.ok(plan.scenes.some((scene) => scene.narration.text !== ''));
+    // Its exit code is 1 all the same: `check` never calls a plan with only quoted prose a pass,
+    // because such a plan has no table, axis or number to compare.
+    await runCheckCommand([folder], captured.io);
+    const checked = JSON.parse(await readFile(join(folder, 'plan.json'), 'utf8'));
+    assert.deepEqual([checked.fact_check.passed, checked.fact_check.unsupported_claims], [true, []]);
+  });
+});
 
 test('an output that is a link out of the folder is refused before anything is sent or written', async () => {
   await withDeckFolder(async (folder) => {
