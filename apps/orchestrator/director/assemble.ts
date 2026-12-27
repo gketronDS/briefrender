@@ -249,7 +249,7 @@ export function assembleVideoPlan(input: AssemblyInput): VideoPlan {
 
 function buildScene(deck: Deck, sceneId: string, group: SceneGroup, narration: SceneNarration, duration: number): Scene {
   const budgetWords = pythonRoundToInt(duration * WORDS_PER_SECOND);
-  const featured = group.featuredElementIds.map((elementId) => elementOf(deck, elementId));
+  const visited = group.featuredElementIds.map((elementId) => elementOf(deck, elementId));
   const primaryUnit = unitOf(deck, group.unitIds[0] as string);
   return {
     id: sceneId,
@@ -263,7 +263,7 @@ function buildScene(deck: Deck, sceneId: string, group: SceneGroup, narration: S
       duration: null,
       audio: null,
     },
-    focus_order: buildFocusOrder(featured, duration),
+    focus_order: buildFocusOrder(visited, duration),
     duration,
   };
 }

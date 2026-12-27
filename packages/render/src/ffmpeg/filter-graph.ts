@@ -2,6 +2,7 @@
 // strings in the graph are file paths, escaped in escape.ts; all text drawn on the video is read
 // by `drawtext` from files with expansion turned off, so it is never parsed as graph syntax.
 import { join } from 'node:path';
+import { drawingChain } from './drawing-steps.ts';
 import { escapeFilterPath } from './escape.ts';
 import type { CameraStep, Corners, FfmpegRunPlan, Overlay, SceneSteps } from './run-plan.ts';
 
@@ -30,11 +31,19 @@ const TO_VIDEO_COLOURS =
 
 // Fit the picture onto the canvas once. This is done in RGB (gbrp), so that the canvas colour is
 // converted by the same rule as the picture: `pad` has a rule of its own for video colours.
-function fitFilters(scene: SceneSteps, plan: FfmpegRunPlan): string {
+function pictureChain(input: number, scene: SceneSteps, plan: FfmpegRunPlan): string {
   const fit = scene.fit;
   const scale = `scale=${fit.width}:${fit.height}:flags=bicubic`;
   const pad = `pad=${plan.width}:${plan.height}:${fit.x}:${fit.y}:color=${plan.canvasColor}`;
-  return `${scale},format=gbrp,${pad},setsar=1,${TO_VIDEO_COLOURS}`;
+  return `[${input}:v]${scale},format=gbrp,${pad}`;
+}
+
+// The scene's slide as one frame of the canvas's size, in the video's colours: its picture, or
+// the slide drawn from the manifest's instructions (also in RGB, so both use one colour rule).
+function slideChain(scene: SceneSteps, sceneIndex: number, plan: FfmpegRunPlan, textDir: string): string {
+  const source = scene.source;
+  const slide = source.kind === 'picture' ? pictureChain(source.input, scene, plan) : drawingChain(source.drawing, sceneIndex, plan, textDir);
+  return `${slide},setsar=1,${TO_VIDEO_COLOURS}`;
 }
 
 // A scene's steps share one `perspective` filter. Each `perspective` keeps a table of 8 bytes
@@ -148,12 +157,12 @@ function timingFilters(scene: PlacedScene): string {
   return `settb=1/30,setpts='${timestamp}',fps=30,trim=end_frame=${scene.frameCount}`;
 }
 
-function sceneChain(scene: SceneSteps, sceneIndex: number, plan: FfmpegRunPlan): string {
+function sceneChain(scene: SceneSteps, sceneIndex: number, plan: FfmpegRunPlan, textDir: string): string {
   const placed = placeSteps(scene.steps);
   // `loop` gives the picture itself and then `loop` repeats: one per drawing, and the extra one.
   const repeatPicture = `loop=loop=${placed.drawingCount}:size=1:start=0`;
-  const filters = [fitFilters(scene, plan), repeatPicture, cameraFilter(placed.steps, plan), timingFilters(placed)];
-  return `[${sceneIndex}:v]${filters.join(',')}${sceneLabel(sceneIndex)}`;
+  const filters = [slideChain(scene, sceneIndex, plan, textDir), repeatPicture, cameraFilter(placed.steps, plan), timingFilters(placed)];
+  return `${filters.join(',')}${sceneLabel(sceneIndex)}`;
 }
 
 // Frames of the whole video, inclusive; `n` is the frame number after concat.
@@ -178,7 +187,7 @@ function overlayFilter(overlay: Overlay, fontPath: string, textDir: string): str
 }
 
 export function buildFilterGraph(plan: FfmpegRunPlan, fontPath: string, textDir: string): string {
-  const parts = plan.scenes.map((scene, sceneIndex) => sceneChain(scene, sceneIndex, plan));
+  const parts = plan.scenes.map((scene, sceneIndex) => sceneChain(scene, sceneIndex, plan, textDir));
   const joinedLabels = plan.scenes.map((_, sceneIndex) => sceneLabel(sceneIndex));
   // The joined frames are numbered again: `concat` works a scene's length out from its frames'
   // timestamps, which gives 0 for a scene of one frame.

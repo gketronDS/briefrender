@@ -10,8 +10,8 @@ import { parseArgs } from 'node:util';
 import type { BBox, Deck, SourceUnit } from '../../../packages/contracts/src/deck.ts';
 import type { Scene, VideoPlan } from '../../../packages/contracts/src/video-plan.ts';
 import { elementEvidence, findDeckElement } from '../../orchestrator/director/deck-evidence.ts';
+import { clipped, printableJson, printableLine } from '../../../packages/contracts/src/printable-text.ts';
 import { planFingerprint } from '../../orchestrator/director/plan-fingerprint.ts';
-import { clipped, printableJson, printableLine } from '../../orchestrator/director/printable-text.ts';
 import type { CliIo } from './cli.ts';
 import { nextEditLine } from './edit-base.ts';
 import { readDeckFile, readPlanFile } from './edit-files.ts';
@@ -213,7 +213,7 @@ function idList(ids: string[]): string {
   if (ids.length === 0) {
     return 'nothing';
   }
-  const shown = ids.slice(0, MAX_IDS_PER_SCENE).map(printableLine).join(', ');
+  const shown = ids.slice(0, MAX_IDS_PER_SCENE).map((id) => printableLine(id)).join(', ');
   const notShown = ids.length - MAX_IDS_PER_SCENE;
   return notShown > 0 ? `${shown} and ${notShown} more` : shown;
 }

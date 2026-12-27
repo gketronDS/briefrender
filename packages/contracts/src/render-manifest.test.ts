@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { checkManifestSpans, parseRenderManifest } from './render-manifest.ts';
-import type { RenderManifest } from './render-manifest.ts';
+import type { RenderManifest, SlideDrawing } from './render-manifest.ts';
+import { drawnRenderManifest } from './testing/sample-drawing.ts';
 import { sampleRenderManifest } from './testing/sample-render-manifest.ts';
 
 // Index helpers that fail loudly instead of returning undefined.
@@ -105,4 +106,37 @@ test('checkManifestSpans refuses duplicate scene ids', () => {
   sceneAt(manifest, 1).id = 'scn_01';
   // The exact message: a cue pointing at the second scn_01 would also throw, for another reason.
   assert.throws(() => checkManifestSpans(manifest), /^Error: manifest: scene id scn_01 is used twice$/);
+});
+
+test('a scene has a picture or a drawing: exactly one', () => {
+  assert.doesNotThrow(() => parseRenderManifest(drawnRenderManifest()));
+
+  const both = drawnRenderManifest();
+  Object.assign(both.scenes[0]!, { picture: sampleRenderManifest().scenes[0]!.picture });
+  assert.throws(() => parseRenderManifest(both), /scene scn_01 must have a picture or a drawing, and not both/);
+
+  const neither = drawnRenderManifest();
+  delete neither.scenes[0]!.drawing;
+  assert.throws(() => parseRenderManifest(neither), /scene scn_01 must have a picture or a drawing, and not both/);
+});
+
+test('a drawing holds only colours, one-line texts, plain font names and places inside the frame', () => {
+  const changes: ((drawing: SlideDrawing) => void)[] = [
+    (drawing) => (drawing.background_color = 'red,scale=1'),
+    (drawing) => (drawing.rectangles[0]!.color = '#fff'),
+    (drawing) => (drawing.rectangles[0]!.x = 1.5),
+    (drawing) => (drawing.texts[0]!.baseline_y = Number.NaN),
+    (drawing) => (drawing.texts[0]!.text = 'a\nb'),
+    (drawing) => (drawing.texts[0]!.text = 'a\n'),
+    (drawing) => (drawing.texts[0]!.text = ''),
+    (drawing) => (drawing.texts[0]!.font_file = '../font.ttf'),
+    (drawing) => (drawing.texts[0]!.font_file = 'NotListed.ttf'),
+    (drawing) => (drawing.texts = Array(121).fill(drawing.texts[0])),
+    (drawing) => (drawing.rectangles = Array(61).fill(drawing.rectangles[0])),
+  ];
+  for (const change of changes) {
+    const manifest = drawnRenderManifest();
+    change(manifest.scenes[0]!.drawing!);
+    assert.throws(() => parseRenderManifest(manifest), String(change));
+  }
 });

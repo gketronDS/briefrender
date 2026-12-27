@@ -209,7 +209,7 @@ test('the self-check refuses a manifest the contract refuses', () => {
   const zeroWide = structuredClone(manifest);
   const firstScene = zeroWide.scenes[0];
   assert.ok(firstScene !== undefined);
-  firstScene.picture.width_px = 0;
+  firstScene.picture!.width_px = 0;
   assert.throws(() => checkCompiledManifest(zeroWide), /width_px/);
 });
 

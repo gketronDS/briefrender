@@ -17,7 +17,7 @@ export async function assertFfmpegInstalled(): Promise<void> {
   }
 }
 
-async function runFfmpeg(args: string[]): Promise<void> {
+export async function runFfmpeg(args: string[]): Promise<void> {
   const run = await runNativeProgram('ffmpeg', ['-nostdin', '-hide_banner', '-loglevel', 'error', ...args], { timeoutMs: FFMPEG_TIMEOUT_MS });
   if (run.outcome !== 'finished') {
     throw new Error(`ffmpeg failed in a test helper: ${JSON.stringify(run)}`);

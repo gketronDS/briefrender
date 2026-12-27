@@ -93,6 +93,21 @@ test('render refuses slides with no pictures and writes nothing', async () => {
   assert.deepStrictEqual((await readdir(folder)).sort(), before);
 });
 
+test('a long list of problems is cut short', async () => {
+  const folder = await freshJob();
+  const plan = (await readJson(join(folder, 'plan.json'))) as { scenes: { id: string; source_unit_id: string }[] };
+  const [scene] = plan.scenes;
+  assert.ok(scene !== undefined);
+  plan.scenes = Array.from({ length: 25 }, (_, index) => ({ ...scene, id: `scn_${index}`, source_unit_id: 'unit_gone' }));
+  await writeFile(join(folder, 'plan.json'), JSON.stringify(plan));
+  const run = await render([folder, '--size', '720p']);
+  assert.equal(run.exitCode, 1);
+  const lines = run.stderr.split('\n');
+  assert.equal(lines[0], 'Cannot render: 25 problem(s) found. Nothing was written.');
+  assert.match(lines[20] ?? '', /^ {2}Scene scn_19 shows unit_gone/);
+  assert.deepEqual(lines.slice(21), ['  and 5 more', '']);
+});
+
 test('render refuses two scenes with the same id in one plain line and writes nothing', async () => {
   const folder = await freshJob();
   const plan = (await readJson(join(folder, 'plan.json'))) as { scenes: { id: string }[] };

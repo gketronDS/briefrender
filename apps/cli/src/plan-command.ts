@@ -10,6 +10,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import * as z from 'zod';
 import { parseDeck } from '../../../packages/contracts/src/deck.ts';
+import { readDeckFacts } from '../../../packages/contracts/src/drawn-deck.ts';
 import type { Deck } from '../../../packages/contracts/src/deck.ts';
 import { planNotes } from '../../../packages/contracts/src/video-plan.ts';
 import type { VideoPlan } from '../../../packages/contracts/src/video-plan.ts';
@@ -230,6 +231,19 @@ async function writeOutputFile(io: CliIo, path: string, value: unknown, how: 're
   }
 }
 
+// A citation that leads nowhere makes its element an ordinary one; it is said, not hidden.
+const MAX_PRINTED_FACT_PROBLEMS = 5;
+
+function printFactProblems(deck: Deck, io: CliIo): void {
+  const { problems } = readDeckFacts(deck);
+  for (const problem of problems.slice(0, MAX_PRINTED_FACT_PROBLEMS)) {
+    io.stderr.write(`Ignored a citation: ${problem}\n`);
+  }
+  if (problems.length > MAX_PRINTED_FACT_PROBLEMS) {
+    io.stderr.write(`Ignored ${problems.length - MAX_PRINTED_FACT_PROBLEMS} more citations.\n`);
+  }
+}
+
 // ── The three modes ──────────────────────────────────────────────────────────
 
 async function runPreviewMode(args: PlanArguments, deck: Deck, settings: PlanSettings, io: CliIo): Promise<number> {
@@ -441,6 +455,7 @@ export async function runPlanCommand(argv: string[], io: CliIo, environment: Pla
   }
   // The job id is the deck id, so the plan id is plan_<deck id>.
   const settings = settingsFor(deck, args);
+  printFactProblems(deck, io);
 
   if (args.mode.kind === 'preview') {
     return runPreviewMode(args, deck, settings, io);

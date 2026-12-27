@@ -1,6 +1,7 @@
 // Which model each planning stage uses and how long its reply may be. Every value is
 // configurable; these defaults are the plan's choices and are shown in every preview.
 import type { Deck } from '../../../packages/contracts/src/deck.ts';
+import { readDeckFacts } from '../../../packages/contracts/src/drawn-deck.ts';
 
 export interface StageSettings {
   model: string;
@@ -14,6 +15,10 @@ export interface PlanSettings {
   jobId: string;
   // How many scene narration requests may be in flight at once.
   narrationConcurrency: number;
+  // The elements that show a recorded fact, which narration must be able to cite. Absent when
+  // the deck cites none. It is a setting because it changes what a run sends: the preview then
+  // counts it, and the digest the owner confirms covers it.
+  factBackedElementIds?: string[];
 }
 
 interface DefaultStageModels {
@@ -34,11 +39,14 @@ export const DEFAULT_STAGE_MODELS: DefaultStageModels = Object.freeze({
 
 // New objects each call (copies of the defaults), which the caller may change.
 export function defaultPlanSettings(deck: Deck): PlanSettings {
+  const factBackedElementIds = [...readDeckFacts(deck).factIdsByElementId.keys()];
   return {
     annotate: { ...DEFAULT_STAGE_MODELS.annotate },
     outline: { ...DEFAULT_STAGE_MODELS.outline },
     narration: { ...DEFAULT_STAGE_MODELS.narration },
     jobId: deck.id,
     narrationConcurrency: 4,
+    // Left out, not empty, so a deck without facts has the settings (and digest) it always had.
+    ...(factBackedElementIds.length > 0 ? { factBackedElementIds } : {}),
   };
 }

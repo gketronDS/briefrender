@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { Deck, SourceUnit } from '../../../packages/contracts/src/deck.ts';
+import type { Deck, SourceUnit, VisualElement } from '../../../packages/contracts/src/deck.ts';
 import { VideoPlanSchema } from '../../../packages/contracts/src/video-plan.ts';
 import type { VideoPlan } from '../../../packages/contracts/src/video-plan.ts';
 import { FIXTURE_DECK_NAMES } from '../../media-executor/src/testing/fixture-decks.ts';
@@ -167,4 +167,31 @@ test('it is deterministic', async () => {
   const second = await planWithFreeStandIn(deck);
 
   assert.deepStrictEqual(first, second);
+});
+
+// A narration request with these evidence texts, through the real prompt builder.
+async function standInSentences(evidenceTexts: string[]) {
+  const deck = await readInputDeck('charts');
+  const element = Object.values(deck.elements)[0] as VisualElement;
+  const evidence = evidenceTexts.map((text, index) => ({ id: `span:${index}`, kind: 'text', text, locator: {} }));
+  const reply = await createFreeStandInGateway().sendJson({
+    stage: 'narration',
+    label: 'scn_01',
+    model: 'free',
+    maxTokens: 2048,
+    prompt: buildNarrationPrompt(deck, [], [{ ...element, evidence }], 'Outline.', 100),
+    schemaName: 'NarrationResponse',
+    schema: NarrationReplySchema,
+  });
+  return reply.value.sentences;
+}
+
+test('the free stand-in leaves out characters the caption font cannot draw, and the spaces around them', async () => {
+  const sentences = await standInSentences(['a ─│ b \u{1F680}', '\u{1F680}', 'two  spaces — Привет €15']);
+  assert.deepStrictEqual(sentences, [
+    { text: 'The slide shows a b.', evidence_refs: ['span:0'] },
+    { text: 'The slide shows text that captions cannot show.', evidence_refs: ['span:1'] },
+    // Nothing was left out here, so the text is quoted exactly.
+    { text: 'The slide shows two  spaces — Привет €15.', evidence_refs: ['span:2'] },
+  ]);
 });

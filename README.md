@@ -15,7 +15,7 @@ The test workspace runs on a separate loopback origin. For two independent proce
 
 ## Checks on every pull request
 
-GitHub runs `.github/workflows/ci.yml` on every pull request and on pushes to `main`. It runs on Node 22.18.0 (the oldest version `package.json` allows) and Node 24. Each run installs LibreOffice, poppler and a font (the slide-picture tests need them) and FFmpeg (the video export tests need it), then runs `npm ci`, the typecheck and the tests. A test script such as `test:pipeline` or `test:web` runs only on branches that have it. The workflow uses no secrets and has read-only access, so it is safe for pull requests from forks: a fork's run gets a read-only token and no secrets, and this workflow uses none.
+GitHub runs `.github/workflows/ci.yml` on every pull request and on pushes to `main`. It runs on Node 22.18.0 (the oldest version `package.json` allows) and Node 24. Each run installs LibreOffice, poppler and fonts (the slide-picture tests need them) and FFmpeg (the video export tests need it), then runs `npm ci`, the typecheck and the tests. A test script such as `test:pipeline` or `test:web` runs only on branches that have it. The workflow uses no secrets and has read-only access, so it is safe for pull requests from forks: a fork's run gets a read-only token and no secrets, and this workflow uses none.
 
 To run the same checks on your machine (install LibreOffice, poppler and FFmpeg first; the slide-picture and video export tests need them):
 
@@ -74,6 +74,8 @@ npm run test:pipeline
 The tests need both `soffice` and `pdftoppm` installed: the slide-picture tests run the real programs and are not allowed to skip.
 
 [The fixture decks README](apps/media-executor/fixtures/decks/README.md) has three lists: the quirks of the earlier Python version that this step copies instead of fixing, the places where it differs from that version, and its known limits.
+
+If you have no deck yet, write a brief instead: a JSON file of facts and slides. The `brief` command makes `deck.json` from it, with no PowerPoint file. See [From a brief to a video](docs/brief-to-deck.md).
 
 ## Plan a video (pipeline step 2)
 
@@ -205,9 +207,11 @@ It writes into the same folder, and never changes `deck.json` or `plan.json`:
 
 Captions are cut from each scene's narration: at most 2 lines a cue, at most 42 characters and 35 em (measured with the font) a line, breaks between words, and a line that ends a sentence ends its cue. A word too long for one line is cut at the line's limit and continues on the next line, with no hyphen. Cues share the scene's frames by word count and fill it exactly; a scene with no narration has no captions. Captions are burned into the picture by default, because the video has no sound yet; `--no-burned-captions` keeps them in the sidecar files only. `--watermark <text>` draws the text in the bottom-right corner, in the bottom margin below the caption band, so the watermark never covers a caption.
 
+A slide made from a brief has no picture. FFmpeg draws it from the instructions in `manifest.json`, with the committed fonts.
+
 Captions and the watermark use one committed font, Inter SemiBold (SIL Open Font License; see `packages/render/fonts/README.md`). There is no fallback font: drawn text with a character Inter lacks (an emoji, CJK) is refused, naming the characters (the first 10, then how many more). With `--no-burned-captions` the narration is not drawn, so it is not checked.
 
-You need FFmpeg 6.1 or later (`ffmpeg` and `ffprobe` on PATH) built with `libx264` and the filters `scale`, `pad`, `setsar`, `format`, `setparams`, `perspective`, `loop`, `settb`, `setpts`, `fps`, `trim`, `concat`, `drawbox` and `drawtext` (`sudo apt-get install ffmpeg`, or `brew install ffmpeg`). Nothing else is used in its place: a missing tool, encoder or filter, or an FFmpeg older than 6.1, is reported by name. The tests that export video need FFmpeg too, and fail with a plain sentence when it is absent.
+You need FFmpeg 6.1 or later (`ffmpeg` and `ffprobe` on PATH) built with `libx264` and the filters `scale`, `pad`, `setsar`, `format`, `setparams`, `perspective`, `loop`, `settb`, `setpts`, `fps`, `trim`, `concat`, `drawbox`, `drawtext`, `color` and `overlay` (`sudo apt-get install ffmpeg`, or `brew install ffmpeg`). Nothing else is used in its place: a missing tool, encoder or filter, or an FFmpeg older than 6.1, is reported by name. The tests that export video need FFmpeg too, and fail with a plain sentence when it is absent.
 
 FFmpeg and ffprobe are started with `PATH` as their only environment variable, so a provider key set for the `plan` step is not handed to a program that reads the slide pictures. On Linux a program run by the same user can still normally read it from `/proc` while the command runs, so this lowers the risk and does not remove it.
 
@@ -215,7 +219,7 @@ FFmpeg and ffprobe are started with `PATH` as their only environment variable, s
 
 0 when the video was written, 1 when an input could not be read, the plan was refused, or the export failed, and 2 for bad usage. Ctrl-C (SIGINT), SIGTERM or a closed terminal (SIGHUP) stops FFmpeg, removes the temporary files and exits with 130, 143 or 129; the new manifest and caption files stay.
 
-A refused plan prints `Cannot render: <n> problem(s) found. Nothing was written.` and one line per problem: a scene with no usable duration, a slide with no picture (run `decompose` with LibreOffice installed), a picture path that is not inside the folder or is a link out of it (the file is not read), a picture that is missing, not a PNG, 0 pixels wide or high, or changed since `decompose` (its sha256 is not the one in the deck), a plan made from another deck, two scenes with the same id, characters the font cannot draw, a narration with more cues than its scene has frames, a watermark wider than its corner, or a video over the limits (60 scenes, 600 seconds, 1,000 camera segments). A failed export prints `Export failed: <reason>`, ending `No video was written.` (or `so it was not kept.` when the ffprobe check rejects the file); the new manifest and caption files stay, as they are correct without a video. A `video.mp4` and `render-report.json` from an earlier render are removed before the new manifest is put in place, so whatever fails, neither is left beside a manifest it does not match. A refused plan removes nothing.
+A refused plan prints `Cannot render: <n> problem(s) found. Nothing was written.` and one line per problem (the first 20, then how many more): a scene with no usable duration, a slide with no picture (run `decompose` with LibreOffice installed), a picture path that is not inside the folder or is a link out of it (the file is not read), a picture that is missing, not a PNG, 0 pixels wide or high, or changed since `decompose` (its sha256 is not the one in the deck; the brand's logo is checked the same way), a plan made from another deck, two scenes with the same id, characters the font cannot draw, a narration with more cues than its scene has frames, a watermark wider than its corner, or a video over the limits (60 scenes, 600 seconds, 1,000 camera segments). A failed export prints `Export failed: <reason>`, ending `No video was written.` (or `so it was not kept.` when the ffprobe check rejects the file); the new manifest and caption files stay, as they are correct without a video. A `video.mp4` and `render-report.json` from an earlier render are removed before the new manifest is put in place, so whatever fails, neither is left beside a manifest it does not match. A refused plan removes nothing.
 
 ### Known differences from the reference (step 3)
 

@@ -222,7 +222,7 @@ export async function narrateScene(
 ): Promise<SceneNarration> {
   const featured = featuredElementsOf(deck, group);
   const knownRefs = new Set(featured.flatMap((element) => element.evidence.map((span) => span.id)));
-  const prompt = buildNarrationPrompt(deck, group.unitIds, featured, outlineText, provisionalWordBudget(featured.length));
+  const prompt = buildNarrationPrompt(deck, group.unitIds, featured, outlineText, provisionalWordBudget(group.featuredElementIds.length));
 
   const firstReply = await requestNarration(gateway, sceneId, prompt, settings);
   const firstResult = collectRefs(firstReply, knownRefs);

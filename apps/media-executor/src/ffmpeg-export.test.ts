@@ -70,7 +70,7 @@ test('exported frames show the markers where frameAt says, within 2 pixels', asy
   assert.equal(frames.size, 24);
   for (const [frameNumber, gray] of frames) {
     const view = frameAt(plainManifest, frameNumber);
-    const picture = { width: view.picture.width_px, height: view.picture.height_px };
+    const picture = { width: view.picture!.width_px, height: view.picture!.height_px };
     const measured = markerEdgeError(gray, SIZE.width, SIZE.height, view, picture);
     assert.ok(measured.markersMeasured >= 1, `frame ${frameNumber}: no marker measured`);
     assert.ok(measured.maxErrorPx <= 2, `frame ${frameNumber}: edge error ${measured.maxErrorPx} px`);
@@ -79,10 +79,10 @@ test('exported frames show the markers where frameAt says, within 2 pixels', asy
 
 // Swaps a picture for one of a single colour, and pins the new file in the manifest.
 async function useColourPicture(folder: string, manifest: RenderManifest, path: string, colour: string): Promise<void> {
-  for (const scene of manifest.scenes) {
-    if (scene.picture.path === path) {
-      await writeColourPicture(join(folder, path), scene.picture.width_px, scene.picture.height_px, colour);
-      scene.picture.sha256 = createHash('sha256').update(await readFile(join(folder, path))).digest('hex');
+  for (const { picture } of manifest.scenes) {
+    if (picture?.path === path) {
+      await writeColourPicture(join(folder, path), picture.width_px, picture.height_px, colour);
+      picture.sha256 = createHash('sha256').update(await readFile(join(folder, path))).digest('hex');
     }
   }
 }
@@ -168,7 +168,7 @@ test('200 camera steps are drawn on the right frames without filling the memory'
     assert.equal(shortSceneFrames.size, 6);
     for (const [frameNumber, gray] of [...frames, ...shortSceneFrames]) {
       const view = frameAt(manifest, frameNumber);
-      const picture = { width: view.picture.width_px, height: view.picture.height_px };
+      const picture = { width: view.picture!.width_px, height: view.picture!.height_px };
       const measured = markerEdgeError(gray, SIZE.width, SIZE.height, view, picture);
       assert.ok(measured.markersMeasured >= 1 && measured.maxErrorPx <= 2, `frame ${frameNumber}: ${JSON.stringify(measured)}`);
     }
@@ -401,7 +401,7 @@ test('a picture named assets/x%d.png is read as itself, not as assets/x1.png', a
   const manifest = structuredClone(plainManifest);
   const firstScene = manifest.scenes[0];
   assert.ok(firstScene !== undefined);
-  firstScene.picture.path = percentPicture;
+  firstScene.picture!.path = percentPicture;
   const result = await exported(await exportVideo(request(folder, manifest)));
   await assertFirstFrameIsTheSlide(result.videoPath);
 });

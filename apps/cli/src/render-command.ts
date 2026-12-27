@@ -35,6 +35,9 @@ const EXIT_OK = 0;
 const EXIT_FAILED = 1;
 const EXIT_USAGE = 2;
 
+// The first line gives the full count; a damaged deck could have thousands of problems.
+const MAX_PRINTED_ISSUES = 20;
+
 const VIDEO_FILE = 'video.mp4';
 const MANIFEST_FILE = 'manifest.json';
 const REPORT_FILE = 'render-report.json';
@@ -249,8 +252,11 @@ function manifestLines(manifest: RenderManifest, folder: string): string[] {
 
 function writeRefusal(io: CliIo, problems: string[]): void {
   io.stderr.write(`Cannot render: ${problems.length} problem(s) found. Nothing was written.\n`);
-  for (const problem of problems) {
+  for (const problem of problems.slice(0, MAX_PRINTED_ISSUES)) {
     io.stderr.write(`  ${problem}\n`);
+  }
+  if (problems.length > MAX_PRINTED_ISSUES) {
+    io.stderr.write(`  and ${problems.length - MAX_PRINTED_ISSUES} more\n`);
   }
 }
 

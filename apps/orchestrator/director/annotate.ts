@@ -64,15 +64,24 @@ interface Annotator {
 // featurability last, so it sees the others' output), each over the elements in the deck's
 // key order. Requests are sent one at a time, in that order, as the reference does.
 // The input deck is not changed: annotated elements are new objects in a new record.
-export async function annotateDeck(deck: Deck, gateway: ModelGateway, settings: StageSettings): Promise<Deck> {
+//
+// `factBackedElementIds` is not in the reference: the elements that show a recorded fact
+// (see PlanSettings). Without it every score is the reference's.
+export async function annotateDeck(
+  deck: Deck,
+  gateway: ModelGateway,
+  settings: StageSettings,
+  factBackedElementIds: readonly string[] = [],
+): Promise<Deck> {
   refuseUnreadableCharts(deck);
+  const factBacked = new Set(factBackedElementIds);
 
   const annotators: Annotator[] = [
     { kinds: new Set(['chart']), annotate: (element) => annotateChart(element, gateway, settings) },
     { kinds: new Set(['table']), annotate: (element) => annotateTable(element, gateway, settings) },
     { kinds: new Set(['text']), annotate: async (element) => annotateText(element) },
     { kinds: new Set(['code_output']), annotate: async (element) => annotateCodeOutput(element) },
-    { kinds: new Set(Object.keys(KIND_WEIGHTS)), annotate: async (element) => scoreFeaturability(element) },
+    { kinds: new Set(Object.keys(KIND_WEIGHTS)), annotate: async (element) => scoreFeaturability(element, factBacked.has(element.id)) },
   ];
 
   // A shallow copy keeps the key order; each annotator replaces the entries it changes.
@@ -168,18 +177,32 @@ function annotateText(element: VisualElement): VisualElement {
 }
 
 // The whole output, verbatim, as one span with an empty locator (the pydantic default).
+// Not in the reference: the language that a brief's slide shows above its code gets a span too.
 function annotateCodeOutput(element: VisualElement): VisualElement {
   if (element.text === null) {
     return element;
   }
   const span: EvidenceSpan = { id: spanId(element.id, 'code_output', '0'), kind: 'code_output', text: element.text, locator: {} };
-  return { ...element, evidence: [span] };
+  if (element.code_language === undefined) {
+    return { ...element, evidence: [span] };
+  }
+  const languageSpan: EvidenceSpan = {
+    id: spanId(element.id, 'code_output', 'language'),
+    kind: 'code_output',
+    text: element.code_language,
+    locator: { part: 'language' },
+  };
+  return { ...element, evidence: [languageSpan, span] };
 }
 
 // ── Featurability ────────────────────────────────────────────────────────────
 
-function scoreFeaturability(element: VisualElement): VisualElement {
-  return { ...element, featurability: featurability(element) };
+// An element that shows a recorded fact is always worth citing, however small it is, so its
+// score is raised to the threshold; a higher score is kept.
+function scoreFeaturability(element: VisualElement, isFactBacked: boolean): VisualElement {
+  const score = featurability(element);
+  const raisedScore = isFactBacked ? Math.max(score ?? 0, FEATURABILITY_THRESHOLD) : score;
+  return { ...element, featurability: raisedScore };
 }
 
 // annotate.py FeaturabilityScorer: 0.45 * kind weight + 0.3 * area score + 0.25 * signal,
