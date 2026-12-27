@@ -158,3 +158,47 @@
 @media (prefers-color-scheme: dark) {
   .prompter { --record: #ff9d9d; }
 }
+
+/* What the camera sees, beside the line that is read. The words make room for it, so it never covers
+   them: on both sides in a wide window, where they then stay in the middle, below the camera. */
+.prompter { --face-side: min(10rem, 20vw, 28vh); --face-gap: 0.5rem; }
+.face-preview {
+  position: absolute;
+  top: var(--face-gap);
+  right: var(--face-gap);
+  width: var(--face-side);
+  height: var(--face-side);
+  /* The square from the middle of the picture, as in the video. */
+  object-fit: cover;
+  border-radius: 0.3rem;
+  background: var(--neutral-back);
+  /* As in a mirror. */
+  transform: scaleX(-1);
+  pointer-events: none;
+}
+/* The band is then as wide as the words, not as the window. */
+.prompter-words { position: relative; }
+.prompter-stage:has(.face-preview:not([hidden])) .prompter-words { margin-right: calc(var(--face-side) + 2 * var(--face-gap)); }
+@media (min-width: 60rem) {
+  .prompter-stage:has(.face-preview:not([hidden])) .prompter-words { margin-left: calc(var(--face-side) + 2 * var(--face-gap)); }
+  /* Next to the words, also when the window is much wider than they are: 8.5em is half their width. */
+  .face-preview { right: auto; left: calc(50% + min(50% - var(--face-side) - var(--face-gap), 8.5 * var(--words-size) + var(--face-gap))); }
+}
+@media (max-width: 44rem) {
+  /* Every letter counts here, so the words take the place of the sign on this side. */
+  .prompter-stage:has(.face-preview:not([hidden])) .prompter-text { padding-right: 0.2em; }
+  .prompter-stage:has(.face-preview:not([hidden])) .prompter-reading-line span:last-child { display: none; }
+}
+
+/* A take with a face, played. It is no mirror: this is how others see it. */
+/* The sound stands beside the picture, or below it where there is no room. */
+.take-player { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 0.6rem; margin-bottom: 0.3rem; }
+.take-player audio { flex: 1 1 13rem; width: auto; min-width: 0; margin: 0; }
+.take-picture { width: 7rem; height: 7rem; object-fit: cover; border-radius: 0.3rem; background: var(--neutral-back); }
+.take-buttons { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.recorder progress { width: 10rem; accent-color: var(--accent); }
+
+/* "Your face in the video" */
+.face-fields { display: flex; flex-wrap: wrap; align-items: end; gap: 0.6rem 1rem; margin-bottom: 0.6rem; }
+.face-fields > div { flex: 0 1 12rem; }
+.face-fields select { min-height: 2.5rem; }

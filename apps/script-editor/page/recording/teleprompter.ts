@@ -26,7 +26,9 @@ const MAIN_BUTTON_TEXTS: Record<Phase, string> = {
 };
 
 function pauseSounds(): void {
-  document.querySelectorAll<HTMLMediaElement>('audio, video').forEach((player) => player.pause());
+  const players = [...document.querySelectorAll<HTMLMediaElement>('audio, video')];
+  // One without sound may go on, as the picture of the person's own camera must.
+  players.filter((player) => !player.muted).forEach((player) => player.pause());
 }
 
 // `readScenes` gives the scenes as they are on the page at that moment, in the order of the plan.
@@ -36,7 +38,8 @@ export function makeTeleprompter(readScenes: () => TeleprompterScene[]): Telepro
   const controls = makeTeleprompterControls();
   const dialog = makeElement('dialog', 'prompter');
   const stage = makeElement('div', 'prompter-stage');
-  stage.append(words.root, notice.root);
+  const besideWords = makeElement('div', 'prompter-beside');
+  stage.append(words.root, besideWords, notice.root);
   dialog.append(stage, controls.root);
   document.body.append(dialog);
 
@@ -454,6 +457,7 @@ export function makeTeleprompter(readScenes: () => TeleprompterScene[]): Telepro
     open,
     planChanged,
     slot: controls.slot,
+    besideWords,
     listen: (listener) => void listeners.push(listener),
     setGuard: (newGuard) => (guard = newGuard),
     start: () => {

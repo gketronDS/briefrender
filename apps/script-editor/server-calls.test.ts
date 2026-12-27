@@ -23,7 +23,7 @@ test('no answer and an unreadable answer are not refusals of the server', async 
   assert.equal(await replyTo(async () => Response.json(refusal, { status: 422 })), 'refused');
 });
 
-const upload = { id: 'one', sound: new Blob(['sound']), type: 'audio/webm', sceneId: 'scn_01', wordsSha256: 'words', fingerprint: 'plan' };
+const upload = { id: 'one', content: new Blob(['sound']), type: 'audio/webm', hasPicture: false, sceneId: 'scn_01', wordsSha256: 'words', fingerprint: 'plan' };
 const choice = { base_fingerprint: 'plan', scene_id: 'scn_01', take: 1, accept_other_words: false };
 const tokenOf = (options?: RequestInit) => new Headers(options?.headers).get('x-script-token');
 
@@ -93,4 +93,7 @@ test('a take that gets no answer is given up after a time', async (t) => {
   }
   // Longer than the server may take for a recording: 120 s to receive it, and 70 s to convert it.
   assert.ok(Number(timeout.mock.calls[0]?.arguments[0]) > 190_000);
+  // With a picture it may take 240 s more for that, and three times 30 s to look at the files.
+  await sendTake({ ...upload, hasPicture: true });
+  assert.ok(Number(timeout.mock.calls.at(-1)?.arguments[0]) > 520_000);
 });

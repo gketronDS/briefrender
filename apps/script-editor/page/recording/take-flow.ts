@@ -1,8 +1,9 @@
 // Which state follows which event while a take is recorded, saved and used. No browser objects: the
 // microphone is in voice-recorder.ts, and record-takes.ts joins the two.
 //
-// The microphone and the take are kept apart, because each has its own life: when a microphone is
-// unplugged, the take that was being recorded still has to be saved.
+// `microphone` is the microphone alone or together with the camera: they open, fail and close as one.
+// It and the take are kept apart, because each has its own life: when a device is unplugged,
+// the take that was being recorded still has to be saved.
 export interface Problem {
   lines: string[];
   // 'load_plan': plan.json is another plan now; it has to be loaded before the next try.
@@ -11,9 +12,13 @@ export interface Problem {
 }
 
 // 'done': the person said so. 'left': they closed the teleprompter or went to another scene. 'limit':
-// the longest take there can be. 'lost': no more sound came from the microphone. 'cut_short': the
-// person said so, but the browser did not hand over the end.
-export type TakeEnd = 'done' | 'left' | 'limit' | 'lost' | 'cut_short';
+// the longest take there can be. 'lost': no more sound came from the microphone. 'camera_lost': no
+// more picture came from the camera. 'cut_short': the person said so, but the browser did not hand
+// over the end.
+export type TakeEnd = 'done' | 'left' | 'limit' | 'lost' | 'camera_lost' | 'cut_short';
+
+// Whether the video shows the face of a take. 'none': it was recorded without a camera.
+export type TakeFace = 'none' | 'shown' | 'not_shown';
 
 export interface SavedTake {
   number: number;
@@ -26,10 +31,18 @@ export interface SavedTake {
   isSilent: boolean;
   // False when the plan got other words for the scene while the take was made.
   isForTheseWords: boolean;
+  // 'not_shown' until the take is in use.
+  face: TakeFace;
+  // Where its picture can be seen. Null when it has none.
+  videoUrl: string | null;
   notes: string[];
 }
 
-type Microphone = { kind: 'off' } | { kind: 'asking' } | { kind: 'on' } | { kind: 'failed'; problem: string };
+type Microphone =
+  | { kind: 'off' }
+  | { kind: 'asking'; withCamera: boolean }
+  | { kind: 'on'; withCamera: boolean }
+  | { kind: 'failed'; withCamera: boolean; problem: string };
 
 export type TakeState =
   | { kind: 'none' }
@@ -49,7 +62,7 @@ export interface FlowState {
 }
 
 export type FlowEvent =
-  | { kind: 'microphone_asked' }
+  | { kind: 'microphone_asked'; withCamera: boolean }
   | { kind: 'microphone_opened' }
   | { kind: 'microphone_failed'; problem: string }
   | { kind: 'practice_chosen' }
@@ -62,7 +75,7 @@ export type FlowEvent =
   | { kind: 'saved'; saved: SavedTake }
   | { kind: 'use_began' }
   | { kind: 'use_failed'; problem: Problem }
-  | { kind: 'used' }
+  | { kind: 'used'; face: TakeFace; notes: string[] }
   | { kind: 'thrown_away' };
 
 export const FIRST_STATE: FlowState = { microphone: { kind: 'off' }, take: { kind: 'none' } };
@@ -79,6 +92,11 @@ export function isBusy({ take }: FlowState): boolean {
   return take.kind === 'saving' || take.kind === 'using';
 }
 
+// Whether the person has chosen to record the face too.
+export function isWithCamera({ microphone }: FlowState): boolean {
+  return microphone.kind !== 'off' && microphone.withCamera;
+}
+
 export function mayRecord(state: FlowState): boolean {
   return state.microphone.kind === 'on' && !takeIsAtRisk(state) && !isBusy(state);
 }
@@ -92,7 +110,7 @@ export function mayUseByItself({ end, isSilent, isForTheseWords }: Pick<SavedTak
 // Whether the teleprompter may begin the next scene without being asked. Anything that the person
 // should see first stops it.
 export function mayGoOnByItself({ take }: FlowState): boolean {
-  return take.kind === 'none' || (take.kind === 'saved' && take.use === 'used');
+  return take.kind === 'none' || (take.kind === 'saved' && take.use === 'used' && take.saved.face !== 'not_shown');
 }
 
 // ── From one state to the next ───────────────────────────────────────────────
@@ -101,16 +119,20 @@ function nextMicrophone(state: FlowState, event: FlowEvent): Microphone {
   const { microphone } = state;
   switch (event.kind) {
     case 'microphone_asked':
-      return { kind: 'asking' };
+      return { kind: 'asking', withCamera: event.withCamera };
     case 'microphone_opened':
-      return microphone.kind === 'asking' ? { kind: 'on' } : microphone;
+      return microphone.kind === 'asking' ? { kind: 'on', withCamera: microphone.withCamera } : microphone;
     case 'microphone_failed':
-      return microphone.kind === 'off' ? microphone : { kind: 'failed', problem: event.problem };
+      return microphone.kind === 'off' ? microphone : { kind: 'failed', withCamera: microphone.withCamera, problem: event.problem };
     case 'practice_chosen':
       return takeIsAtRisk(state) || isBusy(state) ? microphone : { kind: 'off' };
     default:
       return microphone;
   }
+}
+
+function usedTake(saved: SavedTake, { face, notes }: Extract<FlowEvent, { kind: 'used' }>): SavedTake {
+  return { ...saved, face, notes: [...saved.notes, ...notes] };
 }
 
 function nextTake(state: FlowState, event: FlowEvent): TakeState {
@@ -137,7 +159,7 @@ function nextTake(state: FlowState, event: FlowEvent): TakeState {
     case 'use_failed':
       return take.kind === 'using' ? { kind: 'saved', saved: take.saved, use: 'not_used', problem: event.problem } : take;
     case 'used':
-      return take.kind === 'using' ? { kind: 'saved', saved: take.saved, use: 'used', problem: null } : take;
+      return take.kind === 'using' ? { kind: 'saved', saved: usedTake(take.saved, event), use: 'used', problem: null } : take;
     case 'thrown_away':
       return take.kind === 'unsaved' ? { kind: 'nothing_kept', why: 'thrown_away' } : take;
     default:

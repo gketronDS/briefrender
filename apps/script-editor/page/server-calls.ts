@@ -1,14 +1,15 @@
 // Every request the page makes. A request never throws: whatever goes wrong comes back as a
 // refusal with sentences to show.
-import type { CheckRequest, FreeVoiceRequest, PlayerReply, Refusal, SaveRequest, ScriptView, StartReply, TakeChoiceRequest, TakeClearRequest, TakeSavedReply, ViewReply, VoicePreviewReply, VoicePreviewRequest, VoiceRunView, VoiceSendRequest } from '../script-types.ts';
+import type { CheckRequest, FreeVoiceRequest, PlayerReply, PresenterRequest, Refusal, SaveRequest, ScriptView, StartReply, TakeChoiceRequest, TakeClearRequest, TakeSavedReply, ViewReply, VoicePreviewReply, VoicePreviewRequest, VoiceRunView, VoiceSendRequest } from '../script-types.ts';
 
 let token = document.querySelector<HTMLMetaElement>('meta[name="script-token"]')?.content ?? '';
 // The job folder of this page: that of the first view it got. It stays the same for as long as the
 // page is open, so nothing typed or recorded here can reach another folder.
 let pageJobId: string | null = null;
 
-// Longer than the server takes at most to receive and convert a recording.
+// Longer than the server takes at most to receive and convert a recording, without and with a picture.
 const LONGEST_SAVE_MS = 240_000;
+const LONGEST_PICTURE_SAVE_MS = 600_000;
 const LONGEST_USE_MS = 30_000;
 const LONGEST_READ_MS = 20_000;
 
@@ -89,21 +90,24 @@ export const makeFreeVoice = (request: FreeVoiceRequest) => change<StartReply>('
 export const useTake = (choice: TakeChoiceRequest) =>
   askAlsoAfterRestart<Exclude<ViewReply, Refusal>>(() => change('/api/take/use', choice, AbortSignal.timeout(LONGEST_USE_MS)));
 export const clearTake = (clear: TakeClearRequest) => change<ViewReply>('/api/take/clear', clear);
+export const savePresenter = (look: PresenterRequest) => change<ViewReply>('/api/presenter', look);
 
 // A recording, and what was read in it.
 export interface TakeUpload {
   // Another one for each recording, and the same when it is sent again.
   id: string;
-  sound: Blob;
+  content: Blob;
   type: string;
+  hasPicture: boolean;
   sceneId: string;
   wordsSha256: string;
   fingerprint: string;
 }
 
-export function sendTake({ id, sound, type, sceneId, wordsSha256, fingerprint }: TakeUpload): Promise<TakeSavedReply> {
+export function sendTake({ id, content, type, hasPicture, sceneId, wordsSha256, fingerprint }: TakeUpload): Promise<TakeSavedReply> {
+  const longestMs = hasPicture ? LONGEST_PICTURE_SAVE_MS : LONGEST_SAVE_MS;
   return askAlsoAfterRestart<Exclude<TakeSavedReply, Refusal>>(() => {
     const headers = { ...changeHeaders(type), 'x-take-recording': id, 'x-take-scene': sceneId, 'x-take-words': wordsSha256, 'x-take-plan': fingerprint };
-    return ask('/api/take', { method: 'POST', headers, body: sound, signal: AbortSignal.timeout(LONGEST_SAVE_MS) }, NO_ANSWER_TO_TAKE);
+    return ask('/api/take', { method: 'POST', headers, body: content, signal: AbortSignal.timeout(longestMs) }, NO_ANSWER_TO_TAKE);
   });
 }

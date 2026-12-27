@@ -60,6 +60,8 @@ export interface Teleprompter {
   // To be called when the page shows another plan, also while the dialog is open.
   planChanged(): void;
   slot: HTMLElement;
+  // Empty: a place beside the line that is read, for what a recorder sees.
+  besideWords: HTMLElement;
   listen(listener: TeleprompterListener): void;
   setGuard(guard: TeleprompterGuard): void;
   // Begins with the countdown.

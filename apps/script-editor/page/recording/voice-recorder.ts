@@ -1,31 +1,44 @@
-// The microphone and the browser's recorder. This is the one place that asks for a stream and
-// chooses the format of a recording.
+// The microphone, the camera and the browser's recorder. This is the one place that asks for a
+// stream. Sound and picture come from one request and go into one recorder, so they have one clock.
 //
 // It decides nothing about takes; record-takes.ts does.
+import { chooseFormat, VIDEO_BITS_PER_SECOND } from './recording-formats.ts';
+import type { Format } from './recording-formats.ts';
 
-export interface Recording {
-  sound: Blob;
-  // As it is sent to the server, such as 'audio/webm;codecs=opus'.
-  type: string;
-  // For the name of a downloaded file.
-  extension: string;
+export interface Recording extends Format {
+  // The sound, and the picture too when it was recorded with a camera.
+  content: Blob;
 }
 
-export interface MicrophoneChoice {
+// A microphone or a camera.
+export interface DeviceChoice {
   id: string;
   name: string;
 }
 
+// An empty id leaves the choice to the browser.
+export interface WantedDevices {
+  microphoneId: string;
+  withCamera: boolean;
+  cameraId: string;
+}
+
+export type Device = 'microphone' | 'camera';
+
 export type OpenResult = { ok: true } | { ok: false; error: unknown };
 
 export interface VoiceRecorder {
-  // Asks the browser for the microphone and turns it on. Null when `close` or another `open` came
-  // before the answer: then nothing is on.
-  open(microphoneId: string): Promise<OpenResult | null>;
-  // Turns the microphone off, so that the browser no longer shows it as used.
+  // Turns off what is on, then asks the browser for these devices and turns them on: all of them, or
+  // none. Null when `close` or another `open` came before the answer: then nothing is on.
+  open(wanted: WantedDevices): Promise<OpenResult | null>;
+  // Turns the microphone and the camera off, so that the browser no longer shows them as used.
   close(): void;
-  // Of the microphone that is on; the browser may have chosen another than the one asked for.
+  // Of the devices that are on; the browser may have chosen others than those asked for. Empty
+  // when there is none.
   microphoneId(): string;
+  cameraId(): string;
+  // What the camera sees, or null when no camera is on.
+  picture(): MediaStream | null;
   // From 0 to 1: the highest point of the sound wave just now.
   level(): number;
   // Throws when the browser cannot record.
@@ -40,42 +53,39 @@ export interface VoiceRecorder {
   stop(tailMs: number): Promise<{ recording: Recording; isWhole: boolean }>;
 }
 
-// The first one that the browser can record is taken. The server knows all three.
-type Format = Omit<Recording, 'sound'>;
-const FORMATS: Format[] = [
-  { type: 'audio/webm;codecs=opus', extension: 'webm' },
-  { type: 'audio/mp4', extension: 'm4a' },
-  { type: 'audio/ogg;codecs=opus', extension: 'ogg' },
-];
 // The recorder hands over what it has once a second, so that a failure near the end costs little.
 const PIECE_MS = 1_000;
 // A recorder that never says that it has stopped must not keep the person waiting for ever.
 const LONGEST_STOP_MS = 3_000;
 
-function chooseFormat(): Format | null {
+function formatOfThisBrowser(withCamera: boolean): Format | null {
   if (typeof MediaRecorder === 'undefined') {
     return null;
   }
-  return FORMATS.find(({ type }) => MediaRecorder.isTypeSupported(type)) ?? null;
+  return chooseFormat(withCamera, (type) => MediaRecorder.isTypeSupported(type));
 }
 
-export function browserCanRecord(): boolean {
+export function browserCanRecord(withCamera: boolean): boolean {
   // Without a secure connection a browser has no mediaDevices, whatever the type says.
   const devices = navigator.mediaDevices as MediaDevices | undefined;
-  return devices !== undefined && chooseFormat() !== null;
+  return devices !== undefined && formatOfThisBrowser(withCamera) !== null;
 }
 
-// Browsers give the names only after they have allowed the microphone.
-export async function listMicrophones(): Promise<MicrophoneChoice[]> {
+// Browsers give the names only after they have allowed the device.
+export async function listDevices(): Promise<{ microphones: DeviceChoice[]; cameras: DeviceChoice[] }> {
   const devices = await navigator.mediaDevices.enumerateDevices();
-  // 'communications' is a second name that Windows has for one of the others.
-  const microphones = devices.filter(({ kind, deviceId }) => kind === 'audioinput' && deviceId !== 'communications');
-  return microphones.map(({ deviceId, label }, index) => ({ id: deviceId, name: label === '' ? `Microphone ${index + 1}` : label }));
+  function choicesOf(wantedKind: MediaDeviceKind, word: string): DeviceChoice[] {
+    // 'communications' is a second name that Windows has for one of the others.
+    const ofThisKind = devices.filter(({ kind, deviceId }) => kind === wantedKind && deviceId !== 'communications');
+    return ofThisKind.map(({ deviceId, label }, index) => ({ id: deviceId, name: label === '' ? `${word} ${index + 1}` : label }));
+  }
+  return { microphones: choicesOf('audioinput', 'Microphone'), cameras: choicesOf('videoinput', 'Camera') };
 }
 
-interface OpenMicrophone {
+interface OpenDevices {
   stream: MediaStream;
-  track: MediaStreamTrack;
+  microphone: MediaStreamTrack;
+  camera: MediaStreamTrack | null;
   context: AudioContext;
   analyser: AnalyserNode;
 }
@@ -88,7 +98,7 @@ interface RunningRecorder {
   whenStopped: Promise<void>;
 }
 
-async function askForStream(microphoneId: string): Promise<MediaStream> {
+async function askForStream({ microphoneId, withCamera, cameraId }: WantedDevices): Promise<MediaStream> {
   // Echo cancellation and noise suppression are made for calls: they can dull a voice and swallow the
   // ends of words, and nothing plays here that could echo. The level control stays on, because a
   // narration that is too quiet is the likelier fault, and nobody here has to find the right level.
@@ -97,10 +107,18 @@ async function askForStream(microphoneId: string): Promise<MediaStream> {
     // 'ideal': when the remembered microphone is not there, the browser takes another one.
     audio.deviceId = { ideal: microphoneId };
   }
-  return navigator.mediaDevices.getUserMedia({ audio });
+  // Wishes, not demands: with another size or pace the recording is as good as the camera is.
+  const video: MediaTrackConstraints = { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } };
+  if (cameraId === '') {
+    // Of the two cameras of a phone, the one beside the screen.
+    video.facingMode = { ideal: 'user' };
+  } else {
+    video.deviceId = { ideal: cameraId };
+  }
+  return navigator.mediaDevices.getUserMedia(withCamera ? { audio, video } : { audio });
 }
 
-function listenToLevel(stream: MediaStream): Pick<OpenMicrophone, 'context' | 'analyser'> {
+function listenToLevel(stream: MediaStream): Pick<OpenDevices, 'context' | 'analyser'> {
   const context = new AudioContext();
   const analyser = context.createAnalyser();
   // Not connected to the loudspeaker: the person would hear themselves.
@@ -112,10 +130,10 @@ function stopTracks(stream: MediaStream): void {
   stream.getTracks().forEach((track) => track.stop());
 }
 
-// `onLost`: the microphone was unplugged, its permission withdrawn, or the recorder has stopped by
-// itself. It can come more than once.
-export function makeVoiceRecorder(onLost: () => void): VoiceRecorder {
-  let microphone: OpenMicrophone | null = null;
+// `onLost`: a device was unplugged, its permission withdrawn, or the recorder has stopped by itself.
+// It can come more than once.
+export function makeVoiceRecorder(onLost: (lost: Device) => void): VoiceRecorder {
+  let devices: OpenDevices | null = null;
   // Counts the calls of `open` and `close`, to tell an answer that comes too late.
   let latestCall = 0;
   let running: RunningRecorder | null = null;
@@ -123,26 +141,32 @@ export function makeVoiceRecorder(onLost: () => void): VoiceRecorder {
 
   function close(): void {
     latestCall += 1;
-    if (microphone !== null) {
-      stopTracks(microphone.stream);
-      void microphone.context.close();
-      microphone = null;
+    if (devices !== null) {
+      stopTracks(devices.stream);
+      void devices.context.close();
+      devices = null;
     }
   }
 
-  async function open(microphoneId: string): Promise<OpenResult | null> {
+  function tellLost(): void {
+    const isCameraLost = devices?.camera?.readyState === 'ended' && devices.microphone.readyState !== 'ended';
+    onLost(isCameraLost ? 'camera' : 'microphone');
+  }
+
+  async function open(wanted: WantedDevices): Promise<OpenResult | null> {
     close();
     const thisCall = latestCall;
     try {
-      const stream = await askForStream(microphoneId);
-      const [track] = stream.getAudioTracks();
-      if (thisCall !== latestCall || track === undefined) {
+      const stream = await askForStream(wanted);
+      const [microphone] = stream.getAudioTracks();
+      const [camera = null] = stream.getVideoTracks();
+      if (thisCall !== latestCall || microphone === undefined) {
         stopTracks(stream);
         return null;
       }
-      track.addEventListener('ended', onLost);
+      stream.getTracks().forEach((track) => track.addEventListener('ended', tellLost));
       try {
-        microphone = { stream, track, ...listenToLevel(stream) };
+        devices = { stream, microphone, camera, ...listenToLevel(stream) };
       } catch (error) {
         stopTracks(stream);
         throw error;
@@ -154,23 +178,23 @@ export function makeVoiceRecorder(onLost: () => void): VoiceRecorder {
   }
 
   function level(): number {
-    if (microphone === null) {
+    if (devices === null) {
       return 0;
     }
-    if (microphone.track.readyState === 'ended') {
-      onLost();
+    if (devices.stream.getTracks().some((track) => track.readyState === 'ended')) {
+      tellLost();
       return 0;
     }
-    microphone.analyser.getFloatTimeDomainData(samples);
+    devices.analyser.getFloatTimeDomainData(samples);
     return samples.reduce((highest, sample) => Math.max(highest, Math.abs(sample)), 0);
   }
 
   function start(): void {
-    const format = chooseFormat();
-    if (microphone === null || format === null) {
+    const format = formatOfThisBrowser(devices !== null && devices.camera !== null);
+    if (devices === null || format === null) {
       throw new Error('there is no microphone or no format');
     }
-    const recorder = new MediaRecorder(microphone.stream, { mimeType: format.type, audioBitsPerSecond: 128_000 });
+    const recorder = new MediaRecorder(devices.stream, { mimeType: format.type, audioBitsPerSecond: 128_000, videoBitsPerSecond: VIDEO_BITS_PER_SECOND });
     const started: RunningRecorder = { recorder, format, pieces: [], isAskedToStop: false, whenStopped: Promise.resolve() };
     recorder.addEventListener('dataavailable', ({ data }) => void started.pieces.push(data));
     started.whenStopped = new Promise((resolve) => {
@@ -178,7 +202,7 @@ export function makeVoiceRecorder(onLost: () => void): VoiceRecorder {
       recorder.addEventListener('stop', () => {
         resolve();
         if (!started.isAskedToStop) {
-          onLost();
+          tellLost();
         }
       });
     });
@@ -211,13 +235,15 @@ export function makeVoiceRecorder(onLost: () => void): VoiceRecorder {
     }
     const tooLate = new Promise<boolean>((resolve) => setTimeout(() => resolve(false), LONGEST_STOP_MS));
     const isWhole = await Promise.race([whenStopped.then(() => true), tooLate]);
-    return { recording: { sound: new Blob(pieces, { type: format.type }), ...format }, isWhole };
+    return { recording: { content: new Blob(pieces, { type: format.type }), ...format }, isWhole };
   }
 
   return {
     open,
     close,
-    microphoneId: () => microphone?.track.getSettings().deviceId ?? '',
+    microphoneId: () => devices?.microphone.getSettings().deviceId ?? '',
+    cameraId: () => devices?.camera?.getSettings().deviceId ?? '',
+    picture: () => (devices === null || devices.camera === null ? null : devices.stream),
     level,
     start,
     pause: () => {

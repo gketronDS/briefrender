@@ -5,10 +5,13 @@ import { makeLeftoverText } from './leftover-text.ts';
 import { findElement, makeElement, showLines } from './make-element.ts';
 import { changesInPlan } from './plan-changes.ts';
 import { makePlayer } from './player/player.ts';
+import type { FaceLook } from './recording/face-look.ts';
+import { takeInUseSentence } from './recording/face-sentences.ts';
+import { makeFaceSetting } from './recording/face-setting.ts';
 import { recordTakes } from './recording/record-takes.ts';
 import { makeTeleprompter } from './recording/teleprompter.ts';
 import { makeSceneList } from './scene-list.ts';
-import { checkScenes, clearTake, isOfThisPage, readScript, readScriptSoon, saveScenes, useTake } from './server-calls.ts';
+import { checkScenes, clearTake, isOfThisPage, readScript, readScriptSoon, savePresenter, saveScenes, useTake } from './server-calls.ts';
 import { makeVoicePanel } from './voice-panel.ts';
 
 const saveButton = findElement('save', HTMLButtonElement);
@@ -22,7 +25,8 @@ const conflict = findElement('conflict', HTMLElement);
 const leftoverText = makeLeftoverText(showButtons);
 const player = makePlayer();
 const teleprompter = makeTeleprompter(() => sceneList.toPractise());
-const sceneList = makeSceneList(showButtons, keepTextOfGoneScene, { openTeleprompter, useTake: putTakeInUse, stopUsingRecording });
+const sceneList = makeSceneList(showButtons, keepTextOfGoneScene, { openTeleprompter, useTake: putTakeInUse, stopUsingRecording, faceProblem: () => currentView?.presenter.problem ?? null });
+const faceSetting = makeFaceSetting((look) => void saveFaceLook(look));
 
 // The plan this page was loaded with or last saved. Its revision and fingerprint go back with a
 // save, so a plan that someone else changed is never written over unseen.
@@ -107,6 +111,7 @@ function showView(view: ScriptView): void {
   sceneList.show(view);
   teleprompter.planChanged();
   voicePanel.update(view);
+  faceSetting.update(view);
   player.refresh();
   showLines(findElement('check-lines', HTMLElement), view.checkLines ?? []);
   checkResult.hidden = view.checkLines === null;
@@ -213,14 +218,23 @@ async function check(): Promise<void> {
 
 // ── Recordings ───────────────────────────────────────────────────────────────
 
-async function putTakeInUse(scene_id: string, take: number, accept_other_words: boolean): Promise<void> {
+async function putTakeInUse(scene_id: string, take: number, accept_other_words: boolean, show_face: boolean): Promise<void> {
   const base_fingerprint = currentView?.fingerprint ?? '';
-  await work('Putting the take in use…', async () => showReply(await useTake({ base_fingerprint, scene_id, take, accept_other_words }), () => `Take ${take} is the audio of its scene now.`));
+  await work('Putting the take in use…', async () => {
+    const reply = await useTake({ base_fingerprint, scene_id, take, accept_other_words, show_face });
+    const noteLines = reply.ok ? reply.notes : [];
+    return showReply(reply, (view) => takeInUseSentence(view, scene_id, take, noteLines));
+  });
 }
 
 async function stopUsingRecording(scene_id: string): Promise<void> {
   const base_fingerprint = currentView?.fingerprint ?? '';
   await work('Taking the recording off the scene…', async () => showReply(await clearTake({ base_fingerprint, scene_id }), () => 'The scene no longer uses your recording. It is kept as a take.'));
+}
+
+async function saveFaceLook(look: FaceLook): Promise<void> {
+  const base_fingerprint = currentView?.fingerprint ?? '';
+  await work('Saving corner and size…', async () => showReply(await savePresenter({ base_fingerprint, ...look }), () => 'Saved the corner and the size of your face.'));
 }
 
 // For a take that waits to be saved, so nothing is said at the top of the page.

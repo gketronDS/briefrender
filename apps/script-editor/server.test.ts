@@ -131,7 +131,7 @@ test('the page code is served without its types, and loads only files of its own
       pending.push(new URL(imported as string, `${editor.origin}${path}`).pathname);
     }
   }
-  assert.equal(seen.size, 44);
+  assert.equal(seen.size, 51);
 });
 
 test('every style file that the page names is served', async (t) => {
