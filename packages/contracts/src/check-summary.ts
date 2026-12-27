@@ -19,7 +19,7 @@ export function isFailedOutcome(outcome: CheckOutcome): boolean {
 
 // The order of the questions matters: one failure outweighs everything, and one unfinished
 // check outweighs any number of passes.
-export function summarizeChecks(runs: readonly CheckRun[]): ChecksSummary {
+export function summarizeChecks(runs: readonly CheckRun[]): Exclude<ChecksSummary, 'unavailable'> {
   if (runs.some((run) => isFailedOutcome(run.outcome))) {
     return 'failed';
   }
