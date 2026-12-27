@@ -1,10 +1,6 @@
 // What the page says about the speaker's face outside the teleprompter. Sentences only.
 import type { SceneView, TakeView } from '../../script-types.ts';
 
-// For as long as the player at the top of the page does not draw the face: take this sentence out
-// when it does.
-export const FACE_NOT_IN_PLAYER = 'The preview on this page does not show your face yet; the video that “render” makes does.';
-
 export interface UseChoice {
   text: string;
   showFace: boolean;

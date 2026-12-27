@@ -4,7 +4,6 @@ import type { ScriptView } from '../../script-types.ts';
 import { findElement, makeElement } from '../make-element.ts';
 import { choiceAfterUpdate, CORNER_NAMES, hasFaceTake, SIZE_NAMES } from './face-look.ts';
 import type { FaceLook } from './face-look.ts';
-import { FACE_NOT_IN_PLAYER } from './face-sentences.ts';
 
 export interface FaceSetting {
   update(view: ScriptView): void;
@@ -43,7 +42,6 @@ export function makeFaceSetting(onSave: (look: FaceLook) => void): FaceSetting {
     makeElement('p', '', 'For all scenes that show your face. In a bottom corner it stands above the captions.'),
     fields,
     problem,
-    makeElement('p', 'quiet', FACE_NOT_IN_PLAYER),
   );
 
   const chosen = (): FaceLook => ({ corner: corner.chosen(), size: size.chosen() });
