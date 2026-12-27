@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
-import { MAX_SETTINGS_BYTES, readTrackingChoice, settingsPath, storeTrackingChoice } from './tracking-choice.ts';
+import { MAX_COPIES, MAX_SETTINGS_BYTES, readTrackingChoice, settingsPath, storeTrackingChoice } from './tracking-choice.ts';
 
 async function emptyHome(t: TestContext): Promise<{ env: Record<string, string>; path: string }> {
   const home = await mkdtemp(join(tmpdir(), 'briefrender-tracking-choice-'));
@@ -41,7 +41,7 @@ test('with no file, or no choice in it, tracking is on', async (t) => {
 test('a stored choice is read back, and the file is private to the user', async (t) => {
   const { env, path } = await emptyHome(t);
   for (const word of ['off', 'on'] as const) {
-    assert.deepEqual(await storeTrackingChoice(path, word), { ok: true, replacedUnusableFile: false });
+    assert.deepEqual(await storeTrackingChoice(path, word), { ok: true, replacement: null });
     assert.deepEqual(await readTrackingChoice(env), { kind: word });
     assert.deepEqual(await readdir(dirname(path)), ['settings.json']);
   }
@@ -86,15 +86,37 @@ for (const [name, content, problem] of UNUSABLE_CONTENT) {
       kind: 'unreadable',
       message: `Cannot tell whether you turned tracking off: ${path} ${problem}. To write it again, run: npm run cli -- tracking off (or on)`,
     });
-    assert.deepEqual(await storeTrackingChoice(path, 'off'), { ok: true, replacedUnusableFile: true });
+    assert.equal((await storeTrackingChoice(path, 'off')).ok, true);
     assert.deepEqual(await readTrackingChoice(env), { kind: 'off' });
   });
 }
 
 test('repairing a wrong "tracking" keeps the other fields', async (t) => {
   const { path } = await homeWithSettings(t, '{"tracking": "offf", "theme": "dark"}');
-  await storeTrackingChoice(path, 'off');
+  assert.deepEqual(await storeTrackingChoice(path, 'off'), { ok: true, replacement: { kind: 'fields-kept' } });
   assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), { tracking: 'off', theme: 'dark' });
+  assert.deepEqual(await readdir(dirname(path)), ['settings.json']);
+});
+
+test('a file whose fields cannot be read is kept beside the new one, and an earlier copy is not overwritten', async (t) => {
+  const { path } = await homeWithSettings(t, '{"theme": "dark",}');
+  const copyPath = `${path}.unusable`;
+  assert.deepEqual(await storeTrackingChoice(path, 'off'), { ok: true, replacement: { kind: 'copied', copyPath } });
+  await writeFile(path, 'damaged again');
+  assert.deepEqual(await storeTrackingChoice(path, 'off'), { ok: true, replacement: { kind: 'copied', copyPath: `${copyPath}-2` } });
+  assert.equal(await readFile(copyPath, 'utf8'), '{"theme": "dark",}');
+  assert.equal(await readFile(`${copyPath}-2`, 'utf8'), 'damaged again');
+  assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), { tracking: 'off' });
+});
+
+test('when no copy can be made, the choice is stored all the same', async (t) => {
+  const { env, path } = await homeWithSettings(t, 'damaged');
+  for (let number = 1; number <= MAX_COPIES; number += 1) {
+    await writeFile(number === 1 ? `${path}.unusable` : `${path}.unusable-${number}`, `copy ${number}`);
+  }
+  assert.deepEqual(await storeTrackingChoice(path, 'off'), { ok: true, replacement: { kind: 'not-copied', code: 'EEXIST' } });
+  assert.deepEqual(await readTrackingChoice(env), { kind: 'off' });
+  assert.equal(await readFile(`${path}.unusable`, 'utf8'), 'copy 1');
 });
 
 test('a file that may not be read is never taken as on', { skip: process.getuid?.() === 0 && 'root may read every file' }, async (t) => {
@@ -102,6 +124,7 @@ test('a file that may not be read is never taken as on', { skip: process.getuid?
   await chmod(path, 0o000);
   const choice = await readTrackingChoice(env);
   assert.ok(choice.kind === 'unreadable' && choice.message.includes(`${path} cannot be read (EACCES)`));
+  assert.deepEqual(await storeTrackingChoice(path, 'off'), { ok: true, replacement: { kind: 'copied', copyPath: `${path}.unusable` } });
 });
 
 test('a link to nothing is not the same as no file', async (t) => {

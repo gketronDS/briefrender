@@ -4,7 +4,7 @@ import { LONG_TEXT, printableLine } from '../../../packages/contracts/src/printa
 import type { CliIo } from './cli.ts';
 import type { PlanEnvironment } from './plan-command.ts';
 import { doNotTrackIsSet, findSettings, readSettings, storeTrackingChoice, unusableMessage } from './tracking-choice.ts';
-import type { SettingsPlace, TrackingWord } from './tracking-choice.ts';
+import type { Replacement, SettingsPlace, TrackingWord } from './tracking-choice.ts';
 
 export const TRACKING_USAGE_LINE = 'Usage: npm run cli -- tracking [on|off|status]';
 
@@ -51,10 +51,20 @@ async function storeChoice(place: SettingsPlace, choice: TrackingWord, io: CliIo
     io.stderr.write(`${result.message}\n`);
     return false;
   }
-  if (result.replacedUnusableFile) {
-    io.stdout.write('The earlier settings file could not be used and was replaced.\n');
+  if (result.replacement !== null) {
+    io.stdout.write(`${replacementLine(result.replacement)}\n`);
   }
   return true;
+}
+
+function replacementLine(replacement: Replacement): string {
+  if (replacement.kind === 'fields-kept') {
+    return 'The earlier tracking choice could not be used and was replaced. Other settings were kept.';
+  }
+  const replaced = 'The earlier settings file could not be used and was replaced.';
+  return replacement.kind === 'copied'
+    ? `${replaced} It is kept as ${printableLine(replacement.copyPath, LONG_TEXT)}.`
+    : `${replaced} No copy of it could be kept (${replacement.code}).`;
 }
 
 async function printStatus(place: SettingsPlace, doNotTrack: boolean, io: CliIo): Promise<number> {

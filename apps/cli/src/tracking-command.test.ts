@@ -69,8 +69,17 @@ test('a damaged file: status names the repair, and the repair works', async (t) 
 
   const repaired = await runTracking(['off'], env);
   assert.equal(repaired.exitCode, 0);
-  assert.ok(repaired.stdout.startsWith(`The earlier settings file could not be used and was replaced.\n${OFF_LINE}`), repaired.stdout);
+  const replacedLine = `The earlier settings file could not be used and was replaced. It is kept as ${path}.unusable.\n`;
+  assert.ok(repaired.stdout.startsWith(replacedLine + OFF_LINE), repaired.stdout);
   assert.equal((await runTracking(['status'], env)).exitCode, 0);
+});
+
+test('only the tracking field was wrong: the command says that the other settings were kept', async (t) => {
+  const { env, path } = await emptyHome(t);
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, '{"tracking": "offf", "theme": "dark"}');
+  const repaired = await runTracking(['off'], env);
+  assert.ok(repaired.stdout.startsWith(`The earlier tracking choice could not be used and was replaced. Other settings were kept.\n${OFF_LINE}`), repaired.stdout);
 });
 
 test('without a home folder there is no place for a choice', async () => {

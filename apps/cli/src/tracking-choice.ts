@@ -3,7 +3,7 @@
 //
 // readTrackingChoice is the only function that decides. A setting for a whole workspace or
 // account would be looked up there too.
-import { lstat, mkdir, stat } from 'node:fs/promises';
+import { link, lstat, mkdir, stat } from 'node:fs/promises';
 import { dirname, isAbsolute, join } from 'node:path';
 import { z } from 'zod';
 import { LONG_TEXT, printableLine } from '../../../packages/contracts/src/printable-text.ts';
@@ -35,8 +35,8 @@ export interface UnusableSettings {
   problem: string;
   // Whether writing the file again can work. If not, `problem` says what to do first.
   canBeReplaced: boolean;
-  // What can still be kept when the file is written again.
-  fields: SettingsFields;
+  // What can still be kept when the file is written again, or null when no field can be read.
+  fields: SettingsFields | null;
 }
 
 // ── Where the choice is ──────────────────────────────────────────────────────
@@ -140,7 +140,7 @@ export function unusableMessage(settings: UnusableSettings): string {
 
 const CHOOSE_AGAIN = 'run: npm run cli -- tracking off (or on)';
 
-function replaceable(path: string, problem: string, fields: SettingsFields = {}): UnusableSettings {
+function replaceable(path: string, problem: string, fields: SettingsFields | null = null): UnusableSettings {
   const file = printableLine(path, LONG_TEXT);
   return { kind: 'unusable', problem: `${file} ${problem}. To write it again, ${CHOOSE_AGAIN}`, canBeReplaced: true, fields };
 }
@@ -148,7 +148,7 @@ function replaceable(path: string, problem: string, fields: SettingsFields = {})
 // `firstStep` is what the person must do before a choice can be stored.
 function notReplaceable(path: string, problem: string, firstStep: string): UnusableSettings {
   const file = printableLine(path, LONG_TEXT);
-  return { kind: 'unusable', problem: `${file} ${problem}. ${firstStep}, then ${CHOOSE_AGAIN}`, canBeReplaced: false, fields: {} };
+  return { kind: 'unusable', problem: `${file} ${problem}. ${firstStep}, then ${CHOOSE_AGAIN}`, canBeReplaced: false, fields: null };
 }
 
 async function notAFile(path: string): Promise<UnusableSettings> {
@@ -207,7 +207,10 @@ async function exists(status: Promise<unknown>): Promise<boolean> {
 
 // ── Writing ──────────────────────────────────────────────────────────────────
 
-export type StoreResult = { ok: true; replacedUnusableFile: boolean } | { ok: false; message: string };
+// What happened to an earlier file that could not be used.
+export type Replacement = { kind: 'fields-kept' } | { kind: 'copied'; copyPath: string } | { kind: 'not-copied'; code: string };
+// `replacement` is null when there was no file, or its fields were read and kept as usual.
+export type StoreResult = { ok: true; replacement: Replacement | null } | { ok: false; message: string };
 
 const CANNOT_WRITE_ADVICE = 'Make sure that you may write in its folder and that the disk has space, then run the command again.';
 
@@ -224,6 +227,8 @@ export async function storeTrackingChoice(path: string, tracking: TrackingWord):
     // The indentation can make a file that was just small enough too large to be read again.
     return { ok: false, message: `Cannot write ${file}: it would be too large. Remove other settings from it. Your choice was not stored.` };
   }
+  // The choice is stored even when no copy can be made: an opt-out must not depend on that.
+  const replacement = earlier.kind === 'unusable' ? await keepUnusableFile(path, earlier) : null;
   try {
     await mkdir(dirname(path), { recursive: true, mode: PRIVATE_FOLDER });
     await writeFileAtomically(path, text, { permissions: PRIVATE_FILE });
@@ -232,5 +237,31 @@ export async function storeTrackingChoice(path: string, tracking: TrackingWord):
     if (fileError === null) throw error;
     return { ok: false, message: `Your choice was not stored: ${file} cannot be written (${fileError.code}). ${CANNOT_WRITE_ADVICE}` };
   }
-  return { ok: true, replacedUnusableFile: earlier.kind === 'unusable' };
+  return { ok: true, replacement };
+}
+
+export const MAX_COPIES = 100;
+
+// Gives a file whose fields cannot be read a second name (a hard link) before it is replaced.
+// Renaming it would leave a moment without any settings file, which plan would take as "on".
+// A second name also needs no permission to read the file, and never replaces an earlier copy.
+async function keepUnusableFile(path: string, earlier: UnusableSettings): Promise<Replacement> {
+  if (earlier.fields !== null) {
+    return { kind: 'fields-kept' };
+  }
+  let code = '';
+  for (let number = 1; number <= MAX_COPIES; number += 1) {
+    const copyPath = number === 1 ? `${path}.unusable` : `${path}.unusable-${number}`;
+    try {
+      await link(path, copyPath);
+      return { kind: 'copied', copyPath };
+    } catch (error) {
+      const fileError = fileSystemError(error);
+      if (fileError === null) throw error;
+      code = fileError.code;
+      // Only a name that is taken is worth another try.
+      if (code !== 'EEXIST') break;
+    }
+  }
+  return { kind: 'not-copied', code };
 }
