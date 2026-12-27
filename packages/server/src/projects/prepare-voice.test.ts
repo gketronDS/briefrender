@@ -87,13 +87,19 @@ test('two files that some disk could not hold beside each other are refused', ()
   assert.equal(refusal(voiceJsonText(neighbours.map((file, index) => voiceEntry(`s${index}`, file))), neighbours), 'ready');
 });
 
-test('a sound file that is missing, changed or no sound is refused by name', () => {
+test('sound of an unknown kind is kept as a plain file, and does not hold back the paid clips', () => {
+  const unknown = localFile('voice/s2.mp3', 'application/octet-stream');
+  const text = voiceJsonText([PAID_ENTRY, voiceEntry('s2', unknown)]);
+  // Whatever else a caller says it is: only the types of sound are repeated to a browser.
+  for (const mediaType of ['application/octet-stream', 'text/html', 'application/json']) {
+    assert.deepEqual(ready(text, [SOUND, TIMES, { ...unknown, mediaType }]).files, [SOUND, TIMES, unknown]);
+  }
+});
+
+test('a sound file that is missing or changed is refused by name', () => {
   const text = voiceJsonText([PAID_ENTRY]);
   assert.equal(refusal(text, [TIMES]), 'file_missing: The file "voice/elevenlabs/s1-0a.mp3", which voice.json names, is missing.');
   assert.match(refusal(text, [{ ...SOUND, sha256: 'f'.repeat(64) }]), /^file_changed: The file "voice\/elevenlabs\/s1-0a\.mp3" is not the one voice\.json describes/);
-  for (const mediaType of ['text/html', 'audio/ogg', 'application/json', 'application/octet-stream']) {
-    assert.match(refusal(text, [{ ...SOUND, mediaType }, TIMES]), /^invalid_document: The file ".*" is not a kind of sound that can be saved\.$/);
-  }
   assert.match(refusal(text, [SOUND, TIMES, SOUND]), /^invalid_document: The file ".*" is listed twice/);
   assert.match(refusal(text, [{ ...SOUND, sizeBytes: MAX_FILE_BYTES + 1 }]), /^too_large: The file/);
 });

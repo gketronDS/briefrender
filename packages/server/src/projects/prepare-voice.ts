@@ -9,7 +9,7 @@ import { sha256Hex } from './document-text.ts';
 import { MAX_FILES, MAX_FILE_BYTES, Refused, readDocument, refusingWith } from './prepare-version.ts';
 import type { ProjectRefusal } from './refusals.ts';
 import { LONGEST_NAME_BYTES, LONGEST_PATH, findClash, hasTooLongName, isPathTooLong } from './stored-path.ts';
-import { SOUND_MEDIA_TYPES } from './voice-media-type.ts';
+import { withSoundType } from './voice-media-type.ts';
 import { isSoundPath, isTimingPath } from './voice-paths.ts';
 
 // The voice and render commands read no larger one.
@@ -108,10 +108,7 @@ function findSound({ file: path, sha256 }: VoiceEntry, filesByPath: ReadonlyMap<
   if (file.sha256 !== sha256) {
     throw new Refused('file_changed', `The file ${shownPath} is not the one voice.json describes: its contents have changed.`);
   }
-  if (!SOUND_MEDIA_TYPES.includes(file.mediaType)) {
-    throw new Refused('invalid_document', `The file ${shownPath} is not a kind of sound that can be saved.`);
-  }
-  return withinSizeLimit(file);
+  return withinSizeLimit(withSoundType(file));
 }
 
 function findTimes(path: string, filesByPath: ReadonlyMap<string, LocalFile>): LocalFile | null {

@@ -12,7 +12,15 @@ const MP4_BOXES = ['ftyp', 'moov', 'mdat', 'wide', 'free', 'skip'];
 
 export type VoiceMediaType = 'audio/wav' | 'audio/aiff' | 'audio/mp4' | 'audio/mpeg' | 'application/json';
 
-export const SOUND_MEDIA_TYPES: readonly string[] = ['audio/wav', 'audio/aiff', 'audio/mp4', 'audio/mpeg'] satisfies VoiceMediaType[];
+const SOUND_MEDIA_TYPES: readonly string[] = ['audio/wav', 'audio/aiff', 'audio/mp4', 'audio/mpeg'] satisfies VoiceMediaType[];
+// A browser downloads such a file and does not run it.
+export const UNKNOWN_MEDIA_TYPE = 'application/octet-stream';
+
+// FFmpeg can use sound that is not recognised here, such as an MP3 with other bytes before its
+// first frame. So a sound file of an unknown kind is kept too, as a picture of a deck is.
+export function withSoundType<File extends { mediaType: string }>(file: File): File {
+  return SOUND_MEDIA_TYPES.includes(file.mediaType) ? file : { ...file, mediaType: UNKNOWN_MEDIA_TYPE };
+}
 
 // `firstBytes` is the start of the file, up to VOICE_FIRST_BYTES, and `sizeBytes` the size of the
 // whole file. Null for any other kind of file.
