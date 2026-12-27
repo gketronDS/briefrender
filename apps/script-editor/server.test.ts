@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { UNSAFE_TEXT, findUnsafeCharacter } from '../../packages/contracts/src/testing/unsafe-characters.ts';
 import { runCli } from '../cli/src/cli.ts';
 import { MARKER_PICTURE_16X9, writeMarkerJob } from '../media-executor/src/testing/marker-job.ts';
-import { requestedRange } from './job-file-list.ts';
+import { createJobFileList, requestedRange } from './job-file-list.ts';
 import { MAX_REQUEST_BYTES } from './request-guard.ts';
 import { startScriptServer } from './server.ts';
 import { NO_NETWORK, openEditor, saveBody } from './testing/editor-client.ts';
@@ -141,6 +141,14 @@ test('a slide picture and a clip are served, a clip also in parts', async (t) =>
   const part = await editor.send('GET', url, { range: 'bytes=4-11' });
   assert.deepEqual([part.status, part.headers['content-range'], part.text], [206, `bytes 4-11/${whole.text.length}`, whole.text.slice(4, 12)]);
   assert.equal((await editor.send('GET', url, { range: `bytes=${whole.text.length}-` })).status, 416);
+});
+
+test('a camera file gets an address only when it is an .mp4 inside the job folder', () => {
+  const files = createJobFileList(markerJob);
+  assert.match(files.addCamera('voice/takes/scn_01/take-1.mp4', 'a') ?? '', /^\/files\/[0-9a-f]{64}$/);
+  for (const path of ['../take-1.mp4', '/take-1.mp4', 'voice/../../take-1.mp4', 'take-1.webm', 'take-1.m4a', 'plan.json']) {
+    assert.equal(files.addCamera(path, 'a'), null, path);
+  }
 });
 
 test('a range is read as HTTP defines it', () => {

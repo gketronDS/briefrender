@@ -13,7 +13,7 @@ export function videoOf(digest: string, lengths: [string, number][]): PlayerVide
     return scene;
   });
   const manifest = { scenes, total_frames: firstFrame } as unknown as RenderManifest;
-  return { manifest, digest, pictures: [], clips: [], fonts: [], captionNotes: [], voiceProblems: [] };
+  return { manifest, digest, pictures: [], clips: [], presenters: [], fonts: [], captionNotes: [], facelessNotes: [], voiceProblems: [] };
 }
 
 interface Load {
