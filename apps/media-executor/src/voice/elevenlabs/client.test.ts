@@ -1,5 +1,7 @@
 // The client against a fake fetch. Nothing here reaches a network.
 import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { test } from 'node:test';
 import { FAKE_KEY, fakeElevenLabs, neverAnswers, speechReply, toneMp3 } from '../../testing/fake-elevenlabs.ts';
 import type { RecordedRequest } from '../../testing/fake-elevenlabs.ts';
@@ -91,4 +93,23 @@ test('a timeout, a broken connection and an interruption may all have been bille
   setTimeout(() => abandon.abort(), 20);
   const interrupted = await send(neverAnswers, { abandon: abandon.signal });
   assert.ok(interrupted.status === 'failed' && interrupted.mayBeBilled && interrupted.reason.includes('interrupted'));
+});
+
+// Node's own fetch, on this machine only: the fake above cannot show that a redirect is not followed.
+test('a redirect is not followed, so the key goes nowhere else', async () => {
+  const paths: string[] = [];
+  const server = createServer((request, response) => {
+    paths.push(request.url ?? '');
+    response.writeHead(307, { location: '/elsewhere' }).end();
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const { port } = server.address() as AddressInfo;
+    const localFetch: typeof fetch = (_, init) => fetch(`http://127.0.0.1:${port}/first`, init);
+    const result = await createSpeechClient({ apiKey: FAKE_KEY, fetch: localFetch })(REQUEST);
+    assert.deepStrictEqual(result, { status: 'failed', mayBeBilled: true, reason: 'ElevenLabs answered HTTP 307' });
+    assert.deepStrictEqual(paths, ['/first']);
+  } finally {
+    server.close();
+  }
 });
