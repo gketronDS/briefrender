@@ -3,8 +3,10 @@
 // file only turns fractions into pixels and the camera into steps. It decides nothing.
 import type { CameraSegment, RenderManifest, Viewport } from '../../../contracts/src/render-manifest.ts';
 import { captionLayout, watermarkLayout } from '../frame-at.ts';
+import { ffmpegColor, lowerDrawing } from './drawing-steps.ts';
+import type { TextFile } from './drawing-steps.ts';
 import { DEFAULT_ENCODER_SETTINGS } from './run-plan.ts';
-import type { CameraStep, Corners, EncoderSettings, FfmpegRunPlan, Overlay, SceneSteps } from './run-plan.ts';
+import type { CameraStep, Corners, EncoderSettings, FfmpegRunPlan, Overlay, SceneSource, SceneSteps } from './run-plan.ts';
 
 interface Size {
   width: number;
@@ -36,8 +38,19 @@ function cameraStep(segment: CameraSegment, size: Size): CameraStep {
   return { kind: 'move', frames, from: { ...segment.from }, to: { ...segment.to } };
 }
 
-function lowerScenes(manifest: RenderManifest, size: Size): SceneSteps[] {
-  return manifest.scenes.map((scene) => {
+// The pictures FFmpeg reads, in the order of its inputs: each picture scene's own, then each
+// logo once, however many scenes show it. `place` is for messages.
+export function inputPictures(manifest: RenderManifest): { path: string; place: string }[] {
+  const scenePictures = manifest.scenes.flatMap((scene) => (scene.picture === undefined ? [] : [{ path: scene.picture.path, place: `scene ${scene.id}` }]));
+  const logoPaths = new Set(manifest.scenes.flatMap((scene) => scene.drawing?.logo?.picture.path ?? []));
+  return [...scenePictures, ...[...logoPaths].map((path) => ({ path, place: 'the logo' }))];
+}
+
+function lowerScenes(manifest: RenderManifest, size: Size, textFiles: TextFile[]): SceneSteps[] {
+  const inputPaths = inputPictures(manifest).map((picture) => picture.path);
+  const logoPathsStart = manifest.scenes.filter((scene) => scene.picture !== undefined).length;
+  let nextPictureInput = 0;
+  return manifest.scenes.map((scene, sceneIndex) => {
     const rect = scene.picture_rect;
     // scale and pad take whole pixels.
     const fit = {
@@ -47,13 +60,17 @@ function lowerScenes(manifest: RenderManifest, size: Size): SceneSteps[] {
       height: Math.round(rect.h * size.height),
     };
     const steps = scene.camera.segments.map((segment) => cameraStep(segment, size));
-    return { fit, steps };
+    let source: SceneSource;
+    if (scene.drawing === undefined) {
+      source = { kind: 'picture', input: nextPictureInput };
+      nextPictureInput += 1;
+    } else {
+      const logoPath = scene.drawing.logo?.picture.path;
+      const logoInput = logoPath === undefined ? -1 : inputPaths.indexOf(logoPath, logoPathsStart);
+      source = { kind: 'drawing', drawing: lowerDrawing(scene.drawing, logoInput, sceneIndex, size, textFiles) };
+    }
+    return { source, fit, steps };
   });
-}
-
-// '#rrggbb' (the manifest) to '0xrrggbb' (FFmpeg's colour syntax).
-function ffmpegColor(hexColor: string): string {
-  return `0x${hexColor.slice(1)}`;
 }
 
 function cueFileName(cueIndex: number, lineNumber: number): string {
@@ -62,7 +79,7 @@ function cueFileName(cueIndex: number, lineNumber: number): string {
 
 interface Drawn {
   overlays: Overlay[];
-  textFiles: { name: string; text: string }[];
+  textFiles: TextFile[];
 }
 
 // Per cue: its band, then one text per line, all shown on the cue's frames only.
@@ -136,6 +153,7 @@ function lowerWatermark(manifest: RenderManifest, size: Size, drawn: Drawn): voi
 
 export function lowerManifest(manifest: RenderManifest, size: Size, encoder: EncoderSettings = DEFAULT_ENCODER_SETTINGS): FfmpegRunPlan {
   const drawn: Drawn = { overlays: [], textFiles: [] };
+  const scenes = lowerScenes(manifest, size, drawn.textFiles);
   // Captions stay in the sidecar files only unless they are burned in.
   if (manifest.captions.burned_in) {
     lowerCaptions(manifest, size, drawn);
@@ -147,8 +165,8 @@ export function lowerManifest(manifest: RenderManifest, size: Size, encoder: Enc
     fps: 30,
     totalFrames: manifest.total_frames,
     canvasColor: ffmpegColor(manifest.canvas_color),
-    picturePaths: manifest.scenes.map((scene) => scene.picture.path),
-    scenes: lowerScenes(manifest, size),
+    picturePaths: inputPictures(manifest).map((picture) => picture.path),
+    scenes,
     overlays: drawn.overlays,
     textFiles: drawn.textFiles,
     encoder: { ...encoder },

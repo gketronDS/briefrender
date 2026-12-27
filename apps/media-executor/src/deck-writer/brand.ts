@@ -6,7 +6,7 @@ import { crc32 } from 'node:zlib';
 import { z } from 'zod';
 import { quoted } from '../../../../packages/contracts/src/printable-text.ts';
 import { readPngSize } from '../slide-images.ts';
-import { contrastRatio } from './colors.ts';
+import { contrastRatio } from '../../../../packages/render/src/slide/colors.ts';
 import type { DeckIssue, DeckIssueCode } from './deck-issues.ts';
 import { fileErrorCode, readFileSafely } from './safe-file.ts';
 import type { FileReading } from './safe-file.ts';

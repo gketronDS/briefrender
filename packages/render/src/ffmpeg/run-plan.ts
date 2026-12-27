@@ -43,6 +43,8 @@ export const REQUIRED_FILTERS: readonly string[] = [
   'concat',
   'drawbox',
   'drawtext',
+  'color',
+  'overlay',
 ];
 
 // The four corners of the source region a camera window shows, in canvas pixels:
@@ -61,8 +63,34 @@ export interface Corners {
 // A still camera segment is drawn once and repeated; a moving one is computed per frame.
 export type CameraStep = { kind: 'still'; frames: number; corners: Corners } | { kind: 'move'; frames: number; from: Viewport; to: Viewport };
 
+// A slide drawn by FFmpeg itself, in whole pixels. Colours are FFmpeg's '0xRRGGBB'. The boxes
+// are drawn first, then the texts, then the logo.
+export interface DrawingSteps {
+  backgroundColor: string;
+  boxes: { x: number; y: number; width: number; height: number; color: string }[];
+  texts: {
+    // The name of the file in the run's text folder that holds the line.
+    textFile: string;
+    // The name of a file in packages/render/fonts.
+    fontFile: string;
+    fontSizePx: number;
+    align: 'left' | 'center';
+    // The line's left edge, or its middle when it is centred.
+    x: number;
+    baselineY: number;
+    color: string;
+  }[];
+  // `input` is the logo's place in picturePaths.
+  logo: { input: number; x: number; y: number; width: number; height: number } | null;
+}
+
+// What a scene shows: a picture (its place in picturePaths) or a drawing.
+export type SceneSource = { kind: 'picture'; input: number } | { kind: 'drawing'; drawing: DrawingSteps };
+
 // One scene: where its picture is scaled to on the canvas (whole pixels), then its camera steps.
+// A drawing always fills the canvas.
 export interface SceneSteps {
+  source: SceneSource;
   fit: { x: number; y: number; width: number; height: number };
   steps: CameraStep[];
 }
@@ -92,7 +120,8 @@ export interface FfmpegRunPlan {
   totalFrames: number;
   // '0x1a1a2e'
   canvasColor: string;
-  // Job-relative; one per scene, so input i is scene i.
+  // Job-relative, in the order of FFmpeg's inputs: one for each scene with a picture, then the
+  // logos. Anything else that FFmpeg reads (audio) must be numbered after all of them.
   picturePaths: string[];
   scenes: SceneSteps[];
   // In drawing order.

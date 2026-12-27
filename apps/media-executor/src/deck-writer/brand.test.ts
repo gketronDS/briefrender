@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { DEFAULT_BRAND, loadBrand } from './brand.ts';
-import { pngOf } from './testing/png.ts';
+import { pngOf } from '../testing/png.ts';
 
 const folder = await mkdtemp(join(tmpdir(), 'brand-test-'));
 after(() => rm(folder, { recursive: true, force: true }));

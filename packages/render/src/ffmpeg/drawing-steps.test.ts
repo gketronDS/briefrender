@@ -1,0 +1,86 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import type { RenderManifest } from '../../../contracts/src/render-manifest.ts';
+import { drawnRenderManifest } from '../../../contracts/src/testing/sample-drawing.ts';
+import { frameAt } from '../frame-at.ts';
+import { DRAWING_FONT_FOLDER } from '../slide/drawing-fonts.ts';
+import { escapeFilterPath } from './escape.ts';
+import { buildFfmpegInvocation, buildFilterGraph } from './filter-graph.ts';
+import { inputPictures, lowerManifest } from './lower.ts';
+import { OUTPUT_SIZES, REQUIRED_FILTERS } from './run-plan.ts';
+
+const SIZE = OUTPUT_SIZES['720p'];
+const LOGO = { picture: { path: 'assets/logo.png', sha256: 'd'.repeat(64), width_px: 300, height_px: 90 }, rect: { x: 0.8, y: 0.05, w: 0.1, h: 0.05 } };
+
+// Scenes: a drawing, a picture, and the same drawing again.
+function threeScenes(): RenderManifest {
+  const manifest = drawnRenderManifest();
+  const [drawn, pictured] = manifest.scenes;
+  assert.ok(drawn?.drawing !== undefined && pictured !== undefined);
+  drawn.drawing.logo = LOGO;
+  const again = { ...structuredClone(drawn), id: 'scn_03', first_frame: manifest.total_frames };
+  return { ...manifest, scenes: [drawn, pictured, again], total_frames: manifest.total_frames + drawn.frame_count };
+}
+
+test('a drawn scene is made of filters, not of an input', () => {
+  const graph = buildFilterGraph(lowerManifest(drawnRenderManifest(), SIZE), '/f.otf', '/t');
+  const font = escapeFilterPath(`${DRAWING_FONT_FOLDER}LiberationSans-Bold.ttf`);
+  const expectedStart =
+    'color=c=0x101820:s=1280x720:r=30:d=0.03,format=rgb24,' +
+    'drawbox=x=64:y=360:w=128:h=180:color=0xf2a33a:t=fill,' +
+    String.raw`drawtext=fontfile=${font}:textfile=\'/t/scene-01-001.txt\':expansion=none:fontsize=72:fontcolor=0xffffff:x=64:y=216:y_align=baseline,` +
+    String.raw`drawtext=fontfile=${font}:textfile=\'/t/scene-01-002.txt\':expansion=none:fontsize=36:fontcolor=0xffffff:x=640-text_w/2:y=324:y_align=baseline,` +
+    'setsar=1,format=yuv420p,split=2[c0_0][c0_1];';
+  assert.equal(graph.slice(0, expectedStart.length), expectedStart);
+  assert.ok(graph.includes(';[0:v]scale='), 'the picture of the second scene is the first input');
+});
+
+test('the inputs are the scene pictures, then the logo once, however many scenes show it', () => {
+  const manifest = threeScenes();
+  assert.deepEqual(inputPictures(manifest), [
+    { path: 'assets/b.png', place: 'scene scn_02' },
+    { path: 'assets/logo.png', place: 'the logo' },
+  ]);
+  const plan = lowerManifest(manifest, SIZE);
+  assert.deepEqual(plan.picturePaths, ['assets/b.png', 'assets/logo.png']);
+  const graph = buildFilterGraph(plan, '/f.otf', '/t');
+  assert.ok(graph.includes('[d0];[1:v]scale=128:36:flags=bicubic,format=rgba[l0];[d0][l0]overlay=x=1024:y=36:format=rgb,setsar=1'), graph);
+  assert.ok(graph.includes('[d2];[1:v]scale=128:36:flags=bicubic,format=rgba[l2];[d2][l2]overlay='), graph);
+});
+
+test('texts go to files, never into the graph', () => {
+  const plan = lowerManifest(drawnRenderManifest(), SIZE);
+  const paths = { picturePaths: [], fontPath: '/f.otf', textDir: '/t', graphPath: '/g', outputPath: '/o' };
+  const { filterGraph, files } = buildFfmpegInvocation(plan, paths);
+  assert.ok(!filterGraph.includes('100%'));
+  assert.equal(files.find((file) => file.path === '/t/scene-01-002.txt')?.content, "  100% 'q' \\ {x}: a,b;[c]");
+});
+
+test('every rectangle is at least a pixel, and rectangles that touch still touch', () => {
+  const manifest = drawnRenderManifest();
+  const color = '#ffffff';
+  manifest.scenes[0]!.drawing!.rectangles = [
+    { x: 0.1, y: 0.1, w: 0.00001, h: 0, color },
+    { x: 0, y: 0.1, w: 0.3333, h: 0.1003, color },
+    { x: 0.3333, y: 0.2003, w: 0.3333, h: 0.1003, color },
+  ];
+  const source = lowerManifest(manifest, SIZE).scenes[0]!.source;
+  assert.ok(source.kind === 'drawing');
+  const [thin, first, second] = source.drawing.boxes;
+  assert.deepEqual([thin?.width, thin?.height], [1, 1]);
+  assert.ok(first !== undefined && second !== undefined);
+  assert.deepEqual([first.x + first.width, first.y + first.height], [second.x, second.y]);
+});
+
+test('the filters a drawing uses are checked for before an export', () => {
+  for (const filter of ['color', 'drawbox', 'drawtext', 'overlay', 'format', 'scale']) {
+    assert.ok(REQUIRED_FILTERS.includes(filter), filter);
+  }
+});
+
+test('frameAt hands out the drawing in place of the picture', () => {
+  const manifest = drawnRenderManifest();
+  assert.equal(frameAt(manifest, 0).picture, null);
+  assert.deepEqual(frameAt(manifest, 0).drawing, manifest.scenes[0]?.drawing);
+  assert.equal(frameAt(manifest, 60).drawing, null);
+});

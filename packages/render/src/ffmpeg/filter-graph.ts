@@ -2,6 +2,7 @@
 // strings in the graph are file paths, escaped in escape.ts; all text drawn on the video is read
 // by `drawtext` from files with expansion turned off, so it is never parsed as graph syntax.
 import { join } from 'node:path';
+import { drawingChain } from './drawing-steps.ts';
 import { escapeFilterPath } from './escape.ts';
 import type { CameraStep, Corners, FfmpegRunPlan, Overlay, SceneSteps } from './run-plan.ts';
 import type { Viewport } from '../../../contracts/src/render-manifest.ts';
@@ -27,14 +28,21 @@ function stepLabel(sceneIndex: number, stepIndex: number): string {
   return `[w${sceneIndex}_${stepIndex}]`;
 }
 
-// Fit the picture onto the canvas once, then split it into one copy per camera step.
-function fitChain(scene: SceneSteps, sceneIndex: number, plan: FfmpegRunPlan): string {
+function pictureChain(input: number, scene: SceneSteps, plan: FfmpegRunPlan): string {
   const fit = scene.fit;
   const scale = `scale=${fit.width}:${fit.height}:flags=bicubic`;
   const pad = `pad=${plan.width}:${plan.height}:${fit.x}:${fit.y}:color=${plan.canvasColor}`;
+  return `[${input}:v]${scale},${pad}`;
+}
+
+// Fit the picture onto the canvas once, or draw the slide once, then split the result into one
+// copy per camera step.
+function fitChain(scene: SceneSteps, sceneIndex: number, plan: FfmpegRunPlan, textDir: string): string {
+  const source = scene.source;
+  const canvas = source.kind === 'picture' ? pictureChain(source.input, scene, plan) : drawingChain(source.drawing, sceneIndex, plan, textDir);
   const labels = scene.steps.map((_, stepIndex) => cameraLabel(sceneIndex, stepIndex)).join('');
   const split = scene.steps.length === 1 ? '' : `,split=${scene.steps.length}`;
-  return `[${sceneIndex}:v]${scale},${pad},setsar=1,format=yuv420p${split}${labels}`;
+  return `${canvas},setsar=1,format=yuv420p${split}${labels}`;
 }
 
 function cornerOptions(corners: { x0: string; y0: string; x1: string; y1: string; x2: string; y2: string; x3: string; y3: string }): string {
@@ -130,7 +138,7 @@ export function buildFilterGraph(plan: FfmpegRunPlan, fontPath: string, textDir:
   const parts: string[] = [];
   const joinedLabels: string[] = [];
   plan.scenes.forEach((scene, sceneIndex) => {
-    parts.push(fitChain(scene, sceneIndex, plan));
+    parts.push(fitChain(scene, sceneIndex, plan, textDir));
     scene.steps.forEach((step, stepIndex) => {
       parts.push(stepChain(step, sceneIndex, stepIndex, plan));
       joinedLabels.push(stepLabel(sceneIndex, stepIndex));

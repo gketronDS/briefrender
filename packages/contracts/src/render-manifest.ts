@@ -41,6 +41,38 @@ export const ScenePictureSchema = z.strictObject({
   height_px: z.number().int().min(1),
 });
 
+// Fractions that stay inside the frame.
+const fraction = z.number().min(0).max(1);
+const InnerRectSchema = z.strictObject({ x: fraction, y: fraction, w: fraction, h: fraction });
+// A plain file name in packages/render/fonts, never a path.
+const fontFileName = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/);
+
+export const DrawnRectangleSchema = InnerRectSchema.extend({ color: z.string().regex(HEX_COLOR) });
+
+// One line of text, already broken: nothing after the compiler decides where a line ends.
+export const DrawnTextSchema = z.strictObject({
+  text: z.string().min(1).max(2_000).regex(/^[^\n\r]*$/, 'must be one line'),
+  font_file: fontFileName,
+  // Fraction of the frame height.
+  font_size: fraction,
+  color: z.string().regex(HEX_COLOR),
+  align: z.enum(['left', 'center']),
+  // The line's left edge, or its middle when it is centred.
+  x: fraction,
+  baseline_y: fraction,
+});
+
+// A slide with no picture, as instructions: fill the background, then draw the rectangles, the
+// texts and the logo, each list in order.
+export const SlideDrawingSchema = z.strictObject({
+  background_color: z.string().regex(HEX_COLOR),
+  rectangles: z.array(DrawnRectangleSchema).max(60),
+  texts: z.array(DrawnTextSchema).max(120),
+  logo: z.strictObject({ picture: ScenePictureSchema, rect: InnerRectSchema }).nullable(),
+});
+
+export const DrawingFontSchema = z.strictObject({ file_name: fontFileName, sha256: z.string().regex(HEX_SHA256) });
+
 export const ManifestSceneSchema = z.strictObject({
   id: z.string(),
   source_unit_id: z.string(),
@@ -49,8 +81,11 @@ export const ManifestSceneSchema = z.strictObject({
   frame_count: frameCount,
   // Where the scene's length came from. An open string: 'plan_estimate' today, measured audio later.
   timing_source: z.string().min(1),
-  picture: ScenePictureSchema,
-  // Where the picture sits in the frame (a slide that is not 16:9 is fitted, not squashed).
+  // What the scene shows: exactly one of the two (checkManifestSpans). Optional, not null, so
+  // that manifests written before `drawing` existed still parse.
+  picture: ScenePictureSchema.optional(),
+  drawing: SlideDrawingSchema.optional(),
+  // Where the slide sits in the frame (a picture that is not 16:9 is fitted, not squashed).
   picture_rect: RectSchema,
   camera: z.strictObject({
     interpolation: z.literal('linear'),
@@ -118,7 +153,10 @@ export const RenderManifestSchema = z.strictObject({
   aspect: z.strictObject({ width: z.literal(16), height: z.literal(9) }),
   canvas_color: z.string().regex(HEX_COLOR),
   total_frames: frameCount,
+  // The caption font.
   font: ManifestFontSchema,
+  // The fonts the drawings use. Absent when no scene has a drawing.
+  drawing_fonts: z.array(DrawingFontSchema).max(20).optional(),
   scenes: z.array(ManifestSceneSchema).min(1),
   captions: z.strictObject({
     burned_in: z.boolean(),
@@ -132,6 +170,10 @@ export type Rect = z.output<typeof RectSchema>;
 export type Viewport = z.output<typeof ViewportSchema>;
 export type CameraSegment = z.output<typeof CameraSegmentSchema>;
 export type ScenePicture = z.output<typeof ScenePictureSchema>;
+export type DrawnRectangle = z.output<typeof DrawnRectangleSchema>;
+export type DrawnText = z.output<typeof DrawnTextSchema>;
+export type SlideDrawing = z.output<typeof SlideDrawingSchema>;
+export type DrawingFont = z.output<typeof DrawingFontSchema>;
 export type ManifestScene = z.output<typeof ManifestSceneSchema>;
 export type CueLine = z.output<typeof CueLineSchema>;
 export type Cue = z.output<typeof CueSchema>;
@@ -159,6 +201,19 @@ function checkSceneSpans(manifest: RenderManifest): void {
   }
   if (manifest.total_frames !== nextFirstFrame) {
     broken(`total_frames is ${manifest.total_frames}, but the scenes end at frame ${nextFirstFrame}`);
+  }
+}
+
+function checkScenePictures(manifest: RenderManifest): void {
+  const fontFiles = new Set((manifest.drawing_fonts ?? []).map((font) => font.file_name));
+  for (const scene of manifest.scenes) {
+    if ((scene.picture === undefined) === (scene.drawing === undefined)) {
+      broken(`scene ${scene.id} must have a picture or a drawing, and not both`);
+    }
+    const unlisted = scene.drawing?.texts.find((text) => !fontFiles.has(text.font_file));
+    if (unlisted !== undefined) {
+      broken(`scene ${scene.id} draws with ${unlisted.font_file}, which drawing_fonts does not list`);
+    }
   }
 }
 
@@ -205,10 +260,11 @@ function checkCueSpans(manifest: RenderManifest): void {
   });
 }
 
-// The rules a schema cannot say: spans fill the video exactly. Throws Error('manifest: <rule>')
-// for the first broken rule, checking scenes, then camera segments, then cues.
+// The rules a schema cannot say: spans fill the video exactly, and each scene has one thing to
+// show. Throws Error('manifest: <rule>') for the first broken rule.
 export function checkManifestSpans(manifest: RenderManifest): void {
   checkSceneSpans(manifest);
+  checkScenePictures(manifest);
   checkCameraSpans(manifest);
   checkCueSpans(manifest);
 }

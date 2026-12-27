@@ -3,7 +3,7 @@
 // theme colours, and the logo is drawn by the master, so it is on every slide without being a
 // shape of any slide (the deck reader would otherwise list it once per slide).
 import type { Brand, BrandColors, Logo } from './brand.ts';
-import { mixColors } from './colors.ts';
+import { mixColors } from '../../../../packages/render/src/slide/colors.ts';
 import { fontFamilyOf, LOGO_BOX, SLIDE_HEIGHT_PT, SLIDE_WIDTH_PT } from './layout.ts';
 import type { Box, RectangleShape, ShapeColor, SlideShape, TextShape } from './layout.ts';
 import type { ZipEntry } from './zip-writer.ts';

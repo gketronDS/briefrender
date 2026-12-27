@@ -16,8 +16,8 @@ import type { Brand } from './brand.ts';
 import { linkFactsToDeck } from './deck-facts.ts';
 import { CONTENT_BOTTOM, LOGO_BOX } from './layout.ts';
 import type { Box } from './layout.ts';
-import { decodePng, pngOf } from './testing/png.ts';
-import type { Pixels } from './testing/png.ts';
+import { decodePng, pngOf } from '../testing/png.ts';
+import type { Pixels } from '../testing/png.ts';
 import { writeDeck } from './write-deck.ts';
 import type { WrittenDeck } from './write-deck.ts';
 

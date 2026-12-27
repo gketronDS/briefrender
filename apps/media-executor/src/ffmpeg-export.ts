@@ -10,8 +10,9 @@ import { performance } from 'node:perf_hooks';
 import type { RenderManifest } from '../../../packages/contracts/src/render-manifest.ts';
 import { buildFfmpegInvocation, graphFileOptionFor } from '../../../packages/render/src/ffmpeg/filter-graph.ts';
 import type { GraphFileOption } from '../../../packages/render/src/ffmpeg/filter-graph.ts';
-import { lowerManifest } from '../../../packages/render/src/ffmpeg/lower.ts';
+import { inputPictures, lowerManifest } from '../../../packages/render/src/ffmpeg/lower.ts';
 import type { EncoderSettings } from '../../../packages/render/src/ffmpeg/run-plan.ts';
+import { DRAWING_FONT_FOLDER } from '../../../packages/render/src/slide/drawing-fonts.ts';
 import { checkFfmpeg, DEFAULT_FFMPEG_TOOLS, exportFailure, ffmpegRunFailure, probeVideo } from './ffmpeg-tools.ts';
 import type { ExportFailure, FfmpegBuild, FfmpegTools, VideoProbe } from './ffmpeg-tools.ts';
 import { runNativeProgram } from './native-program.ts';
@@ -69,31 +70,45 @@ function chooseGraphOption(build: FfmpegBuild): { option: GraphFileOption } | Ex
   return exportFailure('ffmpeg_version_unreadable', sentence);
 }
 
-async function checkFont(fontPath: string, manifest: RenderManifest): Promise<ExportFailure | null> {
+// The caption font, then the fonts that slides are drawn with.
+async function checkFonts(captionFontPath: string, manifest: RenderManifest): Promise<ExportFailure | null> {
+  const captionProblem = await checkFont('caption', captionFontPath, manifest.font);
+  if (captionProblem !== null) {
+    return captionProblem;
+  }
+  for (const font of manifest.drawing_fonts ?? []) {
+    const problem = await checkFont('slide', join(DRAWING_FONT_FOLDER, font.file_name), font);
+    if (problem !== null) {
+      return problem;
+    }
+  }
+  return null;
+}
+
+async function checkFont(use: 'caption' | 'slide', fontPath: string, pinned: { file_name: string; sha256: string }): Promise<ExportFailure | null> {
   let actualSha256 = '';
   try {
     actualSha256 = createHash('sha256').update(await readFile(fontPath)).digest('hex');
   } catch {
     // An unreadable font is reported the same way as a different one.
   }
-  if (actualSha256 === manifest.font.sha256) {
+  if (actualSha256 === pinned.sha256) {
     return null;
   }
   const sentence =
-    `The caption font file ${fontPath} is not the one the manifest pins (sha256 ${manifest.font.sha256.slice(0, 12)}...); ` +
-    'restore packages/render/fonts/Inter-SemiBold.otf.';
+    `The ${use} font file ${fontPath} is not the one the manifest pins (sha256 ${pinned.sha256.slice(0, 12)}...); ` +
+    `restore packages/render/fonts/${pinned.file_name}.`;
   return exportFailure('font_mismatch', sentence);
 }
 
-// Each scene's picture by its real path, which must be a file inside the job folder's real
+// Each picture and logo by its real path, which must be a file inside the job folder's real
 // path. realpath follows symlinks, so a link that leads elsewhere is caught; FFmpeg is then
 // given the real paths checked here.
 async function resolvePictures(jobFolder: string, manifest: RenderManifest): Promise<{ paths: string[] } | ExportFailure> {
   const realJobFolder = await realpath(jobFolder);
   const paths: string[] = [];
-  for (const scene of manifest.scenes) {
-    const picturePath = scene.picture.path;
-    const missing = exportFailure('picture_missing', `The picture ${picturePath} for scene ${scene.id} is missing from the job folder.`);
+  for (const { path: picturePath, place } of inputPictures(manifest)) {
+    const missing = exportFailure('picture_missing', `The picture ${picturePath} for ${place} is missing from the job folder.`);
     let realPicture: string;
     try {
       realPicture = await realpath(resolve(realJobFolder, picturePath));
@@ -101,7 +116,7 @@ async function resolvePictures(jobFolder: string, manifest: RenderManifest): Pro
       return missing;
     }
     if (!realPicture.startsWith(realJobFolder + sep)) {
-      const sentence = `The picture ${picturePath} for scene ${scene.id} leads outside the job folder; refusing to read it.`;
+      const sentence = `The picture ${picturePath} for ${place} leads outside the job folder; refusing to read it.`;
       return exportFailure('picture_outside_job_folder', sentence);
     }
     const isFile = (await stat(realPicture)).isFile();
@@ -264,7 +279,7 @@ async function checkAndExport(request: ExportRequest, options: ExportOptions): P
   if ('status' in graphOption) {
     return graphOption;
   }
-  const fontProblem = await checkFont(request.fontPath, request.manifest);
+  const fontProblem = await checkFonts(request.fontPath, request.manifest);
   if (fontProblem !== null) {
     return fontProblem;
   }

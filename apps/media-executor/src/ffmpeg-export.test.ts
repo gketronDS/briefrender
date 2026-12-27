@@ -69,7 +69,7 @@ test('exported frames show the markers where frameAt says, within 2 pixels', asy
   assert.equal(frames.size, 24);
   for (const [frameNumber, gray] of frames) {
     const view = frameAt(plainManifest, frameNumber);
-    const picture = { width: view.picture.width_px, height: view.picture.height_px };
+    const picture = { width: view.picture!.width_px, height: view.picture!.height_px };
     const measured = markerEdgeError(gray, SIZE.width, SIZE.height, view, picture);
     assert.ok(measured.markersMeasured >= 1, `frame ${frameNumber}: no marker measured`);
     assert.ok(measured.maxErrorPx <= 2, `frame ${frameNumber}: edge error ${measured.maxErrorPx} px`);
@@ -269,7 +269,7 @@ test('a picture named assets/x%d.png is read as itself, not as assets/x1.png', a
   const manifest = structuredClone(plainManifest);
   const firstScene = manifest.scenes[0];
   assert.ok(firstScene !== undefined);
-  firstScene.picture.path = percentPicture;
+  firstScene.picture!.path = percentPicture;
   const result = await exported(await exportVideo(request(folder, manifest)));
   await assertFirstFrameIsTheSlide(result.videoPath);
 });
