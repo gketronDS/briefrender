@@ -84,18 +84,18 @@ export async function runCheckCommand(argv: string[], io: CliIo, options: CheckO
     return EXIT_USAGE;
   }
 
-  const tracing = await decideOutcomeTracing(options.tracking);
   // Held from the first read to the rename, so an edit made meanwhile cannot be overwritten, and
-  // the draft that is read is the one this plan came from.
-  const locked = await withPlanLock(args.folder, async () => ({
-    checked: await checkFolder(args.folder, options),
-    draft: await readDraftToRecord(args.folder, tracing),
-  }));
+  // the draft that is read is the one this plan came from. Nothing is waited for before the lock.
+  const locked = await withPlanLock(args.folder, async () => {
+    const tracing = await decideOutcomeTracing(options.tracking);
+    const checked = await checkFolder(args.folder, options);
+    return { tracing, checked, draft: await readDraftToRecord(args.folder, tracing) };
+  });
   if (!locked.ok) {
     io.stderr.write(`${locked.issue.message}\n`);
     return EXIT_FAILED;
   }
-  const { checked, draft } = locked.value;
+  const { tracing, checked, draft } = locked.value;
   if ('issue' in checked) {
     io.stderr.write(`${checked.issue.message}\n`);
     return EXIT_FAILED;
