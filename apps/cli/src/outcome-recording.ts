@@ -9,8 +9,9 @@ import { printableSentence } from '../../../packages/contracts/src/printable-tex
 import type { VideoPlan } from '../../../packages/contracts/src/video-plan.ts';
 import { compareWithDraft } from '../../orchestrator/director/draft-comparison.ts';
 import { splitSentences } from '../../orchestrator/director/python-text.ts';
-import { OPT_OUT_HINT, isRecorded, readTracingSettings, startTracing } from '../../orchestrator/gateway/langfuse-setup.ts';
-import type { TracingDecision } from '../../orchestrator/gateway/langfuse-setup.ts';
+import { OPT_OUT_HINT, findStoreRefusal, isRecorded, readTracingSettings, startTracing } from '../../orchestrator/gateway/langfuse-setup.ts';
+import type { TracingDecision, TracingRefusal } from '../../orchestrator/gateway/langfuse-setup.ts';
+import { COMMAND_OF_OUTCOME } from '../../orchestrator/gateway/outcome-facts.ts';
 import type { OutcomeFacts, OutcomeName } from '../../orchestrator/gateway/outcome-facts.ts';
 import type { CheckedPlan } from './check-command.ts';
 import type { CliIo } from './cli.ts';
@@ -119,7 +120,13 @@ export function resultFacts(draft: DraftRecord, plan: VideoPlan, renderNumber: n
   };
 }
 
-const COMMAND_OF_OUTCOME: Record<OutcomeName, string> = { 'briefrender.check': 'check', 'briefrender.result': 'render' };
+function writeRefusal(io: CliIo, command: string, refusal: TracingRefusal): void {
+  io.stderr.write(`${printableSentence(`This ${command} is not recorded. ${refusal.message}`)}\n`);
+}
+
+function writeInterrupted(io: CliIo, command: string): void {
+  io.stderr.write(`This ${command} is not recorded: it was interrupted after its own work was done.\n`);
+}
 
 async function recordOutcome<Name extends OutcomeName>(
   io: CliIo,
@@ -133,7 +140,7 @@ async function recordOutcome<Name extends OutcomeName>(
   }
   const command = COMMAND_OF_OUTCOME[name];
   if (decision.kind === 'refused') {
-    io.stderr.write(`This ${command} is not recorded. ${decision.refusal.message}\n`);
+    writeRefusal(io, command, decision.refusal);
     return;
   }
   if (!isRecorded(decision)) {
@@ -146,10 +153,20 @@ async function recordOutcome<Name extends OutcomeName>(
     stopListening = onInterrupt?.(() => resolve('interrupted'));
   });
   try {
+    // Before the facts are counted, because that uses up a render's number.
+    const storeRefusal = await Promise.race([findStoreRefusal(decision), interrupted]);
+    if (storeRefusal === 'interrupted') {
+      writeInterrupted(io, command);
+      return;
+    }
+    if (storeRefusal !== null) {
+      writeRefusal(io, command, storeRefusal);
+      return;
+    }
     const facts = await countFacts();
     const run = await Promise.race([startTracing(decision, exporter, async () => draft.planTrace), interrupted]);
     if (run === 'interrupted') {
-      io.stderr.write(`This ${command} is not recorded: it was interrupted after its own work was done.\n`);
+      writeInterrupted(io, command);
       return;
     }
     run?.recordOutcome(draft.planTrace, name, facts);

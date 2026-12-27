@@ -26,7 +26,7 @@ import { OPT_OUT_HINT } from './langfuse-setup.ts';
 import type { Recording } from './langfuse-setup.ts';
 import { GatewayError } from './model-gateway.ts';
 import type { ModelGateway, PromptTemplateRef } from './model-gateway.ts';
-import { checkedOutcomeFacts, promptVersionFacts } from './outcome-facts.ts';
+import { COMMAND_OF_OUTCOME, checkedOutcomeFacts, promptVersionFacts } from './outcome-facts.ts';
 import type { OutcomeFacts, OutcomeName } from './outcome-facts.ts';
 import { SPAN_ATTRIBUTE, withTracing } from './tracing.ts';
 
@@ -176,6 +176,9 @@ export function startLangfuseRun(recording: Recording, exporter?: SpanExporter, 
   // spans must not have them sent along. Only Langfuse's handler is pointed at it.
   setLangfuseTracerProvider(provider);
 
+  // Set once counts were added to an earlier plan run's trace; nothing else is recorded then.
+  let recordedOutcome: OutcomeName | null = null;
+
   async function finish(): Promise<string | null> {
     runSpans.endUnfinished();
     // A failed last batch ends the shutdown early, so the batches still on their way are
@@ -197,7 +200,9 @@ export function startLangfuseRun(recording: Recording, exporter?: SpanExporter, 
       recording.kind === 'on'
         ? `sent to ${recording.settings.baseUrl} (${isTimeUp ? 'no answer in time' : whyNotSent(lastFailure?.error)}).`
         : `saved. ${isTimeUp ? `The trace storage ${recording.store.address} did not answer in time.` : whyNotSaved(lastFailure?.error)}`;
-    return lostSentence(lostCount, runSpans.endedCount, whatHappened);
+    return recordedOutcome === null
+      ? lostSentence(lostCount, runSpans.endedCount, whatHappened)
+      : lostCountsSentence(COMMAND_OF_OUTCOME[recordedOutcome], whatHappened);
   }
 
   const traceRequests = (gateway: ModelGateway, includeContent: boolean) =>
@@ -251,6 +256,7 @@ export function startLangfuseRun(recording: Recording, exporter?: SpanExporter, 
       return { ...runFacts, traceId: rootSpan.traceId, rootSpanId: rootSpan.spanId, prompts: runSpans.usedPrompts() };
     },
     recordOutcome: (plan, name, facts) => {
+      recordedOutcome = name;
       const metadata = { ...checkedOutcomeFacts(name, facts), ...promptVersionFacts(plan.prompts) };
       const attributes = createObservationAttributes('span', { metadata });
       provider.getTracer(OUTCOME_TRACER_NAME).startSpan(name, { attributes }, contextOfPlanRun(plan)).end();
@@ -313,6 +319,12 @@ function lostSentence(lostCount: number, totalCount: number, whatHappened: strin
       ? 'The trace of this run could not be'
       : `The trace of this run is incomplete: ${lostCount} of its ${totalCount} records could not be`;
   return printableSentence(`${whatWasLost} ${whatHappened} The run itself is not affected.`);
+}
+
+// The same for a command that added only its counts, in one record, to the trace of an earlier run.
+// That trace itself is not lost.
+function lostCountsSentence(command: string, whatHappened: string): string {
+  return printableSentence(`The counts of this ${command} could not be ${whatHappened} The ${command} itself is not affected.`);
 }
 
 // The network error codes that mean no connection was made.
