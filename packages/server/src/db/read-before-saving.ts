@@ -1,11 +1,11 @@
 // What a save reads before its transaction: files are uploaded and edits are worked out while no
 // lock is held. The receipt is looked up here too, so that a repeat uploads and works out
 // nothing. runMutation looks again under the lock, because a twin may have saved in between.
-import { setTimeout as sleep } from 'node:timers/promises';
 import type { ProjectRefusal } from '../projects/refusals.ts';
+import { WAITS_BEFORE_ATTEMPTS_MS, waitBeforeAttempt } from './attempts.ts';
 import { ConnectionLostError } from './database.ts';
 import type { Database, SqlRunner } from './database.ts';
-import { WAITS_BEFORE_ATTEMPTS_MS, readReplay } from './run-mutation.ts';
+import { readReplay } from './run-mutation.ts';
 import type { MutationOutcome, RequestIdentity } from './run-mutation.ts';
 
 export type ReadResult<Found> = { status: 'found'; found: Found } | { status: 'refused'; refusal: ProjectRefusal };
@@ -21,7 +21,7 @@ export async function readBeforeSaving<Found, Value>(
   database: Database, request: RequestIdentity<Value>, read: (sql: SqlRunner) => Promise<ReadResult<Found>>,
 ): Promise<BeforeSaving<Found, Value>> {
   for (const waitMs of WAITS_BEFORE_ATTEMPTS_MS) {
-    await sleep(waitMs);
+    await waitBeforeAttempt(waitMs);
     try {
       return await database.readSnapshot(async (sql) => {
         const replay = await readReplay(sql, request);

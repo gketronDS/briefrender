@@ -1,10 +1,10 @@
 // Carries out one change to a project at most once, however often it is asked for. The change
 // and a receipt for it are saved in the same transaction; a repeat finds the receipt.
-import { setTimeout as sleep } from 'node:timers/promises';
 import type { Clock, Principal } from '../ports.ts';
 import { sha256Hex } from '../projects/document-text.ts';
 import { invalidMutationId, mutationReused, projectBusy, projectNotFound } from '../projects/refusals.ts';
 import type { ProjectRefusal } from '../projects/refusals.ts';
+import { WAITS_BEFORE_ATTEMPTS_MS, waitBeforeAttempt } from './attempts.ts';
 import { ConnectionLostError, isLockTimeout } from './database.ts';
 import type { Database, SqlRunner } from './database.ts';
 
@@ -53,7 +53,6 @@ interface Receipt {
   result: string;
 }
 
-export const WAITS_BEFORE_ATTEMPTS_MS = [0, 200, 1_000];
 const LONGEST_MUTATION_ID = 200;
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
@@ -65,7 +64,7 @@ export async function runMutation<Value>(database: Database, clock: Clock, reque
   }
   let commitWasSent = false;
   for (const waitMs of WAITS_BEFORE_ATTEMPTS_MS) {
-    await sleep(waitMs);
+    await waitBeforeAttempt(waitMs);
     try {
       const outcome = await runUnlessTwinWon(database, clock.now(), request);
       if (!commitWasSent || settlesLostCommit(outcome, request)) {
