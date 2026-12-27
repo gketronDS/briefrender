@@ -3,7 +3,7 @@ CREATE TABLE workspaces (
   name text NOT NULL CHECK (name <> ''),
   created_at timestamptz NOT NULL
 );
--- B1 has no sign-in. Everything belongs to this one workspace until B2.
+-- There is no sign-in yet. Until there is, everything belongs to this one workspace.
 INSERT INTO workspaces (id, name, created_at)
 VALUES ('00000000-0000-4000-8000-000000000001', 'Local workspace', now());
 
@@ -98,7 +98,7 @@ CREATE TABLE mutation_receipts (
 -- The code shows no message of PostgreSQL's, because one can repeat row contents. It passes on
 -- the name of the broken rule, so each trigger gives its rule a name, as a constraint has.
 
--- Saved history is never rewritten. Deleting is not blocked here: F4 will need it.
+-- Saved history is never rewritten. Deleting is not blocked here: deleting a project will need it.
 CREATE FUNCTION refuse_update() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   RAISE EXCEPTION 'rows in % never change once written', TG_TABLE_NAME USING CONSTRAINT = 'never_changes';
