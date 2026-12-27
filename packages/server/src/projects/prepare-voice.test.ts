@@ -24,10 +24,12 @@ function refusal(voiceText: string, files: LocalFile[] = [SOUND, TIMES]): string
   return result.status === 'refused' ? `${result.refusal.code}: ${result.refusal.message}` : 'ready';
 }
 
-test('the text is kept as it was written, with the files it names', () => {
+test('the text is kept as it was written, with the files it names, and the others are named', () => {
   const voiceText = `${voiceJsonText([PAID_ENTRY]).replaceAll('  ', '\t')}\n\n`;
-  const unused = localFile('voice/s1.wav', 'audio/wav');
-  assert.deepEqual(ready(voiceText, [unused, SOUND, TIMES]), { voiceText, voiceSha256: sha256Hex(voiceText), files: [SOUND, TIMES], leftOut: [] });
+  const unused = [localFile('voice/s1.wav', 'audio/wav'), localFile('voice/elevenlabs/s1-0b.mp3'), localFile('paid-voice-s1-0c.json', 'application/json')];
+  assert.deepEqual(ready(voiceText, [...unused, SOUND, TIMES]), {
+    voiceText, voiceSha256: sha256Hex(voiceText), files: [SOUND, TIMES], leftOut: [], notNamed: unused.map((file) => file.path),
+  });
 });
 
 test('a file that two scenes use is kept once', () => {
@@ -44,8 +46,8 @@ test('a recording outside voice/ is kept, and so is a paid clip in the folder it
 
 test('word times that are missing or damaged do not keep the paid sound from being saved', () => {
   for (const files of [[SOUND], [SOUND, { ...TIMES, mediaType: 'application/octet-stream' }]]) {
-    const { files: kept, leftOut } = ready(voiceJsonText([PAID_ENTRY, { ...PAID_ENTRY, scene_id: 's2' }]), files);
-    assert.deepEqual([kept, leftOut], [[SOUND], [TIMES.path]]);
+    const { files: kept, leftOut, notNamed } = ready(voiceJsonText([PAID_ENTRY, { ...PAID_ENTRY, scene_id: 's2' }]), files);
+    assert.deepEqual([kept, leftOut, notNamed], [[SOUND], [TIMES.path], []]);
   }
 });
 

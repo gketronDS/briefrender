@@ -30,7 +30,7 @@ export interface VoiceInput {
   // The text of voice.json, byte for byte.
   voiceText: string;
   // What the job folder holds, with the types that voiceMediaType found. Files that voice.json
-  // does not name are left out.
+  // does not name are not saved with it; `notNamed` lists them.
   files: LocalFile[];
 }
 
@@ -42,6 +42,9 @@ export interface PreparedVoice {
   // Paths of word times that are missing or damaged. The sound plays without them, so it is saved
   // all the same; the caller names them to the person.
   leftOut: string[];
+  // Paths of the other files that were handed in: voice.json does not name them, so they are not
+  // part of this track. Paid clips among them are kept only by keepPaidClips.
+  notNamed: string[];
 }
 
 export type PrepareVoiceResult = { status: 'ready'; prepared: PreparedVoice } | { status: 'refused'; refusal: ProjectRefusal };
@@ -78,7 +81,8 @@ function prepare({ voiceText, files }: VoiceInput): PreparedVoice {
     throw new Refused('too_many_files', `voice.json names ${chosen.size} files; at most ${MAX_FILES} can be saved.`);
   }
   refuseClash([...chosen.keys()]);
-  return { voiceText, voiceSha256: sha256Hex(voiceText), files: [...chosen.values()], leftOut: [...leftOut] };
+  const notNamed = files.map((file) => file.path).filter((path) => !chosen.has(path) && !leftOut.has(path));
+  return { voiceText, voiceSha256: sha256Hex(voiceText), files: [...chosen.values()], leftOut: [...leftOut], notNamed };
 }
 
 function parseText(voiceText: string): unknown {
