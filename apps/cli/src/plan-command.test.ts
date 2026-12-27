@@ -898,9 +898,11 @@ test('a saved-replies folder one level down that is a link out of the job folder
     const outside = await mkdtemp(join(tmpdir(), 'briefrender-outside-'));
     try {
       await mkdir(join(folder, 'model-replies', '00'), { recursive: true });
-      const linkPath = join(folder, 'model-replies', 'a7');
       const { fetch, requests } = createFakeAnthropicFetch(() => ({ status: 500 }));
-      for (const target of [outside, join(outside, 'nowhere')]) {
+      // A Mac takes A7 and a7 for one name.
+      const cases = [['a7', outside], ['a7', join(outside, 'nowhere')], ['A7', outside]] as const;
+      for (const [name, target] of cases) {
+        const linkPath = join(folder, 'model-replies', name);
         await symlink(target, linkPath);
         const captured = captureIo();
         assert.equal(await runPlanCommand(['plan', folder, '--confirm-cost', digest], captured.io, environment(KEY_ENV, fetch)), 1);

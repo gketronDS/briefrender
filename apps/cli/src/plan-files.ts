@@ -131,10 +131,11 @@ export async function findPlanOutputLink(folder: string, mode: 'stand-in' | 'con
 }
 
 // The reply cache keeps each reply in a folder named after the first two characters of its key.
+// Capitals count too: a file system that ignores case, as on a Mac, takes A7 for a7.
 async function replyFolders(folder: string): Promise<string[]> {
   try {
     const names = await readdir(join(folder, REPLY_CACHE_FOLDER));
-    return names.filter((name) => /^[0-9a-f]{2}$/.test(name)).map((name) => join(REPLY_CACHE_FOLDER, name));
+    return names.filter((name) => /^[0-9a-f]{2}$/i.test(name)).map((name) => join(REPLY_CACHE_FOLDER, name));
   } catch (error) {
     // No cache yet, or one that cannot be listed. findUnwritablePlace reports the second.
     if (fileSystemError(error) === null) throw error;
