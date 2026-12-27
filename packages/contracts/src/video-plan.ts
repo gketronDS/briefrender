@@ -38,6 +38,8 @@ export const SceneSchema = z.looseObject({
 });
 
 export const FactCheckReportSchema = z.looseObject({
+  // The older pipeline's verdict. It can be true when nothing was compared, so other code
+  // should read `summary.failures` instead (StoredFactCheckSchema in fact-check.ts).
   passed: z.boolean(),
   unsupported_claims: z.array(z.record(z.string(), z.unknown())).default([]),
   questions: z.array(z.record(z.string(), z.unknown())).default([]),
