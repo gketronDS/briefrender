@@ -5,17 +5,14 @@
 // With a voice.json (from the voice command) the video also gets the narration's audio.
 // It never changes deck.json, plan.json or voice.json, and it makes no network call.
 import { createHash, randomBytes } from 'node:crypto';
-import { open, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { parseDeck } from '../../../packages/contracts/src/deck.ts';
-import type { Deck } from '../../../packages/contracts/src/deck.ts';
 import { LONG_TEXT, printableLine, printableSentence } from '../../../packages/contracts/src/printable-text.ts';
 import type { RenderManifest } from '../../../packages/contracts/src/render-manifest.ts';
 import { parseVideoPlan } from '../../../packages/contracts/src/video-plan.ts';
-import type { VideoPlan } from '../../../packages/contracts/src/video-plan.ts';
-import { compileManifest, scenePicturePaths } from '../../../packages/render/src/compile-manifest.ts';
-import type { PictureSize } from '../../../packages/render/src/compile-manifest.ts';
+import { compileManifest } from '../../../packages/render/src/compile-manifest.ts';
 import { DEFAULT_ENCODER_SETTINGS, OUTPUT_SIZES } from '../../../packages/render/src/ffmpeg/run-plan.ts';
 import type { OutputSizeName } from '../../../packages/render/src/ffmpeg/run-plan.ts';
 import { CAPTION_FONT_PATH, loadCaptionFontMetrics } from '../../../packages/render/src/font-metrics.ts';
@@ -24,13 +21,11 @@ import { exportVideo, findPictureProblem } from '../../media-executor/src/ffmpeg
 import type { ExportResult } from '../../media-executor/src/ffmpeg-export.ts';
 import type { FfmpegTools } from '../../media-executor/src/ffmpeg-tools.ts';
 import { writeFileAtomically } from '../../media-executor/src/job-files.ts';
-import { findJobPicture } from '../../media-executor/src/job-picture.ts';
-import { readPngSize } from '../../media-executor/src/slide-images.ts';
 import { loadVoiceTrack } from '../../media-executor/src/voice/voice-file.ts';
 import type { VoiceEntry, VoiceTrack } from '../../media-executor/src/voice/voice-file.ts';
 import { damageWarning } from '../../media-executor/src/voice/voice-issues.ts';
 import type { CliIo } from './cli.ts';
-import { firstProblem } from './input-problem.ts';
+import { measurePictures, readInput } from './job-manifest.ts';
 import { interruptedExitCode } from './plan-command.ts';
 import type { InterruptSignal, PlanEnvironment } from './plan-command.ts';
 
@@ -103,58 +98,6 @@ function fileErrorCode(error: unknown): string | null {
     return error.code;
   }
   return null;
-}
-
-// Reads one JSON input. Returns the parsed value, or the sentence that says why it cannot.
-export async function readInput<T>(path: string, label: 'deck' | 'plan', kind: string, parse: (raw: unknown) => T): Promise<{ value: T } | { problem: string }> {
-  let text: string;
-  try {
-    text = await readFile(path, 'utf8');
-  } catch (error) {
-    const code = fileErrorCode(error);
-    if (code === null) throw error;
-    return { problem: `Cannot read ${label}: ${path} (${code})` };
-  }
-  try {
-    return { value: parse(JSON.parse(text) as unknown) };
-  } catch (error) {
-    return { problem: `Cannot read ${label}: ${path} is not ${kind} (${firstProblem(error)})` };
-  }
-}
-
-// A PNG gives its size in its first 24 bytes, so no more than that is read.
-async function readPictureSize(path: string): Promise<PictureSize | null> {
-  const file = await open(path, 'r');
-  try {
-    const header = Buffer.alloc(24);
-    const { bytesRead } = await file.read(header, 0, header.length, 0);
-    return readPngSize(new Uint8Array(header.subarray(0, bytesRead)));
-  } finally {
-    await file.close();
-  }
-}
-
-// Each picture the plan's scenes show, measured from its PNG header. A picture that leads out of
-// the job folder is not opened; its path goes in `outside`. A picture that cannot be read or is
-// not a PNG is left out of `sizes`; the compiler then reports it as picture_unreadable.
-export async function measurePictures(folder: string, deck: Deck, plan: VideoPlan): Promise<{ sizes: Map<string, PictureSize>; outside: string[] }> {
-  const sizes = new Map<string, PictureSize>();
-  const outside: string[] = [];
-  for (const path of scenePicturePaths(deck, plan)) {
-    try {
-      const picture = await findJobPicture(folder, path);
-      if (picture.status === 'outside') {
-        outside.push(path);
-      }
-      const size = picture.status === 'found' ? await readPictureSize(picture.realPath) : null;
-      if (size !== null) {
-        sizes.set(path, size);
-      }
-    } catch {
-      // Left out on purpose; see above.
-    }
-  }
-  return { sizes, outside };
 }
 
 function temporaryPathFor(path: string): string {
