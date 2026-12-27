@@ -64,5 +64,5 @@ test('an id in capitals is the same id, and its request the same request', async
   assert.equal(opened.project.version.projectId, projectId);
   const downloaded = await getOriginal(services, LOCAL_PRINCIPAL, { projectId: projectIdInCapitals, destinationPath: join(sample.folder, 'copy.pptx') });
   assert.equal(downloaded.status, 'copied');
-  assert.equal((await listVersions(services, LOCAL_PRINCIPAL, projectIdInCapitals)).length, 3);
+  assert.equal((await listVersions(services, LOCAL_PRINCIPAL, projectIdInCapitals, { limit: 100, offset: 0 })).length, 3);
 });

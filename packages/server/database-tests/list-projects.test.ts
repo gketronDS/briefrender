@@ -102,23 +102,44 @@ test('a page has at most 100 projects and starts where it is asked to', async ()
   assert.deepEqual(await names(2.5, NaN), ['p103', 'p102']);
 });
 
-test('versions come in order with what changed', async () => {
+const versionsOf = (projectId: string, page = { limit: 100, offset: 0 }, by = principal) => listVersions(services, by, projectId, page);
+
+test('versions are listed with what changed, the newest first', async () => {
   const first = await create('History');
   const second = await save(first, { outline: 'Second' });
-  const versions = await listVersions(services, principal, first.projectId);
+  const versions = await versionsOf(first.projectId);
   assert.deepEqual(versions.map(({ createdAt, ...version }) => version), [
-    { number: 1, id: first.versionId, reason: 'created', changedPaths: [], actor: 'local' },
     { number: 2, id: second.versionId, reason: 'saved', changedPaths: ['/outline'], actor: 'local' },
+    { number: 1, id: first.versionId, reason: 'created', changedPaths: [], actor: 'local' },
   ]);
-  assert.ok(versions[0].createdAt < versions[1].createdAt);
+  assert.ok(versions[0].createdAt > versions[1].createdAt);
+});
+
+test('a page of versions has at most 100 and starts where it is asked to', async () => {
+  const { projectId } = await create('Long history');
+  for (let number = 2; number <= 103; number += 1) {
+    await testDatabase.database.write(async (sql) => {
+      const values = [principal.workspaceId, projectId, number];
+      await sql.query(
+        `INSERT INTO project_versions (workspace_id, project_id, number, id, reason, deck_sha256, changed_paths, actor, created_at)
+         SELECT workspace_id, project_id, $3, gen_random_uuid(), 'saved', deck_sha256, '{}', actor, created_at
+         FROM project_versions WHERE workspace_id = $1 AND project_id = $2 AND number = 1`, values);
+      await sql.query('UPDATE projects SET head_version = $3 WHERE workspace_id = $1 AND id = $2', values);
+    });
+  }
+  const numbers = async (limit: number, offset: number) => (await versionsOf(projectId, { limit, offset })).map((version) => version.number);
+  assert.equal((await numbers(1_000, 0)).length, 100);
+  assert.deepEqual(await numbers(2, 1), [102, 101]);
+  assert.deepEqual(await numbers(100, 101), [2, 1]);
+  assert.deepEqual(await numbers(-5, NaN), [103]);
 });
 
 test("another workspace's projects are absent, and its versions are those of an unknown id", async () => {
   const { projectId } = await create('Private');
   const stranger = { ...principal, workspaceId: randomUUID() };
   assert.deepEqual(await listProjects(services, stranger, { limit: 100, offset: 0 }), []);
-  assert.deepEqual(await listVersions(services, stranger, projectId), []);
+  assert.deepEqual(await versionsOf(projectId, undefined, stranger), []);
   for (const unknownId of [randomUUID(), 'not-an-id']) {
-    assert.deepEqual(await listVersions(services, principal, unknownId), []);
+    assert.deepEqual(await versionsOf(unknownId), []);
   }
 });

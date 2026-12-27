@@ -26,6 +26,14 @@ export interface VersionSummary {
   createdAt: Date;
 }
 
+// Which part of a list is asked for. A page has 1 to 100 rows; another limit is moved to the
+// nearest of these.
+export interface Page {
+  limit: number;
+  // How many rows come before the page.
+  offset: number;
+}
+
 const LARGEST_PAGE = 100;
 
 // PostgreSQL stores the escapes \u0000 and half of a character pair (such as \ud800), but its json
@@ -35,11 +43,9 @@ const LARGEST_PAGE = 100;
 // turn another key into one that is read here.
 const READABLE_PLAN = String.raw`replace(replace(newest.plan_body::text, '\\', '?'), '\u', '?')::json`;
 
-// The project that was changed last comes first. A page has 1 to 100 projects; another limit is
-// moved to the nearest of these.
-export function listProjects(services: ProjectServices, principal: Principal, page: { limit: number; offset: number }): Promise<ProjectSummary[]> {
-  const limit = Math.min(wholeNumberFrom(1, page.limit), LARGEST_PAGE);
-  const offset = wholeNumberFrom(0, page.offset);
+// The project that was changed last comes first.
+export function listProjects(services: ProjectServices, principal: Principal, page: Page): Promise<ProjectSummary[]> {
+  const { limit, offset } = usablePage(page);
   // The page is chosen first, so that only its own plans are read.
   return services.database.readSnapshot((sql) => sql.query<ProjectSummary>(
     `WITH page AS MATERIALIZED (
@@ -58,18 +64,24 @@ export function listProjects(services: ProjectServices, principal: Principal, pa
   ));
 }
 
-// In order, from version 1. Every project has a version, so an empty list means that there is no
-// such project in this workspace.
-export async function listVersions(services: ProjectServices, principal: Principal, givenProjectId: string): Promise<VersionSummary[]> {
+// The newest version comes first. Every project has a version, so an empty first page means that
+// there is no such project in this workspace.
+export async function listVersions(services: ProjectServices, principal: Principal, givenProjectId: string, page: Page): Promise<VersionSummary[]> {
   const projectId = normalizedId(givenProjectId);
   if (!isUuid(projectId)) {
     return [];
   }
+  const { limit, offset } = usablePage(page);
   return services.database.readSnapshot((sql) => sql.query<VersionSummary>(
     `SELECT number, id, reason, changed_paths AS "changedPaths", actor, created_at AS "createdAt"
-     FROM project_versions WHERE workspace_id = $1 AND project_id = $2 ORDER BY number`,
-    [principal.workspaceId, projectId],
+     FROM project_versions WHERE workspace_id = $1 AND project_id = $2
+     ORDER BY number DESC LIMIT $3 OFFSET $4`,
+    [principal.workspaceId, projectId, limit, offset],
   ));
+}
+
+function usablePage({ limit, offset }: Page): Page {
+  return { limit: Math.min(wholeNumberFrom(1, limit), LARGEST_PAGE), offset: wholeNumberFrom(0, offset) };
 }
 
 function wholeNumberFrom(smallest: number, value: number): number {
