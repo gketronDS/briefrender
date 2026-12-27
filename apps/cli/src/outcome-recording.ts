@@ -11,6 +11,7 @@ import { compareWithDraft } from '../../orchestrator/director/draft-comparison.t
 import { splitSentences } from '../../orchestrator/director/python-text.ts';
 import { OPT_OUT_HINT, isRecorded, readTracingSettings, startTracing } from '../../orchestrator/gateway/langfuse-setup.ts';
 import type { TracingDecision } from '../../orchestrator/gateway/langfuse-setup.ts';
+import type { RunFacts, RunTracing } from '../../orchestrator/gateway/langfuse-run.ts';
 import type { OutcomeFacts, OutcomeName } from '../../orchestrator/gateway/outcome-facts.ts';
 import type { CheckedPlan } from './check-command.ts';
 import type { CliIo } from './cli.ts';
@@ -123,7 +124,7 @@ const COMMAND_OF_OUTCOME: Record<OutcomeName, string> = { 'briefrender.check': '
 
 async function recordOutcome<Name extends OutcomeName>(
   io: CliIo,
-  { decision, exporter, onInterrupt }: OutcomeTracing,
+  tracing: OutcomeTracing,
   draft: DraftRecord | null,
   name: Name,
   countFacts: () => Promise<OutcomeFacts<Name>>,
@@ -131,7 +132,35 @@ async function recordOutcome<Name extends OutcomeName>(
   if (draft === null) {
     return;
   }
+  const { planTrace } = draft;
   const command = COMMAND_OF_OUTCOME[name];
+  await recordAfterWork(io, tracing, {
+    command,
+    adding: `Adding counts of this ${command}, and no text,`,
+    target: 'the trace of its plan run',
+    readRunFacts: async () => planTrace,
+    prepare: async () => {
+      const facts = await countFacts();
+      return (run) => run.recordOutcome(planTrace, name, facts);
+    },
+  });
+}
+
+export interface LateRecord {
+  // As in "This check is not recorded."
+  command: string;
+  // The start of the line that says what is recorded, and which trace it goes to.
+  adding: string;
+  target: string;
+  readRunFacts: () => Promise<RunFacts>;
+  // Gets everything ready before the tracing libraries are loaded, and gives what then records it.
+  prepare: () => Promise<(run: RunTracing) => void>;
+}
+
+// Records something about a command whose own work is done. A signal therefore ends only this extra
+// work, and the command keeps its exit code. Never throws.
+export async function recordAfterWork(io: CliIo, { decision, exporter, onInterrupt }: OutcomeTracing, record: LateRecord): Promise<void> {
+  const { command, adding, target } = record;
   if (decision.kind === 'refused') {
     io.stderr.write(`This ${command} is not recorded. ${decision.refusal.message}\n`);
     return;
@@ -139,22 +168,22 @@ async function recordOutcome<Name extends OutcomeName>(
   if (!isRecorded(decision)) {
     return;
   }
-  // The command's own work is done, so a signal ends only this extra work, and the command keeps its
-  // exit code.
   let stopListening: (() => void) | undefined;
   const interrupted = new Promise<'interrupted'>((resolve) => {
     stopListening = onInterrupt?.(() => resolve('interrupted'));
   });
   try {
-    const facts = await countFacts();
-    const run = await Promise.race([startTracing(decision, exporter, async () => draft.planTrace), interrupted]);
+    const addTo = await record.prepare();
+    const run = await Promise.race([startTracing(decision, exporter, record.readRunFacts), interrupted]);
     if (run === 'interrupted') {
       io.stderr.write(`This ${command} is not recorded: it was interrupted after its own work was done.\n`);
       return;
     }
-    run?.recordOutcome(draft.planTrace, name, facts);
-    const place = decision.kind === 'on' ? `to the trace of its plan run at ${decision.settings.baseUrl}` : `for the trace of its plan run, to ${decision.store.address}`;
-    io.stdout.write(`${printableSentence(`Adding counts of this ${command}, and no text, ${place}. ${OPT_OUT_HINT}`)}\n`);
+    if (run !== null) {
+      addTo(run);
+    }
+    const place = decision.kind === 'on' ? `to ${target} at ${decision.settings.baseUrl}` : `for ${target}, to ${decision.store.address}`;
+    io.stdout.write(`${printableSentence(`${adding} ${place}. ${OPT_OUT_HINT}`)}\n`);
   } catch {
     io.stderr.write(`This ${command} is not recorded: tracing could not be started.\n`);
   } finally {
