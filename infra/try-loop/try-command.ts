@@ -35,6 +35,20 @@ export interface TrySettings {
   address: string;
   intervalMs: number;
   installCommand: InstallCommand;
+  // Set by `npm run local`, which runs this same command with a little around it.
+  extras?: TryExtras;
+}
+
+export interface TryExtras {
+  usageLine: string;
+  // The job folder when none is typed, and lines that say how to make it.
+  defaultFolder: string;
+  howToMakeDefaultFolder: string[];
+  // Called once, when all checks have passed and the page is about to start. Nothing waits for
+  // it. `stop` fires when the command ends.
+  onStart: (say: (line: string) => void, stop: AbortSignal) => void;
+  // What to say before the line "Stopped:".
+  lastLines: () => string[];
 }
 
 interface CommandEnd {
@@ -55,9 +69,14 @@ export async function runTryCommand(argv: string[], settings: TrySettings): Prom
   process.stderr.on('error', () => {});
   // Whatever ends this process, also an error in this code, takes the page along.
   process.on('exit', killRunningGroups);
+  const endProcess = (end: CommandEnd) => {
+    settings.extras?.lastLines().forEach(say);
+    // The callback also runs when the line cannot be written.
+    process.stdout.write(`Stopped: ${end.reason}\n`, () => process.exit(end.exitCode));
+  };
   process.on('uncaughtException', (error) => endProcess(unexpected(error)));
 
-  const { stop, heard } = listenForStop();
+  const { stop, heard } = listenForStop(endProcess);
   const end = await runUntilStopped(argv, settings, stop).catch(unexpected);
   const signal = heard();
   endProcess(end ?? STOP_REASONS[signal ?? 'SIGINT']);
@@ -68,12 +87,7 @@ function unexpected(error: unknown): CommandEnd {
   return failed(printableSentence(`something unexpected went wrong: ${message}`));
 }
 
-function endProcess(end: CommandEnd): void {
-  // The callback also runs when the line cannot be written.
-  process.stdout.write(`Stopped: ${end.reason}\n`, () => process.exit(end.exitCode));
-}
-
-function listenForStop(): { stop: AbortSignal; heard: () => StopSignal | null } {
+function listenForStop(endProcess: (end: CommandEnd) => void): { stop: AbortSignal; heard: () => StopSignal | null } {
   const stopping = new AbortController();
   let first: { signal: StopSignal; at: number } | null = null;
 
@@ -99,9 +113,9 @@ function listenForStop(): { stop: AbortSignal; heard: () => StopSignal | null } 
 // Null when a signal stopped it.
 async function runUntilStopped(argv: string[], settings: TrySettings, stop: AbortSignal): Promise<CommandEnd | null> {
   // npm sets INIT_CWD to the folder the user typed the command in.
-  const args = parseTryArguments(argv, process.env.INIT_CWD ?? process.cwd());
+  const args = parseTryArguments(argv, process.env.INIT_CWD ?? process.cwd(), settings.extras?.defaultFolder);
   if (args === null) {
-    process.stderr.write(`${TRY_USAGE_LINE}\n`);
+    process.stderr.write(`${settings.extras?.usageLine ?? TRY_USAGE_LINE}\n`);
     return { reason: 'the command was not understood; the line with "Usage" shows how to write it.', exitCode: EXIT_USAGE };
   }
 
@@ -121,6 +135,9 @@ async function runUntilStopped(argv: string[], settings: TrySettings, stop: Abor
   }
   const jobProblem = await findJobProblem(args.jobFolder);
   if (jobProblem !== null) {
+    if (args.jobFolder === settings.extras?.defaultFolder) {
+      settings.extras.howToMakeDefaultFolder.forEach(say);
+    }
     return failed(jobProblem);
   }
   const opened = await openTriedCopy(settings.checkoutRoot);
@@ -140,6 +157,7 @@ async function runUntilStopped(argv: string[], settings: TrySettings, stop: Abor
     say(`Only code from ${settings.address} is run. Looking for a push every ${settings.intervalMs / 1000} seconds.`);
     say(`For other commands in this version: cd ${shellWord(opened.copy.path)}`);
     say('Press Ctrl-C to stop.');
+    settings.extras?.onStart(say, stop);
     const problem = await runTryLoop({ ...args, ...settings, copy: opened.copy, now: () => new Date(), say, onOutput: (chunk) => process.stdout.write(chunk), stop });
     return problem === null ? null : failed(problem);
   } finally {

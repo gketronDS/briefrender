@@ -176,13 +176,19 @@ export class World {
   }
 
   start(args: string[] = ['--branch', BRANCH], env: NodeJS.ProcessEnv = {}): Loop {
+    return this.run(TRY_LOCAL, {}, [this.jobFolder, '--port', String(this.port), ...args], env);
+  }
+
+  // Starts `entry`, a program that takes its settings as its first argument.
+  run(entry: string, moreSettings: object, args: string[], env: NodeJS.ProcessEnv = {}): Loop {
     const settings = {
       checkoutRoot: this.checkout,
       address: this.github,
       intervalMs: 100,
       installCommand: { program: process.execPath, args: ['-e', installCode(this.folder)] },
+      ...moreSettings,
     };
-    const argv = ['--disable-warning=ExperimentalWarning', TRY_LOCAL, JSON.stringify(settings), this.jobFolder, '--port', String(this.port), ...args];
+    const argv = ['--disable-warning=ExperimentalWarning', entry, JSON.stringify(settings), ...args];
     const child = spawn(process.execPath, argv, { env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
     const loop = new Loop(child);
     this.loops.push(loop);

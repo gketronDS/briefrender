@@ -24,8 +24,9 @@ export interface TryArguments {
 }
 
 // Null for bad usage. `typedIn` is the folder the user was in: npm starts the script in the
-// repository's root, so a relative path must not be read from there.
-export function parseTryArguments(argv: string[], typedIn: string): TryArguments | null {
+// repository's root, so a relative path must not be read from there. Without `defaultFolder` a
+// folder must be named.
+export function parseTryArguments(argv: string[], typedIn: string, defaultFolder = ''): TryArguments | null {
   let parsed;
   try {
     const options = { branch: { type: 'string' }, port: { type: 'string' } } as const;
@@ -33,13 +34,13 @@ export function parseTryArguments(argv: string[], typedIn: string): TryArguments
   } catch {
     return null;
   }
-  const folder = parsed.positionals[0] ?? '';
+  const folder = parsed.positionals[0] ?? defaultFolder;
   const portText = parsed.values.port ?? String(DEFAULT_PORT);
   const port = Number(portText);
   // Port 0 (any free one) is refused: the address would change with every update, and
   // "reload the page" would not work.
   const isPort = /^\d{1,5}$/.test(portText) && port >= 1 && port <= HIGHEST_PORT;
-  if (parsed.positionals.length !== 1 || folder.trim() === '' || !isPort) {
+  if (parsed.positionals.length > 1 || folder.trim() === '' || !isPort) {
     return null;
   }
   const branches = parsed.values.branch === undefined ? DEFAULT_BRANCHES : [parsed.values.branch];

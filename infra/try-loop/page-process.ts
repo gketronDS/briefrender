@@ -3,6 +3,8 @@ import { limitAwakeTime } from './awake-limit.ts';
 import { pageEnvironment } from './environment.ts';
 import { killGroup, startInOwnGroup } from './run-program.ts';
 
+// The command of the tried version that is the page. Named only here; its folder and port follow.
+const PAGE_COMMAND = ['apps/cli/src/main.ts', 'script'];
 // What the `script` command prints once its page can be opened.
 const PAGE_ADDRESS = /http:\/\/127\.0\.0\.1:\d+\//;
 const START_LIMIT_MS = 60_000;
@@ -34,7 +36,7 @@ export interface Page {
 export type PageStart = { ok: true; page: Page } | { ok: false; problem: string };
 
 export async function startPage(options: PageOptions): Promise<PageStart> {
-  const args = ['apps/cli/src/main.ts', 'script', options.jobFolder, '--port', String(options.port)];
+  const args = [...PAGE_COMMAND, options.jobFolder, '--port', String(options.port)];
   const child = startInOwnGroup(process.execPath, args, {
     cwd: options.folder,
     env: pageEnvironment(process.env),
