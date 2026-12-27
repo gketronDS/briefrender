@@ -56,6 +56,31 @@ test('a picture that the browser does not announce is taken soon after the jump 
   assert.deepEqual(fake.seen, [0, 10]);
 });
 
+test('the end of an older jump does not end a newer one to the same picture', () => {
+  const fake = openFace();
+  fake.still(10);
+  fake.browser.onSeeked();
+  fake.present(10);
+  fake.still(11);
+  fake.present(11);
+  fake.still(10);
+  fake.wait(0.1);
+  assert.deepEqual(fake.seen, [0, 10, 11], 'the video is still on its way back');
+  fake.present(10);
+  assert.deepEqual(fake.seen, [0, 10, 11, 10]);
+});
+
+test('the end of a jump made while it plays does not end a later one', () => {
+  const fake = openFace();
+  fake.playing(50);
+  fake.browser.onSeeked();
+  fake.still(50);
+  fake.wait(0.1);
+  assert.deepEqual([fake.jumps, fake.seen], [[0, 50, 50], [0]]);
+  fake.present(50);
+  assert.deepEqual(fake.seen, [0, 50]);
+});
+
 // ── Moving with the sound ────────────────────────────────────────────────────
 
 test('it starts when the sound reaches its picture, and shows the pictures as they come', () => {
@@ -156,4 +181,22 @@ test('nobody waits in a hidden tab, nor for a face that was closed', () => {
   closed.present(10);
   closed.still(20);
   assert.deepEqual([closed.seen, closed.jumps], [[0], [0, 10]]);
+});
+
+test('it gives up a jump that never ends, also when an older picture came meanwhile', () => {
+  const fake = makeFakeFace(100);
+  fake.still(40);
+  fake.browser.onOpen();
+  fake.present(0);
+  fake.wait(5);
+  assert.match(fake.face.problem()?.sentence ?? '', /could not be loaded/);
+  assert.equal(fake.video.isClosed, true);
+});
+
+test('it does not give up a face that is back at the picture it shows', () => {
+  const fake = openFace();
+  fake.playing(5);
+  fake.still(0);
+  fake.wait(60);
+  assert.deepEqual([fake.face.problem(), fake.face.shown()?.index], [null, 0]);
 });

@@ -87,7 +87,7 @@ export function makeFaceFollower<Picture>(parts: FaceParts<Picture>): SceneFace<
   let problem: ReturnType<SceneFace<Picture>['problem']> = null;
   // The picture that the video is on its way to. Only one at a time: a slider asks for more places
   // than a video can reach, so the next jump goes to whatever is wished for when this one ends.
-  let jumpingTo: number | null = null;
+  let jumping: { to: number } | null = null;
   let callOffGivingUp: (() => void) | null = null;
 
   function close(): void {
@@ -128,7 +128,7 @@ export function makeFaceFollower<Picture>(parts: FaceParts<Picture>): SceneFace<
   }
 
   function jump(pictureIndex: number): void {
-    jumpingTo = pictureIndex;
+    jumping = { to: pictureIndex };
     video.seek(middleOf(pictureIndex));
     waitForPicture();
   }
@@ -152,7 +152,7 @@ export function makeFaceFollower<Picture>(parts: FaceParts<Picture>): SceneFace<
     if (shown === null || Math.abs(shown.index - wish.pictureIndex) > 1) {
       waitForPicture();
     }
-    if (jumpingTo !== null) {
+    if (jumping !== null) {
       return;
     }
     const drift = video.position() - soundAt - WANTED_DRIFT_SECONDS;
@@ -173,14 +173,18 @@ export function makeFaceFollower<Picture>(parts: FaceParts<Picture>): SceneFace<
       return;
     }
     video.pause();
-    if (jumpingTo === null && shown?.index !== wish.pictureIndex) {
+    if (jumping !== null) {
+      return;
+    }
+    if (shown?.index === wish.pictureIndex) {
+      stopWaiting();
+    } else {
       jump(wish.pictureIndex);
     }
   }
 
-  function endJump(): void {
-    const reached = jumpingTo;
-    jumpingTo = null;
+  function endJump(reached: number): void {
+    jumping = null;
     stopWaiting();
     // The picture of an older wish is not shown.
     if (soundWhenMoving() === null && reached === wish.pictureIndex) {
@@ -198,10 +202,11 @@ export function makeFaceFollower<Picture>(parts: FaceParts<Picture>): SceneFace<
       if (isClosed) {
         return;
       }
-      stopWaiting();
       const index = Math.round(startsAt * FPS);
-      if (index === jumpingTo) {
-        endJump();
+      if (jumping === null) {
+        stopWaiting();
+      } else if (index === jumping.to) {
+        endJump(index);
       }
       const isNear = Math.abs(index - wish.pictureIndex) <= FAR_PICTURES && index <= parts.lastPicture;
       if (soundWhenMoving() !== null && isNear) {
@@ -209,13 +214,14 @@ export function makeFaceFollower<Picture>(parts: FaceParts<Picture>): SceneFace<
       }
     },
     onSeeked: () => {
-      const reached = jumpingTo;
       if (soundWhenMoving() !== null) {
-        jumpingTo = null;
+        jumping = null;
       }
+      const arrived = jumping;
       parts.after(UNANNOUNCED_AFTER_SECONDS, () => {
-        if (!isClosed && reached !== null && jumpingTo === reached) {
-          endJump();
+        // Not when a later jump is under way by now, even one to the same picture.
+        if (!isClosed && arrived !== null && jumping === arrived) {
+          endJump(arrived.to);
         }
       });
     },
