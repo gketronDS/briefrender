@@ -231,5 +231,22 @@ test('clearing leaves audio that was made, and frees a scene whose recording is 
   assert.equal(await chooseTake(work, first, 1, false), null);
   await rm(join(work.realJobFolder, 'voice/scn_01.wav'));
   assert.equal(await clearRecording(work, first), null);
-  assert.deepEqual(await entriesOf(work), []);
+  assert.equal((await loadVoiceTrack(work.realJobFolder, plan)).status, 'absent');
+});
+
+test('when the last scene with audio is cleared, voice.json goes, so that render makes a silent video', async () => {
+  const work = await newWork();
+  await produceVoice({ jobFolder: work.realJobFolder, plan, driver: silenceDriver() });
+  const [silence] = await entriesOf(work);
+  await record(work, toneWav(300, 1000));
+  assert.equal(await chooseTake(work, first, 1, false), null);
+  // Beside the recording only an entry of a scene that the plan no longer has.
+  const [recorded] = await entriesOf(work);
+  await put(work, 'voice/silence/gone.wav', toneWav(300, 1000));
+  await put(work, 'voice.json', JSON.stringify({ format: 'briefrender-voice/1', scenes: [recorded, { ...silence, scene_id: 'gone', file: 'voice/silence/gone.wav' }] }));
+  assert.equal(await clearRecording(work, first), null);
+  assert.ok(!(await readdir(work.realJobFolder)).includes('voice.json'));
+  assert.equal((await loadVoiceTrack(work.realJobFolder, plan)).status, 'absent');
+  assert.ok(!(await readdir(join(work.realJobFolder, 'voice/silence'))).includes('gone.wav'));
+  assert.equal((await takesOf(work)).length, 1);
 });

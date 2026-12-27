@@ -9,12 +9,13 @@ import { quoted } from '../../../../packages/contracts/src/printable-text.ts';
 import { movesFitAudio } from '../../../../packages/render/src/scene-timing.ts';
 import { makeJobSubfolder } from '../job-files.ts';
 import { filesDriver } from './files-driver.ts';
+import { removeUnusedClips } from './generated-clips.ts';
 import { measureClip } from './measure-clip.ts';
 import { keepOwnRecordings } from './own-recordings.ts';
 import { sceneEntry, writeVoiceFile } from './produce-voice.ts';
 import { readTakes } from './takes.ts';
 import type { Take } from './takes.ts';
-import { fileSha256, inspectClip, narrationSha256, readVoiceEntries } from './voice-file.ts';
+import { fileSha256, inspectClip, narrationSha256, readVoiceEntries, VOICE_FILE } from './voice-file.ts';
 import type { VoiceEntry } from './voice-file.ts';
 import { movesDoNotFit, voiceFolderOutside } from './voice-issues.ts';
 
@@ -47,11 +48,18 @@ async function readFolderState(realJobFolder: string): Promise<FolderState | { p
 }
 
 // voice.json with another entry for one scene, or with none. The other scenes keep theirs as they
-// are, and entries of scenes that the plan no longer has are left out.
+// are, and entries of scenes that the plan no longer has are left out. Without any entry the file
+// goes: `render` makes a silent video of a folder without voice.json, but refuses an empty list.
 async function replaceEntry(work: TakeWork, earlier: VoiceEntry[], sceneId: string, entry: VoiceEntry | undefined): Promise<void> {
   const entryOf = new Map(earlier.map((one) => [one.scene_id, one]));
   const entries = work.plan.scenes.flatMap((scene) => (scene.id === sceneId ? entry : entryOf.get(scene.id)) ?? []);
-  await writeVoiceFile(work.realJobFolder, entries, earlier.map((one) => one.file));
+  const earlierFiles = earlier.map((one) => one.file);
+  if (entries.length > 0) {
+    await writeVoiceFile(work.realJobFolder, entries, earlierFiles);
+    return;
+  }
+  await rm(join(work.realJobFolder, VOICE_FILE), { force: true });
+  await removeUnusedClips(work.realJobFolder, earlierFiles, []);
 }
 
 // Copies the take beside its new place and checks the copy, so that the bytes that were checked

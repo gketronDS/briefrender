@@ -42,7 +42,7 @@ A take must last from 0.3 to 120 seconds. Saving one does not change which audio
 
 Using a take copies it to `voice/<scene id>.wav`, where the `files` and `elevenlabs` drivers look for your recordings, and changes the scene's entry in `voice.json`. A recording that you had put there yourself is first kept as a take with the origin `added` and its own ending; when you use it again, it goes back as, say, `voice/<scene id>.m4a`. If it cannot be kept (it is not sound of at most 120 seconds, say, or a link that leads outside the folder), nothing is changed.
 
-When a scene stops using a recording, the file in `voice/` is removed and the take stays. `voice --driver elevenlabs` then finds the audio already paid for the scene, or counts the scene as one to send.
+When a scene stops using a recording, the file in `voice/` is removed and the take stays. `voice --driver elevenlabs` then finds the audio already paid for the scene, or counts the scene as one to send. When no scene has audio any more, `voice.json` is removed, and `render` makes a silent video again.
 
 A `takes.json` that is damaged is never written over: repair it, or move it out of the folder. A folder can list 1,000 takes. A take uses about 6 MB a minute, so delete the job's `takes.json` and `voice/takes` when you no longer need them.
 
