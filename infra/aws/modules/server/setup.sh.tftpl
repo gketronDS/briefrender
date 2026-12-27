@@ -1,0 +1,81 @@
+#!/bin/bash
+# Runs once, when the server is made. Terraform fills in the $${...} parts.
+set -euo pipefail
+
+dnf install --assumeyes docker dnf-plugins-core
+systemctl enable --now docker
+
+install --directory --mode 0755 /etc/briefrender
+# 1000 is the user that the app has inside its container.
+install --directory --owner 1000 --group 1000 --mode 0750 /var/lib/briefrender/videos
+
+cat > /etc/briefrender/settings <<'SETTINGS'
+REGION="${region}"
+IMAGE_PARAMETER="${image_parameter}"
+SECRET_PREFIX="${secret_prefix}"
+SECRET_NAMES="${secret_names}"
+LOG_GROUP="${log_group}"
+SETTINGS
+
+# With this file the app can check that it is really talking to our database.
+curl --fail --silent --show-error --retry 5 --output /etc/briefrender/database-ca.pem \
+  "https://truststore.pki.rds.amazonaws.com/${region}/${region}-bundle.pem"
+chmod 0644 /etc/briefrender/database-ca.pem
+
+base64 --decode > /usr/local/bin/briefrender-start <<'SCRIPT'
+${start_app_base64}
+SCRIPT
+base64 --decode > /usr/local/bin/briefrender-update <<'SCRIPT'
+${update_system_base64}
+SCRIPT
+chmod 0755 /usr/local/bin/briefrender-start /usr/local/bin/briefrender-update
+
+cat > /etc/systemd/system/briefrender.service <<'UNIT'
+[Unit]
+Description=Briefrender
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+# Never give up trying.
+StartLimitIntervalSec=0
+
+[Service]
+RuntimeDirectory=briefrender
+RuntimeDirectoryMode=0700
+ExecStartPre=-/usr/bin/docker rm --force briefrender-app
+ExecStart=/usr/local/bin/briefrender-start
+ExecStop=-/usr/bin/docker stop --time 60 briefrender-app
+TimeoutStopSec=90
+# The first start fetches the image, which is large.
+TimeoutStartSec=900
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+cat > /etc/systemd/system/briefrender-update.service <<'UNIT'
+[Unit]
+Description=Nightly system updates
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/briefrender-update
+UNIT
+
+cat > /etc/systemd/system/briefrender-update.timer <<'UNIT'
+[Unit]
+Description=Nightly system updates
+
+[Timer]
+# UTC. Night in California.
+OnCalendar=*-*-* 10:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+UNIT
+
+systemctl daemon-reload
+systemctl enable --now briefrender.service briefrender-update.timer
