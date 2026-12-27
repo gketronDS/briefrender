@@ -291,17 +291,17 @@ export function makeTeleprompter(readScenes: () => TeleprompterScene[]): Telepro
 
   function onFrame(): void {
     const now = performance.now();
-    const positionByHand = words.positionByHand(now);
-    if (positionByHand !== null) {
-      pace.jumpTo(positionByHand, now);
-      if (phase === 'ended') {
+    const placeByHand = words.placeByHand(now);
+    if (placeByHand !== null) {
+      pace.jumpTo(placeByHand.position, now);
+      if (phase === 'ended' && placeByHand.hasMoved) {
         // The next run starts where the person has put the words.
         backToReady();
       }
     }
     if (phase === 'countdown') {
       showCountdown(now);
-    } else if ((phase === 'running' || phase === 'after_words') && positionByHand === null) {
+    } else if ((phase === 'running' || phase === 'after_words') && placeByHand === null) {
       words.moveTo(pace.position(now));
       noticeLastWord(pace.isAtEnd(now));
     }
