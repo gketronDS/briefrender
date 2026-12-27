@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import ts from 'typescript';
-import { fontAddress, loadPageFiles } from './page-files.ts';
+import { fontAddress, loadEditorHtml, loadPageFiles } from './page-files.ts';
 
 const files = await loadPageFiles();
 const scripts = [...files].filter(([, file]) => file.contentType.startsWith('text/javascript'));
@@ -34,5 +34,24 @@ test('the code that places everything in a frame is served as it is in the repos
 test('the fonts of the slides and of the captions are served', () => {
   for (const name of ['Inter-SemiBold.otf', 'LiberationSans-Regular.ttf', 'Carlito-Bold.ttf']) {
     assert.match(files.get(fontAddress(name))?.contentType ?? '', /^font\//, name);
+  }
+});
+
+test('every style, script and font that the page and its styles name is served', async () => {
+  const html = String((await loadEditorHtml('token', '')).content);
+  const styles = [...files].filter(([, file]) => file.contentType.startsWith('text/css')).map(([, file]) => String(file.content));
+  const inPage = [...html.matchAll(/(?:href|src)="([^"]+)"/g)];
+  const inStyles = styles.flatMap((style) => [...style.matchAll(/url\('([^']+)'\)/g)]);
+  assert.ok(inPage.length > 0 && inStyles.length > 0);
+  for (const [, address = ''] of [...inPage, ...inStyles]) {
+    assert.ok(files.has(address), address);
+  }
+});
+
+test('only the web app has a way back to all projects', async () => {
+  for (const [prefix, linkCount] of [['', 0], ['/projects/1f2e', 2]] as const) {
+    const html = String((await loadEditorHtml('token', prefix)).content);
+    assert.equal(html.match(/<a [^>]*href="\/"/g)?.length ?? 0, linkCount);
+    assert.ok(!html.includes('{{'));
   }
 });

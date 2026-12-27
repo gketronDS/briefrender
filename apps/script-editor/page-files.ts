@@ -12,7 +12,7 @@ import { DRAWING_FONT_FOLDER } from '../../packages/render/src/slide/drawing-fon
 import { measuredFaces } from '../../packages/render/src/slide/text-fit.ts';
 
 const PAGE_FOLDER = fileURLToPath(new URL('./page/', import.meta.url));
-const PAGE_SCRIPTS = ['leftover-text.ts', 'main.ts', 'make-element.ts', 'plan-changes.ts', 'press-guard.ts', 'scene-block.ts', 'scene-list.ts', 'server-calls.ts', 'slide-picture.ts', 'voice-panel.ts'];
+const PAGE_SCRIPTS = ['inspector.ts', 'leftover-text.ts', 'main.ts', 'make-element.ts', 'plan-changes.ts', 'press-guard.ts', 'scene-block.ts', 'scene-captions.ts', 'scene-list.ts', 'scene-selection.ts', 'scene-strip.ts', 'scene-times.ts', 'server-calls.ts', 'slide-picture.ts', 'voice-panel.ts', 'workbench.ts'];
 const PLAYER_SCRIPTS = ['frame-painter.ts', 'newest-answer.ts', 'playback.ts', 'player-clock.ts', 'player-elements.ts', 'player.ts', 'scene-media.ts', 'scene-window.ts', 'slide-canvas.ts', 'sound-start.ts', 'web-sound.ts'];
 // The code that decides what a frame of the video shows. The browser runs it too, under its path in
 // this repository, so that a page file imports it by the same relative path here and there. None of
@@ -28,7 +28,13 @@ const SHARED_SCRIPTS = [
 const TOKEN_PLACE = '{{token}}';
 const PREFIX_PLACE = '{{prefix}}';
 const ALL_VIDEOS_PLACE = '{{all-videos}}';
-const ALL_VIDEOS_LINK = '<a class="all-videos" href="/">All videos</a>';
+const BACK_PLACE = '{{back}}';
+const ALL_VIDEOS_LINK = '<a class="button" href="/">All projects</a>';
+// The same link for a narrow window, which has no side panel.
+const BACK_LINK = '<a class="button back" href="/" aria-label="All projects">‹</a>';
+// The web app keeps this font. It has the same address there, so there is one copy of it.
+const TITLE_FONT = 'source-serif-4-latin-600-normal.woff2';
+const TITLE_FONT_FOLDER = fileURLToPath(new URL('../web/client/fonts/', import.meta.url));
 
 export interface PageFile {
   contentType: string;
@@ -67,6 +73,7 @@ export async function loadEditorHtml(token: string, prefix: string): Promise<Pag
   const content = html
     .replace(TOKEN_PLACE, token)
     .replace(PREFIX_PLACE, prefix)
+    .replace(BACK_PLACE, prefix === '' ? '' : BACK_LINK)
     .replace(ALL_VIDEOS_PLACE, prefix === '' ? '' : ALL_VIDEOS_LINK);
   return { contentType: 'text/html; charset=utf-8', content };
 }
@@ -74,7 +81,7 @@ export async function loadEditorHtml(token: string, prefix: string): Promise<Pag
 // By address: everything that is the same for every video.
 export async function loadPageFiles(): Promise<ReadonlyMap<string, PageFile>> {
   const files = new Map<string, PageFile>();
-  for (const name of ['page.css', 'player/player.css']) {
+  for (const name of ['page.css', 'layout.css', 'player/player.css']) {
     files.set(`/page/${name}`, { contentType: 'text/css; charset=utf-8', content: await readFile(join(PAGE_FOLDER, name)) });
   }
   files.set('/page/icon.svg', { contentType: 'image/svg+xml', content: await readFile(join(PAGE_FOLDER, 'icon.svg')) });
@@ -89,5 +96,6 @@ export async function loadPageFiles(): Promise<ReadonlyMap<string, PageFile>> {
     const contentType = fileName.endsWith('.otf') ? 'font/otf' : 'font/ttf';
     files.set(fontAddress(fileName), { contentType, content: await readFile(join(DRAWING_FONT_FOLDER, fileName)) });
   }
+  files.set(`/app/fonts/${TITLE_FONT}`, { contentType: 'font/woff2', content: await readFile(join(TITLE_FONT_FOLDER, TITLE_FONT)) });
   return files;
 }

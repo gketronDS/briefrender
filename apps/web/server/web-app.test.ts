@@ -107,7 +107,7 @@ test('a video is read, saved, checked, played and heard under its own address', 
   const prefix = await app.prefixOf('one');
   const page = await (await app.get(`${prefix}/`)).text();
   assert.ok(page.includes(`<meta name="script-prefix" content="${prefix}">`));
-  assert.ok(page.includes('<a class="all-videos" href="/">All videos</a>'));
+  assert.ok(page.includes('<a class="button" href="/">All projects</a>'));
 
   const editor = await app.open('one');
   const view = await editor.view();

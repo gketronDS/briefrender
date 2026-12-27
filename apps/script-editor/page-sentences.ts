@@ -6,10 +6,10 @@ import { LONG_TEXT, printableLine, quoted } from '../../packages/contracts/src/p
 const PAGE_ADVICE: [commandSays: string, pageSays: string][] = [
   ['Run without --confirm-cost and confirm the digest it prints.', 'Use “Show scenes and cost” again.'],
   ['run the command again without --confirm-cost to see what is left', 'use “Show scenes and cost” again to see what is left'],
-  ['run the voice command again, or render with --no-voice', 'use “Remake voice” below'],
+  ['run the voice command again, or render with --no-voice', 'use “Remake voice” under “Narration”'],
   ['run the command again', 'use “Show scenes and cost” again'],
   ['render with --no-voice, or ', ''],
-  ['run voice again', 'use “Remake voice” below'],
+  ['run voice again', 'use “Remake voice” under “Narration”'],
   ['run check again', 'use “Check” again'],
 ];
 
