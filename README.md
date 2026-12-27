@@ -81,10 +81,12 @@ This turns the `deck.json` that step 1 wrote into `plan.json`: the scenes of the
 
 ```
 npm run cli -- plan <folder> (--preview | --stand-in | --confirm-cost <digest>)
-    [--annotate-model <id>] [--outline-model <id>] [--narration-model <id>]
+    [--annotate-model <id>] [--outline-model <id>] [--narration-model <id>] [--no-tracking]
 ```
 
 `<folder>` is the folder step 1 wrote. The command reads `deck.json` from it and writes `plan.json`, `plan-cost.json`, `plan-cost-history.jsonl` (real runs only) and the reply cache `model-replies/` into it, so the plan's paths to the deck's pictures stay valid. The plan id is `plan_<deck id>`.
+
+Each run is tracked (models, tokens, cost, times; not the deck's text) on a [Langfuse](https://langfuse.com) server of your own, and nowhere else. Until you set one up, nothing is recorded. Turn it off with `--no-tracking` or `BRIEFRENDER_TRACKING=off`; see [docs/tracing-with-langfuse.md](docs/tracing-with-langfuse.md).
 
 ### The three modes
 

@@ -1,83 +1,115 @@
-# Trace planning runs with your own Langfuse
+# Tracking of plan runs
 
-The `plan` command can record each run in [Langfuse](https://langfuse.com), an open-source tool for looking at model requests. A trace shows the four planning steps (annotate, outline, narrate, assemble) and, under each step, the model requests it made: which model, how many tokens, what it cost, how long it took and whether it failed.
+The `plan` command keeps a record ("trace") of each run in [Langfuse](https://langfuse.com), an open-source tool for looking at model requests. A trace shows the four planning steps and, under each step, the model requests it made: which model, how many tokens, what it cost, how long it took and whether it failed.
 
-Tracing is off unless you turn it on, and there is no default server. Traces go to the address you name and nowhere else.
+Tracking is on by default, and it goes to a Langfuse server of your own: this machine (`http://localhost:3000`), unless you name another address. Nothing goes to Briefrender's authors, and nothing goes to Langfuse's cloud unless you allow that on purpose. If you have not set up a server, nothing is recorded or sent; the run goes on and prints one line that says so.
 
-## 1. Start a Langfuse server
+## Turn it off
 
-Follow the "Self-hosting" section of Langfuse's own documentation; its Docker Compose guide is the one for a single machine. The steps are not copied here because they change between versions. Use a current version, because traces are sent to its OpenTelemetry endpoint (`/api/public/otel`), which old versions do not have.
-
-## 2. Create a project and its keys
-
-Open your server in a browser, sign up, and create an organization and a project. In the project's settings, create API keys. You get a public key and a secret key. Treat the secret key like a password: keep it out of the repository and out of chat messages.
-
-## 3. Set the variables
-
-| Variable | Needed | Meaning |
-| --- | --- | --- |
-| `BRIEFRENDER_TRACING` | yes | `langfuse` turns tracing on. Unset or empty means off. |
-| `LANGFUSE_BASE_URL` | yes | The address of your server, for example `http://localhost:3000`. |
-| `LANGFUSE_PUBLIC_KEY` | yes | The project's public key. |
-| `LANGFUSE_SECRET_KEY` | yes | The project's secret key. |
-| `BRIEFRENDER_TRACE_CONTENT` | no | `1` also sends the prompt and reply text. Any other value leaves it out. |
-| `BRIEFRENDER_TRACING_ALLOW_CLOUD` | no | `1` allows an address at `langfuse.com`. Without it such an address is refused. |
-
-If the server is on another machine, use an `https://` address: over `http://` the keys and the traces travel unencrypted.
-
-## 4. Run the free stand-in and find the trace
-
-The stand-in needs no model key and costs nothing, so it is a good first test:
+For one run, add `--no-tracking`:
 
 ```
-export BRIEFRENDER_TRACING=langfuse
-export LANGFUSE_BASE_URL=http://localhost:3000
-export LANGFUSE_PUBLIC_KEY=...
-export LANGFUSE_SECRET_KEY=...
-npm run cli -- plan path/to/output-folder --stand-in
+npm run cli -- plan path/to/output-folder --stand-in --no-tracking
 ```
 
-The first line printed says where the traces go and whether they carry text:
+For good, set `BRIEFRENDER_TRACKING=off` in your environment. `0`, `false` and `no` mean the same, in capitals or not. `DO_NOT_TRACK=1`, which many programs share, works too.
 
-```
-Tracing this run to http://localhost:3000 (prompt and reply text are not included).
-```
+Turned off means that no Langfuse library is loaded, no connection is made and the other tracking settings are not even checked. If one setting says off and another says on, off wins. A value of `BRIEFRENDER_TRACKING` that is not understood stops the run with one sentence; it is never taken as on.
 
-In Langfuse, open the project and its list of traces. The newest one is named `briefrender.plan`. Inside it are the four steps, with the requests `briefrender.annotate`, `briefrender.outline` and `briefrender.narration` under them.
-
-A paid run (`--confirm-cost`) is traced the same way. `--preview` sends nothing and is not traced.
-
-## What is sent
+## What is recorded
 
 For each model request: the stage, its label (an element or scene id such as `el_1_2` or `scn_02`), which gateway answered (`anthropic` or `free-stand-in`), the model, the output token limit, the tokens used, the cost in dollars, whether the reply came from the cache, whether it worked, the error code if it did not, and the start and end times. Element ids are sent as labels even when the text is not, so if you write a `deck.json` by hand, do not put words you want to keep private in its ids.
 
 For each step: its name, its times, the error code if it failed, and LangGraph's own labels for the step.
 
-A reply from the cache is shown with the tokens it used when it was first fetched, and a cost of 0.
+A reply from the cache is shown with the tokens it used when it was first fetched, and a cost of 0. `--preview` sends nothing and is not recorded.
 
-## What is not sent
+## What is not recorded
 
 - The deck, the plan, the prompts and the replies, unless you set `BRIEFRENDER_TRACE_CONTENT=1`.
 - Error messages. Only the code is sent, because a message can quote the deck.
 - Your model provider's key.
 
-## Turning the text on
+With `BRIEFRENDER_TRACE_CONTENT=1` each request's full prompt and reply are recorded as well. The prompts contain the deck's text, so everyone who can open the Langfuse project can then read the deck. The steps never carry text; look at the requests under them.
 
-Set `BRIEFRENDER_TRACE_CONTENT=1` to see each request's full prompt and reply in Langfuse. The prompts contain the deck's text, so everyone who can open the Langfuse project can then read the deck. The steps never carry text; look at the requests under them.
+## Set up your own server
+
+The folder `infra/langfuse` starts a Langfuse server on this machine with Docker Compose.
+
+**It has not been started yet.** The tests check the files, and `docker compose config` accepts them, but nobody has run these containers. If one does not start, `docker compose logs` in that folder says why.
+
+1. Install Docker with Docker Compose. Langfuse and its databases want at least 4 CPU cores, 16 GB of memory and 100 GB of disk, says Langfuse.
+2. Make the passwords and keys. This is done once and overwrites nothing:
+
+   ```
+   node infra/langfuse/make-env.ts
+   ```
+
+   It writes two files that Git ignores and only you can read: `infra/langfuse/.env` for the server and `infra/langfuse/.env.cli` for the `plan` command. It shows no secret. Treat both files like passwords.
+3. Start the server. The first start downloads the images and takes a few minutes:
+
+   ```
+   cd infra/langfuse
+   docker compose up -d
+   ```
+
+   Langfuse creates the project "Briefrender", its keys and your sign-in by itself.
+4. Go back to the repository's folder and make a free run that reads the keys from the file:
+
+   ```
+   node --env-file=infra/langfuse/.env.cli apps/cli/src/main.ts plan path/to/output-folder --stand-in
+   ```
+
+   This is `npm run cli -- plan …` with the file loaded first. The keys reach this one command only, and do not end up in your shell's history. A variable that is already set in your shell wins over the file. A real run (`--confirm-cost`) is recorded the same way.
+5. Open <http://localhost:3000> and sign in as `owner@example.com`. The password is `LANGFUSE_INIT_USER_PASSWORD` in `infra/langfuse/.env`. The newest trace is named `briefrender.plan`; inside it are the steps annotate, outline, narrate and assemble, with the requests under them.
+
+The first line the run prints says where the trace goes and whether it carries text:
+
+```
+Tracing this run to http://localhost:3000 (prompt and reply text are not included). To run without tracking, add --no-tracking or set BRIEFRENDER_TRACKING=off.
+```
+
+`docker compose down` in `infra/langfuse` stops the server and keeps the traces. `docker compose down --volumes` deletes them all. The databases keep the passwords of their first start, so if you want new ones, delete the volumes and both `.env` files together.
+
+The server can be reached from this machine only, and its telemetry is off. Its web page still asks langfuse.com whether a newer version exists, sending the version number; Langfuse has no setting for that.
+
+The compose file is based on Langfuse's own (version 4.105.0, MIT licence, see `infra/langfuse/LICENSE-langfuse`). Its first lines list what was changed.
+
+### Use a server you already have
+
+Create a project and API keys in it, then set the three `LANGFUSE_…` variables below. If the server is on another machine, use an `https://` address: over `http://` the keys and the traces travel unencrypted. If its certificate comes from your own authority, name that authority's file in `NODE_EXTRA_CA_CERTS`. Use a current version of Langfuse, because traces are sent to its OpenTelemetry endpoint (`/api/public/otel`), which old versions do not have.
+
+## All the settings
+
+| Variable | Meaning |
+| --- | --- |
+| `BRIEFRENDER_TRACKING` | `off` turns tracking off. Unset means on. |
+| `DO_NOT_TRACK` | `1` turns tracking off. |
+| `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` | The project's keys. With neither set, nothing is recorded. |
+| `LANGFUSE_BASE_URL` | The address of your server. Unset means `http://localhost:3000`. |
+| `BRIEFRENDER_TRACE_CONTENT` | `1` also records the prompt and reply text. Any other value leaves it out. |
+| `BRIEFRENDER_TRACING_ALLOW_CLOUD` | `1` allows an address at `langfuse.com`. Without it such an address is refused. |
 
 ## When something is wrong
 
-A run that asks for tracing with a setting missing or not usable is refused before it starts, with one sentence that says which one.
-
-Once a run has started, tracing cannot make it fail, and it writes the same `plan.json` as an untraced run. The traces are sent while the run goes on and once more at the end. After Ctrl-C this last delivery happens only for a paid run, where what was still in progress is marked "The run ended before this finished."; a stand-in run stops at once, and traces it had not sent yet are lost. If that last delivery fails, the command prints one line and exits as it would have:
+With no keys set, the run is not recorded and says so:
 
 ```
-The traces could not be sent to http://localhost:3000 (HTTP 401). The run itself is not affected.
+Nothing is recorded about this run: no tracking server is set up. docs/tracing-with-langfuse.md shows how to set up your own. To turn tracking off, add --no-tracking or set BRIEFRENDER_TRACKING=off.
 ```
 
-`HTTP 401` means the server did not accept the keys. "The server could not be reached" means no connection was made; "the batch could not be delivered" means the server was there but did not take the traces. A server that cannot be reached holds up the end of the command for at most 10 seconds.
+A setup that was begun but cannot work is refused before anything is sent, with one sentence: one key without the other, an address that is not a plain `http://` or `https://` one, or an address in Langfuse's cloud.
 
-LangSmith is a different service, run by a third party. The command still refuses to plan while a LangSmith tracing variable is set; Langfuse tracing does not use those variables.
+Once a run has started, tracking cannot make it fail, and it writes the same `plan.json` as a run without tracking. Traces are sent while the run goes on and once more at the end. After Ctrl-C this last delivery happens only for a paid run, where what was still in progress is marked "The run ended before this finished."; a stand-in run stops at once, and what it had not sent yet is lost. If anything was lost, at any point of the run, the command prints one line at the end and exits as it would have:
+
+```
+The trace of this run could not be sent to http://localhost:3000 (HTTP 401). The run itself is not affected.
+The trace of this run is incomplete: 2 of its 16 records could not be sent to http://localhost:3000 (HTTP 503). The run itself is not affected.
+```
+
+A record is one step or one request. `HTTP 401` means the server did not accept the keys. "The server could not be reached" means no connection was made; "the batch could not be delivered" means the server was there but did not take the traces. A server that does not answer holds up the end of the command for at most 10 seconds.
+
+LangSmith is a different service, run by a third party. The command refuses to plan while a LangSmith tracing variable is set; Langfuse does not use those variables.
 
 ## Not built yet
 
