@@ -2,8 +2,9 @@
 // server of the test's own on this machine. Only the free stand-in is used.
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -17,6 +18,7 @@ import { runPlanCommand } from './plan-command.ts';
 
 const MAIN = fileURLToPath(new URL('./main.ts', import.meta.url));
 const REFUSE_LANGFUSE = new URL('../../orchestrator/gateway/testing/refuse-langfuse.ts', import.meta.url).href;
+const NO_SUCH_FOLDER = join(tmpdir(), `briefrender-missing-${randomUUID()}`);
 const KEYS = { LANGFUSE_PUBLIC_KEY: 'public-not-real', LANGFUSE_SECRET_KEY: 'secret-not-real' };
 
 async function deckFolder(t: TestContext): Promise<string> {
@@ -79,18 +81,28 @@ async function runHere(folder: string, env: Record<string, string>) {
   return { exitCode, stdout, stderr, traceProblem: await flushTracing() };
 }
 
-for (const [name, flags, optOut] of [
-  ['--no-tracking', ['--no-tracking'], {}],
-  ['--no-tracking with a value that is not understood', ['--no-tracking'], { BRIEFRENDER_TRACKING: 'offf' }],
-  ['BRIEFRENDER_TRACKING=off', [], { BRIEFRENDER_TRACKING: 'off' }],
-  ['DO_NOT_TRACK=1', [], { DO_NOT_TRACK: '1' }],
+// A home folder in which this choice was made; undefined leaves it without any settings.
+async function homeWith(t: TestContext, settingsText?: string): Promise<string> {
+  const home = await mkdtemp(join(tmpdir(), 'briefrender-plan-home-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  if (settingsText !== undefined) {
+    await mkdir(join(home, '.config', 'briefrender'), { recursive: true });
+    await writeFile(join(home, '.config', 'briefrender', 'settings.json'), settingsText);
+  }
+  return home;
+}
+
+for (const [name, settingsText, variables] of [
+  ['tracking off', '{"tracking": "off"}', {}],
+  ['tracking off, with the old variable still set', '{"tracking": "off"}', { BRIEFRENDER_TRACKING: 'on' }],
+  ['DO_NOT_TRACK=1', '{"tracking": "on"}', { DO_NOT_TRACK: '1' }],
 ] as const) {
   test(`${name}: no library is loaded, nothing connects and nothing is said about tracking`, async (t) => {
     const folder = await deckFolder(t);
     const server = await startServer(t);
-    const env = { ...KEYS, LANGFUSE_BASE_URL: server.address, ...optOut };
+    const env = { HOME: await homeWith(t, settingsText), ...KEYS, LANGFUSE_BASE_URL: server.address, ...variables };
 
-    const run = await runWithoutLibraries([folder, '--stand-in', ...flags], env);
+    const run = await runWithoutLibraries([folder, '--stand-in'], env);
 
     assert.equal(run.exitCode, 0, run.stderr);
     assert.ok(existsSync(join(folder, 'plan.json')));
@@ -101,18 +113,39 @@ for (const [name, flags, optOut] of [
 
 test('an opt-out also silences settings that would be refused', async (t) => {
   const folder = await deckFolder(t);
-  const env = { LANGFUSE_BASE_URL: 'not an address', LANGFUSE_SECRET_KEY: 'secret-not-real' };
-  const run = await runWithoutLibraries([folder, '--stand-in', '--no-tracking'], env);
+  const env = { HOME: await homeWith(t, '{"tracking": "off"}'), LANGFUSE_BASE_URL: 'not an address', LANGFUSE_SECRET_KEY: 'secret-not-real' };
+  const run = await runWithoutLibraries([folder, '--stand-in'], env);
   assert.equal(run.exitCode, 0, run.stderr);
   assert.equal(run.stderr, '');
 });
+
+for (const [name, settingsText, variables, sentence] of [
+  ['a damaged settings file', '{"tracking": "off"', {}, /^Cannot tell whether you turned tracking off: .*settings\.json is not a JSON object\. .*npm run cli -- tracking off \(or on\)\n$/],
+  ['the old BRIEFRENDER_TRACKING=off', undefined, { BRIEFRENDER_TRACKING: 'off' }, /^BRIEFRENDER_TRACKING is no longer used: .*npm run cli -- tracking off\n$/],
+  ['no home folder', undefined, { HOME: '' }, /^Cannot tell whether you turned tracking off: neither HOME .*\n$/],
+  ['a home folder that does not exist', undefined, { HOME: NO_SUCH_FOLDER }, /^Cannot tell whether you turned tracking off: HOME names a folder that does not exist .*\n$/],
+] as const) {
+  test(`${name}: the run stops before anything is sent or written`, async (t) => {
+    const folder = await deckFolder(t);
+    const server = await startServer(t);
+    const env = { HOME: await homeWith(t, settingsText), ...KEYS, LANGFUSE_BASE_URL: server.address, ...variables };
+
+    const run = await runWithoutLibraries([folder, '--stand-in'], env);
+
+    assert.equal(run.exitCode, 1);
+    assert.equal(run.stdout, '');
+    assert.match(run.stderr, sentence);
+    assert.equal(server.connectionCount(), 0);
+    assert.equal(existsSync(join(folder, 'plan.json')), false);
+  });
+}
 
 test('with nothing set up the plan is written, one line says nothing is recorded, and no library is loaded', async (t) => {
   const folder = await deckFolder(t);
   const server = await startServer(t);
 
   // An address alone is not a setup: without keys there is nobody to send to.
-  const environments: Record<string, string>[] = [{}, { LANGFUSE_BASE_URL: server.address }];
+  const environments: Record<string, string>[] = [{}, { HOME: NO_SUCH_FOLDER }, { LANGFUSE_BASE_URL: server.address }];
   for (const env of environments) {
     const run = await runWithoutLibraries([folder, '--stand-in'], env);
     assert.equal(run.exitCode, 0, run.stderr);
@@ -128,7 +161,7 @@ test('with both keys the run is tracked without being asked, and the traces reac
   const folder = await deckFolder(t);
   const server = await startServer(t);
 
-  const run = await runHere(folder, { ...KEYS, LANGFUSE_BASE_URL: server.address });
+  const run = await runHere(folder, { HOME: await homeWith(t), ...KEYS, LANGFUSE_BASE_URL: server.address });
 
   assert.equal(run.exitCode, 0, run.stderr);
   assert.ok(run.stdout.startsWith(`Tracing this run to ${server.address} `), run.stdout);
@@ -136,7 +169,7 @@ test('with both keys the run is tracked without being asked, and the traces reac
   assert.deepEqual([...new Set(server.pathsAsked)], ['/api/public/otel/v1/traces']);
 
   // The check the opt-out tests rely on: a tracked run does need the libraries.
-  const blocked = await runWithoutLibraries([folder, '--stand-in'], { ...KEYS, LANGFUSE_BASE_URL: server.address });
+  const blocked = await runWithoutLibraries([folder, '--stand-in'], { HOME: await homeWith(t), ...KEYS, LANGFUSE_BASE_URL: server.address });
   assert.notEqual(blocked.exitCode, 0);
   assert.match(blocked.stderr, /must not be loaded by this run/);
 });
@@ -146,7 +179,7 @@ test('a server that is down costs one line; the plan is written regardless', asy
   const server = await startServer(t);
   await server.close();
 
-  const run = await runHere(folder, { ...KEYS, LANGFUSE_BASE_URL: server.address });
+  const run = await runHere(folder, { HOME: await homeWith(t), ...KEYS, LANGFUSE_BASE_URL: server.address });
 
   assert.equal(run.exitCode, 0, run.stderr);
   assert.ok(existsSync(join(folder, 'plan.json')));
