@@ -114,6 +114,14 @@ test('does not start reading checks when the allowance cannot cover them', async
   assert.equal(run.paths().length, 3);
 });
 
+test('reads a page of the list whose descriptions are very long', async () => {
+  // GitHub allows 65,536 characters each; together these are over the 5 MB of other replies.
+  const replies = Array.from({ length: 30 }, (_, index) => pullRequestReply(index + 1, { body: '\u{1F600}'.repeat(50_000) }));
+  const evidence = await collect(replies).evidence;
+  assert.equal(evidence.pull_requests.length, 30);
+  assert.ok(!JSON.stringify(evidence).includes('\u{1F600}'));
+});
+
 test('checks the allowance for named pull requests before reading the first', async () => {
   const repository = { json: { full_name: 'example-org/example-repo', default_branch: 'main' }, headers: { 'x-ratelimit-remaining': '59' } };
   const numbers = Array.from({ length: 10 }, (_, index) => index + 1);

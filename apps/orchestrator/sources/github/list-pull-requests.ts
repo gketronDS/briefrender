@@ -8,6 +8,11 @@ import { PULL_REQUESTS_PER_PAGE, parsePullRequestPage } from './read-pull-reques
 import type { PullRequestFacts } from './read-pull-request.ts';
 
 const MAX_PAGES = 10;
+// GitHub puts every description into the list and cannot be asked to leave them out. One holds
+// at most 65,536 characters of up to 4 bytes, so a page of 100 can take 26 MB, and more where
+// characters are escaped. The descriptions are dropped as soon as a page is read, and only one
+// page is read at a time.
+const MAX_PAGE_BYTES = 50_000_000;
 
 export type ListSelection = { kind: 'newest'; count: number } | ({ kind: 'window' } & TimeWindow);
 
@@ -29,7 +34,8 @@ export async function listPullRequests(client: GitHubClient, selection: ListSele
   const kept = new Map<number, PullRequestFacts>();
 
   for (let page = 1; page <= MAX_PAGES; page += 1) {
-    const raw = await client.get(`/pulls?state=all&sort=updated&direction=desc&per_page=${PULL_REQUESTS_PER_PAGE}&page=${page}`);
+    const path = `/pulls?state=all&sort=updated&direction=desc&per_page=${PULL_REQUESTS_PER_PAGE}&page=${page}`;
+    const raw = await client.get(path, undefined, MAX_PAGE_BYTES);
     const listed = parsePullRequestPage(raw);
     if (listed.length === 0) {
       return { pullRequests: [...kept.values()], complete: true };

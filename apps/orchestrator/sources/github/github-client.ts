@@ -35,8 +35,8 @@ export interface GitHubClientOptions {
 export interface GitHubClient {
   repository: RepositoryName;
   // `path` follows /repos/<owner>/<name>. `notFound` is what a 404 means there; by default
-  // that the repository does not exist.
-  get(path: string, notFound?: GitHubError): Promise<unknown>;
+  // that the repository does not exist. A longer reply than `maxBytes` is refused.
+  get(path: string, notFound?: GitHubError, maxBytes?: number): Promise<unknown>;
   requestCount(): number;
   // Says that up to `count` more requests are coming, on top of those planned before and not
   // sent yet. Throws when GitHub's last reply said that fewer than all of these are left.
@@ -84,7 +84,7 @@ export function createGitHubClient(options: GitHubClientOptions): GitHubClient {
   let allowance: RequestAllowance | null = null;
   let plannedCount = 0;
 
-  async function fetchText(url: string, signal: AbortSignal, notFound: GitHubError): Promise<string> {
+  async function fetchText(url: string, signal: AbortSignal, notFound: GitHubError, maxBytes: number): Promise<string> {
     const response = await sendRequest(url, { method: 'GET', headers, redirect: 'manual', signal });
     allowance = readAllowance(response.headers) ?? allowance;
     plannedCount = Math.max(0, plannedCount - 1);
@@ -92,12 +92,12 @@ export function createGitHubClient(options: GitHubClientOptions): GitHubClient {
       const bodyText = await readRefusalText(response);
       throw refusalForStatus(response, { repository, hasToken, notFound, bodyText });
     }
-    return readBoundedText(response, MAX_REPLY_BYTES);
+    return readBoundedText(response, maxBytes);
   }
 
   // Runs one request under its time limit. The race makes the limit hold even while waiting
   // for something that ignores the abort signal.
-  async function fetchTextInTime(url: string, notFound: GitHubError): Promise<string> {
+  async function fetchTextInTime(url: string, notFound: GitHubError, maxBytes: number): Promise<string> {
     const timeLeftMs = deadline - performance.now();
     if (timeLeftMs <= 0) {
       throw tookTooLong(limits.totalTimeMs);
@@ -113,7 +113,7 @@ export function createGitHubClient(options: GitHubClientOptions): GitHubClient {
     inFlight.add(controller);
     requestCount += 1;
     try {
-      return await Promise.race([fetchText(url, controller.signal, notFound), aborted]);
+      return await Promise.race([fetchText(url, controller.signal, notFound, maxBytes), aborted]);
     } catch (error) {
       if (controller.signal.aborted) throw controller.signal.reason;
       if (error instanceof GitHubError) throw error;
@@ -128,11 +128,11 @@ export function createGitHubClient(options: GitHubClientOptions): GitHubClient {
   return {
     repository,
 
-    async get(path, notFound = repositoryNotFound(repository, hasToken)) {
+    async get(path, notFound = repositoryNotFound(repository, hasToken), maxBytes = MAX_REPLY_BYTES) {
       if (stopped) {
         throw networkError();
       }
-      const text = await fetchTextInTime(`${API_BASE}/repos/${owner}/${name}${path}`, notFound);
+      const text = await fetchTextInTime(`${API_BASE}/repos/${owner}/${name}${path}`, notFound, maxBytes);
       try {
         return JSON.parse(text) as unknown;
       } catch {
