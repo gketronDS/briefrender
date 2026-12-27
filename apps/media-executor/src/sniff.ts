@@ -45,7 +45,7 @@ function looksLikePdf(bytes: Uint8Array): boolean {
 // A JSON object (after leading whitespace) that is either named `.ipynb` or
 // mentions both `"nbformat"` and `"cells"` near the start.
 function looksLikeNotebook(bytes: Uint8Array, filename: string): boolean {
-  if (firstNonWhitespaceByte(bytes) !== OPENING_BRACE) {
+  if (firstNonWhitespaceByte(withoutByteOrderMark(bytes)) !== OPENING_BRACE) {
     return false;
   }
   if (filename.toLowerCase().endsWith('.ipynb')) {
@@ -53,6 +53,11 @@ function looksLikeNotebook(bytes: Uint8Array, filename: string): boolean {
   }
   const head = asLatin1(bytes.subarray(0, NOTEBOOK_SCAN_BYTES));
   return head.includes('"nbformat"') && head.includes('"cells"');
+}
+
+// Some Windows editors put these three bytes in front of a UTF-8 text.
+function withoutByteOrderMark(bytes: Uint8Array): Uint8Array {
+  return startsWithAscii(bytes, '\xef\xbb\xbf') ? bytes.subarray(3) : bytes;
 }
 
 // Only the central directory is read: names, no entry data. Names are taken
