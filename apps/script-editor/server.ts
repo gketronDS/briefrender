@@ -184,7 +184,7 @@ export async function startScriptServer(options: ScriptServerOptions): Promise<S
   type ChangeReply = { ok: true } | Refusal;
   const changes: ReadonlyMap<string, (body: unknown) => Promise<ChangeReply>> = new Map([
     ['/api/save', (body: unknown) => changePlan(() => saveNarration(folder, body))],
-    ['/api/check', () => changePlan(() => checkNarration(folder))],
+    ['/api/check', (body: unknown) => changePlan(() => checkNarration(folder, body))],
     ['/api/voice/preview', (body: unknown) => previewPaidVoice(voiceContext, body)],
     ['/api/voice/send', (body: unknown) => startVoiceRun(() => preparePaidVoice(voiceContext, body))],
     ['/api/voice/free', (body: unknown) => startVoiceRun(() => prepareFreeVoice(voiceContext, body, voiceSetup.freeDrivers))],

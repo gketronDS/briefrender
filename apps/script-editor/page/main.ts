@@ -189,10 +189,11 @@ function savedPlan(): string | null {
 }
 
 async function check(): Promise<void> {
-  if (savedPlan() === null) {
+  const fingerprint = savedPlan();
+  if (fingerprint === null) {
     return;
   }
-  await work('Checking…', async () => showReply(await checkScenes(), () => 'Checked. Read what was compared and what was not.'));
+  await work('Checking…', async () => showReply(await checkScenes({ base_fingerprint: fingerprint }), () => 'Checked. Read what was compared and what was not.'));
 }
 
 const voicePanel = makeVoicePanel({

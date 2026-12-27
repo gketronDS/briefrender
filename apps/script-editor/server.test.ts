@@ -234,6 +234,31 @@ test('a save is refused while another command holds the plan', async (t) => {
   assert.match(refused.text, /Another command is changing plan\.json/);
 });
 
+test('a check is refused while another command holds the plan, and leaves it as it was', async (t) => {
+  const folder = await copyOf(briefJob);
+  const editor = await openEditor(t, folder);
+  const { fingerprint } = await editor.view();
+  const before = await readFile(join(folder, 'plan.json'), 'utf8');
+  await writeFile(join(folder, 'plan.json.lock'), '1\n');
+  const refused = await editor.change('/api/check', { base_fingerprint: fingerprint });
+  assert.equal(refused.status, 422);
+  assert.match(refused.text, /Another command is changing plan\.json/);
+  assert.equal(await readFile(join(folder, 'plan.json'), 'utf8'), before);
+});
+
+test('a check of a plan that changed meanwhile is a conflict and writes nothing', async (t) => {
+  const folder = await copyOf(briefJob);
+  const editor = await openEditor(t, folder);
+  const { fingerprint } = await editor.view();
+  const plan = await readPlan(folder);
+  plan.scenes[0].narration.text = 'Theirs.';
+  await writeFile(join(folder, 'plan.json'), JSON.stringify(plan));
+  const refused = await editor.change('/api/check', { base_fingerprint: fingerprint });
+  assert.deepEqual([refused.status, JSON.parse(refused.text).reason], [409, 'conflict']);
+  assert.equal((await readPlan(folder)).fact_check, null);
+  assert.equal((await editor.change('/api/check', {})).status, 422);
+});
+
 test('of two saves at the same moment one is told to wait', async (t) => {
   const folder = await copyOf(markerJob);
   const editor = await openEditor(t, folder);
@@ -247,7 +272,7 @@ test('the check says what it did not compare, and a save clears it', async (t) =
   const folder = await copyOf(briefJob);
   const editor = await openEditor(t, folder);
   assert.ok((await editor.view()).scenes.every((scene) => scene.check.result === 'not_checked'));
-  const checked = JSON.parse((await editor.change('/api/check', {})).text);
+  const checked = JSON.parse((await editor.change('/api/check', { base_fingerprint: (await editor.view()).fingerprint })).text);
   assert.equal(checked.ok, true, JSON.stringify(checked));
   const plan = await readPlan(folder);
   assert.ok(plan.fact_check.summary.scenes_not_compared.length > 0);

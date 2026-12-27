@@ -108,6 +108,10 @@ export interface SaveRequest {
   scenes: { id: string; text: string }[];
 }
 
+export interface CheckRequest {
+  base_fingerprint: string;
+}
+
 export interface VoicePreviewRequest {
   base_fingerprint: string;
   voice: string;

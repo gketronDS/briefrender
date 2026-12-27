@@ -2,17 +2,14 @@
 // run stays in force: the folder's lock, an approval that works once, recordings that are kept.
 // Nothing about sending or approving is decided here.
 import { z } from 'zod';
-import { planFingerprint } from '../orchestrator/director/plan-fingerprint.ts';
 import { dollarsRoundedUp } from '../orchestrator/gateway/usage-ledger.ts';
 import type { CliIo } from '../cli/src/cli.ts';
-import { readPlanFile } from '../cli/src/edit-files.ts';
 import { ELEVENLABS_VOICE_ID, runVoiceCommand } from '../cli/src/voice-command.ts';
 import type { VoiceTools } from '../cli/src/voice-command.ts';
 import type { ShownPreview, VoiceEnvironment } from '../cli/src/voice-elevenlabs.ts';
-import { readRequest, refusal } from './plan-actions.ts';
+import { findOtherPlan, fingerprint, readRequest, refusal } from './plan-actions.ts';
 import type { FreeVoiceRequest, Refusal, VoicePreviewReply, VoicePreviewRequest, VoiceRunView, VoiceSendRequest } from './script-types.ts';
 
-const fingerprint = z.string().max(64);
 const voiceId = z.string().regex(ELEVENLABS_VOICE_ID, 'a voice id has 1 to 64 letters, digits, "-" or "_"');
 const model = z.string().max(100);
 
@@ -61,17 +58,6 @@ async function runCommand(context: VoiceContext, options: string[], io: { repeat
 // `--name=value`, because a voice id may start with '-'.
 function paidOptions({ voice, model: modelId }: VoicePreviewRequest): string[] {
   return ['--driver=elevenlabs', `--voice=${voice}`, `--model=${modelId}`];
-}
-
-// The command reads the words from the file. They must be the ones on the page: a person approves
-// what they see there.
-async function findOtherPlan(folder: string, expected: string): Promise<Refusal | null> {
-  const read = await readPlanFile(folder);
-  if (!read.ok) {
-    return refusal('refused', [read.issue.message]);
-  }
-  const isSamePlan = planFingerprint(read.value) === expected;
-  return isSamePlan ? null : refusal('conflict', ['plan.json was changed since this page read it. Nothing was sent.']);
 }
 
 export async function previewPaidVoice(context: VoiceContext, body: unknown): Promise<VoicePreviewReply> {
