@@ -11,16 +11,18 @@ import { printableSentence } from '../../packages/contracts/src/printable-text.t
 import type { CliIo } from '../cli/src/cli.ts';
 import type { InterruptSignal } from '../cli/src/plan-command.ts';
 import { fileSystemError } from '../cli/src/plan-files.ts';
-import type { VoiceTools } from '../cli/src/voice-command.ts';
 import type { VoiceEnvironment } from '../cli/src/voice-elevenlabs.ts';
 import { createJobFileList } from './job-file-list.ts';
 import { loadPageFiles } from './page-files.ts';
 import { sentencesForPage } from './page-sentences.ts';
 import { checkNarration, refusal, saveNarration } from './plan-actions.ts';
-import { findChangeProblem, findHostProblem, readJsonBody } from './request-guard.ts';
-import type { Refusal, ViewReply, VoiceRunView } from './script-types.ts';
+import { findChangeProblem, findHostProblem, JSON_TYPES, readJsonBody, RECORDING_TYPES } from './request-guard.ts';
+import type { GuardProblem } from './request-guard.ts';
+import type { Refusal, TakeSavedReply, ViewReply, VoiceRunView } from './script-types.ts';
 import { readScriptView } from './script-view.ts';
 import type { VoiceSetup } from './script-view.ts';
+import { clearTake, saveTake, useTake } from './take-actions.ts';
+import type { EditorTools, TakeContext } from './take-actions.ts';
 import { prepareFreeVoice, preparePaidVoice, previewPaidVoice } from './voice-actions.ts';
 import type { ReadyRun, VoiceContext } from './voice-actions.ts';
 
@@ -31,7 +33,7 @@ export interface ScriptServerOptions {
   voice: Omit<VoiceEnvironment, 'onInterrupt' | 'onPreview'>;
   terminal: CliIo;
   // The programs a test replaces.
-  tools?: VoiceTools;
+  tools?: EditorTools;
   // Whether this computer has the `say` program of macOS.
   hasSay: boolean;
 }
@@ -88,6 +90,9 @@ function sendReply(response: ServerResponse, reply: { ok: true } | Refusal): voi
   sendJson(response, reply.ok ? 200 : refusedStatus, reply);
 }
 
+// The one address whose body is not JSON but a recording.
+const RECORDING_ADDRESS = '/api/take';
+
 const BUSY = refusal('busy', ['The editor is still working on something else. Wait for it to end, then try again. Nothing was done.']);
 
 export async function startScriptServer(options: ScriptServerOptions): Promise<ScriptServerStart> {
@@ -117,6 +122,8 @@ export async function startScriptServer(options: ScriptServerOptions): Promise<S
   // For the scenes the page was last told about.
   let forPage = sentencesForPage([]);
   const voiceContext: VoiceContext = { folder, environment: { ...options.voice, onInterrupt }, tools: options.tools, terminal: options.terminal, forPage: (line) => forPage(line), latestPreview: null };
+
+  const takeContext: TakeContext = { folder, tools: options.tools };
 
   // The work that is going on, or null. It is set before anything is awaited, so of two requests
   // that arrive together only one gets to work: a double click cannot send twice.
@@ -153,6 +160,25 @@ export async function startScriptServer(options: ScriptServerOptions): Promise<S
   async function changePlan(change: () => Promise<{ notes: string[] } | Refusal>): Promise<ViewReply> {
     const done = await change();
     return 'ok' in done ? { ...done, messages: done.messages.map(forPage) } : currentView(done.notes);
+  }
+
+  // Within `alone` from the first byte: another change is refused before its recording is sent.
+  async function keepRecording(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    const reply = await alone(async (): Promise<TakeSavedReply | GuardProblem> => {
+      const saved = await saveTake(takeContext, request);
+      if ('status' in saved) {
+        return saved;
+      }
+      if ('ok' in saved) {
+        return { ...saved, messages: saved.messages.map(forPage) };
+      }
+      const shown = await currentView(saved.notes);
+      return shown.ok ? { ...shown, take: saved.take } : shown;
+    });
+    if ('status' in reply) {
+      return sendRefusal(response, reply.status, reply.message);
+    }
+    sendReply(response, reply);
   }
 
   // Starts the run and answers at once: it can last minutes, and a browser gives up on a request
@@ -192,6 +218,8 @@ export async function startScriptServer(options: ScriptServerOptions): Promise<S
   const changes: ReadonlyMap<string, (body: unknown) => Promise<ChangeReply>> = new Map([
     ['/api/save', (body: unknown) => changePlan(() => saveNarration(folder, body))],
     ['/api/check', (body: unknown) => changePlan(() => checkNarration(folder, body))],
+    ['/api/take/use', (body: unknown) => changePlan(() => useTake(takeContext, body))],
+    ['/api/take/clear', (body: unknown) => changePlan(() => clearTake(takeContext, body))],
     ['/api/voice/preview', (body: unknown) => previewPaidVoice(voiceContext, body)],
     ['/api/voice/send', (body: unknown) => startVoiceRun(() => preparePaidVoice(voiceContext, body))],
     ['/api/voice/free', (body: unknown) => startVoiceRun(() => prepareFreeVoice(voiceContext, body, voiceSetup.freeDrivers))],
@@ -211,9 +239,13 @@ export async function startScriptServer(options: ScriptServerOptions): Promise<S
   }
 
   async function answerChange(request: IncomingMessage, response: ServerResponse, path: string, host: string): Promise<void> {
-    const problem = findChangeProblem(request, host, token);
+    const isRecording = path === RECORDING_ADDRESS;
+    const problem = findChangeProblem(request, host, token, isRecording ? RECORDING_TYPES : JSON_TYPES);
     if (problem !== null) {
       return sendRefusal(response, problem.status, problem.message);
+    }
+    if (isRecording) {
+      return keepRecording(request, response);
     }
     const change = changes.get(path);
     if (change === undefined) {

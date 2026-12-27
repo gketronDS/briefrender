@@ -2,9 +2,9 @@
 import assert from 'node:assert/strict';
 import { request as httpRequest } from 'node:http';
 import type { TestContext } from 'node:test';
-import type { VoiceTools } from '../../cli/src/voice-command.ts';
 import type { VoiceEnvironment } from '../../cli/src/voice-elevenlabs.ts';
 import type { ScriptView, ViewReply } from '../script-types.ts';
+import type { EditorTools } from '../take-actions.ts';
 import { startScriptServer } from '../server.ts';
 import type { ScriptServer } from '../server.ts';
 
@@ -21,9 +21,11 @@ export interface EditorClient {
   // What the server wrote to the terminal so far.
   terminal: () => string;
   // Any request at all. node:http, because fetch does not let a caller choose Host or Origin.
-  send(method: string, path: string, headers?: Record<string, string>, body?: string): Promise<Answer>;
+  send(method: string, path: string, headers?: Record<string, string>, body?: string | Buffer): Promise<Answer>;
   // A change as the page sends it.
   change(path: string, body: unknown): Promise<Answer>;
+  // A recording as the page sends it. `change` replaces headers.
+  record(sceneId: string, body: string | Buffer, change?: Record<string, string>): Promise<Answer>;
   view(): Promise<ScriptView>;
 }
 
@@ -33,7 +35,7 @@ export const NO_NETWORK = (async () => {
 
 export interface EditorOptions {
   voice?: Partial<VoiceEnvironment>;
-  tools?: VoiceTools;
+  tools?: EditorTools;
   hasSay?: boolean;
 }
 
@@ -53,7 +55,7 @@ export async function openEditor(t: TestContext, folder: string, options: Editor
   t.after(() => server.close('SIGTERM'));
   const { origin, port } = new URL(server.address);
 
-  function send(method: string, path: string, headers: Record<string, string> = {}, body = ''): Promise<Answer> {
+  function send(method: string, path: string, headers: Record<string, string> = {}, body: string | Buffer = ''): Promise<Answer> {
     return new Promise((resolve, reject) => {
       const request = httpRequest({ host: '127.0.0.1', port, method, path, headers, agent: false }, (response) => {
         const chunks: Buffer[] = [];
@@ -68,6 +70,11 @@ export async function openEditor(t: TestContext, folder: string, options: Editor
 
   const html = (await send('GET', '/')).text;
   const token = /name="script-token" content="([0-9a-f]{64})"/.exec(html)?.[1] ?? assert.fail(html);
+  async function view(): Promise<ScriptView> {
+    const reply = JSON.parse(Buffer.from((await send('GET', '/api/script')).text, 'latin1').toString('utf8')) as ViewReply;
+    assert.ok(reply.ok, JSON.stringify(reply));
+    return reply.view;
+  }
   return {
     server,
     origin,
@@ -75,11 +82,11 @@ export async function openEditor(t: TestContext, folder: string, options: Editor
     terminal: () => printed,
     send,
     change: (path, body) => send('POST', path, { origin, 'x-script-token': token, 'content-type': 'application/json' }, JSON.stringify(body)),
-    view: async () => {
-      const reply = JSON.parse(Buffer.from((await send('GET', '/api/script')).text, 'latin1').toString('utf8')) as ViewReply;
-      assert.ok(reply.ok, JSON.stringify(reply));
-      return reply.view;
+    record: async (sceneId, body, change = {}) => {
+      const headers = { origin, 'x-script-token': token, 'content-type': 'audio/webm;codecs=opus', 'x-take-scene': sceneId, 'x-take-plan': (await view()).fingerprint };
+      return send('POST', '/api/take', { ...headers, ...change }, body);
     },
+    view,
   };
 }
 

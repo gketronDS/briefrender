@@ -67,10 +67,19 @@ test('a change without the token, the Origin or JSON is refused and changes noth
     [{ ...good, 'content-type': 'text/plain' }, 415],
     [{ ...good, 'content-type': 'application/x-www-form-urlencoded' }, 415],
   ];
-  for (const path of ['/api/save', '/api/check', '/api/voice/preview', '/api/voice/send', '/api/voice/free']) {
-    for (const [headers, status] of cases) {
+  const audio: [Record<string, string>, number] = [{ ...good, 'content-type': 'audio/webm' }, 415];
+  for (const path of ['/api/save', '/api/check', '/api/voice/preview', '/api/voice/send', '/api/voice/free', '/api/take/use', '/api/take/clear']) {
+    for (const [headers, status] of [...cases, audio]) {
       assert.equal((await editor.send('POST', path, headers, body)).status, status, `${path} ${JSON.stringify(headers)}`);
     }
+  }
+  // The address for recordings refuses the same, and JSON too.
+  for (const [headers, status] of cases) {
+    const type = status === 415 ? headers['content-type'] : 'audio/webm';
+    assert.equal((await editor.send('POST', '/api/take', { ...headers, 'content-type': type ?? '' }, body)).status, status, JSON.stringify(headers));
+  }
+  for (const type of ['application/json', 'audio/wav', 'audio/webmx', 'video/webm', '']) {
+    assert.equal((await editor.send('POST', '/api/take', { ...good, 'content-type': type }, body)).status, 415, type);
   }
   assert.equal((await editor.send('PUT', '/api/save', good, body)).status, 405);
   assert.equal(await readFile(join(folder, 'plan.json'), 'utf8'), before);
