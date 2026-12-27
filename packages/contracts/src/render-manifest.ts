@@ -1,14 +1,16 @@
 // The render manifest contract: everything a video shows, decided once, in whole frames.
 // The compiler (packages/render/src/compile-manifest.ts) writes it from deck.json and plan.json;
-// the export (and later the browser preview) only reads it.
+// the export and the script editor's player only read it.
 //
 // Unlike the Deck and VideoPlan contracts, every object here is `z.strictObject`: the manifest
 // is written and read only by this code, so an unknown key can only be a bug, never a field
 // from a newer writer that should survive a round trip.
 import { z } from 'zod';
+import { RENDER_FPS } from './render-fps.ts';
+
+export { RENDER_FPS };
 
 export const RENDER_MANIFEST_FORMAT = 'briefrender-render-manifest/1';
-export const RENDER_FPS = 30;
 // One scene's audio is at most this long.
 export const MAX_SCENE_AUDIO_MS = 120_000;
 

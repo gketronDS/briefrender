@@ -17,6 +17,7 @@ import { createJobFileList } from './job-file-list.ts';
 import { loadPageFiles } from './page-files.ts';
 import { sentencesForPage } from './page-sentences.ts';
 import { checkNarration, refusal, saveNarration } from './plan-actions.ts';
+import { readPlayerVideo } from './player-view.ts';
 import { findChangeProblem, findHostProblem, readJsonBody } from './request-guard.ts';
 import type { Refusal, ViewReply, VoiceRunView } from './script-types.ts';
 import { readScriptView } from './script-view.ts';
@@ -203,6 +204,9 @@ export async function startScriptServer(options: ScriptServerOptions): Promise<S
       response.writeHead(200, { 'content-type': pageFile.contentType }).end(pageFile.content);
     } else if (path === '/api/script') {
       sendReply(response, await currentView([]));
+    } else if (path === '/api/player') {
+      const read = await readPlayerVideo(folder, jobFiles);
+      sendReply(response, 'video' in read ? { ok: true, ...read } : refusal('refused', read.problems.map(forPage)));
     } else if (path === '/api/voice/run') {
       sendJson(response, 200, latestVoiceRun);
     } else if (!(await jobFiles.send(request, response, path))) {
