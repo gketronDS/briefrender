@@ -20,6 +20,7 @@ Who can reach what:
 
 - **Nobody can connect to the server from the internet**, because the app has no sign-in yet. You reach it through Amazon's own tunnel, after signing in to AWS. Opening it to customers over HTTPS is a later change that must wait for sign-in.
 - Only the server can reach the database, and only over an encrypted connection.
+- The app's container has the server's rights: the project files, the app's secrets and starting workers. FFmpeg and LibreOffice run in it too, so open only files you trust there until workers do that job.
 - A worker has no rights in AWS and no keys. It can still make HTTPS connections to the internet, because Fargate fetches the image that way; closing that takes paid private connections. Decide on this before strangers can upload.
 - No secret is in these files or in Terraform's state. The server reads each from Secrets Manager when the app starts.
 
@@ -31,7 +32,15 @@ Each step that says **costs money** or **creates** needs the owner's decision fi
 
 You need [Terraform](https://developer.hashicorp.com/terraform/install) 1.10 or later (or OpenTofu), the [AWS command line](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html), its [Session Manager plug-in](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html) and Docker.
 
-1. **By hand, in the browser.** Make a new AWS account for Briefrender, apart from any that runs another website. Turn on two-step sign-in for its root user, then set up IAM Identity Center and sign in with that from now on: `aws sso login`.
+1. **By hand, in the browser.** Make a new AWS account for Briefrender, apart from any that runs another website. Turn on two-step sign-in for its root user, then set up [IAM Identity Center](https://docs.aws.amazon.com/singlesignon/latest/userguide/getting-started.html): make a user for yourself, a permission set `AdministratorAccess`, and assign both to the account. Then connect the AWS command line. The first command asks for the address of your sign-in page, and the last one must show the new account's number:
+
+   ```
+   aws configure sso --profile briefrender
+   export AWS_PROFILE=briefrender
+   aws sts get-caller-identity
+   ```
+
+   Every new terminal needs the `export` line. When the sign-in has run out, run `aws sso login`.
 
 2. **Make the bucket for Terraform's state.** It creates one bucket. In the commands, replace `111122223333` with the account's number.
 
@@ -73,6 +82,13 @@ You need [Terraform](https://developer.hashicorp.com/terraform/install) 1.10 or 
    terraform apply
    ```
 
+   Then check that an alert really arrives. This makes pretend findings, and an email should follow within some minutes:
+
+   ```
+   aws guardduty create-sample-findings --region us-west-2 --finding-types Recon:EC2/PortProbeUnprotectedPort Backdoor:EC2/DenialOfService.Tcp \
+     --detector-id "$(aws guardduty list-detectors --region us-west-2 --query 'DetectorIds[0]' --output text)"
+   ```
+
 5. **Send the image**, from the repository's root. It must be built for ARM, which a Mac with an Apple processor does by itself. Use a new tag each time, because a tag can never be changed.
 
    ```
@@ -86,7 +102,7 @@ You need [Terraform](https://developer.hashicorp.com/terraform/install) 1.10 or 
 
    ```
    cd infra/aws/environment
-   terraform init -backend-config=../state.config
+   terraform init -backend-config=../state.config -backend-config="key=staging.tfstate"
    terraform apply
    ```
 
@@ -97,6 +113,13 @@ You need [Terraform](https://developer.hashicorp.com/terraform/install) 1.10 or 
    ```
 
 The server starts the `app` command, so the image must be built from a version that has it.
+
+8. **Make a first video.** The page's own advice is for a computer with the repository on it. On the server, connect with `aws ssm start-session --region us-west-2 --target <server id>` and run:
+
+   ```
+   sudo docker exec briefrender-app node apps/cli/src/main.ts brief apps/media-executor/src/brief-deck/samples/week-of-pull-requests.brief.json --out /videos/first
+   sudo docker exec briefrender-app node apps/cli/src/main.ts plan /videos/first --stand-in --no-tracking
+   ```
 
 ## Later
 
@@ -109,9 +132,9 @@ aws ssm send-command --region us-west-2 --instance-ids "$(terraform output -raw 
 
 **A secret setting.** Put its name in `terraform.tfvars`, for example `app_secret_names = ["DATABASE_URL"]`, and apply. This replaces the server. Then type the value into Secrets Manager in the browser, so that it is in no file and not in your terminal's history. The app starts once every secret has a value. For the database, use a user made for the app and never the administrator, and end the address with `?sslmode=verify-full`.
 
-**When it does not start.** Connect with `aws ssm start-session --target <server id>`. `journalctl -u briefrender` shows the start, and `/var/log/cloud-init-output.log` the first setup. The app's own messages are in CloudWatch under `/briefrender/briefrender-staging/app`.
+**When it does not start.** Connect with `aws ssm start-session --region us-west-2 --target <server id>`. `journalctl -u briefrender` shows the start, and `/var/log/cloud-init-output.log` the first setup. The app's own messages are in CloudWatch under `/briefrender/briefrender-staging/app`.
 
-**Growing.** `server_type`, `database_type` and `database_has_standby` in `environment/variables.tf` change the sizes. Changing a size stops the app for a few minutes. A second server and a load balancer are a later step.
+**Growing.** `server_type`, `database_type` and `database_has_standby` in `environment/variables.tf` change the sizes. Changing a size stops the app for a few minutes. In production, the database changes only in its weekly maintenance window. A second server and a load balancer are a later step.
 
 **Until the app saves to the database, its videos are only on the server's disk.** They are gone when the server is replaced, which happens when its setup or the list of secrets changes. Terraform says `must be replaced` before it does that.
 
@@ -126,6 +149,7 @@ terraform fmt -check -recursive infra/aws
 terraform -chdir=infra/aws/environment init -backend=false
 terraform -chdir=infra/aws/environment validate
 terraform -chdir=infra/aws/environment test
+shellcheck infra/app-image/*.sh infra/aws/modules/server/*.sh
 ```
 
 They show that the files are well formed and that the safety settings are there, such as a database without a public address and a worker without rights. The server's start script was also run once on Linux with a pretend `aws` program and the real image. Not checked: whether AWS accepts the permissions, the first setup of a real server, `/tmp` in a Fargate worker, and the real price.

@@ -56,4 +56,8 @@ resource "aws_db_instance" "this" {
   deletion_protection       = var.is_protected
   skip_final_snapshot       = !var.is_protected
   final_snapshot_identifier = "${var.name}-final"
+
+  # A new size stops the database for some minutes. Where customers are, Amazon waits for the
+  # weekly maintenance window; elsewhere it happens at once.
+  apply_immediately = !var.is_protected
 }

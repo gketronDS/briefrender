@@ -29,11 +29,13 @@ output "tracking_records_bucket" {
   value = module.tracking_records.bucket
 }
 
-# What the code that starts a worker needs to know.
+# What the code that starts a worker needs to know. It must also ask for a public address
+# (assignPublicIp: ENABLED), because the network has no other way out.
 output "worker" {
   value = {
-    cluster_arn       = module.worker.cluster_arn
-    subnet_ids        = module.network.public_subnet_ids
-    security_group_id = module.worker.security_group_id
+    cluster_arn         = module.worker.cluster_arn
+    task_definition_arn = module.worker.task_definition_arn
+    subnet_ids          = module.network.public_subnet_ids
+    security_group_id   = module.worker.security_group_id
   }
 }

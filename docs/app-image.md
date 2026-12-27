@@ -19,7 +19,7 @@ The image takes about 1.6 GB of disk and 400 MB to download.
 - **Only `/tmp` must be writable**, plus the folder with the videos, which you attach yourself. With `docker run --read-only`, `/tmp` stays writable.
 - **It runs as the user `node` (number 1000)**, and works as any other user too. The app's own files belong to root, so the app cannot change them.
 - **It holds no secrets.** Only what `Dockerfile.dockerignore` names is copied into it. Settings and keys are given when it starts.
-- **The versions are fixed.** Ubuntu 24.04 is also what the checks on GitHub use, so FFmpeg and LibreOffice are the versions the tests know. To take security updates, put a newer digest in the `Dockerfile` and build again.
+- **It uses Ubuntu 24.04**, like the checks on GitHub, so FFmpeg and LibreOffice are the versions the tests know. The npm packages and the images it starts from are fixed. Ubuntu's own packages are the newest of the day; build with `--no-cache` to take security updates.
 
 ## Limits
 

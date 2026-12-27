@@ -9,7 +9,8 @@
 
 # --- First stage: Node.js and the npm packages. npm itself stays behind here. ---
 
-# The digests fix the exact images, so a rebuild changes nothing by surprise.
+# The digests fix the exact images we start from. Ubuntu's packages below are the newest that
+# Ubuntu 24.04 has on the day of the build.
 FROM node:24-trixie-slim@sha256:fc3d17e5f2086c620cceb5410af6a7b1e44e6e3079865fbd991101784c896fe6 AS packages
 WORKDIR /app
 # Before the code, so that a change in the code does not install every package again.

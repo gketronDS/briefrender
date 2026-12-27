@@ -78,7 +78,7 @@ resource "aws_iam_role_policy" "app" {
       {
         Sid      = "FetchTheAppsImage"
         Effect   = "Allow"
-        Action   = ["ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer"]
+        Action   = ["ecr:BatchCheckLayerAvailability", "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer"]
         Resource = var.image_repository_arn
       },
       {
@@ -171,15 +171,18 @@ resource "aws_instance" "this" {
   associate_public_ip_address = true # Its way out. The security group still lets nobody in.
   tags                        = { Name = "${var.name}-server" }
 
-  user_data = templatefile("${path.module}/setup.sh.tftpl", {
-    region               = var.region
-    image_parameter      = aws_ssm_parameter.image.name
-    secret_prefix        = local.secret_prefix
-    secret_names         = join(" ", sort(var.secret_names))
-    log_group            = aws_cloudwatch_log_group.this.name
-    start_app_base64     = filebase64("${path.module}/start-app.sh")
-    update_system_base64 = filebase64("${path.module}/update-system.sh")
-  })
+  # setup.sh, with the values it needs written above it.
+  user_data = join("\n", [
+    "#!/bin/bash",
+    "REGION='${var.region}'",
+    "IMAGE_PARAMETER='${aws_ssm_parameter.image.name}'",
+    "SECRET_PREFIX='${local.secret_prefix}'",
+    "SECRET_NAMES='${join(" ", sort(var.secret_names))}'",
+    "LOG_GROUP='${aws_cloudwatch_log_group.this.name}'",
+    "START_APP_BASE64='${filebase64("${path.module}/start-app.sh")}'",
+    "UPDATE_SYSTEM_BASE64='${filebase64("${path.module}/update-system.sh")}'",
+    file("${path.module}/setup.sh"),
+  ])
   # The setup runs only once, so a change in it needs a new server. That empties the server's disk.
   user_data_replace_on_change = true
 
@@ -206,5 +209,10 @@ resource "aws_instance" "this" {
     ignore_changes = [ami]
   }
 
-  depends_on = [aws_iam_role_policy.app, aws_iam_role_policy_attachment.session_manager]
+  # The setup runs once, at the first start, so its rights and its way out must be there by then.
+  depends_on = [
+    aws_iam_role_policy.app,
+    aws_iam_role_policy_attachment.session_manager,
+    aws_vpc_security_group_egress_rule.https,
+  ]
 }

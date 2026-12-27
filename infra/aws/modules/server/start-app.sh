@@ -16,7 +16,8 @@ umask 077
 
 image="$(aws ssm get-parameter --name "$IMAGE_PARAMETER" --query Parameter.Value --output text)"
 aws ecr get-login-password | docker login --username AWS --password-stdin "${image%%/*}"
-docker pull --quiet "$image"
+# The first time this takes minutes. When it hangs, it is stopped and tried again.
+timeout 900 docker pull --quiet "$image"
 
 # The app reads ordinary environment settings, so it does not need to know where they are kept.
 settings_file="$secrets_folder/app.env"

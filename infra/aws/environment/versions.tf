@@ -10,9 +10,10 @@ terraform {
   }
 
   # What Terraform knows about the real resources. The bucket's name is given at `init`, because
-  # it holds the account's number, which does not belong in a public repository.
+  # it holds the account's number, which does not belong in a public repository. So is the key,
+  # staging.tfstate or production.tfstate: with one key, the second environment would replace the
+  # first.
   backend "s3" {
-    key          = "environment.tfstate"
     encrypt      = true
     use_lockfile = true
   }

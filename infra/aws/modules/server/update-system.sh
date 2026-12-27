@@ -8,7 +8,11 @@ dnf upgrade --assumeyes --releasever=latest
 # Old images fill the disk. The one that is running is kept.
 docker image prune --all --force
 
-# Says with exit code 1 that something that was updated needs a restart, such as the kernel.
-if ! dnf needs-restarting --reboothint; then
+# Exit code 1 means that something that was updated needs a restart, such as the kernel. A broken
+# command also ends with 1, and must not restart the server every night. So it is tried first.
+dnf needs-restarting --help > /dev/null
+restart_check=0
+dnf needs-restarting --reboothint || restart_check=$?
+if [ "$restart_check" -eq 1 ]; then
   systemctl reboot
 fi
