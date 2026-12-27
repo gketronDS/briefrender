@@ -9,6 +9,7 @@ export type ProjectRefusalCode =
   | 'mutation_reused'
   | 'invalid_mutation_id'
   | 'nothing_changed'
+  | 'invalid_name'
   | 'invalid_document'
   | 'plan_for_other_deck'
   | 'edit_refused'
