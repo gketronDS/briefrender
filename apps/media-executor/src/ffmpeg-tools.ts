@@ -1,6 +1,6 @@
 // Checks for the installed FFmpeg, and the ffprobe check of an exported video. A missing tool,
 // encoder or filter is a typed failure with one plain sentence; nothing is ever substituted (D18).
-import { REQUIRED_AUDIO_FILTERS } from '../../../packages/render/src/ffmpeg/audio-steps.ts';
+import { AUDIO_ENCODER, REQUIRED_AUDIO_FILTERS } from '../../../packages/render/src/ffmpeg/audio-steps.ts';
 import { REQUIRED_FILTERS } from '../../../packages/render/src/ffmpeg/run-plan.ts';
 import { runNativeProgram } from './native-program.ts';
 import type { ProgramRun } from './native-program.ts';
@@ -147,7 +147,7 @@ export async function checkFfmpeg(tools: FfmpegTools, encoder: string, options: 
   if ('status' in encoders) {
     return encoders;
   }
-  const neededEncoders = withAudio ? [encoder, 'aac'] : [encoder];
+  const neededEncoders = withAudio ? [encoder, AUDIO_ENCODER] : [encoder];
   const absentEncoder = neededEncoders.find((name) => !encoders.output.includes(` ${name} `));
   if (absentEncoder !== undefined) {
     const sentence = `The installed FFmpeg has no ${absentEncoder} encoder, and no other encoder is used instead; install an FFmpeg build that includes ${absentEncoder}.`;
