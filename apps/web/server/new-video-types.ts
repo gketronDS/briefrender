@@ -24,8 +24,8 @@ interface MakingWords {
   title: string;
   outcome: string;
   sourceName: string;
-  // What is good to know although it stopped nothing.
-  notes: string[];
+  // Why the slides have no pictures, or null. The video is then kept, but it cannot be played.
+  noPictures: string | null;
 }
 
 export type MakingView =

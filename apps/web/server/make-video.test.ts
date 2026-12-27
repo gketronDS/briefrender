@@ -25,20 +25,20 @@ function kind(id: SourceKind['id']): SourceKind {
 interface Made {
   folder: string;
   steps: string[];
-  notes: string[];
+  noPictures: string[];
   commands: string[][];
   order: VideoOrder;
 }
 
 async function prepare(id: SourceKind['id'], fileName: string, bytes: Uint8Array, changed: Partial<VideoOrder> = {}): Promise<Made> {
   const folder = await mkdtemp(join(scratch, 'video-'));
-  const made: Omit<Made, 'order'> = { folder, steps: [], notes: [], commands: [] };
+  const made: Omit<Made, 'order'> = { folder, steps: [], noPictures: [], commands: [] };
   const order: VideoOrder = {
     source: { kind: kind(id), fileName, bytes },
     outcome: 'Do it.',
     runCommand: (argv, io) => (made.commands.push(argv), runCli(argv, io)),
     onStep: (step) => made.steps.push(step),
-    onNote: (note) => made.notes.push(note),
+    onNoPictures: (reason) => made.noPictures.push(reason),
     isEnding: () => false,
     ...changed,
   };
@@ -59,7 +59,7 @@ test('a brief becomes a video with its outcome, step by step, with the free word
   const made = await prepare('brief', 'week.json', sample.bytes);
   const { sceneTitles } = await makeVideo(made.order, made.folder);
   assert.equal(sceneTitles[0], "The checkout team's week in review");
-  assert.deepEqual([made.steps, made.notes], [['source', 'scenes', 'words'], []]);
+  assert.deepEqual([made.steps, made.noPictures], [['source', 'scenes', 'words'], []]);
   assert.deepEqual(made.commands.at(-1), ['plan', made.folder, '--stand-in']);
   assert.deepEqual((await readdir(made.folder)).sort(), ['deck.json', 'plan-cost.json', 'plan.json', 'video-goal.json']);
   const goal = VideoGoalSchema.parse(JSON.parse(await readFile(join(made.folder, 'video-goal.json'), 'utf8')));
@@ -72,7 +72,7 @@ test('a PowerPoint becomes a video with a picture of each slide', async () => {
   const { sceneTitles } = await makeVideo(made.order, made.folder);
   assert.equal(sceneTitles.length, 3);
   assert.deepEqual(made.commands[0], ['decompose', join(made.folder, 'source', 'Basic.pptx'), '--out', made.folder]);
-  assert.equal((await readdir(join(made.folder, 'assets'))).length > 0, made.notes.length === 0);
+  assert.equal((await readdir(join(made.folder, 'assets'))).length > 0, made.noPictures.length === 0);
 });
 
 test('without LibreOffice it goes on and says so, but not when the app is ending', async () => {
@@ -86,7 +86,7 @@ test('without LibreOffice it goes on and says so, but not when the app is ending
   const bytes = await readFile(fixtureDeckPath('basic-shapes'));
   const made = await prepare('pptx', 'a.pptx', bytes, withoutLibreOffice);
   assert.equal((await makeVideo(made.order, made.folder)).sceneTitles.length, 3);
-  assert.match(made.notes.join(), /no pictures of its slides, because LibreOffice was not found on this computer/);
+  assert.match(made.noPictures.join(), /no pictures of its slides, because LibreOffice was not found on this computer/);
 
   const ending = await prepare('pptx', 'a.pptx', bytes, { ...withoutLibreOffice, isEnding: () => true });
   assert.match((await problemOf(ending)).join(), /app was ended/);

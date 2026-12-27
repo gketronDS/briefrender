@@ -27,7 +27,7 @@ export interface VideoOrder {
   outcome: string;
   runCommand: RunCommand;
   onStep: (step: MakingStep) => void;
-  onNote: (note: string) => void;
+  onNoPictures: (reason: string) => void;
   // Whether the person has ended the app meanwhile.
   isEnding: () => boolean;
 }
@@ -60,15 +60,15 @@ async function run(order: VideoOrder, folder: string, argv: string[], onPrint?: 
   return printed;
 }
 
-function noPicturesNote(printed: string): string | null {
+function whyNoPictures(printed: string): string | null {
   const reason = NO_PICTURES_REASON.exec(printed)?.[1];
   if (reason === undefined) {
     return null;
   }
   const program = MISSING_PROGRAMS[reason];
   const cause = program === undefined ? 'the slides could not be drawn' : `${program} was not found on this computer`;
-  const advice = program === undefined ? '' : ` Install it and make the video again to see the slides.`;
-  return `This video has no pictures of its slides, because ${cause}. Its words and captions are there.${advice}`;
+  const advice = program === undefined ? '' : ' Install it and make the video again.';
+  return `This video has no pictures of its slides, because ${cause}. Without them it cannot be played; its words can be read and changed.${advice}`;
 }
 
 // The file is written with its own name, which the deck keeps as its source, and taken away again.
@@ -83,15 +83,15 @@ async function readSource(order: VideoOrder, folder: string): Promise<void> {
   const printed = await run(order, folder, [command, path, '--out', folder]);
   await rm(sourceFolder, { recursive: true });
 
-  const note = noPicturesNote(printed);
-  if (note === null) {
+  const reason = whyNoPictures(printed);
+  if (reason === null) {
     return;
   }
   // Ctrl-C in a terminal also ends LibreOffice. That is no reason to keep a video without slides.
   if (order.isEnding()) {
     throw new MakingProblem(['The app was ended before the slides were drawn.']);
   }
-  order.onNote(note);
+  order.onNoPictures(reason);
 }
 
 // The titles of the scenes, as the editor shows them. Read the way the editor does, so a video that
