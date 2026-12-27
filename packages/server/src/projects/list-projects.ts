@@ -3,6 +3,7 @@ import { isUuid } from '../db/run-mutation.ts';
 import type { Principal } from '../ports.ts';
 import { JOIN_NEWEST_DECK_AND_ORIGINAL } from './original-rows.ts';
 import type { ProjectServices } from './project-services.ts';
+import { normalizedId } from './version-ref.ts';
 
 export interface ProjectSummary {
   id: string;
@@ -59,7 +60,8 @@ export function listProjects(services: ProjectServices, principal: Principal, pa
 
 // In order, from version 1. Every project has a version, so an empty list means that there is no
 // such project in this workspace.
-export async function listVersions(services: ProjectServices, principal: Principal, projectId: string): Promise<VersionSummary[]> {
+export async function listVersions(services: ProjectServices, principal: Principal, givenProjectId: string): Promise<VersionSummary[]> {
+  const projectId = normalizedId(givenProjectId);
   if (!isUuid(projectId)) {
     return [];
   }

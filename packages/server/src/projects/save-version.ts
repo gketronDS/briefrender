@@ -7,7 +7,7 @@ import { commitNextVersion } from './commit-next-version.ts';
 import { readExpectedVersion } from './expected-version.ts';
 import type { PreparedVersion } from './prepare-version.ts';
 import type { ProjectServices } from './project-services.ts';
-import { NextVersionRefSchema } from './version-ref.ts';
+import { NextVersionRefSchema, normalizedId } from './version-ref.ts';
 import type { NextVersionRef } from './version-ref.ts';
 
 const OPERATION = 'saveVersion';
@@ -22,7 +22,9 @@ export interface VersionToSave {
 
 // Throws an ObjectStoreError when a file cannot be stored; nothing was saved then.
 export async function saveVersion(services: ProjectServices, principal: Principal, input: VersionToSave): Promise<MutationOutcome<NextVersionRef>> {
-  const { projectId, expectedVersionId, prepared, mutationId } = input;
+  const projectId = normalizedId(input.projectId);
+  const expectedVersionId = normalizedId(input.expectedVersionId);
+  const { prepared, mutationId } = input;
   const requestHash = requestSha256(OPERATION, [projectId, expectedVersionId, prepared.deckSha256, prepared.planSha256]);
   const request: RequestIdentity<NextVersionRef> = {
     principal,

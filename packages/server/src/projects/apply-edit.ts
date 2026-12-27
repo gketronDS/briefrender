@@ -15,7 +15,7 @@ import { prepareEditRequest, prepareNextPlan } from './prepare-version.ts';
 import type { ProjectServices } from './project-services.ts';
 import { editRefused } from './refusals.ts';
 import type { ProjectRefusal } from './refusals.ts';
-import { NextVersionRefSchema } from './version-ref.ts';
+import { NextVersionRefSchema, normalizedId } from './version-ref.ts';
 import type { NextVersionRef } from './version-ref.ts';
 
 const OPERATION = 'applyEdit';
@@ -37,7 +37,9 @@ export interface EditToApply {
 export async function applyEdit(
   services: ProjectServices, principal: Principal, editPlan: EditPlan, input: EditToApply,
 ): Promise<MutationOutcome<NextVersionRef>> {
-  const { projectId, expectedVersionId, edits, reassemble, mutationId } = input;
+  const projectId = normalizedId(input.projectId);
+  const expectedVersionId = normalizedId(input.expectedVersionId);
+  const { edits, reassemble, mutationId } = input;
   const editRequest = prepareEditRequest(edits, reassemble);
   if (editRequest.status === 'refused') {
     return editRequest;

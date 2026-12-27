@@ -5,6 +5,7 @@ import type { Principal, StoredObject } from '../ports.ts';
 import type { ProjectServices } from './project-services.ts';
 import type { ProjectRefusal } from './refusals.ts';
 import { readSavedVersion } from './saved-version.ts';
+import { normalizedId } from './version-ref.ts';
 import type { VersionRef } from './version-ref.ts';
 
 export interface OpenedProject {
@@ -32,7 +33,8 @@ interface DeckFileRow {
 // Without a version number, the newest version. Throws a ConnectionLostError when the database
 // cannot be reached.
 export function openProject(services: ProjectServices, principal: Principal, input: { projectId: string; versionNumber?: number }): Promise<OpenResult> {
-  const { projectId, versionNumber } = input;
+  const projectId = normalizedId(input.projectId);
+  const { versionNumber } = input;
   return services.database.readSnapshot(async (sql) => {
     const result = await readSavedVersion(sql, principal, projectId, versionNumber ?? null);
     if (result.status === 'refused') {

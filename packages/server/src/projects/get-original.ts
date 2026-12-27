@@ -8,6 +8,7 @@ import { JOIN_NEWEST_DECK_AND_ORIGINAL } from './original-rows.ts';
 import type { ProjectServices } from './project-services.ts';
 import { projectNotFound } from './refusals.ts';
 import type { ProjectRefusal } from './refusals.ts';
+import { normalizedId } from './version-ref.ts';
 
 export interface OriginalDetails {
   fileName: string;
@@ -33,7 +34,8 @@ type FoundOriginal = { status: 'found'; row: OriginalRow } | { status: 'refused'
 export async function getOriginal(
   services: ProjectServices, principal: Principal, input: { projectId: string; destinationPath: string },
 ): Promise<GetOriginalResult> {
-  const result = await services.database.readSnapshot((sql) => findOriginal(sql, principal, input.projectId));
+  const projectId = normalizedId(input.projectId);
+  const result = await services.database.readSnapshot((sql) => findOriginal(sql, principal, projectId));
   if (result.status === 'refused') {
     return result;
   }

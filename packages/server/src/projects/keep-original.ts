@@ -10,6 +10,7 @@ import { insertOriginal } from './original-rows.ts';
 import { uploadFiles } from './project-services.ts';
 import type { ProjectServices } from './project-services.ts';
 import { readSavedVersion } from './saved-version.ts';
+import { normalizedId } from './version-ref.ts';
 
 const OPERATION = 'keepOriginal';
 const KeptOriginalSchema = z.object({ projectId: z.string(), sha256: z.string() });
@@ -22,7 +23,8 @@ export type KeptOriginal = z.output<typeof KeptOriginalSchema>;
 export async function keepOriginal(
   services: ProjectServices, principal: Principal, input: { projectId: string; original: OriginalFile; mutationId?: string },
 ): Promise<MutationOutcome<KeptOriginal>> {
-  const { projectId, original, mutationId } = input;
+  const projectId = normalizedId(input.projectId);
+  const { original, mutationId } = input;
   const requestHash = requestSha256(OPERATION, [projectId, original.sha256, original.fileName]);
   const request: RequestIdentity<KeptOriginal> = {
     principal,

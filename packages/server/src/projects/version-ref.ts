@@ -8,6 +8,12 @@ export const VersionRefSchema = z.object({
   versionId: z.string(),
 });
 
+// Call this first on every project or version id that comes from outside. PostgreSQL reads an id
+// in capitals as the same one, but the code compares ids as text and hashes them into requests.
+export function normalizedId(id: string): string {
+  return id.toLowerCase();
+}
+
 export type VersionRef = z.output<typeof VersionRefSchema>;
 
 export const NextVersionRefSchema = VersionRefSchema.extend({
