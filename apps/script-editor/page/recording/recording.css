@@ -1,0 +1,126 @@
+/* The teleprompter: large words at the top of the window, near the camera, and controls below. */
+.prompter {
+  width: 100%;
+  max-width: none;
+  height: 100vh;
+  height: 100dvh;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: var(--page);
+  color: var(--text);
+}
+.prompter[open] { display: flex; flex-direction: column; }
+.prompter[data-text-size='1'] { --words-size: min(1.8rem, 6.5vw, 7vh); }
+.prompter[data-text-size='2'] { --words-size: min(2.4rem, 8vw, 8.5vh); }
+.prompter[data-text-size='3'] { --words-size: min(3.2rem, 9.5vw, 10vh); }
+.prompter[data-text-size='4'] { --words-size: min(4.2rem, 11.5vw, 13vh); }
+.prompter[data-text-size='5'] { --words-size: min(5.4rem, 14vw, 16vh); }
+
+/* Its height is a measure for the free room below the last word. */
+.prompter-stage { position: relative; flex: 1 1 0; min-height: 45%; container-type: size; }
+.prompter-words { height: 100%; font-size: var(--words-size); line-height: 1.4; }
+.prompter-scroller { height: 100%; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.prompter-scroller:focus-visible { outline-offset: -3px; }
+.prompter-text {
+  /* Short lines, so that the eyes hardly move from side to side. */
+  max-width: 17em;
+  margin: 0 auto;
+  /* The first line begins at the reading line, one line below the edge; the last one gets there too. */
+  padding: 1.4em 1.1em calc(100cqh - 1.4em);
+  white-space: pre-wrap;
+  text-wrap: pretty;
+  unicode-bidi: plaintext;
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.prompter-reading-line {
+  position: absolute;
+  inset: 1.4em 0 auto;
+  height: 1.4em;
+  max-width: 17em;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: var(--neutral-back);
+  color: var(--accent);
+  border-radius: 0.2em;
+}
+.prompter-reading-line span { font-size: 0.6em; padding: 0 0.3em; }
+/* The words pass in front of the band. */
+.prompter-scroller { position: relative; }
+
+.prompter-notice {
+  position: absolute;
+  inset: auto 0 0.8rem;
+  width: fit-content;
+  max-width: min(34rem, calc(100% - 1.6rem));
+  margin: 0 auto;
+  padding: 0.8rem 1.4rem;
+  border: 2px solid var(--accent);
+  border-radius: 0.6rem;
+  background: var(--card);
+  text-align: center;
+  pointer-events: none;
+}
+.prompter-notice.is-empty { border: 0; padding: 0; }
+.prompter-notice p { margin: 0; }
+.prompter-notice-name { font-weight: 600; font-size: 1.2rem; }
+.prompter-count { font-size: 4rem; line-height: 1.1; font-weight: 700; font-variant-numeric: tabular-nums; }
+.prompter-result { font-size: 1.1rem; }
+
+.prompter-controls {
+  flex: 0 1 auto;
+  overflow-y: auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem 2rem;
+  padding: 0.6rem 1rem;
+  border-top: 1px solid var(--line);
+  background: var(--card);
+}
+.prompter-controls h2, .prompter-controls p, .prompter-controls ul { margin: 0; }
+.prompter-row { display: flex; align-items: center; gap: 0.5rem; }
+.prompter-title, .prompter-run, .prompter-slot { flex: 1 0 100%; }
+.prompter-run { justify-content: center; }
+.prompter-clock { flex: 1; font-variant-numeric: tabular-nums; }
+.prompter-slot:empty { display: none; }
+.prompter-controls button { min-width: 2.75rem; min-height: 2.75rem; }
+/* As wide as its longest text, so that the buttons beside it stay where they are. */
+.prompter-controls .prompter-main { min-width: 7.5rem; }
+.prompter-speed label { min-width: 14.5rem; }
+.prompter-speed input { width: 12rem; min-width: 0; height: 2.75rem; margin: 0; accent-color: var(--accent); }
+.prompter-size span { min-width: 7.5rem; }
+.prompter-choice { display: flex; align-items: center; gap: 0.5rem; min-height: 2.75rem; font-weight: 400; }
+.prompter-choice input { width: 1.3rem; height: 1.3rem; margin: 0; accent-color: var(--accent); }
+.prompter-keys { display: flex; flex-wrap: wrap; justify-content: center; gap: 0 1.2rem; padding: 0; list-style: none; color: var(--quiet); font-size: 0.9rem; }
+.prompter-keys kbd { padding: 0 0.35rem; border: 1px solid var(--field-line); border-radius: 0.25rem; color: var(--text); font: inherit; }
+
+/* The button in a scene that opens the teleprompter. */
+.open-prompter { align-self: flex-start; min-height: 2.75rem; }
+
+@media (max-width: 44rem) {
+  .prompter-controls { padding: 0.4rem 0.6rem; }
+  .prompter-run { gap: 0.3rem; }
+  .prompter-run button { flex: 1 1 auto; padding: 0.35rem 0.4rem; }
+  .prompter-controls .prompter-main { min-width: 6.2rem; }
+  .prompter-speed { flex: 1 0 100%; flex-wrap: wrap; row-gap: 0; }
+  .prompter-speed label { flex: 1 0 100%; }
+  .prompter-speed input { flex: 1; }
+}
+/* A phone has no such keys, and the room is better used for words. */
+@media (max-width: 44rem) and (hover: none) and (pointer: coarse) {
+  .prompter-keys { display: none; }
+}
+/* A phone on its side: the countdown stands beside its number, below the line that is read first. */
+@media (max-height: 30rem) {
+  .prompter-notice { inset: auto 0.4rem 0.3rem auto; display: flex; align-items: center; gap: 0.2rem 0.8rem; padding: 0.1rem 0.8rem; max-width: calc(100% - 0.8rem); }
+  .prompter-notice-name { white-space: nowrap; font-size: 1rem; }
+  .prompter-count { font-size: 2rem; }
+  .prompter-result { font-size: 1rem; }
+}
