@@ -58,12 +58,12 @@ A run goes on when you close the page. Open the page again to see how it ended; 
 | ← and → | Earlier, Later | The scene before or after; scenes without words are passed over |
 | Esc | Close | Back to the page |
 
-A button or slider that has the focus keeps the keys it uses itself: Space presses the button, and the arrows move the slider.
+A button or slider that has the focus keeps the keys it uses itself: Space presses the button, and the arrows move the slider. After a click on a button with the mouse or a finger, the focus goes to the main button (Start, Pause, Go on), so Space then pauses or goes on and does not press the clicked button again.
 
 - **Speed**: 60 to 260 words a minute. It begins at the pace the plan was made with. The pace is even: there is no longer stop at the end of a sentence. Your speed and one of five text sizes are remembered in this browser.
 - **By hand**: scroll or drag the words, also while they move. They go on from where you leave them.
-- **Time**: the clock counts from the end of the countdown, without the pauses. After the last word, or when you press "Done", you see how long you took and how long the scene is in the plan. If the words are not saved, the plan's length belongs to the saved ones, and the sentence says so.
-- **"Go on to the next scene by itself"** runs through the rest of the script, with a countdown and the name of the scene before each one.
+- **Time**: the clock counts from the end of the countdown, without the pauses. After the last word, or when you press "Done", you see how long you took and how long the scene is in the plan. If the words are not saved, the plan's length belongs to the saved ones, and the sentence says so. When a save or a voice run ends while the teleprompter is open, the new length counts from then on.
+- **"Go on to the next scene by itself"** runs through the rest of the script, with a countdown and the name of the scene before each one. If you cancel the countdown, the result of the scene before stays on the screen.
 
 Audio that is playing on the page is paused when the teleprompter opens. The teleprompter pauses by itself when you go to another tab. If your system is set to reduce motion, the words move line by line.
 
@@ -118,9 +118,11 @@ The code is in `apps/script-editor`: `server.ts` joins the parts, `request-guard
 - the teleprompter with keys only and with clicks only: start, pause, another speed while the words move, "Done", the end, the next scene by itself, and Esc, after which the focus is on the button that opened it;
 - moving the words with a wheel, a mouse and a finger while they move, and a finger that rests on them: they wait, and go on from there;
 - the teleprompter at 360 px and 1440 px width, light and dark, with a phone on its side, and with reduced motion;
-- opening the teleprompter during a save or a voice run: its buttons stay on;
+- opening the teleprompter during a save or a voice run: its buttons stay on, and its clock shows the new length afterwards;
+- a click on “+” or “Throw it away”, then Space: the first pauses, the second throws nothing away;
+- in Safari: a click on a button of the teleprompter, then Space and the arrows;
 - recording with a pause and past the last word, then the length of the file in `voice/takes/`;
 - a run through three scenes, Esc in the middle of a take, and a microphone that is unplugged or not allowed;
 - ending the editor during a take, then "Try again" before and after it was started again.
 
-`main.ts` turns the buttons of the page off while work is going on, except those in `BUTTONS_LEFT_ALONE`. The buttons of every `<dialog>` are among them, so a dialog must turn its own buttons on and off. `makeTeleprompter` in `page/recording/teleprompter.ts` tells a listener when the words start, pause, go on and end, and when the dialog closes. Its `slot` is a place for more controls and messages, and a guard can hold back the start, the going on and the closing. `record-takes.ts` uses these for the recorder; `voice-recorder.ts` is the one place that asks for a stream and chooses the format.
+`main.ts` turns the buttons of the page off while work is going on, except those in `BUTTONS_LEFT_ALONE`. The buttons of every `<dialog>` are among them, so a dialog must turn its own buttons on and off. `makeTeleprompter` in `page/recording/teleprompter.ts` tells a listener when the words start, pause, go on and end, when the plan changes and when the dialog closes. Its `slot` is a place for more controls and messages, and a guard can hold back the start, the going on and the closing. `record-takes.ts` uses these for the recorder; `voice-recorder.ts` is the one place that asks for a stream and chooses the format.
