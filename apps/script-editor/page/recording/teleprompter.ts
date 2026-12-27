@@ -14,8 +14,9 @@ import type { Phase, RunEnd, Teleprompter, TeleprompterGuard, TeleprompterListen
 const COUNTDOWN_SECONDS = 3;
 // How long before the first movement a recorder begins: many people speak a little too early.
 const PREPARE_MS = 300;
-// The second press of a double click on "Done", or of Space after the last word, must not begin anew.
-const HOLD_START_MS = 500;
+// The second press of a double click on "Done", or of Space after the last word, must not begin anew,
+// nor cancel a countdown that has just begun by itself.
+const HOLD_MAIN_MS = 500;
 const MAIN_BUTTON_TEXTS: Record<Phase, string> = {
   ready: 'Start',
   countdown: 'Cancel',
@@ -53,8 +54,8 @@ export function makeTeleprompter(readScenes: () => TeleprompterScene[]): Telepro
   let countdownEndsAt = 0;
   // Whether the guard was told that this countdown is nearly over.
   let isPrepared = false;
-  // Of the last run that the person has not left.
-  let runEndedAt = -HOLD_START_MS;
+  // Until then the main button starts and cancels nothing; see HOLD_MAIN_MS.
+  let mainHeldUntil = 0;
   // Of the scene before, when the teleprompter goes on by itself. Empty from the end of the countdown.
   let earlierResult = '';
   // Counts what was asked for while the guard is still thinking: only the latest wish is followed.
@@ -265,7 +266,7 @@ export function makeTeleprompter(readScenes: () => TeleprompterScene[]): Telepro
       notice.hide();
       return;
     }
-    runEndedAt = now;
+    mainHeldUntil = now + HOLD_MAIN_MS;
     const result = resultSentence(spokenMs, endedScene.plannedSeconds, endedScene.text === endedScene.savedText);
     notice.showResult(endedScene.name, result);
     const goesOn = () => controls.goesOnByItself.checked && neighbour(1) !== null;
@@ -279,6 +280,8 @@ export function makeTeleprompter(readScenes: () => TeleprompterScene[]): Telepro
     if (next !== null) {
       showScene(next);
       startCountdown(result);
+      // Anew: with a recording, this comes a while after the run has ended.
+      mainHeldUntil = performance.now() + HOLD_MAIN_MS;
     }
   }
 
@@ -300,7 +303,8 @@ export function makeTeleprompter(readScenes: () => TeleprompterScene[]): Telepro
   }
 
   function pressMain(): void {
-    if (phase === 'ended' && performance.now() - runEndedAt < HOLD_START_MS) {
+    const isHeld = (phase === 'ended' || phase === 'countdown') && performance.now() < mainHeldUntil;
+    if (isHeld) {
       return;
     }
     const actions: Record<Phase, () => void> = {
