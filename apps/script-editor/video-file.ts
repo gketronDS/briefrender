@@ -6,9 +6,11 @@ import type { ServerResponse } from 'node:http';
 import { basename } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { z } from 'zod';
+import { readPlanFile } from '../cli/src/edit-files.ts';
 import { manifestSha256, readJobManifest, RENDER_DEFAULTS } from '../cli/src/job-manifest.ts';
 import type { JobManifestOptions } from '../cli/src/job-manifest.ts';
 import { resolveJobFile } from '../media-executor/src/job-files.ts';
+import { planFingerprint } from '../orchestrator/director/plan-fingerprint.ts';
 import type { DownloadView, NextVideo, VideoFileView } from './script-types.ts';
 
 const VIDEO_FILE = 'video.mp4';
@@ -76,10 +78,12 @@ async function readVideoNow(folder: string, options: JobManifestOptions): Promis
 }
 
 export async function readDownloadView(folder: string, prefix: string): Promise<DownloadView> {
+  const plan = await readPlanFile(folder);
+  const fingerprint = plan.ok ? planFingerprint(plan.value) : null;
   const now = await readVideoNow(folder, RENDER_DEFAULTS);
   const report = await readReport(folder);
   if (report === null) {
-    return { file: null, next: now.next };
+    return { fingerprint, file: null, next: now.next };
   }
   // `render` in a terminal may have been given options. They are part of the manifest, so the
   // digests can be compared only with the same ones.
@@ -96,7 +100,7 @@ export async function readDownloadView(folder: string, prefix: string): Promise<
     hasSound: report.audio !== undefined,
     isCurrent: report.manifest_sha256 === sameKind.digest,
   };
-  return { file, next: now.next };
+  return { fingerprint, file, next: now.next };
 }
 
 // The name of the video's folder, in both ways that HTTP has: the second holds any letter, and a

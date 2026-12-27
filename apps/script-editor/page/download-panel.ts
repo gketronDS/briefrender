@@ -20,7 +20,14 @@ export interface DownloadPanel {
 }
 
 const POLL_EVERY_MS = 1_000;
+// So many answers in a row may get lost before the page stops asking how far the video is.
+const MAX_LOST_ANSWERS = 5;
 const READY = 'Your video is ready to download.';
+const OTHER_PLAN: Refusal = {
+  ok: false,
+  reason: 'conflict',
+  messages: ['Something else changed plan.json after this page read it, so a video file may not be what you see here.'],
+};
 
 export function makeDownloadPanel(host: DownloadPanelHost): DownloadPanel {
   const section = findElement('download', HTMLElement);
@@ -83,15 +90,23 @@ export function makeDownloadPanel(host: DownloadPanelHost): DownloadPanel {
   }
 
   const askForDownload = askForNewest<DownloadReply>(readDownload, (reply) => {
-    if (reply.ok) {
-      download = reply.download;
-      show();
-    } else {
-      download = null;
-      show();
-      showProblem(reply);
+    // Closed meanwhile. A save may have followed too, and opening the part asks again.
+    if (!section.checkVisibility()) {
+      return;
+    }
+    const problem = reply.ok ? findOtherPlan(reply.download) : reply;
+    download = reply.ok && problem === null ? reply.download : null;
+    show();
+    if (problem !== null) {
+      showProblem(problem);
     }
   });
+
+  // The server compares the file with plan.json. When that is not the plan on this page, its answer
+  // says nothing about what the person sees.
+  function findOtherPlan({ fingerprint }: DownloadView): Refusal | null {
+    return fingerprint === null || fingerprint === host.fingerprint() ? null : OTHER_PLAN;
+  }
 
   // Reading the state compares every file of the video, so it is read only while someone looks.
   async function refresh(): Promise<void> {
@@ -119,18 +134,27 @@ export function makeDownloadPanel(host: DownloadPanelHost): DownloadPanel {
 
   // Asks until the run has ended. The run goes on without the page.
   async function untilFinished(): Promise<Exclude<VideoRunView, { state: 'running' }> | Refusal> {
+    let lostCount = 0;
     while (true) {
       const run: VideoRunView | Refusal = await readVideoRun();
-      if ('ok' in run || run.state !== 'running') {
+      if ('ok' in run) {
+        lostCount += 1;
+        if (lostCount === MAX_LOST_ANSWERS) {
+          return run;
+        }
+      } else if (run.state !== 'running') {
         return run;
+      } else {
+        lostCount = 0;
+        showRunning(run);
       }
-      showRunning(run);
       await new Promise((resolve) => setTimeout(resolve, POLL_EVERY_MS));
     }
   }
 
   // `isFollowed`: the person has just started it here, so the focus goes along.
   async function waitForRun(isFollowed: boolean): Promise<string | Refusal> {
+    const hadFile = download !== null && download.file !== null;
     isRunning = true;
     stopButton.disabled = false;
     stopButton.textContent = 'Stop';
@@ -150,15 +174,16 @@ export function makeDownloadPanel(host: DownloadPanelHost): DownloadPanel {
     download = null;
     show();
     await refresh();
-    return showEnd(run, hasFocus);
+    return showEnd(run, hasFocus, hadFile);
   }
 
-  function showEnd(run: Exclude<VideoRunView, { state: 'running' }> | Refusal, hasFocus: boolean): string | Refusal {
+  function showEnd(run: Exclude<VideoRunView, { state: 'running' }> | Refusal, hasFocus: boolean, hadFile: boolean): string | Refusal {
     if ('ok' in run) {
       return run;
     }
     if (run.state === 'none' || run.result === 'stopped') {
-      return 'Stopped. No video was made.';
+      const isFileGone = hadFile && download !== null && download.file === null;
+      return isFileGone ? 'Stopped. No video was made, and the earlier file is gone.' : 'Stopped. No video was made.';
     }
     if (run.result === 'failed') {
       return { ok: false, reason: 'refused', messages: run.lines };
@@ -167,7 +192,10 @@ export function makeDownloadPanel(host: DownloadPanelHost): DownloadPanel {
     if (hasFocus && !filePart.hidden) {
       findElement('download-summary', HTMLElement).focus({ preventScroll: true });
     }
-    return section.checkVisibility() ? READY : `${READY} Open “Download”.`;
+    if (!section.checkVisibility()) {
+      return `${READY} Open “Download”.`;
+    }
+    return download === null ? 'A video was made, but perhaps not of what this page shows; see the message.' : READY;
   }
 
   async function prepare(): Promise<void> {
@@ -195,11 +223,25 @@ export function makeDownloadPanel(host: DownloadPanelHost): DownloadPanel {
     await stopVideo();
   }
 
+  async function followRunning(): Promise<void> {
+    await host.work('Preparing the video…', () => waitForRun(false), showProblem);
+  }
+
+  // Another tab may have started a video since this page was loaded.
+  async function openPart(): Promise<void> {
+    const run = await readVideoRun();
+    if (!('ok' in run) && run.state === 'running' && !host.isWorking()) {
+      await followRunning();
+    } else {
+      await refresh();
+    }
+  }
+
   prepareButton.addEventListener('click', () => void prepare());
   stopButton.addEventListener('click', () => void stop());
   findElement('download-load-plan', HTMLButtonElement).addEventListener('click', () => void host.loadCurrentPlan());
   // The inspector listens to the same button and heard the press first, so the part is open by now.
-  findElement('open-download', HTMLButtonElement).addEventListener('click', () => void refresh());
+  findElement('open-download', HTMLButtonElement).addEventListener('click', () => void openPart());
 
   return {
     showButtons,
@@ -214,7 +256,7 @@ export function makeDownloadPanel(host: DownloadPanelHost): DownloadPanel {
         return;
       }
       if (run.state === 'running') {
-        await host.work('Preparing the video…', () => waitForRun(false), showProblem);
+        await followRunning();
         return;
       }
       if (run.result === 'failed') {

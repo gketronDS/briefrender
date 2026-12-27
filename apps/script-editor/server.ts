@@ -18,7 +18,7 @@ import type { VoiceEnvironment } from '../cli/src/voice-elevenlabs.ts';
 import { createJobFileList } from './job-file-list.ts';
 import { loadEditorHtml, loadPageFiles } from './page-files.ts';
 import type { PageFile } from './page-files.ts';
-import { sentencesForPage } from './page-sentences.ts';
+import { notesForPage, sentencesForPage } from './page-sentences.ts';
 import { checkNarration, refusal, saveNarration } from './plan-actions.ts';
 import { readPlayerVideo } from './player-view.ts';
 import { findChangeProblem, findHostProblem, readJsonBody } from './request-guard.ts';
@@ -202,7 +202,7 @@ export async function openFolderEditor(options: FolderEditorOptions): Promise<Fo
       return refusal('refused', read.problems);
     }
     forPage = sentencesForPage(read.view.scenes.map((scene) => scene.id));
-    return { ok: true, view: read.view, notes: notes.map(forPage) };
+    return { ok: true, view: read.view, notes: notesForPage(notes).map(forPage) };
   }
 
   async function changePlan(change: () => Promise<SavedWords | Refusal>): Promise<ViewReply> {
@@ -277,8 +277,8 @@ export async function openFolderEditor(options: FolderEditorOptions): Promise<Fo
     ['/api/download/prepare', startVideo],
   ]);
 
-  function withPageSentences({ file, next }: DownloadView): DownloadView {
-    return { file, next: next.state === 'ready' ? next : { ...next, problems: next.problems.map(forPage) } };
+  function withPageSentences({ next, ...download }: DownloadView): DownloadView {
+    return { ...download, next: next.state === 'ready' ? next : { ...next, problems: next.problems.map(forPage) } };
   }
 
   async function answerRead(request: IncomingMessage, response: ServerResponse, path: string): Promise<void> {

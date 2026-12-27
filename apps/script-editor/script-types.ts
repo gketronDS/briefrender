@@ -150,6 +150,9 @@ export type NextVideo =
   | { state: 'refused'; problems: string[] };
 
 export interface DownloadView {
+  // Of the plan that this answer is about, which may no longer be the one on the page. Null when
+  // plan.json cannot be read; `next` then says why.
+  fingerprint: string | null;
   file: VideoFileView | null;
   next: NextVideo;
 }

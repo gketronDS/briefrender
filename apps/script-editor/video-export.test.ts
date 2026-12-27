@@ -84,7 +84,8 @@ assert.equal(await runCli(['render', finishedJob, '--size', '720p'], silentIo), 
 test('a video without audio is prepared and downloaded, and is outdated after a save', async (t) => {
   const folder = await copyOf(markerJob);
   const editor = await open(t, folder);
-  assert.deepEqual(await download(editor), { file: null, next: { state: 'ready', hasSound: false } });
+  const { fingerprint } = await editor.view();
+  assert.deepEqual(await download(editor), { fingerprint, file: null, next: { state: 'ready', hasSound: false } });
   assert.equal((await editor.send('GET', '/download/video.mp4')).status, 404);
 
   assert.equal((await prepare(editor)).status, 200);
@@ -272,4 +273,23 @@ test('the earlier video and its report are unchanged until render has accepted t
   assert.equal(run.result, 'failed');
   assert.match(run.lines.join('\n'), /Nothing was written/);
   assert.deepEqual(await readFile(join(folder, 'video.mp4')), before);
+});
+
+test('the page is told which plan the file was compared with, also when it changed after the start', async (t) => {
+  const folder = await copyOf(finishedJob);
+  const editor = await open(t, folder);
+  const shown = (await editor.view()).fingerprint;
+  assert.equal((await download(editor)).fingerprint, shown);
+
+  await prepare(editor);
+  const planPath = join(folder, 'plan.json');
+  const plan = JSON.parse(await readFile(planPath, 'utf8')) as { revision: number };
+  await writeFile(planPath, JSON.stringify({ ...plan, revision: plan.revision + 1 }));
+  await finishedRun(editor);
+  assert.notEqual((await download(editor)).fingerprint, shown);
+
+  await writeFile(planPath, 'not a plan');
+  const unreadable = await download(editor);
+  assert.equal(unreadable.fingerprint, null);
+  assert.equal(unreadable.next.state, 'refused');
 });
