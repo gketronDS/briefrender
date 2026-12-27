@@ -1,0 +1,36 @@
+// Every request the page makes. A request never throws: whatever goes wrong comes back as a
+// refusal with sentences to show.
+import type { FreeVoiceRequest, Refusal, SaveRequest, StartReply, ViewReply, VoicePreviewReply, VoicePreviewRequest, VoiceRunView, VoiceSendRequest } from '../script-types.ts';
+
+const token = document.querySelector<HTMLMetaElement>('meta[name="script-token"]')?.content ?? '';
+
+function refused(message: string): Refusal {
+  return { ok: false, reason: 'refused', messages: [message] };
+}
+
+async function ask<Reply>(path: string, options: RequestInit): Promise<Reply | Refusal> {
+  let response: Response;
+  try {
+    response = await fetch(path, options);
+  } catch {
+    return refused('The editor does not answer. Was it ended in the terminal? Your text is still on this page: copy it before you close or reload.');
+  }
+  try {
+    return (await response.json()) as Reply | Refusal;
+  } catch {
+    return refused(`The editor gave an answer this page cannot read (status ${response.status}).`);
+  }
+}
+
+function change<Reply>(path: string, body: unknown): Promise<Reply | Refusal> {
+  const headers = { 'content-type': 'application/json', 'x-script-token': token };
+  return ask<Reply>(path, { method: 'POST', headers, body: JSON.stringify(body) });
+}
+
+export const readScript = () => ask<ViewReply>('/api/script', {});
+export const readVoiceRun = () => ask<VoiceRunView>('/api/voice/run', {});
+export const saveScenes = (save: SaveRequest) => change<ViewReply>('/api/save', save);
+export const checkScenes = () => change<ViewReply>('/api/check', {});
+export const previewVoice = (preview: VoicePreviewRequest) => change<VoicePreviewReply>('/api/voice/preview', preview);
+export const sendVoice = (send: VoiceSendRequest) => change<StartReply>('/api/voice/send', send);
+export const makeFreeVoice = (request: FreeVoiceRequest) => change<StartReply>('/api/voice/free', request);
