@@ -12,7 +12,10 @@ export type DeckReadErrorCode =
   | 'missing_part'
   | 'unsupported_chart'
   | 'unsupported_content'
-  | 'unembedded_picture';
+  | 'unembedded_picture'
+  | 'invalid_notebook'
+  | 'notebook_not_run'
+  | 'nothing_to_show';
 
 export class DeckReadError extends Error {
   readonly code: DeckReadErrorCode;
