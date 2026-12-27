@@ -11,6 +11,17 @@ export interface NotKnown {
   message: string;
 }
 
+// What became of an earlier save of the same folder whose answer never arrived.
+export type EarlierSave =
+  // There was none, or it was found out that it did not work.
+  | { status: 'none' }
+  | { status: 'not_known' }
+  | { status: 'found'; versionNumber: number };
+
+// A person reads "not saved" about the folder, and not about one attempt. So a failed save says
+// what is known of the attempt before it too.
+export type FailedSave = (Refused | NotKnown) & { earlierSave: EarlierSave };
+
 const NOT_KNOWN = 'The database did not answer, so it is not known whether this was saved. Run the same command again; it cannot save twice.';
 
 export function reportOutcome<Value>(outcome: MutationOutcome<Value>): { status: 'committed'; value: Value; replayed: boolean } | Refused | NotKnown {

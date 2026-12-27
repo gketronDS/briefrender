@@ -4,13 +4,14 @@ import type { PreparedVersion } from '../../../packages/server/src/projects/prep
 import type { ProjectServices } from '../../../packages/server/src/projects/project-services.ts';
 import { saveRequest, saveVersion } from '../../../packages/server/src/projects/save-version.ts';
 import type { NextVersionRef } from '../../../packages/server/src/projects/version-ref.ts';
-import { tryToLink } from './project-link.ts';
+import { readProjectLink, tryToLink } from './project-link.ts';
 import type { ProjectLink } from './project-link.ts';
 import { reportOutcome, withJobFolder } from './project-outcome.ts';
-import type { NotKnown } from './project-outcome.ts';
+import type { EarlierSave, FailedSave, NotKnown } from './project-outcome.ts';
 import { refusalForError } from './project-refusal.ts';
 import type { Refused } from './project-refusal.ts';
 import { compareWithProject, readSettledLink, writeLink } from './project-status.ts';
+import type { LinkedFolder } from './project-status.ts';
 import type { NotKept } from './unstored-files.ts';
 
 export type SavedFolder =
@@ -21,22 +22,43 @@ export type SavedFolder =
   | { status: 'unchanged'; projectId: string; versionNumber: number; headVersion: number; notKept: NotKept };
 
 // Changes no file but project.json, and that only when something was saved or is not known.
-export async function saveFolder(services: ProjectServices, principal: Principal, folder: string): Promise<SavedFolder | Refused | NotKnown> {
-  return withJobFolder(folder, async () => {
-    try {
-      return await saveLockedFolder(services, principal, folder);
-    } catch (error) {
-      return refusalForError(error);
-    }
-  });
+export async function saveFolder(services: ProjectServices, principal: Principal, folder: string): Promise<SavedFolder | FailedSave> {
+  const result = await withJobFolder(folder, () => saveLockedFolder(services, principal, folder));
+  const wasNeverLocked = result.status === 'refused' && !('earlierSave' in result);
+  return wasNeverLocked ? { ...result, earlierSave: await notedSave(folder) } : result;
 }
 
-async function saveLockedFolder(services: ProjectServices, principal: Principal, folder: string): Promise<SavedFolder | Refused | NotKnown> {
-  const linked = await readSettledLink(services, principal, folder);
+async function saveLockedFolder(services: ProjectServices, principal: Principal, folder: string): Promise<SavedFolder | FailedSave> {
+  const linked = await returningRefusals(() => readSettledLink(services, principal, folder));
   if (linked.status !== 'linked') {
-    return linked;
+    // Even a folder without a project may come from a `create` whose answer was lost.
+    return { ...linked, earlierSave: { status: 'not_known' } };
   }
-  const { link, wasRecovered } = linked;
+  const result = await returningRefusals(() => saveSettledFolder(services, principal, folder, linked));
+  if (result.status === 'saved' || result.status === 'unchanged') {
+    return result;
+  }
+  const earlierSave: EarlierSave = linked.wasRecovered ? { status: 'found', versionNumber: linked.link.versionNumber } : { status: 'none' };
+  return { ...result, earlierSave };
+}
+
+async function returningRefusals<T>(work: () => Promise<T>): Promise<T | Refused> {
+  try {
+    return await work();
+  } catch (error) {
+    return refusalForError(error);
+  }
+}
+
+// For a save that could not even begin. A project.json that cannot be read may hold a note too.
+async function notedSave(folder: string): Promise<EarlierSave> {
+  const found = await readProjectLink(folder);
+  const isSettled = found.status === 'none' || (found.status === 'linked' && found.link.pending === null);
+  return { status: isSettled ? 'none' : 'not_known' };
+}
+
+async function saveSettledFolder(services: ProjectServices, principal: Principal, folder: string, linked: LinkedFolder): Promise<SavedFolder | Refused | NotKnown> {
+  const { link, wasRecovered, linkProblem } = linked;
   const compared = await compareWithProject(services, principal, folder, link);
   if (compared.status === 'refused') {
     return compared;
@@ -45,7 +67,7 @@ async function saveLockedFolder(services: ProjectServices, principal: Principal,
   if (changed.length === 0) {
     // After a lost answer the same command is typed again. It must say what it did save.
     return wasRecovered
-      ? { status: 'saved', projectId, versionNumber, notKept, linkProblem: null }
+      ? { status: 'saved', projectId, versionNumber, notKept, linkProblem }
       : { status: 'unchanged', projectId, versionNumber, headVersion, notKept };
   }
   const sent = await sendVersion(services, principal, folder, link, compared.prepared);

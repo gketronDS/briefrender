@@ -7,7 +7,7 @@ import type { ProjectServices } from '../../../packages/server/src/projects/proj
 import { settleSave } from '../../../packages/server/src/projects/save-version.ts';
 import { fileSystemError } from './plan-files.ts';
 import { prepareFolder } from './project-folder.ts';
-import { PROJECT_FILE, readProjectLink, writeProjectLink } from './project-link.ts';
+import { PROJECT_FILE, readProjectLink, tryToLink, writeProjectLink } from './project-link.ts';
 import type { ProjectLink } from './project-link.ts';
 import { folderProblem, withJobFolder } from './project-outcome.ts';
 import type { NotKnown } from './project-outcome.ts';
@@ -45,6 +45,8 @@ export type LinkedFolder = {
   link: ProjectLink;
   // Whether an interrupted save turned out to have worked. `link` then names what it saved.
   wasRecovered: boolean;
+  // Why project.json could not be written after that, or null. The answer is known all the same.
+  linkProblem: string | null;
 };
 
 // Only looking needs no lock. Settling an interrupted save does, because it writes project.json.
@@ -65,7 +67,7 @@ export async function readLink(folder: string): Promise<LinkedFolder | Refused> 
   if (found.status === 'none') {
     return refused('not_linked', 'This folder does not belong to a saved project yet. To save it, use project create.');
   }
-  return found.status === 'refused' ? found : { ...found, wasRecovered: false };
+  return found.status === 'refused' ? found : { ...found, wasRecovered: false, linkProblem: null };
 }
 
 // Finds out first what became of a save whose answer never arrived. Without that, the next save
@@ -87,8 +89,9 @@ export async function readSettledLink(services: ProjectServices, principal: Prin
   const wasRecovered = settled.status === 'saved';
   const { versionNumber, versionId } = wasRecovered ? settled.version : found.link;
   const link: ProjectLink = { projectId, versionNumber, versionId, pending: null };
-  const problem = await writeLink(folder, link);
-  return problem ?? { status: 'linked', link, wasRecovered };
+  const problem = await tryToLink(folder, link);
+  // When nothing had been saved, the note that stays behind is only looked up once more.
+  return { status: 'linked', link, wasRecovered, linkProblem: wasRecovered ? problem : null };
 }
 
 export async function writeLink(folder: string, link: ProjectLink): Promise<Refused | null> {

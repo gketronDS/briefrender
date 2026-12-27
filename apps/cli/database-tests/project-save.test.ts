@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
-import { readFile, readdir, stat } from 'node:fs/promises';
+import { readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { StatementRefusedError } from '../../../packages/server/src/db/database.ts';
 import { LOCAL_PRINCIPAL, ObjectStoreError } from '../../../packages/server/src/ports.ts';
 import { listVersions } from '../../../packages/server/src/projects/list-projects.ts';
 import type { ProjectServices } from '../../../packages/server/src/projects/project-services.ts';
@@ -107,6 +108,27 @@ test('a save whose answer was lost is recovered, also after another change', asy
   await save(job.folder, losingAnswers(job.services));
   await changePlan(job.folder, 'Third');
   assert.equal(await savedNumber(job.folder), 3);
+});
+
+test('while a save is not settled, no other problem is reported as a failed save', async () => {
+  await changePlan(job.folder, 'Second');
+  await save(job.folder, losingAnswers(job.services));
+  const lockPath = join(job.folder, 'plan.json.lock');
+  await writeFile(lockPath, '1\n');
+  const locked = await save(job.folder);
+  await rm(lockPath);
+  assert.ok(locked.status === 'refused');
+  assert.deepEqual([locked.refusal.code, locked.earlierSave], ['plan_locked', { status: 'not_known' }]);
+
+  const refusing = withDatabase(job.services, { write: async () => { throw new StatementRefusedError('53300', null, null); } });
+  const refused = await save(job.folder, refusing);
+  assert.ok(refused.status === 'refused');
+  assert.deepEqual([refused.refusal.code, refused.earlierSave], ['database_refused', { status: 'not_known' }]);
+
+  await rm(join(job.folder, 'deck.json'));
+  const broken = await save(job.folder);
+  assert.ok(broken.status === 'refused');
+  assert.deepEqual([broken.refusal.code, broken.earlierSave], ['file_missing', { status: 'found', versionNumber: 2 }]);
 });
 
 test('the request is noted before it is sent', async () => {
