@@ -273,6 +273,23 @@ test('a render whose draft was replaced meanwhile is not recorded', async () => 
   assert.equal(rendered.spans.length, 0);
 });
 
+test('a signal while the libraries load ends the recording only', async () => {
+  const folder = await draftedMarkerJob();
+  let listenerCount = 0;
+  const interruptAtOnce: PlanEnvironment['onInterrupt'] = (listener) => {
+    listenerCount += 1;
+    listener('SIGINT');
+    return () => {
+      listenerCount -= 1;
+    };
+  };
+  const checked = await run(['check', folder], TRACED, interruptAtOnce);
+  // The marker plan does not pass the check, so 1 is the command's own exit code.
+  assert.deepEqual([checked.exitCode, checked.spans.length], [1, 0]);
+  assert.equal(checked.stderr, 'This check is not recorded: it was interrupted after its own work was done.\n');
+  assert.equal(listenerCount, 0);
+});
+
 // The real program, in a process where loading a tracing library is an error.
 function runWithoutLibraries(argv: string[], env: Record<string, string>) {
   return new Promise<{ exitCode: number; stdout: string; stderr: string }>((resolve) => {

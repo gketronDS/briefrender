@@ -11,7 +11,8 @@ ignoreReaderGone(process.stderr);
 const INTERRUPT_SIGNALS: readonly InterruptSignal[] = ['SIGINT', 'SIGTERM', 'SIGHUP'];
 
 // Set when the plan or voice command heard an interruption during a paid run, the render command
-// during an export, or the script command while its page was open.
+// during an export, or the script command while its page was open. Also when check or render heard
+// one after its work, while its counts were recorded or sent.
 let heardInterruption = false;
 
 // Listens for the three signals on the real process until the returned function is
@@ -47,8 +48,35 @@ const planEnvironment: PlanEnvironment = { env: process.env, fetch: globalThis.f
 const exitCode = await runCli(process.argv.slice(2), io, planEnvironment);
 process.exitCode = exitCode;
 
-// Sends the traces still in memory, also after an interruption. Waits at most 10 seconds.
-const traceProblem = await flushTracing();
+const STOPPED_SENDING = 'Stopped waiting for the tracking server, so the counts may be missing there. The command itself had finished.';
+
+// Like flushTracing, but the first signal ends the wait. The process then ends below with the
+// command's own exit code.
+async function flushUntilInterrupted(): Promise<string | null> {
+  if (heardInterruption) {
+    return null;
+  }
+  const interrupted = new Promise<string>((resolve) => {
+    // Never removed: a closed terminal often sends two signals, and the second must not change the
+    // exit code either. It ends the process at once, so nothing can hold up a second Ctrl-C.
+    let isEnding = false;
+    onInterrupt(() => {
+      if (isEnding) {
+        process.exit();
+      }
+      isEnding = true;
+      resolve(STOPPED_SENDING);
+    });
+  });
+  return Promise.race([flushTracing(), interrupted]);
+}
+
+// Sends the traces still in memory. Waits at most 10 seconds. A plan run waits also after an
+// interruption, because its trace shows what was paid for. check and render only add a few counts
+// after their work is done, which is not worth holding anybody up.
+const command = process.argv[2];
+const onlyAddsCounts = command === 'check' || command === 'render';
+const traceProblem = onlyAddsCounts ? await flushUntilInterrupted() : await flushTracing();
 if (traceProblem !== null) {
   process.stderr.write(`${traceProblem}\n`);
 }

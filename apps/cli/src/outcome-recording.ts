@@ -15,17 +15,22 @@ import type { CheckedPlan } from './check-command.ts';
 import type { CliIo } from './cli.ts';
 import { nextRenderNumber, readDraft } from './draft-record.ts';
 import type { DraftRecord } from './draft-record.ts';
+import type { PlanEnvironment } from './plan-command.ts';
 import { readTrackingChoice } from './tracking-choice.ts';
 
 export interface OutcomeTracking {
   env: Readonly<Record<string, string | undefined>>;
   // As in PlanEnvironment: only tests set it.
   traceExporter?: SpanExporter;
+  // As in PlanEnvironment. Listened to while the tracing libraries load; main.ts listens itself
+  // while the counts are sent.
+  onInterrupt?: PlanEnvironment['onInterrupt'];
 }
 
 export interface OutcomeTracing {
   decision: TracingDecision;
   exporter: SpanExporter | undefined;
+  onInterrupt?: PlanEnvironment['onInterrupt'];
 }
 
 const NOT_TRACED: OutcomeTracing = { decision: { kind: 'off' }, exporter: undefined };
@@ -37,7 +42,7 @@ export async function decideOutcomeTracing(tracking: OutcomeTracking | undefined
   }
   try {
     const choice = await readTrackingChoice(tracking.env);
-    return { decision: readTracingSettings(tracking.env, choice), exporter: tracking.traceExporter };
+    return { decision: readTracingSettings(tracking.env, choice), exporter: tracking.traceExporter, onInterrupt: tracking.onInterrupt };
   } catch {
     return NOT_TRACED;
   }
@@ -117,7 +122,7 @@ const COMMAND_OF_OUTCOME: Record<OutcomeName, string> = { 'briefrender.check': '
 
 async function recordOutcome<Name extends OutcomeName>(
   io: CliIo,
-  { decision, exporter }: OutcomeTracing,
+  { decision, exporter, onInterrupt }: OutcomeTracing,
   draft: DraftRecord | null,
   name: Name,
   countFacts: () => Promise<OutcomeFacts<Name>>,
@@ -133,12 +138,24 @@ async function recordOutcome<Name extends OutcomeName>(
   if (decision.kind !== 'on') {
     return;
   }
+  // The command's own work is done, so a signal ends only this extra work, and the command keeps its
+  // exit code.
+  let stopListening: (() => void) | undefined;
+  const interrupted = new Promise<'interrupted'>((resolve) => {
+    stopListening = onInterrupt?.(() => resolve('interrupted'));
+  });
   try {
     const facts = await countFacts();
-    const run = await startTracing(decision, exporter, draft.planTrace);
+    const run = await Promise.race([startTracing(decision, exporter, draft.planTrace), interrupted]);
+    if (run === 'interrupted') {
+      io.stderr.write(`This ${command} is not recorded: it was interrupted after its own work was done.\n`);
+      return;
+    }
     run?.recordOutcome(draft.planTrace, name, facts);
     io.stdout.write(`Adding counts of this ${command}, and no text, to the trace of its plan run at ${decision.settings.baseUrl}. ${OPT_OUT_HINT}\n`);
   } catch {
     io.stderr.write(`This ${command} is not recorded: tracing could not be started.\n`);
+  } finally {
+    stopListening?.();
   }
 }

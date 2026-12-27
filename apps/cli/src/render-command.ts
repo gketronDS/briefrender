@@ -425,7 +425,8 @@ export async function runRenderCommand(argv: string[], io: CliIo, options: Rende
   const firstSignal = heardSignals[0];
   // A signal that came after the video was finished changes nothing.
   if (ending !== 'interrupted') {
-    if (ending === EXIT_OK) {
+    // Whoever gave the signal wants the command to end, so nothing more is started.
+    if (ending === EXIT_OK && firstSignal === undefined) {
       await recordResult(io, tracing, draft, plan, folder);
     }
     return ending;
