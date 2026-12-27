@@ -2,7 +2,7 @@
 import { LONG_TEXT, quoted } from '../../../contracts/src/printable-text.ts';
 import { pptxSourceSha256 } from './deck-files.ts';
 import type { LocalFile } from './deck-files.ts';
-import { CANNOT_BE_STORED } from './names.ts';
+import { CANNOT_BE_STORED, CAN_BE_SEEN } from './names.ts';
 import { MAX_FILE_BYTES } from './prepare-version.ts';
 import type { ProjectRefusal, ProjectRefusalCode } from './refusals.ts';
 
@@ -18,7 +18,7 @@ const LONGEST_FILE_NAME = 255;
 // A saved file name never changes and goes into the header of a download. There a line break could
 // begin another header, and a mark that turns the direction of text could hide the real ending.
 // Two format characters are fine: the joiners, which Persian words and many emoji are written with.
-const CONTROL_OR_FORMAT = /(?![\u200c\u200d])[\p{Cc}\p{Cf}]/u;
+const CONTROL_OR_FORMAT = /(?![\u200c\u200d])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
 
 // `deckText` is the saved text of a deck that was checked before. The deck names the hash of the
 // file it was read from, and that decides: a name or an ending proves nothing.
@@ -46,7 +46,7 @@ export function checkOriginal(deckText: string, file: OriginalFile): OriginalChe
 function isUsableFileName(name: string): boolean {
   const isPath = name.includes('/') || name.includes('\\') || name === '.' || name === '..';
   const hasBadCharacter = CANNOT_BE_STORED.test(name) || CONTROL_OR_FORMAT.test(name);
-  return name.trim() !== '' && [...name].length <= LONGEST_FILE_NAME && !isPath && !hasBadCharacter;
+  return CAN_BE_SEEN.test(name) && [...name].length <= LONGEST_FILE_NAME && !isPath && !hasBadCharacter;
 }
 
 function refused(code: ProjectRefusalCode, message: string): OriginalCheck {

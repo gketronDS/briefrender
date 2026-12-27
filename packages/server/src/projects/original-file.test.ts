@@ -39,13 +39,13 @@ test('a deck that was not read from PowerPoint takes no original', () => {
 
 test('a file name has 1 to 255 characters and is no path', () => {
   assert.equal(check(POWERPOINT, { fileName: 'é'.repeat(255) }), 'accepted');
-  for (const fileName of ['', ' ', 'x'.repeat(256), 'a\0', 'a\ud800', '../x.pptx', 'C:\\x.pptx', '..']) {
+  for (const fileName of ['', ' ', '\u200d', '\u3164', 'x'.repeat(256), 'a\0', 'a\ud800', '../x.pptx', 'C:\\x.pptx', '..']) {
     assert.match(check(POWERPOINT, { fileName }), /^invalid_name: /, fileName);
   }
 });
 
 test('a file name takes no control or format character, because it goes into a download', () => {
-  for (const character of ['\r\n', '\t', '\u0085', '\u200b', '\u202e', '\ufeff']) {
+  for (const character of ['\r\n', '\t', '\u0085', '\u200b', '\u202e', '\u2028', '\u2029', '\ufeff']) {
     const message = check(POWERPOINT, { fileName: `a${character}b.pptx` });
     assert.match(message, /^invalid_name: The file name "a\\.+b\.pptx" cannot be saved: /);
   }

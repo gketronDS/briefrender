@@ -8,7 +8,7 @@ const LONGEST_PROJECT_NAME = 200;
 export const CANNOT_BE_STORED = /[\0\p{Cs}]/u;
 // Anything but a space, a control character or a character that draws nothing. A joiner inside an
 // emoji draws nothing either, but the emoji around it does, so such a name is fine.
-const CAN_BE_SEEN = /[^\p{Z}\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/u;
+export const CAN_BE_SEEN = /[^\p{Z}\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/u;
 
 export function readProjectName(text: string): NameResult {
   const name = text.trim();
