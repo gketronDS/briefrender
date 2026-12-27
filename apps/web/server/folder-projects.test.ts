@@ -123,7 +123,7 @@ test('links are not followed: neither a folder nor its files can lead out', asyn
 
   // Looked up again on each open: the folder has become a link since the list.
   const inside = listed.find(({ title }) => title === 'inside')?.id ?? '';
-  assert.deepEqual(await store.open(LOCAL_PRINCIPAL, inside), { folder: join(root, 'inside'), state: 'video' });
+  assert.deepEqual(await store.open(LOCAL_PRINCIPAL, inside), { folder: join(root, 'inside'), title: 'inside', state: 'video' });
   await rename(join(root, 'inside'), join(scratch, 'moved-away'));
   await symlink(join(scratch, 'moved-away'), join(root, 'inside'));
   assert.equal(await store.open(LOCAL_PRINCIPAL, inside), null);
@@ -221,5 +221,5 @@ test('a folder that is gone, or no folder of videos, is said in a sentence', asy
   await cp(markerJob, join(root, 'made-later'), { recursive: true });
   const [made] = await patient.list(LOCAL_PRINCIPAL);
   assert.equal(made?.title, 'made-later');
-  assert.deepEqual(await patient.open(LOCAL_PRINCIPAL, made?.id ?? ''), { folder: join(root, 'made-later'), state: 'video' });
+  assert.deepEqual(await patient.open(LOCAL_PRINCIPAL, made?.id ?? ''), { folder: join(root, 'made-later'), title: 'made-later', state: 'video' });
 });

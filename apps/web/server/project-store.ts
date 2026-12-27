@@ -21,6 +21,8 @@ export interface ProjectSummary {
 }
 
 export interface OpenProject {
+  // Ready to be shown, as in the summary.
+  title: string;
   // The job folder. The editor works in it; everything else that has only this may read it.
   folder: string;
   state: ProjectState;

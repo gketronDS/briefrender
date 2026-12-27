@@ -239,10 +239,9 @@ export async function createFolderProjects(videosFolder: string, { mayBeMissing 
     if (video === null || video.problem !== null) {
       return null;
     }
-    if (video.hasPlan) {
-      return { folder: video.folder, state: 'video' };
-    }
-    return (await deckProblem(video.folder)) === null ? { folder: video.folder, state: 'draft' } : null;
+    const { title, state } = summaryOf(video);
+    const canOpen = state === 'video' || (await deckProblem(video.folder)) === null;
+    return canOpen ? { folder: video.folder, title, state } : null;
   }
 
   async function change<Result>(_principal: Principal, id: string, work: (folder: string) => Promise<Result>): Promise<Result> {
