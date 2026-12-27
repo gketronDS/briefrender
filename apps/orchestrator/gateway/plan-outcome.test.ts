@@ -43,7 +43,7 @@ test('a plan run knows its trace, its root span and each prompt it used once', a
 test('an outcome joins the trace of the plan run, under its root, with its session, environment and prompt versions', async () => {
   const exporter = new MemoryTraceExporter();
   const tracing = await startTracing(DECISION, exporter, PLAN);
-  const facts = { scenes: 3, unsupported_claims: 0, secret: 'a sentence', failures: Number.NaN };
+  const facts = { scenes: 3, checker_unmatched_claims: 0, secret: 'a sentence', checker_failures: Number.NaN };
   tracing?.recordOutcome(PLAN, 'briefrender.check', facts);
   assert.equal(await flushTracing(), null);
 
@@ -61,7 +61,7 @@ test('an outcome joins the trace of the plan run, under its root, with its sessi
     'langfuse.session.id': PLAN.sessionId,
     'langfuse.observation.type': 'span',
     'langfuse.observation.metadata.scenes': '3',
-    'langfuse.observation.metadata.unsupported_claims': '0',
+    'langfuse.observation.metadata.checker_unmatched_claims': '0',
     'langfuse.observation.metadata.plan_outline_version': '"1.0.0"',
     'langfuse.observation.metadata.plan_narration_version': '"2.1.0"',
   });

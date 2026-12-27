@@ -1,5 +1,5 @@
-// Records whether a draft was any good, on the trace of the plan run that wrote it: `check` adds
-// what the fact check found, `render` how much of the narration a person changed. Counts only.
+// Adds to the trace of the plan run that wrote a draft: `check` what its word matching found,
+// `render` how much of the narration a person changed. Counts only.
 //
 // The choice about tracking is the same one `plan` follows, but here nothing about tracking may
 // stop the command, change its exit code or its files. So nothing in this file throws, and a
@@ -7,6 +7,7 @@
 import type { SpanExporter } from '@opentelemetry/sdk-trace-node';
 import type { VideoPlan } from '../../../packages/contracts/src/video-plan.ts';
 import { compareWithDraft } from '../../orchestrator/director/draft-comparison.ts';
+import { splitSentences } from '../../orchestrator/director/python-text.ts';
 import { OPT_OUT_HINT, readTracingSettings, startTracing } from '../../orchestrator/gateway/langfuse-setup.ts';
 import type { TracingDecision } from '../../orchestrator/gateway/langfuse-setup.ts';
 import type { OutcomeFacts, OutcomeName } from '../../orchestrator/gateway/outcome-facts.ts';
@@ -53,19 +54,23 @@ export async function recordCheck(io: CliIo, tracing: OutcomeTracing, draft: Dra
   await recordOutcome(io, tracing, draft, 'briefrender.check', async () => checkFacts(checked));
 }
 
-function checkFacts({ plan, report, summary }: CheckedPlan): OutcomeFacts<'briefrender.check'> {
-  const unsupportedCount = report.unsupported_claims.length;
+export function checkFacts({ plan, report, summary }: CheckedPlan): OutcomeFacts<'briefrender.check'> {
+  const unmatchedCount = report.unsupported_claims.length;
+  const sentenceCount = plan.scenes.reduce((total, scene) => total + splitSentences(scene.narration.text).length, 0);
   return {
     plan_revision: plan.revision,
-    failures: summary.failures.length,
+    checker_failures: summary.failures.length,
     scenes: summary.scenes,
     scenes_compared: summary.scenes_compared,
     scenes_not_compared: summary.scenes_not_compared.length,
     sentences_audited: summary.sentences_audited,
-    supported_claims: summary.sentences_audited - unsupportedCount,
-    unsupported_claims: unsupportedCount,
+    // Those of scenes that cite evidence, and those too short to be a claim.
+    sentences_not_audited: sentenceCount - summary.sentences_audited,
+    checker_matched_claims: summary.sentences_audited - unmatchedCount,
+    checker_unmatched_claims: unmatchedCount,
     questions_asked: summary.questions_asked,
     questions_answered: summary.questions_answered,
+    questions_not_answered: summary.questions_asked - summary.questions_answered,
     questions_unanswerable: summary.questions_unanswerable,
     elements_differing: summary.elements_differing.length,
     elements_not_compared: summary.elements_not_compared.length,
@@ -92,13 +97,19 @@ export async function recordResult(io: CliIo, tracing: OutcomeTracing, draft: Dr
 export function resultFacts(draft: DraftRecord, plan: VideoPlan, renderNumber: number, renderedAt: Date): OutcomeFacts<'briefrender.result'> {
   const timesEdited = plan.revision - draft.revision;
   const secondsSinceDraft = Math.round((renderedAt.getTime() - draft.draftedAt.getTime()) / 1000);
+  const { share_kept: shareKept, ...changes } = compareWithDraft(draft.scenes, plan);
+  const isEdited = timesEdited > 0 || changes.scenes_touched > 0;
   return {
     render_number: renderNumber,
     plan_revision: plan.revision,
     // Both are left out when they cannot be true: a plan.json put back by hand, a changed clock.
     ...(timesEdited >= 0 ? { times_edited: timesEdited } : {}),
     ...(secondsSinceDraft >= 0 ? { seconds_since_draft: secondsSinceDraft } : {}),
-    ...compareWithDraft(draft.scenes, plan),
+    edited: isEdited,
+    ...changes,
+    // A draft without an edit was perhaps never read. A share of 1 would look like approval, so it
+    // is missing data instead.
+    ...(isEdited && shareKept !== undefined ? { share_kept: shareKept } : {}),
   };
 }
 

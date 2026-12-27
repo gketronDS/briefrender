@@ -10,19 +10,22 @@ import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { JsonTraceSerializer } from '@opentelemetry/otlp-transformer';
 import type { ReadableSpan } from '@opentelemetry/sdk-trace-node';
+import { parseDeck } from '../../../packages/contracts/src/deck.ts';
 import { StoredFactCheckSchema } from '../../../packages/contracts/src/fact-check.ts';
 import { parseVideoPlan } from '../../../packages/contracts/src/video-plan.ts';
 import type { VideoPlan } from '../../../packages/contracts/src/video-plan.ts';
 import { writeMarkerJob } from '../../media-executor/src/testing/marker-job.ts';
+import { draftScenes } from '../../orchestrator/director/draft-comparison.ts';
 import { planFingerprint } from '../../orchestrator/director/plan-fingerprint.ts';
 import { readInputDeck } from '../../orchestrator/director/testing/reference-runs.ts';
 import type { PlanTrace } from '../../orchestrator/gateway/langfuse-run.ts';
 import { flushTracing } from '../../orchestrator/gateway/langfuse-setup.ts';
 import { MemoryTraceExporter } from '../../orchestrator/gateway/testing/memory-trace-exporter.ts';
+import { checkWithDeck } from './check-command.ts';
 import { runCli } from './cli.ts';
 import { DRAFT_FILE, RENDER_COUNT_FILE, readDraft, rememberDraft } from './draft-record.ts';
 import type { DraftRecord } from './draft-record.ts';
-import { resultFacts } from './outcome-recording.ts';
+import { checkFacts, resultFacts } from './outcome-recording.ts';
 import type { PlanEnvironment } from './plan-command.ts';
 
 const MAIN = fileURLToPath(new URL('./main.ts', import.meta.url));
@@ -133,18 +136,22 @@ test('check adds its counts to the trace of the plan run, and is otherwise the s
   assertOnTrace(span, draft.planTrace);
 
   const plan = await readPlan(folder);
-  const { summary, unsupported_claims: unsupported } = StoredFactCheckSchema.parse(plan.fact_check);
+  const { summary } = StoredFactCheckSchema.parse(plan.fact_check);
+  assert.ok(summary.sentences_audited === 0 && draft.scenes.length > 0);
   assert.deepEqual(metadataOf(span), {
     plan_revision: 0,
-    failures: summary.failures.length,
+    checker_failures: summary.failures.length,
     scenes: plan.scenes.length,
     scenes_compared: summary.scenes_compared,
     scenes_not_compared: summary.scenes_not_compared.length,
     sentences_audited: summary.sentences_audited,
-    supported_claims: summary.sentences_audited - unsupported.length,
-    unsupported_claims: unsupported.length,
+    // Every scene of this plan cites evidence, so the check compared none of its sentences.
+    sentences_not_audited: draft.scenes.flatMap((scene) => scene.fingerprints).length,
+    checker_matched_claims: 0,
+    checker_unmatched_claims: 0,
     questions_asked: summary.questions_asked,
     questions_answered: summary.questions_answered,
+    questions_not_answered: summary.questions_asked - summary.questions_answered,
     questions_unanswerable: summary.questions_unanswerable,
     elements_differing: summary.elements_differing.length,
     elements_not_compared: summary.elements_not_compared.length,
@@ -159,6 +166,19 @@ test('check adds its counts to the trace of the plan run, and is otherwise the s
   assert.deepEqual(await readFile(join(folder, 'plan.json')), await readFile(join(untracedFolder, 'plan.json')));
 });
 
+test('a check names what the checker matched, and counts the short sentences it passed over', async () => {
+  const folder = await copyOf(markerJob);
+  const plan = await readPlan(folder);
+  const [first] = plan.scenes;
+  assert.ok(first !== undefined);
+  // No scene cites evidence, so a sentence of three words or more is compared.
+  first.narration = { ...first.narration, text: 'Yes. Our churn moon is cheese.', evidence_refs: [] };
+  const checked = await checkWithDeck({ ...plan, scenes: [first] }, parseDeck(JSON.parse(await readFile(join(folder, 'deck.json'), 'utf8'))));
+  assert.ok(!('issue' in checked));
+  const facts = checkFacts(checked);
+  assert.deepEqual([facts.sentences_audited, facts.sentences_not_audited, facts.checker_matched_claims, facts.checker_unmatched_claims], [1, 1, 0, 1]);
+});
+
 test('render adds how much of the draft is left, once for each render, numbered', async () => {
   const folder = await draftedMarkerJob();
   const first = await run(render720(folder), TRACED);
@@ -167,10 +187,11 @@ test('render adds how much of the draft is left, once for each render, numbered'
   assertOnTrace(first.spans[0], PLAN_TRACE);
   const { seconds_since_draft: seconds, ...firstFacts } = metadataOf(first.spans[0]);
   assert.ok(typeof seconds === 'number' && seconds >= 0 && seconds < 600);
+  // Nobody changed anything, which is not approval, so share_kept is missing.
   // The marker plan has one sentence in each of its first two scenes and none in the third.
   assert.deepEqual(firstFacts, {
-    render_number: 1, plan_revision: 0, times_edited: 0,
-    draft_sentences: 2, kept_sentences: 2, rewritten_sentences: 0, removed_sentences: 0, added_sentences: 0, share_kept: 1,
+    render_number: 1, plan_revision: 0, times_edited: 0, edited: false,
+    draft_sentences: 2, kept_sentences: 2, rewritten_sentences: 0, removed_sentences: 0, added_sentences: 0,
     scenes: 3, scenes_touched: 0, plan_outline_version: '1.0.0',
   });
 
@@ -185,7 +206,7 @@ test('render adds how much of the draft is left, once for each render, numbered'
   const second = await run(render720(folder), TRACED);
   const { seconds_since_draft: _seconds, ...secondFacts } = metadataOf(second.spans[0]);
   assert.deepEqual(secondFacts, {
-    render_number: 2, plan_revision: 1, times_edited: 1,
+    render_number: 2, plan_revision: 1, times_edited: 1, edited: true,
     draft_sentences: 2, kept_sentences: 1, rewritten_sentences: 1, removed_sentences: 0, added_sentences: 1, share_kept: 0.5,
     scenes: 3, scenes_touched: 1, plan_outline_version: '1.0.0',
   });
@@ -323,6 +344,26 @@ for (const [command, exitCode, argvFor] of COMMANDS) {
     assert.ok(existsSync(join(folder, command === 'check' ? 'plan.json' : 'video.mp4')));
   });
 }
+
+test('a draft counts as edited when an edit was saved or its words changed, and only then has a share', async () => {
+  const plan = await readPlan(markerJob);
+  const draftedAt = new Date('2026-01-01T00:00:00Z');
+  const draft: DraftRecord = { planTrace: PLAN_TRACE, draftedAt, revision: 0, scenes: draftScenes(plan) };
+  const untouched = resultFacts(draft, plan, 1, draftedAt);
+  assert.equal(untouched.edited, false);
+  assert.ok(!('share_kept' in untouched));
+
+  // An edit that changed no words, for example of a duration, or that was undone.
+  const wordsKept = resultFacts(draft, { ...plan, revision: 1 }, 1, draftedAt);
+  assert.deepEqual([wordsKept.edited, wordsKept.share_kept], [true, 1]);
+
+  // A text editor changes the words but not the revision.
+  const [first, ...others] = plan.scenes;
+  assert.ok(first !== undefined);
+  const rewordedScene = { ...first, narration: { ...first.narration, text: 'Other words.' } };
+  const reworded = resultFacts(draft, { ...plan, scenes: [rewordedScene, ...others] }, 1, draftedAt);
+  assert.deepEqual([reworded.edited, reworded.times_edited, reworded.share_kept], [true, 0, 0.5]);
+});
 
 test('what cannot be true is left out: a time before the draft, a revision below its own', async () => {
   const plan = await readPlan(markerJob);
