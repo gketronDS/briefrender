@@ -6,6 +6,9 @@ export type NameResult = { status: 'read'; name: string } | { status: 'refused';
 const LONGEST_PROJECT_NAME = 200;
 // PostgreSQL's text cannot hold U+0000, and UTF-8 cannot hold half of a character pair.
 export const CANNOT_BE_STORED = /[\0\p{Cs}]/u;
+// Anything but a space, a control character or a character that draws nothing. A joiner inside an
+// emoji draws nothing either, but the emoji around it does, so such a name is fine.
+const CAN_BE_SEEN = /[^\p{Z}\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/u;
 
 export function readProjectName(text: string): NameResult {
   const name = text.trim();
@@ -16,6 +19,9 @@ export function readProjectName(text: string): NameResult {
   }
   if (CANNOT_BE_STORED.test(name)) {
     return refused('The project name holds a character that cannot be saved.');
+  }
+  if (!CAN_BE_SEEN.test(name)) {
+    return refused('A project name must have at least one character that can be seen.');
   }
   return { status: 'read', name };
 }

@@ -14,6 +14,19 @@ test('a project name has 1 to 200 characters, counted as people count them', () 
   }
 });
 
+test('a project name needs a character that can be seen', () => {
+  for (const name of ['\u200b', '\u200d\ufe0f', '\u3164 \u2060', '\u202e\u001b', '\u{e0041}']) {
+    assert.deepEqual(readProjectName(name), {
+      status: 'refused',
+      refusal: { code: 'invalid_name', message: 'A project name must have at least one character that can be seen.' },
+    });
+  }
+  // A family joined from three people, a heart with its colour, and Persian with a joiner inside.
+  for (const name of ['👨\u200d👩\u200d👧', '❤\ufe0f', 'می\u200cخواهم', '会議', '-']) {
+    assert.deepEqual(readProjectName(name), { status: 'read', name });
+  }
+});
+
 test('a name the database cannot keep as written is refused', () => {
   for (const name of ['a\0b', 'a\ud800']) {
     assert.deepEqual(readProjectName(name), {

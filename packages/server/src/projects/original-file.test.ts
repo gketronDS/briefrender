@@ -44,6 +44,16 @@ test('a file name has 1 to 255 characters and is no path', () => {
   }
 });
 
+test('a file name takes no control or format character, because it goes into a download', () => {
+  for (const character of ['\r\n', '\t', '\u0085', '\u200b', '\u202e', '\ufeff']) {
+    const message = check(POWERPOINT, { fileName: `a${character}b.pptx` });
+    assert.match(message, /^invalid_name: The file name "a\\.+b\.pptx" cannot be saved: /);
+  }
+  for (const fileName of ['会議 é.pptx', '😀 (1).pptx']) {
+    assert.equal(check(POWERPOINT, { fileName }), 'accepted');
+  }
+});
+
 test('a file of more than 2 GB is refused', () => {
   assert.equal(check(POWERPOINT, { sizeBytes: MAX_FILE_BYTES }), 'accepted');
   assert.match(check(POWERPOINT, { sizeBytes: MAX_FILE_BYTES + 1 }), /^too_large: The file "review\.pptx" is larger than 2 GB/);

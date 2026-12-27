@@ -15,13 +15,16 @@ export type OriginalCheck = { status: 'accepted'; file: OriginalFile } | { statu
 
 export const ORIGINAL_MEDIA_TYPE = 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
 const LONGEST_FILE_NAME = 255;
+// A saved file name never changes and goes into the header of a download. There a line break could
+// begin another header, and a mark that turns the direction of text could hide the real ending.
+const CONTROL_OR_FORMAT = /[\p{Cc}\p{Cf}]/u;
 
 // `deckText` is the saved text of a deck that was checked before. The deck names the hash of the
 // file it was read from, and that decides: a name or an ending proves nothing.
 export function checkOriginal(deckText: string, file: OriginalFile): OriginalCheck {
   const shownName = quoted(file.fileName, LONG_TEXT);
   if (!isUsableFileName(file.fileName)) {
-    return refused('invalid_name', `The file name ${shownName} cannot be saved: it must be a plain name of 1 to ${LONGEST_FILE_NAME} characters.`);
+    return refused('invalid_name', `The file name ${shownName} cannot be saved: it must be a plain name of 1 to ${LONGEST_FILE_NAME} characters, none of them invisible.`);
   }
   // An earlier contract may have accepted a deck without a source, so that is no error here.
   const deck = JSON.parse(deckText) as { source?: Record<string, unknown> | null };
@@ -41,7 +44,8 @@ export function checkOriginal(deckText: string, file: OriginalFile): OriginalChe
 
 function isUsableFileName(name: string): boolean {
   const isPath = name.includes('/') || name.includes('\\') || name === '.' || name === '..';
-  return name.trim() !== '' && [...name].length <= LONGEST_FILE_NAME && !isPath && !CANNOT_BE_STORED.test(name);
+  const hasBadCharacter = CANNOT_BE_STORED.test(name) || CONTROL_OR_FORMAT.test(name);
+  return name.trim() !== '' && [...name].length <= LONGEST_FILE_NAME && !isPath && !hasBadCharacter;
 }
 
 function refused(code: ProjectRefusalCode, message: string): OriginalCheck {
