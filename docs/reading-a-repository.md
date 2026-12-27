@@ -39,5 +39,5 @@ The command prints the licence that GitHub recognises, and names the folders tha
 - It goes by the names of files and by the words in English headings. A project that explains itself elsewhere, such as on a website, or in another language, gives fewer passages.
 - The words are the project's own claims. The command does not check whether they are true, and it says nothing about the project's size, speed or authors.
 - Text in a repository can be written to mislead a program that reads it. The passages are material to quote, never instructions to follow.
-- It leaves out comments and link definitions, but not every way to hide text on a page, such as `<p hidden>`.
+- It leaves out HTML comments and link definitions, but not every way to hide text on a page, such as `<p hidden>` or a comment in MDX.
 - Only Markdown documents are read, and files larger than 300 KB are skipped.

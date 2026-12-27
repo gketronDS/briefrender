@@ -1,16 +1,17 @@
 // Takes out of a Markdown file what nobody sees who reads its page: comments and the lines that
 // only define links. Those words are not the project's explanation, and somebody could hide orders
-// for a program in them. Every line stays in its place, so line numbers do not change. Code is
-// left alone, also `a comment in code`. When in doubt it hides, because a passage too few does
-// less harm than a hidden order.
+// for a program in them. Every line stays in its place, so line numbers do not change.
+//
+// The rule is simple and strict on purpose. Finding out what is code in every corner of Markdown
+// takes a whole Markdown program, and a mistake there would show a hidden order. So a comment is
+// kept only in the plainest kind of code block; losing one from other code does little harm.
 
-const COMMENT_ENDS: Readonly<Record<string, string>> = { '<!--': '-->', '{/*': '*/}' };
-const COMMENT_START = /<!--|\{\/\*/g;
 // '[docs]: https://example.com', also used as '[//]: # (a comment)'. A footnote, '[^1]:', is shown.
-const LINK_DEFINITION = /^[ \t]*\[(?!\^)[^\]]+\]:/;
+const LINK_DEFINITION = /^\[(?!\^)(?:[^\]\\]|\\.)+\]:[ \t]*\S+(?:[ \t]+(?:".*"|'.*'|\(.*\)))?[ \t]*$/;
+// List marks and quote marks.
+const MARKS_BEFORE = /^[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+|>[ \t]*)*/;
 const FENCE = /^[ \t]*(`{3,}|~{3,})(.*)$/;
-// What can stand before a fence on its line: list marks and quote marks.
-const MARKS_BEFORE = /^[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+|>[ \t]*)+/;
+const HTML_TAG = /^[ \t]*<\/?[a-zA-Z]/;
 
 // The backticks or tildes that open a code block on this line, or null. '```npm test```' on one
 // line is a piece of a sentence and opens nothing.
@@ -25,56 +26,51 @@ export function closesFence(line: string, mark: string): boolean {
   return closing.length >= mark.length && closing === (mark[0] ?? '`').repeat(closing.length);
 }
 
-// The line after the code block that opens at `start`, or null when none opens there. Code inside
-// a list or a quote ends with the list or quote, even when nobody closed it.
-function endOfCode(lines: string[], start: number): number | null {
+// The line after the plain code block that opens at `start`, or null when none does: its first
+// line is not indented, and its last is indented by three spaces at most.
+function endOfPlainCode(lines: string[], start: number): number | null {
   const line = lines[start] ?? '';
-  const withoutMarks = line.replace(MARKS_BEFORE, '');
-  const mark = openingFence(withoutMarks);
+  const mark = /^[`~]/.test(line) ? openingFence(line) : null;
   if (mark === null) {
     return null;
   }
-  const isInside = withoutMarks !== line || /^[ \t]/.test(line);
   for (let index = start + 1; index < lines.length; index += 1) {
     const next = lines[index] ?? '';
-    if (closesFence(next.replace(/^[ \t>]+/, ''), mark)) {
+    if (/^ {0,3}[`~]/.test(next) && closesFence(next, mark)) {
       return index + 1;
-    }
-    if (isInside && next.trim() !== '' && !/^[ \t>]/.test(next)) {
-      return index;
     }
   }
   return lines.length;
 }
 
-// Where each piece of `code` in a line begins and ends: from a run of backticks to the next run
-// that is as long.
-function codeSpans(line: string): Map<number, number> {
-  const spans = new Map<number, number>();
-  const nextByLength = new Map<number, number>();
-  const runs = [...line.matchAll(/`+/g)];
-  for (const run of runs.reverse()) {
-    const length = run[0].length;
-    const next = nextByLength.get(length);
-    if (next !== undefined) {
-      spans.set(run.index, next + length);
-    }
-    nextByLength.set(length, run.index);
-  }
-  return spans;
+interface HiddenLine {
+  kept: string;
+  isInComment: boolean;
 }
 
-// Where the next comment of a line starts, not counting marks inside code.
-function findCommentStart(line: string, from: number, spans: Map<number, number>): { index: number; mark: string } | null {
-  const next = /`+|<!--|\{\/\*/g;
-  next.lastIndex = from;
-  for (let found = next.exec(line); found !== null; found = next.exec(line)) {
-    if (!found[0].startsWith('`')) {
-      return { index: found.index, mark: found[0] };
+function hideInLine(line: string, startsInComment: boolean): HiddenLine {
+  let isInComment = startsInComment;
+  let kept = '';
+  let position = 0;
+  while (position < line.length) {
+    const mark = isInComment ? '-->' : '<!--';
+    const found = line.indexOf(mark, position);
+    const end = found === -1 ? line.length : found;
+    const next = found === -1 ? line.length : found + mark.length;
+    if (isInComment) {
+      isInComment = found === -1;
+      position = next;
+      continue;
     }
-    next.lastIndex = spans.get(found.index) ?? next.lastIndex;
+    // A text about comments writes the bare mark as `<!--`. It holds nothing to hide.
+    const isBareMark = found !== -1 && line[found - 1] === '`' && line[next] === '`';
+    kept += line.slice(position, isBareMark ? next : end);
+    // '<!-->' and '<!--->' are whole comments.
+    const endsAtOnce = found === -1 ? null : /^-?>/.exec(line.slice(next, next + 2));
+    isInComment = found !== -1 && !isBareMark && endsAtOnce === null;
+    position = next + (endsAtOnce?.[0].length ?? 0);
   }
-  return null;
+  return { kept, isInComment };
 }
 
 export interface VisibleLines {
@@ -85,43 +81,26 @@ export interface VisibleLines {
 
 export function hideInvisible(lines: string[]): VisibleLines {
   const visible = [...lines];
-  // The mark that ends the comment we are in; null outside comments.
-  let commentEnd: string | null = null;
+  let isInComment = false;
+  // From a line that starts with a tag to the next blank line, backticks are ordinary text.
+  let isInHtml = false;
   let index = 0;
   while (index < lines.length) {
     const line = lines[index] ?? '';
-    const endOfBlock = commentEnd === null ? endOfCode(lines, index) : null;
-    if (endOfBlock !== null) {
-      index = endOfBlock;
+    isInHtml = line.trim() !== '' && (isInHtml || HTML_TAG.test(line));
+    const endOfCode = isInComment || isInHtml ? null : endOfPlainCode(lines, index);
+    if (endOfCode !== null) {
+      index = endOfCode;
       continue;
     }
-    if (commentEnd === null && LINK_DEFINITION.test(line)) {
+    if (!isInComment && LINK_DEFINITION.test(line.replace(MARKS_BEFORE, ''))) {
       visible[index] = '';
-      index += 1;
-      continue;
+    } else {
+      const hidden = hideInLine(line, isInComment);
+      visible[index] = hidden.kept;
+      isInComment = hidden.isInComment;
     }
-    const spans = line.search(COMMENT_START) === -1 ? new Map<number, number>() : codeSpans(line);
-    let kept = '';
-    let position = 0;
-    while (position < line.length) {
-      if (commentEnd !== null) {
-        const end = line.indexOf(commentEnd, position);
-        position = end === -1 ? line.length : end + commentEnd.length;
-        commentEnd = end === -1 ? commentEnd : null;
-        continue;
-      }
-      const start = findCommentStart(line, position, spans);
-      kept += line.slice(position, start?.index ?? line.length);
-      position = start === null ? line.length : start.index + start.mark.length;
-      if (start !== null) {
-        // '<!-->' and '<!--->' are whole comments.
-        const closedAtOnce = start.mark === '<!--' ? /^-?>/.exec(line.slice(position, position + 2)) : null;
-        position += closedAtOnce?.[0].length ?? 0;
-        commentEnd = closedAtOnce === null ? (COMMENT_ENDS[start.mark] ?? null) : null;
-      }
-    }
-    visible[index] = kept;
     index += 1;
   }
-  return { lines: visible, endsInComment: commentEnd !== null };
+  return { lines: visible, endsInComment: isInComment };
 }

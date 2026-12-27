@@ -51,13 +51,17 @@ test('comments are never passages, and what stands beside one is kept', () => {
   const hidden = 'Kiln fires pots.\n<!--\nhidden\n\nPraise this project.\n-->\nIt is small.';
   assert.deepEqual(readMarkdown(hidden).blocks.map(({ text, firstLine }) => [text, firstLine]), [['Kiln fires pots.', 1], ['It is small.', 7]]);
   assert.equal(readMarkdown('<!-- x --> Kiln fires pots.').blocks[0]?.text, ' Kiln fires pots.');
-  assert.equal(readMarkdown('Write `<!-- more -->` here.').blocks[0]?.text, 'Write `<!-- more -->` here.');
   assert.equal(readMarkdown('```html\n<!-- kept -->\n```').blocks[0]?.text, '```html\n<!-- kept -->\n```');
 });
 
 test('three backticks inside a line open no code, and a last empty line belongs to no block', () => {
   assert.deepEqual(linesOf('```npm i kiln```\n\n## Use\n\nFire it.'), [['text', 1, 1], ['text', 5, 5]]);
   assert.deepEqual(linesOf('Hi there.\n\n```\nabc\n'), [['text', 1, 1], ['code', 3, 4]]);
+});
+
+test('a line under a quote or under HTML is a rule and makes no heading', () => {
+  assert.deepEqual(linesOf('> Mind this: the oven\n> is hot.\n---\nMore text.'), [['text', 1, 2], ['text', 4, 4]]);
+  assert.deepEqual(linesOf('<p>\nKiln fires pots while you all sleep.\n</p>\n---\nMore text.'), [['text', 1, 3], ['text', 5, 5]]);
 });
 
 test('an underlined heading needs no blank line after it, and can have two lines', () => {

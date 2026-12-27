@@ -51,6 +51,12 @@ test('a setting that shares the line, a build with arguments and an address with
   assert.equal(readComposeServices('services:\n  web:\n    image: example/web:${TAG:-4}')[0]?.lastLine, 3);
 });
 
+test('code after the closing mark of a longer comment is not copied, and a star and slash in a # line close nothing', () => {
+  assert.equal(readOpeningComment('"""\nFires the pots one after another.\n"""; KEY = "x"'), null);
+  assert.equal(readOpeningComment('"""\nFires the pots one after another.\n"""\nimport os')?.lastLine, 3);
+  assert.equal(readOpeningComment('# Fires the pots one after another\n# and runs every */5 minutes.')?.lastLine, 2);
+});
+
 test('settings and programs made to be slow are read in a moment', () => {
   const started = performance.now();
   const line = `description="${'#"'.repeat(490)}\u2028x\n`;

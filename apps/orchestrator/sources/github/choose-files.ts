@@ -38,7 +38,7 @@ const OTHER_PROJECT_FILES = ['go.mod', 'pom.xml', 'build.gradle', 'build.gradle.
 const COMPOSE_NAMES = ['docker-compose.yml', 'docker-compose.yaml', 'compose.yml', 'compose.yaml'];
 const ENTRY_FILE = /^(?:src\/)?(?:index|main|mod|lib|app|server|cli|__init__)\.(?:ts|tsx|js|mjs|jsx|py|go|rs)$/;
 // Too wide rather than too narrow: a needless hint to read a file costs less than a missed one.
-const LICENCE_NAME = /^(?:(?:licen[cs]e|copying|unlicense)(?:[._-].*)?|[\w.]+[-_]licen[cs]e(?:\.\w+)?)$/i;
+const LICENCE_NAME = /^(?:(?:licen[cs]es?|copying|unlicense)(?:[._-].*)?|[\w.-]+[-_]licen[cs]es?(?:\.\w+)?)$/i;
 const PROGRAM_OR_DATA = /\.(?:[cm]?[jt]sx?|py|go|rs|rb|java|kt|swift|cs?|h|cpp|php|sh|json|ya?ml|toml|xml|css|svg|png|lock|snap|hbs|tmpl)$/i;
 
 const ROOT_GUIDE = /^(?:architecture|overview|contributing|agents|claude)\.mdx?$/i;

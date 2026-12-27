@@ -46,6 +46,21 @@ function endOfComment(lines: string[], start: number): number | null {
   return end === start ? null : end;
 }
 
+// Whether something follows the closing mark on the last line. A comment of '//' or '#' lines has
+// no closing mark: each of its lines is comment to the end.
+function hasCodeAfterEnd(lines: string[], start: number, end: number): boolean {
+  const opening = /^(?:\/\*|"""|''')/.exec((lines[start] ?? '').trimStart())?.[0];
+  if (opening === undefined) {
+    return false;
+  }
+  const closing = opening === '/*' ? '*/' : opening;
+  const lastLine = lines[end - 1] ?? '';
+  const isOnOneLine = end - 1 === start;
+  const from = isOnOneLine ? lastLine.indexOf(opening) + opening.length : 0;
+  const closingAt = lastLine.indexOf(closing, from);
+  return closingAt !== -1 && lastLine.slice(closingAt + closing.length).trim() !== '';
+}
+
 export function readOpeningComment(program: string): LineSpan | null {
   const lines = splitLines(program);
   let index = 0;
@@ -60,7 +75,7 @@ export function readOpeningComment(program: string): LineSpan | null {
       return null;
     }
     // Code on the comment's last line would be copied with it, and it can be anything.
-    if (/(?:\*\/|"""|''')\s*[^\s]/.test(lines[end - 1]?.trimStart().replace(/^(?:"""|''')/, '') ?? '')) {
+    if (hasCodeAfterEnd(lines, index, end)) {
       return null;
     }
     const text = lines.slice(index, end).join('\n');

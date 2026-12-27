@@ -139,12 +139,14 @@ function endOfTable(lines: string[], start: number): number {
 }
 
 function endOfParagraph(lines: string[], start: number): number {
+  // Under a quote or HTML such a line is a rule across the page.
+  const canBeHeading = !/^ {0,3}>/.test(lines[start] ?? '') && !HTML_START.test(lines[start] ?? '');
   let end = start + 1;
   while (end < lines.length) {
     const line = lines[end] ?? '';
     // The line that underlines a heading is its last.
     if (UNDERLINE.test(line)) {
-      return end + 1;
+      return canBeHeading ? end + 1 : end;
     }
     if (isBlank(line) || HEADING.test(line) || openingFence(line) !== null || LIST_ITEM.test(line) || TABLE_ROW.test(line)) {
       break;
@@ -201,7 +203,8 @@ export function readMarkdown(text: string): MarkdownDocument {
     const line = lines[index] ?? '';
     const heading = HEADING.exec(line);
     const fence = openingFence(line);
-    if (isBlank(line)) {
+    // With no paragraph above it, a line of dashes is a rule across the page and says nothing.
+    if (isBlank(line) || UNDERLINE.test(line)) {
       index += 1;
     } else if (heading !== null) {
       openHeading(heading[1]?.length ?? 1, heading[2] ?? '');
