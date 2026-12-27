@@ -4,7 +4,7 @@
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { parseDeck } from '../../../packages/contracts/src/deck.ts';
-import type { EvidenceSpan } from '../../../packages/contracts/src/deck.ts';
+import type { Deck, EvidenceSpan } from '../../../packages/contracts/src/deck.ts';
 import type { CheckSummary, FactQuestion, NarrationFactCheck, StoredFactCheck, UnsupportedClaim } from '../../../packages/contracts/src/fact-check.ts';
 import { LONG_TEXT, printableLine, quoted } from '../../../packages/contracts/src/printable-text.ts';
 import { parseVideoPlan } from '../../../packages/contracts/src/video-plan.ts';
@@ -44,7 +44,7 @@ export interface CheckIssue {
   message: string;
 }
 
-interface CheckedPlan {
+export interface CheckedPlan {
   plan: VideoPlan;
   report: NarrationFactCheck;
   scenes: SceneCheck[];
@@ -125,26 +125,11 @@ export async function checkFolder(folder: string, options: CheckOptions = {}): P
   const deck = deckRead.value;
   const plan = planRead.value;
 
-  if (plan.deck_id !== deck.id) {
-    const message =
-      `plan.json was made from deck ${quoted(plan.deck_id)}, but deck.json is deck ${quoted(deck.id)}; ` +
-      'run the plan step again on this folder.';
-    return { issue: { code: 'deck_mismatch', message } };
+  const checked = await checkWithDeck(plan, deck);
+  if ('issue' in checked) {
+    return checked;
   }
-  const limitIssue = findLimitIssue(plan) ?? findComparisonIssue(plan, deck);
-  if (limitIssue !== null) {
-    return { issue: limitIssue };
-  }
-
-  const report = checkPlan(plan);
-  const reportIssue = findReportIssue(report);
-  if (reportIssue !== null) {
-    return { issue: reportIssue };
-  }
-
-  const scenes = checkedScenes(plan, report);
-  const comparison = await compareEvidenceWithDeck(plan, deck);
-  const summary = summarize(scenes, report, comparison);
+  const { report, summary } = checked;
   const storedReport: StoredFactCheck = { ...report, summary };
 
   // The JSON read from the file is written back with only `fact_check` replaced: every other
@@ -179,6 +164,31 @@ export async function checkFolder(folder: string, options: CheckOptions = {}): P
     }
     return { issue: { code: 'plan_unwritable', message: `Cannot write output: ${planPath} (${fileError.code})` } };
   }
+  return checked;
+}
+
+// The check itself. It reads and writes no file, so the script editor page uses it too.
+export async function checkWithDeck(plan: VideoPlan, deck: Deck): Promise<CheckedPlan | { issue: CheckIssue }> {
+  if (plan.deck_id !== deck.id) {
+    const message =
+      `plan.json was made from deck ${quoted(plan.deck_id)}, but deck.json is deck ${quoted(deck.id)}; ` +
+      'run the plan step again on this folder.';
+    return { issue: { code: 'deck_mismatch', message } };
+  }
+  const limitIssue = findLimitIssue(plan) ?? findComparisonIssue(plan, deck);
+  if (limitIssue !== null) {
+    return { issue: limitIssue };
+  }
+
+  const report = checkPlan(plan);
+  const reportIssue = findReportIssue(report);
+  if (reportIssue !== null) {
+    return { issue: reportIssue };
+  }
+
+  const scenes = checkedScenes(plan, report);
+  const comparison = await compareEvidenceWithDeck(plan, deck);
+  const summary = summarize(scenes, report, comparison);
   return { plan, report, scenes, summary };
 }
 

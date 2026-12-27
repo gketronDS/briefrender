@@ -369,7 +369,7 @@ test('usage errors exit 2 and print the usage line', async () => {
     assert.ok(unknownCommand.stderr.startsWith(USAGE_LINE), unknownCommand.stderr);
     // The usage text shows every command, in the order a user meets them.
     const commandNames = [...unknownCommand.stderr.matchAll(/npm run cli -- (\w+)/g)].map(([, name]) => name);
-    assert.deepEqual(commandNames, ['decompose', 'brief', 'collect', 'plan', 'edit', 'inspect', 'check', 'voice', 'render']);
+    assert.deepEqual(commandNames, ['decompose', 'brief', 'collect', 'plan', 'edit', 'inspect', 'check', 'voice', 'script', 'render']);
     assert.equal(unknownCommand.stderr.match(/Usage: /g)?.length, 1, unknownCommand.stderr);
 
     // An empty or blank --out (an unset shell variable, say) is bad usage too.
@@ -445,6 +445,7 @@ const COMMAND_USAGE_LINES = {
   inspect: 'Usage: npm run cli -- inspect <folder> [--json]',
   check: 'Usage: npm run cli -- check <folder> [--strict]',
   voice: 'Usage: npm run cli -- voice <folder> (--driver say|files|silence [--voice <name>] | --driver elevenlabs --voice <voice id> [--model <id>] [--confirm-cost <digest>])',
+  script: 'Usage: npm run cli -- script <folder> [--port <n>]',
   render: 'Usage: npm run cli -- render <folder> [--size 1080p|720p] [--no-burned-captions] [--watermark <text>] [--no-voice]',
 };
 

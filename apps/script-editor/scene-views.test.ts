@@ -1,0 +1,60 @@
+// Small rules of what a scene shows: links, and the words of the fact check.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import type { SceneCheck } from '../cli/src/check-summary.ts';
+import { sceneCheckView } from './scene-check.ts';
+import { describeFactSource, webAddress } from './scene-sources.ts';
+
+test('only a plain http or https address becomes a link', () => {
+  assert.equal(webAddress('https://example.com/report?q=1'), 'https://example.com/report?q=1');
+  assert.equal(webAddress('HTTP://example.com'), 'http://example.com/');
+  const refused = [
+    'javascript:alert(1)',
+    'data:text/html,x',
+    'file:///etc/passwd',
+    '//example.com',
+    'example.com',
+    'see https://example.com',
+    'https://example.com and more',
+    'https:/example.com',
+    'https://bank.example@evil.example/',
+    'https://exam\u200bple.com',
+    'https://example.com/\u202egnp.exe',
+    ' https://example.com',
+  ];
+  for (const text of refused) {
+    assert.equal(webAddress(text), null, text);
+  }
+});
+
+test('a source is shown as text, with its address as a link', () => {
+  const lines = describeFactSource({ kind: 'document', name: '<b>Report</b>', locator: 'https://example.com/r' });
+  assert.deepEqual(lines, [
+    { label: 'Document', text: '<b>Report</b>', href: null },
+    { label: 'Where', text: 'https://example.com/r', href: 'https://example.com/r' },
+  ]);
+});
+
+const base: SceneCheck = { sceneId: 's', citesEvidence: true, sentencesAudited: 0, unsupportedClaims: 0, questions: [], isCompared: false };
+const question = { question: 'What is EMEA?', expected: '120', answered: '', correct: false, span_id: 'x', scene_id: 's' };
+const emptyReport = { passed: true, unsupported_claims: [], questions: [] };
+
+test('a scene in which nothing was compared never looks checked', () => {
+  // The report itself says `passed`.
+  const view = sceneCheckView(base, emptyReport, false);
+  assert.deepEqual([view.result, view.headline], ['not_compared', 'Not compared']);
+});
+
+test('unsupported sentences and unstated facts are listed', () => {
+  const claim = { scene_id: 's', claim: 'Sales tripled last week.', reason: '' };
+  const audited = sceneCheckView({ ...base, citesEvidence: false, sentencesAudited: 2, unsupportedClaims: 1, isCompared: true }, { ...emptyReport, unsupported_claims: [claim] }, false);
+  assert.deepEqual([audited.result, audited.headline], ['problem', '1 sentence not supported by the evidence']);
+  assert.ok(audited.lines.includes('Not supported: "Sales tripled last week."'));
+  const asked = sceneCheckView({ ...base, questions: [question], isCompared: true }, emptyReport, false);
+  assert.equal(asked.headline, '1 fact not stated');
+  assert.match(asked.lines[0] ?? '', /^The sentences were not compared/);
+});
+
+test('evidence that is not the deck’s is a problem, whatever the comparison found', () => {
+  assert.equal(sceneCheckView({ ...base, isCompared: true }, emptyReport, true).result, 'problem');
+});

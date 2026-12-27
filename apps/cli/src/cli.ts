@@ -24,6 +24,7 @@ import { PLAN_USAGE_LINE } from './plan-arguments.ts';
 import { runPlanCommand } from './plan-command.ts';
 import type { PlanEnvironment } from './plan-command.ts';
 import { RENDER_USAGE_LINE, runRenderCommand } from './render-command.ts';
+import { SCRIPT_USAGE_LINE, runScriptCommand } from './script-command.ts';
 import { VOICE_USAGE_LINE, runVoiceCommand } from './voice-command.ts';
 
 export interface CliIo {
@@ -44,6 +45,7 @@ const USAGE_LINES = [
   INSPECT_USAGE_LINE,
   CHECK_USAGE_LINE,
   VOICE_USAGE_LINE,
+  SCRIPT_USAGE_LINE,
   RENDER_USAGE_LINE,
 ];
 
@@ -162,6 +164,8 @@ export async function runCli(argv: string[], io: CliIo, planEnvironment?: PlanEn
       return runVoiceCommand(commandArguments, io, {
         environment: { elevenLabsApiKey: environment.env.ELEVENLABS_API_KEY, fetch: environment.fetch, onInterrupt: environment.onInterrupt },
       });
+    case 'script':
+      return runScriptCommand(commandArguments, io, environment);
     case 'render':
       return runRenderCommand(commandArguments, io, { onInterrupt: environment.onInterrupt });
   }

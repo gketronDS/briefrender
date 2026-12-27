@@ -1,0 +1,155 @@
+:root {
+  color-scheme: light dark;
+  --page: #f4f5f7;
+  --card: #ffffff;
+  --text: #1b1f24;
+  --quiet: #57606a;
+  --line: #d0d7de;
+  --field: #ffffff;
+  --field-line: #7d8590;
+  --accent: #0b57c4;
+  --on-accent: #ffffff;
+  --good: #14632f;
+  --good-back: #dcf3e2;
+  --warn: #7a4100;
+  --warn-back: #fdeecf;
+  --neutral-back: #e8ebef;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #101317;
+    --card: #1a1e24;
+    --text: #e8ebef;
+    --quiet: #a3adb8;
+    --line: #353c45;
+    --field: #12161a;
+    --field-line: #7d8590;
+    --accent: #8ab8ff;
+    --on-accent: #0a1830;
+    --good: #9be0b0;
+    --good-back: #173c24;
+    --warn: #ffd58a;
+    --warn-back: #453008;
+    --neutral-back: #2d343d;
+  }
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+body {
+  margin: 0;
+  background: var(--page);
+  color: var(--text);
+  font: 1rem/1.5 system-ui, sans-serif;
+  overflow-wrap: anywhere;
+}
+
+header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--card);
+  border-bottom: 1px solid var(--line);
+  padding: 0.6rem 1rem;
+}
+.bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.4rem 1rem; }
+header > *, main { max-width: 76rem; }
+.bar, main { margin-inline: auto; }
+main { padding: 1rem; display: grid; gap: 1rem; }
+/* What a link or the keyboard scrolls to must not end up under the header. */
+main * { scroll-margin-top: 8rem; }
+
+h1 { font-size: 1.15rem; margin: 0; }
+#folder-name { font-weight: 400; }
+h2 { font-size: 1.1rem; margin: 0 0 0.5rem; }
+h3 { font-size: 0.95rem; margin: 0 0 0.35rem; }
+p, ul { margin: 0 0 0.5rem; }
+ul { padding-left: 1.2rem; }
+#status { margin: 0 auto; color: var(--quiet); }
+.quiet { color: var(--quiet); font-size: 0.9rem; font-weight: 400; }
+
+.actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+button {
+  min-height: 2.5rem;
+  padding: 0.35rem 0.9rem;
+  border: 1px solid var(--field-line);
+  border-radius: 0.4rem;
+  background: var(--card);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
+button:disabled, button[aria-disabled='true'] { opacity: 0.5; cursor: default; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+a { color: var(--accent); }
+
+.card, .messages, .notes { background: var(--card); border: 1px solid var(--line); border-radius: 0.6rem; padding: 1rem; }
+.messages { border-color: var(--warn); background: var(--warn-back); color: var(--warn); }
+#scenes { display: grid; gap: 1rem; }
+
+.scene { display: grid; gap: 1rem; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.scene > h2, .parts { grid-column: 1 / -1; }
+.scene > h2 { margin: 0; }
+.parts { display: grid; gap: 1rem; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) minmax(0, 3fr); border-top: 1px solid var(--line); padding-top: 1rem; }
+.parts p, .parts li { font-size: 0.92rem; }
+
+/* The colour that render puts around a slide that is not 16:9. */
+.slide { aspect-ratio: 16 / 9; background: #1a1a2e; outline: 1px solid var(--line); display: grid; overflow: hidden; }
+.slide img, .slide svg { display: block; width: 100%; height: 100%; min-height: 0; object-fit: contain; }
+.slide text { white-space: pre; }
+.slide p { margin: 1rem; align-self: center; }
+
+.words { display: flex; flex-direction: column; }
+.label-line { display: flex; justify-content: space-between; align-items: center; min-height: 1.8rem; }
+label { font-weight: 600; }
+.words p { margin-bottom: 0.2rem; }
+textarea, input[type='text'], select {
+  width: 100%;
+  padding: 0.5rem 0.6rem;
+  border: 1px solid var(--field-line);
+  border-radius: 0.4rem;
+  background: var(--field);
+  color: var(--text);
+  font: inherit;
+}
+textarea { flex: 1; min-height: 8rem; resize: vertical; margin-bottom: 0.4rem; }
+audio { display: block; width: 100%; margin-bottom: 0.3rem; }
+
+.tag { display: inline-block; padding: 0.05rem 0.55rem; border-radius: 1rem; font-size: 0.85rem; font-weight: 600; background: var(--neutral-back); margin-bottom: 0.35rem; }
+.tag.good { background: var(--good-back); color: var(--good); }
+.tag.warn { background: var(--warn-back); color: var(--warn); }
+.warning { background: var(--warn-back); color: var(--warn); border-radius: 0.4rem; padding: 0.5rem 0.7rem; }
+blockquote { margin: 0; white-space: pre-wrap; }
+
+.sources { list-style: none; padding: 0; }
+.sources > li { margin-bottom: 0.6rem; }
+.fact { border-left: 3px solid var(--line); padding-left: 0.6rem; margin: 0.3rem 0; }
+.fact p, .fact ul { margin-bottom: 0.1rem; }
+.fact li { color: var(--quiet); }
+
+fieldset { border: 1px solid var(--line); border-radius: 0.4rem; margin: 0 0 1rem; padding: 0.5rem 0.8rem; }
+fieldset label { display: block; font-weight: 400; padding: 0.25rem 0; }
+.fields { display: grid; gap: 0 1rem; grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr)); margin-bottom: 0.5rem; }
+form button { margin-bottom: 0.3rem; }
+.approval { border: 2px solid var(--accent); border-radius: 0.6rem; padding: 1rem; margin: 0.5rem 0 1rem; }
+.leftover { margin-top: 0.8rem; }
+.leftover textarea { display: block; margin-top: 0.3rem; font-weight: 400; }
+#voice-problem { margin: 0.5rem 0 1rem; }
+/* Below the buttons, so that a change of this sentence does not move them. */
+#approve-note { margin: 0.6rem 0 0; }
+#voice-run { border-top: 1px solid var(--line); padding-top: 0.8rem; margin-top: 0.8rem; }
+
+@media (max-width: 60rem) {
+  .parts { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 44rem) {
+  .scene { grid-template-columns: minmax(0, 1fr); }
+  main { padding: 0.6rem; }
+  /* The header is higher here: its buttons and its status line wrap. */
+  main * { scroll-margin-top: 14rem; }
+  .card, .messages, .notes { padding: 0.8rem; }
+  .actions button { flex: 1 1 auto; }
+}

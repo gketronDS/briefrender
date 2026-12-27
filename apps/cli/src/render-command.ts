@@ -137,7 +137,7 @@ async function readPictureSize(path: string): Promise<PictureSize | null> {
 // Each picture the plan's scenes show, measured from its PNG header. A picture that leads out of
 // the job folder is not opened; its path goes in `outside`. A picture that cannot be read or is
 // not a PNG is left out of `sizes`; the compiler then reports it as picture_unreadable.
-async function measurePictures(folder: string, deck: Deck, plan: VideoPlan): Promise<{ sizes: Map<string, PictureSize>; outside: string[] }> {
+export async function measurePictures(folder: string, deck: Deck, plan: VideoPlan): Promise<{ sizes: Map<string, PictureSize>; outside: string[] }> {
   const sizes = new Map<string, PictureSize>();
   const outside: string[] = [];
   for (const path of scenePicturePaths(deck, plan)) {

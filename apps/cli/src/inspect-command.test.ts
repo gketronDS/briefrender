@@ -67,6 +67,17 @@ test('a deck with no plan lists its slides, elements and evidence', async () => 
   assert.deepEqual(await readdir(folder), ['deck.json'], 'inspect writes nothing');
 });
 
+test('a slide of a brief is said to be drawn, not to lack a picture', async () => {
+  const colors = { background: '#ffffff', text: '#000000', accent: '#0000ff', muted: '#666666' };
+  const briefDeck: Deck = { ...picturedDeck, brand: { name: 'Plain', colors, font_family: 'Inter', logo: null } };
+  const folder = await jobFolder(briefDeck);
+  const lines = (await inspect([folder])).stdout.split('\n');
+  assert.ok(lines.some((line) => line.startsWith('unit_1: drawn when the video is made, title ')), lines.join('\n'));
+  assert.ok(lines.includes('unit_2: picture slide-two.png, title "Quarterly results"'));
+  const report = JSON.parse((await inspect([folder, '--json'])).stdout);
+  assert.deepEqual(report.units.map((unit: { is_drawn: boolean }) => unit.is_drawn), [true, false, true]);
+});
+
 test('a plan adds what an edit must name, and one block per scene', async () => {
   const fourthPlan = { ...plan, revision: 4 };
   const run = await inspect([await jobFolder(deck, fourthPlan)]);

@@ -1,0 +1,72 @@
+# Edit the script in a browser
+
+The script editor is one page about one job folder. It shows each scene with its slide, its words, what the words cite, its audio and its fact check. You change the words there instead of writing an ops file by hand.
+
+```
+npm run cli -- script <folder> [--port <n>]
+```
+
+The folder must hold `deck.json` and `plan.json`; see [Plan a video](../README.md#plan-a-video-pipeline-step-2). The command prints an address, by default `http://127.0.0.1:4180/`. Open it in a browser on the same computer; the command never opens one. `--port 0` takes any free port. Press Ctrl-C in the terminal to end the editor. Work that has begun is finished first, and a paid voice run sends nothing more.
+
+It costs nothing to open, edit, save and check. Only one button spends money, and it names the amount.
+
+## What a scene shows
+
+- **The slide.** For a deck, its picture. For a [brief](brief-to-deck.md), a drawing made of the same instructions and fonts as the video. It is the whole slide: without camera moves, captions or watermark.
+- **The words**, in a text box, with the number of words and about how long they take to speak. Below that is the scene's length in the video, which the audio sets when there is audio that fits.
+- **Audio.** "Matches the words" (a voice was given these words), "Silent" (silence, timed for these words), "Your recording" (the editor cannot hear what it says), "Out of date" (made for earlier words), "No audio", or "Cannot be used" with the reason. When there is a file, you can play it.
+- **Sources.** The evidence the words cite, and for a brief the facts behind it with their sources. An address is a link only when it starts with `http://` or `https://`.
+- **Fact check.** What the check found for this scene, and what it did not compare.
+
+## Save
+
+Save writes every changed scene in one edit: all of them, or none. It does what `edit --reassemble` does (see [Edit a plan](editing-a-plan.md)), so lengths and camera moves are worked out again and `edit`'s notes are shown.
+
+The words keep their citations. The editor cannot tell whether a citation still backs what you wrote; look at the sources next to the text. To change citations, use `edit`.
+
+If `plan.json` was changed after the page read it, nothing is saved and your text stays on the page. "Load the current plan and keep my text" shows the new plan. Where the plan has other words for a scene you were changing, you see both; the next save replaces the plan's words with yours.
+
+Text that is not saved exists only on the page. The browser asks before you leave with unsaved text. If the plan no longer has the scene you wrote for, your text stands at the top of the page. It cannot be saved: copy it, then remove it. Until then it counts as unsaved. If you are typing in that scene at the time, its text box stays where it is until you leave it.
+
+## Check
+
+Check runs the `check` command on the saved words and writes the result into `plan.json`. Like Save, it is refused when `plan.json` is not the plan on the page, or while another command changes it. It matches words and calls no model. **It does not verify numbers.** For a scene that cites evidence it does not compare the sentences at all; it only asks whether the facts of a table or chart are stated. Such a scene says "Not compared", also when the check as a whole passes. See [the fact check](fact-check.md).
+
+## Make or remake voice
+
+For ElevenLabs, give the voice id and the model.
+
+1. "Show scenes and cost" sends nothing. It shows each scene that would be sent, its characters, the highest cost, and a warning for a scene that may have been billed before.
+2. "Send … to ElevenLabs for at most $…" sends exactly that. It does nothing for the first 1.5 seconds, and only a press that both starts and ends after that sends. So a double tap, a long press begun too early or a key kept down cannot send; a press begun too early starts the time again. A tap that begins beside the button and ends on it, because the page moved meanwhile, does not send either, unless an earlier press on the button ended without a click. The button is off while the page has text that is not saved. Another voice, another model or a saved change takes the button away, and you start again at 1. A cost that arrives after you changed the voice or the model is not shown.
+
+Only scenes without audio for these words, voice and model are sent. This runs the `voice` command, so its rules hold: an approval works once, one run at a time, every recording is kept, and `voice-cost.json` records what was sent. See [Give the video a voice](voice.md).
+
+The key comes from the environment of the terminal, in `ELEVENLABS_API_KEY`. The page never sees it and never asks for it. Without a key you can still see the cost, but there is no button to send.
+
+"Silence" and, on a Mac, "The voice of this Mac" are free. They replace the audio of **every** scene in `voice.json`, also ElevenLabs audio and your own recordings. The earlier files stay in the folder. To go back to ElevenLabs audio, choose the same voice and model again: what was paid for is found and not sent.
+
+A run goes on when you close the page. Open the page again to see how it ended; the terminal shows it too.
+
+## Who can reach it
+
+The editor answers only on this computer (`127.0.0.1`), and only under the exact address it printed. A change must come from the page itself, with a secret that is new for every run. Another website open in your browser can therefore neither read your script nor press a button. The page loads nothing from the internet, and the server hands out only the pictures, the audio and the fonts that the page shows.
+
+It does not protect against other people who are logged in to the same computer: while the editor runs, they can open its address too. Do not use it on a shared machine, and do not pass its port on to a network.
+
+## Limits
+
+- At most 60 scenes, and 10,000 characters for each scene.
+- Words only. Slides, the order of scenes, citations and camera moves are changed with `edit`.
+- A scene whose id has a `/` in it is shown but cannot be edited here.
+- The slide's letters can differ from the video's by a fraction of a pixel, because the browser smooths them in its own way.
+
+## For maintainers
+
+The code is in `apps/script-editor`: `server.ts` joins the parts, `request-guard.ts` decides which requests are answered, `plan-actions.ts` and `voice-actions.ts` call the code of the `edit`, `check` and `voice` commands, `page-sentences.ts` puts the sentences of those commands in the words of the page, and `page/` is what the browser runs. There is no build step. Node removes the types from `page/*.ts` when the server starts, with `stripTypeScriptTypes`, which Node still calls experimental; `page-files.ts` is the only place that uses it.
+
+`npm run test:pipeline` tests the server and two small parts of the page: which presses of the send button count (`page/press-guard.ts`) and how a changed plan is described (`page/plan-changes.ts`). The rest of the page has no automatic test. After a change in `page/`, open it and try:
+
+- saving, a conflict, a check and a voice preview;
+- the send button with a double tap at phone width, a press begun before it turns on and held for 2 seconds, and Enter kept down;
+- changing the voice id while the cost is on its way;
+- typing in a scene while another program removes a scene from `plan.json` during a voice run.

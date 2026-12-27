@@ -1,0 +1,155 @@
+// What the server and the page say to each other, as JSON. Types only: the page's files import
+// them with `import type`, which leaves nothing behind in the browser.
+
+// A slide drawn from a brief, in pixels of a 1920 x 1080 frame: the numbers FFmpeg is given.
+export interface DrawnSlideView {
+  width: number;
+  height: number;
+  backgroundColor: string;
+  boxes: { x: number; y: number; width: number; height: number; color: string }[];
+  texts: { text: string; fontUrl: string; fontSizePx: number; color: string; align: 'left' | 'center'; x: number; baselineY: number }[];
+  logo: { url: string; x: number; y: number; width: number; height: number } | null;
+}
+
+export type SlideView =
+  | { kind: 'picture'; url: string }
+  | { kind: 'drawing'; drawing: DrawnSlideView }
+  // Why nothing can be shown.
+  | { kind: 'none'; reason: string };
+
+// One line about where a fact comes from. `href` is set only for an http or https address.
+export interface SourceLine {
+  label: string;
+  text: string;
+  href: string | null;
+}
+
+export interface FactView {
+  statement: string;
+  value: string | null;
+  sourceLines: SourceLine[];
+}
+
+// One element of the slide that the narration cites.
+export interface SourceView {
+  // 'point', 'chart', 'table', ...
+  kind: string;
+  // The cited pieces of evidence, as the deck words them.
+  evidence: string[];
+  // Only a deck made from a brief has facts.
+  facts: FactView[];
+}
+
+export interface SourcesView {
+  cited: SourceView[];
+  // Citations that lead to nothing, one sentence each.
+  problems: string[];
+}
+
+export interface AudioView {
+  // 'no_words': nothing to speak. 'unusable': there is an entry, but not for a changed narration.
+  // 'matches', 'silent' and 'recorded': the audio was made for these words, by a voice, as
+  // silence, or as a recording that this program cannot listen to.
+  state: 'no_words' | 'none' | 'matches' | 'silent' | 'recorded' | 'outdated' | 'unusable';
+  message: string;
+  // Present whenever the file can be played, also when it is out of date.
+  clip: { url: string; seconds: number; madeBy: string } | null;
+}
+
+export interface SceneCheckView {
+  // 'not_compared' must never look like a good result.
+  result: 'not_checked' | 'not_compared' | 'problem' | 'nothing_found';
+  headline: string;
+  lines: string[];
+}
+
+export interface SceneView {
+  id: string;
+  // The id as it is shown: any text may stand in a file.
+  shownId: string;
+  slide: SlideView;
+  slideText: string;
+  narration: string;
+  // False for an id with a '/', which no edit can name.
+  canEdit: boolean;
+  // How long the scene lasts in the video, and what decides that. Null when it has no usable length.
+  length: { seconds: number; from: 'plan' | 'audio' } | null;
+  sources: SourcesView;
+  audio: AudioView;
+  check: SceneCheckView;
+}
+
+export interface VoiceSetupView {
+  // Whether the key is there. The key itself never leaves the server.
+  hasKey: boolean;
+  // Of the paid audio there is, so that new scenes sound like the others.
+  voice: string;
+  model: string;
+  models: { id: string; usdPer1000Characters: number }[];
+  freeDrivers: ('say' | 'silence')[];
+}
+
+export interface ScriptView {
+  folderName: string;
+  // Which plan this is; a save sends both back.
+  revision: number;
+  fingerprint: string;
+  totalSeconds: number;
+  wordsPerSecond: number;
+  scenes: SceneView[];
+  // The closing lines of the check command. Null when the plan holds no check result.
+  checkLines: string[] | null;
+  // Set when voice.json as a whole cannot be used.
+  voiceFileProblem: string | null;
+  voice: VoiceSetupView;
+}
+
+// ── Requests ─────────────────────────────────────────────────────────────────
+
+export interface SaveRequest {
+  base_revision: number;
+  base_fingerprint: string;
+  scenes: { id: string; text: string }[];
+}
+
+export interface CheckRequest {
+  base_fingerprint: string;
+}
+
+export interface VoicePreviewRequest {
+  base_fingerprint: string;
+  voice: string;
+  model: string;
+}
+
+export interface VoiceSendRequest extends VoicePreviewRequest {
+  // From the preview the person has just read.
+  digest: string;
+}
+
+export interface FreeVoiceRequest {
+  base_fingerprint: string;
+  driver: 'say' | 'silence';
+}
+
+// ── Replies ──────────────────────────────────────────────────────────────────
+
+// 'conflict': plan.json is not the plan the page was loaded with. 'busy': other work is running.
+export interface Refusal {
+  ok: false;
+  reason: 'conflict' | 'busy' | 'refused';
+  messages: string[];
+}
+
+export type ViewReply = { ok: true; view: ScriptView; notes: string[] } | Refusal;
+
+export type VoicePreviewReply =
+  | { ok: true; kind: 'preview'; lines: string[]; sceneCount: number; maxCost: string; digest: string }
+  // Every scene had its audio already, so voice.json was written and nothing is left to send.
+  | { ok: true; kind: 'complete'; lines: string[] }
+  | Refusal;
+
+export type StartReply = { ok: true } | Refusal;
+
+// The latest voice run of this server. A run can last minutes, so the page asks again and again.
+export type VoiceRunView = { state: 'none' } | { state: 'running' } | { state: 'finished'; succeeded: boolean; lines: string[] };

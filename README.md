@@ -210,6 +210,14 @@ npm run cli -- edit <folder> --ops <file.json> [--reassemble]
 
 `inspect` lists the slides, elements, evidence and scenes in a job folder, and writes nothing. `edit` applies a list of changes to `plan.json`, all of them or none. With `--reassemble` it also works out the changed scenes' length and camera moves again. Neither calls a model. See [Edit a plan](docs/editing-a-plan.md).
 
+## Edit the script in a browser (optional)
+
+```
+npm run cli -- script <folder> [--port <n>]
+```
+
+This prints the address of a page on your own computer. The page shows each scene with its slide, words, sources, audio and fact check. You can change the words, save, check, and remake the voice; a paid voice first shows its highest cost and is sent only after a second click. See [the script editor](docs/script-editor.md).
+
 ## Check the narration against the deck (optional)
 
 ```

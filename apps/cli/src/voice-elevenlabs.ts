@@ -43,9 +43,18 @@ export interface VoiceEnvironment {
   elevenLabsApiKey: string | undefined;
   fetch: typeof fetch;
   onInterrupt?: PlanEnvironment['onInterrupt'];
+  // Told of each preview besides its being printed: the script editor page asks for the approval
+  // with a button of its own.
+  onPreview?: (shown: ShownPreview) => void;
   // Replaced only by tests.
   requestTimeoutMs?: number;
   lastReplyWaitMs?: number;
+}
+
+export interface ShownPreview {
+  preview: VoicePreview;
+  // All that was printed but the last line, which says how to approve on the command line.
+  lines: string[];
 }
 
 export interface ElevenLabsArguments {
@@ -102,7 +111,6 @@ function previewLines(preview: VoicePreview, survey: VoiceSurvey, costState: Voi
     ...billedBeforeLines(preview, costState),
     `Total: ${preview.requests} request(s), ${preview.characters} characters, at most ${dollarsRoundedUp(preview.maxCostUsd)}`,
     `Price: $${preview.usdPer1000Characters.toFixed(2)} per 1,000 characters (${SPEECH_PRICES.source}, read ${SPEECH_PRICES.readOn}).`,
-    `To send exactly this, repeat the command with: --confirm-cost ${preview.digest}`,
   ];
 }
 
@@ -250,7 +258,9 @@ async function surveyAndRun(args: ElevenLabsArguments, plan: VideoPlan, price: S
   const costState = costRead.state;
   const preview = previewSpeech({ planId: plan.id, voice: args.voice, model: args.model, price, costRecordDigest: costState.digest }, survey.toSend);
   if (args.confirmedDigest === null) {
-    printLines(io.stdout, previewLines(preview, survey, costState));
+    const lines = previewLines(preview, survey, costState);
+    printLines(io.stdout, [...lines, `To send exactly this, repeat the command with: --confirm-cost ${preview.digest}`]);
+    environment.onPreview?.({ preview, lines });
     return EXIT_OK;
   }
   try {

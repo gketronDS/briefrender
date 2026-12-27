@@ -9,6 +9,7 @@ import { Writable } from 'node:stream';
 import { parseArgs } from 'node:util';
 import type { BBox, Deck, SourceUnit } from '../../../packages/contracts/src/deck.ts';
 import type { Scene, VideoPlan } from '../../../packages/contracts/src/video-plan.ts';
+import { isDrawnUnit } from '../../../packages/render/src/scene-drawing.ts';
 import { elementEvidence, findDeckElement } from '../../orchestrator/director/deck-evidence.ts';
 import { clipped, printableJson, printableLine } from '../../../packages/contracts/src/printable-text.ts';
 import { planFingerprint } from '../../orchestrator/director/plan-fingerprint.ts';
@@ -47,6 +48,8 @@ interface ElementReport {
 interface UnitReport {
   id: string;
   picture: string | null;
+  // A brief's slide has no picture: `render` draws it from its elements.
+  is_drawn: boolean;
   title: string;
   elements: ElementReport[];
 }
@@ -140,6 +143,7 @@ async function unitReport(deck: Deck, unit: SourceUnit): Promise<UnitReport> {
   return {
     id: unit.id,
     picture: picturePath === null ? null : posix.basename(picturePath),
+    is_drawn: isDrawnUnit(deck, unit),
     title: printableStart(firstTextLine, TEXT_LENGTH),
     elements,
   };
@@ -203,8 +207,15 @@ function elementLines(element: ElementReport): string[] {
   return lines;
 }
 
+function pictureText(unit: UnitReport): string {
+  if (unit.picture !== null) {
+    return `picture ${printableLine(unit.picture)}`;
+  }
+  return unit.is_drawn ? 'drawn when the video is made' : 'no picture';
+}
+
 function unitLines(unit: UnitReport): string[] {
-  const picture = unit.picture === null ? 'no picture' : `picture ${printableLine(unit.picture)}`;
+  const picture = pictureText(unit);
   const title = unit.title === '' ? 'no title' : `title ${printableJson(unit.title)}`;
   return [`${printableLine(unit.id)}: ${picture}, ${title}`, ...unit.elements.flatMap(elementLines)];
 }

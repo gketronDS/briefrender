@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="script-token" content="{{token}}">
+  <title>Script editor</title>
+  <link rel="icon" href="/page/icon.svg">
+  <link rel="stylesheet" href="/page/page.css">
+  <script type="module" src="/page/main.ts"></script>
+</head>
+<body>
+  <header>
+    <div class="bar">
+      <h1>Script <span id="folder-name"></span></h1>
+      <div class="actions">
+        <button id="save" type="button" class="primary" disabled>Save</button>
+        <button id="check" type="button" disabled>Check</button>
+        <button id="go-to-voice" type="button" disabled>Make voice ↓</button>
+      </div>
+    </div>
+    <p id="status" role="status" tabindex="-1">Loading…</p>
+  </header>
+  <main>
+    <section id="messages" class="messages" role="alert" hidden></section>
+    <section id="conflict" class="messages" role="alert" hidden>
+      <h2>plan.json has changed since this page read it</h2>
+      <p>Nothing was saved, checked or sent. Someone or something else changed the plan, or your last save did go through but its answer was lost.</p>
+      <p>Your text is still on this page. Load the current plan to compare, then go on.</p>
+      <button id="load-plan" type="button">Load the current plan and keep my text</button>
+    </section>
+    <section id="leftovers" class="messages" aria-labelledby="leftovers-heading" hidden>
+      <h2 id="leftovers-heading">Unsaved text for scenes that are gone</h2>
+      <p>The plan no longer has these scenes, so this text cannot be saved. It is only on this page: copy what you want to keep.</p>
+      <div id="leftover-list"></div>
+    </section>
+    <section id="notes" class="notes" aria-labelledby="notes-heading" hidden>
+      <h2 id="notes-heading">After this save</h2>
+      <ul id="notes-list"></ul>
+    </section>
+    <section id="check-result" class="notes" aria-labelledby="check-heading" hidden>
+      <h2 id="check-heading">Fact check of the saved words</h2>
+      <ul id="check-lines"></ul>
+      <p class="quiet">This check only matches words, so a mistake can pass unseen. It cannot tell whether the deck is true.</p>
+    </section>
+    <div id="scenes"></div>
+    <section id="voice" class="card" aria-labelledby="voice-heading" hidden>
+      <h2 id="voice-heading" tabindex="-1">Make voice</h2>
+      <p>Only scenes whose audio is missing or out of date for the chosen voice are made. The others stay as they are.</p>
+      <p id="voice-file-problem" class="warning" hidden></p>
+      <fieldset id="voice-choices">
+        <legend>Voice</legend>
+        <label><input type="radio" name="driver" value="elevenlabs" checked> ElevenLabs (paid)</label>
+        <label id="say-choice" hidden><input type="radio" name="driver" value="say"> The voice of this Mac (free)</label>
+        <label><input type="radio" name="driver" value="silence"> Silence, to try the timing (free)</label>
+      </fieldset>
+      <form id="paid-voice">
+        <div class="fields">
+          <div>
+            <label for="voice-id">Voice id</label>
+            <input id="voice-id" type="text" maxlength="64" autocomplete="off" spellcheck="false" aria-describedby="voice-id-help voice-id-problem">
+            <p id="voice-id-problem" class="warning" role="alert" hidden></p>
+            <p id="voice-id-help" class="quiet">Which voice speaks: a code of letters and digits, not the voice’s name. You find it with the voice in your ElevenLabs account.</p>
+          </div>
+          <div>
+            <label for="voice-model">Model</label>
+            <select id="voice-model"></select>
+          </div>
+        </div>
+        <button id="preview" type="submit">Show scenes and cost</button>
+        <p class="quiet">This sends nothing and costs nothing.</p>
+      </form>
+      <div id="free-voice" hidden>
+        <p>This replaces the audio of every scene that has words, also ElevenLabs audio and your own recordings. Those files stay in the folder, so you can go back to them without paying again.</p>
+        <button id="make-free" type="button">Make silent audio</button>
+      </div>
+      <div id="voice-problem" class="messages" role="alert" hidden>
+        <h3>This did not work</h3>
+        <ul id="voice-problem-lines"></ul>
+        <button id="voice-load-plan" type="button">Load the current plan and keep my text</button>
+      </div>
+      <div id="approval" class="approval" role="group" aria-labelledby="approval-heading" hidden>
+        <h3 id="approval-heading" tabindex="-1">Nothing has been sent yet</h3>
+        <ul id="approval-lines"></ul>
+        <p id="no-key" class="warning" hidden>No ElevenLabs key is set, so nothing can be sent. End the editor with Ctrl-C in the terminal, set the environment variable ELEVENLABS_API_KEY there, and start the editor again. Never type the key into a page.</p>
+        <div class="actions">
+          <button id="cancel-approval" type="button">Cancel</button>
+          <button id="approve" type="button" class="primary" aria-describedby="approve-note"></button>
+        </div>
+        <p id="approve-note" role="status"></p>
+      </div>
+      <div id="voice-run" aria-live="polite" hidden>
+        <h3 id="voice-run-heading"></h3>
+        <ul id="voice-run-lines"></ul>
+      </div>
+    </section>
+  </main>
+  <noscript>The editor needs JavaScript.</noscript>
+</body>
+</html>

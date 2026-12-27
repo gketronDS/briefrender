@@ -45,7 +45,7 @@ interface VoiceArguments {
 }
 
 // A voice id goes into the address of the request.
-const ELEVENLABS_VOICE_ID = /^[A-Za-z0-9_-]{1,64}$/;
+export const ELEVENLABS_VOICE_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
 function isDriverName(value: string | undefined): value is VoiceDriverName {
   return value === 'say' || value === 'files' || value === 'silence' || value === 'elevenlabs';
