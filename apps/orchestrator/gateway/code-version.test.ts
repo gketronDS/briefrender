@@ -97,4 +97,10 @@ test('without git, or with one that hangs, no version is known and little time i
   const startedAt = Date.now();
   assert.equal(await findCodeVersion(folder), null);
   assert.ok(Date.now() - startedAt < 5_000);
+
+  // The same when git has ended and a program it started still holds its output.
+  await writeFile(join(programs, 'git'), '#!/bin/sh\n/bin/sleep 20 &\n');
+  const startedAgainAt = Date.now();
+  assert.equal(await findCodeVersion(folder), null);
+  assert.ok(Date.now() - startedAgainAt < 5_000);
 });

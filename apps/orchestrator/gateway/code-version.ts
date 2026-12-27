@@ -38,7 +38,9 @@ export async function findCodeVersion(folder: string): Promise<string | null> {
   // Both places are given, so git does not search for a repository in the folders above.
   // runNativeProgram hands on PATH alone, so GIT_DIR, HOME and the like play no part.
   const place = [`--git-dir=${gitPath}`, `--work-tree=${folder}`];
-  // Read only: no lock file, and no helper program that the repository's settings may name.
+  // Read only: no lock file, and no file system monitor. To compare a file whose time changed, git
+  // may still run a content filter (`filter.<name>.clean`) that the repository's own settings name.
+  // Whoever can write those settings, beside this code, could change the code as well.
   const readOnly = ['--no-optional-locks', '-c', 'core.fsmonitor=false'];
   const status = ['status', '--porcelain=v2', '--branch', '--no-ahead-behind', '--untracked-files=no', '--no-renames'];
   const run = await runNativeProgram('git', [...place, ...readOnly, ...status], { timeoutMs: TIME_LIMIT_MS, maxStdoutBytes: MAX_OUTPUT_BYTES });
