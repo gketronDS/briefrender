@@ -33,13 +33,15 @@ interface StreamDescription {
   width?: number;
   height?: number;
   nb_frames?: string;
+  color_space?: string;
+  color_range?: string;
   side_data_list?: { rotation?: number }[];
 }
 
 // The first picture stream, or null when there is none that can be read. 'unknown': ffprobe
 // itself did not do its work.
 async function describePicture(path: string, demuxer: RecordingDemuxer, ffprobe: string): Promise<StreamDescription | null | 'unknown'> {
-  const wanted = ['-select_streams', 'v:0', '-show_entries', 'stream=codec_name,width,height,nb_frames:stream_side_data=rotation'];
+  const wanted = ['-select_streams', 'v:0', '-show_entries', 'stream=codec_name,width,height,nb_frames,color_space,color_range:stream_side_data=rotation'];
   const input = ['-protocol_whitelist', 'file', '-f', demuxer, '-i', `file:${path}`];
   const run = await runNativeProgram(ffprobe, ['-v', 'error', ...wanted, '-of', 'json', ...input], { timeoutMs: PROBE_TIMEOUT_MS });
   if (run.outcome !== 'finished') {
@@ -76,15 +78,33 @@ function quarterTurnsRight(stream: StreamDescription): QuarterTurns {
 
 const TURN_FILTERS: Readonly<Record<QuarterTurns, string[]>> = { 0: [], 1: ['transpose=clock'], 2: ['hflip', 'vflip'], 3: ['transpose=cclock'] };
 
+// The names of the colour rules as ffprobe prints them, and as FFmpeg's `scale` takes them.
+const COLOUR_RULES: ReadonlyMap<string, string> = new Map([
+  ['bt709', 'bt709'], ['bt470bg', 'bt601'], ['smpte170m', 'bt601'], ['smpte240m', 'smpte240m'], ['fcc', 'fcc'], ['bt2020nc', 'bt2020'],
+]);
+
+// How `scale` is to read the colours, or '' for the tags of the pictures themselves. VP8 pictures have
+// none: FFmpeg calls each of them SD colours of limited range, whatever the recording says. So
+// what the recording says is handed on. A recording that says nothing is meant as SD.
+function colourReading({ codec_name: codec, color_space: space = '', color_range: range = '' }: StreamDescription): string {
+  if (codec !== 'vp8') {
+    return '';
+  }
+  const rule = COLOUR_RULES.get(space);
+  const isKnownRange = range === 'tv' || range === 'pc';
+  return `${rule === undefined ? '' : `:in_color_matrix=${rule}`}${isKnownRange ? `:in_range=${range}` : ''}`;
+}
+
 interface PicturePlan {
   // Upright.
   widthPx: number;
   heightPx: number;
   turns: QuarterTurns;
   pictureCount: number;
+  colourReading: string;
 }
 
-function pictureFilters({ widthPx, heightPx, turns, pictureCount }: PicturePlan): string {
+function pictureFilters({ widthPx, heightPx, turns, pictureCount, colourReading: reading }: PicturePlan): string {
   const isSideways = turns === 1 || turns === 3;
   const [storedWidth, storedHeight] = isSideways ? [heightPx, widthPx] : [widthPx, heightPx];
   return [
@@ -93,10 +113,10 @@ function pictureFilters({ widthPx, heightPx, turns, pictureCount }: PicturePlan)
     `fps=${RENDER_FPS}:start_time=0`,
     // The last picture is held as long as the sound goes on.
     `tpad=stop=${pictureCount}:stop_mode=clone`,
-    // The colours are read by the recording's own tags.
-    `scale=${storedWidth}:${storedHeight}:flags=bicubic:out_color_matrix=bt709:out_range=tv`,
+    `scale=${storedWidth}:${storedHeight}:flags=bicubic${reading}:out_color_matrix=bt709:out_range=tv`,
     'format=yuv420p',
     ...TURN_FILTERS[turns],
+    // Browsers record square pixels. Others would be stored as they are, and look squeezed.
     'setsar=1',
     'setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709',
   ].join(',');
@@ -155,7 +175,7 @@ export async function convertCameraPicture(recordingPath: string, demuxer: Recor
   const turns = quarterTurnsRight(source);
   const isSideways = turns === 1 || turns === 3;
   const size = isSideways ? cameraSize(height, width) : cameraSize(width, height);
-  const plan: PicturePlan = { ...size, turns, pictureCount: Math.ceil((durationMs * RENDER_FPS) / 1000) };
+  const plan: PicturePlan = { ...size, turns, pictureCount: Math.ceil((durationMs * RENDER_FPS) / 1000), colourReading: colourReading(source) };
 
   const run = await runNativeProgram(tools.ffmpeg, convertArgs(recordingPath, demuxer, mp4Path, plan), { timeoutMs });
   // Looked at first: a full disk can come with any exit code.

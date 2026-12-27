@@ -41,6 +41,32 @@ export async function writeCameraRecording(path: string, options: CameraRecordin
   await rm(workFolder, { recursive: true });
 }
 
+export type ColourRule = 'bt709' | 'smpte170m';
+export type ColourRange = 'tv' | 'pc';
+
+// One second of one flat colour, stored by this rule. `saysSo`: whether the file has the tags.
+export async function writeFlatColour(path: string, colour: string, codec: 'libvpx' | 'libvpx-vp9' | 'libx264', rule: ColourRule, range: ColourRange, saysSo: boolean): Promise<void> {
+  const source = `color=${colour}:s=320x240:r=30:d=1,format=rgb24`;
+  const stored = `scale=out_color_matrix=${rule}:out_range=${range},format=yuv420p,setparams=range=${range}:colorspace=${rule}`;
+  const untagged = 'setparams=range=unknown:colorspace=unknown';
+  const speed = codec === 'libx264' ? [] : ['-deadline', 'realtime', '-cpu-used', '8'];
+  const format = codec === 'libx264' ? 'mp4' : 'webm';
+  await runTestFfmpeg(['-y', '-f', 'lavfi', '-i', source, '-vf', saysSo ? stored : `${stored},${untagged}`, '-c:v', codec, ...speed, '-b:v', '2M', '-f', format, `file:${path}`]);
+}
+
+// The colour in the middle of the first picture, read by the rule of an HD video, as the export's.
+export async function middleColour(videoPath: string): Promise<number[]> {
+  const workFolder = await mkdtemp(join(tmpdir(), 'briefrender-colour-'));
+  try {
+    const rawPath = join(workFolder, 'colour.rgb');
+    const middle = 'crop=32:32,scale=1:1:flags=area:in_color_matrix=bt709:in_range=tv,format=rgb24';
+    await runTestFfmpeg(['-i', `file:${videoPath}`, '-frames:v', '1', '-vf', middle, '-f', 'rawvideo', `file:${rawPath}`]);
+    return [...(await readFile(rawPath))];
+  } finally {
+    await rm(workFolder, { recursive: true, force: true });
+  }
+}
+
 // The brightness (0 to 255) of each picture of a video, or of one part of it.
 export async function brightnessByPicture(videoPath: string, crop = 'null'): Promise<number[]> {
   const workFolder = await mkdtemp(join(tmpdir(), 'briefrender-brightness-'));

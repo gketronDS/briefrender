@@ -8,7 +8,7 @@ import { sampleRenderManifest } from '../../../../packages/contracts/src/testing
 import { findPresenterProblem } from '../ffmpeg-export.ts';
 import { runNativeProgram } from '../native-program.ts';
 import { loudnessByFrame, runTestFfmpeg } from '../testing/audio.ts';
-import { brightnessByPicture, changesOf, writeCameraRecording } from '../testing/camera-recording.ts';
+import { brightnessByPicture, changesOf, middleColour, writeCameraRecording, writeFlatColour } from '../testing/camera-recording.ts';
 import type { CameraRecordingOptions } from '../testing/camera-recording.ts';
 import { writeFakeFfmpeg } from '../testing/fake-ffmpeg.ts';
 import { cameraSize, convertCameraPicture } from './camera-conversion.ts';
@@ -82,6 +82,28 @@ test('the MP4 is what the export takes, and says its colours', async () => {
     codec_name: 'h264', pix_fmt: 'yuv420p', width: 320, height: 240, r_frame_rate: '30/1', start_time: '0.000000', nb_frames: String(picture.pictureCount),
     color_range: 'tv', color_space: 'bt709', color_transfer: 'bt709', color_primaries: 'bt709',
   });
+});
+
+test('a colour stays the same colour, whatever rule the recording says it is stored by', async () => {
+  const red = [200, 60, 40];
+  // Without tags the SD rule holds, as browsers mean it.
+  const recordings: [Parameters<typeof writeFlatColour>[2], 'bt709' | 'smpte170m', 'tv' | 'pc', boolean][] = [
+    ['libvpx', 'smpte170m', 'tv', false],
+    ['libvpx', 'smpte170m', 'pc', true],
+    ['libvpx', 'bt709', 'pc', true],
+    ['libvpx-vp9', 'bt709', 'pc', true],
+    ['libx264', 'smpte170m', 'tv', true],
+    ['libx264', 'bt709', 'pc', true],
+  ];
+  for (const [codec, rule, range, saysSo] of recordings) {
+    const recording = newPath();
+    await writeFlatColour(recording, '0xC83C28', codec, rule, range, saysSo);
+    const mp4Path = newPath();
+    assertConverted(await convertCameraPicture(recording, codec === 'libx264' ? 'mov' : 'matroska', mp4Path, 1000, tools));
+    const found = await middleColour(mp4Path);
+    const isClose = found.length === 3 && found.every((level, index) => Math.abs(level - (red[index] ?? 0)) <= 4);
+    assert.ok(isClose, `${codec}, ${rule}, ${range}, ${saysSo ? 'tagged' : 'not tagged'}: ${found}`);
+  }
 });
 
 // `render` refuses a camera file with an uneven rate or another number of pictures than the
