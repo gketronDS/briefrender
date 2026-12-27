@@ -347,6 +347,18 @@ export function makeTeleprompter(readScenes: () => TeleprompterScene[]): Telepro
     }
   }
 
+  // After a click on "+", a speaker expects Space to pause, not to press "+" again. So a mouse or a
+  // finger leaves the focus on the main button, which deletes nothing: also when the button that was
+  // clicked, such as "Throw it away", had put it somewhere else.
+  function giveFocusToMain(event: MouseEvent): void {
+    // A key that presses a button makes a click too, with no count.
+    const isByPointer = event.detail > 0;
+    const isOnButton = event.target instanceof Element && event.target.closest('button') !== null;
+    if (isByPointer && isOnButton && dialog.open) {
+      controls.main.focus();
+    }
+  }
+
   // ── Opening and closing ────────────────────────────────────────────────────
 
   function open(sceneId: string, newOpener: HTMLElement): void {
@@ -394,6 +406,8 @@ export function makeTeleprompter(readScenes: () => TeleprompterScene[]): Telepro
   onClick(controls.earlier, KEY_ACTIONS.earlier);
   onClick(controls.later, KEY_ACTIONS.later);
   onClick(controls.close, askToClose);
+  // After what the button itself does, because its own listener comes first.
+  dialog.addEventListener('click', giveFocusToMain);
   dialog.addEventListener('keydown', onKey);
   dialog.addEventListener('cancel', (event) => {
     event.preventDefault();
