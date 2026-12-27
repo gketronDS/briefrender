@@ -194,9 +194,9 @@ test('a server that is down costs one line; the plan is written regardless', asy
 });
 
 // The one session and environment that every span of a stand-in run names.
-async function sessionOfRun(folder: string): Promise<string> {
+async function sessionOfRun(t: TestContext, folder: string): Promise<string> {
   const exporter = new MemoryTraceExporter();
-  const run = await runHere(folder, KEYS, exporter);
+  const run = await runHere(folder, { HOME: await homeWith(t), ...KEYS }, exporter);
   assert.equal(run.exitCode, 0, run.stderr);
   assert.equal(run.stderr, '');
   const spans = exporter.getFinishedSpans();
@@ -210,20 +210,20 @@ async function sessionOfRun(folder: string): Promise<string> {
 
 test('the traced runs of one folder share a session, and two folders do not', async (t) => {
   const folder = await deckFolder(t);
-  const sessionId = await sessionOfRun(folder);
+  const sessionId = await sessionOfRun(t, folder);
 
-  assert.equal(await sessionOfRun(folder), sessionId);
-  assert.notEqual(await sessionOfRun(await deckFolder(t)), sessionId);
+  assert.equal(await sessionOfRun(t, folder), sessionId);
+  assert.notEqual(await sessionOfRun(t, await deckFolder(t)), sessionId);
 });
 
 test('a damaged or linked session file does not stop a traced run', async (t) => {
   const folder = await deckFolder(t);
   const sessionFile = join(folder, TRACE_SESSION_FILE);
   await writeFile(sessionFile, '{"session_id":"Secret"}');
-  const sessionId = await sessionOfRun(folder);
+  const sessionId = await sessionOfRun(t, folder);
   assert.notEqual(sessionId, 'Secret');
 
   await rm(sessionFile);
   await symlink(join(await deckFolder(t), 'nowhere'), sessionFile);
-  assert.notEqual(await sessionOfRun(folder), sessionId);
+  assert.notEqual(await sessionOfRun(t, folder), sessionId);
 });
