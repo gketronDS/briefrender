@@ -84,6 +84,16 @@ test('facts: an element cites the facts that the deck defines; other ids are rep
   ]);
 });
 
+test('a fact defined twice backs nothing, because a citation of it would lead to two statements', () => {
+  const raw = rawDeck();
+  const other = { ...fact, id: 'f2' };
+  raw.source.facts = [fact, other, { ...fact, statement: 'Nine were merged.' }];
+  raw.elements.a!.fact_ids = ['f1', 'f2'];
+  const facts = readDeckFacts(parseDeck(raw));
+  assert.deepEqual([...facts.factIdsByElementId], [['a', ['f2']]]);
+  assert.deepEqual(facts.problems, ['Element "a" cites the fact "f1", which deck.json defines more than once.']);
+});
+
 test('facts that cannot be read back no citation; a deck without citations has no problem', () => {
   const raw = rawDeck();
   raw.source.facts = [{ id: 'f1' }] as never;

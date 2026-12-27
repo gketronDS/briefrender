@@ -57,9 +57,9 @@ export function shownTexts(element: VisualElement): string[] {
 // --- facts ---------------------------------------------------------------------
 
 export interface DeckFacts {
-  // Only elements that cite at least one fact the deck defines, each with those facts.
+  // Only elements that cite at least one fact the deck defines (once), each with those facts.
   factIdsByElementId: Map<string, string[]>;
-  // Citations that lead nowhere, one plain sentence each.
+  // Citations that do not count, one plain sentence each: they lead to no fact, or to several.
   problems: string[];
 }
 
@@ -77,16 +77,25 @@ export function readDeckFacts(deck: Deck): DeckFacts {
     return { factIdsByElementId, problems: ['The facts in deck.json cannot be read, so no citation counts.'] };
   }
 
-  const definedIds = new Set(facts.data.map((fact) => fact.id));
+  const definedIds = new Set<string>();
+  const repeatedIds = new Set<string>();
+  for (const fact of facts.data) {
+    if (definedIds.has(fact.id)) {
+      repeatedIds.add(fact.id);
+    }
+    definedIds.add(fact.id);
+  }
+  const isUsable = (factId: string) => definedIds.has(factId) && !repeatedIds.has(factId);
   const problems: string[] = [];
   for (const element of citingElements) {
     const citedIds = element.fact_ids ?? [];
-    const usableIds = citedIds.filter((factId) => definedIds.has(factId));
+    const usableIds = citedIds.filter(isUsable);
     if (usableIds.length > 0) {
       factIdsByElementId.set(element.id, usableIds);
     }
-    for (const factId of citedIds.filter((id) => !definedIds.has(id))) {
-      problems.push(`Element ${quoted(element.id)} cites the fact ${quoted(factId)}, which deck.json does not define.`);
+    for (const factId of citedIds.filter((id) => !isUsable(id))) {
+      const reason = repeatedIds.has(factId) ? 'defines more than once' : 'does not define';
+      problems.push(`Element ${quoted(element.id)} cites the fact ${quoted(factId)}, which deck.json ${reason}.`);
     }
   }
   return { factIdsByElementId, problems };
