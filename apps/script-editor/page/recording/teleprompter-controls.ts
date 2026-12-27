@@ -32,7 +32,7 @@ export interface TeleprompterControls {
   showTextSize(size: number): void;
 }
 
-function makeButton(text: string, label = ''): HTMLButtonElement {
+export function makeButton(text: string, label = ''): HTMLButtonElement {
   const button = makeElement('button', '', text);
   button.type = 'button';
   if (label !== '') {
