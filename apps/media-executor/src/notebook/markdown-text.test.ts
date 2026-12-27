@@ -35,3 +35,30 @@ test('a long hostile line takes no noticeable time', () => {
   }
   assert.ok(Date.now() - start < 2_000);
 });
+
+function paragraphsOf(source: string): string[] {
+  return markdownSections(source).flatMap((section) => section.paragraphs);
+}
+
+test('an empty table cell keeps its place, and a table needs no outer lines', () => {
+  assert.deepEqual(paragraphsOf('| Quarter | Target | Actual |\n|---|---|---|\n| Q1 | | 5 |'), ['Quarter | Target | Actual', 'Q1 | – | 5']);
+  assert.deepEqual(paragraphsOf('a | b\n--- | ---\n1 | \n\nx | y'), ['a | b', '1 | –', 'x | y']);
+});
+
+test('signs of comparison and code are not taken for HTML or marks', () => {
+  assert.deepEqual(paragraphsOf('if p<alpha and q>beta then `List<String>` and `a*b*c` or \\*x\\*<br/>end'), ['if p<alpha and q>beta then List<String> and a*b*c or *x* end']);
+});
+
+test('a tab in a block of code stays a gap, and a fence ends only with its own marks', () => {
+  assert.deepEqual(paragraphsOf('````\n1\t2\n```\n# no heading\n````\nafter'), ['1    2', '```', '# no heading', 'after']);
+});
+
+test('headings underlined with = or - are headings, and a line on its own is nothing', () => {
+  const sections = markdownSections('Title\n=====\ntext\n\n---\n\nPart\n---\n#\nmore');
+  assert.deepEqual(sections.map((section) => [section.heading, section.level, section.paragraphs]), [['Title', 1, ['text']], ['Part', 2, []], ['', 1, ['more']]]);
+});
+
+test('pictures given by a name or with brackets in their address are counted too', () => {
+  const [section] = markdownSections('see ![a][ref] and ![b](x_(1).png)');
+  assert.deepEqual([section?.paragraphs, section?.pictureCount], [['see and'], 2]);
+});

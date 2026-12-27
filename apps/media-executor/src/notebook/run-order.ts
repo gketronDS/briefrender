@@ -8,11 +8,16 @@ export function runOrderGaps(cells: NotebookCell[]): SourceGap[] {
   const gaps: SourceGap[] = [];
   // The cell with the highest run number so far, going down the notebook.
   let latestRun: { cellNumber: number; runNumber: number } | null = null;
+  const seenRunNumbers = new Set<number>();
   for (const cell of cells) {
-    if (cell.kind !== 'code' || cell.source.trim() === '') {
+    if (cell.kind !== 'code' || (cell.source.trim() === '' && cell.outputs.length === 0)) {
       continue;
     }
-    const gap = runGap(cell, latestRun);
+    const isRepeated = cell.runNumber !== null && seenRunNumbers.has(cell.runNumber);
+    const gap = isRepeated && cell.outputs.length > 0 ? repeatedNumberGap(cell) : runGap(cell, latestRun);
+    if (cell.runNumber !== null) {
+      seenRunNumbers.add(cell.runNumber);
+    }
     if (gap !== null) {
       gaps.push(gap);
     }
@@ -21,6 +26,13 @@ export function runOrderGaps(cells: NotebookCell[]): SourceGap[] {
     }
   }
   return gaps;
+}
+
+// Numbers are given once per session, so the same one twice means two sessions, whose order the
+// numbers cannot tell.
+function repeatedNumberGap(cell: CodeCell): SourceGap {
+  const place = `cell ${cell.number}`;
+  return { place, code: 'run_order_unknown', reason: `${place} has the same run number as a cell above it, so they were not run in one go and nobody can tell whether its output is up to date` };
 }
 
 function runGap(cell: CodeCell, latestRun: { cellNumber: number; runNumber: number } | null): SourceGap | null {

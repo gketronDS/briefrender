@@ -27,3 +27,11 @@ test('a cell that was never run is named, an empty one is not', () => {
 test('an output with no run number has an unknown place in the order', () => {
   assert.deepEqual(codes([codeCell('a', null, out)]), ['cell 1: run_order_unknown']);
 });
+
+test('two cells with the same run number come from different sessions', () => {
+  assert.deepEqual(codes([codeCell('a', 1), codeCell('b', 2), codeCell('c', 2, out)]), ['cell 3: run_order_unknown']);
+});
+
+test('an output under an empty cell has lost its code', () => {
+  assert.deepEqual(codes([codeCell('', null, out)]), ['cell 1: run_order_unknown']);
+});

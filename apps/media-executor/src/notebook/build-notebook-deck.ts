@@ -21,6 +21,7 @@ import { assetRefFor, sha256Hex } from '../pptx/assets.ts';
 import { chartLabels, withoutLongValues } from './code-context.ts';
 import { markdownSections } from './markdown-text.ts';
 import { cellContent } from './output-content.ts';
+import type { ContentItem } from './output-content.ts';
 import { readNotebook } from './read-notebook.ts';
 import type { CodeCell, MarkdownCell } from './read-notebook.ts';
 import { runOrderGaps } from './run-order.ts';
@@ -57,21 +58,24 @@ export function buildNotebookDeck(bytes: Uint8Array, filename: string): Notebook
     throw new DeckReadError('notebook_not_run', 'the notebook has code but no saved results; open it, run all its cells, save it, and use the saved file');
   }
 
-  const orderGaps = runOrderGaps(cells);
+  const orderGaps = new Map(runOrderGaps(cells).map((gap) => [gap.place, gap]));
   const builder = new PartsBuilder(basename(filename, extname(filename)));
   for (const cell of cells) {
-    const orderGap = orderGaps.find((gap) => gap.place === `cell ${cell.number}`);
     if (cell.kind === 'markdown') {
       builder.addMarkdown(cell);
+    } else if (cell.kind === 'code') {
+      builder.addOutputs(cell, orderGaps.get(`cell ${cell.number}`));
     } else {
-      builder.addOutputs(cell, orderGap);
+      builder.addGap(cell.number, 'raw_cell_left_out', `cell ${cell.number} is neither text nor code, so it was left out`);
+    }
+    if (builder.parts.length > MAX_PARTS) {
+      throw new DeckReadError('too_large', `the notebook makes more than ${MAX_PARTS} parts; remove some cells or shorten its texts`);
     }
   }
+  builder.nameUnusedHeading();
   if (builder.parts.length === 0) {
-    throw new DeckReadError('nothing_to_show', 'the notebook has no text, chart or printed result that a video could show');
-  }
-  if (builder.parts.length > MAX_PARTS) {
-    throw new DeckReadError('too_large', `the notebook makes ${builder.parts.length} parts, and at most ${MAX_PARTS} can be used; remove some cells`);
+    const firstReason = builder.gaps[0] === undefined ? '' : ` (${builder.gaps[0].reason})`;
+    throw new DeckReadError('nothing_to_show', `the notebook has no text, chart or printed result that a video could show${firstReason}`);
   }
 
   const sha256 = sha256Hex(bytes);
@@ -101,6 +105,8 @@ class PartsBuilder {
   readonly gaps: SourceGap[] = [];
   readonly pictures = new Map<string, NotebookPicture>();
   #heading: string;
+  // The cell of the current heading, until something is shown under it.
+  #unusedHeadingCell: number | null = null;
 
   constructor(notebookName: string) {
     // Until the first heading, parts stand under the file's name.
@@ -108,11 +114,21 @@ class PartsBuilder {
     this.#heading = 'text' in name && name.text !== '' ? clippedToRoom(name.text, roomFor('heading', FONT_FAMILY)) : 'Notebook';
   }
 
+  addGap(cellNumber: number, code: string, reason: string): void {
+    this.gaps.push({ place: `cell ${cellNumber}`, code, reason });
+  }
+
+  nameUnusedHeading(): void {
+    if (this.#unusedHeadingCell !== null) {
+      this.addGap(this.#unusedHeadingCell, 'heading_left_out', `a heading in cell ${this.#unusedHeadingCell} has nothing under it that can be shown, so it was left out`);
+      this.#unusedHeadingCell = null;
+    }
+  }
+
   addMarkdown(cell: MarkdownCell): void {
-    const place = `cell ${cell.number}`;
     for (const section of markdownSections(cell.source)) {
       if (section.pictureCount > 0) {
-        this.gaps.push({ place, code: 'picture_left_out', reason: `a picture in the text of ${place} was left out` });
+        this.addGap(cell.number, 'picture_left_out', `a picture in the text of cell ${cell.number} was left out`);
       }
       if (section.heading !== null) {
         this.#addHeading(section.heading, section.level, cell.number);
@@ -122,31 +138,27 @@ class PartsBuilder {
   }
 
   #addHeading(heading: string, level: number, cellNumber: number): void {
-    const drawable = drawableText(heading, HEADING_FACE);
-    if ('missing' in drawable) {
-      this.#addNotDrawable(cellNumber, drawable.missing);
+    const text = this.#drawable(heading, HEADING_FACE, cellNumber);
+    if (text === null || text === '') {
       return;
     }
-    if (drawable.text === '') {
-      return;
-    }
+    this.nameUnusedHeading();
     // Only the notebook's own title gets a part of its own; another heading stands above what
     // follows it.
     if (this.parts.length === 0 && level === 1) {
-      const title = clippedToRoom(drawable.text, roomFor('title', FONT_FAMILY));
+      const title = clippedToRoom(text, roomFor('title', FONT_FAMILY));
       this.#addDrawn(layOutSlide({ kind: 'title', heading: title }, undefined, FONT_FAMILY), { cell: cellNumber }, '');
+    } else {
+      this.#unusedHeadingCell = cellNumber;
     }
-    this.#heading = clippedToRoom(drawable.text, roomFor('heading', FONT_FAMILY));
+    this.#heading = clippedToRoom(text, roomFor('heading', FONT_FAMILY));
   }
 
   #addParagraphs(paragraphs: string[], cellNumber: number): void {
-    const drawable = drawableText(paragraphs.join('\n'), BODY_FACE);
-    if ('missing' in drawable) {
-      this.#addNotDrawable(cellNumber, drawable.missing);
-      return;
-    }
-    const lines = drawable.text.split('\n').filter((line) => line.trim() !== '');
-    for (const page of pagesOfText(lines, roomFor('body', FONT_FAMILY))) {
+    const text = this.#drawable(paragraphs.join('\n'), BODY_FACE, cellNumber) ?? '';
+    const lines = text.split('\n').filter((line) => line.trim() !== '');
+    // One more than is allowed, so that the notebook is refused and not quietly cut.
+    for (const page of pagesOfText(lines, roomFor('body', FONT_FAMILY), MAX_PARTS + 1)) {
       this.#addDrawn(layOutText(this.#heading, page), { cell: cellNumber }, '');
     }
   }
@@ -161,46 +173,57 @@ class PartsBuilder {
     // The planner sees these notes beside the output, so that it does not state an old result as
     // a sure one, and knows what a bare number stands for.
     const warning = orderGap === undefined ? '' : `Take care: ${orderGap.reason}. `;
-    const code = withoutLongValues(cell.source.trim()).slice(0, MAX_KEPT_CODE);
+    const code = withoutLongValues(cell.source.trim());
+    const notes = code === '' ? warning.trim() : `${warning}Code of cell ${cell.number}, for context only: ${code.slice(0, MAX_KEPT_CODE)}`;
+    const labels = this.#labelsOfOnlyChart(cell.number, code, items);
     for (const item of items) {
       if (item.kind === 'picture') {
-        this.#addPicture(item.png, sourceRef, code, chartLabels(cell.source), warning.trim());
+        this.#addPicture(item.png, sourceRef, labels, notes);
       } else {
-        this.#addPrinted(item.text, sourceRef, `${warning}Code of cell ${cell.number}, for context only: ${code}`);
+        this.#addPrinted(item.text, sourceRef, notes);
       }
     }
   }
 
-  #addPrinted(text: string, sourceRef: SourceRef, notes: string): void {
-    const drawable = drawableText(text, CODE_FACE);
-    if ('missing' in drawable) {
-      this.#addNotDrawable(sourceRef.cell, drawable.missing);
-      return;
+  // The code does not say which of several charts a title belongs to, and a title cited for the
+  // wrong chart would be a false statement.
+  #labelsOfOnlyChart(cellNumber: number, code: string, items: ContentItem[]): string[] {
+    const chartCount = items.filter((item) => item.kind === 'picture').length;
+    const labels = chartCount === 0 ? [] : chartLabels(code);
+    if (chartCount > 1 && labels.length > 0) {
+      this.addGap(cellNumber, 'chart_titles_unclear', `cell ${cellNumber} makes ${chartCount} charts, so nobody can tell which title belongs to which; narration cannot cite them`);
+      return [];
     }
-    const shown = shortenedOutput(drawable.text);
+    return labels;
+  }
+
+  #addPrinted(text: string, sourceRef: SourceRef, notes: string): void {
+    const drawable = this.#drawable(text, CODE_FACE, sourceRef.cell) ?? '';
+    const shown = shortenedOutput(drawable);
     if (shown.trim() === '') {
       return;
     }
-    if (shown !== drawable.text) {
-      const place = `cell ${sourceRef.cell}`;
-      this.gaps.push({ place, code: 'output_shortened', reason: `an output of ${place} is larger than a slide, so only its start is shown` });
+    if (shown !== drawable) {
+      this.addGap(sourceRef.cell, 'output_shortened', `an output of cell ${sourceRef.cell} is larger than a slide, so only its start is shown`);
     }
     this.#addDrawn(layOutSlide({ kind: 'code', heading: this.#heading, code: { text: shown, fact_ids: [] } }, undefined, FONT_FAMILY), sourceRef, notes);
   }
 
-  #addPicture(png: Uint8Array, sourceRef: SourceRef, code: string, labels: string[], notes: string): void {
+  #addPicture(png: Uint8Array, sourceRef: SourceRef, labels: string[], notes: string): void {
+    this.#unusedHeadingCell = null;
     const ref = assetRefFor(png, 'image/png');
     this.pictures.set(ref.sha256, { ref, png });
     this.parts.push({
       picture: ref,
       textContext: this.#heading,
       notes,
-      elements: (partNumber) => [chartElement(`el_${partNumber}_1`, ref, sourceRef, code, labels)],
+      elements: (partNumber) => [chartElement(`el_${partNumber}_1`, ref, sourceRef, labels)],
     });
   }
 
   // The last element is what the part is about; one above it is only its heading.
   #addDrawn(placed: PlacedElement[], sourceRef: SourceRef, notes: string): void {
+    this.#unusedHeadingCell = null;
     this.parts.push({
       picture: null,
       // Worked out from the elements whenever the deck is read.
@@ -215,10 +238,20 @@ class PartsBuilder {
     });
   }
 
-  #addNotDrawable(cellNumber: number, missing: string[]): void {
-    const place = `cell ${cellNumber}`;
-    const examples = missing.slice(0, 3).map(describeCharacter).join(', ');
-    this.gaps.push({ place, code: 'text_not_drawable', reason: `a text in ${place} was left out, because the font cannot draw ${examples}` });
+  // The text as the font can draw it, or null when a part of what it says cannot be drawn. What
+  // is lost on the way is named.
+  #drawable(text: string, face: FontFace, cellNumber: number): string | null {
+    const drawable = drawableText(text, face);
+    if ('missing' in drawable) {
+      const examples = drawable.missing.slice(0, 3).map(describeCharacter).join(', ');
+      this.addGap(cellNumber, 'text_not_drawable', `a text in cell ${cellNumber} was left out, because the font cannot draw ${examples}`);
+      return null;
+    }
+    const isNamed = this.gaps.at(-1)?.code === 'emoji_left_out' && this.gaps.at(-1)?.place === `cell ${cellNumber}`;
+    if (drawable.lostEmoji && !isNamed) {
+      this.addGap(cellNumber, 'emoji_left_out', `the emoji in cell ${cellNumber} were left out, because the font cannot draw them`);
+    }
+    return drawable.text;
   }
 }
 
@@ -229,14 +262,11 @@ interface SourceRef {
 
 const MAX_KEPT_CODE = 1_000;
 
-// A chart's picture holds no words that can be cited, so its evidence is what the code says
-// about it. `kind` tells the two apart: a label is on the chart, the code is not.
-function chartElement(id: string, picture: AssetRef, sourceRef: SourceRef, code: string, labels: string[]): VisualElement {
+// A chart's picture holds no words that can be read, so its evidence is the title and labels that
+// the code sets. The code itself is not evidence: it says what was asked for, not what came out.
+function chartElement(id: string, picture: AssetRef, sourceRef: SourceRef, labels: string[]): VisualElement {
   const locator = { cell: sourceRef.cell };
   const evidence: EvidenceSpan[] = labels.map((label, index) => ({ id: `${id}:chart_label:${index}`, kind: 'chart_label', text: label, locator }));
-  if (code !== '') {
-    evidence.push({ id: `${id}:code_source:0`, kind: 'code_source', text: code, locator });
-  }
   return {
     id,
     kind: 'image',
@@ -254,22 +284,33 @@ function chartElement(id: string, picture: AssetRef, sourceRef: SourceRef, code:
   };
 }
 
-// Emoji, and the invisible signs that join them, are decoration; the font has none of them. Any
-// other missing character is part of what the text says, so the text cannot be shown without it.
-const DECORATION = /[\p{Extended_Pictographic}\p{Emoji_Modifier}\p{Cf}\ufe0f]/gu;
+// The font has no emoji. Those that people use to say something become words or plain signs.
+const SIGNS_WITH_MEANING = new Map([
+  ...[...'✅☑✔✓'].map((sign) => [sign, '(yes)'] as const),
+  ...[...'❌❎✗✘'].map((sign) => [sign, '(no)'] as const),
+  ['⚠', '(warning)'],
+  ['✖', '×'], ['➕', '+'], ['➖', '−'], ['➗', '÷'],
+  ['⬆', '↑'], ['⬇', '↓'], ['➡', '→'], ['⬅', '←'],
+]);
+const SIGN_WITH_MEANING = new RegExp(`[${[...SIGNS_WITH_MEANING.keys()].join('')}]`, 'gu');
+const EMOJI = /[\p{Extended_Pictographic}\p{Regional_Indicator}]/gu;
 const DRAWABLE_PICTOGRAPHS = new Set(['©', '®', '™', '↔', '↕']);
+// Signs that only change or join emoji, and other invisible ones.
+const INVISIBLE = /[\p{Emoji_Modifier}\p{Cf}\ufe0e\ufe0f\u20e3]/gu;
 const CONTROL = /[^\P{Cc}\n]/gu;
-const WIDE_SPACE = /[\u00a0\u2000-\u200a\u202f\u3000]/g;
+const WIDE_SPACE = /[\t\u00a0\u2000-\u200a\u202f\u3000]/g;
 
-function drawableText(text: string, face: FontFace): { text: string } | { missing: string[] } {
-  const plain = text
-    .replace(WIDE_SPACE, ' ')
-    .replace(CONTROL, '')
-    .replace(DECORATION, (character) => (DRAWABLE_PICTOGRAPHS.has(character) ? character : ''));
+// Any other character that is missing is part of what the text says, so the text cannot be shown
+// without it.
+function drawableText(text: string, face: FontFace): { text: string; lostEmoji: boolean } | { missing: string[] } {
+  const spaced = text.replace(WIDE_SPACE, ' ').replace(CONTROL, '').replace(INVISIBLE, '');
+  const worded = spaced.replace(SIGN_WITH_MEANING, (sign) => SIGNS_WITH_MEANING.get(sign) ?? sign);
+  const plain = worded.replace(EMOJI, (sign) => (DRAWABLE_PICTOGRAPHS.has(sign) ? sign : ''));
+  const lostEmoji = plain !== worded;
   // Two spaces are left where an emoji stood between words. Output keeps its columns.
-  const tidied = face === CODE_FACE || plain === text ? plain : plain.replace(/ {2,}/g, ' ').replace(/^ | $/gm, '');
+  const tidied = !lostEmoji ? plain : face === CODE_FACE ? plain.split('\n').map((line) => line.trimEnd()).join('\n') : plain.replace(/ {2,}/g, ' ').replace(/^ | $/gm, '');
   const missing = undrawableCharacters(tidied, face);
-  return missing.length > 0 ? { missing } : { text: tidied };
+  return missing.length > 0 ? { missing } : { text: tidied, lostEmoji };
 }
 
 // At most as many lines and columns as the code box holds. A line is cut after a word, so that

@@ -5,7 +5,7 @@ import { DeckReadError } from '../errors.ts';
 
 export interface MarkdownCell {
   kind: 'markdown';
-  // Its place in the notebook, counted from 1. Raw cells count but are not kept.
+  // Its place in the notebook, counted from 1.
   number: number;
   source: string;
 }
@@ -20,7 +20,13 @@ export interface CodeCell {
   outputs: CellOutput[];
 }
 
-export type NotebookCell = MarkdownCell | CodeCell;
+// A raw cell, or one of a kind that is not known; only its place is kept.
+export interface OtherCell {
+  kind: 'other';
+  number: number;
+}
+
+export type NotebookCell = MarkdownCell | CodeCell | OtherCell;
 
 export type CellOutput =
   | { kind: 'stream'; name: string; text: string }
@@ -30,6 +36,7 @@ export type CellOutput =
   | { kind: 'unknown'; type: string };
 
 const MAX_NOTEBOOK_BYTES = 64 * 1024 * 1024;
+const MAX_CELLS = 5_000;
 
 // The format saves a long text as one string or as a list of its lines.
 export const SavedTextSchema = z.union([z.string(), z.array(z.string()).transform((lines) => lines.join(''))]);
@@ -55,7 +62,12 @@ export function readNotebook(bytes: Uint8Array): NotebookCell[] {
   if (bytes.length > MAX_NOTEBOOK_BYTES) {
     throw new DeckReadError('too_large', 'the notebook is larger than 64 MB');
   }
-  const parsed = NotebookSchema.safeParse(parseJson(bytes));
+  const file = parseJson(bytes);
+  // Before the check of each cell, which takes long for millions of them.
+  if (typeof file === 'object' && file !== null && 'cells' in file && Array.isArray(file.cells) && file.cells.length > MAX_CELLS) {
+    throw new DeckReadError('too_large', `the notebook has ${file.cells.length} cells, and at most ${MAX_CELLS} can be read`);
+  }
+  const parsed = NotebookSchema.safeParse(file);
   if (!parsed.success) {
     const place = parsed.error.issues[0]?.path.join('.') ?? '';
     const message =
@@ -72,6 +84,8 @@ export function readNotebook(bytes: Uint8Array): NotebookCell[] {
       cells.push({ kind: 'markdown', number, source: cell.source });
     } else if (cell.cell_type === 'code') {
       cells.push({ kind: 'code', number, source: cell.source, runNumber: cell.execution_count, outputs: cell.outputs.map(outputOf) });
+    } else {
+      cells.push({ kind: 'other', number });
     }
   }
   return cells;

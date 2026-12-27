@@ -56,12 +56,11 @@ test('a notebook becomes a title, its texts and its outputs, each under the near
   assert.deepEqual(parseDeck(JSON.parse(JSON.stringify(deck))), deck);
 });
 
-test('narration can cite a chart by its labels and its code, and each names its cell', () => {
+test('narration can cite a chart by its labels, and each names its cell', () => {
   const { deck } = build([codeCell('plt.ylabel("EUR")', 1, [CHART])]);
   const [chart] = elementsOf(deck, deck.units[0] as SourceUnit);
   assert.deepEqual(chart?.evidence, [
     { id: 'el_1_1:chart_label:0', kind: 'chart_label', text: 'EUR', locator: { cell: 1 } },
-    { id: 'el_1_1:code_source:0', kind: 'code_source', text: 'plt.ylabel("EUR")', locator: { cell: 1 } },
   ]);
   assert.deepEqual(chart?.source_ref, { cell: 1, run: 1 });
 });
@@ -101,7 +100,7 @@ test('a number is never cut in the middle of an output line', () => {
 test('emoji are dropped; a text with other signs the font lacks is left out and named', () => {
   const { deck } = build([markdownCell('Great 🎉 month'), markdownCell('売上は増えた'), codeCell('x', 1, [printed('1')])]);
   assert.deepEqual(outline(deck), ['heading: sales | body: Great month', 'heading: sales | code: 1']);
-  assert.deepEqual(gapCodes(deck), ['cell 2: text_not_drawable']);
+  assert.deepEqual(gapCodes(deck), ['cell 1: emoji_left_out', 'cell 2: text_not_drawable']);
   checkDrawable(deck);
 });
 
@@ -139,4 +138,39 @@ test('a notebook with nothing to show, or far too much, is refused', () => {
 
 test('the same picture twice is one file', () => {
   assert.equal(build([codeCell('x', 1, [CHART, CHART])]).pictures.length, 1);
+});
+
+test('the code behind a chart is context for the planner, never evidence', () => {
+  const { deck } = build([codeCell('target = 0.99\nplt.plot(x)', 1, [CHART])]);
+  assert.deepEqual(elementsOf(deck, deck.units[0] as SourceUnit)[0]?.evidence, []);
+  assert.match(deck.units[0]?.speaker_notes ?? '', /for context only: target = 0\.99/);
+});
+
+test('with several charts in a cell, nobody can tell whose a title is, so none is evidence', () => {
+  const { deck } = build([codeCell('plt.title("Revenue")\nplt.title("Losses")', 1, [CHART, CHART])]);
+  assert.deepEqual(Object.values(deck.elements).flatMap((element) => element.evidence), []);
+  assert.deepEqual(gapCodes(deck), ['cell 1: chart_titles_unclear']);
+});
+
+test('signs with a meaning become words, and other emoji are named as left out', () => {
+  const { deck } = build([markdownCell('A ✅ B ❌ up ⬆ ➖5'), codeCell('x', 1, [printed('ok ✔ 🔴')])]);
+  assert.deepEqual(outline(deck), ['heading: sales | body: A (yes) B (no) up ↑ −5', 'heading: sales | code: ok (yes)']);
+  assert.deepEqual(gapCodes(deck), ['cell 2: emoji_left_out']);
+  checkDrawable(deck);
+});
+
+test('a raw cell and a heading with nothing under it are named', () => {
+  const { deck } = build([markdownCell('text\n## Empty\n## Used\nmore\n## Last'), { cell_type: 'raw', source: 'x' }]);
+  assert.deepEqual(gapCodes(deck), ['cell 1: heading_left_out', 'cell 2: raw_cell_left_out', 'cell 1: heading_left_out']);
+});
+
+test('a refusal says why nothing could be shown', () => {
+  assert.match(refusal([markdownCell('שלום')]).message, /font cannot draw/);
+});
+
+test('a hostile number of cells or a very long text is refused in good time', () => {
+  const start = performance.now();
+  assert.equal(refusal(Array.from({ length: 50_000 }, () => codeCell('x', null))).code, 'too_large');
+  assert.equal(refusal([markdownCell('Some words. '.repeat(400_000))]).code, 'too_large');
+  assert.ok(performance.now() - start < 8_000);
 });

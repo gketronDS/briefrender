@@ -12,17 +12,23 @@ export interface MarkdownSection {
   pictureCount: number;
 }
 
-const FENCE = /^ {0,3}(```|~~~)/;
-const HEADING = /^ {0,3}(#{1,6})\s/;
+const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
+const HEADING = /^ {0,3}(#{1,6})(?:\s|$)/;
+// A line under a text that makes it a heading; on its own, '---' draws a line and says nothing.
+const UNDERLINE = /^ {0,3}(=+|-{2,})\s*$/;
+const DRAWN_LINE = /^ {0,3}(?:-{3,}|\*{3,}|_{3,})\s*$/;
 const BULLET = /^\s*[-*+]\s+/;
 const NUMBERED = /^\s*\d{1,9}[.)]\s/;
 const TABLE_ROW = /^\s*\|/;
 const TABLE_RULE = /^[\s|:-]+$/;
+const CODE_TAB = '    ';
 
 export function markdownSections(source: string): MarkdownSection[] {
   const sections: MarkdownSection[] = [];
   let section: MarkdownSection = { heading: null, level: 0, paragraphs: [], pictureCount: 0 };
-  let isInsideFence = false;
+  // The marks that opened the block of code; only as many of the same marks close it.
+  let openFence: string | null = null;
+  let isInsideTable = false;
   // True when the next plain line continues the last paragraph.
   let isParagraphOpen = false;
 
@@ -40,14 +46,33 @@ export function markdownSections(source: string): MarkdownSection[] {
     }
   };
 
-  for (const line of source.replace(/\r\n?/g, '\n').split('\n')) {
-    if (FENCE.test(line)) {
-      isInsideFence = !isInsideFence;
+  const lines = source.replace(/\r\n?/g, '\n').split('\n');
+  for (const [index, line] of lines.entries()) {
+    const [, marks, afterMarks = ''] = FENCE.exec(line) ?? [];
+    if (openFence !== null) {
+      if (marks?.startsWith(openFence) && afterMarks.trim() === '') {
+        openFence = null;
+      } else {
+        addText(line.replaceAll('\t', CODE_TAB).trimEnd(), false);
+      }
+      continue;
+    }
+    if (marks !== undefined) {
+      openFence = marks;
       isParagraphOpen = false;
       continue;
     }
-    if (isInsideFence) {
-      addText(line.trimEnd(), false);
+    const underline = isParagraphOpen ? UNDERLINE.exec(line)?.[1] : undefined;
+    const underlined = section.paragraphs.at(-1);
+    if (underline !== undefined && underlined !== undefined && !underlined.startsWith('• ')) {
+      section.paragraphs.pop();
+      closeSection();
+      section = { heading: underlined, level: underline.startsWith('=') ? 1 : 2, paragraphs: [], pictureCount: 0 };
+      isParagraphOpen = false;
+      continue;
+    }
+    if (DRAWN_LINE.test(line)) {
+      isParagraphOpen = false;
       continue;
     }
     const headingMarks = HEADING.exec(line)?.[1];
@@ -58,9 +83,13 @@ export function markdownSections(source: string): MarkdownSection[] {
       continue;
     }
     section.pictureCount += countPictures(line);
+    // A table may leave out the bars at its sides; then the ruled line under its first row tells.
+    const nextLine = lines[index + 1] ?? '';
+    const startsTable = line.includes('|') && nextLine.includes('|') && nextLine.includes('-') && TABLE_RULE.test(nextLine);
+    isInsideTable = startsTable || (isInsideTable && line.includes('|'));
     if (line.trim() === '') {
       isParagraphOpen = false;
-    } else if (TABLE_ROW.test(line)) {
+    } else if (isInsideTable || TABLE_ROW.test(line)) {
       addText(TABLE_RULE.test(line) ? '' : tableRowText(line), false);
       isParagraphOpen = false;
     } else if (BULLET.test(line)) {
@@ -84,16 +113,25 @@ function headingText(line: string): string {
   return plainText(words.join(' '));
 }
 
+const EMPTY_CELL = '–';
+
 function tableRowText(line: string): string {
-  const cells = line.trim().split('|').map((cell) => plainText(cell));
-  return cells.filter((cell) => cell !== '').join(' | ');
+  // An empty cell keeps its place, or the next value would stand under the wrong name.
+  const inner = line.trim().replace(/^\|/, '');
+  const cells = inner.split(/(?<!\\)\|/);
+  if (inner.endsWith('|') && !inner.endsWith('\\|') && cells.length > 1 && line.trim().startsWith('|')) {
+    cells.pop();
+  }
+  return cells.map((cell) => plainText(cell) || EMPTY_CELL).join(' | ');
 }
 
 // In every pattern below the repeated part cannot contain the sign that starts it, so a hostile
 // line of a hundred thousand such signs is still read in one pass.
-const PICTURE = /!\[[^[\]]*\]\([^()]*\)|<img\b[^<>]*>/gi;
+const PICTURE = /!\[[^[\]]*\](?:\([^()]*(?:\([^()]*\)[^()]*)?\)|\[[^[\]]*\])|<img\b[^<>]*>/gi;
 const LINK = /\[([^[\]]*)\]\([^()]*\)/g;
-const HTML_TAG = /<[/!]?[A-Za-z][^<>]*>/g;
+// Only tags that people use in notebooks, so that 'p<alpha and q>beta' stays as it is.
+const HTML_TAG =
+  /<!--[^<>]*-->|<\/?(?:a|b|i|u|p|s|br|hr|h[1-6]|em|strong|small|sub|sup|mark|code|pre|kbd|span|div|center|font|section|article|blockquote|details|summary|ul|ol|li|dl|dt|dd|table|thead|tbody|tfoot|tr|td|th|caption|figure|figcaption|script|style|iframe|video|audio|source|svg|button|input|label|form)(?:\s[^<>]*)?\/?>/gi;
 const INLINE_CODE = /`+([^`]*)`+/g;
 // Marks count only outside words, so 'total_sales_net' and '2**3' are left alone.
 const EMPHASIS = [
@@ -109,11 +147,19 @@ function countPictures(line: string): number {
   return line.match(PICTURE)?.length ?? 0;
 }
 
+// Code and signs after a backslash are to be shown as typed. They are taken out first and put
+// back last, so that nothing in them is read as a mark. A sign that no text has holds the place.
+const HELD_PLACE = /\ue000(\d+)\ue001/g;
+
 function plainText(line: string): string {
-  let text = line.replace(PICTURE, ' ').replace(LINK, '$1').replace(HTML_TAG, ' ').replace(INLINE_CODE, '$1');
+  const held: string[] = [];
+  const hold = (_match: string, typed: string): string => `\ue000${held.push(typed) - 1}\ue001`;
+  let text = line.replace(/[\ue000\ue001]/g, '').replace(INLINE_CODE, hold).replace(ESCAPED_SIGN, hold);
+  text = text.replace(PICTURE, ' ').replace(LINK, '$1').replace(HTML_TAG, ' ');
   for (const mark of EMPHASIS) {
     text = text.replace(mark, '$1');
   }
-  text = text.replace(ESCAPED_SIGN, '$1').replace(/&(?:nbsp|lt|gt|quot|amp);/g, (entity) => ENTITIES.get(entity) ?? entity);
+  text = text.replace(/&(?:nbsp|lt|gt|quot|amp);/g, (entity) => ENTITIES.get(entity) ?? entity);
+  text = text.replace(HELD_PLACE, (_match, index: string) => held[Number(index)] ?? '');
   return text.split(/\s+/).filter((word) => word !== '').join(' ');
 }
