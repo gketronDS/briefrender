@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { parseStory } from '../../../packages/contracts/src/story.ts';
+import type { StoryChange } from '../../../packages/contracts/src/story.ts';
 import { DEFAULT_BRAND } from '../../media-executor/src/brief-deck/brand.ts';
 import { makeDeck } from '../../media-executor/src/brief-deck/make-deck.ts';
 import { changeStory, storyWarnings } from './change-story.ts';
-import type { StoryChange } from './change-story.ts';
 import { storyToBrief } from './story-to-brief.ts';
 import { exampleStory } from './testing/example-story.ts';
 

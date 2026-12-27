@@ -101,6 +101,22 @@ export const StorySchema = z.strictObject({
   brief_sha256: z.string().regex(/^[0-9a-f]{64}$/).optional(),
 });
 
+// What a person can do with a proposed story (apps/orchestrator/story/change-story.ts does it).
+// A new text is checked there, so that the refusal can say what is wrong with it.
+const newText = z.string().max(1_000);
+const shortId = z.string().max(40);
+export const StoryChangeSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('remove_point'), point_id: shortId }),
+  z.strictObject({ kind: z.literal('remove_statement'), statement_id: shortId }),
+  // `to` is the position the point will have, counted from 0.
+  z.strictObject({ kind: z.literal('move_point'), point_id: shortId, to: z.number().int().min(0) }),
+  z.strictObject({ kind: z.literal('reword_title'), text: newText }),
+  z.strictObject({ kind: z.literal('reword_heading'), point_id: shortId, text: newText }),
+  z.strictObject({ kind: z.literal('reword_statement'), statement_id: shortId, text: newText }),
+]);
+export const StoryChangesSchema = z.array(StoryChangeSchema).min(1).max(100);
+
+export type StoryChange = z.output<typeof StoryChangeSchema>;
 export type Audience = (typeof AUDIENCES)[number];
 export type StoryRequest = z.output<typeof StoryRequestSchema>;
 export type Quote = z.output<typeof QuoteSchema>;

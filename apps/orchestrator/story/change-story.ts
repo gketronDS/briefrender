@@ -4,20 +4,11 @@
 // A reworded text is marked as the person's. Its quotes stay, so a later reader can see where it
 // started, and the brief names the person as its source too (story-to-brief.ts).
 import { quoted } from '../../../packages/contracts/src/printable-text.ts';
-import type { Statement, Story, StoryPoint } from '../../../packages/contracts/src/story.ts';
+import type { Statement, Story, StoryChange, StoryPoint } from '../../../packages/contracts/src/story.ts';
 import { numberExplanation, slideTextProblem } from './check-proposal.ts';
 import { onOneLine } from './find-quote.ts';
 import { numbersNotIn } from './numbers-in-text.ts';
 import { StoryError } from './story-error.ts';
-
-export type StoryChange =
-  | { kind: 'remove_point'; point_id: string }
-  | { kind: 'remove_statement'; statement_id: string }
-  // `to` is the position the point will have, counted from 0.
-  | { kind: 'move_point'; point_id: string; to: number }
-  | { kind: 'reword_title'; text: string }
-  | { kind: 'reword_heading'; point_id: string; text: string }
-  | { kind: 'reword_statement'; statement_id: string; text: string };
 
 // All changes or none: a change that cannot be made throws and the given story is untouched.
 export function changeStory(story: Story, changes: readonly StoryChange[]): Story {
@@ -48,7 +39,7 @@ function applyChange(story: Story, change: StoryChange): void {
     }
     case 'move_point': {
       const point = findPoint(story, change.point_id);
-      if (!Number.isInteger(change.to) || change.to < 0 || change.to >= story.points.length) {
+      if (change.to >= story.points.length) {
         throw cannotChange(`a story with ${story.points.length} points has no position ${change.to}`);
       }
       const others = story.points.filter((other) => other !== point);
