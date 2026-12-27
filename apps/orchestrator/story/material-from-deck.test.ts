@@ -47,6 +47,12 @@ test('a chart becomes the table behind it, so its numbers can be quoted', async 
   assert.deepEqual(chart?.source, { kind: 'document', name: 'charts.pptx', locator: 'slide 1' });
 });
 
+test('the address of a linked file is kept, and one that is no https address is not', () => {
+  const originOf = (url: string) => materialOf(deckOf({ format: 'pptx', url }, [{ element_ids: ['a'] }], [element('a', { text: 'Why' })])).origin.url;
+  assert.equal(originOf('https://example.com/talk.pptx'), 'https://example.com/talk.pptx');
+  assert.equal(originOf('javascript:alert(1)'), undefined);
+});
+
 test('speaker notes are read, with their own place', () => {
   const deck = deckOf({ format: 'pptx' }, [{ element_ids: ['a'], speaker_notes: 'Say why it matters.' }], [element('a', { text: 'Why' })]);
   const locators = materialOf(deck).passages.map((passage) => (passage.source.kind === 'document' ? passage.source.locator : ''));

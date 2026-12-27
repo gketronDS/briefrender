@@ -6,6 +6,7 @@
 // can be judged without opening the source.
 import { z } from 'zod';
 import { FactSourceSchema, text } from './brief.ts';
+import type { FactSource } from './brief.ts';
 import { printableLine, quoted } from './printable-text.ts';
 
 export const STORY_FILE = 'story.json';
@@ -92,6 +93,8 @@ export const StorySchema = z.strictObject({
   left_out: z.array(z.strictObject({ topic: text(120), reason: text(300) })).max(10),
   // What was proposed and taken out again, because the source does not support it.
   dropped: z.array(DroppedTextSchema).max(100),
+  // A new proposal would lose what a person did, so it is not made without asking.
+  changed_by_person: z.boolean(),
   // Set when this revision was approved; any change clears it.
   approved: z.boolean(),
   // Of the brief.json that the last approval wrote, to tell it from one that a person edited.
@@ -107,6 +110,29 @@ export type DropReason = (typeof DROP_REASONS)[number];
 export type DroppedText = z.output<typeof DroppedTextSchema>;
 export type Story = z.output<typeof StorySchema>;
 export type StoryReading = { status: 'valid'; story: Story } | { status: 'refused'; reason: string };
+
+// Where a quote stands, for people: 'churn.ipynb, cell 7' or 'README.md, lines 3 to 9'.
+export function placeOfSource(source: FactSource): string {
+  switch (source.kind) {
+    case 'document':
+      return source.locator === undefined ? source.name : `${source.name}, ${source.locator}`;
+    case 'file': {
+      const [first, last] = source.lines ?? [];
+      const lines = first === undefined ? '' : first === last ? `, line ${first}` : `, lines ${first} to ${last}`;
+      return `${source.path}${lines}`;
+    }
+    case 'git_commit':
+      return `commit ${source.sha.slice(0, 7)}`;
+    case 'pull_request':
+      return `pull request ${source.number}`;
+    case 'test_run':
+      return `test run at commit ${source.commit.slice(0, 7)}`;
+    case 'statement':
+      return `said by ${source.by}`;
+    case 'delivery_count':
+      return `the pull requests of ${source.repository}`;
+  }
+}
 
 export function readStoryBytes(bytes: Uint8Array): StoryReading {
   if (bytes.length > MAX_STORY_BYTES) {

@@ -25,6 +25,7 @@ function exampleStory(): Story {
     ],
     left_out: [{ topic: 'Oven settings', reason: 'A client does not need them.' }],
     dropped: [],
+    changed_by_person: false,
     approved: false,
   };
 }

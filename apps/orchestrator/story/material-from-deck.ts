@@ -3,7 +3,7 @@
 import { cleanSourceText, MAX_PASSAGES, splitIntoPassageTexts, tableText } from '../../../packages/contracts/src/source-material.ts';
 import type { MaterialGap, Passage, SourceMaterial } from '../../../packages/contracts/src/source-material.ts';
 import type { Deck, SourceUnit, VisualElement } from '../../../packages/contracts/src/deck.ts';
-import { clipped } from '../../../packages/contracts/src/printable-text.ts';
+import { shortened } from './short-text.ts';
 
 export type MaterialFromDeck = { status: 'made'; material: unknown } | { status: 'refused'; reason: string };
 
@@ -50,7 +50,8 @@ export function materialFromDeck(deck: Deck): MaterialFromDeck {
     id: `src_${sha256.slice(0, 16)}`,
     kind,
     title: titleOf(deck) || filename.replace(/\.[A-Za-z0-9]{1,5}$/, ''),
-    origin: { filename, sha256 },
+    // A file that came from a link has the address there.
+    origin: { filename, sha256, ...(isWebAddress(deck.source.url) ? { url: deck.source.url } : {}) },
     // Numbered in reading order: the same file always gives the same ids.
     passages: passages.slice(0, MAX_PASSAGES).map((passage, index) => ({ id: `p${index + 1}`, ...passage })),
     gaps: gaps.slice(-500),
@@ -108,7 +109,7 @@ function textPieces(kind: Piece['kind'], rawText: string): Piece[] {
 function tablePieces(rows: string[][]): Piece[] {
   const cleanRows = rows.map((row) => row.map((cell) => oneLine(cell)));
   const pieces = textPieces('table', tableText(cleanRows));
-  const cells = cleanRows.map((row) => row.map((cell) => clipped(cell, 299)));
+  const cells = cleanRows.map((row) => row.map((cell) => shortened(cell, 300)));
   const isSmallTable = pieces.length === 1 && rows.length >= 2 && rows.length <= 200 && rows.every((row) => row.length >= 1 && row.length <= 30);
   return pieces.map((piece) => (isSmallTable ? { ...piece, rows: cells } : piece));
 }
@@ -122,6 +123,10 @@ function chartRows(chart: Record<string, unknown>): string[][] {
   const header = ['', ...series.map((entry) => cellText(entry.name ?? '') || valueName)];
   const unitRow = valueName !== '' && !header.includes(valueName) ? [[valueName]] : [];
   return [...unitRow, header, ...categories.map((category, index) => [category, ...series.map((entry) => cellText(listOf(entry.values)[index] ?? ''))])];
+}
+
+function isWebAddress(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= 2_000 && URL.canParse(value) && new URL(value).protocol === 'https:';
 }
 
 function listOf(value: unknown): unknown[] {
@@ -143,12 +148,12 @@ function gapsOf(deck: Deck): MaterialGap[] {
   return recorded.flatMap((entry) => {
     const { place, slide, code, reason } = (typeof entry === 'object' && entry !== null ? entry : {}) as Record<string, unknown>;
     const shownPlace = typeof place === 'string' ? oneLine(place) : `slide ${Number(slide)}`;
-    const shownReason = typeof reason === 'string' ? clipped(oneLine(reason), 499) : '';
+    const shownReason = typeof reason === 'string' ? oneLine(reason) : '';
     const isUsable = shownPlace !== '' && shownReason !== '' && typeof code === 'string' && /^[a-z][a-z0-9_]{0,59}$/.test(code);
     return isUsable ? [{ place: shownPlace, code, reason: shownReason }] : [];
   });
 }
 
 function oneLine(text: string): string {
-  return clipped(cleanSourceText(text).replace(/\s+/g, ' ').trim(), MAX_HEADING_CHARACTERS - 1);
+  return shortened(cleanSourceText(text).replace(/\s+/g, ' ').trim(), MAX_HEADING_CHARACTERS);
 }
