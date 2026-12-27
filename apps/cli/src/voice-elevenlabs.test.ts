@@ -15,7 +15,7 @@ import { runCli } from './cli.ts';
 import type { InterruptSignal } from './plan-command.ts';
 import { runRenderCommand } from './render-command.ts';
 import { runVoiceCommand } from './voice-command.ts';
-import type { VoiceEnvironment } from './voice-elevenlabs.ts';
+import type { ShownPreview, VoiceEnvironment } from './voice-elevenlabs.ts';
 
 await assertFfmpegInstalled();
 const scratch = await mkdtemp(join(tmpdir(), 'briefrender-elevenlabs-test-'));
@@ -107,6 +107,17 @@ test('without a digest it shows what would be sent and its cost, and does nothin
       'Price: $0.08 per 1,000 characters (elevenlabs.io/pricing/api, before tax, read 2026-12-26).\n' +
       `To send exactly this, repeat the command with: --confirm-cost ${digest}\n`,
   );
+});
+
+test('a caller can be told of the preview, without the line for the command line', async () => {
+  const folder = await freshJob();
+  const service = fakeElevenLabs(goodReply);
+  const shown: ShownPreview[] = [];
+  const preview = await voice(folder, service, [], { onPreview: (one) => shown.push(one) });
+  assert.equal(shown.length, 1);
+  assert.equal(shown[0]?.preview.characters, ALL_CHARACTERS);
+  assert.ok(preview.stdout.startsWith(`${shown[0]?.lines.join('\n')}\nTo send exactly this, repeat the command with: `));
+  assert.equal(service.requests.length, 0);
 });
 
 test('a wrong or stale digest, or no usable key, sends nothing', async () => {
