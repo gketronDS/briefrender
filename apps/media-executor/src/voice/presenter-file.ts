@@ -128,33 +128,54 @@ export async function readPresenterFile(jobFolder: string): Promise<{ file: Pres
   return read.text === null ? null : parsePresenterText(read.text);
 }
 
-// The sentence that says why an entry's camera file cannot be used, or null when it can. The
-// file is hashed only when it is known to be inside the job folder and of a usable size.
-async function findCameraFileProblem(entry: PresenterEntry, realJobFolder: string): Promise<string | null> {
-  const name = `its camera video ${quoted(entry.file, LONG_TEXT)}`;
-  if (!isSafeRelativePath(entry.file)) {
-    return `${name} is not a path inside the job folder, so it was not read`;
+// As the sentences about a camera file begin.
+export function cameraFileName(file: string): string {
+  return `its camera video ${quoted(file, LONG_TEXT)}`;
+}
+
+// The real path of a camera file, or the sentence that says why it cannot be read. It is then known
+// to be inside the job folder and of a usable size, but not yet to hold the right picture.
+export async function resolveCameraFile(realJobFolder: string, file: string): Promise<{ path: string } | { problem: string }> {
+  const name = cameraFileName(file);
+  if (!isSafeRelativePath(file)) {
+    return { problem: `${name} is not a path inside the job folder, so it was not read` };
   }
-  if (!entry.file.endsWith('.mp4')) {
-    return `${name} is not an .mp4 file`;
+  if (!file.endsWith('.mp4')) {
+    return { problem: `${name} is not an .mp4 file` };
   }
-  const resolved = await resolveJobFile(realJobFolder, entry.file);
+  const resolved = await resolveJobFile(realJobFolder, file);
   if (resolved === 'missing') {
-    return `${name} is missing`;
+    return { problem: `${name} is missing` };
   }
   if (resolved === 'outside') {
-    return `${name} leads outside the job folder, so it was not read`;
+    return { problem: `${name} leads outside the job folder, so it was not read` };
   }
   try {
-    if ((await stat(resolved.path)).size > MAX_CAMERA_FILE_BYTES) {
-      return `${name} is larger than ${MAX_CAMERA_FILE_BYTES / 1_000_000} MB`;
-    }
+    const isTooLarge = (await stat(resolved.path)).size > MAX_CAMERA_FILE_BYTES;
+    return isTooLarge ? { problem: `${name} is larger than ${MAX_CAMERA_FILE_BYTES / 1_000_000} MB` } : resolved;
+  } catch (error) {
+    return { problem: unreadable(name, error) };
+  }
+}
+
+function unreadable(name: string, error: unknown): string {
+  const code = errorCode(error);
+  if (code === null) throw error;
+  return `${name} cannot be read (${code})`;
+}
+
+// The sentence that says why an entry's camera file cannot be used, or null when it can.
+async function findCameraFileProblem(entry: PresenterEntry, realJobFolder: string): Promise<string | null> {
+  const resolved = await resolveCameraFile(realJobFolder, entry.file);
+  if ('problem' in resolved) {
+    return resolved.problem;
+  }
+  const name = cameraFileName(entry.file);
+  try {
     const isSameFile = (await fileSha256(resolved.path)) === entry.sha256;
     return isSameFile ? null : `${name} is not the one presenter.json records`;
   } catch (error) {
-    const code = errorCode(error);
-    if (code === null) throw error;
-    return `${name} cannot be read (${code})`;
+    return unreadable(name, error);
   }
 }
 
