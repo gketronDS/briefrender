@@ -40,7 +40,8 @@ export type MutationOutcome<Value> =
   // `replayed` is true when an earlier request had already saved this.
   | { status: 'committed'; value: Value; replayed: boolean }
   | { status: 'refused'; refusal: ProjectRefusal }
-  // Not saved: the database could not be reached.
+  // The database could not be reached, so this attempt saved nothing. An earlier one with the
+  // same id may have: after an 'unknown', this does not mean that the change was not saved.
   | { status: 'unavailable' }
   // COMMIT was sent and the reply was lost. Only sending the same request again can tell.
   | { status: 'unknown'; mutationId: string };

@@ -37,5 +37,6 @@ export async function readBeforeSaving<Found, Value>(
       }
     }
   }
+  // Nothing was sent to be saved now. Whether an earlier attempt was saved is still not known.
   return { status: 'settled', outcome: { status: 'unavailable' } };
 }

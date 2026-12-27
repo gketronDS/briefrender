@@ -56,12 +56,14 @@ const OPERATIONS: Record<string, (services: ProjectServices) => Promise<Mutation
 const rows = () => countRows(testDatabase.database, ['project_versions', 'project_originals', 'decks', 'objects', 'mutation_receipts']);
 const withDatabase = (changes: Partial<Database>): ProjectServices => ({ ...sample.services, database: { ...testDatabase.database, ...changes } });
 
+const savesThenGoesSilent: Database['write'] = async (work) => {
+  await testDatabase.database.write(work);
+  throw new ConnectionLostError('lost', true);
+};
+const unreachable = async () => { throw new ConnectionLostError('lost', false); };
+
 for (const [name, run] of Object.entries(OPERATIONS)) {
   test(`${name}: a lost COMMIT is unknown, and the same request then finds what was saved`, async () => {
-    const savesThenGoesSilent: Database['write'] = async (work) => {
-      await testDatabase.database.write(work);
-      throw new ConnectionLostError('lost', true);
-    };
     const lost = await run(withDatabase({ write: savesThenGoesSilent }));
     assert.ok(lost.status === 'unknown' && lost.mutationId.startsWith(`${name}:`), JSON.stringify(lost));
     const before = await rows();
@@ -70,8 +72,14 @@ for (const [name, run] of Object.entries(OPERATIONS)) {
     assert.deepEqual(await rows(), before);
   });
 
+  test(`${name}: "unavailable" says nothing about an earlier attempt, which may have been saved`, async () => {
+    assert.equal((await run(withDatabase({ write: savesThenGoesSilent }))).status, 'unknown');
+    assert.deepEqual(await run(withDatabase({ write: unreachable, readSnapshot: unreachable })), { status: 'unavailable' });
+    const later = await run(sample.services);
+    assert.ok(later.status === 'committed' && later.replayed);
+  });
+
   test(`${name}: a database that is never reached is unavailable, and nothing is uploaded`, async () => {
-    const unreachable = async () => { throw new ConnectionLostError('lost', false); };
     const noUpload = { ...sample.services.objects, putFile: async () => { throw new Error('a file was uploaded'); } };
     const services = { ...withDatabase({ write: unreachable, readSnapshot: unreachable }), objects: noUpload };
     assert.deepEqual(await run(services), { status: 'unavailable' });

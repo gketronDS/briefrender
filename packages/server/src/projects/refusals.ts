@@ -1,5 +1,5 @@
 // Why an operation on a saved project was not carried out: a code for programs and one plain
-// sentence for people. A refusal means that nothing was saved.
+// sentence for people. A refusal means that this attempt saved nothing.
 import { LONG_TEXT, quoted } from '../../../contracts/src/printable-text.ts';
 
 export type ProjectRefusalCode =
