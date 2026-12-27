@@ -98,6 +98,27 @@ test('a merge that is not known to be in the default branch is never counted as 
   ]);
 });
 
+const REVERTED: Partial<PullRequestEvidence> = { revert: { state: 'reverted', commit: 'e'.repeat(40), committed_at: '2026-12-23T10:00:00Z' } };
+
+test('a change that was reverted is shown apart, and never as a change', () => {
+  const brief = draft(merged(3, { title: 'Retry the call' }), merged(4, { title: 'New prices', ...REVERTED }));
+  assert.deepEqual(pointTexts(brief.slides, 'Merged'), ['Retry the call (#3)']);
+  assert.deepEqual(pointTexts(brief.slides, 'Reverted'), ['New prices (#4)']);
+  assert.deepEqual(pointTexts(brief.slides, 'Checks'), ['1 change passed the checks on the merged code']);
+  assert.deepEqual(closingTexts(brief), ['1 change merged into main, 1 more reverted']);
+  const statementOf = (id: string) => brief.facts.find((fact) => fact.id === id)?.statement;
+  assert.equal(statementOf('f_count_merged'), '1 change merged into main, not counting the reverted ones.');
+  assert.equal(statementOf('f_count_reverted'), '1 change merged into main, then reverted.');
+  assert.deepEqual(closingTexts(draft(merged(4, REVERTED))), ['1 change merged into main, then reverted']);
+});
+
+test('many reverted changes, with a long branch name, still fit on the last slide', () => {
+  const many = Array.from({ length: 200 }, (_, index) => merged(index + 1, index % 2 === 0 ? REVERTED : {}));
+  const brief = draftOf({ ...sampleEvidence(many), repository: { ...sampleEvidence([]).repository, default_branch: 'release/2026-long-branch-name' } });
+  assert.match(closingTexts(brief)[0] ?? '', /\(9 shown here\), 100 more reverted$/);
+  assert.ok(brief.slides.some((slide) => slide.kind === 'points' && slide.heading === 'Merged, then taken back (3 of 100)'));
+});
+
 test('the default branch is called by its own name, or described when it is long', () => {
   for (const [name, words] of [['develop', 'develop'], ['b'.repeat(30), 'b'.repeat(30)], ['b'.repeat(31), 'the default branch'], ['W'.repeat(30), 'the default branch']] as const) {
     const repository = { host: 'github.com' as const, owner: 'example-org', name: 'example-repo', default_branch: name };

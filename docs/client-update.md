@@ -25,14 +25,15 @@ The slides always come in this order, and one with nothing to say is left out:
 
 1. **Title.** The repository's name, and what the record covers, such as "Changes from 21 to 24 December 2026".
 2. **What changed.** Up to 9 changes that were merged and reached the default branch, three to a slide.
-3. **Not merged yet.** Up to 3 open changes.
-4. **Not known to be in main.** Up to 3 changes that were merged into another branch. The slide names the repository's own default branch, or says "the default branch" when the name is over 30 characters or too wide.
-5. **What the automatic checks said** about all the changes in the default branch. Those with a problem are named by number.
-6. **What this update covers.** The totals. When the slides do not show every change, the line says how many they do show.
+3. **Merged, then taken back.** Up to 3 changes that a later commit reverted. They are not among the changes above, and the totals count them apart.
+4. **Not merged yet.** Up to 3 open changes.
+5. **Not known to be in main.** Up to 3 changes that were merged into another branch. The slide names the repository's own default branch, or says "the default branch" when the name is over 30 characters or too wide.
+6. **What the automatic checks said** about all the changes in the default branch, without the reverted ones. Those with a problem are named by number.
+7. **What this update covers.** The totals. When the slides do not show every change, the line says how many they do show.
 
 People's changes come before those of a bot account, so that a weekly update of dependencies does not fill the slides, and then the newest come first. No slide shows who wrote a change or how large it was: neither says what it is worth.
 
-The slides say "merged", never "released" or "live", because the record does not know what customers have. The states behind the words are in [what each state means](collecting-from-github.md#what-each-state-means).
+The slides say "merged", never "released" or "live". The record may name the GitHub release that holds a change, but that does not show what customers have. The states behind the words are in [what each state means](collecting-from-github.md#what-each-state-means).
 
 A title is used as its author wrote it, with small changes only:
 
@@ -60,7 +61,7 @@ The exit code is 0 when the brief was written, and 2 for bad usage.
 
 - **Whether a title is true.** The record proves that a change was merged and what its checks said, not that the change does what its title says.
 - **Whether a fix is announced as a bug.** A title without `fix:`, such as "Customers are charged twice", reads as if the bug were the news. Reword it.
-- **Whether a change is still there.** One that was merged and later reverted still counts as merged.
+- **Whether a change is still there.** A revert is found only by its commit message. A change undone in another way still counts as merged, and so does one whose record says `unknown`, because only a part was undone or it may have been put back. `collect` prints the numbers of those: look at them.
 - **Which changes matter to the client.** It takes the newest. Use `--pulls` with `collect` to choose them yourself.
 - **What a change means for the client.** No model has read the code or rewritten the titles.
 - **Whether a title may be shown.** A private repository's titles can hold names or details that a client should not see.

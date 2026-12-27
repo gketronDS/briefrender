@@ -44,12 +44,13 @@ test('counts every outcome, and the ones that merged without being delivered and
     comparedPullRequest('f_f', 6, 'merged_elsewhere', 'differs'),
     comparedPullRequest('f_g', 7, 'delivered_unchecked'),
     comparedPullRequest('f_i', 9, 'delivered_checks_unavailable'),
+    comparedPullRequest('f_j', 10, 'delivered_then_reverted'),
     comparedPullRequest('f_h', 8, 'delivered_checked_before_merge'),
     FROM_A_PERSON,
   ]);
   assert.deepEqual(counts, {
-    facts: 11, agrees: 9, differs: 1, not_in_record: 0, consistent: 0, not_compared: 1,
-    merged_not_known_in_default_branch: 2, delivered_checks_failing: 1, delivered_checks_pending: 1,
+    facts: 12, agrees: 10, differs: 1, not_in_record: 0, consistent: 0, not_compared: 1,
+    merged_not_known_in_default_branch: 2, delivered_then_reverted: 1, delivered_checks_failing: 1, delivered_checks_pending: 1,
     delivered_checks_unavailable: 1, delivered_unchecked: 1, delivered_checked_before_merge: 1, titles_that_differ: 0, pull_request_facts_not_compared: 0,
   });
 });
