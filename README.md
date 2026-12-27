@@ -224,7 +224,7 @@ This prints the address of a page on your own computer. The page shows each scen
 npm run cli -- app [<videos folder>] [--port <n>]
 ```
 
-This prints the address of a page on your own computer, by default `http://127.0.0.1:4181/`. It lists the videos in the folder, by default `briefrender-videos` in your home folder, and opens each one in the script editor. See [the web app](docs/web-app.md).
+This prints the address of a page on your own computer, by default `http://127.0.0.1:4181/`. It lists the videos in the folder, by default `briefrender-videos` in your home folder, opens each one in the script editor, and makes new ones from a PowerPoint or a brief. See [the web app](docs/web-app.md).
 
 ## Check the narration against the deck (optional)
 
