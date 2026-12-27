@@ -107,6 +107,16 @@ These states are normal, and pass:
 
 Exit code 0 means that everything new was loaded, apart from files that an earlier round has reported. Exit code 1 also stands for a file that was set aside in this round, and 2 for a wrong command line. A sign-in kept in environment variables cannot be renewed while the collector runs; start it again.
 
+## When the drive of the trace folder does not answer
+
+A trace folder may be on a network drive, and such a drive can stop answering without an error. `check`, `render` and a paid `voice` run look at the folder after their own work. After 10 seconds without an answer they give up and say, for example, "This voice run is not recorded: the trace storage … did not answer in time." If the drive stops only while the records are being written, the line says that they could not be saved.
+
+The process can still stay after that line, also for `script` and `app` when you end them. The operating system has not given up the file call, and Node cannot end before it does. The process ends, with the command's own exit code, when the drive answers or the system gives up. Ctrl-C may not end it; `kill -9 <process id>` normally does, and a script that waits for the command then sees that instead of the exit code. Nothing you paid for is lost: the audio, `voice-cost.json`, the plan and the video were written before. Only the record in the trace is missing.
+
+`plan` and `npm run evaluate` look at the folder before they send or pay for anything, and have no such limit: they wait there until the drive answers.
+
+To avoid this, save to a folder on the computer's own disk and let another program copy the files, or use S3-style storage.
+
 ## When one file fails
 
 Langfuse may answer one file with an error of its own (HTTP 5xx) again and again, or the storage may list a file and not hand it over, for example because another user owns it. After such a failure the round ends, because the server or the storage itself may be in trouble. The next round begins with the other files and tries the failed one last, so it cannot hold up the rest.
