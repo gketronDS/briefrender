@@ -20,8 +20,12 @@ export const BRANCH = 'claude/fixes';
 const run = promisify(execFile);
 const GIT_IDENTITY = { GIT_AUTHOR_NAME: 'Test', GIT_AUTHOR_EMAIL: 'test@example.com', GIT_COMMITTER_NAME: 'Test', GIT_COMMITTER_EMAIL: 'test@example.com' };
 
+// Each command happens a minute after the one before, so that no two commits have the same date.
+let clock = 1_700_000_000;
+
 export async function git(folder: string, ...args: string[]): Promise<string> {
-  const env = { PATH: process.env.PATH, HOME: process.env.HOME, GIT_CONFIG_GLOBAL: '/dev/null', ...GIT_IDENTITY };
+  clock += 60;
+  const env = { GIT_COMMITTER_DATE: `@${clock} +0000`, PATH: process.env.PATH, HOME: process.env.HOME, GIT_CONFIG_GLOBAL: '/dev/null', ...GIT_IDENTITY };
   const { stdout } = await run('git', args, { cwd: folder, env });
   return stdout.trimEnd();
 }
@@ -208,7 +212,12 @@ export class World {
 
   async remove(): Promise<void> {
     for (const loop of this.loops) {
-      if (loop.child.exitCode === null && loop.child.signalCode === null) await loop.stop('SIGTERM');
+      if (loop.child.exitCode === null && loop.child.signalCode === null) {
+        // A page that does not end would hold up the tests; a Ctrl-C after the first signal ends it.
+        const force = setTimeout(() => loop.child.kill('SIGINT'), 5_000);
+        await loop.stop('SIGTERM');
+        clearTimeout(force);
+      }
     }
     await rm(this.folder, { recursive: true, force: true });
   }

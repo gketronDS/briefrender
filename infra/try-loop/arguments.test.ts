@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { DEFAULT_BRANCH, parseTryArguments } from './arguments.ts';
+import { DEFAULT_BRANCHES, parseTryArguments } from './arguments.ts';
 import { gitEnvironment, installEnvironment, pageEnvironment } from './environment.ts';
 
 test('a relative folder starts from where the user typed the command', () => {
-  assert.deepEqual(parseTryArguments(['videos/first'], '/home/me'), { jobFolder: '/home/me/videos/first', branch: DEFAULT_BRANCH, port: 4180 });
-  assert.deepEqual(parseTryArguments(['/a b/c', '--branch', 'x/y', '--port', '5000'], '/home/me'), { jobFolder: '/a b/c', branch: 'x/y', port: 5000 });
+  assert.deepEqual(parseTryArguments(['videos/first'], '/home/me'), { jobFolder: '/home/me/videos/first', branches: DEFAULT_BRANCHES, port: 4180 });
+  assert.deepEqual(parseTryArguments(['/a b/c', '--branch', 'x/y', '--port', '5000'], '/home/me'), { jobFolder: '/a b/c', branches: ['x/y'], port: 5000 });
 });
 
 for (const argv of [[], [''], ['a', 'b'], ['a', '--port', '0'], ['a', '--port', '65536'], ['a', '--port', '1e3'], ['a', '--force'], ['a', '--branch', '-x'], ['a', '--branch']]) {

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { printableLine, printableSentence } from '../../packages/contracts/src/printable-text.ts';
 import { parseTryArguments, TRY_USAGE_LINE } from './arguments.ts';
-import { isBranchName } from './followed-branch.ts';
+import { isBranchName, readRealAddress } from './followed-branches.ts';
 import { gitProblem, runGit } from './git.ts';
 import type { InstallCommand } from './install.ts';
 import { takeLoopLock } from './loop-lock.ts';
@@ -109,9 +109,15 @@ async function runUntilStopped(argv: string[], settings: TrySettings, stop: Abor
   if (gitVersion.exitCode !== 0) {
     return failed(`Git is not installed or does not work (${gitProblem(gitVersion)}).`);
   }
-  const shownBranch = printableLine(args.branch, { maxLength: 300 });
-  if (!(await isBranchName(settings.checkoutRoot, args.branch))) {
-    return { reason: `"${shownBranch}" is not a branch name.`, exitCode: EXIT_USAGE };
+  for (const branch of args.branches) {
+    if (!(await isBranchName(settings.checkoutRoot, branch))) {
+      return { reason: `"${printableLine(branch, { maxLength: 300 })}" is not a branch name.`, exitCode: EXIT_USAGE };
+    }
+  }
+  const realAddress = await readRealAddress(settings.checkoutRoot, settings.address);
+  if (realAddress !== settings.address) {
+    const shownAddress = printableLine(realAddress, { maxLength: 300 });
+    return failed(`your Git settings replace the address ${settings.address} with "${shownAddress}" (a setting such as url.<address>.insteadOf); code from another place is not run.`);
   }
   const jobProblem = await findJobProblem(args.jobFolder);
   if (jobProblem !== null) {
@@ -130,8 +136,8 @@ async function runUntilStopped(argv: string[], settings: TrySettings, stop: Abor
     if (!(await isPortFree(args.port))) {
       return failed(`port ${args.port} is in use, perhaps by a page that is still open; end that program or choose another port with --port.`);
     }
-    say(`Trying the branch ${shownBranch}`);
-    say(`Only code from ${settings.address} is run, and only this branch is followed. Looking for a push every ${settings.intervalMs / 1000} seconds.`);
+    say(describeBranches(args.branches));
+    say(`Only code from ${settings.address} is run. Looking for a push every ${settings.intervalMs / 1000} seconds.`);
     say(`For other commands in this version: cd ${shellWord(opened.copy.path)}`);
     say('Press Ctrl-C to stop.');
     const problem = await runTryLoop({ ...args, ...settings, copy: opened.copy, now: () => new Date(), say, onOutput: (chunk) => process.stdout.write(chunk), stop });
@@ -139,6 +145,14 @@ async function runUntilStopped(argv: string[], settings: TrySettings, stop: Abor
   } finally {
     lock.release();
   }
+}
+
+function describeBranches(branches: string[]): string {
+  const shown = branches.map((branch) => printableLine(branch, { maxLength: 300 }));
+  if (shown.length === 1) {
+    return `Following only the branch ${shown[0]}`;
+  }
+  return `Following the branches ${shown.join(' and ')}; the one with the newest commit is run.`;
 }
 
 // The `script` command checks the files too, but the loop would take its refusal for a fault in

@@ -1,9 +1,10 @@
 // Runs the real command against a local "GitHub"; see testing/try-world.ts.
 import assert from 'node:assert/strict';
-import { mkdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { access, chmod, mkdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
 import { setTimeout as wait } from 'node:timers/promises';
+import { FIX_BRANCH } from './arguments.ts';
 import { BRANCH, git, isRunning, makeWorld, pageCode, removeTemplate, until } from './testing/try-world.ts';
 
 const WAITS = 'is not put in place';
@@ -12,7 +13,7 @@ const SEVERAL_ROUNDS_MS = 700;
 
 after(removeTemplate);
 
-describe('npm run try', { concurrency: 4 }, () => {
+describe('npm run try', { concurrency: 6, timeout: 90_000 }, () => {
   test('starts, follows pushes and a force-push, and leaves the user\'s checkout alone', async (t) => {
     const world = await makeWorld(t);
     const before = [await git(world.checkout, 'rev-parse', 'HEAD'), await git(world.checkout, 'branch', '-a'), await git(world.checkout, 'status', '--porcelain')];
@@ -20,20 +21,20 @@ describe('npm run try', { concurrency: 4 }, () => {
     const first = await world.pageIs('v1');
     assert.equal(first.jobFolder, world.jobFolder);
     await loop.says('Running ');
-    assert.equal(loop.count('Reload the page'), 0);
+    assert.equal(loop.count('reload the page'), 0);
     assert.ok(loop.output.includes(`cd '${world.trying}'`), loop.output);
 
     const second = await world.pushPage('v2');
     await world.pageIs('v2');
-    await loop.says(`Running ${second.slice(0, 7)} "page v2", since `);
-    await loop.says('Reload the page in your browser.');
+    await loop.says(`Running ${second.slice(0, 7)} "page v2" from ${BRANCH}, since `);
+    await loop.says('Copy any text you have not saved, then reload the page in your browser.');
     assert.equal(isRunning(first.pid), false);
 
     // The branch starts again from an older commit.
     await git(world.author, 'reset', '--quiet', '--hard', 'HEAD~1');
     const third = await world.pushPage('v3');
     await world.pageIs('v3');
-    await loop.says('Reload the page', 2);
+    await loop.says('reload the page', 2);
     assert.equal(await git(world.trying, 'rev-parse', 'HEAD'), third);
 
     assert.equal(await loop.stop(), 0);
@@ -116,15 +117,206 @@ describe('npm run try', { concurrency: 4 }, () => {
 
     await writeFile(join(world.folder, 'install-fails'), '');
     await world.pushFiles('page v3', { 'package-lock.json': '{"lock":2}\n', 'apps/cli/src/main.ts': pageCode('v3') });
-    await loop.says('the packages could not be installed');
+    await loop.says('the packages could not be installed', 4);
+    await loop.says('Ctrl-C and the same command try this version again.');
     await wait(SEVERAL_ROUNDS_MS);
-    assert.equal(await world.installCount(), 2, 'the same commit was tried again');
+    assert.equal(await world.installCount(), 5, 'one install and three more tries');
     assert.equal(await world.page(), null);
 
     await rm(join(world.folder, 'install-fails'));
     await world.pushPage('v4');
     await world.pageIs('v4');
-    assert.equal(await world.installCount(), 3);
+    assert.equal(await world.installCount(), 6);
+  });
+
+  test('an install that fails for a moment is repeated without a new push', async (t) => {
+    const world = await makeWorld(t);
+    await writeFile(join(world.folder, 'install-fails'), '');
+    const loop = world.start();
+    await loop.says('the packages could not be installed');
+    await rm(join(world.folder, 'install-fails'));
+    await world.pageIs('v1');
+  });
+
+  test('while another program holds the Git index, the page runs on and the update follows', async (t) => {
+    const world = await makeWorld(t);
+    const loop = world.start();
+    const first = await world.pageIs('v1');
+    const indexLock = join(world.checkout, '.git/worktrees/trying/index.lock');
+    await writeFile(indexLock, '');
+    await world.pushPage('v2');
+    await loop.says(WAITS);
+    await wait(SEVERAL_ROUNDS_MS);
+    assert.equal(loop.count(WAITS), 1);
+    assert.equal((await world.page())?.pid, first.pid);
+    await rm(indexLock);
+    await world.pageIs('v2');
+  });
+
+  test('a checkout that Git refuses is tried again, less and less often', async (t) => {
+    const world = await makeWorld(t);
+    const loop = world.start();
+    await world.pageIs('v1');
+    // Git hides this change from `git status`, but does not overwrite it.
+    await git(world.trying, 'update-index', '--assume-unchanged', 'notes.txt');
+    await writeFile(join(world.trying, 'notes.txt'), 'mine\n');
+    await world.pushFiles('page v2', { 'notes.txt': 'theirs\n', 'apps/cli/src/main.ts': pageCode('v2') });
+    await loop.says('could not put version');
+    await wait(1_500);
+    const restarts = loop.count('restarting the page');
+    assert.ok(restarts >= 2 && restarts <= 4, loop.output);
+    assert.equal(loop.count('could not put version'), 1);
+    assert.equal(await readFile(join(world.trying, 'notes.txt'), 'utf8'), 'mine\n');
+
+    await writeFile(join(world.trying, 'notes.txt'), 'as committed\n');
+    await git(world.trying, 'update-index', '--no-assume-unchanged', 'notes.txt');
+    await world.pageIs('v2');
+  });
+
+  test('a change made while the page is ending is not carried into the new version', async (t) => {
+    const world = await makeWorld(t);
+    const slowPage = pageCode('slow').replace('() => process.exit(0)', '() => setTimeout(() => process.exit(0), 1000)');
+    const slow = await world.pushFiles('slow', { 'apps/cli/src/main.ts': slowPage });
+    const loop = world.start();
+    await world.pageIs('slow');
+    await world.pushPage('v2');
+    await loop.says('restarting the page');
+    await writeFile(join(world.trying, 'notes.txt'), 'mine\n');
+    await loop.says(WAITS);
+    assert.equal(await git(world.trying, 'rev-parse', 'HEAD'), slow);
+    await world.pageIs('slow');
+    await git(world.trying, 'checkout', '--', 'notes.txt');
+    await world.pageIs('v2');
+  });
+
+  test('a crash between a checkout and its record is not taken for a commit of the user\'s', async (t) => {
+    const world = await makeWorld(t);
+    const loop = world.start();
+    await world.pageIs('v1');
+    await loop.stop();
+    const second = await world.pushPage('v2');
+    await git(world.checkout, 'fetch', '--quiet', world.github, BRANCH);
+    await git(world.checkout, 'update-ref', 'refs/try/next', second);
+    await git(world.trying, 'checkout', '--quiet', '--detach', second);
+    await world.pushPage('v3');
+    world.start();
+    await world.pageIs('v3');
+  });
+
+  test('a crash during the first checkout heals, and other worktrees keep their records', async (t) => {
+    const world = await makeWorld(t);
+    const other = join(world.folder, 'other');
+    await git(world.checkout, 'worktree', 'add', '--quiet', '--detach', other);
+    await writeFile(join(other, 'staged.txt'), 'staged\n');
+    await git(other, 'add', 'staged.txt');
+    // Out of reach, like a disk that is not mounted.
+    await rename(other, `${other}.away`);
+    const earlier = world.start();
+    await world.pageIs('v1');
+    await earlier.stop();
+    await rm(world.trying, { recursive: true });
+    // What Git leaves behind when it is killed during `worktree add`.
+    await writeFile(join(world.checkout, '.git/worktrees/trying/locked'), 'initializing');
+
+    world.start();
+    await world.pageIs('v1');
+    await rename(`${other}.away`, other);
+    assert.equal(await git(other, 'status', '--porcelain'), 'A  staged.txt');
+  });
+
+  test('hooks of the repository do not run', async (t) => {
+    const world = await makeWorld(t);
+    const hook = join(world.checkout, '.git/hooks/post-checkout');
+    const trace = join(world.folder, 'hook-ran');
+    await mkdir(join(world.checkout, '.git/hooks'), { recursive: true });
+    await writeFile(hook, `#!/bin/sh\n: > '${trace}'\n`);
+    await chmod(hook, 0o755);
+    world.start();
+    await world.pageIs('v1');
+    await world.pushPage('v2');
+    await world.pageIs('v2');
+    await assert.rejects(access(trace));
+  });
+
+  test('refuses to start when the Git settings send the address elsewhere', async (t) => {
+    const world = await makeWorld(t);
+    await git(world.checkout, 'config', `url.${world.author}.insteadOf`, world.github);
+    const loop = world.start();
+    assert.equal(await loop.ended, 1);
+    assert.match(loop.output, /^Stopped: your Git settings replace the address/m);
+  });
+
+  test('without --branch, follows main and the fix branch, whichever is newer', async (t) => {
+    const world = await makeWorld(t);
+    await world.push(FIX_BRANCH);
+    const loop = world.start([]);
+    await world.pageIs('v1');
+    await loop.says('"start" from main, since');
+    assert.equal(loop.count('are not in this version yet'), 0);
+
+    await world.commit('page v2', { 'apps/cli/src/main.ts': pageCode('v2') });
+    await world.push(FIX_BRANCH);
+    await world.pageIs('v2');
+    await loop.says(`"page v2" from ${FIX_BRANCH}, since`);
+
+    // The fix is merged.
+    await world.commit('page v3', { 'apps/cli/src/main.ts': pageCode('v3') });
+    await world.push('main');
+    await world.pageIs('v3');
+    await loop.says('"page v3" from main, since');
+    assert.equal(loop.count('are not in this version yet'), 0);
+
+    // Main moves on without a fix that was committed before.
+    await git(world.author, 'checkout', '--quiet', '-b', 'fix');
+    await world.commit('page v4', { 'apps/cli/src/main.ts': pageCode('v4') });
+    await git(world.author, 'checkout', '--quiet', 'main');
+    await world.commit('page v5', { 'apps/cli/src/main.ts': pageCode('v5') });
+    await git(world.author, 'push', '--quiet', '--atomic', world.github, 'main', `fix:${FIX_BRANCH}`);
+    await world.pageIs('v5');
+    await loop.says('are not in this version yet');
+    await wait(SEVERAL_ROUNDS_MS);
+    assert.equal(loop.count('are not in this version yet'), 1);
+
+    // The fix branch is deleted, and later started again.
+    await git(world.author, 'push', '--quiet', world.github, `:${FIX_BRANCH}`);
+    await loop.says(`There is no branch ${FIX_BRANCH} on GitHub, so only main is followed.`);
+    await wait(SEVERAL_ROUNDS_MS);
+    assert.equal(loop.count('There is no branch'), 1);
+    await world.commit('page v6', { 'apps/cli/src/main.ts': pageCode('v6') });
+    await world.push(FIX_BRANCH);
+    await world.pageIs('v6');
+  });
+
+  test('says so when the running main does not get an older fix that was just pushed', async (t) => {
+    const world = await makeWorld(t);
+    const older = await world.commit('older fix', { 'notes.txt': 'fix\n' });
+    await git(world.author, 'reset', '--quiet', '--hard', 'HEAD~1');
+    await world.commit('page v2', { 'apps/cli/src/main.ts': pageCode('v2') });
+    await world.push('main');
+    const loop = world.start([]);
+    await world.pageIs('v2');
+    await git(world.author, 'push', '--quiet', world.github, `${older}:refs/heads/${FIX_BRANCH}`);
+    await loop.says(`Fixes on ${FIX_BRANCH} are not in this version yet`);
+  });
+
+  test('--branch follows that branch alone; offline, only a version of a followed branch runs', async (t) => {
+    const world = await makeWorld(t);
+    const loop = world.start();
+    await world.pageIs('v1');
+    await world.commit('page v2', { 'apps/cli/src/main.ts': pageCode('v2') });
+    await world.push('main');
+    await wait(SEVERAL_ROUNDS_MS);
+    assert.equal((await world.page())?.version, 'v1');
+    await loop.stop();
+
+    const both = world.start([]);
+    await world.pageIs('v2');
+    await both.stop();
+    await rename(world.github, `${world.github}.away`);
+    const alone = world.start();
+    assert.equal(await alone.ended, 1);
+    world.start([]);
+    await world.pageIs('v2');
   });
 
   test('a page that does not start, or ends by itself, waits for the next push', async (t) => {
@@ -217,7 +409,7 @@ describe('npm run try', { concurrency: 4 }, () => {
 
     const newest = world.start();
     await world.pageIs('mine');
-    await newest.says('The page runs with your changes.');
+    await newest.says('The page runs with your changes;');
     await newest.stop();
 
     await world.pushPage('v2');
@@ -244,13 +436,21 @@ describe('npm run try', { concurrency: 4 }, () => {
     const world = await makeWorld(t);
     // So that @{-1} means something to Git.
     await git(world.checkout, 'checkout', '--quiet', '-b', 'second');
-    for (const name of ['--upload-pack=touch x', '-', '@{-1}', '@', 'a..b', 'a b', 'x:refs/heads/main', '+x', 'refs/*', 'a\u001b[31mb', '']) {
+    for (const name of ['--upload-pack=touch x', '-', '@{-1}', 'a..b', 'a b', 'x:refs/heads/main', 'refs/*', 'a\u001b[31mb', '']) {
       const loop = world.start([`--branch=${name}`]);
-      const exitCode = await loop.ended;
-      assert.notEqual(exitCode, 0, name);
-      assert.match(loop.output, /^Stopped: /m);
+      assert.equal(await loop.ended, 2, name);
+      assert.match(loop.output, /^Stopped: ".*" is not a branch name\.$/m);
       assert.ok(!loop.output.includes('\u001b'), name);
       assert.equal(await world.page(), null);
+    }
+  });
+
+  test('odd names that Git allows are looked up exactly as typed', async (t) => {
+    const world = await makeWorld(t);
+    for (const name of ['@', '+main']) {
+      const loop = world.start([`--branch=${name}`]);
+      assert.equal(await loop.ended, 1, name);
+      assert.ok(loop.output.includes(`Stopped: There is no branch ${name} on GitHub.`), loop.output);
     }
   });
 
