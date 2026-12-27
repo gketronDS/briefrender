@@ -22,10 +22,10 @@ A link to a whole repository is recognised, but the reader that explains one is 
 
 ## What it refuses
 
-- **Anything behind a sign-in**: Google Docs, Notion, SharePoint, private repositories. Download the file and give it that instead.
+- **Anything behind a sign-in**: Google Docs, SharePoint, private repositories, and links that send us to a sign-in page. Download the file and give it that instead.
 - **Spreadsheets, pictures, videos and archives.** The sentence says what to do.
 - **Pages that show their text only after running a program.** Save the page as a PDF.
-- **Damaged files, and files over 50 MB** (10 MB for text).
+- **Files with a password, damaged files, and files over 50 MB** (10 MB for text).
 
 ## How a link is opened safely
 
@@ -43,5 +43,8 @@ What comes back is read as text. No script in it runs, and nothing it names is f
 ## Limits
 
 - GitHub lets one computer list 60 folders an hour without an account. Single files do not count.
+- Raised signs are written on the line: 10⁶ becomes `10^6`, so that it is never taken for 106. Footnote marks are dropped.
+- The numbers of steps are kept from web pages and Markdown. Word computes them when it shows a file, so from Word each step has a bullet.
+- When a page holds the same long words twice, one of them is left out and listed under `gaps`.
 - A web page is read without menus, but a notice in the middle of the text can still come along.
 - The program connects directly and does not use a company's web proxy.

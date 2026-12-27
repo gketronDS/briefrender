@@ -9,13 +9,15 @@ const STYLES = `<w:styles ${W}>
   <w:style w:type="paragraph" w:styleId="berschrift2"><w:name w:val="heading 2"/><w:basedOn w:val="berschrift1"/></w:style>
   <w:style w:type="paragraph" w:styleId="House"><w:name w:val="House heading"/><w:basedOn w:val="berschrift1"/></w:style>
   <w:style w:type="paragraph" w:styleId="Verzeichnis1"><w:name w:val="toc 1"/></w:style>
+  <w:style w:styleId="Hidden"><w:name w:val="Hidden"/><w:rPr><w:vanish/></w:rPr></w:style>
   <w:style w:type="paragraph" w:styleId="Loop"><w:name w:val="Loop"/><w:basedOn w:val="Loop"/></w:style>
 </w:styles>`;
 
-export function makeDocx(body: string): Uint8Array {
+export function makeDocx(body: string, moreParts: { name: string; data: string }[] = [], styles = STYLES): Uint8Array {
   return makeStoredZip([
     { name: 'word/document.xml', data: `<?xml version="1.0"?><w:document ${W}><w:body>${body}</w:body></w:document>` },
-    { name: 'word/styles.xml', data: STYLES },
+    { name: 'word/styles.xml', data: styles },
+    ...moreParts,
   ]);
 }
 

@@ -5,6 +5,7 @@ import { sha256Hex } from '../pptx/assets.ts';
 import {
   cleanSourceText,
   MAX_PASSAGES,
+  MAX_SOURCE_BYTES,
   MAX_SOURCE_CHARACTERS,
   parseSourceMaterial,
   SOURCE_MATERIAL_VERSION,
@@ -12,7 +13,7 @@ import {
   tableText,
 } from '../../../../packages/contracts/src/source-material.ts';
 import type { MaterialGap, Passage, SourceMaterial } from '../../../../packages/contracts/src/source-material.ts';
-import { clipped } from '../../../../packages/contracts/src/printable-text.ts';
+import { clipped, printableJson } from '../../../../packages/contracts/src/printable-text.ts';
 
 export type Block =
   // `anchor` is the name after '#' that opens a web page at this heading.
@@ -43,6 +44,8 @@ const MAX_ROWS = 200;
 const MAX_COLUMNS = 30;
 const MAX_CELL = 300;
 const MAX_URL = 2_000;
+// Leaves room for what stands around the passages in the file: the title, the origin and the gaps.
+const MAX_PASSAGE_BYTES = MAX_SOURCE_BYTES - 1_000_000;
 
 interface OpenHeading {
   level: number;
@@ -56,12 +59,12 @@ export function blocksToMaterial(read: ReadBlocks, kind: 'document' | 'web_page'
   const filename = oneLine(origin.filename, 300) || 'document';
   const title = oneLine(read.title ?? '', MAX_TITLE) || oneLine(filename, MAX_TITLE);
   const gaps = [...read.gaps];
-  const drafts = keptWithinLimits(joinedNeighbours(draftsOf(read.blocks)), gaps);
-  if (drafts.length === 0) {
+  const pageUrl = origin.url !== undefined && origin.url.startsWith('https://') && origin.url.length <= MAX_URL ? origin.url : undefined;
+  const drafts = joinedNeighbours(draftsOf(read.blocks, title));
+  const passages = keptWithinLimits(drafts.map((draft, index) => passageOf(draft, index + 1, title, pageUrl)), gaps);
+  if (passages.length === 0) {
     throw new DeckReadError('nothing_to_show', 'no text was found in it');
   }
-
-  const pageUrl = origin.url !== undefined && origin.url.startsWith('https://') && origin.url.length <= MAX_URL ? origin.url : undefined;
   const sha256 = sha256Hex(bytes);
   const reading = parseSourceMaterial({
     schema_version: SOURCE_MATERIAL_VERSION,
@@ -69,7 +72,7 @@ export function blocksToMaterial(read: ReadBlocks, kind: 'document' | 'web_page'
     kind,
     title,
     origin: { filename, sha256, ...(pageUrl === undefined ? {} : { url: pageUrl }), ...(origin.readAt === undefined ? {} : { read_at: origin.readAt }) },
-    passages: drafts.map((draft, index) => passageOf(draft, index + 1, title, pageUrl)),
+    passages,
     gaps,
   });
   if (reading.status === 'refused') {
@@ -82,7 +85,7 @@ export function blocksToMaterial(read: ReadBlocks, kind: 'document' | 'web_page'
 function passageOf(draft: PassageDraft, number: number, title: string, pageUrl: string | undefined): Passage {
   const heading = draft.section.at(-1);
   const locator = heading === undefined ? 'start' : `section ${heading}`;
-  const spotUrl = pageUrl === undefined || draft.anchor === undefined ? pageUrl : `${pageUrl}#${encodeURIComponent(draft.anchor)}`;
+  const spotUrl = pageUrl === undefined || draft.anchor === undefined ? pageUrl : `${pageUrl}#${encodeURIComponent(cleanSourceText(draft.anchor))}`;
   return {
     id: `p${number}`,
     kind: draft.kind,
@@ -94,28 +97,58 @@ function passageOf(draft: PassageDraft, number: number, title: string, pageUrl: 
   };
 }
 
-function draftsOf(blocks: Block[]): PassageDraft[] {
+function draftsOf(blocks: Block[], title: string): PassageDraft[] {
   const drafts: PassageDraft[] = [];
   let headings: OpenHeading[] = [];
+  // The last heading, while nothing has come under it. If nothing does, its words are a passage of
+  // their own: some documents say what matters in headings alone.
+  let bare: OpenHeading | null = null;
+  const placeUnder = (open: OpenHeading[]): Pick<PassageDraft, 'section' | 'anchor'> => ({ section: open.map(({ text }) => text).slice(-MAX_SECTIONS), anchor: open.at(-1)?.anchor });
+  const keepBareHeading = (): void => {
+    if (bare !== null && bare.text !== title) {
+      drafts.push({ kind: 'text', text: bare.text, ...placeUnder(headings.slice(0, -1)), anchor: bare.anchor });
+    }
+    bare = null;
+  };
   for (const block of blocks) {
     if (block.kind === 'heading') {
-      const heading = oneLine(block.text, MAX_TITLE);
-      if (heading !== '') {
+      const heading: OpenHeading = { level: block.level, text: oneLine(block.text, MAX_TITLE), anchor: block.anchor };
+      if (heading.text !== '') {
+        const isUnderLast = (headings.at(-1)?.level ?? 0) < heading.level;
+        if (!isUnderLast) {
+          keepBareHeading();
+        }
         // A heading closes the ones of its own level and below.
-        headings = [...headings.filter((open) => open.level < block.level), { level: block.level, text: heading, anchor: block.anchor }];
+        headings = [...headings.filter((open) => open.level < heading.level), heading];
+        bare = heading;
       }
       continue;
     }
-    const place = { section: headings.map((open) => open.text).slice(-MAX_SECTIONS), anchor: headings.at(-1)?.anchor };
+    if (block.kind === 'table' || block.text.trim() !== '') {
+      bare = null;
+    }
+    const place = placeUnder(headings);
     if (block.kind === 'table') {
       drafts.push(...tableDrafts(block.rows).map((table) => ({ ...table, ...place })));
       continue;
     }
-    for (const text of splitIntoPassageTexts(cleanSourceText(block.text))) {
+    for (const text of splitIntoPassageTexts(cleanSourceText(withoutBlankRuns(block.text)))) {
       drafts.push({ kind: block.kind, text, ...place });
     }
   }
+  keepBareHeading();
   return drafts.filter((draft) => draft.text.trim() !== '');
+}
+
+// At most three empty lines in a row. More say nothing, and cleaning a text with a hundred
+// thousand of them takes seconds.
+function withoutBlankRuns(text: string): string {
+  let blankCount = 0;
+  const lines = text.split(/\r\n?|\n/).filter((line) => {
+    blankCount = line.trim() === '' ? blankCount + 1 : 0;
+    return blankCount <= 3;
+  });
+  return lines.join('\n');
 }
 
 // A table that fits keeps its cells too; of a larger one only the lines are kept, in pieces.
@@ -142,19 +175,20 @@ function joinedNeighbours(drafts: PassageDraft[]): PassageDraft[] {
   return joined;
 }
 
-function keptWithinLimits(drafts: PassageDraft[], gaps: MaterialGap[]): PassageDraft[] {
-  const kept: PassageDraft[] = [];
+function keptWithinLimits(passages: Passage[], gaps: MaterialGap[]): Passage[] {
   let characters = 0;
-  for (const draft of drafts) {
-    characters += draft.text.length;
-    if (kept.length === MAX_PASSAGES || characters > MAX_SOURCE_CHARACTERS) {
-      const place = draft.section.at(-1) ?? 'the end';
+  let bytes = 0;
+  for (const [index, passage] of passages.entries()) {
+    characters += passage.text.length;
+    // As it will stand in the file: names, addresses and cells take room besides the text.
+    bytes += Buffer.byteLength(printableJson([[passage]], 2));
+    if (index === MAX_PASSAGES || characters > MAX_SOURCE_CHARACTERS || bytes > MAX_PASSAGE_BYTES) {
+      const place = passage.section.at(-1) ?? 'the end';
       gaps.push({ place, code: 'rest_left_out', reason: `the document is longer than can be read, so everything from ${JSON.stringify(place)} on was left out` });
-      break;
+      return passages.slice(0, index);
     }
-    kept.push(draft);
   }
-  return kept;
+  return passages;
 }
 
 function oneLine(text: string, maxLength: number): string {
@@ -162,11 +196,19 @@ function oneLine(text: string, maxLength: number): string {
   return line.length <= maxLength ? line : clipped(line, Math.floor(maxLength / 2) - 1).trim();
 }
 
-// 'the document holds 3 pictures, which were left out', as a gap; none when there are none.
-export function leftOutGap(count: number, one: string, many: string, code: string): MaterialGap[] {
+// Such as '3 pictures were left out, because only text is read'; none when there are none.
+export function leftOutGap(count: number, one: string, many: string, code: string, why = 'only text is read'): MaterialGap[] {
   if (count === 0) {
     return [];
   }
-  const reason = count === 1 ? `one ${one} was left out, because only text is read` : `${count} ${many} were left out, because only text is read`;
+  const reason = count === 1 ? `one ${one} was left out, because ${why}` : `${count} ${many} were left out, because ${why}`;
   return [{ place: 'the whole document', code, reason }];
+}
+
+export function cutTablesGap(count: number): MaterialGap[] {
+  if (count === 0) {
+    return [];
+  }
+  const reason = count === 1 ? 'one table is larger than can be read, so part of it was left out' : `${count} tables are larger than can be read, so parts of them were left out`;
+  return [{ place: 'the whole document', code: 'tables_cut', reason }];
 }

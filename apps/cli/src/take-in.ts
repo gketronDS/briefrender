@@ -9,14 +9,13 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Deck } from '../../../packages/contracts/src/deck.ts';
 import { MAX_INTAKE_BYTES } from '../../../packages/contracts/src/intake-files.ts';
-import { printableJson, printableSentence } from '../../../packages/contracts/src/printable-text.ts';
+import { printableJson } from '../../../packages/contracts/src/printable-text.ts';
 import { SOURCE_MATERIAL_FILE } from '../../../packages/contracts/src/source-material.ts';
 import type { SourceMaterial } from '../../../packages/contracts/src/source-material.ts';
 import { sourceGaps } from '../../../packages/contracts/src/source-gaps.ts';
 import { decomposeFile } from '../../media-executor/src/decompose-file.ts';
 import { documentFormat, readDocument } from '../../media-executor/src/document/read-document.ts';
 import type { DocumentFormat } from '../../media-executor/src/document/read-document.ts';
-import { DeckReadError } from '../../media-executor/src/errors.ts';
 import { writeFileAtomically } from '../../media-executor/src/job-files.ts';
 import { sniffDeckFormat } from '../../media-executor/src/sniff.ts';
 import type { DeckFormat } from '../../media-executor/src/sniff.ts';
@@ -29,6 +28,7 @@ import { recogniseLink } from '../../orchestrator/sources/intake/recognise-link.
 import { fileNotSupported } from '../../orchestrator/sources/intake/refused-file.ts';
 import { safeFetch } from '../../orchestrator/sources/intake/safe-fetch.ts';
 import type { SafeFetch } from '../../orchestrator/sources/intake/safe-fetch.ts';
+import { asIntakeError, githubSentence } from './reading-refusal.ts';
 
 const DECK_FILE = 'deck.json';
 
@@ -100,21 +100,6 @@ export async function takeIn(input: IntakeInput, options: TakeInOptions): Promis
   }
 }
 
-// The GitHub reader's own sentences advise a token, which a person who pastes a link cannot give.
-function githubSentence(error: GitHubError): string {
-  switch (error.code) {
-    case 'repository_not_found':
-    case 'access_refused':
-      return 'GitHub does not show that to everyone, or it does not exist. Check that the link opens in a browser window where you are not signed in.';
-    case 'allowance_used_up':
-    case 'allowance_too_small':
-    case 'blocked_for_now':
-      return 'GitHub takes only so many requests an hour from us, and they are used up. Try again in an hour, or download the file and drop it here.';
-    default:
-      return error.message;
-  }
-}
-
 async function readRepositoryGiven(repository: RepositoryToRead, options: TakeInOptions): Promise<IntakeResult> {
   if (options.readRepository === undefined) {
     throw new IntakeError('link_not_supported', 'A whole repository cannot be explained yet. Use the link of one file in it, such as its README.');
@@ -141,7 +126,7 @@ async function readFileGiven(file: GivenFile, options: TakeInOptions): Promise<I
   }
   const format = await documentFormat(file.bytes, file.filename, file.contentType);
   if (format === null) {
-    throw fileNotSupported(file.filename);
+    throw fileNotSupported(file.filename, file.bytes);
   }
   return readDocumentGiven(file, format, options);
 }
@@ -195,18 +180,4 @@ async function writeMaterial(material: SourceMaterial, options: TakeInOptions): 
     partCount: material.passages.length,
     leftOut: material.gaps.map((gap) => gap.reason),
   };
-}
-
-// A reader's refusal as a sentence for the person who gave the file.
-function asIntakeError(error: unknown, format: DocumentFormat | DeckFormat): unknown {
-  if (!(error instanceof DeckReadError)) {
-    return error;
-  }
-  if (error.code === 'nothing_to_show' && format === 'html') {
-    return new IntakeError('nothing_to_read', 'No text was found on that page. Some pages show their text only after running a program, which is not done here. Save the page as a PDF and drop it here.');
-  }
-  if (format === 'docx' && error.code !== 'nothing_to_show') {
-    return new IntakeError('unreadable_file', 'That Word file is damaged or too large to read. Open it in Word, save a copy, and use the copy.');
-  }
-  return new IntakeError('unreadable_file', `That file cannot be read: ${printableSentence(error.message)}.`);
 }

@@ -13,8 +13,7 @@ import { request as httpRequest } from 'node:http';
 import type { IncomingHttpHeaders } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { isIP } from 'node:net';
-import type { Readable } from 'node:stream';
-import { pipeline } from 'node:stream/promises';
+import { Readable } from 'node:stream';
 import { createGunzip } from 'node:zlib';
 import { IntakeError } from './intake-error.ts';
 import { isPublicAddress } from './public-address.ts';
@@ -131,7 +130,10 @@ async function publicAddressOf(url: URL, steps: FetchSteps, signal: AbortSignal)
 
 function redirectTarget(from: URL, location: string): URL {
   try {
-    return new URL(location, from);
+    const target = new URL(location, from);
+    // Only a browser uses the part after '#'.
+    target.hash = '';
+    return target;
   } catch {
     throw new IntakeError('unreadable_reply', 'The site sent us on to an address that cannot be read.');
   }
@@ -151,35 +153,44 @@ function refusalForStatus(status: number): IntakeError {
 }
 
 async function readBody(reply: SiteReply, maxBytes: number, signal: AbortSignal): Promise<Uint8Array> {
-  const chunks: Buffer[] = [];
-  let totalBytes = 0;
-  // `pipeline` can report the broken pipe that a refusal causes instead of the refusal itself.
-  let refusal: IntakeError | null = null;
-  // The size that a site declares is not trusted: the bytes are counted as they come.
-  const collect = async (source: AsyncIterable<Buffer>): Promise<void> => {
-    for await (const chunk of source) {
-      totalBytes += chunk.length;
-      if (totalBytes > maxBytes) {
-        refusal = new IntakeError('too_large', `What is at that link is larger than ${Math.floor(maxBytes / 1_000_000)} MB, which is the most that can be read.`);
-        throw refusal;
-      }
-      chunks.push(chunk);
-    }
-  };
   const encoding = (reply.headers['content-encoding'] ?? 'identity').trim().toLowerCase();
   const isPacked = encoding === 'gzip' || encoding === 'x-gzip';
   if (!isPacked && encoding !== 'identity' && encoding !== '') {
     reply.body.destroy();
     throw new IntakeError('unreadable_reply', 'The site sent the page packed in a way that cannot be read. Download the file and drop it here instead.');
   }
+  const content = isPacked ? unpacked(reply.body) : reply.body;
   try {
-    if (isPacked) {
-      await pipeline(reply.body, createGunzip(), collect, { signal });
-    } else {
-      await pipeline(reply.body, collect, { signal });
-    }
+    return await orAborted(collected(content, maxBytes), signal);
   } catch (error) {
-    throw refusal ?? error;
+    if (error instanceof IntakeError || signal.aborted) {
+      throw error;
+    }
+    throw new IntakeError('unreadable_reply', 'What the site sent is damaged or was cut off. Try again, or download the file and drop it here.', { cause: error });
+  } finally {
+    // Whatever the reason, nothing more is received or unpacked from here on.
+    content.destroy();
+    reply.body.destroy();
+  }
+}
+
+function unpacked(body: Readable): Readable {
+  const gunzip = createGunzip();
+  // `pipe` hands on no error of the connection, and without it the reading would never end.
+  body.on('error', (error) => gunzip.destroy(error));
+  return body.pipe(gunzip);
+}
+
+// The size that a site declares is not trusted: the bytes are counted as they come.
+async function collected(content: Readable, maxBytes: number): Promise<Uint8Array> {
+  const chunks: Buffer[] = [];
+  let totalBytes = 0;
+  for await (const chunk of content as AsyncIterable<Buffer>) {
+    totalBytes += chunk.length;
+    if (totalBytes > maxBytes) {
+      throw new IntakeError('too_large', `What is at that link is larger than ${Math.floor(maxBytes / 1_000_000)} MB, which is the most that can be read.`);
+    }
+    chunks.push(chunk);
   }
   return new Uint8Array(Buffer.concat(chunks));
 }
@@ -220,6 +231,11 @@ export function sendToAddress(url: URL, address: string, signal: AbortSignal): P
       },
     });
     request.on('response', (response) => resolve({ status: response.statusCode ?? 0, headers: response.headers, body: response }));
+    // An offer to speak another protocol than the web's, which is never taken up.
+    request.on('upgrade', (response, socket) => {
+      socket.destroy();
+      resolve({ status: response.statusCode ?? 0, headers: response.headers, body: Readable.from([]) });
+    });
     request.on('error', reject);
     request.end();
   });

@@ -12,8 +12,8 @@ interface InRepository {
 // `label` says in a few words what the link is, for people.
 export type RecognisedLink =
   | ({ kind: 'repository'; label: string; ref?: string } & InRepository)
-  // Decoded, without slashes at its ends. A branch whose name holds a "/" cannot be told from a
-  // folder, so `ref` is always the first part after /tree/.
+  // Decoded, without slashes at its ends. `ref` is the first part after /tree/: a branch whose
+  // name holds a "/" can be told from a folder only when the link writes it as %2F.
   | ({ kind: 'folder'; label: string; ref: string; path: string } & InRepository)
   // `download` gives the file itself; `page` is the address that a person would open.
   | ({ kind: 'repository_file'; label: string; filename: string; download: URL; page: string } & InRepository)
@@ -27,12 +27,19 @@ const GITHUB_PAGES: ReadonlySet<string> = new Set([
   'orgs', 'pricing', 'readme', 'search', 'security', 'settings', 'signup', 'site', 'solutions', 'sponsors', 'team', 'topics', 'trending', 'users',
 ]);
 
-// A site and everything under it. Its name for people comes second.
-const NEEDS_ACCOUNT: readonly [string, string][] = [
+// A site and everything under it, its name for people and, where the site also has public pages of
+// its own, the paths under which people's own files are.
+const NEEDS_ACCOUNT: readonly [string, string, RegExp?][] = [
   ['docs.google.com', 'Google Docs'], ['drive.google.com', 'Google Drive'], ['colab.research.google.com', 'Google Colab'],
-  ['dropbox.com', 'Dropbox'], ['1drv.ms', 'OneDrive'], ['onedrive.live.com', 'OneDrive'], ['sharepoint.com', 'SharePoint'],
-  ['notion.so', 'Notion'], ['notion.site', 'Notion'], ['atlassian.net', 'Jira and Confluence'], ['linear.app', 'Linear'], ['figma.com', 'Figma'],
+  ['dropbox.com', 'Dropbox', /^\/(?:home|s|scl|sh|t)(?:\/|$)/], ['1drv.ms', 'OneDrive'], ['onedrive.live.com', 'OneDrive'], ['sharepoint.com', 'SharePoint'],
+  // Notion ends the address of every page that people write with 32 of these signs.
+  ['notion.so', 'Notion', /[0-9a-f]{32}\/?$/], ['atlassian.net', 'Jira and Confluence'],
+  ['linear.app', 'Linear', /^\/[^/]+\/(?:issue|project|initiative|document|team|view)(?:\/|$)/],
+  ['figma.com', 'Figma', /^\/(?:file|design|board|proto|slides|deck|make)\//],
+  ['accounts.google.com', 'Google'], ['login.microsoftonline.com', 'Microsoft'], ['login.live.com', 'Microsoft'],
 ];
+// Where sites send people who are not signed in.
+const SIGN_IN_PAGE = /\/(?:log[-_]?in|sign[-_]?in|sso|authorize)(?:\/|\.[a-z]+)?$/i;
 const VIDEO_SITES: readonly string[] = ['youtube.com', 'youtu.be', 'vimeo.com', 'loom.com'];
 const OTHER_CODE_SITES: readonly [string, string][] = [['gitlab.com', 'GitLab'], ['bitbucket.org', 'Bitbucket'], ['gist.github.com', 'GitHub Gist']];
 
@@ -41,31 +48,43 @@ const KIND_OF_FILE: readonly [string, string][] = [
 ];
 
 export function recogniseLink(text: string): RecognisedLink {
-  const url = parsePublicUrl(text);
+  return recogniseUrl(parsePublicUrl(text));
+}
+
+function recogniseUrl(url: URL): RecognisedLink {
   const host = hostOf(url).replace(/^www\./, '');
-  const segments = decodedSegments(url);
 
   if (host === 'github.com') {
-    return recogniseGitHub(url, segments);
+    return recogniseGitHub(url, decodedSegments(url));
   }
   if (host === 'raw.githubusercontent.com') {
-    return recogniseRawFile(segments);
+    return recogniseRawFile(decodedSegments(url));
   }
-  if (SHOWS_GITHUB_FILES.has(host) && segments[0] === 'github') {
-    return recogniseGitHub(url, segments.slice(1));
+  if (SHOWS_GITHUB_FILES.has(host) && url.pathname.startsWith('/github/')) {
+    return recogniseGitHub(url, decodedSegments(url).slice(1));
   }
-  const account = siteName(NEEDS_ACCOUNT, host);
+  const account = NEEDS_ACCOUNT.find(([site, , paths]) => isUnder(host, site) && (paths === undefined || paths.test(url.pathname)))?.[1] ?? null;
   if (account !== null) {
     throw new IntakeError('needs_account', `${account} asks people to sign in, so that link cannot be opened. Download the file from there as a PDF, Word or PowerPoint file and drop it here.`);
   }
   if (VIDEO_SITES.some((site) => isUnder(host, site))) {
     throw new IntakeError('link_not_supported', 'That link leads to a video, and only text can be read. Use a page, a document or a repository about it.');
   }
-  const codeSite = siteName(OTHER_CODE_SITES, host);
+  const codeSite = OTHER_CODE_SITES.find(([site]) => isUnder(host, site))?.[1] ?? null;
   if (codeSite !== null) {
     throw new IntakeError('link_not_supported', `Links to ${codeSite} are not supported yet, only links to repositories on GitHub. You can download a file from there and drop it here.`);
   }
   return { kind: 'page', label: `A web page on ${host}`, url };
+}
+
+// For the address where a site's redirects ended: it may be a page to sign in on, or lead to
+// something on GitHub that has a better way to be read.
+export function recogniseFinalAddress(asked: URL, final: URL): RecognisedLink {
+  const wasSentToSignIn = SIGN_IN_PAGE.test(final.pathname) && !SIGN_IN_PAGE.test(asked.pathname);
+  if (wasSentToSignIn) {
+    throw new IntakeError('needs_account', 'That site asks people to sign in, so the link cannot be opened. Download the file or save the page as a PDF, and drop it here.');
+  }
+  return recogniseUrl(final);
 }
 
 function recogniseGitHub(url: URL, segments: string[]): RecognisedLink {
@@ -105,8 +124,9 @@ function recogniseRawFile(segments: string[]): RecognisedLink {
 
 // GitHub finds out itself where the branch ends and the path begins, for the page and the file.
 function repositoryFile(repository: InRepository, refAndPath: string[]): RecognisedLink {
-  const filename = refAndPath.at(-1) ?? '';
-  const encoded = refAndPath.map(encodeURIComponent).join('/');
+  const parts = refAndPath.flatMap((part) => part.split('/'));
+  const filename = parts.at(-1) ?? '';
+  const encoded = parts.map(encodeURIComponent).join('/');
   const fullName = `${repository.owner}/${repository.name}`;
   const kind = KIND_OF_FILE.find(([ending]) => filename.toLowerCase().endsWith(ending))?.[1] ?? 'A file';
   return {
@@ -126,22 +146,19 @@ function repositoryOf(owner: string, name: string): InRepository {
   return { owner, name };
 }
 
-// The parts of the path as people read them. The rest of the code puts them into new addresses,
-// so a part that would mean something else there is refused.
+// The parts of a GitHub path as people read them; one that was written with %2F holds a "/". The
+// rest of the code puts them into new addresses, so what would mean something else there is refused.
 function decodedSegments(url: URL): string[] {
   try {
     const segments = url.pathname.split('/').filter((segment) => segment !== '').map(decodeURIComponent);
-    if (segments.every((segment) => segment !== '.' && segment !== '..' && !/[/\\\p{Cc}]/u.test(segment))) {
+    const names = segments.flatMap((segment) => segment.split('/'));
+    if (names.every((name) => !['', '.', '..'].includes(name) && !/[\\\p{Cc}]/u.test(name))) {
       return segments;
     }
   } catch {
     // A "%" that stands for nothing.
   }
   throw new IntakeError('not_a_link', 'That link holds signs that cannot be read. Copy it again from the address bar.');
-}
-
-function siteName(sites: readonly [string, string][], host: string): string | null {
-  return sites.find(([site]) => isUnder(host, site))?.[1] ?? null;
 }
 
 function isUnder(host: string, site: string): boolean {

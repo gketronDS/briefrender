@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import type { IncomingHttpHeaders } from 'node:http';
+import type { IncomingHttpHeaders, RequestListener } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { Readable } from 'node:stream';
 import { test } from 'node:test';
@@ -140,4 +140,54 @@ test('connects to the given address and never looks the name up, and sends no co
   } finally {
     server.close();
   }
+});
+
+// Sends to a server on this computer what safeFetch believes goes to a public address.
+async function withServer(answer: RequestListener, check: (steps: FetchSteps) => Promise<void>): Promise<void> {
+  const server = createServer(answer);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as AddressInfo;
+  const steps: FetchSteps = {
+    addressesOf: async () => [PUBLIC],
+    send: (url, _address, signal) => sendToAddress(new URL(`http://a.com:${port}${url.pathname}`), '127.0.0.1', signal),
+  };
+  try {
+    await check(steps);
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
+}
+
+test('a real reply that unpacks to far more than the limit ends at once', async () => {
+  const bomb = gzipSync(Buffer.alloc(100_000_000));
+  await withServer((_request, response) => response.writeHead(200, { 'content-encoding': 'gzip' }).end(bomb), async (steps) => {
+    const start = performance.now();
+    assert.equal(await refusal('https://a.com/', steps, { maxBytes: 5_000_000 }), 'too_large');
+    assert.ok(performance.now() - start < 5_000);
+  });
+});
+
+test('a real reply that is cut off, broken, endless or an offer of another protocol', async () => {
+  const packed = gzipSync('x'.repeat(100_000));
+  const answer: RequestListener = (request, response) => {
+    if (request.url === '/short') response.writeHead(200, { 'content-encoding': 'gzip' }).end(packed.subarray(0, 50));
+    if (request.url === '/broken') response.writeHead(200, { 'content-encoding': 'gzip' }).end('no gzip');
+    if (request.url === '/lost') response.writeHead(200, { 'content-length': '1000' }).write('x', () => response.destroy());
+    if (request.url === '/lost-packed') response.writeHead(200, { 'content-encoding': 'gzip' }).write(packed.subarray(0, 50), () => response.destroy());
+    if (request.url === '/endless') response.writeHead(200, { 'content-encoding': 'gzip' }).write(packed.subarray(0, 50));
+    if (request.url === '/upgrade') response.socket?.write('HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: other\r\n\r\n');
+  };
+  await withServer(answer, async (steps) => {
+    for (const path of ['short', 'broken', 'lost', 'lost-packed']) {
+      assert.equal(await refusal(`https://a.com/${path}`, steps), 'unreadable_reply', path);
+    }
+    assert.equal(await refusal('https://a.com/endless', steps, { totalTimeMs: 200 }), 'took_too_long');
+    assert.equal(await refusal('https://a.com/upgrade', steps, { totalTimeMs: 5_000 }), 'refused_by_site');
+  });
+});
+
+test('the part of a redirect after # is dropped', async () => {
+  const steps = fakeSteps({ 'a.com': [PUBLIC] }, { 'https://a.com/': { status: 302, headers: { location: '/x#y' } }, 'https://a.com/x': { body: 'x' } });
+  assert.equal((await safeFetch(new URL('https://a.com/'), { steps })).url, 'https://a.com/x');
 });

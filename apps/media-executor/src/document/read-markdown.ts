@@ -1,135 +1,265 @@
 // Markdown -> blocks. This is not a full Markdown reader: it knows headings, paragraphs, lists,
 // tables, code blocks, links and emphasis, and anything else stays as it was typed. Pictures are
-// counted, and HTML tags are dropped and never interpreted.
-import { leftOutGap } from './blocks.ts';
+// counted, and HTML tags are dropped; of these only headings and raised signs are understood.
+import { cutTablesGap, leftOutGap } from './blocks.ts';
 import type { Block, ReadBlocks } from './blocks.ts';
 import { withoutEntities } from './html-entities.ts';
+import { withoutHiddenText } from './markdown-hidden-text.ts';
+import { shiftedText } from './running-text.ts';
+import { TableGrid } from './table-grid.ts';
 
-// Inside a list it stands further in, as the rest of the item does.
-const FENCE = /^(\s*)(`{3,}|~{3,})(.*)$/;
+// Inside a list it stands further in, as the rest of the item does. Three marks with another one
+// behind them, as in '```x```', are code inside a sentence and open nothing.
+const FENCE = /^(\s*)(`{3,}(?=[^`]*$)|~{3,})(.*)$/;
 const HEADING = /^ {0,3}(#{1,6})(?:\s+(.*))?$/;
+const HTML_HEADING = /^\s*<h([1-6])\b[^<>]*>(.*)<\/h[1-6]>\s*$/i;
 // A line under a text that makes it a heading; on its own, '---' only draws a line.
 const UNDERLINE = /^ {0,3}(=+|-{2,})\s*$/;
 const DRAWN_LINE = /^ {0,3}(?:-{3,}|\*{3,}|_{3,})\s*$/;
-const LIST_ITEM = /^\s*(?:[-*+]|\d{1,9}[.)])\s+/;
+const LIST_ITEM = /^(\s*)(?:[-*+]|(\d{1,9})[.)])\s+(.*)$/;
 const INDENTED_CODE = /^(?: {4}|\t)/;
-// [name]: https://… lines only serve other links.
-const LINK_TARGET = /^ {0,3}\[[^\]]+\]:\s/;
+// '[name]: https://a.b "Title"' only serves other links. '[Note]: this costs more' is a sentence.
+const LINK_TARGET = /^ {0,3}\[[^\]^][^\]]*\]:\s*\S+(?:\s+(?:"[^"]*"|'[^']*'|\([^()]*\)))?\s*$/;
+// The words of a footnote stand behind its mark: '[^1]: Before taxes.'
+const FOOTNOTE = /^ {0,3}\[\^[^\]]{1,60}\]:\s*/;
 
 // The line of a table that stands under its names: '| --- | :-: |'.
 function isTableRule(line: string): boolean {
   return line.includes('-') && /^[\s|:-]+$/.test(line);
 }
 
-export function readMarkdown(source: string): ReadBlocks {
-  const lines = withoutFrontMatter(source.replace(/\r\n?/g, '\n').split('\n'));
-  const blocks: Block[] = [];
-  let title: string | null = null;
-  let pictureCount = 0;
-  // The lines of the paragraph, list or table that is still open.
-  let open: { kind: 'text' | 'list' | 'table' | 'code'; lines: string[] } | null = null;
-  // The marks that opened a block of code; only as many of the same marks close it.
-  let fence: { marks: string; indent: number } | null = null;
-  let isInComment = false;
-
-  const close = (): void => {
-    if (open === null) {
-      return;
-    }
-    if (open.kind === 'table') {
-      blocks.push({ kind: 'table', rows: open.lines.filter((line) => !isTableRule(line)).map(tableCells) });
-    } else if (open.kind === 'code') {
-      blocks.push({ kind: 'code', text: open.lines.join('\n') });
-    } else {
-      // The lines of a paragraph are one text: a tag or a link can go over several of them.
-      const typed = open.kind === 'text' ? [open.lines.join(' ')] : open.lines;
-      pictureCount += typed.reduce((count, text) => count + countPictures(text), 0);
-      const texts = typed.map(inlineText).filter((text) => text !== '');
-      blocks.push({ kind: open.kind, text: texts.join('\n') });
-    }
-    open = null;
-  };
-  const addHeading = (level: number, typed: string): void => {
-    pictureCount += countPictures(typed);
-    const text = inlineText(typed);
-    title ??= level === 1 && text !== '' ? text : null;
-    blocks.push({ kind: 'heading', level, text });
-  };
-  // Adds to the open block when it is of this kind, and starts one otherwise.
-  const add = (kind: 'text' | 'list' | 'table' | 'code', line: string): void => {
-    if (open?.kind !== kind) {
-      close();
-      open = { kind, lines: [] };
-    }
-    open.lines.push(line);
-  };
-
-  for (const [index, typedLine] of lines.entries()) {
-    // The marks of a quotation go; what it says stays.
-    const line: string = fence === null ? withoutQuoteMarks(typedLine) : typedLine;
-    const [, indent = '', marks, afterMarks = ''] = FENCE.exec(line) ?? [];
-    if (fence !== null) {
-      if (marks?.startsWith(fence.marks) && afterMarks.trim() === '') {
-        close();
-        fence = null;
-      } else {
-        add('code', withoutIndent(line, fence.indent));
-      }
-      continue;
-    }
-    if (isInComment || line.trimStart().startsWith('<!--')) {
-      isInComment = !line.includes('-->');
-      continue;
-    }
-    if (marks !== undefined) {
-      close();
-      fence = { marks, indent: indent.length };
-      continue;
-    }
-    const current = open as { kind: string; lines: string[] } | null;
-    const previousIsBlank = (lines[index - 1] ?? '').trim() === '';
-    const underline = current?.kind === 'text' && !previousIsBlank ? UNDERLINE.exec(line)?.[1] : undefined;
-    if (underline !== undefined && current !== null) {
-      const typed = current.lines.join(' ');
-      open = null;
-      addHeading(underline.startsWith('=') ? 1 : 2, typed);
-      continue;
-    }
-    const heading = HEADING.exec(line);
-    if (heading !== null) {
-      close();
-      addHeading((heading[1] ?? '').length, withoutEndMarks(heading[2] ?? ''));
-      continue;
-    }
-    const nextLine = lines[index + 1] ?? '';
-    const startsTable = line.includes('|') && nextLine.includes('|') && isTableRule(nextLine);
-    if (line.trim() === '') {
-      // A list or indented code goes on after an empty line; what comes next decides.
-      if (current?.kind === 'text' || current?.kind === 'table') close();
-      if (current?.kind === 'code') add('code', '');
-    } else if (DRAWN_LINE.test(line) || LINK_TARGET.test(line)) {
-      close();
-    } else if (startsTable || (current?.kind === 'table' && line.includes('|'))) {
-      add('table', line);
-    } else if (LIST_ITEM.test(line)) {
-      add('list', `• ${line.replace(LIST_ITEM, '')}`);
-    } else if (current?.kind === 'list' && (!previousIsBlank || /^\s{2,}/.test(line))) {
-      // The rest of the item above.
-      current.lines[current.lines.length - 1] += ` ${line.trim()}`;
-    } else if (INDENTED_CODE.test(line) && (previousIsBlank || current?.kind === 'code')) {
-      add('code', line.replace(INDENTED_CODE, ''));
-    } else {
-      add('text', line);
-    }
-  }
-  close();
-  return { title, blocks, gaps: leftOutGap(pictureCount, 'picture', 'pictures', 'pictures_left_out') };
+interface OpenBlock {
+  kind: 'text' | 'list' | 'table' | 'code';
+  lines: string[];
 }
 
+interface OpenFence {
+  // Only as many of the same marks close it.
+  marks: string;
+  indent: number;
+  // How many quotation marks stand before each of its lines.
+  quoteDepth: number;
+}
+
+export function readMarkdown(source: string): ReadBlocks {
+  const reader = new MarkdownReader(withoutFrontMatter(source.replace(/\r\n?/g, '\n').split('\n')));
+  return reader.read();
+}
+
+class MarkdownReader {
+  readonly #lines: string[];
+  readonly #blocks: Block[] = [];
+  #title: string | null = null;
+  #pictureCount = 0;
+  #cutTableCount = 0;
+  // The lines of the paragraph, list or table that is still open.
+  #open: OpenBlock | null = null;
+  #fence: OpenFence | null = null;
+  readonly #steps = new StepNumbers();
+
+  constructor(typedLines: string[]) {
+    this.#lines = withoutHiddenText(typedLines);
+  }
+
+  read(): ReadBlocks {
+    for (const [index, line] of this.#lines.entries()) {
+      if (this.#fence === null || !this.#takeCode(this.#fence, line)) {
+        this.#takeLine(index, withoutQuoteMarks(line));
+      }
+    }
+    this.#close();
+    const gaps = [...leftOutGap(this.#pictureCount, 'picture', 'pictures', 'pictures_left_out'), ...cutTablesGap(this.#cutTableCount)];
+    return { title: this.#title, blocks: this.#blocks, gaps };
+  }
+
+  // A line while a block of code is open. False when the line does not belong to it: a block that
+  // began inside a quotation ends with the quotation.
+  #takeCode(fence: OpenFence, typed: string): boolean {
+    const { depth, words } = splitQuoteMarks(typed, fence.quoteDepth);
+    if (depth < fence.quoteDepth) {
+      this.#close();
+      this.#fence = null;
+      return false;
+    }
+    const [, , marks, afterMarks = ''] = FENCE.exec(words) ?? [];
+    if (marks?.startsWith(fence.marks) && afterMarks.trim() === '') {
+      this.#close();
+      this.#fence = null;
+    } else {
+      this.#add('code', withoutIndent(words, fence.indent));
+    }
+    return true;
+  }
+
+  #takeLine(index: number, line: string): void {
+    const typed = this.#lines[index] ?? '';
+    const [, indent = '', marks] = FENCE.exec(line) ?? [];
+    if (marks !== undefined) {
+      this.#close();
+      this.#fence = { marks, indent: indent.length, quoteDepth: splitQuoteMarks(typed, Infinity).depth };
+      return;
+    }
+    const open = this.#open;
+    const previousIsBlank = withoutQuoteMarks(this.#lines[index - 1] ?? '').trim() === '';
+    const underline = open?.kind === 'text' && !previousIsBlank ? UNDERLINE.exec(line)?.[1] : undefined;
+    if (underline !== undefined && open !== null) {
+      this.#open = null;
+      this.#addHeading(underline.startsWith('=') ? 1 : 2, open.lines.join(' '));
+      return;
+    }
+    const heading = HEADING.exec(line);
+    const htmlHeading = HTML_HEADING.exec(line);
+    if (heading !== null || htmlHeading !== null) {
+      this.#close();
+      this.#addHeading(heading !== null ? (heading[1] ?? '').length : Number(htmlHeading?.[1]), heading !== null ? withoutEndMarks(heading[2] ?? '') : (htmlHeading?.[2] ?? ''));
+      return;
+    }
+    if (line.trim() === '') {
+      // A list or indented code goes on after an empty line; what comes next decides.
+      if (open?.kind === 'text' || open?.kind === 'table') this.#close();
+      if (open?.kind === 'code') this.#add('code', '');
+      return;
+    }
+    if (DRAWN_LINE.test(line) || LINK_TARGET.test(line)) {
+      this.#close();
+      return;
+    }
+    if (FOOTNOTE.test(line)) {
+      this.#close();
+      this.#add('text', line.replace(FOOTNOTE, ''));
+      return;
+    }
+    this.#takeWords(line, withoutQuoteMarks(this.#lines[index + 1] ?? ''), previousIsBlank);
+  }
+
+  #takeWords(line: string, nextLine: string, previousIsBlank: boolean): void {
+    const open = this.#open;
+    const startsTable = line.includes('|') && nextLine.includes('|') && isTableRule(nextLine);
+    if (startsTable || (open?.kind === 'table' && line.includes('|'))) {
+      this.#add('table', line);
+      return;
+    }
+    const item = LIST_ITEM.exec(line);
+    // In the middle of a paragraph, '2019. We grew' is the end of a sentence and the next one.
+    const isMidSentence = open?.kind === 'text' && !previousIsBlank && item?.[2] !== undefined && item[2] !== '1';
+    if (item !== null && !isMidSentence) {
+      const mark = item[2] === undefined ? '•' : `${this.#steps.next((item[1] ?? '').length, item[2])}.`;
+      this.#add('list', `${mark} ${item[3] ?? ''}`);
+    } else if (open?.kind === 'list' && (!previousIsBlank || /^\s{2,}/.test(line))) {
+      // The rest of the item above.
+      open.lines[open.lines.length - 1] += ` ${line.trim()}`;
+    } else if (INDENTED_CODE.test(line) && (previousIsBlank || open?.kind === 'code')) {
+      this.#add('code', line.replace(INDENTED_CODE, ''));
+    } else {
+      this.#steps.startAgain();
+      this.#add('text', line);
+    }
+  }
+
+  // Adds to the open block when it is of this kind, and starts one otherwise.
+  #add(kind: OpenBlock['kind'], line: string): void {
+    if (this.#open?.kind !== kind) {
+      this.#close();
+      this.#open = { kind, lines: [] };
+    }
+    this.#open?.lines.push(line);
+  }
+
+  #close(): void {
+    const open = this.#open;
+    this.#open = null;
+    switch (open?.kind) {
+      case 'table':
+        this.#addTable(open.lines);
+        break;
+      case 'code':
+        this.#blocks.push({ kind: 'code', text: open.lines.join('\n') });
+        break;
+      case 'text':
+        this.#addParagraph(open.lines.join(' '));
+        break;
+      case 'list':
+        this.#pictureCount += open.lines.reduce((count, item) => count + countPictures(item), 0);
+        this.#blocks.push({ kind: 'list', text: open.lines.map(inlineText).filter((item) => item !== '').join('\n') });
+        break;
+    }
+  }
+
+  // The lines of a paragraph are one text: a tag or a link can go over several of them.
+  #addParagraph(typed: string): void {
+    const heading = HTML_HEADING.exec(typed);
+    if (heading !== null) {
+      this.#addHeading(Number(heading[1]), heading[2] ?? '');
+      return;
+    }
+    this.#pictureCount += countPictures(typed);
+    this.#blocks.push({ kind: 'text', text: inlineText(typed) });
+  }
+
+  #addHeading(level: number, typed: string): void {
+    this.#steps.startAgain();
+    this.#pictureCount += countPictures(typed);
+    const text = inlineText(typed);
+    this.#title ??= level === 1 && text !== '' ? text : null;
+    this.#blocks.push({ kind: 'heading', level, text });
+  }
+
+  #addTable(lines: string[]): void {
+    const grid = new TableGrid();
+    // The second line only draws the rule under the names.
+    for (const line of lines.filter((_line, index) => index !== 1)) {
+      this.#pictureCount += countPictures(line);
+      grid.startRow();
+      for (const cell of tableCells(line)) {
+        grid.addCell(cell);
+      }
+    }
+    this.#cutTableCount += grid.isCut ? 1 : 0;
+    this.#blocks.push({ kind: 'table', rows: grid.finished() });
+  }
+}
+
+// Many people type '1.' before every step and leave the counting to the program that shows it.
+class StepNumbers {
+  // For each indentation, the number that was typed last and the one that it stood for.
+  readonly #last = new Map<number, { typed: string; shown: number }>();
+
+  next(indent: number, typed: string): number {
+    const last = this.#last.get(indent);
+    const shown = last?.typed === typed ? last.shown + 1 : Number(typed);
+    this.#last.set(indent, { typed, shown });
+    // The steps inside the one before begin again.
+    for (const deeper of [...this.#last.keys()].filter((other) => other > indent)) {
+      this.#last.delete(deeper);
+    }
+    return shown;
+  }
+
+  startAgain(): void {
+    this.#last.clear();
+  }
+}
+
+// The marks of a quotation, at most `most` of them, and what stands behind them.
+function splitQuoteMarks(line: string, most: number): { depth: number; words: string } {
+  let depth = 0;
+  let position = 0;
+  while (depth < most) {
+    const mark = /^ {0,3}> ?/.exec(line.slice(position, position + 5))?.[0];
+    if (mark === undefined) {
+      break;
+    }
+    depth += 1;
+    position += mark.length;
+  }
+  return { depth, words: line.slice(position) };
+}
+
+// The marks of a quotation go; what it says stays.
 function withoutQuoteMarks(line: string): string {
-  const words = line.replace(/^ {0,3}(?:> ?)+/, '');
+  const { depth, words } = splitQuoteMarks(line, Infinity);
   // GitHub writes '> [!TIP]' above a coloured note.
-  return words !== line && /^\[![A-Z]{1,20}\]\s*$/.test(words) ? '' : words;
+  return depth > 0 && /^\[![A-Z]{1,20}\]\s*$/.test(words) ? '' : words;
 }
 
 function withoutIndent(line: string, width: number): string {
@@ -165,6 +295,9 @@ const PICTURE = /!\[[^[\]]*\](?:\([^()]*\)|\[[^[\]]*\])|<img\b[^<>]*>/gi;
 const LINK = /\[([^[\]]*)\](?:\([^()]*(?:\([^()]*\)[^()]*)?\)|\[[^[\]]*\])/g;
 const WEB_LINK = /<(https?:\/\/[^<>\s]+)>/g;
 // A letter must follow at once, so 'a < b and c > d' stays as it is.
+// Raised and lowered signs, also as a link to a footnote.
+const SHIFTED = /<(sup|sub)\b[^<>]{0,300}>(?:<a\b[^<>]{0,500}>)?([^<>]{0,100})(?:<\/a>)?<\/su[pb]>/gi;
+const FOOTNOTE_MARK = /\[\^[^[\]\s]{1,60}\]/g;
 const HTML_TAG = /<\/?[a-z][a-z0-9-]*(?:\s[^<>]*)?\/?>/gi;
 const INLINE_CODE = /`+([^`]*)`+/g;
 // Marks count only outside words, so 'total_sales_net' and '2**3' are left alone.
@@ -182,12 +315,17 @@ function countPictures(line: string): number {
   return line.match(PICTURE)?.length ?? 0;
 }
 
+function writeShifted(_match: string, tag: string, typed: string, position: number, whole: string): string {
+  return shiftedText(whole.slice(Math.max(0, position - 60), position), tag.toLowerCase() === 'sup' ? 'raised' : 'lowered', typed);
+}
+
 export function inlineText(line: string): string {
   const held: string[] = [];
   const hold = (_match: string, typed: string): string => `\ue000${held.push(typed) - 1}\ue001`;
   let text = line.replace(/[\ue000\ue001]/g, '').replace(INLINE_CODE, hold).replace(ESCAPED_SIGN, hold);
   // Pictures first: a badge is a picture inside a link.
-  text = text.replace(PICTURE, '').replace(LINK, '$1').replace(WEB_LINK, hold).replace(HTML_TAG, ' ');
+  text = text.replace(PICTURE, '').replace(LINK, '$1').replace(FOOTNOTE_MARK, '').replace(WEB_LINK, hold);
+  text = text.replace(SHIFTED, writeShifted).replace(HTML_TAG, ' ');
   for (const mark of EMPHASIS) {
     text = text.replace(mark, '$1');
   }

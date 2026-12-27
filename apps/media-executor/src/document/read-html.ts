@@ -1,18 +1,20 @@
 // A web page -> blocks: the words a reader came for, without the menus around them. No script is
 // run, no style is applied and nothing else is fetched. Text that the page itself hides is left
 // out, because a person who opens the page would never see it.
-import { leftOutGap } from './blocks.ts';
+import type { MaterialGap } from '../../../../packages/contracts/src/source-material.ts';
+import { cutTablesGap, leftOutGap } from './blocks.ts';
 import type { Block, ReadBlocks } from './blocks.ts';
+import { HiddenPart } from './hidden-part.ts';
 import { htmlPieces } from './html-pieces.ts';
 import type { HtmlPiece } from './html-pieces.ts';
-import { TableGrid } from './table-grid.ts';
+import { PageTable } from './page-table.ts';
+import { RunningText, shiftedText } from './running-text.ts';
+import type { Shift } from './running-text.ts';
 
 // Never part of what a page says.
 const ALWAYS_LEFT_OUT: ReadonlySet<string> = new Set([
   'script', 'style', 'noscript', 'template', 'textarea', 'select', 'button', 'svg', 'math', 'iframe', 'object', 'canvas', 'dialog', 'nav', 'xmp', 'noembed', 'noframes',
 ]);
-// Menus and notices outside the main part; inside it they can belong to the text.
-const LEFT_OUT_AROUND: ReadonlySet<string> = new Set(['header', 'footer', 'aside', 'form']);
 const NO_CLOSING_TAG: ReadonlySet<string> = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr']);
 // Tags inside a sentence. Any other tag ends the paragraph.
 const INLINE: ReadonlySet<string> = new Set([
@@ -22,8 +24,12 @@ const INLINE: ReadonlySet<string> = new Set([
 const PICTURES: ReadonlySet<string> = new Set(['img', 'svg', 'canvas', 'video', 'object']);
 const HEADING = /^h([1-6])$/;
 const HIDING_STYLE = /(?:display\s{0,5}:\s{0,5}none|visibility\s{0,5}:\s{0,5}hidden)/i;
+// The sign that many sites put after a heading, with a link to it.
+const HEADING_LINK = /^[\s#¶§🔗\u200b]*$/u;
 // A main part with fewer characters is taken for a wrong mark, and the whole page is used.
 const ENOUGH_CHARACTERS = 200;
+// Tables inside tables. Deeper ones are read as if they were not there.
+const MAX_OPEN_TABLES = 10;
 
 interface PlacedBlock {
   block: Block;
@@ -42,87 +48,134 @@ class PageReader {
   readonly #placed: PlacedBlock[] = [];
   #documentTitle = '';
   #isInTitle = false;
-  // The tag whose content is being left out, and how many of the same tag are open inside it.
-  #skipped: { tag: string; depth: number } | null = null;
+  #hidden: HiddenPart | null = null;
   #mainDepth = 0;
   #preDepth = 0;
   // <code> tags that are open inside <pre>.
   #codeDepth = 0;
   #pictures: { isInMain: boolean }[] = [];
+  #formulas: { isInMain: boolean }[] = [];
+  #cutTableCount = 0;
 
   // The words since the last block ended, and what they are.
-  #words = '';
+  readonly #words = new RunningText();
   #heading: { level: number; anchor?: string } | null = null;
-  #isListItem = false;
+  // The words of a link inside a heading, until it is known whether they are only a sign.
+  #headingLink: string | null = null;
+  #shift: Shift | null = null;
+  // '• ', or the number of a step.
+  #itemMark: string | null = null;
+  // The open lists: the next number of a numbered one, null for one with bullets.
+  #lists: (number | null)[] = [];
   // The name of the last section or link target, for a heading that has none itself.
   #sectionAnchor: string | undefined;
-  #table: TableGrid | null = null;
-  #cell: { columnSpan: number; rowSpan: number } | null = null;
+  // The tables that are open, the innermost last.
+  readonly #tables: PageTable[] = [];
+  // How many more are open inside the last of them than are followed.
+  #tooDeepTables = 0;
 
   take(piece: HtmlPiece): void {
-    if (piece.kind === 'open' && PICTURES.has(piece.tag) && this.#skipped === null) {
-      this.#pictures.push({ isInMain: this.#mainDepth > 0 });
+    if (this.#hidden !== null) {
+      const state = this.#hidden.take(piece);
+      if (state !== 'inside') {
+        this.#hidden = null;
+      }
+      if (state !== 'ended before') {
+        return;
+      }
     }
-    if (this.#skipped !== null) {
-      this.#takeSkipped(this.#skipped, piece);
-    } else if (piece.kind === 'text') {
+    if (piece.kind === 'text') {
       if (this.#isInTitle) {
         this.#documentTitle ||= piece.text;
       } else {
-        this.#words += piece.text;
+        this.#say(piece.text);
       }
     } else if (piece.kind === 'open') {
-      this.#open(piece.tag, piece.attributes);
+      this.#open(piece);
     } else {
       this.#close(piece.tag);
     }
   }
 
-  #takeSkipped(skipped: { tag: string; depth: number }, piece: HtmlPiece): void {
-    if (piece.kind === 'text' || piece.tag !== skipped.tag) {
-      return;
-    }
-    skipped.depth += piece.kind === 'open' ? 1 : -1;
-    if (skipped.depth === 0) {
-      this.#skipped = null;
+  #say(text: string): void {
+    if (this.#headingLink !== null) {
+      this.#headingLink += this.#shift === null ? text : shiftedText(this.#headingLink, this.#shift, text);
+    } else if (this.#shift !== null) {
+      this.#words.addShifted(this.#shift, text);
+    } else {
+      this.#words.add(text);
     }
   }
 
-  #open(tag: string, attributes: Map<string, string>): void {
-    // Some sites make a name in their sample code a button that explains it.
-    const isNameInCode = tag === 'button' && this.#codeDepth > 0;
-    const isLeftOut = (ALWAYS_LEFT_OUT.has(tag) && !isNameInCode) || (this.#mainDepth === 0 && LEFT_OUT_AROUND.has(tag)) || isHidden(attributes);
-    if (isLeftOut && !NO_CLOSING_TAG.has(tag)) {
-      if (!INLINE.has(tag)) {
+  #open(piece: Extract<HtmlPiece, { kind: 'open' }>): void {
+    const { tag, attributes } = piece;
+    const isLeftOut = this.#isLeftOut(tag, attributes);
+    if (PICTURES.has(tag)) {
+      this.#pictures.push({ isInMain: this.#mainDepth > 0 });
+    } else if (tag === 'math') {
+      this.#formulas.push({ isInMain: this.#mainDepth > 0 });
+    }
+    if (isLeftOut) {
+      const isInSentence = INLINE.has(tag) || ['svg', 'math', 'button'].includes(tag);
+      if (!isInSentence) {
         this.#endBlock();
+      } else if (this.#preDepth === 0) {
+        this.#say(' ');
       }
-      this.#skipped = { tag, depth: 1 };
+      const hasNoContent = NO_CLOSING_TAG.has(tag) || (piece.closesItself && (tag === 'svg' || tag === 'math'));
+      this.#hidden = hasNoContent ? null : new HiddenPart(tag);
       return;
     }
     if (tag === 'title') {
       this.#isInTitle = true;
-      return;
-    }
-    if (tag === 'br') {
+    } else if (tag === 'br') {
       // Outside code every run of blanks becomes one space later.
-      this.#words += '\n';
-      return;
+      this.#say('\n');
+    } else if (INLINE.has(tag) || tag === 'button') {
+      this.#openInline(tag);
+    } else if (this.#preDepth > 0 && tag !== 'pre') {
+      this.#endCodeLine();
+    } else {
+      this.#endBlock();
+      this.#openBlock(tag, attributes);
     }
-    if (INLINE.has(tag)) {
-      this.#codeDepth += tag === 'code' && this.#preDepth > 0 ? 1 : 0;
-      return;
+  }
+
+  #isLeftOut(tag: string, attributes: Map<string, string>): boolean {
+    // Some sites make a name in their sample code a button that explains it, and the heading of
+    // a part that folds out is a button too.
+    const isPartOfText = tag === 'button' && (this.#codeDepth > 0 || this.#heading !== null);
+    const isPageFooter = tag === 'footer' && this.#mainDepth === 0;
+    return (ALWAYS_LEFT_OUT.has(tag) && !isPartOfText) || isPageFooter || isHidden(attributes);
+  }
+
+  #openInline(tag: string): void {
+    if (tag === 'code' && this.#preDepth > 0) {
+      this.#codeDepth += 1;
+    } else if (tag === 'a' && this.#heading !== null) {
+      this.#endHeadingLink();
+      this.#headingLink = '';
+    } else if (tag === 'sup' || tag === 'sub') {
+      this.#shift = tag === 'sup' ? 'raised' : 'lowered';
     }
-    if (this.#preDepth > 0 && tag !== 'pre') {
-      this.#endCodeLine(tag);
-      return;
+  }
+
+  #closeInline(tag: string): void {
+    if (tag === 'code') {
+      this.#codeDepth = Math.max(0, this.#codeDepth - 1);
+    } else if (tag === 'a') {
+      this.#endHeadingLink();
+    } else if (tag === 'sup' || tag === 'sub') {
+      this.#shift = null;
     }
-    // Inside a cell, a paragraph is only a space between words.
-    if (this.#cell !== null && !['table', 'tr', 'td', 'th'].includes(tag)) {
-      this.#words += ' ';
-      return;
+  }
+
+  #endHeadingLink(): void {
+    const text = this.#headingLink;
+    this.#headingLink = null;
+    if (text !== null && !HEADING_LINK.test(text)) {
+      this.#say(text);
     }
-    this.#endBlock();
-    this.#openBlock(tag, attributes);
   }
 
   #openBlock(tag: string, attributes: Map<string, string>): void {
@@ -130,8 +183,10 @@ class PageReader {
     if (headingLevel !== undefined) {
       this.#heading = { level: Number(headingLevel), anchor: attributes.get('id') || this.#sectionAnchor };
       this.#sectionAnchor = undefined;
+    } else if (tag === 'ul' || tag === 'ol' || tag === 'menu') {
+      this.#lists.push(tag === 'ol' ? numberOf(attributes.get('start')) ?? 1 : null);
     } else if (tag === 'li') {
-      this.#isListItem = true;
+      this.#openItem(attributes);
     } else if (tag === 'pre') {
       this.#preDepth += 1;
     } else if (tag === 'main' || tag === 'article') {
@@ -139,14 +194,28 @@ class PageReader {
     } else if (tag === 'section') {
       this.#sectionAnchor = attributes.get('id');
     } else if (tag === 'table') {
-      // A table inside another one: the outer one only arranged the page.
-      this.#endTable();
-      this.#table = new TableGrid();
+      if (this.#tables.length < MAX_OPEN_TABLES) {
+        this.#tables.push(new PageTable());
+      } else {
+        this.#tooDeepTables += 1;
+      }
     } else if (tag === 'tr') {
-      this.#table?.startRow();
-    } else if ((tag === 'td' || tag === 'th') && this.#table !== null) {
-      this.#cell = { columnSpan: spanOf(attributes.get('colspan')), rowSpan: spanOf(attributes.get('rowspan')) };
+      this.#tables.at(-1)?.startRow();
+    } else if (tag === 'td' || tag === 'th') {
+      this.#itemMark = null;
+      this.#tables.at(-1)?.startCell(spanOf(attributes.get('colspan')), spanOf(attributes.get('rowspan')));
     }
+  }
+
+  #openItem(attributes: Map<string, string>): void {
+    const next = this.#lists.at(-1) ?? null;
+    if (next === null) {
+      this.#itemMark = '• ';
+      return;
+    }
+    const number = numberOf(attributes.get('value')) ?? next;
+    this.#itemMark = `${number}. `;
+    this.#lists[this.#lists.length - 1] = number + 1;
   }
 
   #close(tag: string): void {
@@ -154,16 +223,12 @@ class PageReader {
       this.#isInTitle = false;
       return;
     }
-    if (INLINE.has(tag)) {
-      this.#codeDepth = tag === 'code' ? Math.max(0, this.#codeDepth - 1) : this.#codeDepth;
+    if (INLINE.has(tag) || tag === 'button') {
+      this.#closeInline(tag);
       return;
     }
     if (this.#preDepth > 0 && tag !== 'pre') {
-      this.#endCodeLine(tag);
-      return;
-    }
-    if (this.#cell !== null && !['table', 'tr', 'td', 'th'].includes(tag)) {
-      this.#words += ' ';
+      this.#endCodeLine();
       return;
     }
     this.#endBlock();
@@ -171,98 +236,138 @@ class PageReader {
       this.#preDepth = Math.max(0, this.#preDepth - 1);
       this.#codeDepth = 0;
     } else if (tag === 'li') {
-      this.#isListItem = false;
+      this.#itemMark = null;
+    } else if (tag === 'ul' || tag === 'ol' || tag === 'menu') {
+      this.#lists.pop();
+      this.#itemMark = null;
     } else if (tag === 'main' || tag === 'article') {
       this.#mainDepth = Math.max(0, this.#mainDepth - 1);
+    } else if (tag === 'td' || tag === 'th') {
+      this.#itemMark = null;
+      this.#tables.at(-1)?.endCell();
+    } else if (tag === 'table' && this.#tooDeepTables > 0) {
+      this.#tooDeepTables -= 1;
     } else if (tag === 'table') {
       this.#endTable();
     }
   }
 
   // Some sites put each line of code into a tag of its own instead of ending it.
-  #endCodeLine(tag: string): void {
-    if (tag !== 'button' && this.#words !== '' && !this.#words.endsWith('\n')) {
-      this.#words += '\n';
+  #endCodeLine(): void {
+    if (!this.#words.isAtLineStart) {
+      this.#words.add('\n');
     }
   }
 
-  // The words so far become a cell, a heading or a block.
+  // The words so far become a heading or a block.
   #endBlock(): void {
-    const words = this.#words;
-    this.#words = '';
-    if (this.#cell !== null && this.#table !== null) {
-      this.#table.addCell(tidied(words), this.#cell.columnSpan, this.#cell.rowSpan);
-      this.#cell = null;
-      return;
-    }
+    this.#endHeadingLink();
+    this.#shift = null;
+    const words = this.#words.take();
     if (this.#preDepth > 0) {
       this.#add({ kind: 'code', text: words.replace(/^\n+/, '').trimEnd() });
       return;
     }
     const heading = this.#heading;
     this.#heading = null;
-    if (heading !== null) {
-      // Many sites put a sign after a heading that links to it.
-      this.#add({ kind: 'heading', level: heading.level, text: tidied(words).replace(/\s?[#¶§]$/, ''), anchor: heading.anchor });
-      return;
-    }
     const sentence = tidied(words);
-    if (sentence !== '') {
-      this.#add(this.#isListItem ? { kind: 'list', text: `• ${sentence}` } : { kind: 'text', text: sentence });
+    if (heading !== null) {
+      this.#add({ kind: 'heading', level: heading.level, text: sentence, anchor: heading.anchor });
+    } else if (sentence !== '') {
+      this.#add(this.#itemMark !== null ? { kind: 'list', text: `${this.#itemMark}${sentence}` } : { kind: 'text', text: sentence });
+      // A second paragraph of the same step has no number of its own.
+      this.#itemMark = this.#itemMark === null ? null : '• ';
     }
   }
 
   #endTable(): void {
-    const table = this.#table;
-    this.#table = null;
-    this.#cell = null;
-    const rows = table?.finished() ?? [];
-    const isRealTable = rows.length >= 2 && (rows[0]?.length ?? 0) >= 2;
-    if (isRealTable) {
-      this.#add({ kind: 'table', rows });
+    const table = this.#tables.pop();
+    if (table === undefined) {
       return;
     }
-    for (const cell of rows.flat()) {
-      if (cell !== '') {
-        this.#add({ kind: 'text', text: cell });
-      }
+    const { blocks, isCut } = table.finished();
+    this.#cutTableCount += isCut ? 1 : 0;
+    for (const block of blocks) {
+      this.#add(block);
     }
   }
 
   #add(block: Block): void {
-    if (block.kind === 'table' || block.text !== '') {
+    if (block.kind !== 'table' && block.text === '') {
+      return;
+    }
+    const isInCell = this.#tables.at(-1)?.addToCell(block) ?? false;
+    if (!isInCell) {
       this.#placed.push({ block, isInMain: this.#mainDepth > 0 });
     }
   }
 
   finished(): ReadBlocks {
     this.#endBlock();
-    this.#endTable();
+    while (this.#tables.length > 0) {
+      this.#endTable();
+    }
     const main = this.#placed.filter((placed) => placed.isInMain);
     const mainCharacters = main.reduce((sum, { block }) => sum + (block.kind === 'table' || block.kind === 'heading' ? 0 : block.text.length), 0);
     const usesMain = mainCharacters >= ENOUGH_CHARACTERS;
-    const blocks = withoutRepeats((usesMain ? main : this.#placed).map((placed) => placed.block));
-    const pictureCount = this.#pictures.filter((picture) => !usesMain || picture.isInMain).length;
+    const { blocks, repeatCount } = withoutRepeats((usesMain ? main : this.#placed).map((placed) => placed.block));
+    const countUsed = (things: { isInMain: boolean }[]): number => things.filter((thing) => !usesMain || thing.isInMain).length;
     const firstHeading = blocks.find((block) => block.kind === 'heading' && block.level === 1 && block.text !== '');
     const title = tidied(this.#documentTitle) || (firstHeading?.kind === 'heading' ? firstHeading.text : '');
-    return { title: title === '' ? null : title, blocks, gaps: leftOutGap(pictureCount, 'picture or video', 'pictures or videos', 'pictures_left_out') };
+    const gaps: MaterialGap[] = [
+      ...leftOutGap(countUsed(this.#pictures), 'picture or video', 'pictures or videos', 'pictures_left_out'),
+      ...leftOutGap(countUsed(this.#formulas), 'formula', 'formulas', 'formulas_left_out'),
+      ...leftOutGap(repeatCount, 'passage', 'passages', 'repeats_left_out', 'the page holds the same words twice'),
+      ...cutTablesGap(this.#cutTableCount),
+    ];
+    return { title: title === '' ? null : title, blocks, gaps };
   }
 }
 
-// Many pages hold the same words twice, for wide and for narrow screens. Under one heading the
-// second time says nothing new.
-function withoutRepeats(blocks: Block[]): Block[] {
+const LONG_REPEAT = 200;
+const MANY_REPEATS = 3;
+
+// Many pages hold the same words twice, for wide and for narrow screens. Under one heading, a long
+// text or several different ones in a row that were there before say nothing new. A short one can:
+// the same 'Yes' may answer two questions, so it stays.
+function withoutRepeats(blocks: Block[]): { blocks: Block[]; repeatCount: number } {
+  const kept: Block[] = [];
+  let repeatCount = 0;
   let seen = new Set<string>();
-  return blocks.filter((block) => {
+  // The blocks right before this one that were all there before.
+  let run = new Set<string>();
+  let runStart = 0;
+  const endRun = (): void => {
+    if (run.size >= MANY_REPEATS) {
+      repeatCount += kept.length - runStart;
+      kept.length = runStart;
+    }
+    run = new Set();
+    runStart = kept.length;
+  };
+  for (const block of blocks) {
     if (block.kind === 'heading') {
+      endRun();
       seen = new Set();
-      return true;
+      kept.push(block);
+      runStart = kept.length;
+      continue;
     }
     const content = JSON.stringify(block);
-    const isRepeat = seen.has(content);
-    seen.add(content);
-    return !isRepeat;
-  });
+    if (!seen.has(content)) {
+      endRun();
+      seen.add(content);
+      kept.push(block);
+      runStart = kept.length;
+    } else if (content.length >= LONG_REPEAT) {
+      repeatCount += 1;
+    } else {
+      run.add(content);
+      kept.push(block);
+    }
+  }
+  endRun();
+  return { blocks: kept, repeatCount };
 }
 
 function isHidden(attributes: Map<string, string>): boolean {
@@ -272,6 +377,10 @@ function isHidden(attributes: Map<string, string>): boolean {
 function spanOf(value: string | undefined): number {
   const span = Number.parseInt(value ?? '', 10);
   return Number.isFinite(span) ? Math.min(Math.max(span, 1), 1_000) : 1;
+}
+
+function numberOf(value: string | undefined): number | undefined {
+  return value !== undefined && /^\s{0,5}\d{1,9}\s{0,5}$/.test(value) ? Number(value) : undefined;
 }
 
 function tidied(words: string): string {

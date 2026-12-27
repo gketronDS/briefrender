@@ -4,7 +4,8 @@ import { withoutEntities } from './html-entities.ts';
 
 export type HtmlPiece =
   | { kind: 'text'; text: string }
-  | { kind: 'open'; tag: string; attributes: Map<string, string> }
+  // `closesItself` is for '<svg/>': only the tags of drawings and formulas can end that way.
+  | { kind: 'open'; tag: string; attributes: Map<string, string>; closesItself: boolean }
   | { kind: 'close'; tag: string };
 
 // Their content is not HTML: it goes on to the closing tag, whatever stands in between.
@@ -37,7 +38,7 @@ export function* htmlPieces(html: string): Generator<HtmlPiece> {
       const tag = nameAt(lowered, start + 1);
       const { attributes, end } = readAttributes(html, start + 1 + tag.length);
       position = end;
-      yield { kind: 'open', tag, attributes };
+      yield { kind: 'open', tag, attributes, closesItself: html.charAt(end - 2) === '/' };
       if (RAW_CONTENT.has(tag)) {
         const close = lowered.indexOf(`</${tag}`, position);
         const contentEnd = close === -1 ? html.length : close;

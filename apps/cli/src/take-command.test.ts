@@ -82,6 +82,8 @@ test('never advises a token, and says when GitHub takes no more requests', async
   const cases: [typeof fetch, RegExp][] = [
     [refusing(404, {}), /not exist/],
     [refusing(403, {}), /does not show that to everyone/],
+    [refusing(500, {}), /did not answer just now/],
+    [refusing(302, { location: 'https://a.com/' }), /cannot be used|renamed or moved/],
     [refusing(403, { 'x-ratelimit-limit': '60', 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '1900000000' }), /used up/],
   ];
   for (const [fetch, words] of cases) {
@@ -116,7 +118,13 @@ test('files that cannot be read are refused with what to do, and leave nothing b
     ['a.png', new Uint8Array([0x89, 0, 1]), /picture/],
     ['a.exe', new Uint8Array([0x4d, 0x5a, 0]), /You can use PowerPoint, PDF, Word, .* or saved web page files/],
     ['a.md', '', /nothing in that file/],
-    ['a.docx', makeDocx('</w:body>'), /damaged/],
+    ['a.docx', makeDocx('</w:body>'), /^That Word file is damaged/],
+    ['a.docx', new Uint8Array([0xd0, 0xcf, 0x11, 0xe0, 0]), /protected with a password/],
+    ['a.pptx', new Uint8Array([0xd0, 0xcf, 0x11, 0xe0, 0]), /protected with a password/],
+    ['a.docx', new Uint8Array([0x50, 0x4b, 3, 4, 0]), /damaged, or is no Word file/],
+    ['a.pptx', new Uint8Array([0x50, 0x4b, 3, 4, 0]), /^That deck is damaged/],
+    ['a.pdf', new Uint8Array([0, 1]), /damaged, or is no PDF file/],
+    ['a.txt', 'x'.repeat(10_000_001), /more than 10 MB of text/],
     ['a.ipynb', '{"nbformat": 4}', /cannot be read/],
     ['a.html', '<div id="root"></div><script>x</script>', /No text was found on that page/],
   ];

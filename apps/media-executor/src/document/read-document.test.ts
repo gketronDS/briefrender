@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { printableJson } from '../../../../packages/contracts/src/printable-text.ts';
+import { MAX_SOURCE_BYTES } from '../../../../packages/contracts/src/source-material.ts';
 import type { Passage } from '../../../../packages/contracts/src/source-material.ts';
 import { DeckReadError } from '../errors.ts';
 import { makeDocx, paragraph } from '../testing/docx.ts';
@@ -34,7 +36,7 @@ test('Markdown: headings become sections, and marks go', async () => {
   assert.equal(material.title, 'Store');
   assert.deepEqual(shape(material.passages), [
     'text [Store] It keeps files in my_file. Second line.',
-    'list [Store > Setup] • Run it and wait\n• Stop it',
+    'list [Store > Setup] 1. Run it and wait\n• Stop it',
     'code [Store > Setup] # not a heading\nnpm start',
     'table [Store > Costs] Plan | Price\nSmall | $5\nBig |',
     'text [Store > Costs] Made with care & time, a < b',
@@ -89,9 +91,96 @@ test('a page without a marked main part is read whole, and one with no text is r
   await assert.rejects(read(empty, 'html'), (error) => error instanceof DeckReadError && error.code === 'nothing_to_show');
 });
 
-test('words that a page repeats under one heading are kept once', async () => {
-  const material = await read('<h2>A</h2><p>Same</p><p>Other</p><p>Same</p><h2>B</h2><p>Same</p>', 'html');
-  assert.deepEqual(shape(material.passages), ['text [A] Same\n\nOther', 'text [B] Same']);
+test('a page that holds the same words twice gives them once, but short answers may repeat', async () => {
+  const answers = '<h2>FAQ</h2><p>Is it free?</p><p>Yes.</p><p>Is it safe?</p><p>Yes.</p>';
+  assert.deepEqual(shape((await read(answers, 'html')).passages), ['text [FAQ] Is it free?\n\nYes.\n\nIs it safe?\n\nYes.']);
+  const same = '<li>No</li>'.repeat(5);
+  assert.deepEqual(shape((await read(`<ul>${same}</ul>`, 'html')).passages), ['list [] • No\n• No\n• No\n• No\n• No']);
+
+  const forWideAndNarrow = '<p>One</p><p>Two</p><p>Three</p>'.repeat(2);
+  const material = await read(`<h2>A</h2>${forWideAndNarrow}<p>${'long '.repeat(50)}</p><p>${'long '.repeat(50)}</p>`, 'html');
+  assert.equal(material.passages[0]?.text, `One\n\nTwo\n\nThree\n\n${'long '.repeat(50).trim()}`);
+  assert.deepEqual(material.gaps.map((gap) => gap.reason), ['4 passages were left out, because the page holds the same words twice']);
+});
+
+test('a hidden part of a page ends where HTML ends it, and the rest is kept', async () => {
+  const cases: [string, string[]][] = [
+    ['<p hidden>No<p>Yes', ['text [] Yes']],
+    ['<div><p hidden>No</div>Yes', ['text [] Yes']],
+    ['<ul><li hidden>No<ul><li>No</ul><li>Yes</ul>', ['list [] • Yes']],
+    ['<ul><li hidden>No</ul>Yes', ['text [] Yes']],
+    ['<table><tr><th>A<th>B<tr><td hidden>No<td>Yes<td>1<tr hidden><td>No<tr><td>x<td>2</table>', ['table [] A | B\nYes | 1\nx | 2']],
+    ['<svg/>Yes<math/>', ['text [] Yes']],
+    ['<div hidden><svg/><div>No</div>No</div>Yes', ['text [] Yes']],
+    ['<form action="x"><h1>T</h1><p>Yes</p><button>Send</button></form>', ['text [T] Yes']],
+  ];
+  for (const [page, expected] of cases) {
+    assert.deepEqual(shape((await read(page, 'html')).passages), expected, page);
+  }
+});
+
+test('raised signs never make another number, in any format', async () => {
+  const words = 'About 10^6 users on 40 m^2, 1st in revenue last year. H2O';
+  const page = 'About 10<sup>6</sup> users on 40 m<sup>2</sup>, 1<sup>st</sup> in revenue<sup><a href="#f1">1</a></sup> last year.<sup>[2]</sup> H<sub>2</sub>O';
+  assert.deepEqual(shape((await read(`<p>${page}</p>`, 'html')).passages), [`text [] ${words}`]);
+  assert.deepEqual(shape((await read(`${page}`, 'markdown')).passages), [`text [] ${words}`]);
+
+  const run = (text: string, position?: string): string =>
+    `<w:r>${position === undefined ? '' : `<w:rPr><w:vertAlign w:val="${position}"/></w:rPr>`}<w:t xml:space="preserve">${text}</w:t></w:r>`;
+  const runs = [
+    run('About 10'), run('6', 'superscript'), run(' users on 40 m'), run('2', 'superscript'), run(', 1'), run('s', 'superscript'), run('t', 'superscript'),
+    run(' in revenue'), run('1', 'superscript'), run(' last year.'), run('2', 'superscript'), run(' H'), run('2', 'subscript'), run('O'),
+  ];
+  assert.deepEqual(shape((await read(makeDocx(`<w:p>${runs.join('')}</w:p>`), 'docx')).passages), [`text [] ${words}`]);
+});
+
+test('a page: headings that fold out, step numbers, and a heading with nothing under it', async () => {
+  const page = `<h2><button aria-expanded="false">How to start<svg><path/></svg></button></h2>
+    <ol start="3"><li>Open it<li value="7">Close it</ol><h2>Learn C#</h2><p>x</p><h2>Fast<a href="#fast">¶</a></h2><h2>Safe</h2>`;
+  assert.deepEqual(shape((await read(page, 'html')).passages), ['list [How to start] 3. Open it\n7. Close it', 'text [Learn C#] x', 'text [] Fast\n\nSafe']);
+});
+
+test('a page: tables that only arrange it, tables inside tables, and formulas', async () => {
+  const inner = '<table><tr><th>Plan<th>Price<tr><td>Big<td>$9</table>';
+  const page = `<table><tr><td><h2>Costs</h2>${inner}<p>Per month</p></td><td>Side</td></tr></table><p>So <math><mi>x</mi></math></p>`;
+  const material = await read(page, 'html');
+  assert.deepEqual(shape(material.passages), ['table [Costs] Plan | Price\nBig | $9', 'text [Costs] Per month\n\nSide\n\nSo']);
+  assert.deepEqual(material.gaps.map((gap) => gap.code), ['formulas_left_out']);
+});
+
+test('a page without a main part keeps its header, but not its footer', async () => {
+  assert.deepEqual(shape((await read('<header><h1>Plans</h1></header><p>Two.</p><aside>Note.</aside><footer>Imprint</footer>', 'html')).passages), ['text [Plans] Two.\n\nNote.']);
+});
+
+test('signs written as names or numbers, also ones that stand for nothing', async () => {
+  const material = await read('<h2 id="a&#xD800;">&alpha; &le; &frac12; &#150; &#xD800; &#0; &unknown;</h2><p>x</p>', 'html', 'https://a.com/');
+  assert.deepEqual(material.passages[0]?.section, ['α ≤ ½ – \ufffd \ufffd &unknown;']);
+});
+
+test('Markdown: code in quotations and in sentences', async () => {
+  const quoted = ['> ```sh', '> npm ci', '> ```', '> Then wait.', '', '> ```', '> npm start', 'Done.'];
+  assert.deepEqual(shape((await read(quoted.join('\n'), 'markdown')).passages), ['code [] npm ci', 'text [] Then wait.', 'code [] npm start', 'text [] Done.']);
+  assert.deepEqual(shape((await read('```npm ci```\n\nThen wait.', 'markdown')).passages), ['text [] npm ci\n\nThen wait.']);
+});
+
+test('Markdown: headings as HTML, numbers, footnotes, notes and thin table rows', async () => {
+  const lines = [
+    '<h1 align="center">', 'Store', '</h1>', '<h2>Steps</h2>', '1. One', '1. Two', '   1. In', '1. Three', '',
+    'In all of', '2019. We grew.', '', 'Sales rose[^1].', '', '[^1]: Before taxes.', '', '[Note]: prices will change', '[link]: https://a.b "x"', '',
+    '| A | B |', '| - | - |', '| - | - |', '| 1 | 2 |',
+  ];
+  const material = await read(lines.join('\n'), 'markdown');
+  assert.equal(material.title, 'Store');
+  assert.deepEqual(shape(material.passages), [
+    'list [Store > Steps] 1. One\n2. Two\n1. In\n3. Three',
+    'text [Store > Steps] In all of 2019. We grew.\n\nSales rose.\n\nBefore taxes.\n\n[Note]: prices will change',
+    'table [Store > Steps] A | B\n- | -\n1 | 2',
+  ]);
+});
+
+test('Markdown: comments and scripts go, and the words around them stay', async () => {
+  const lines = ['<!-- a --> One <!-- b --> two', '', '<script>', 'steal()', '</script>', 'Use `<!-- c -->` here.', '', '```html', '<!-- d -->', '```', '', 'a <!-- b'];
+  assert.deepEqual(shape((await read(lines.join('\n'), 'markdown')).passages), ['text [] One two\n\nUse <!-- c --> here.', 'code [] <!-- d -->', 'text [] a <!-- b']);
 });
 
 test('sample code stays whole, however a site marks its parts and lines', async () => {
@@ -132,6 +221,35 @@ test('Word: styles in any language, lists, tables, and no deleted or hidden text
   assert.deepEqual(material.gaps.map((gap) => gap.code), ['footnotes_left_out']);
 });
 
+test('Word: a second title, body text, hidden styles, shifted rows and things left out', async () => {
+  const cell = (text: string): string => `<w:tc>${paragraph(text)}</w:tc>`;
+  const body = [
+    paragraph('Report', 'Titel'), paragraph('Part one', 'Titel'), paragraph('Plain', 'berschrift1', '<w:outlineLvl w:val="9"/>'),
+    paragraph('Secret', 'Hidden'), '<w:p><w:r><w:rPr><w:rStyle w:val="Hidden"/></w:rPr><w:t>Secret</w:t></w:r></w:p>',
+    `<w:tbl><w:tr>${cell('A')}${cell('B')}</w:tr><w:tr><w:trPr><w:gridBefore w:val="1"/></w:trPr>${cell('2')}</w:tr></w:tbl>`,
+    '<w:p><w:r><w:t>Go</w:t><w:sym w:font="Wingdings" w:char="F0E0"/><w:t>on</w:t></w:r></w:p>',
+  ];
+  const material = await read(makeDocx(body.join(''), [{ name: 'word/header1.xml', data: '<w:hdr><w:t>Draft</w:t></w:hdr>' }]), 'docx');
+  assert.equal(material.title, 'Report');
+  assert.deepEqual(shape(material.passages), ['text [Part one] Plain', 'table [Part one] A | B\n | 2', 'text [Part one] Go on']);
+  assert.deepEqual(material.gaps.map((gap) => gap.code), ['symbols_left_out', 'margins_left_out']);
+});
+
+test('Word: hostile files are refused or read in little time, and pictures are not unpacked', async () => {
+  const styles = Array.from({ length: 20_000 }, (_, index) => `<w:style w:styleId="s${index}"><w:basedOn w:val="s0"/>${index === 0 ? '<w:x/>'.repeat(20_000) : ''}</w:style>`).join('');
+  const files: Uint8Array[] = [
+    makeDocx(`<w:p><w:r>${'<w:t>'.repeat(2_000)}x${'</w:t>'.repeat(2_000)}</w:r></w:p>`),
+    makeDocx(paragraph('x'), [], `<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">${styles}</w:styles>`),
+    makeDocx(paragraph('x'), [{ name: 'word/media/a.png', data: 'x'.repeat(20_000_000) }]),
+  ];
+  for (const file of files) {
+    const start = performance.now();
+    assert.deepEqual(shape((await read(file, 'docx')).passages), ['text [] x']);
+    assert.ok(performance.now() - start < 5_000);
+  }
+  await assert.rejects(read(makeDocx(paragraph('x'.repeat(12_000_000))), 'docx'), (error) => error instanceof DeckReadError && error.code === 'too_large');
+});
+
 test('tells documents from other files by their content first', async () => {
   const picture = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0, 0, 0, 1]);
   const cases: [Uint8Array, string, string, DocumentFormat | null][] = [
@@ -156,7 +274,10 @@ test('hostile files are read in little time', async () => {
   const inputs: [string, DocumentFormat][] = [
     ...['# ', '#', '-', '|-', '`', '*a ', '_a ', '[x](', '![', '<a ', '&', '\\', '<!--', '| a\n|-|\n', ' \n', '- a\n', '• '].map((piece): [string, DocumentFormat] => [`x ${many(piece)}x`, 'markdown']),
     ...['<', '<a ', '<a "', '<!--', '<script>', '<table>', '<tr>', '<td>', '<div>', '<li>', '</', '<h1>', '&#', '<table><tr><td rowspan=1000 colspan=1000>'].map((piece): [string, DocumentFormat] => [`x${many(piece)}`, 'html']),
-    [many('\n '), 'text'],
+    [many('\n '), 'text'], [`a${many('\n')}b`, 'text'],
+    ...['`<!--', '> ', '<sup>1</sup>', '1. ', '<script>', '[^1]'].map((piece): [string, DocumentFormat] => [`x ${many(piece)}`, 'markdown']),
+    ...['a<sup>1</sup>', '<li hidden>', '<table><tr><td>', '<h1><a>x', '<ol><li>'].map((piece): [string, DocumentFormat] => [many(piece), 'html']),
+    [`<table><tr><td rowspan=1000>${'x'.repeat(1_000_000)}${'<tr><td>y'.repeat(5_000)}</table>`, 'html'],
   ];
   for (const [content, format] of inputs) {
     const start = performance.now();
@@ -171,4 +292,12 @@ test('a very long document says from where it was left out', async () => {
   const material = await read(chapters, 'markdown');
   assert.equal(material.passages.length, 2_000);
   assert.match(material.gaps[0]?.reason ?? '', /everything from "Part 2001" on was left out/);
+});
+
+test('the file never becomes larger than the story step reads', async () => {
+  const section = `${'é'.repeat(190)}`;
+  const page = Array.from({ length: 6 }, (_, level) => `<h${level + 1}>${section}</h${level + 1}>`).join('') + Array.from({ length: 1_999 }, (_, index) => `<h6 id="${'x'.repeat(1_900)}">${section}${index}</h6><p>Some words</p>`).join('');
+  const material = await read(page, 'html', 'https://a.com/');
+  assert.ok(Buffer.byteLength(printableJson(material, 2)) <= MAX_SOURCE_BYTES);
+  assert.deepEqual(material.gaps.map((gap) => gap.code), ['rest_left_out']);
 });

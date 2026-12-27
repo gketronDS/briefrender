@@ -40,11 +40,23 @@ test('a folder and a file in a repository', () => {
   }
 });
 
+test('a branch whose name holds a slash', () => {
+  const file = recogniseLink('https://github.com/a/b/blob/feature%2Fx/c.md');
+  assert.ok(file.kind === 'repository_file');
+  assert.equal(file.download.href, 'https://raw.githubusercontent.com/a/b/feature/x/c.md');
+  const folder = recogniseLink('https://github.com/a/b/tree/feature%2Fx/notes');
+  assert.ok(folder.kind === 'folder');
+  assert.deepEqual([folder.ref, folder.path], ['feature/x', 'notes']);
+});
+
 test('any other public page is a web page', () => {
   const page = recogniseLink('https://langfuse.com/docs');
   assert.equal(page.kind, 'page');
   assert.equal(page.label, 'A web page on langfuse.com');
   assert.equal(recogniseLink('https://github.com/features/actions').kind, 'page');
+  for (const link of ['https://a.com/AC%2FDC', 'https://a.com/100%-guide', 'https://linear.app/blog/x', 'https://linear.app/changelog', 'https://www.figma.com/blog/x', 'https://www.notion.so/blog/x', 'https://dropbox.com/business']) {
+    assert.equal(recogniseLink(link).kind, 'page', link);
+  }
   // Not a site of Notion's.
   assert.equal(recogniseLink('https://mynotion.so/').kind, 'page');
 });
@@ -54,6 +66,10 @@ test('says plainly what cannot be read', () => {
     ['https://docs.google.com/document/d/1/edit', 'needs_account', /Google Docs asks people to sign in/],
     ['https://acme.sharepoint.com/x', 'needs_account', /SharePoint/],
     ['https://colab.research.google.com/drive/1', 'needs_account', /Google Colab/],
+    ['https://linear.app/acme/issue/A-1/x', 'needs_account', /Linear/],
+    ['https://www.figma.com/design/1/x', 'needs_account', /Figma/],
+    ['https://www.notion.so/acme/Plan-0123456789abcdef0123456789abcdef', 'needs_account', /Notion/],
+    ['https://github.com/a/b/blob/main/%zz', 'not_a_link', /signs/],
     ['https://www.youtube.com/watch?v=1', 'link_not_supported', /video/],
     ['https://gitlab.com/a/b', 'link_not_supported', /GitLab/],
     ['https://github.com/langfuse', 'link_not_supported', /person or company/],

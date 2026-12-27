@@ -67,3 +67,34 @@ test('a page is named after the end of its address', async () => {
   assert.equal(await named('https://example.com/files/My%20report.pdf?x=1'), 'My report.pdf');
   assert.equal(await named('https://example.com/'), 'example.com');
 });
+
+// A site that sends every link on to `target`, unless it asks for that itself.
+function redirecting(target: string, asked: string[] = []): OpenLinkOptions {
+  return {
+    ...options(noGitHub),
+    safeFetch: async (url) => {
+      asked.push(url.href);
+      return { url: asked.length === 1 ? target : url.href, bytes: new Uint8Array([1]), contentType: '' };
+    },
+  };
+}
+
+test('looks again at where the redirects ended', async () => {
+  const short = recogniseLink('https://bit.ly/x');
+  for (const target of ['https://a.com/login?next=x', 'https://a.com/users/sign_in', 'https://accounts.google.com/v3/signin/identifier', 'https://docs.google.com/document/d/1']) {
+    await assert.rejects(openLink(short, redirecting(target)), (error) => error instanceof IntakeError && error.code === 'needs_account', target);
+  }
+  const asked: string[] = [];
+  const file = await openLink(short, redirecting('https://github.com/a/b/blob/main/x.md', asked));
+  assert.ok(file.kind === 'file');
+  assert.equal(file.filename, 'x.md');
+  assert.deepEqual(asked, ['https://bit.ly/x', 'https://raw.githubusercontent.com/a/b/main/x.md']);
+  assert.equal((await openLink(short, redirecting('https://github.com/a/b'))).kind, 'repository');
+});
+
+test('a name with half a character does not stop the list', async () => {
+  const reply = (): Response => new Response('[{"name":"\\ud800.ipynb","type":"file"}]');
+  const choice = await openLink(recogniseLink('https://github.com/o/r/tree/main/x'), options(reply));
+  assert.ok(choice.kind === 'choose');
+  assert.equal(choice.notebooks.length, 1);
+});

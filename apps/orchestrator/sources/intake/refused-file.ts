@@ -11,8 +11,19 @@ const ADVICE: readonly [readonly string[], string][] = [
   [['.zip', '.gz', '.tar', '.7z', '.rar'], 'An archive cannot be read as a whole. Unpack it and use one of the files in it.'],
 ];
 
-export function fileNotSupported(filename: string): IntakeError {
+// The files that Office protects with a password begin like its files from before 2007.
+const OLD_OFFICE_START = [0xd0, 0xcf, 0x11, 0xe0];
+
+// `bytes` are looked at when the name promises a kind that can be read.
+export function fileNotSupported(filename: string, bytes: Uint8Array): IntakeError {
   const ending = /\.[a-z0-9]+$/.exec(filename.toLowerCase())?.[0] ?? '';
+  const promised = INTAKE_FILE_KINDS.find((kind) => kind.extensions.includes(ending));
+  if (promised !== undefined) {
+    const isProtected = OLD_OFFICE_START.every((byte, index) => bytes[index] === byte);
+    return isProtected
+      ? new IntakeError('unreadable_file', 'That file is protected with a password, or was saved by a very old program. Open it, save a copy without a password, and use the copy.')
+      : new IntakeError('unreadable_file', `That file is damaged, or is no ${promised.name} file although its name says so. Open it, save a copy, and use the copy.`);
+  }
   const advice = ADVICE.find(([endings]) => endings.includes(ending))?.[1];
   return new IntakeError('file_not_supported', advice ?? `That kind of file cannot be read. You can use ${namesOfKinds()}.`);
 }

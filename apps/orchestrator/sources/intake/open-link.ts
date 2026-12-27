@@ -5,6 +5,7 @@ import { createGitHubClient } from '../github/github-client.ts';
 import { GitHubError } from '../github/github-errors.ts';
 import { IntakeError } from './intake-error.ts';
 import { hostOf } from './public-url.ts';
+import { recogniseFinalAddress } from './recognise-link.ts';
 import type { RecognisedLink } from './recognise-link.ts';
 import type { SafeFetch } from './safe-fetch.ts';
 
@@ -40,7 +41,7 @@ export interface OpenLinkOptions {
   signal?: AbortSignal;
 }
 
-const FolderSchema = z.array(z.looseObject({ name: z.string(), type: z.string() }));
+const FolderSchema = z.array(z.looseObject({ name: z.string().transform(wholeCharacters), type: z.string() }));
 // GitHub gives at most this many entries of a folder.
 const FOLDER_LIMIT = 1_000;
 
@@ -56,6 +57,11 @@ export async function openLink(link: RecognisedLink, options: OpenLinkOptions): 
     }
     case 'page': {
       const file = await options.safeFetch(link.url, { signal: options.signal });
+      const reached = recogniseFinalAddress(link.url, new URL(file.url));
+      if (reached.kind !== 'page') {
+        // A short link to something on GitHub.
+        return openLink(reached, options);
+      }
       return { kind: 'file', filename: filenameOf(new URL(file.url)), bytes: file.bytes, contentType: file.contentType, url: file.url };
     }
   }
@@ -92,9 +98,14 @@ async function openFolder(folder: Extract<RecognisedLink, { kind: 'folder' }>, o
   const address = `https://github.com/${owner}/${name}/blob/${encodeURIComponent(ref)}/${encodedPath}`;
   return {
     kind: 'choose',
-    notebooks: notebooks.map((entry) => ({ name: entry.name, link: `${address}/${encodeURIComponent(entry.name)}` })),
+    notebooks: notebooks.map(({ name: filename }) => ({ name: filename, link: `${address}/${encodeURIComponent(filename)}` })),
     mayBeMore: entries.data.length >= FOLDER_LIMIT,
   };
+}
+
+// Half of a character pair, which a hostile name can hold, cannot be written into an address.
+function wholeCharacters(text: string): string {
+  return Buffer.from(text, 'utf8').toString('utf8');
 }
 
 // The last part of the address, or the site's name for its front page.
