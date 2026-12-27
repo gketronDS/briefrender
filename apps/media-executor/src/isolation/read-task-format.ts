@@ -9,6 +9,9 @@
 import { z } from 'zod';
 
 const NEWLINE = 0x0a;
+// Room for the longest list of files allowed below. Longer JSON is not even parsed: a few hundred
+// megabytes of it would keep this process busy for minutes.
+const MAX_HEADER_BYTES = 4_000_000;
 
 export const ReadRequestSchema = z.strictObject({
   filename: z.string(),
@@ -47,9 +50,9 @@ export function encodeMessage(header: ReadRequest | ReadAnswer, bodies: readonly
 // Splits a message into its header (still unchecked) and the bytes after it. Throws when there
 // is no header line, or it is not JSON.
 export function decodeMessage(message: Uint8Array): { header: unknown; body: Uint8Array } {
-  const headerEnd = message.indexOf(NEWLINE);
+  const headerEnd = message.subarray(0, MAX_HEADER_BYTES).indexOf(NEWLINE);
   if (headerEnd === -1) {
-    throw new Error('the message has no header line');
+    throw new Error('the message has no header line, or too long a one');
   }
   const headerText = new TextDecoder('utf-8', { fatal: true }).decode(message.subarray(0, headerEnd));
   return { header: JSON.parse(headerText), body: message.subarray(headerEnd + 1) };

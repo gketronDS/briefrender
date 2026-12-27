@@ -30,6 +30,8 @@ export interface ReadUntrustedFileOptions {
   image?: string | undefined;
   docker?: string;
   timeoutMs?: number;
+  // Aborting this stops the reading, for example on Ctrl-C.
+  signal?: AbortSignal | undefined;
 }
 
 export type UntrustedReadResult =
@@ -39,7 +41,7 @@ export type UntrustedReadResult =
   // The reading itself did not work. Same warning about the message.
   | { status: 'failed'; code: ReadFailureCode; message: string };
 
-export type ReadFailureCode = 'file_too_large' | 'docker_missing' | 'timed_out' | 'answer_too_large' | 'container_failed' | 'answer_invalid';
+export type ReadFailureCode = 'file_too_large' | 'docker_missing' | 'timed_out' | 'interrupted' | 'answer_too_large' | 'container_failed' | 'answer_invalid';
 
 export async function readUntrustedFile(bytes: Uint8Array, filename: string, options: ReadUntrustedFileOptions): Promise<UntrustedReadResult> {
   if (bytes.length > MAX_UNTRUSTED_FILE_BYTES) {
@@ -53,6 +55,7 @@ export async function readUntrustedFile(bytes: Uint8Array, filename: string, opt
     input: encodeMessage(request, [bytes]),
     timeoutMs: options.timeoutMs ?? READ_TIMEOUT_MS,
     maxOutputBytes: MAX_ANSWER_BYTES,
+    signal: options.signal,
   });
   if (run.outcome !== 'finished') {
     return containerFailure(run);
@@ -98,6 +101,8 @@ function containerFailure(run: Exclude<ContainerRun, { outcome: 'finished' }>): 
       return failed('docker_missing', 'Docker was not found, and this file is only opened inside a container');
     case 'timed_out':
       return failed('timed_out', 'reading the file took too long and was stopped');
+    case 'interrupted':
+      return failed('interrupted', 'reading the file was interrupted');
     case 'output_too_large':
       return failed('answer_too_large', 'the file unpacks to more than is allowed');
     case 'failed':

@@ -21,11 +21,11 @@ The first line builds the image and is needed once, and again after an update. `
 | Rights | An ordinary user with no privileges, and a read-only disk. |
 | Limits | 4 GB of memory, 2 processors, 256 processes, 10 minutes, 200 MB in, 600 MB out. |
 
-Each file gets a new container, which is removed afterwards, so one file never meets another's data.
+Each file gets a new container, so one file never meets another's data. It is removed when the reading ends, takes too long or is interrupted with Ctrl-C. If the command itself is killed first, its container can stay behind; the next isolated read removes it once its time is over.
 
 ## What happens to the result
 
-A hostile deck may have taken the container over, so the result is not trusted either. Before anything is written, `checked-read-result.ts` checks that the deck belongs to the file that was sent, that every picture is named by the hash of its own bytes, and that nothing else came along. File names are worked out again on this side. A result that fails one check is dropped whole.
+A hostile deck may have taken the container over, so the result is not trusted either. Before anything is written, `checked-read-result.ts` checks that the deck belongs to the file that was sent, that every picture is named by the hash of its own bytes and is of the type it claims, and that nothing else came along. File names are worked out again on this side. A result that fails one check is dropped whole.
 
 ## What this does not cover
 
@@ -35,7 +35,7 @@ A hostile deck may have taken the container over, so the result is not trusted e
 
 ## For code that takes uploads
 
-Call `readUntrustedFile` (`apps/media-executor/src/isolation/read-untrusted-file.ts`), never `decomposePptx`. The process that calls it needs to start containers. Never give the app's own container the Docker socket for that: whoever holds the socket controls the whole server.
+Call `readUntrustedFile` (`apps/media-executor/src/isolation/read-untrusted-file.ts`), never `decomposePptx`. Checking a result that was made large on purpose can keep the calling process busy for up to about a minute, so call it from a job, never from the web server. The process that calls it needs to start containers. Never give the app's own container the Docker socket for that: whoever holds the socket controls the whole server.
 
 ## Testing it
 

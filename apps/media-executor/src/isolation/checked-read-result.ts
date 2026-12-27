@@ -1,15 +1,18 @@
 // Checks what the reading container answered. A hostile file may have taken that container
 // over, so its answer is treated like an upload: it can describe a wrong deck, but it cannot
 // choose where a file is written, stand in for another file, or point outside its own pictures.
-// No picture is decoded here; only hashes and names are compared.
-import { parseDeck } from '../../../../packages/contracts/src/deck.ts';
+// No picture is decoded here; only hashes, names and first bytes are compared.
+import { parseDeck, skippedShapes } from '../../../../packages/contracts/src/deck.ts';
 import type { AssetRef, Deck } from '../../../../packages/contracts/src/deck.ts';
-import { assetRefFor, sha256Hex } from '../pptx/assets.ts';
+import { isNestedTooDeeply } from '../../../../packages/server/src/projects/json-nesting.ts';
+import { assetRefFor, sha256Hex, sniffMediaType } from '../pptx/assets.ts';
 import { deckAssets } from './deck-assets.ts';
 import { decodeMessage, ReadAnswerSchema } from './read-task-format.ts';
 import type { ReadAnswer } from './read-task-format.ts';
 
 const DECK_FILE = 'deck.json';
+// A deck full of large charts is some tens of megabytes.
+const MAX_DECK_BYTES = 50_000_000;
 
 export type SlideImagesReport = Extract<ReadAnswer, { status: 'read' }>['slide_images'];
 
@@ -35,13 +38,30 @@ export function checkReadAnswer(answer: Uint8Array, original: { bytes: Uint8Arra
     throw new Error('the answer has no deck.json');
   }
   files.delete(DECK_FILE);
-  const deck = parseDeck(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(deckBytes)));
+  const deck = readDeck(deckBytes);
   checkIsDeckOf(deck, original);
   const pictures = checkPictures(deck, files);
   if (header.slide_images.status === 'rendered' && deck.units.some((unit) => unit.background === null)) {
     throw new Error('a slide has no picture although all were reported as made');
   }
   return { status: 'read', deck, pictures, slideImages: header.slide_images };
+}
+
+// Besides the deck's own rules, this makes sure that the steps after this one can use the deck:
+// list the shapes that were left out, and write it to deck.json.
+function readDeck(deckBytes: Uint8Array): Deck {
+  if (deckBytes.length > MAX_DECK_BYTES) {
+    throw new Error('deck.json is too large');
+  }
+  const json: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(deckBytes));
+  if (isNestedTooDeeply(json)) {
+    throw new Error('deck.json is nested too deeply');
+  }
+  const deck = parseDeck(json);
+  skippedShapes(deck);
+  // Throws when the indented text would be longer than a string can be.
+  JSON.stringify(deck, null, 2);
+  return deck;
 }
 
 function splitFiles(listed: { path: string; size: number }[], body: Uint8Array): Map<string, Uint8Array> {
@@ -78,6 +98,9 @@ function checkPictures(deck: Deck, files: ReadonlyMap<string, Uint8Array>): Chec
     const bytes = asset.path === null ? undefined : files.get(asset.path);
     if (asset.path === null || bytes === undefined) {
       throw new Error('the deck names a picture that was not sent');
+    }
+    if (asset.media_type !== sniffMediaType(bytes)) {
+      throw new Error('a picture is not of the type it claims');
     }
     if (!pictures.has(asset.path)) {
       pictures.set(asset.path, { bytes, mediaType: asset.media_type });

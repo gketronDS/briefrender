@@ -72,39 +72,51 @@ function renamePicture(answer: Answer, newPath: string): void {
   });
 }
 
-const HOSTILE_ANSWERS: Record<string, (answer: Answer) => void> = {
-  'a picture named to land outside the folder': (answer) => renamePicture(answer, '../../outside.png'),
-  'a picture with an absolute name': (answer) => renamePicture(answer, '/etc/cron.d/job'),
-  'a picture that would replace deck.json': (answer) => renamePicture(answer, 'assets/../deck.json'),
-  'other bytes under a picture name': (answer) => {
+// Each case has the reason it must be turned down for.
+const HOSTILE_ANSWERS: Record<string, [RegExp, (answer: Answer) => void]> = {
+  'a picture named to land outside the folder': [/does not match its name/, (answer) => renamePicture(answer, '../../outside.png')],
+  'a picture with an absolute name': [/does not match its name/, (answer) => renamePicture(answer, '/etc/cron.d/job')],
+  'a picture that would replace deck.json': [/does not match its name/, (answer) => renamePicture(answer, 'assets/../deck.json')],
+  'other bytes under a picture name': [/not of the type/, (answer) => {
     const picture = answer.bodies[1] as Uint8Array;
     answer.bodies[1] = new Uint8Array(picture.length);
-  },
-  'a file the deck does not name': (answer) => {
+  }],
+  'a file the deck does not name': [/does not name/, (answer) => {
     const extra = new Uint8Array([1, 2, 3]);
     answer.header.files.push({ path: assetRefFor(extra, 'image/png').path as string, size: extra.length });
     answer.bodies.push(extra);
-  },
-  'a picture that was not sent': (answer) => {
+  }],
+  'a picture that was not sent': [/was not sent/, (answer) => {
     answer.header.files.pop();
     answer.bodies.pop();
-  },
-  'a web address on a picture': (answer) => changeDeck(answer, (deck) => (firstRaster(deck).url = 'http://169.254.169.254/')),
-  'the deck of another file': (answer) => changeDeck(answer, (deck) => (deck.source.sha256 = '0'.repeat(64))),
-  'the same file twice': (answer) => {
+  }],
+  'a web address on a picture': [/does not match its name/, (answer) => changeDeck(answer, (deck) => (firstRaster(deck).url = 'http://169.254.169.254/'))],
+  'the deck of another file': [/does not belong/, (answer) => changeDeck(answer, (deck) => (deck.source.sha256 = '0'.repeat(64)))],
+  'the same file twice': [/listed twice/, (answer) => {
     answer.header.files.push(answer.header.files[1] as { path: string; size: number });
     answer.bodies.push(answer.bodies[1] as Uint8Array);
-  },
-  'fewer bytes than listed': (answer) => answer.bodies.pop(),
-  'terminal codes in a reason': (answer) => (answer.header.slide_images = { status: 'unavailable', reason: '\u001b[2J', detail: '' }),
-  'slide pictures reported but missing': (answer) => (answer.header.slide_images = { status: 'rendered', widthPx: 1920, heightPx: 1080 }),
-  'an unknown status': (answer) => (answer.header.status = 'fine'),
+  }],
+  'fewer bytes than listed': [/add up/, (answer) => answer.bodies.pop()],
+  'terminal codes in a reason': [/reason/, (answer) => (answer.header.slide_images = { status: 'unavailable', reason: '\u001b[2J', detail: '' })],
+  'slide pictures reported but missing': [/has no picture/, (answer) => (answer.header.slide_images = { status: 'rendered', widthPx: 1920, heightPx: 1080 })],
+  'an unknown status': [/status/, (answer) => (answer.header.status = 'fine')],
+  'another picture under a changed name': [/does not match its name/, (answer) => {
+    const picture = answer.bodies[1] as Uint8Array;
+    answer.bodies[1] = Buffer.concat([picture.subarray(0, -1), new Uint8Array([0x55])]);
+  }],
+  'a picture that claims another type': [/not of the type/, (answer) => changeDeck(answer, (deck) => (firstRaster(deck).media_type = 'text/html'))],
+  'a deck nested too deeply to write': [/nested too deeply/, (answer) => changeDeck(answer, (deck) => (deck.source.extra = JSON.parse('['.repeat(3000) + ']'.repeat(3000))))],
+  'left-out shapes that cannot be listed': [/expected array/, (answer) => changeDeck(answer, (deck) => (deck.source.skipped_shapes = 'none'))],
+  'a deck larger than allowed': [/too large/, (answer) => {
+    answer.bodies[0] = Buffer.alloc(50_000_001, ' ');
+    (answer.header.files[0] as { size: number }).size = 50_000_001;
+  }],
 };
 
 test('every changed answer is turned down', async (t) => {
   const bytes = await readFixtureDeck('groups-and-pictures');
   const goodAnswer = await askToRead(bytes);
-  for (const [name, change] of Object.entries(HOSTILE_ANSWERS)) {
+  for (const [name, [reason, change]] of Object.entries(HOSTILE_ANSWERS)) {
     await t.test(name, () => {
       const { header, body } = decodeMessage(goodAnswer);
       const answer: Answer = { header: header as Answer['header'], bodies: [] };
@@ -115,14 +127,14 @@ test('every changed answer is turned down', async (t) => {
       }
       change(answer);
       const changed = encodeMessage(answer.header as Parameters<typeof encodeMessage>[0], answer.bodies);
-      assert.throws(() => checkReadAnswer(changed, { bytes, filename: FILENAME }));
+      assert.throws(() => checkReadAnswer(changed, { bytes, filename: FILENAME }), reason);
     });
   }
 });
 
 test('an answer that is not a message at all is turned down', () => {
   const original = { bytes: new Uint8Array(), filename: FILENAME };
-  for (const text of ['', 'no newline', 'not json\n', 'null\n']) {
+  for (const text of ['', 'no newline', 'not json\n', 'null\n', `${' '.repeat(4_000_000)}{}\n`]) {
     assert.throws(() => checkReadAnswer(Buffer.from(text), original));
   }
 });

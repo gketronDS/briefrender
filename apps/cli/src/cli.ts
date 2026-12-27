@@ -14,6 +14,7 @@ import { printableSentence } from '../../../packages/contracts/src/printable-tex
 import { DeckReadError, OutputLinkError } from '../../media-executor/src/errors.ts';
 import { findOutsideLink, outsideLinkRefusal, writeFileAtomically } from '../../media-executor/src/job-files.ts';
 import { readUntrustedFile } from '../../media-executor/src/isolation/read-untrusted-file.ts';
+import type { UntrustedReadResult } from '../../media-executor/src/isolation/read-untrusted-file.ts';
 import { sniffDeckFormat } from '../../media-executor/src/sniff.ts';
 import type { SlideImagesResult } from '../../media-executor/src/slide-images.ts';
 import { BRIEF_USAGE_LINE, runBriefCommand } from './brief-command.ts';
@@ -22,8 +23,8 @@ import { COLLECT_USAGE_LINE, runCollectCommand } from './collect-command.ts';
 import { EDIT_USAGE_LINE, runEditCommand } from './edit-command.ts';
 import { INSPECT_USAGE_LINE, runInspectCommand } from './inspect-command.ts';
 import { PLAN_USAGE_LINE } from './plan-arguments.ts';
-import { runPlanCommand } from './plan-command.ts';
-import type { PlanEnvironment } from './plan-command.ts';
+import { interruptedExitCode, runPlanCommand } from './plan-command.ts';
+import type { InterruptSignal, PlanEnvironment } from './plan-command.ts';
 import { RENDER_USAGE_LINE, runRenderCommand } from './render-command.ts';
 import { SCRIPT_USAGE_LINE, runScriptCommand } from './script-command.ts';
 import { TRACKING_USAGE_LINE, runTrackingCommand } from './tracking-command.ts';
@@ -149,6 +150,35 @@ function describeSlideImages(slideImages: SlideImagesResult): string {
   return `Slide images: unavailable (${slideImages.reason}): ${printableSentence(slideImages.detail)}`;
 }
 
+// Ctrl-C must also stop the container, so the interruption is passed on to it.
+async function readIsolated(
+  deckBytes: Uint8Array,
+  filename: string,
+  options: { outputDir: string; renderSlideImages: boolean },
+  environment: PlanEnvironment,
+): Promise<UntrustedReadResult & { interruptedBy?: InterruptSignal }> {
+  const interruption = new AbortController();
+  let interruptedBy: InterruptSignal | undefined;
+  const stopListening = environment.onInterrupt?.((signal) => {
+    interruptedBy ??= signal;
+    interruption.abort();
+  });
+  try {
+    const image = environment.env.BRIEFRENDER_READER_IMAGE;
+    const read = await readUntrustedFile(deckBytes, filename, { ...options, image, signal: interruption.signal });
+    return interruptedBy === undefined ? read : { ...read, interruptedBy };
+  } finally {
+    stopListening?.();
+  }
+}
+
+function isolatedExitCode(read: { code: string; interruptedBy?: InterruptSignal }): number {
+  if (read.interruptedBy !== undefined) {
+    return interruptedExitCode(read.interruptedBy);
+  }
+  return read.code === 'unknown_format' ? EXIT_USAGE : EXIT_FAILED;
+}
+
 export async function runCli(argv: string[], io: CliIo, planEnvironment?: PlanEnvironment): Promise<number> {
   const environment = planEnvironment ?? NO_NETWORK_ENVIRONMENT;
   const commandArguments = argv.slice(1);
@@ -218,10 +248,10 @@ export async function runCli(argv: string[], io: CliIo, planEnvironment?: PlanEn
   const readOptions = { outputDir: args.outputDir, renderSlideImages: !args.skipSlideImages };
   try {
     if (args.isolated) {
-      const read = await readUntrustedFile(deckBytes, filename, { ...readOptions, image: environment.env.BRIEFRENDER_READER_IMAGE });
+      const read = await readIsolated(deckBytes, filename, readOptions, environment);
       if (read.status !== 'read') {
         io.stderr.write(`Cannot read deck: ${printableSentence(read.message)}\n`);
-        return read.code === 'unknown_format' ? EXIT_USAGE : EXIT_FAILED;
+        return isolatedExitCode(read);
       }
       result = read;
     } else {

@@ -70,7 +70,6 @@ jobs:
       - run: npm run test:demo
 
   # Tries to break out of the container that opens untrusted files (docs/untrusted-files.md).
-  # Every step is skipped while the repository has no Dockerfile for the app image.
   isolation:
     name: Untrusted files stay in their container
     runs-on: ubuntu-24.04
@@ -81,15 +80,14 @@ jobs:
           persist-credentials: false
 
       - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
-        if: hashFiles('infra/app-image/Dockerfile') != ''
         with:
           node-version: '24'
           cache: npm
 
-      - if: hashFiles('infra/app-image/Dockerfile') != ''
-        run: |
-          npm ci
-          docker build --file infra/app-image/Dockerfile --tag briefrender-app:local .
-          node --test apps/media-executor/src/isolation/real-container.test.ts
+      - run: npm ci
+
+      - run: docker build --file infra/app-image/Dockerfile --tag briefrender-app:local .
+
+      - run: node --test apps/media-executor/src/isolation/real-container.test.ts
         env:
           BRIEFRENDER_READER_IMAGE: briefrender-app:local

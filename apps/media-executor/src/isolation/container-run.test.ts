@@ -14,7 +14,7 @@ import { readUntrustedFile } from './read-untrusted-file.ts';
 async function runWithFakeDocker(folder: string, body: string, limits: Partial<ContainerTask> = {}): Promise<{ run: ContainerRun; calls: string[] }> {
   const docker = join(folder, 'docker');
   const log = join(folder, 'calls');
-  await writeFile(docker, `#!/bin/sh\necho "$@" >> '${log}'\nenv > '${folder}/environment'\nif [ "$1" = rm ]; then exit 0; fi\n${body}\n`);
+  await writeFile(docker, `#!/bin/sh\necho "$@" >> '${log}'\nenv > '${folder}/environment'\nif [ "$1" = ps ]; then echo "expired-one 1\nstill-at-work 99999999999"; exit 0; fi\nif [ "$1" = rm ]; then echo "$4"; exit 0; fi\n${body}\n`);
   await chmod(docker, 0o755);
   const task = { docker, image: 'an-image', command: ['true'], input: Buffer.from('in'), timeoutMs: 20_000, maxOutputBytes: 1000, ...limits };
   const run = await runInContainer(task);
@@ -57,13 +57,41 @@ test('a container that takes too long, or answers too much, is removed by its na
   await withTempDir(async (folder) => {
     const { run, calls } = await runWithFakeDocker(folder, 'exec sleep 60', { timeoutMs: 200 });
     assert.equal(run.outcome, 'timed_out');
-    const name = /--name=(\S+)/.exec(calls[0] ?? '')?.[1];
-    assert.equal(calls[1], `rm --force ${name}`);
+    const name = /--name=(\S+)/.exec(calls[2] ?? '')?.[1];
+    assert.equal(calls[3], `rm --force --volumes ${name}`);
   });
   await withTempDir(async (folder) => {
     const { run, calls } = await runWithFakeDocker(folder, 'exec cat /dev/zero');
     assert.equal(run.outcome, 'output_too_large');
-    assert.match(calls[1] ?? '', /^rm --force briefrender-read-/);
+    assert.match(calls[3] ?? '', /^rm --force --volumes briefrender-read-/);
+  });
+});
+
+test('a stopped run ends at once, also when something it started holds its output open', async () => {
+  await withTempDir(async (folder) => {
+    const startedAt = Date.now();
+    // Not `exec`: the sleep is a child of the script and keeps the pipes after the script is killed.
+    const { run } = await runWithFakeDocker(folder, 'sleep 30; true', { timeoutMs: 200 });
+    assert.equal(run.outcome, 'timed_out');
+    assert.ok(Date.now() - startedAt < 10_000);
+  });
+});
+
+test('an interruption stops the run', async () => {
+  await withTempDir(async (folder) => {
+    const { run, calls } = await runWithFakeDocker(folder, 'exec sleep 30', { signal: AbortSignal.timeout(300) });
+    assert.equal(run.outcome, 'interrupted');
+    assert.match(calls.at(-1) ?? '', /^rm --force --volumes briefrender-read-/);
+  });
+});
+
+test('a run first removes containers whose time is over, and no other', async () => {
+  await withTempDir(async (folder) => {
+    const { calls } = await runWithFakeDocker(folder, 'cat');
+    assert.match(calls[0] ?? '', /^ps /);
+    assert.equal(calls[1], 'rm --force --volumes expired-one');
+    assert.match(calls[2] ?? '', /^run /);
+    assert.equal(calls.length, 3);
   });
 });
 

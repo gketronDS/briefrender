@@ -73,7 +73,16 @@ test('code that never ends, floods the output or eats memory is stopped, and no 
   const flood = "const { writeSync } = await import('node:fs'); for (;;) try { writeSync(1, 'x'.repeat(65536)); } catch {}";
   assert.equal((await runHostileCode(flood)).outcome, 'output_too_large');
   const eatMemory = 'const kept = []; for (;;) kept.push(Buffer.alloc(100_000_000, 1));';
-  assert.equal((await runHostileCode(eatMemory)).outcome, 'failed');
+  // 137: killed by the memory limit.
+  const memoryRun = await runHostileCode(eatMemory);
+  assert.equal(memoryRun.outcome === 'failed' && memoryRun.exitCode, 137);
+  assert.equal(namesOfOurContainers(), '');
+});
+
+test('a container that is stopped while it is still being made is not left behind', options, async () => {
+  for (const timeoutMs of [30, 60, 100, 150, 250]) {
+    await runHostileCode('for (;;) {}', { timeoutMs });
+  }
   assert.equal(namesOfOurContainers(), '');
 });
 
