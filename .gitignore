@@ -9,6 +9,7 @@ redis-data/
 .ruff_cache/
 .ty_cache/
 node_modules/
+evaluation-results/
 apps/web/demo/media/
 
 .scene-batches.sqlite*

@@ -19,7 +19,7 @@ import type { CaseRun } from './run-dataset.ts';
 export const RESULTS_FORMAT = 'briefrender-evaluation-results/1';
 
 export const STAND_IN_NOTE =
-  'The stand-in checks the machinery, not quality. It writes filler from the slides, so its content checks often fail, and one that passes says nothing about a model.';
+  'The stand-in checks the machinery, not quality. It only reads the slides out, so whether a content check passes or fails here says nothing about a model.';
 
 const PROMPT_VERSIONS: Readonly<Record<string, string>> = {
   [CHART_ONELINER_PROMPT_ID]: CHART_ONELINER_PROMPT_VERSION,

@@ -1,0 +1,185 @@
+// The `evaluate` command: run a dataset of planning cases for free, preview what a real run
+// would cost, or copy the cases to the owner's own Langfuse. It has no way to spend money.
+import { mkdir, readdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import { parseArgs } from 'node:util';
+import { LONG_TEXT, printableLine, printableSentence, quoted } from '../../../packages/contracts/src/printable-text.ts';
+import { fileErrorCode } from '../../media-executor/src/brief-deck/safe-file.ts';
+import { writeFileAtomically } from '../../media-executor/src/job-files.ts';
+import { createFreeStandInGateway } from '../director/free-stand-in.ts';
+import { readTracingSettings } from '../gateway/langfuse-setup.ts';
+import { MACHINERY_CHECKS } from './checks.ts';
+import { loadDataset } from './load-dataset.ts';
+import type { Dataset } from './load-dataset.ts';
+import { previewDataset, previewLines } from './preview-dataset.ts';
+import { pushDataset } from './push-dataset.ts';
+import { resultLines, resultsJson } from './results.ts';
+import { runDataset } from './run-dataset.ts';
+import type { CaseRun } from './run-dataset.ts';
+
+export interface EvaluationIo {
+  stdout: { write(text: string): unknown };
+  stderr: { write(text: string): unknown };
+}
+
+// What the command may read from the outside world; tests pass their own.
+export interface EvaluationEnvironment {
+  env: Readonly<Record<string, string | undefined>>;
+  // Used by --push alone.
+  fetch: typeof fetch;
+  resultsFolder: string;
+  now: () => Date;
+}
+
+const USAGE_LINE = 'Usage: npm run evaluate -- <dataset name or folder> (--stand-in | --preview | --push)';
+const NO_PAID_MODE =
+  'There is no paid mode: evaluation runs must go through Message Batches after the owner approves the price, and that is not built.';
+
+const EXIT_OK = 0;
+const EXIT_FAILED = 1;
+const EXIT_USAGE = 2;
+
+// The datasets that belong to this repository, one folder each.
+const DATASETS_FOLDER = join(import.meta.dirname, 'datasets');
+const PLAIN_NAME = /^[a-z0-9][a-z0-9-]*$/;
+
+type Mode = 'stand-in' | 'preview' | 'push';
+
+// Flags someone may try in order to start a real run; `plan` has the first one.
+const PAID_FLAG = /^--(confirm-cost|paid|live|real)(=|$)/;
+
+function parseArguments(argv: string[]): { dataset: string; mode: Mode } | null {
+  const flag = { type: 'boolean' } as const;
+  let parsed;
+  try {
+    parsed = parseArgs({ args: argv, allowPositionals: true, options: { 'stand-in': flag, preview: flag, push: flag } });
+  } catch {
+    return null;
+  }
+  const [dataset] = parsed.positionals;
+  const modes = Object.keys(parsed.values) as Mode[];
+  const [mode] = modes;
+  if (parsed.positionals.length !== 1 || dataset === undefined || dataset.trim() === '' || modes.length !== 1 || mode === undefined) {
+    return null;
+  }
+  return { dataset, mode };
+}
+
+export async function runEvaluateCommand(argv: string[], io: EvaluationIo, environment: EvaluationEnvironment): Promise<number> {
+  if (argv.some((word) => PAID_FLAG.test(word))) {
+    io.stderr.write(`${NO_PAID_MODE}\n`);
+    return EXIT_USAGE;
+  }
+  const args = parseArguments(argv);
+  if (args === null) {
+    io.stderr.write(`${USAGE_LINE}\n`);
+    return EXIT_USAGE;
+  }
+
+  const folder = await datasetFolder(args.dataset);
+  if (folder === null) {
+    io.stderr.write(`There is no dataset called ${quoted(args.dataset)}. For a folder of your own, write its path, such as ./${printableLine(args.dataset)}.\n`);
+    return EXIT_FAILED;
+  }
+  const loading = await loadDataset(folder);
+  if (loading.status === 'refused') {
+    io.stderr.write(`Cannot use the dataset: ${loading.problems.length} problem(s) found. Nothing was run.\n`);
+    printLines(io.stderr, loading.problems.map((problem) => `  ${printableSentence(problem)}`));
+    return EXIT_FAILED;
+  }
+
+  switch (args.mode) {
+    case 'stand-in':
+      return runStandIn(loading.dataset, io, environment);
+    case 'preview':
+      return runPreview(loading.dataset, io);
+    case 'push':
+      return runPush(loading.dataset, io, environment);
+  }
+}
+
+// A plain name is a dataset of this repository; anything with a dot or a slash is a path.
+async function datasetFolder(dataset: string): Promise<string | null> {
+  if (!PLAIN_NAME.test(dataset)) {
+    return dataset;
+  }
+  const names = await readdir(DATASETS_FOLDER);
+  return names.includes(dataset) ? join(DATASETS_FOLDER, dataset) : null;
+}
+
+function printLines(stream: EvaluationIo['stdout'], lines: string[]): void {
+  for (const line of lines) {
+    stream.write(`${line}\n`);
+  }
+}
+
+// ── The three modes ──────────────────────────────────────────────────────────
+
+async function runStandIn(dataset: Dataset, io: EvaluationIo, environment: EvaluationEnvironment): Promise<number> {
+  const startedAt = environment.now();
+  const gateway = createFreeStandInGateway();
+  const runs = await runDataset(dataset, gateway);
+  printLines(io.stdout, resultLines(gateway.name, runs));
+
+  // The time in the name, so that no run replaces the results of an earlier one.
+  const time = startedAt.toISOString().replace(/[-:.]/g, '');
+  const { id, version } = dataset.manifest;
+  const path = join(environment.resultsFolder, `${id}-v${version}-${gateway.name}-${time}.json`);
+  const results = resultsJson(dataset, gateway.name, runs, startedAt);
+  try {
+    await mkdir(environment.resultsFolder, { recursive: true });
+    await writeFileAtomically(path, `${JSON.stringify(results, null, 2)}\n`);
+  } catch (error) {
+    const code = fileErrorCode(error);
+    if (code === null) throw error;
+    io.stderr.write(`Cannot write output: ${printableLine(path, LONG_TEXT)} (${code})\n`);
+    return EXIT_FAILED;
+  }
+  io.stdout.write(`Wrote ${printableLine(path, LONG_TEXT)}\n`);
+  return runs.every(machineryWorked) ? EXIT_OK : EXIT_FAILED;
+}
+
+// Failed content checks are expected of the stand-in, so they do not fail the command. A case
+// that could not run, or a plan that is broken, does.
+function machineryWorked({ outcome }: CaseRun): boolean {
+  if (outcome.status === 'could_not_run') {
+    return false;
+  }
+  const machineryChecks = outcome.checks.filter(({ check }) => (MACHINERY_CHECKS as readonly string[]).includes(check));
+  return machineryChecks.every((check) => check.outcome === 'passed');
+}
+
+async function runPreview(dataset: Dataset, io: EvaluationIo): Promise<number> {
+  const preview = await previewDataset(dataset.cases);
+  printLines(io.stdout, previewLines(preview));
+  return preview.cases.every((item) => item.status === 'previewed') ? EXIT_OK : EXIT_FAILED;
+}
+
+async function runPush(dataset: Dataset, io: EvaluationIo, environment: EvaluationEnvironment): Promise<number> {
+  const decision = readTracingSettings(environment.env);
+  if (decision.kind !== 'on') {
+    io.stderr.write(`${pushRefusal(decision)} Nothing was sent.\n`);
+    return EXIT_FAILED;
+  }
+  const { settings } = decision;
+  const outcome = await pushDataset(dataset, settings, environment.fetch);
+  if (outcome.status === 'failed') {
+    const progress = `${outcome.pushedCount} of ${dataset.cases.length} cases were pushed; pushing again is safe.`;
+    io.stderr.write(`${printableSentence(outcome.message)} ${progress}\n`);
+    return EXIT_FAILED;
+  }
+  const { id } = dataset.manifest;
+  io.stdout.write(`Pushed ${outcome.count} case(s) to the dataset "${id}" at ${printableLine(settings.baseUrl, LONG_TEXT)}. Pushing again changes them in place.\n`);
+  return EXIT_OK;
+}
+
+function pushRefusal(decision: Exclude<ReturnType<typeof readTracingSettings>, { kind: 'on' }>): string {
+  switch (decision.kind) {
+    case 'off':
+      return 'Tracking is turned off, and that also turns off pushing to Langfuse.';
+    case 'not-set-up':
+      return 'No Langfuse server is set up: LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY are not set. See docs/tracing-with-langfuse.md.';
+    case 'refused':
+      return decision.refusal.message;
+  }
+}
