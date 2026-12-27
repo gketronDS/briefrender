@@ -20,7 +20,7 @@ Turned off means that no Langfuse library is loaded, no connection is made and t
 
 `DO_NOT_TRACK=1`, a signal many programs share, also turns tracking off while it is set, whatever the file says. `status` tells you when that is the reason.
 
-If the settings file is damaged or may not be read, the run stops before anything is sent, with one sentence that names the file and the command that repairs it. It is never taken as on. Without a home folder (neither `HOME` nor `XDG_CONFIG_HOME` is set to a full path) there is no choice to read, so a run that would be recorded stops as well.
+If the settings file is damaged or may not be read, the run stops before anything is sent, with one sentence that names the file and the command that repairs it. It is never taken as on. Without a home folder (neither `HOME` nor `XDG_CONFIG_HOME` is set to a full path, or the folder that `HOME` names does not exist) there is no choice to read, so a run that would be recorded stops as well.
 
 Earlier versions had a `--no-tracking` flag and a `BRIEFRENDER_TRACKING` variable. Both are gone. A run that still gets the flag, or that finds the variable while tracking is on, stops and names the command above.
 

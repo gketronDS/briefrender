@@ -2,6 +2,7 @@
 // server of the test's own on this machine. Only the free stand-in is used.
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import http from 'node:http';
@@ -17,6 +18,7 @@ import { runPlanCommand } from './plan-command.ts';
 
 const MAIN = fileURLToPath(new URL('./main.ts', import.meta.url));
 const REFUSE_LANGFUSE = new URL('../../orchestrator/gateway/testing/refuse-langfuse.ts', import.meta.url).href;
+const NO_SUCH_FOLDER = join(tmpdir(), `briefrender-missing-${randomUUID()}`);
 const KEYS = { LANGFUSE_PUBLIC_KEY: 'public-not-real', LANGFUSE_SECRET_KEY: 'secret-not-real' };
 
 async function deckFolder(t: TestContext): Promise<string> {
@@ -121,6 +123,7 @@ for (const [name, settingsText, variables, sentence] of [
   ['a damaged settings file', '{"tracking": "off"', {}, /^Cannot tell whether you turned tracking off: .*settings\.json is not a JSON object\. .*npm run cli -- tracking off \(or on\)\n$/],
   ['the old BRIEFRENDER_TRACKING=off', undefined, { BRIEFRENDER_TRACKING: 'off' }, /^BRIEFRENDER_TRACKING is no longer used: .*npm run cli -- tracking off\n$/],
   ['no home folder', undefined, { HOME: '' }, /^Cannot tell whether you turned tracking off: neither HOME .*\n$/],
+  ['a home folder that does not exist', undefined, { HOME: NO_SUCH_FOLDER }, /^Cannot tell whether you turned tracking off: HOME names a folder that does not exist .*\n$/],
 ] as const) {
   test(`${name}: the run stops before anything is sent or written`, async (t) => {
     const folder = await deckFolder(t);
@@ -142,7 +145,7 @@ test('with nothing set up the plan is written, one line says nothing is recorded
   const server = await startServer(t);
 
   // An address alone is not a setup: without keys there is nobody to send to.
-  const environments: Record<string, string>[] = [{}, { LANGFUSE_BASE_URL: server.address }];
+  const environments: Record<string, string>[] = [{}, { HOME: NO_SUCH_FOLDER }, { LANGFUSE_BASE_URL: server.address }];
   for (const env of environments) {
     const run = await runWithoutLibraries([folder, '--stand-in'], env);
     assert.equal(run.exitCode, 0, run.stderr);

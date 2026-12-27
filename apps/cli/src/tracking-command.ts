@@ -3,8 +3,8 @@
 import { LONG_TEXT, printableLine } from '../../../packages/contracts/src/printable-text.ts';
 import type { CliIo } from './cli.ts';
 import type { PlanEnvironment } from './plan-command.ts';
-import { NO_HOME_PROBLEM, doNotTrackIsSet, readSettings, settingsPath, storeTrackingChoice } from './tracking-choice.ts';
-import type { TrackingWord } from './tracking-choice.ts';
+import { doNotTrackIsSet, findSettings, readSettings, storeTrackingChoice } from './tracking-choice.ts';
+import type { SettingsPlace, TrackingWord } from './tracking-choice.ts';
 
 export const TRACKING_USAGE_LINE = 'Usage: npm run cli -- tracking [on|off|status]';
 
@@ -25,28 +25,28 @@ export async function runTrackingCommand(argv: string[], io: CliIo, env: PlanEnv
     return EXIT_USAGE;
   }
 
-  const path = settingsPath(env);
+  const place = await findSettings(env);
   if (action !== 'status') {
-    const stored = await storeChoice(path, action, io);
+    const stored = await storeChoice(place, action, io);
     if (!stored) return EXIT_FAILED;
   }
-  const exitCode = await printStatus(path, doNotTrackIsSet(env), io);
+  const exitCode = await printStatus(place, doNotTrackIsSet(env), io);
   if (action === 'off') {
     io.stdout.write('What was recorded earlier is not deleted.\n');
   }
   return exitCode;
 }
 
-function printNoHome(io: CliIo): void {
-  io.stderr.write(`There is no place for your tracking choice: ${NO_HOME_PROBLEM}\n`);
+function printNoHome(problem: string, io: CliIo): void {
+  io.stderr.write(`There is no place for your tracking choice: ${problem}\n`);
 }
 
-async function storeChoice(path: string | null, choice: TrackingWord, io: CliIo): Promise<boolean> {
-  if (path === null) {
-    printNoHome(io);
+async function storeChoice(place: SettingsPlace, choice: TrackingWord, io: CliIo): Promise<boolean> {
+  if (place.kind === 'no-home') {
+    printNoHome(place.problem, io);
     return false;
   }
-  const result = await storeTrackingChoice(path, choice);
+  const result = await storeTrackingChoice(place.path, choice);
   if (!result.ok) {
     io.stderr.write(`${result.message}\n`);
     return false;
@@ -57,22 +57,22 @@ async function storeChoice(path: string | null, choice: TrackingWord, io: CliIo)
   return true;
 }
 
-async function printStatus(path: string | null, doNotTrack: boolean, io: CliIo): Promise<number> {
+async function printStatus(place: SettingsPlace, doNotTrack: boolean, io: CliIo): Promise<number> {
   if (doNotTrack) {
     io.stdout.write(`${DO_NOT_TRACK_LINE}\n`);
   }
-  if (path === null) {
-    printNoHome(io);
+  if (place.kind === 'no-home') {
+    printNoHome(place.problem, io);
     return EXIT_FAILED;
   }
-  const settings = await readSettings(path);
+  const settings = await readSettings(place.path);
   if (settings.kind === 'unusable') {
     io.stderr.write(`${settings.message}\n`);
     return EXIT_FAILED;
   }
 
   const { tracking } = settings;
-  const file = printableLine(path, LONG_TEXT);
+  const file = printableLine(place.path, LONG_TEXT);
   if (doNotTrack) {
     const storedLine =
       tracking === undefined

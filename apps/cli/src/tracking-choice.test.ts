@@ -164,3 +164,12 @@ test('without a home folder the choice is not known', async () => {
     message: 'Cannot tell whether you turned tracking off: neither HOME nor XDG_CONFIG_HOME names a folder by its full path. Set HOME and run again.',
   });
 });
+
+test('a home folder that does not exist is like no home folder', async (t) => {
+  const { env } = await emptyHome(t);
+  const missing = join(env.HOME!, 'missing');
+  const message = `Cannot tell whether you turned tracking off: HOME names a folder that does not exist (${missing}). Connect it, or set HOME to another folder, and run again.`;
+  assert.deepEqual(await readTrackingChoice({ HOME: missing }), { kind: 'no-home', message });
+  // The same folder for XDG_CONFIG_HOME is ordinary: nothing was chosen yet.
+  assert.deepEqual(await readTrackingChoice({ HOME: missing, XDG_CONFIG_HOME: missing }), { kind: 'on' });
+});

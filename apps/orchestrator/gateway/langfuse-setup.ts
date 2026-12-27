@@ -27,7 +27,7 @@ export type TrackingChoice =
   | { kind: 'off' }
   // A choice may be stored but cannot be read, so it must not be taken as "on".
   | { kind: 'unreadable'; message: string }
-  // No home folder is known, so there is no place to look for a choice.
+  // No home folder is known, or it does not exist, so there is no place to look for a choice.
   | { kind: 'no-home'; message: string };
 
 export type TracingRefusalCode =

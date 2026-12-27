@@ -43,7 +43,34 @@ export function settingsPath(env: Environment): string | null {
   return isAbsolute(home) ? join(home, '.config', 'briefrender', 'settings.json') : null;
 }
 
-export const NO_HOME_PROBLEM = 'neither HOME nor XDG_CONFIG_HOME names a folder by its full path. Set HOME and run again.';
+export type SettingsPlace = { kind: 'found'; path: string } | { kind: 'no-home'; problem: string };
+
+// Where the settings are, or why there is no place for them. A home folder that does not exist,
+// such as one on a disk that is not connected, may hold a choice that cannot be seen now.
+export async function findSettings(env: Environment): Promise<SettingsPlace> {
+  const path = settingsPath(env);
+  if (path === null) {
+    return { kind: 'no-home', problem: 'neither HOME nor XDG_CONFIG_HOME names a folder by its full path. Set HOME and run again.' };
+  }
+  const isInHome = !isAbsolute(env.XDG_CONFIG_HOME ?? '');
+  const home = env.HOME ?? '';
+  // A broken link is left to readSettings, which names it as the problem.
+  if (isInHome && (await isMissing(home)) && !(await isBehindBrokenLink(home))) {
+    const folder = printableLine(home, LONG_TEXT);
+    return { kind: 'no-home', problem: `HOME names a folder that does not exist (${folder}). Connect it, or set HOME to another folder, and run again.` };
+  }
+  return { kind: 'found', path };
+}
+
+async function isMissing(path: string): Promise<boolean> {
+  try {
+    await stat(path);
+    return false;
+  } catch (error) {
+    // Any other problem, such as no permission, is met again when the file is read.
+    return fileSystemError(error)?.code === 'ENOENT';
+  }
+}
 
 // ── Reading ──────────────────────────────────────────────────────────────────
 
@@ -56,15 +83,17 @@ export function doNotTrackIsSet(env: Environment): boolean {
   return !NOT_TRUE_SPELLINGS.includes(value);
 }
 
+// On a hosted service this file would decide for every customer at once, so there an account
+// setting must replace it.
 export async function readTrackingChoice(env: Environment): Promise<TrackingChoice> {
   if (doNotTrackIsSet(env)) {
     return { kind: 'off' };
   }
-  const path = settingsPath(env);
-  if (path === null) {
-    return { kind: 'no-home', message: `Cannot tell whether you turned tracking off: ${NO_HOME_PROBLEM}` };
+  const place = await findSettings(env);
+  if (place.kind === 'no-home') {
+    return { kind: 'no-home', message: `Cannot tell whether you turned tracking off: ${place.problem}` };
   }
-  const settings = await readSettings(path);
+  const settings = await readSettings(place.path);
   if (settings.kind === 'unusable') {
     return { kind: 'unreadable', message: settings.message };
   }

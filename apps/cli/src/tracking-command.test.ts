@@ -1,5 +1,6 @@
 // The `tracking` command. Every test names its own home folder.
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -78,6 +79,19 @@ test('without a home folder there is no place for a choice', async () => {
     assert.deepEqual(await runTracking(args, {}), { exitCode: 1, stdout: '', stderr: `There is no place for your tracking choice: ${noHome}` });
   }
   assert.equal((await runTracking([], { DO_NOT_TRACK: '1' })).stdout, DO_NOT_TRACK_LINE);
+});
+
+test('a home folder that does not exist gets no choice, and is not made', async (t) => {
+  const { env } = await emptyHome(t);
+  const missing = join(env.HOME, 'missing');
+  const problem = `HOME names a folder that does not exist (${missing}). Connect it, or set HOME to another folder, and run again.\n`;
+  for (const args of [['status'], ['off'], ['on']]) {
+    assert.deepEqual(await runTracking(args, { HOME: missing }), { exitCode: 1, stdout: '', stderr: `There is no place for your tracking choice: ${problem}` });
+  }
+  assert.equal(existsSync(missing), false);
+  // A missing XDG_CONFIG_HOME folder is made.
+  assert.equal((await runTracking(['off'], { ...env, XDG_CONFIG_HOME: missing })).exitCode, 0);
+  assert.equal(existsSync(join(missing, 'briefrender', 'settings.json')), true);
 });
 
 test('a choice that cannot be stored exits 1 and does not say that tracking is off', async (t) => {
