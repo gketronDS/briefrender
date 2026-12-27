@@ -21,6 +21,15 @@ export interface LangfuseSettings {
   includeContent: boolean;
 }
 
+// What the person decided about tracking. apps/cli/src/tracking-choice.ts finds it out.
+export type TrackingChoice =
+  | { kind: 'on' }
+  | { kind: 'off' }
+  // A choice may be stored but cannot be read, so it must not be taken as "on".
+  | { kind: 'unreadable'; message: string }
+  // No home folder is known, so there is no place to look for a choice.
+  | { kind: 'no-home'; message: string };
+
 export type TracingRefusalCode =
   | 'unknown_tracking_value'
   | 'base_url_invalid'

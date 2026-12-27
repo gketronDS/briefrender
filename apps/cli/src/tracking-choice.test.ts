@@ -1,0 +1,155 @@
+// Reading and writing the one tracking choice. Every test names its own folder; none looks at
+// the real home folder.
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { test } from 'node:test';
+import type { TestContext } from 'node:test';
+import { MAX_SETTINGS_BYTES, readTrackingChoice, settingsPath, storeTrackingChoice } from './tracking-choice.ts';
+
+async function emptyHome(t: TestContext): Promise<{ env: Record<string, string>; path: string }> {
+  const home = await mkdtemp(join(tmpdir(), 'briefrender-tracking-choice-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  return { env: { HOME: home }, path: join(home, '.config', 'briefrender', 'settings.json') };
+}
+
+async function homeWithSettings(t: TestContext, content: string | Uint8Array) {
+  const home = await emptyHome(t);
+  await mkdir(dirname(home.path), { recursive: true });
+  await writeFile(home.path, content);
+  return home;
+}
+
+test('the settings are in XDG_CONFIG_HOME, or else in .config of the home folder', () => {
+  assert.equal(settingsPath({ XDG_CONFIG_HOME: '/config', HOME: '/home' }), '/config/briefrender/settings.json');
+  // The rule for XDG_CONFIG_HOME says that a path that is not absolute is ignored.
+  for (const notUsed of [undefined, '', 'relative', './config']) {
+    assert.equal(settingsPath({ XDG_CONFIG_HOME: notUsed, HOME: '/home' }), '/home/.config/briefrender/settings.json');
+  }
+  for (const home of [undefined, '', 'relative']) {
+    assert.equal(settingsPath({ HOME: home }), null);
+  }
+});
+
+test('with no file, or no choice in it, tracking is on', async (t) => {
+  assert.deepEqual(await readTrackingChoice((await emptyHome(t)).env), { kind: 'on' });
+  assert.deepEqual(await readTrackingChoice((await homeWithSettings(t, '{"other": 1}')).env), { kind: 'on' });
+});
+
+test('a stored choice is read back, and the file is private to the user', async (t) => {
+  const { env, path } = await emptyHome(t);
+  for (const word of ['off', 'on'] as const) {
+    assert.deepEqual(await storeTrackingChoice(path, word), { ok: true, replacedUnusableFile: false });
+    assert.deepEqual(await readTrackingChoice(env), { kind: word });
+    assert.deepEqual(await readdir(dirname(path)), ['settings.json']);
+  }
+  assert.equal((await stat(path)).mode & 0o777, 0o600);
+  assert.equal((await stat(dirname(path))).mode & 0o777, 0o700);
+});
+
+test('storing a choice keeps the other fields, and makes an open file private', async (t) => {
+  const { path } = await homeWithSettings(t, '{"theme": {"name": "dark"}, "tracking": "on"}');
+  await chmod(path, 0o644);
+  await storeTrackingChoice(path, 'off');
+  assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), { theme: { name: 'dark' }, tracking: 'off' });
+  assert.equal((await stat(path)).mode & 0o777, 0o600);
+});
+
+test('DO_NOT_TRACK means off, whatever is stored and also when that cannot be read', async (t) => {
+  const { env } = await homeWithSettings(t, '{"tracking": "on"}');
+  const damaged = await homeWithSettings(t, 'not JSON');
+  for (const value of ['1', 'true', 'yes', 'anything']) {
+    assert.deepEqual(await readTrackingChoice({ ...env, DO_NOT_TRACK: value }), { kind: 'off' }, value);
+    assert.deepEqual(await readTrackingChoice({ ...damaged.env, DO_NOT_TRACK: value }), { kind: 'off' }, value);
+    assert.deepEqual(await readTrackingChoice({ DO_NOT_TRACK: value }), { kind: 'off' }, value);
+  }
+  for (const value of ['', '0', 'false', 'No', ' off ']) {
+    assert.deepEqual(await readTrackingChoice({ ...env, DO_NOT_TRACK: value }), { kind: 'on' }, value);
+  }
+});
+
+const UNUSABLE_CONTENT: [string, string | Uint8Array, string][] = [
+  ['an empty file', '', 'is not a JSON object'],
+  ['half a file', '{"tracking": "of', 'is not a JSON object'],
+  ['a list', '["off"]', 'is not a JSON object'],
+  ['bytes that are not UTF-8', new Uint8Array([0x22, 0xff, 0x22]), 'is not a JSON object'],
+  ['another word', '{"tracking": "offf"}', 'has a "tracking" that is neither "on" nor "off"'],
+  ['another type', '{"tracking": false}', 'has a "tracking" that is neither "on" nor "off"'],
+  ['a file that is too large', `{"tracking": "on"${' '.repeat(MAX_SETTINGS_BYTES)}}`, 'is larger than 10 KB'],
+];
+for (const [name, content, problem] of UNUSABLE_CONTENT) {
+  test(`${name} is never taken as on, and storing a choice repairs it`, async (t) => {
+    const { env, path } = await homeWithSettings(t, content);
+    assert.deepEqual(await readTrackingChoice(env), {
+      kind: 'unreadable',
+      message: `Cannot tell whether you turned tracking off: ${path} ${problem}. To write it again, run: npm run cli -- tracking off (or on)`,
+    });
+    assert.deepEqual(await storeTrackingChoice(path, 'off'), { ok: true, replacedUnusableFile: true });
+    assert.deepEqual(await readTrackingChoice(env), { kind: 'off' });
+  });
+}
+
+test('repairing a wrong "tracking" keeps the other fields', async (t) => {
+  const { path } = await homeWithSettings(t, '{"tracking": "offf", "theme": "dark"}');
+  await storeTrackingChoice(path, 'off');
+  assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), { tracking: 'off', theme: 'dark' });
+});
+
+test('a file that may not be read is never taken as on', { skip: process.getuid?.() === 0 && 'root may read every file' }, async (t) => {
+  const { env, path } = await homeWithSettings(t, '{"tracking": "off"}');
+  await chmod(path, 0o000);
+  const choice = await readTrackingChoice(env);
+  assert.ok(choice.kind === 'unreadable' && choice.message.includes(`${path} cannot be read (EACCES)`));
+});
+
+test('a link to nothing is not the same as no file', async (t) => {
+  const { env, path } = await emptyHome(t);
+  const configFolder = dirname(dirname(path));
+  // The file, its folder, or the whole configuration folder may be kept somewhere else.
+  for (const linkPath of [configFolder, dirname(path), path]) {
+    await mkdir(dirname(linkPath), { recursive: true });
+    await symlink(join(env.HOME!, 'gone'), linkPath);
+    const choice = await readTrackingChoice(env);
+    assert.ok(choice.kind === 'unreadable' && choice.message.includes('a link that leads nowhere'), linkPath);
+    await rm(linkPath);
+  }
+});
+
+test('a pipe in the place of the file does not hold up the command', async (t) => {
+  const { env, path } = await emptyHome(t);
+  await mkdir(dirname(path), { recursive: true });
+  execFileSync('mkfifo', [path]);
+  const choice = await readTrackingChoice(env);
+  assert.ok(choice.kind === 'unreadable' && choice.message.includes(`${path} is not an ordinary file`));
+});
+
+test('a link is read through, but replaced when a choice is stored', async (t) => {
+  const { env, path } = await emptyHome(t);
+  const elsewhere = join(env.HOME!, 'elsewhere.json');
+  await writeFile(elsewhere, '{"tracking": "off"}');
+  await mkdir(dirname(path), { recursive: true });
+  await symlink(elsewhere, path);
+  assert.deepEqual(await readTrackingChoice(env), { kind: 'off' });
+  await storeTrackingChoice(path, 'on');
+  assert.deepEqual(await readTrackingChoice(env), { kind: 'on' });
+  assert.equal(await readFile(elsewhere, 'utf8'), '{"tracking": "off"}');
+});
+
+test('a choice that cannot be stored gives one sentence, and leaves no half-written file', async (t) => {
+  const { path } = await emptyHome(t);
+  await mkdir(path, { recursive: true });
+  assert.deepEqual(await storeTrackingChoice(path, 'off'), {
+    ok: false,
+    message: `Cannot write ${path} (EISDIR). Your choice was not stored.`,
+  });
+  assert.deepEqual(await readdir(dirname(path)), ['settings.json']);
+});
+
+test('without a home folder the choice is not known', async () => {
+  assert.deepEqual(await readTrackingChoice({}), {
+    kind: 'no-home',
+    message: 'Cannot tell whether you turned tracking off: neither HOME nor XDG_CONFIG_HOME names a folder by its full path. Set HOME and run again.',
+  });
+});
