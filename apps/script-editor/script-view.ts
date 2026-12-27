@@ -25,6 +25,7 @@ import { NOT_CHECKED, sceneCheckView } from './scene-check.ts';
 import { sourceReader } from './scene-sources.ts';
 import type { SceneCheckView, SceneView, ScriptView, VoiceSetupView } from './script-types.ts';
 import { slideReader } from './slide-view.ts';
+import { canRecord, takeReader } from './take-views.ts';
 
 export type VoiceSetup = Pick<VoiceSetupView, 'hasKey' | 'freeDrivers'>;
 
@@ -105,6 +106,7 @@ export async function readScriptView(folder: string, files: JobFileList, setup: 
   const slideOf = slideReader({ deck, pictureSizes: pictures.sizes, files });
   const sourcesOf = sourceReader(deck);
   const planAudio = await readPlanAudio(folder, plan, files);
+  const takesOf = await takeReader(folder, files);
   const check = await readCheck(plan, deck);
 
   const forPage = sentencesForPage(plan.scenes.map((scene) => scene.id));
@@ -112,6 +114,7 @@ export async function readScriptView(folder: string, files: JobFileList, setup: 
   for (const scene of plan.scenes) {
     const unit = units.get(scene.source_unit_id);
     const audio = await planAudio.audioOf(scene);
+    const entry = planAudio.entries.find((one) => one.scene_id === scene.id);
     scenes.push({
       id: scene.id,
       shownId: printableSentence(scene.id),
@@ -122,6 +125,8 @@ export async function readScriptView(folder: string, files: JobFileList, setup: 
       length: lengthOf(scene, audio.clip),
       sources: await sourcesOf(scene),
       audio: { ...audio.view, message: forPage(audio.view.message) },
+      takes: await takesOf(scene, entry, audio.clip !== undefined),
+      canRecord: canRecord(scene, plan),
       check: check.viewOf(scene.id),
     });
   }

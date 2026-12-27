@@ -56,6 +56,20 @@ export interface AudioView {
   clip: { url: string; seconds: number; madeBy: string } | null;
 }
 
+// One recording of a scene. Every take is kept; at most one is the scene's audio.
+export interface TakeView {
+  // 1, 2, 3 ... within the scene; never used again for another recording.
+  number: number;
+  url: string;
+  seconds: number;
+  // Whether the scene's recording in the voice folder is this take and voice.json names it.
+  inUse: boolean;
+  // False when the scene's saved words have changed since the take was recorded.
+  forTheseWords: boolean;
+  // 'recorded' on the page, or 'added': a file the person had put in the voice folder.
+  origin: 'recorded' | 'added';
+}
+
 export interface SceneCheckView {
   // 'not_compared' must never look like a good result.
   result: 'not_checked' | 'not_compared' | 'problem' | 'nothing_found';
@@ -76,6 +90,10 @@ export interface SceneView {
   length: { seconds: number; from: 'plan' | 'audio' } | null;
   sources: SourcesView;
   audio: AudioView;
+  // Newest first.
+  takes: TakeView[];
+  // False for a scene without words, or with an id that cannot be a file name.
+  canRecord: boolean;
   check: SceneCheckView;
 }
 
@@ -132,6 +150,20 @@ export interface FreeVoiceRequest {
   driver: 'say' | 'silence';
 }
 
+// A recording itself is sent as it is, to /api/take, with the scene and the plan in headers.
+export interface TakeChoiceRequest {
+  base_fingerprint: string;
+  scene_id: string;
+  take: number;
+  // Whether the take may be used although the scene's words have changed since.
+  accept_other_words: boolean;
+}
+
+export interface TakeClearRequest {
+  base_fingerprint: string;
+  scene_id: string;
+}
+
 // ── Replies ──────────────────────────────────────────────────────────────────
 
 // 'conflict': plan.json is not the plan the page was loaded with. 'busy': other work is running.
@@ -142,6 +174,8 @@ export interface Refusal {
 }
 
 export type ViewReply = { ok: true; view: ScriptView; notes: string[] } | Refusal;
+
+export type TakeSavedReply = { ok: true; take: number; view: ScriptView; notes: string[] } | Refusal;
 
 export type VoicePreviewReply =
   | { ok: true; kind: 'preview'; lines: string[]; sceneCount: number; maxCost: string; digest: string }
