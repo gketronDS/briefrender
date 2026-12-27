@@ -36,12 +36,12 @@ For each step: its name, its times, the error code if it failed, LangGraph's own
 | --- | --- |
 | annotate | `units`, `elements`, `annotated_elements` (those that got evidence or an analysis), `featurable_elements` |
 | outline | `scenes`, `dropped_units`, `featured_elements`, `requested_scenes` (how many the model asked for, before the rules changed the list) |
-| narrate | `scenes`, `words`, `cited_evidence_spans`, `retried_scenes`, `scenes_with_dropped_citations` (those that still cited unknown evidence after the retry) |
+| narrate | `scenes`, `words`, `cited_evidence_spans`, `retried_scenes`, `scenes_with_dropped_citations` (those that still cited unknown evidence after the retry). `words` is counted before assemble, which may shorten the text, so the plan can hold fewer |
 | assemble | `scenes`, `total_duration_seconds`, `notes` |
 
 They are metadata of the step in Langfuse, so you can filter by them. A step that failed or was interrupted has none.
 
-On every record of a run: the environment, `stand-in` or `paid`, and a session id, which groups the runs of one output folder. The id is random and says nothing about the deck, the folder or you. The first recorded run writes it to `trace-session.json` in the output folder; a run that is not recorded writes no such file. Delete the file to start a new session. If it is damaged, is a link or cannot be written, the run goes on with an id of its own.
+On every record of a run: the environment, `stand-in` or `paid`, and a session id, which groups the runs of one output folder. The id is random and says nothing about the deck, the folder or you. The first recorded run writes it to `trace-session.json` in the output folder; a run that is not recorded writes no such file. A copy of the folder has the same id, so its runs are grouped with those of the original. Delete the file to start a new session. If it is damaged, is a link or cannot be written, the run goes on with an id of its own.
 
 Each record also names the program (`briefrender`) and the tracing libraries with their versions.
 
@@ -54,6 +54,7 @@ A reply from the cache is shown with the tokens it used when it was first fetche
 - The name or path of the output folder.
 - Error messages. Only the code is sent, because a message can quote the deck.
 - Your model provider's key.
+- Text from variables meant for other programs' traces, such as `LANGFUSE_RELEASE`, `LANGFUSE_TRACING_ENVIRONMENT` and `OTEL_RESOURCE_ATTRIBUTES`. They are ignored.
 
 With `BRIEFRENDER_TRACE_CONTENT=1` each request's full prompt and reply are recorded as well. The prompts contain the deck's text, so everyone who can open the Langfuse project can then read the deck. The steps never carry text; look at the requests under them.
 
