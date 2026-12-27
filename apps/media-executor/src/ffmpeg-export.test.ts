@@ -282,6 +282,22 @@ test('a video that does not match the manifest is not kept', async () => {
   assert.ok(!(await readdir(folder)).includes('video.mp4'));
 });
 
+// Without the tags a player guesses the colour rule, and may guess the wrong one.
+test('a video without the colour tags is not kept', async () => {
+  const folder = await copyOfJob();
+  const black = `color=black:s=${SIZE.width}x${SIZE.height}:r=30`;
+  const writeUntagged = `exec "$REAL" -nostdin -loglevel error -y -f lavfi -i ${black} -frames:v 240 -c:v libx264 -preset ultrafast -pix_fmt yuv420p -f mp4 "file:$last"`;
+  await withFake(writeUntagged, async (options) => {
+    const result = await exportVideo(request(folder, plainManifest), options);
+    assert.deepStrictEqual(result, {
+      status: 'failed',
+      code: 'output_check_failed',
+      message: 'The exported video has the colour tags unknown unknown unknown unknown, where the manifest asks for the colour tags tv bt709 bt709 bt709, so it was not kept.',
+    });
+  });
+  assert.ok(!(await readdir(folder)).includes('video.mp4'));
+});
+
 test('a picture symlinked outside the job folder is refused', async () => {
   const folder = await copyOfJob();
   const outside = await mkdtemp(join(scratch, 'outside-'));
