@@ -278,6 +278,18 @@ describe('npm run try', { concurrency: 4 }, () => {
     });
   }
 
+  test('Ctrl-C ends an install, which is then repeated at the next start', async (t) => {
+    const world = await makeWorld(t);
+    await writeFile(join(world.folder, 'install-hangs'), '');
+    const loop = world.start();
+    await until('an install', async () => (await world.installCount()) === 1);
+    assert.equal(await loop.stop(), 0);
+    await rm(join(world.folder, 'install-hangs'));
+    world.start();
+    await world.pageIs('v1');
+    assert.equal(await world.installCount(), 2);
+  });
+
   test('a page that takes long to end is waited for; a second Ctrl-C ends at once', async (t) => {
     const world = await makeWorld(t);
     const slowPage = pageCode('slow').replace("process.on('SIGTERM', () => process.exit(0))", "process.on('SIGTERM', () => {})");

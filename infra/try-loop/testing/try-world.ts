@@ -45,7 +45,7 @@ server.listen(Number(port), '127.0.0.1', () => console.log('page ${version} at h
 }
 
 // Stands in for npm: writes down each run, and fails while the job folder's parent has the file
-// `install-fails`.
+// `install-fails`, and never ends while it has the file `install-hangs`.
 function installCode(world: string): string {
   return `
 const { appendFileSync, existsSync, mkdirSync, rmSync } = require('node:fs');
@@ -53,6 +53,7 @@ appendFileSync(${JSON.stringify(join(world, 'installs.log'))}, 'install\\n');
 rmSync('node_modules', { recursive: true, force: true });
 mkdirSync('node_modules');
 if (existsSync(${JSON.stringify(join(world, 'install-fails'))})) process.exit(1);
+if (existsSync(${JSON.stringify(join(world, 'install-hangs'))})) setInterval(() => {}, 1000);
 `;
 }
 

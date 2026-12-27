@@ -189,6 +189,9 @@ class TryLoop {
       this.options.say('Nothing is in the way of the update any more.');
     }
 
+    if (this.page?.isRunning()) {
+      this.options.say(`Version ${target.slice(0, 7)} has arrived; restarting the page.`);
+    }
     await this.endPage();
     if (stop.aborted) {
       return;
