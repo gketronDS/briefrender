@@ -1,4 +1,5 @@
-// The projects of a workspace, without their texts.
+// The projects of a workspace, and the versions of one project, without their texts.
+import { isUuid } from '../db/run-mutation.ts';
 import type { Principal } from '../ports.ts';
 import type { ProjectServices } from './project-services.ts';
 
@@ -12,6 +13,15 @@ export interface ProjectSummary {
   totalSeconds: number | null;
   // Whether the uploaded PowerPoint file is kept.
   hasOriginal: boolean;
+}
+
+export interface VersionSummary {
+  number: number;
+  id: string;
+  reason: string;
+  changedPaths: string[];
+  actor: string;
+  createdAt: Date;
 }
 
 const LARGEST_PAGE = 100;
@@ -47,6 +57,19 @@ export function listProjects(services: ProjectServices, principal: Principal, pa
      CROSS JOIN LATERAL (SELECT ${READABLE_PLAN} AS body) AS plan
      ORDER BY page.updated_at DESC, page.id`,
     [principal.workspaceId, limit, offset],
+  ));
+}
+
+// In order, from version 1. Every project has a version, so an empty list means that there is no
+// such project in this workspace.
+export async function listVersions(services: ProjectServices, principal: Principal, projectId: string): Promise<VersionSummary[]> {
+  if (!isUuid(projectId)) {
+    return [];
+  }
+  return services.database.readSnapshot((sql) => sql.query<VersionSummary>(
+    `SELECT number, id, reason, changed_paths AS "changedPaths", actor, created_at AS "createdAt"
+     FROM project_versions WHERE workspace_id = $1 AND project_id = $2 ORDER BY number`,
+    [principal.workspaceId, projectId],
   ));
 }
 

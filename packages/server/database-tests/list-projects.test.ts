@@ -5,7 +5,7 @@ import { LOCAL_PRINCIPAL } from '../src/ports.ts';
 import type { Principal } from '../src/ports.ts';
 import { createProject } from '../src/projects/create-project.ts';
 import type { NewProject } from '../src/projects/create-project.ts';
-import { listProjects } from '../src/projects/list-projects.ts';
+import { listProjects, listVersions } from '../src/projects/list-projects.ts';
 import type { ProjectServices } from '../src/projects/project-services.ts';
 import { saveVersion } from '../src/projects/save-version.ts';
 import type { VersionRef } from '../src/projects/version-ref.ts';
@@ -102,8 +102,23 @@ test('a page has at most 100 projects and starts where it is asked to', async ()
   assert.deepEqual(await names(2.5, NaN), ['p103', 'p102']);
 });
 
-test("another workspace's projects are absent", async () => {
-  await create('Private');
+test('versions come in order with what changed', async () => {
+  const first = await create('History');
+  const second = await save(first, { outline: 'Second' });
+  const versions = await listVersions(services, principal, first.projectId);
+  assert.deepEqual(versions.map(({ createdAt, ...version }) => version), [
+    { number: 1, id: first.versionId, reason: 'created', changedPaths: [], actor: 'local' },
+    { number: 2, id: second.versionId, reason: 'saved', changedPaths: ['/outline'], actor: 'local' },
+  ]);
+  assert.ok(versions[0].createdAt < versions[1].createdAt);
+});
+
+test("another workspace's projects are absent, and its versions are those of an unknown id", async () => {
+  const { projectId } = await create('Private');
   const stranger = { ...principal, workspaceId: randomUUID() };
   assert.deepEqual(await listProjects(services, stranger, { limit: 100, offset: 0 }), []);
+  assert.deepEqual(await listVersions(services, stranger, projectId), []);
+  for (const unknownId of [randomUUID(), 'not-an-id']) {
+    assert.deepEqual(await listVersions(services, principal, unknownId), []);
+  }
 });
