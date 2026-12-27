@@ -25,9 +25,16 @@ export function comparablePath(path: string): string {
 }
 
 // 'a' and 'a/b' for 'a/b/c.wav'.
-export function foldersOf(path: string): string[] {
+function foldersOf(path: string): string[] {
   const names = path.split('/').slice(0, -1);
   return names.map((_, index) => names.slice(0, index + 1).join('/'));
+}
+
+// Those of `files` that can be written out beside files with the paths `written`, on any disk.
+export function filesBeside<File extends { path: string }>(files: readonly File[], written: readonly string[]): File[] {
+  const comparable = written.map(comparablePath);
+  const takenPlaces = new Set([...comparable, ...comparable.flatMap(foldersOf)]);
+  return files.filter((file) => !takenPlaces.has(comparablePath(file.path)));
 }
 
 // Two of these files that not every disk can hold beside each other: a Mac takes them for one
