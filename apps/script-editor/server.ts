@@ -14,6 +14,7 @@ import type { InterruptSignal } from '../cli/src/plan-command.ts';
 import { fileSystemError } from '../cli/src/plan-files.ts';
 import type { VoiceEnvironment } from '../cli/src/voice-elevenlabs.ts';
 import { createJobFileList } from './job-file-list.ts';
+import { findOtherJob } from './job-id.ts';
 import { loadPageFiles } from './page-files.ts';
 import { sentencesForPage } from './page-sentences.ts';
 import { checkNarration, refusal, saveNarration } from './plan-actions.ts';
@@ -256,6 +257,10 @@ export async function startScriptServer(options: ScriptServerOptions): Promise<S
     const problem = findChangeProblem(request, host, token, isRecording ? RECORDING_TYPES : JSON_TYPES);
     if (problem !== null) {
       return sendRefusal(response, problem.status, problem.message);
+    }
+    const otherJob = findOtherJob(request, folder);
+    if (otherJob !== null) {
+      return sendRefusal(response, 422, otherJob);
     }
     if (isRecording) {
       return keepRecording(request, response);

@@ -107,6 +107,31 @@ test('a recording that cannot be used is refused in words, and nothing is kept',
   assert.deepEqual(await uploadsLeft(), []);
 });
 
+test('a page of another job folder changes nothing here, also when the folder is an equal copy', async (t) => {
+  const folder = await freshJob();
+  const copy = await freshJob();
+  const [first, other] = [await openEditor(t, folder), await openEditor(t, copy)];
+  const { jobId, fingerprint } = await first.view();
+  const otherView = await other.view();
+  assert.equal(otherView.fingerprint, fingerprint);
+  assert.notEqual(otherView.jobId, jobId);
+  // The same folder has the same id after a restart, whatever way leads to it.
+  const link = join(scratch, 'link-to-the-first');
+  await symlink(folder, link);
+  assert.equal((await (await openEditor(t, link)).view()).jobId, jobId);
+
+  const before = await namesIn(copy);
+  const refused = await other.record('scn_01', webm, { 'x-script-job': jobId });
+  assert.equal(refused.status, 422);
+  assert.match(messagesOf(refused), /now works on another job folder.*nothing was changed/);
+  const headers = { origin: other.origin, 'x-script-token': other.token, 'content-type': 'application/json', 'x-script-job': jobId };
+  const save = JSON.stringify(saveBody(otherView, { scn_01: 'Words for the first folder.' }));
+  assert.equal((await other.send('POST', '/api/save', headers, save)).status, 422);
+  assert.deepEqual(await namesIn(copy), before);
+  assert.equal((await other.view()).fingerprint, fingerprint);
+  assert.equal((await other.record('scn_01', webm, { 'x-script-job': otherView.jobId })).status, 200);
+});
+
 test('an upload that breaks off saves nothing, and the editor goes on', async (t) => {
   const folder = await freshJob();
   const editor = await openEditor(t, folder, { uploadsFolder });
