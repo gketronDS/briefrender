@@ -16,6 +16,7 @@ export interface RecordingTools {
 export type ConvertedRecording = { durationMs: number; mayBeDamaged: boolean } | { problem: string };
 
 const CONVERT_TIMEOUT_MS = 60_000;
+const VERSION_TIMEOUT_MS = 10_000;
 const MIN_RECORDING_MS = 300;
 // Bounds the WAV to 13 MB, whatever the recording holds. The seconds above the limit let
 // measureClip tell a recording that is a little too long from one that goes on and on.
@@ -33,14 +34,35 @@ function convertArgs(recordingPath: string, demuxer: RecordingDemuxer, wavPath: 
   ];
 }
 
+// The end of every sentence about a failure that is not the recording's: it must not be thrown away.
+const MAY_BE_FINE = 'so nothing was saved. The recording itself may be fine: keep it';
+
+// What FFmpeg prints when it cannot read what it was given, or finds no sound in it.
+const BAD_RECORDING = /Invalid data found when processing input|Error opening input: End of file|matches no streams/;
+const DISK_FULL = /No space left on device|Disk quota exceeded/;
+
 const UNREADABLE = 'The recording could not be read as sound, so nothing was saved. Record the scene again.';
 
-function conversionProblem(run: Exclude<ProgramRun, { outcome: 'finished' }>): string {
+// FFmpeg can be there and still not run, for example when a library that it needs is gone.
+async function ffmpegRuns(ffmpeg: string): Promise<boolean> {
+  return (await runNativeProgram(ffmpeg, ['-version'], { timeoutMs: VERSION_TIMEOUT_MS })).outcome === 'finished';
+}
+
+// The recording is blamed only when FFmpeg works and says that it cannot read it: on that word a
+// person throws a take away.
+async function exitProblem(stderr: string, ffmpeg: string): Promise<string> {
+  if (!(await ffmpegRuns(ffmpeg))) {
+    return `FFmpeg does not work on this computer, ${MAY_BE_FINE}, install FFmpeg again, and try once more.`;
+  }
+  return BAD_RECORDING.test(stderr) ? UNREADABLE : `FFmpeg could not convert the recording, ${MAY_BE_FINE}, and try again.`;
+}
+
+async function conversionProblem(run: Exclude<ProgramRun, { outcome: 'finished' }>, ffmpeg: string): Promise<string> {
   switch (run.outcome) {
     case 'missing':
       return 'FFmpeg was not found, so the recording could not be saved; install FFmpeg, or put ffmpeg on PATH.';
     case 'exited':
-      return UNREADABLE;
+      return exitProblem(run.stderr, ffmpeg);
     default:
       return 'FFmpeg did not finish converting the recording, so nothing was saved. Try again.';
   }
@@ -48,8 +70,12 @@ function conversionProblem(run: Exclude<ProgramRun, { outcome: 'finished' }>): s
 
 export async function convertRecording(sceneId: string, recordingPath: string, demuxer: RecordingDemuxer, wavPath: string, tools: RecordingTools, timeoutMs = CONVERT_TIMEOUT_MS): Promise<ConvertedRecording> {
   const run = await runNativeProgram(tools.ffmpeg, convertArgs(recordingPath, demuxer, wavPath), { timeoutMs });
+  // Looked at first: a full disk can come with any exit code, and leaves only a part of the sound.
+  if ('stderr' in run && DISK_FULL.test(run.stderr)) {
+    return { problem: `The disk is full, ${MAY_BE_FINE}, free some space, and try again.` };
+  }
   if (run.outcome !== 'finished') {
-    return { problem: conversionProblem(run) };
+    return { problem: await conversionProblem(run, tools.ffmpeg) };
   }
   const measured = await measureClip(wavPath, 'recording.wav', sceneId, tools.ffprobe);
   if ('issue' in measured) {

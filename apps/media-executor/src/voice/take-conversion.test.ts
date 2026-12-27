@@ -84,6 +84,26 @@ test('a missing program, and one that fails or never ends, is one sentence', asy
   }
 });
 
+test('when FFmpeg itself fails, the recording is not blamed and nobody is told to record again', async () => {
+  const noSpace = "echo 'Error writing trailer: No space left on device' >&2";
+  const broken = await writeFakeFfmpeg('exit 127', 'echo "error while loading shared libraries" >&2; exit 127');
+  const cases: [string, RegExp][] = [
+    [broken, /^FFmpeg does not work on this computer/],
+    [await writeFakeFfmpeg(`${noSpace}; exit 228`), /^The disk is full/],
+    // It can also end as if all was well.
+    [await writeFakeFfmpeg(`"$REAL" "$@"; ${noSpace}`), /^The disk is full/],
+    [await writeFakeFfmpeg('echo "Decoder not found" >&2; exit 8'), /^FFmpeg could not convert the recording/],
+  ];
+  const good = await recording(1, ['-c:a', 'libopus', '-f', 'webm']);
+  for (const [ffmpeg, expected] of cases) {
+    const refused = await convert(good, 'matroska', { ffmpeg });
+    assert.ok('problem' in refused, `${expected}`);
+    assert.match(refused.problem, expected);
+    assert.match(refused.problem, /nothing was saved.*recording itself may be fine/);
+    assert.doesNotMatch(refused.problem, /Record the scene again/);
+  }
+});
+
 test('a recording that breaks off is kept, and said to be damaged', async () => {
   const good = await readFile(await recording(4, ['-c:a', 'aac', '-f', 'adts']));
   // Bad bytes in the middle of the sound, in a container that still reads.
