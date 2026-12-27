@@ -2,12 +2,12 @@
 
 | You want | Use | Cost |
 | --- | --- | --- |
-| Your own voice, or a speaker's | `--driver files`, with one recording for each scene | free |
+| Your own voice, or a speaker's | record in the [script editor](script-editor.md#record-your-voice), or `--driver files` with one recording for each scene | free |
 | A quick draft on a Mac | `--driver say` | free |
 | To test the timing only | `--driver silence` | free |
 | A natural voice without recording | `--driver elevenlabs` | paid, see below |
 
-You can mix your own recordings with ElevenLabs: put `voice/<scene id>.wav` (or `.m4a`, `.mp3`, `.aiff`) in the job folder for the scenes you speak yourself. Those scenes are never sent, and your files are never replaced.
+You can mix your own recordings with ElevenLabs: record those scenes in the script editor, or put `voice/<scene id>.wav` (or `.m4a`, `.mp3`, `.aiff`) in the job folder for the scenes you speak yourself. Those scenes are never sent, and your files are never replaced.
 
 ## ElevenLabs
 
