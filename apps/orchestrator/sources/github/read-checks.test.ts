@@ -127,7 +127,7 @@ const runOf = (id: number, conclusion: string | null, suite: number, app: object
   id, name, status: conclusion === null ? 'in_progress' : 'completed', conclusion, app, check_suite: { id: suite },
 });
 const workflowsPath = `/actions/runs?head_sha=${HEAD_COMMIT}&per_page=100`;
-const workflowRun = (suite: number, workflow_id = 5, event = 'pull_request') => ({ check_suite_id: suite, workflow_id, event });
+const workflowRun = (suite: number, workflow_id = 5, event = 'pull_request', head_branch: string | null = 'feature') => ({ check_suite_id: suite, workflow_id, event, head_branch });
 
 async function outcomesAtHead(check_runs: object[], workflows: FakeReply = { json: { workflow_runs: [] } }) {
   const listed = { json: { total_count: check_runs.length, check_runs } };
@@ -152,9 +152,28 @@ test('a later run that was skipped does not hide the result of an earlier one', 
   assert.deepEqual((await outcomesAtHead([runOf(2, 'skipped', 20), runOf(1, 'skipped', 10)], workflows)).outcomes, ['skipped']);
 });
 
-test('checks with the same name from another workflow, event, app or job stay separate', async () => {
+test('a later run without a clear result, or with fewer jobs of the name, does not hide a failure', async () => {
+  const workflows = { json: { workflow_runs: [workflowRun(20), workflowRun(10)] } };
+  const failed = runOf(1, 'failure', 10);
+  const twoJobs = [failed, runOf(2, 'success', 10)];
+  const cases: [string, object[]][] = [
+    ['one of two jobs was skipped', [...twoJobs, runOf(3, 'skipped', 20), runOf(4, 'success', 20)]],
+    ['only one of two jobs ran', [...twoJobs, runOf(3, 'success', 20)]],
+    ...['skipped', 'neutral', 'stale', 'cancelled'].map((conclusion): [string, object[]] => [conclusion, [failed, runOf(3, conclusion, 20), runOf(4, 'success', 20, ACTIONS, 'lint')]]),
+  ];
+  for (const [what, listed] of cases) {
+    const { outcomes, summary } = await outcomesAtHead(listed, workflows);
+    assert.deepEqual([outcomes.includes('failure'), summary], [true, 'failed'], what);
+  }
+  const bothPassedLater = [...twoJobs, runOf(3, 'success', 20), runOf(4, 'success', 20)];
+  assert.equal((await outcomesAtHead(bothPassedLater, workflows)).summary, 'passed');
+  assert.equal((await outcomesAtHead([runOf(1, 'cancelled', 10), runOf(2, 'success', 20)], workflows)).summary, 'passed');
+});
+
+test('checks with the same name from another workflow, event, branch, app or job stay separate', async () => {
   const listed = [runOf(2, 'success', 20), runOf(1, 'failure', 10)];
-  for (const other of [workflowRun(10, 6), workflowRun(10, 5, 'push')]) {
+  // The last one is a run whose branch GitHub does not name.
+  for (const other of [workflowRun(10, 6), workflowRun(10, 5, 'push'), workflowRun(10, 5, 'pull_request', 'v1.0'), workflowRun(10, 5, 'pull_request', null)]) {
     assert.deepEqual((await outcomesAtHead(listed, { json: { workflow_runs: [workflowRun(20), other] } })).summary, 'failed');
   }
   const otherApp = await outcomesAtHead([runOf(2, 'success', 20), runOf(1, 'failure', 10, OTHER_APP)]);

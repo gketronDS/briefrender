@@ -36,7 +36,7 @@ For a merged pull request it also records whether the change reached the reposit
 
 Checks are GitHub's check runs and the older commit statuses together. For a merged pull request they are read at two commits and recorded apart: `checks.merge_commit`, the merged result, and `checks.head_commit`, the last commit of the pull request's own branch, where most projects run their tests. For any other pull request only `checks.head_commit` is read.
 
-When the same check ran more than once at a commit, only its latest run counts; a later run that was skipped gave no result and does not replace an earlier one. The same check means the same name from the same app and, for GitHub Actions, the same workflow started by the same event. Two workflows that use one name are two checks. If GitHub does not say which workflow a run belongs to, every run counts.
+When the same check ran more than once at a commit, only its latest run counts. A later run that was skipped, neutral, stale or cancelled gave no verdict, so it does not replace an earlier one. If a workflow has several jobs with one name, a later run replaces an earlier one only when it has at least as many of them, each with a verdict; otherwise both count. The same check means the same name from the same app and, for GitHub Actions, the same workflow started by the same event on the same branch or tag. Two workflows that use one name are two checks. If GitHub does not say which workflow a run belongs to, every run counts.
 
 | `summary` at a commit | Meaning |
 | --- | --- |
@@ -72,6 +72,7 @@ A branch name in a sentence is shown as GitHub gave it. Escape it before printin
 - A change that was merged and later reverted still shows as delivered.
 - Checks that ran only on the pull request's own last commit say nothing certain about the merged result.
 - Commits pushed without a pull request are not listed.
+- If two pull requests have the same branch and last commit but different target branches, GitHub does not say which one a workflow run belongs to. The later run is then taken for a second run of the earlier one.
 - "Passed" means that the checks GitHub knows about passed, not that the software works.
 - Whether a change reached the default branch is decided by its merge commit. If its branch was later squashed or rebased into the default branch, the content is there but the commit is not, so it still shows as `merged_elsewhere`.
 - A project that releases from a branch other than its default branch is judged by the default branch all the same.
