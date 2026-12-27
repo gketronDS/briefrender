@@ -15,6 +15,7 @@ import { DeckReadError, OutputLinkError } from '../../media-executor/src/errors.
 import { findOutsideLink, outsideLinkRefusal, writeFileAtomically } from '../../media-executor/src/job-files.ts';
 import { sniffDeckFormat } from '../../media-executor/src/sniff.ts';
 import type { SlideImagesResult } from '../../media-executor/src/slide-images.ts';
+import { APP_USAGE_LINE, runAppCommand } from './app-command.ts';
 import { BRIEF_USAGE_LINE, runBriefCommand } from './brief-command.ts';
 import { CHECK_USAGE_LINE, runCheckCommand } from './check-command.ts';
 import { COLLECT_USAGE_LINE, runCollectCommand } from './collect-command.ts';
@@ -46,6 +47,7 @@ const USAGE_LINES = [
   CHECK_USAGE_LINE,
   VOICE_USAGE_LINE,
   SCRIPT_USAGE_LINE,
+  APP_USAGE_LINE,
   RENDER_USAGE_LINE,
 ];
 
@@ -166,6 +168,8 @@ export async function runCli(argv: string[], io: CliIo, planEnvironment?: PlanEn
       });
     case 'script':
       return runScriptCommand(commandArguments, io, environment);
+    case 'app':
+      return runAppCommand(commandArguments, io, environment);
     case 'render':
       return runRenderCommand(commandArguments, io, { onInterrupt: environment.onInterrupt });
   }
