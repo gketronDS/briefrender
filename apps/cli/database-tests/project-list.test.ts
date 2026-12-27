@@ -29,12 +29,15 @@ test('no more than a page of projects is listed, and that is said', async () => 
   assert.equal(lines[1], 'Only the 1 projects that changed last are listed.');
 });
 
-test('the versions of one project come in order, with what changed', async () => {
+test('the newest version comes first, with what changed, and a cut list says so', async () => {
   await changePlan(job.folder, 'Second');
   await saveFolder(job.services, LOCAL_PRINCIPAL, job.folder);
   const { projectId } = job.first;
   assert.deepEqual(await versionLines(job.services, LOCAL_PRINCIPAL, projectId), [
-    'version 1  2026-01-02 03:04 UTC  created', 'version 2  2026-01-02 03:04 UTC  saved: "/outline"',
+    'version 2  2026-01-02 03:04 UTC  saved: "/outline"', 'version 1  2026-01-02 03:04 UTC  created',
+  ]);
+  assert.deepEqual(await versionLines(job.services, LOCAL_PRINCIPAL, projectId, 1), [
+    'version 2  2026-01-02 03:04 UTC  saved: "/outline"', 'Only the newest 1 versions are listed.',
   ]);
   assert.equal(await versionLines(job.services, LOCAL_PRINCIPAL, randomUUID()), null);
 });

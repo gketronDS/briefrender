@@ -22,7 +22,7 @@ async function savedNumber(folder: string, services?: ProjectServices): Promise<
   return result.versionNumber;
 }
 
-const versionCount = async () => (await listVersions(job.services, LOCAL_PRINCIPAL, job.first.projectId)).length;
+const versionCount = async () => (await listVersions(job.services, LOCAL_PRINCIPAL, job.first.projectId, { limit: 100, offset: 0 })).length;
 
 // Every file of the folder with its contents.
 async function contentsOf(folder: string): Promise<Record<string, string>> {

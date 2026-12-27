@@ -6,6 +6,7 @@ import type { ProjectSummary, VersionSummary } from '../../../packages/server/sr
 import type { ProjectServices } from '../../../packages/server/src/projects/project-services.ts';
 
 const LISTED_PROJECTS = 100;
+const LISTED_VERSIONS = 100;
 const SHOWN_PATHS = 5;
 
 // The project that changed last comes first.
@@ -26,10 +27,15 @@ function projectLine(project: ProjectSummary): string {
   return `${id}  ${facts.join(', ')}  ${quoted(name)}`;
 }
 
-// Null when there is no such project.
-export async function versionLines(services: ProjectServices, principal: Principal, projectId: string): Promise<string[] | null> {
-  const versions = await listVersions(services, principal, projectId);
-  return versions.length === 0 ? null : versions.map(versionLine);
+// The newest version comes first. Null when there is no such project.
+export async function versionLines(services: ProjectServices, principal: Principal, projectId: string, limit = LISTED_VERSIONS): Promise<string[] | null> {
+  const versions = await listVersions(services, principal, projectId, { limit, offset: 0 });
+  if (versions.length === 0) {
+    return null;
+  }
+  const next = await listVersions(services, principal, projectId, { limit: 1, offset: limit });
+  const more = next.length === 0 ? [] : [`Only the newest ${limit} versions are listed.`];
+  return [...versions.map(versionLine), ...more];
 }
 
 function versionLine({ number, createdAt, reason, changedPaths }: VersionSummary): string {
