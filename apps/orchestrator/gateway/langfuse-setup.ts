@@ -67,6 +67,12 @@ export const OPT_OUT_HINT = 'To turn tracking off, run: npm run cli -- tracking 
 export const NOT_RECORDED_LINE =
   'Nothing is recorded about this run: no tracking server is set up. docs/tracing-with-langfuse.md shows how to set up your own. To turn tracking off, run: npm run cli -- tracking off';
 
+// An earlier version read this variable. Someone who still sets it probably wants no tracking, so
+// it is not passed over in silence: a run that is not turned off stops.
+export function oldVariableIsSet(env: Environment): boolean {
+  return (env.BRIEFRENDER_TRACKING ?? '').trim() !== '';
+}
+
 // `choice` is what the person decided (see TrackingChoice). "Off" is looked at first, so nothing
 // else in the environment can turn tracking back on or stop such a run.
 export function readTracingSettings(env: Environment, choice: TrackingChoice): TracingDecision {
@@ -76,10 +82,7 @@ export function readTracingSettings(env: Environment, choice: TrackingChoice): T
   if (choice.kind === 'unreadable') {
     return refused('choice_not_known', choice.message);
   }
-  // An earlier version read this variable. Someone who still sets it probably wants no
-  // tracking, so it is not passed over in silence.
-  const oldVariable = (env.BRIEFRENDER_TRACKING ?? '').trim();
-  if (oldVariable !== '') {
+  if (oldVariableIsSet(env)) {
     return refused(
       'old_variable',
       'BRIEFRENDER_TRACKING is no longer used: unset it to keep tracking on, or turn tracking off for good with: npm run cli -- tracking off',

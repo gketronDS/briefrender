@@ -59,6 +59,23 @@ test('status names DO_NOT_TRACK when that is what turns tracking off', async (t)
   assert.equal(on.stdout, `${DO_NOT_TRACK_LINE}Your choice stored in ${path} is "on"; it counts once DO_NOT_TRACK is unset.\n`);
 });
 
+test('status says that the old variable stops plan, but only when it does', async (t) => {
+  const { env, path } = await emptyHome(t);
+  const oldVariable = { ...env, BRIEFRENDER_TRACKING: 'off' };
+  const line =
+    'BRIEFRENDER_TRACKING is set, and plan stops while it is (except with --preview). It is no longer used: unset it, and choose with: npm run cli -- tracking off (or on)\n';
+  assert.deepEqual(await runTracking([], oldVariable), {
+    exitCode: 0,
+    stdout: `Tracking is on.\n${line}That is the default. Your own choice would be stored in ${path}.\n`,
+    stderr: '',
+  });
+  assert.ok((await runTracking([], { ...oldVariable, HOME: '' })).stderr.endsWith(line));
+  // Nothing is said when it changes nothing: it is empty, or tracking is off already.
+  assert.ok((await runTracking([], { ...env, BRIEFRENDER_TRACKING: ' ' })).stdout.startsWith(ON_LINE));
+  assert.ok(!(await runTracking([], { ...oldVariable, DO_NOT_TRACK: '1' })).stdout.includes('BRIEFRENDER_TRACKING'));
+  assert.ok((await runTracking(['off'], oldVariable)).stdout.startsWith(OFF_LINE));
+});
+
 test('a damaged file: status names the repair, and the repair works', async (t) => {
   const { env, path } = await emptyHome(t);
   await mkdir(dirname(path), { recursive: true });

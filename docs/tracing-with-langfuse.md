@@ -6,7 +6,7 @@ Tracking is on by default, and it goes to a Langfuse server of your own: this ma
 
 ## Turn it off
 
-There is one place to choose, and it holds for every run you start as the user signed in on this computer:
+There is one place to choose, for the user signed in on this computer:
 
 ```
 npm run cli -- tracking off
@@ -14,15 +14,17 @@ npm run cli -- tracking on
 npm run cli -- tracking status
 ```
 
-The choice is kept in a small settings file of your own, `~/.config/briefrender/settings.json` (or `briefrender/settings.json` in the folder that `XDG_CONFIG_HOME` names). `status` says what the choice is and where that file is. Other users of the computer, and your other computers, have a choice of their own. A container has one too, and forgets it unless you keep that folder.
+The choice is kept in a small settings file of your own, `~/.config/briefrender/settings.json` (or `briefrender/settings.json` in the folder that `XDG_CONFIG_HOME` names). `status` says what the choice is and where that file is.
+
+The choice belongs to that one folder. A run started with another `HOME` or `XDG_CONFIG_HOME`, for example by cron or with `sudo`, looks in another folder and has a choice of its own; run `tracking status` in the same way to see which one it follows. Other users of the computer, and your other computers, have a choice of their own. A container has one too, and forgets it unless you keep that folder.
 
 Turned off means that no Langfuse library is loaded, no connection is made and the other tracking settings are not even checked. It stops the recording of runs you start from then on. It does not delete what was recorded earlier; you can do that on your Langfuse server.
 
-`DO_NOT_TRACK=1`, a signal many programs share, also turns tracking off while it is set, whatever the file says. `status` tells you when that is the reason.
+`DO_NOT_TRACK=1`, a signal many programs share, also turns tracking off while it is set, whatever the file says. `status` tells you when that is the reason. (`status` cannot see a variable that only the `plan` command gets, such as one in a file named with `--env-file`.)
 
-If the settings file is damaged or may not be read, the run stops before anything is sent, with one sentence that names the file and the command that repairs it. It is never taken as on. Without a home folder (neither `HOME` nor `XDG_CONFIG_HOME` is set to a full path, or the folder that `HOME` names does not exist) there is no choice to read, so a run that would be recorded stops as well.
+If the settings file is damaged or may not be read, the run stops before anything is sent, with one sentence that names the file and says what to do. It is never taken as on. Usually `tracking off` (or `on`) writes the file again. When its other settings cannot be read, the old file is kept beside it as `settings.json.unusable` (then `.unusable-2` and so on), and the command says so. Where writing it again cannot work, the sentence says what to change first: a link in the path that leads nowhere, a folder that may not be opened, or a folder in the file's place. Without a home folder (neither `HOME` nor `XDG_CONFIG_HOME` is set to a full path, or the folder that `HOME` names does not exist) there is no choice to read, so a run that would be recorded stops as well.
 
-Earlier versions had a `--no-tracking` flag and a `BRIEFRENDER_TRACKING` variable. Both are gone. A run that still gets the flag, or that finds the variable while tracking is on, stops and names the command above.
+Earlier versions had a `--no-tracking` flag and a `BRIEFRENDER_TRACKING` variable. Both are gone. A run that still gets the flag, or that finds the variable while tracking is on, stops and names the command above. `status` says so too when it finds the variable.
 
 ## What is recorded
 

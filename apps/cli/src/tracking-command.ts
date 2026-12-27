@@ -1,6 +1,7 @@
 // The `tracking` command: says whether plan runs are recorded, and turns that on or off for
 // the person signed in on this computer. See docs/tracing-with-langfuse.md.
 import { LONG_TEXT, printableLine } from '../../../packages/contracts/src/printable-text.ts';
+import { oldVariableIsSet } from '../../orchestrator/gateway/langfuse-setup.ts';
 import type { CliIo } from './cli.ts';
 import type { PlanEnvironment } from './plan-command.ts';
 import { doNotTrackIsSet, findSettings, readSettings, storeTrackingChoice, unusableMessage } from './tracking-choice.ts';
@@ -15,6 +16,8 @@ const EXIT_USAGE = 2;
 const ON_LINE = 'Tracking is on: plan runs are recorded on your own Langfuse server, if you have set one up.';
 const OFF_LINE = 'Tracking is off: plan runs are not recorded.';
 const DO_NOT_TRACK_LINE = 'Tracking is off: DO_NOT_TRACK is set, so plan runs are not recorded.';
+const OLD_VARIABLE_LINE =
+  'BRIEFRENDER_TRACKING is set, and plan stops while it is (except with --preview). It is no longer used: unset it, and choose with: npm run cli -- tracking off (or on)';
 
 // argv is what follows 'tracking'.
 export async function runTrackingCommand(argv: string[], io: CliIo, env: PlanEnvironment['env']): Promise<number> {
@@ -30,7 +33,7 @@ export async function runTrackingCommand(argv: string[], io: CliIo, env: PlanEnv
     const stored = await storeChoice(place, action, io);
     if (!stored) return EXIT_FAILED;
   }
-  const exitCode = await printStatus(place, doNotTrackIsSet(env), io);
+  const exitCode = await printStatus(place, env, io);
   if (action === 'off') {
     io.stdout.write('What was recorded earlier is not deleted.\n');
   }
@@ -67,12 +70,17 @@ function replacementLine(replacement: Replacement): string {
     : `${replaced} No copy of it could be kept (${replacement.code}).`;
 }
 
-async function printStatus(place: SettingsPlace, doNotTrack: boolean, io: CliIo): Promise<number> {
+async function printStatus(place: SettingsPlace, env: PlanEnvironment['env'], io: CliIo): Promise<number> {
+  const doNotTrack = doNotTrackIsSet(env);
+  const oldVariable = oldVariableIsSet(env);
   if (doNotTrack) {
     io.stdout.write(`${DO_NOT_TRACK_LINE}\n`);
   }
   if (place.kind === 'no-home') {
     printNoHome(place.problem, io);
+    if (oldVariable && !doNotTrack) {
+      io.stderr.write(`${OLD_VARIABLE_LINE}\n`);
+    }
     return EXIT_FAILED;
   }
   const settings = await readSettings(place.path);
@@ -91,7 +99,14 @@ async function printStatus(place: SettingsPlace, doNotTrack: boolean, io: CliIo)
     io.stdout.write(`${storedLine}\n`);
     return EXIT_OK;
   }
-  io.stdout.write(`${tracking === 'off' ? OFF_LINE : ON_LINE}\n`);
+  if (tracking === 'off') {
+    io.stdout.write(`${OFF_LINE}\n`);
+  } else if (oldVariable) {
+    // ON_LINE would say that runs are recorded, and no run gets that far.
+    io.stdout.write(`Tracking is on.\n${OLD_VARIABLE_LINE}\n`);
+  } else {
+    io.stdout.write(`${ON_LINE}\n`);
+  }
   const whereLine = tracking === undefined ? `That is the default. Your own choice would be stored in ${file}.` : `This choice is stored in ${file}.`;
   io.stdout.write(`${whereLine}\n`);
   return EXIT_OK;
