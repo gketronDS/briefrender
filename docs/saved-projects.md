@@ -83,14 +83,16 @@ Saved: reopened is version 1 of "Quarterly results" (0d9c4e1a-7a52-4c1e-9f0b-3b1
 `--version 1` opens an earlier version. `--with-original` also writes the PowerPoint file into the folder, under the name it had when you added it. When a file of the project has that name, it is called `original.pptx`:
 
 ```sh
-npm run cli -- project open <project-id> --out with-original --with-original
+npm run cli -- project open <project-id> --out reopened-with-original --with-original
 ```
 
 ```text
 The original PowerPoint file is in it as "basic-shapes.pptx".
 ```
 
-The small file `project.json` in the folder says which project and version it came from; leave it there.
+The small file `project.json` in the folder says which project and version it came from; leave it there. But when you copy a folder to begin another video, delete `project.json` in the copy. Otherwise the copy is saved into the old project; `save` warns you when the deck is another one.
+
+When `open` is interrupted, for example with Ctrl-C, it removes what it had written. Only after a power cut or a crash can a folder with `.partial-` in its name stay behind. It is never complete, so you can delete it.
 
 ## Change it and save
 
@@ -123,7 +125,13 @@ Saved as version 2.
 | `Saved as version 2.` | It is saved, once. | Nothing. |
 | `Nothing has changed since version 2, …` | The folder is the same as what is saved. | Nothing. |
 | `Not saved: …` | Nothing was saved, and your folder is as it was. The rest of the line says why. | Put that right and save again. |
+| `Nothing was saved now: …` or `…, so nothing was saved now. …` | This try saved nothing. If an earlier try ended without an answer, that one may have worked. | Put right what the line says, and run the same command again. |
+| `The earlier save worked: it is version 2.` | A save whose answer was lost did work. The next line says what became of later changes. | Save again if you changed something since. |
 | `… it is not known whether this was saved. …` | The database stopped answering at the wrong moment. | Run the same command again. It finds out first, and cannot save twice. |
+| `Missing from the objects folder, and now stored again from your folder: …` | Stored pictures had gone missing. They are there again. | Check that nobody deletes files in that folder. |
+| `Waiting for the database ...` | No answer has come for five seconds. | Wait. The command ends by itself, and says what is true then. |
+
+`status` also looks whether the stored pictures are there, and names the ones that are missing. Do not delete your folder then: `save` stores them again from it. When all of them are missing, look first whether `BRIEFRENDER_OBJECTS_FOLDER` names the right folder.
 
 One "not saved" needs more than a second try: `the project is now at version 3 …, and your copy started from version 2`. Somebody saved another copy of the project in the meantime. Saving yours would undo that work, so it is refused. Open the project into a new folder, make your change there, and save that folder. Your old folder stays as it is, to look things up.
 
