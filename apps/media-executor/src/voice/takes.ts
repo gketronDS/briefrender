@@ -1,12 +1,12 @@
 // The takes: every recording of a scene that was made on the script editor's page, or that a
 // person had put in the voice folder and then replaced there. takes.json lists them; the files lie
-// in voice/takes/<scene id>/. A take is never changed, renamed or deleted here. Which take a scene
+// in voice/takes/<scene id>/: the sound, and for a camera recording its picture beside it. A take is never changed, renamed or deleted here. Which take a scene
 // uses is not written down here: voice.json decides that (choose-take.ts).
 import { constants } from 'node:fs';
 import { copyFile, lstat, readdir, readFile, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { MAX_SCENE_AUDIO_MS } from '../../../../packages/contracts/src/render-manifest.ts';
+import { MAX_PRESENTER_MS, MAX_SCENE_AUDIO_MS, RENDER_FPS, ScenePresenterSchema } from '../../../../packages/contracts/src/render-manifest.ts';
 import { CLIP_EXTENSIONS } from '../../../../packages/render/src/ffmpeg/audio-steps.ts';
 import { makeJobSubfolder, resolveJobFile, syncFolderToDisk, syncToDisk, writeFileAtomically } from '../job-files.ts';
 import { FILE_NAME_ID } from './produce-voice.ts';
@@ -15,8 +15,8 @@ import { fileSha256, narrationSha256 } from './voice-file.ts';
 
 export const TAKES_FILE = 'takes.json';
 const TAKES_FORMAT = 'briefrender-takes/1';
-const MAX_TAKES_FILE_BYTES = 1_000_000;
-// Each takes about 400 bytes in the file.
+const MAX_TAKES_FILE_BYTES = 2_000_000;
+// Each takes at most about 1,100 bytes in the file: with a picture, and the longest scene id.
 export const MAX_TAKES = 1_000;
 const MAX_TAKE_NUMBER = 999_999;
 
@@ -25,6 +25,16 @@ const hexSha256 = z.string().regex(/^[0-9a-f]{64}$/);
 function takeFile(sceneId: string, number: number, extension: string): string {
   return `voice/takes/${sceneId}/take-${number}${extension}`;
 }
+
+const PICTURE_EXTENSION = '.mp4';
+
+const TakeVideoSchema = z.object({
+  file: z.string(),
+  sha256: hexSha256,
+  width_px: ScenePresenterSchema.shape.width_px,
+  height_px: ScenePresenterSchema.shape.height_px,
+  picture_count: z.number().int().min(1).max(Math.ceil((MAX_PRESENTER_MS * RENDER_FPS) / 1000)),
+});
 
 const TakeSchema = z
   .object({
@@ -39,9 +49,12 @@ const TakeSchema = z
     origin: z.enum(['recorded', 'added']),
     // Present only when sound seemed to be lost on the way to this file, which itself may not show it.
     maybe_damaged: z.literal(true).optional(),
+    // Only for a camera recording: its picture, without sound, from the same instant on.
+    video: TakeVideoSchema.optional(),
   })
   // The path follows from the rest, so an edited file cannot name any other.
-  .refine((take) => CLIP_EXTENSIONS.some((extension) => take.file === takeFile(take.scene_id, take.number, extension)), 'a take has another file name');
+  .refine((take) => CLIP_EXTENSIONS.some((extension) => take.file === takeFile(take.scene_id, take.number, extension)), 'a take has another file name')
+  .refine((take) => take.video === undefined || take.video.file === takeFile(take.scene_id, take.number, PICTURE_EXTENSION), 'a picture has another file name');
 
 const TakesFileSchema = z.object({ format: z.literal(TAKES_FORMAT), takes: z.array(TakeSchema).max(MAX_TAKES) });
 
@@ -72,7 +85,7 @@ export async function readTakes(realJobFolder: string): Promise<{ takes: Take[] 
   let raw: unknown;
   try {
     if ((await stat(resolved.path)).size > MAX_TAKES_FILE_BYTES) {
-      return unusable('it is larger than 1 MB');
+      return unusable(`it is larger than ${MAX_TAKES_FILE_BYTES / 1_000_000} MB`);
     }
     raw = JSON.parse(await readFile(resolved.path, 'utf8'));
   } catch {
@@ -106,6 +119,8 @@ export interface NewTake {
   narrationSha256: string;
   origin: Take['origin'];
   maybeDamaged?: boolean;
+  // The picture that was recorded with it, as camera-conversion.ts makes it.
+  video?: { sourcePath: string; widthPx: number; heightPx: number; pictureCount: number } | undefined;
 }
 
 const TAKE_NAME = /^take-(\d{1,6})(?:\.|$)/i;
@@ -123,6 +138,31 @@ export function changedMeanwhile(file: string): { problem: string } {
   return { problem: `Your recording ${file} was changed by another program just now, so it was left as it is. Try again when that program has finished.` };
 }
 
+// Fails when the file exists, also when it is a link, so nothing is ever written over. The new path
+// is added to `copiedPaths` for the caller, who removes the files when the take cannot be listed.
+async function copyToNewFile(sourcePath: string, path: string, copiedPaths: string[]): Promise<void> {
+  await copyFile(sourcePath, path, constants.COPYFILE_EXCL).catch(async (error: NodeJS.ErrnoException) => {
+    if (error.code !== 'EEXIST') {
+      await rm(path, { force: true });
+    }
+    throw error;
+  });
+  copiedPaths.push(path);
+  await syncToDisk(path);
+}
+
+async function copyPicture(video: NonNullable<NewTake['video']>, folderPath: string, sceneId: string, number: number, copiedPaths: string[]): Promise<NonNullable<Take['video']>> {
+  const path = join(folderPath, `take-${number}${PICTURE_EXTENSION}`);
+  await copyToNewFile(video.sourcePath, path, copiedPaths);
+  return {
+    file: takeFile(sceneId, number, PICTURE_EXTENSION),
+    sha256: await fileSha256(path),
+    width_px: video.widthPx,
+    height_px: video.heightPx,
+    picture_count: video.pictureCount,
+  };
+}
+
 async function copyIntoFolder(realJobFolder: string, takes: Take[], added: NewTake, copiedPaths: string[]): Promise<{ take: Take } | { problem: string }> {
   const folder = await makeJobSubfolder(realJobFolder, ['voice', 'takes', added.sceneId]);
   if (folder === 'outside') {
@@ -133,19 +173,12 @@ async function copyIntoFolder(realJobFolder: string, takes: Take[], added: NewTa
     return { problem: `The folder voice/takes/${added.sceneId} has no take number left, so nothing was saved.` };
   }
   const path = join(folder.path, `take-${number}${added.extension}`);
-  // Fails when the file exists, also when it is a link, so nothing is ever written over.
-  await copyFile(added.sourcePath, path, constants.COPYFILE_EXCL).catch(async (error: NodeJS.ErrnoException) => {
-    if (error.code !== 'EEXIST') {
-      await rm(path, { force: true });
-    }
-    throw error;
-  });
-  copiedPaths.push(path);
-  await syncToDisk(path);
+  await copyToNewFile(added.sourcePath, path, copiedPaths);
   const sha256 = await fileSha256(path);
   if (added.sourceSha256 !== undefined && added.sourceSha256 !== sha256) {
     return changedMeanwhile(`voice/${added.sceneId}${added.extension}`);
   }
+  const video = added.video === undefined ? undefined : await copyPicture(added.video, folder.path, added.sceneId, number, copiedPaths);
   const take: Take = {
     scene_id: added.sceneId,
     number,
@@ -156,6 +189,7 @@ async function copyIntoFolder(realJobFolder: string, takes: Take[], added: NewTa
     narration_sha256: added.narrationSha256,
     origin: added.origin,
     ...(added.maybeDamaged === true ? { maybe_damaged: true as const } : {}),
+    ...(video === undefined ? {} : { video }),
   };
   return { take };
 }
