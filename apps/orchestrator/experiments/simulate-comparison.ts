@@ -22,15 +22,18 @@ export interface World {
   difficultySpread: number;
   // How much the effect of a change differs between cases.
   effectSpread: number;
+  // The share of cases that the change breaks: they nearly always fail afterwards.
+  shareBroken: number;
 }
 
-// We do not know yet how unevenly a change to Briefrender works out over cases, so we try three
+// We do not know yet how unevenly a change to Briefrender works out over cases, so we try four
 // guesses. Once there are real results, their spread should replace them.
 const DIFFICULTY = { averageDifficulty: 0.5, difficultySpread: 1 };
 export const WORLDS: readonly World[] = [
-  { name: 'even', ...DIFFICULTY, effectSpread: 0.3 },
-  { name: 'uneven', ...DIFFICULTY, effectSpread: 1.2 },
-  { name: 'very uneven', ...DIFFICULTY, effectSpread: 2 },
+  { name: 'even', ...DIFFICULTY, effectSpread: 0.3, shareBroken: 0 },
+  { name: 'uneven', ...DIFFICULTY, effectSpread: 1.2, shareBroken: 0 },
+  { name: 'very uneven', ...DIFFICULTY, effectSpread: 2, shareBroken: 0 },
+  { name: 'rare breakage', ...DIFFICULTY, effectSpread: 0.3, shareBroken: 0.1 },
 ];
 
 export interface Plan {
@@ -77,8 +80,11 @@ function drawCase(id: string, plan: Plan, averageEffect: number, random: Random)
 function drawChances(world: World, averageEffect: number, random: Random): { baseline: number; candidate: number } {
   const difficulty = world.averageDifficulty + world.difficultySpread * bellCurve(random);
   const effect = averageEffect + world.effectSpread * bellCurve(random);
-  return { baseline: chanceOf(difficulty), candidate: chanceOf(difficulty + effect) };
+  const isBroken = random() < world.shareBroken;
+  return { baseline: chanceOf(difficulty), candidate: isBroken ? CHANCE_WHEN_BROKEN : chanceOf(difficulty + effect) };
 }
+
+const CHANCE_WHEN_BROKEN = 0.02;
 
 function chanceOf(logOdds: number): number {
   return 1 / (1 + Math.exp(-logOdds));
@@ -130,8 +136,9 @@ function realDifferences(world: World, averageEffect: number): number[] {
   });
 }
 
-// The mistake that we avoid, kept here to measure what it would cost: a textbook 95% range that
-// counts 10 cases with 3 repeats as 30 results that have nothing to do with each other.
+// The usual shortcut, kept here to measure what it would cost: a textbook 95% range that counts
+// 10 cases with 3 repeats as 30 results that have nothing to do with each other. It also ignores
+// that both versions had the same cases.
 function findingIfAttemptsWereUnrelated(pairs: readonly CasePair[], plan: Plan): Finding {
   const attempts = pairs.length * plan.repeats;
   const baseline = averageOf(pairs.map((pair) => pair.baseline));

@@ -1,5 +1,6 @@
 // Narrations marked right or wrong, to measure checks with. Each belongs to one element of a
-// slide. All made up, and marked by the AI that wrote them: a person still has to go over the marks.
+// slide. All made up, and marked by the AI that wrote them. A second AI marked them without seeing
+// these marks and agreed; a person still has to go over them.
 //
 // Never change a mark, or drop an example, because a check gets it wrong. Raise the version with
 // every change: counts from two versions cannot be compared.

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { WORLDS, averageRise, effectForRise, simulate } from './simulate-comparison.ts';
+import { WORLDS, averageRise, effectForRise, shareMadeWorse, simulate } from './simulate-comparison.ts';
 import type { Plan } from './simulate-comparison.ts';
+import { bellCurve, repeatableRandom } from './repeatable-random.ts';
 
 const [even, , veryUneven] = WORLDS;
 assert.ok(even !== undefined && veryUneven !== undefined);
@@ -38,4 +39,17 @@ test('new cases find a real improvement more often than the same number of repea
 
 test('without repeats a small set finds almost nothing', () => {
   assert.ok(simulate(planWith({ world: even!, realRise: 0.2, repeats: 1 })).by_case.better < 0.1);
+});
+
+test('the bell curve lies around 0 with a spread of 1', () => {
+  const random = repeatableRandom(5);
+  const numbers = Array.from({ length: 50_000 }, () => bellCurve(random));
+  const average = numbers.reduce((sum, number) => sum + number, 0) / numbers.length;
+  const spread = Math.sqrt(numbers.reduce((sum, number) => sum + (number - average) ** 2, 0) / numbers.length);
+  assert.ok(Math.abs(average) < 0.02 && Math.abs(spread - 1) < 0.02, `${average}, ${spread}`);
+});
+
+test('the more uneven a change, the more cases it makes worse', () => {
+  const shares = WORLDS.map((world) => Math.round(shareMadeWorse(world, 0.2) * 100));
+  assert.deepEqual(shares, [0, 11, 17, 10]);
 });

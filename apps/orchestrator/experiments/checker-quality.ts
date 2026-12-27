@@ -39,8 +39,8 @@ export function checkerQuality(examples: readonly CheckedExample[]): CheckerQual
   };
 }
 
-// Precision for another mix: in real narrations far fewer sentences are wrong than in a test set
-// made of errors, and then more of the alarms are false.
+// Precision for another mix: a test set made of errors holds more of them than real narrations
+// should, and the rarer the errors, the more of the alarms are false.
 export function precisionWhen(shareWrong: number, quality: CheckerQuality): number | null {
   const { recall, falsePositiveRate } = quality;
   if (recall === null || falsePositiveRate === null) {

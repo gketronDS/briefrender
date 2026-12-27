@@ -20,7 +20,7 @@ function printQuality(title: string, quality: CheckerQuality): void {
   console.log(`  right narrations stopped (false alarms):  ${counted(quality.rightFlagged, quality.right)}`);
   console.log(`  alarms that were right (precision):       ${counted(quality.wrongFlagged, quality.wrongFlagged + quality.rightFlagged)}`);
   console.log(`  the same if 1 narration in 10 is wrong:   ${percent(precisionWhen(0.1, quality))}`);
-  console.log(`  nothing was compared, so silence:         ${quality.notLooked} of ${quality.wrong + quality.right}`);
+  console.log(`  of which the check did not compare:       ${quality.notLooked} of ${quality.wrong + quality.right}`);
 }
 
 function printByKind(measured: readonly MeasuredNarration[]): void {
@@ -32,9 +32,12 @@ function printByKind(measured: readonly MeasuredNarration[]): void {
   }
 }
 
-console.log(`Marked narrations, version ${NARRATION_EXAMPLES_VERSION}. The marks are not yet checked by a person.`);
-for (const cites of [true, false]) {
-  const measured = await measureFactCheck({ cites });
-  printQuality(cites ? 'The narration cites its evidence, as the planner asks for' : 'The narration cites nothing', checkerQuality(measured));
-  printByKind(measured);
+console.log(`Marked narrations, version ${NARRATION_EXAMPLES_VERSION}. Marked by one AI and blindly by a second, which agreed; not yet by a person.`);
+for (const inDeck of [false, true]) {
+  for (const cites of [true, false]) {
+    const measured = await measureFactCheck({ cites, inDeck });
+    const place = inDeck ? 'One scene of eight; the other seven read out their slides' : 'The only scene of the plan';
+    printQuality(`${place}. ${cites ? 'It cites its evidence, as the planner asks' : 'It cites nothing'}`, checkerQuality(measured));
+    printByKind(measured);
+  }
 }

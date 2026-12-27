@@ -26,6 +26,8 @@ export interface DifferenceRange {
   likely: { lowest: number; highest: number } | null;
 }
 
+// `better` means: surely above 0. The real gain can still be smaller than the smallest change that
+// matters, so always read the range next to the verdict.
 export type Finding = 'better' | 'worse' | 'about_the_same' | 'not_enough_evidence';
 
 // With fewer cases, not even a win on every one of them is rare enough to rule out luck.
@@ -42,13 +44,14 @@ export function differenceRange(pairs: readonly CasePair[]): DifferenceRange {
   if (pairs.length === 0) {
     throw new Error('A comparison needs at least one case.');
   }
+  refuseUnusablePairs(pairs);
   const differences = pairs.map((pair) => pair.candidate - pair.baseline);
   const average = differences.reduce((total, difference) => total + difference, 0) / differences.length;
   if (pairs.length < FEWEST_CASES) {
     return { average, likely: null };
   }
 
-  const averages = groupAverages(differences);
+  const averages = groupAverages(differences).map(withoutRoundingNoise).sort();
   // The one group with no case in it has no average, but it counts as a possible group.
   const possibleGroups = averages.length + 1;
   const leftOut = Math.floor(possibleGroups * SHARE_LEFT_OUT_AT_EACH_END);
@@ -76,14 +79,30 @@ export function findingOf(range: DifferenceRange, smallestChangeThatMatters: num
   return 'not_enough_evidence';
 }
 
-// The averages of the groups, lowest first.
-function groupAverages(differences: readonly number[]): Float64Array {
-  const averages =
-    differences.length <= MOST_CASES_FOR_EVERY_GROUP ? everyGroupAverage(differences) : randomGroupAverages(differences);
-  return averages.sort();
+// A missing score would otherwise count as a very high one, and related cases as separate proof.
+function refuseUnusablePairs(pairs: readonly CasePair[]): void {
+  const isShare = (value: number) => value >= 0 && value <= 1;
+  const unusable = pairs.find((pair) => !isShare(pair.baseline) || !isShare(pair.candidate));
+  if (unusable !== undefined) {
+    throw new Error(`The shares of ${unusable.id} must be numbers from 0 to 1.`);
+  }
+  if (new Set(pairs.map((pair) => pair.id)).size !== pairs.length) {
+    throw new Error('Each case may be in a comparison once.');
+  }
 }
 
-function everyGroupAverage(differences: readonly number[]): Float64Array {
+// Adding thirds gives sums such as 0.00000000000000001 where the answer is 0, and the verdict
+// asks whether a range lies above 0.
+function withoutRoundingNoise(value: number): number {
+  return Math.round(value * 1e9) / 1e9;
+}
+
+// The averages of the groups, in no order.
+function groupAverages(differences: readonly number[]): Float64Array {
+  return differences.length <= MOST_CASES_FOR_EVERY_GROUP ? everyGroupAverage(differences) : randomGroupAverages(differences);
+}
+
+export function everyGroupAverage(differences: readonly number[]): Float64Array {
   // Each number from 1 to 2^n - 1 stands for one group: bit i says whether case i is in it.
   const groupCount = 2 ** differences.length;
   const sums = new Float64Array(groupCount);
@@ -100,7 +119,8 @@ function everyGroupAverage(differences: readonly number[]): Float64Array {
   return averages;
 }
 
-function randomGroupAverages(differences: readonly number[]): Float64Array {
+// Exported so that a test can compare it with everyGroupAverage.
+export function randomGroupAverages(differences: readonly number[]): Float64Array {
   const random = repeatableRandom(SEED);
   const averages = new Float64Array(RANDOM_GROUPS);
   for (let index = 0; index < RANDOM_GROUPS; index += 1) {
