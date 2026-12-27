@@ -92,3 +92,8 @@ test('a text without a space is cut, never inside a character', () => {
 test('a table becomes one line per row', () => {
   assert.equal(tableText([['Group', 'Mean'], ['A\nB', ' 2.1 ']]), 'Group | Mean\nA B | 2.1');
 });
+
+test('many empty lines take no time to clean', { timeout: 5_000 }, () => {
+  const lines = '\n'.repeat(200_000);
+  assert.equal(cleanSourceText(`${lines}a${lines}b${lines}`).length, 200_002);
+});

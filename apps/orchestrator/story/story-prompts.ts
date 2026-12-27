@@ -107,10 +107,11 @@ export const STORY_CHECK_PROMPT_TEMPLATE: string =
   '- it leaves out a condition, a doubt or a limit, in the quotes or in the text around them, that changes the meaning;\n' +
   '- the quotes say it was planned, assumed or an example, and the claim says it is so.\n' +
   'Simpler words for the same meaning are fine. A heading or title that only names the subject and claims nothing is supported.\n\n' +
-  'Reply with `verdicts`: one for every claim id above, with `claim_id`, `supported`, and `reason`, one short sentence.';
+  'Reply with `verdicts`: one for every claim id above, with `claim_id`, `supported`, `proved_by`, and `reason`, one short sentence. ' +
+  'For a heading or the title, `proved_by` lists the ids of the statements whose quotes prove it, and is empty when it claims nothing. For a statement it is empty.';
 
 export const StoryCheckReplySchema = z.object({
-  verdicts: z.array(z.object({ claim_id: z.string(), supported: z.boolean(), reason: z.string() })),
+  verdicts: z.array(z.object({ claim_id: z.string(), supported: z.boolean(), proved_by: z.array(z.string()), reason: z.string() })),
 });
 
 export type StoryCheckReply = z.output<typeof StoryCheckReplySchema>;

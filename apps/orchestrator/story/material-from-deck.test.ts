@@ -84,3 +84,9 @@ test('a file without words is refused', () => {
   const made = materialFromDeck(deckOf({ format: 'pdf' }, [{ kind: 'page', element_ids: ['a'] }], [element('a', { text: '12' })]));
   assert.match(made.status === 'refused' ? made.reason : '', /no words that a story could use/);
 });
+
+test('a slide title that says something can be quoted, and a bare label cannot', () => {
+  const titles = ['Revenue grew 12% in 2025', 'Our customers stay with us', 'Results'];
+  const deck = deckOf({ format: 'pptx' }, titles.map((_, index) => ({ element_ids: [`t${index}`] })), titles.map((text, index) => element(`t${index}`, { text, role: 'title' })));
+  assert.deepEqual(materialOf(deck).passages.map((passage) => passage.text), titles.slice(0, 2));
+});

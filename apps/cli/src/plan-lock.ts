@@ -88,6 +88,39 @@ async function createLockFile(path: string, file: LockedFile): Promise<PlanLockI
   }
 }
 
+// The locks this process holds. The web app can hold several, and they share one listener for each
+// signal: with one per lock, each would leave the signal to the other and the process would stay.
+const heldLocks = new Set<string>();
+
+// Synchronous, because nothing asynchronous runs any more while the process ends.
+function removeHeldLocks(): void {
+  heldLocks.forEach((path) => rmSync(path, { force: true }));
+}
+
+// With a listener Node no longer ends the process on the signal, so it is sent again once the
+// listener is gone. The process then ends as it would have without a lock.
+// A paid plan run listens for the same signals itself: it still has its cost record to write and
+// then ends on its own, so the locks stay until then and the signal is left to it.
+function removeLocksAndEnd(signal: NodeJS.Signals): void {
+  const isHandledElsewhere = process.listenerCount(signal) > 1;
+  if (isHandledElsewhere) {
+    return;
+  }
+  removeHeldLocks();
+  stopListening();
+  process.kill(process.pid, signal);
+}
+
+function startListening(): void {
+  process.on('exit', removeHeldLocks);
+  ENDING_SIGNALS.forEach((signal) => process.on(signal, removeLocksAndEnd));
+}
+
+function stopListening(): void {
+  process.off('exit', removeHeldLocks);
+  ENDING_SIGNALS.forEach((signal) => process.off(signal, removeLocksAndEnd));
+}
+
 // Runs `work` while holding the lock, and removes the lock however the work ends: a result, an
 // error, process.exit, or a signal such as Ctrl-C. Only a kill -9, a crash of Node itself or a
 // power loss leaves it behind; the refusal then says which file to delete.
@@ -98,32 +131,17 @@ export async function withPlanLock<T>(folder: string, work: () => Promise<T>, fi
     return { ok: false, issue };
   }
 
-  // Synchronous, because nothing asynchronous runs any more while the process ends.
-  const removeLock = () => rmSync(path, { force: true });
-  // With a listener Node no longer ends the process on the signal, so it is sent again once
-  // the listener is gone. The process then ends as it would have without a lock.
-  // A paid plan run listens for the same signals itself: it still has its cost record to write
-  // and then ends on its own, so the lock stays until then and the signal is left to it.
-  const removeLockAndEnd = (signal: NodeJS.Signals) => {
-    const isHandledElsewhere = process.listenerCount(signal) > 1;
-    if (isHandledElsewhere) {
-      return;
-    }
-    removeLock();
-    stopListening();
-    process.kill(process.pid, signal);
-  };
-  const stopListening = () => {
-    process.off('exit', removeLock);
-    ENDING_SIGNALS.forEach((signal) => process.off(signal, removeLockAndEnd));
-  };
-  process.on('exit', removeLock);
-  ENDING_SIGNALS.forEach((signal) => process.on(signal, removeLockAndEnd));
-
+  if (heldLocks.size === 0) {
+    startListening();
+  }
+  heldLocks.add(path);
   try {
     return { ok: true, value: await work() };
   } finally {
-    stopListening();
-    removeLock();
+    rmSync(path, { force: true });
+    heldLocks.delete(path);
+    if (heldLocks.size === 0) {
+      stopListening();
+    }
   }
 }

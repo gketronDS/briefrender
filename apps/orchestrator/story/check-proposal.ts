@@ -64,6 +64,11 @@ export function droppedText(text: string, reason: DropReason, explanation: strin
   return { text: shortened(shown, 400) || '(empty)', reason, explanation: shortened(explanation, 500) };
 }
 
+// A statement that is fine, and goes because its point does. The person should know of it.
+export function lostWithHeading(statement: CheckedStatement): DroppedText {
+  return droppedText(statement.text, 'cannot_be_shown', 'It is supported, but the heading above it is not, so the whole point was taken out.');
+}
+
 export function checkProposal(reply: StoryProposeReply, passages: readonly Passage[]): CheckedProposal {
   const passageById = new Map(passages.map((passage) => [passage.id, passage]));
   const problems: DroppedText[] = [];
@@ -79,9 +84,8 @@ export function checkProposal(reply: StoryProposeReply, passages: readonly Passa
     }
     points.push(point);
   }
-  const allQuotes = points.flatMap((point) => quoteTexts(point.statements));
   const title = onOneLine(reply.title);
-  const titleProblem = headingProblem('title', title, allQuotes);
+  const titleProblem = headingProblem('title', title, points.flatMap((point) => point.statements));
   if (titleProblem !== null) {
     problems.push(titleProblem);
   }
@@ -110,9 +114,9 @@ function checkPoint(
     // Its statements were named above; a point without any was never one.
     return null;
   }
-  const problem = headingProblem('heading', heading, quoteTexts(statements));
+  const problem = headingProblem('heading', heading, statements);
   if (problem !== null) {
-    problems.push(problem);
+    problems.push(problem, ...statements.map(lostWithHeading));
     return null;
   }
   return { heading, statements };
@@ -148,12 +152,17 @@ function checkStatement(
   return missingNumbers.length > 0 ? droppedText(text, 'number_not_in_quote', numberExplanation(missingNumbers)) : { text, quotes };
 }
 
-function headingProblem(kind: 'title' | 'heading', text: string, quotes: string[]): DroppedText | null {
+function headingProblem(kind: 'title' | 'heading', text: string, statements: readonly CheckedStatement[]): DroppedText | null {
   const slideProblem = slideTextProblem(kind, text);
   if (slideProblem !== null) {
     return droppedText(text, 'cannot_be_shown', `The ${kind} ${slideProblem}.`);
   }
-  const missingNumbers = numbersNotIn(text, quotes);
+  return numberProblem(text, statements);
+}
+
+// A heading or title may use the numbers that the quotes of its statements give, and no other.
+export function numberProblem(text: string, statements: readonly CheckedStatement[]): DroppedText | null {
+  const missingNumbers = numbersNotIn(text, quoteTexts(statements));
   return missingNumbers.length > 0 ? droppedText(text, 'number_not_in_quote', numberExplanation(missingNumbers)) : null;
 }
 

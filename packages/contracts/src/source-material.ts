@@ -130,7 +130,12 @@ const EVERY_UNSUPPORTED = new RegExp(UNSUPPORTED_CHARACTER.source, 'gu');
 export function cleanSourceText(sourceText: string): string {
   const lines = sourceText.replaceAll('\r\n', '\n').replaceAll('\r', '\n').split('\n');
   const cleaned = lines.map((line) => line.replaceAll('\t', '    ').replace(EVERY_UNSUPPORTED, ' ').trimEnd());
-  return cleaned.join('\n').replace(/^\n+|\n+$/g, '');
+  // By hand, because /\n+$/ takes minutes on a file of many empty lines.
+  let first = 0;
+  let last = cleaned.length;
+  while (first < last && cleaned[first] === '') first += 1;
+  while (last > first && cleaned[last - 1] === '') last -= 1;
+  return cleaned.slice(first, last).join('\n');
 }
 
 // A long text as pieces that each fit in a passage, cut between paragraphs where possible, then

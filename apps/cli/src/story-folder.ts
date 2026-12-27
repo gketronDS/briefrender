@@ -27,6 +27,7 @@ import type { ModelGateway } from '../../orchestrator/gateway/model-gateway.ts';
 import { withReplyCache } from '../../orchestrator/gateway/reply-cache.ts';
 import { createUsageLedger, withUsageLedger } from '../../orchestrator/gateway/usage-ledger.ts';
 import { changeStory as withChanges, storyWarnings } from '../../orchestrator/story/change-story.ts';
+import { findQuote } from '../../orchestrator/story/find-quote.ts';
 import { materialSha256, previewStory as priceStory } from '../../orchestrator/story/preview-story.ts';
 import { proposeStory as proposeFrom } from '../../orchestrator/story/propose-story.ts';
 import type { ProposedStory } from '../../orchestrator/story/propose-story.ts';
@@ -72,7 +73,7 @@ export interface StoryEnvironment {
 }
 
 export interface ProposeOptions {
-  // Allows a new proposal to take the place of a story that a person has changed.
+  // Allows a new proposal to take the place of a story that a person has changed or approved.
   replace?: boolean;
 }
 
@@ -152,9 +153,9 @@ export async function proposeStory(
     }
     const earlier = await readFolderStory(folder);
     // A story.json that cannot be read may still hold a person's work.
-    const holdsWork = 'story' in earlier ? earlier.story.changed_by_person : earlier.status === 'refused';
+    const holdsWork = 'story' in earlier ? earlier.story.changed_by_person || earlier.story.approved : earlier.status === 'refused';
     if (holdsWork && options.replace !== true) {
-      return refusal('would_replace_changes', 'The story in this folder was changed by a person, or cannot be read. A new proposal would replace it.');
+      return refusal('would_replace_changes', 'The story in this folder was changed or approved by a person, or cannot be read. A new proposal would replace it.');
     }
     return propose(folder, request, source.material, 'story' in earlier ? earlier.story : null, mode, environment);
   });
@@ -317,6 +318,14 @@ export async function changeStory(folder: string, revision: number, rawChanges: 
 // Writes brief.json, which `brief` turns into slides.
 export async function approveStory(folder: string, revision: number, options: ApproveOptions = {}): Promise<ApproveStoryResult> {
   return withCurrentStory(folder, revision, async (story): Promise<ApproveStoryResult> => {
+    const source = await readFolderSource(folder);
+    // Without a source left, the quotes in the story are all there is, and they are enough.
+    if ('status' in source && source.code !== 'no_source') {
+      return source;
+    }
+    if ('material' in source && !isStillAbout(story, source.material)) {
+      return refusal('source_changed', 'The source in this folder is another one now, or its words have changed since this story was made. Propose a new story, or put the earlier source back.');
+    }
     const brief = storyToBrief(story);
     const briefText = `${printableJson(brief, 2)}\n`;
     const briefBytes = Buffer.from(briefText);
@@ -334,6 +343,16 @@ export async function approveStory(folder: string, revision: number, options: Ap
     const problem = (await writeProblem(() => writeFileAtomically(briefPath, briefText), BRIEF_FILE)) ?? (await writeStory(folder, approvedStory));
     return problem === null ? { ...stateOf(approvedStory), briefPath } : refusal('cannot_write', problem);
   });
+}
+
+// The same file may be read again, by a better reader; then its quotes still have to be there.
+function isStillAbout(story: Story, material: SourceMaterial): boolean {
+  if (story.source.id !== material.id) {
+    return false;
+  }
+  const quotes = story.points.flatMap((point) => point.statements.flatMap((statement) => statement.quotes));
+  const isStillThere = (quote: string) => material.passages.some((passage) => findQuote(quote, passage.text) !== null);
+  return story.source.material_sha256 === materialSha256(material) || quotes.every((quote) => isStillThere(quote.text));
 }
 
 async function mayReplaceBrief(path: string, newBytes: Uint8Array, lastApprovedSha256: string | undefined): Promise<boolean> {

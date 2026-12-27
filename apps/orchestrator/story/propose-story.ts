@@ -8,7 +8,7 @@ import { neutralizePromptTags } from '../director/prompt-safety.ts';
 import { fillPromptTemplate } from '../director/python-text.ts';
 import type { StageSettings } from '../director/plan-settings.ts';
 import type { JsonRequest, ModelGateway } from '../gateway/model-gateway.ts';
-import { checkProposal, slideTextProblem } from './check-proposal.ts';
+import { checkProposal, numberProblem, slideTextProblem } from './check-proposal.ts';
 import type { CheckedProposal } from './check-proposal.ts';
 import { onOneLine } from './find-quote.ts';
 import { choosePassages, passagesBlock } from './passage-block.ts';
@@ -58,7 +58,9 @@ export async function proposeStory(
     // A second try that proves less than the first is not better.
     if (statementCount(secondProposal) >= statementCount(proposal)) {
       reply = secondReply;
-      proposal = secondProposal;
+      // Asked to repair one statement, a model may spoil a title that was fine.
+      const earlierTitle = isTitleProven(proposal.title, secondProposal) ? proposal.title : null;
+      proposal = { ...secondProposal, title: secondProposal.title ?? earlierTitle };
     }
   }
   // Without a statement there is nothing to pay a second reading for.
@@ -67,7 +69,7 @@ export async function proposeStory(
     throw new StoryError('nothing_supported', 'No point could be proven with words from the source, so there is no story. Try another outcome, or a source that says more.');
   }
   return {
-    title: checked.title ?? titleFromSource(material.title),
+    title: checked.title ?? titleFromSource(material.title, checked),
     points: checked.points.map(storyPoint),
     left_out: leftOut(reply),
     dropped: checked.problems.slice(0, 100),
@@ -131,10 +133,14 @@ function storyPoint(point: CheckedProposal['points'][number], pointIndex: number
   };
 }
 
-// The source's own title when it can stand on a slide.
-function titleFromSource(sourceTitle: string): string {
+function isTitleProven(title: string | null, proposal: CheckedProposal): boolean {
+  return title !== null && numberProblem(title, proposal.points.flatMap((point) => point.statements)) === null;
+}
+
+// The source's own title when it can stand on a slide and gives no number without a quote.
+function titleFromSource(sourceTitle: string, proposal: CheckedProposal): string {
   const title = shortened(onOneLine(sourceTitle), 60);
-  return slideTextProblem('title', title) === null ? title : FALLBACK_TITLE;
+  return slideTextProblem('title', title) === null && isTitleProven(title, proposal) ? title : FALLBACK_TITLE;
 }
 
 // These go to the person who approves, never into the video, so they are only made safe to show.

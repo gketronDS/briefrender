@@ -1,4 +1,4 @@
-// Reads what the user typed after `npm run try --`.
+// Reads what the user typed after `npm run try --` or `npm run on --`.
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 
@@ -15,8 +15,9 @@ const DEFAULT_PORT = 4180;
 const HIGHEST_PORT = 65_535;
 
 export interface TryArguments {
-  // The job folder, as an absolute path.
-  jobFolder: string;
+  // As an absolute path; null when none was typed. For `try` a job folder, for `on` the folder
+  // that holds them.
+  folder: string | null;
   // The branches to follow. Not checked yet: only Git knows which names are allowed (see
   // isBranchName).
   branches: string[];
@@ -33,15 +34,15 @@ export function parseTryArguments(argv: string[], typedIn: string): TryArguments
   } catch {
     return null;
   }
-  const folder = parsed.positionals[0] ?? '';
+  const folder = parsed.positionals[0];
   const portText = parsed.values.port ?? String(DEFAULT_PORT);
   const port = Number(portText);
   // Port 0 (any free one) is refused: the address would change with every update, and
   // "reload the page" would not work.
   const isPort = /^\d{1,5}$/.test(portText) && port >= 1 && port <= HIGHEST_PORT;
-  if (parsed.positionals.length !== 1 || folder.trim() === '' || !isPort) {
+  if (parsed.positionals.length > 1 || folder?.trim() === '' || !isPort) {
     return null;
   }
   const branches = parsed.values.branch === undefined ? DEFAULT_BRANCHES : [parsed.values.branch];
-  return { jobFolder: resolve(typedIn, folder), branches, port };
+  return { folder: folder === undefined ? null : resolve(typedIn, folder), branches, port };
 }

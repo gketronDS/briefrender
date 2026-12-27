@@ -16,5 +16,5 @@ export const RELEASED_PROMPTS: readonly ReleasedPrompt[] = [
   { id: 'plan.narration', version: '1.0.0', sha256: 'cd58f21f08cbf6baaddc64efc923702003088309911c3121c2bb78c9a26ee5f8' },
   { id: 'story.select', version: '1', sha256: '370de3c4309587a49a8b999eb0d9c413c88ac5bdf17ddb350171cf7b1e900fae' },
   { id: 'story.propose', version: '1', sha256: 'b36b3ea37bc03497b9406409444acdb107228b80db65099e2df634055bf1bdac' },
-  { id: 'story.check', version: '1', sha256: 'c57dce8874ca5ec85165354dece5e1a94fc5b18755b24c8a4f8422454c7e041e' },
+  { id: 'story.check', version: '1', sha256: '4b3b71b70f98dea8c4ab89c32bfb52fd9b3ac691d6608e3b5cd5a5ca7aaea3fb' },
 ];
