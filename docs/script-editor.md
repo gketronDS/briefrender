@@ -26,7 +26,7 @@ The words keep their citations. The editor cannot tell whether a citation still 
 
 If `plan.json` was changed after the page read it, nothing is saved and your text stays on the page. "Load the current plan and keep my text" shows the new plan. Where the plan has other words for a scene you were changing, you see both; the next save replaces the plan's words with yours.
 
-Text that is not saved exists only on the page. The browser asks before you leave with unsaved text. If the plan no longer has the scene you wrote for, your text stands at the top of the page. It cannot be saved: copy it, then remove it. Until then it counts as unsaved.
+Text that is not saved exists only on the page. The browser asks before you leave with unsaved text. If the plan no longer has the scene you wrote for, your text stands at the top of the page. It cannot be saved: copy it, then remove it. Until then it counts as unsaved. If you are typing in that scene at the time, its text box stays where it is until you leave it.
 
 ## Check
 
@@ -37,7 +37,7 @@ Check runs the `check` command on the saved words and writes the result into `pl
 For ElevenLabs, give the voice id and the model.
 
 1. "Show scenes and cost" sends nothing. It shows each scene that would be sent, its characters, the highest cost, and a warning for a scene that may have been billed before.
-2. "Send … to ElevenLabs for at most $…" sends exactly that. It does nothing for the first 1.5 seconds, so a double tap cannot send, and it is off while the page has text that is not saved. Another voice, another model or a saved change takes the button away, and you start again at 1.
+2. "Send … to ElevenLabs for at most $…" sends exactly that. It does nothing for the first 1.5 seconds, and only a press that both starts and ends after that sends. So a double tap, a long press begun too early or a key kept down cannot send; a press begun too early starts the time again. The button is off while the page has text that is not saved. Another voice, another model or a saved change takes the button away, and you start again at 1. A cost that arrives after you changed the voice or the model is not shown.
 
 Only scenes without audio for these words, voice and model are sent. This runs the `voice` command, so its rules hold: an approval works once, one run at a time, every recording is kept, and `voice-cost.json` records what was sent. See [Give the video a voice](voice.md).
 
@@ -64,4 +64,9 @@ It does not protect against other people who are logged in to the same computer:
 
 The code is in `apps/script-editor`: `server.ts` joins the parts, `request-guard.ts` decides which requests are answered, `plan-actions.ts` and `voice-actions.ts` call the code of the `edit`, `check` and `voice` commands, `page-sentences.ts` puts the sentences of those commands in the words of the page, and `page/` is what the browser runs. There is no build step. Node removes the types from `page/*.ts` when the server starts, with `stripTypeScriptTypes`, which Node still calls experimental; `page-files.ts` is the only place that uses it.
 
-`npm run test:pipeline` tests the server. The page itself has no automatic test: after a change in `page/`, open it and try saving, a conflict, a check and a voice preview, also with a double tap at phone width.
+`npm run test:pipeline` tests the server and two small parts of the page: which presses of the send button count (`page/press-guard.ts`) and how a changed plan is described (`page/plan-changes.ts`). The rest of the page has no automatic test. After a change in `page/`, open it and try:
+
+- saving, a conflict, a check and a voice preview;
+- the send button with a double tap at phone width, a press begun before it turns on and held for 2 seconds, and Enter kept down;
+- changing the voice id while the cost is on its way;
+- typing in a scene while another program removes a scene from `plan.json` during a voice run.
