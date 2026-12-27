@@ -179,8 +179,11 @@ export function makeVoicePanel(host: VoicePanelHost): VoicePanel {
     approval.hidden = false;
     holdApproval();
     // The page is not scrolled: that could bring the approve button under a finger that is about to
-    // tap again. The focus moves, so that a keyboard or a screen reader goes on from here.
-    findElement('approval-heading', HTMLElement).focus({ preventScroll: true });
+    // tap again. The focus moves, so that a keyboard or a screen reader goes on from here;
+    // but not away from a scene's words, where the next letters would be lost.
+    if (!(document.activeElement instanceof HTMLTextAreaElement)) {
+      findElement('approval-heading', HTMLElement).focus({ preventScroll: true });
+    }
   }
 
   function showRun(text: string, lines: string[]): void {
@@ -218,6 +221,11 @@ export function makeVoicePanel(host: VoicePanelHost): VoicePanel {
     }
   }
 
+  // Whether the form still says what the server was asked about.
+  function isStillChosen(asked: { voice: string; model: string }): boolean {
+    return chosenDriver() === 'elevenlabs' && voiceId.value.trim() === asked.voice && model.value === asked.model;
+  }
+
   async function preview(): Promise<void> {
     dropPreview();
     problemPart.hidden = true;
@@ -230,6 +238,13 @@ export function makeVoicePanel(host: VoicePanelHost): VoicePanel {
       const reply = await previewVoice({ base_fingerprint: fingerprint, voice: choice.voice, model: choice.model });
       if (!reply.ok) {
         return reply;
+      }
+      if (!isStillChosen(choice)) {
+        if (reply.kind === 'complete') {
+          // Nothing was sent, but voice.json now holds the audio of the earlier choice.
+          await host.reload();
+        }
+        return 'You changed the voice or the model meanwhile, so the answer for the earlier choice is not shown. Nothing was sent.';
       }
       if (reply.kind === 'complete') {
         showRun('Nothing had to be sent', reply.lines);
