@@ -10,8 +10,8 @@ ignoreReaderGone(process.stderr);
 
 const INTERRUPT_SIGNALS: readonly InterruptSignal[] = ['SIGINT', 'SIGTERM', 'SIGHUP'];
 
-// Set when the plan or voice command heard an interruption during a paid run, or the render
-// command during an export.
+// Set when the plan or voice command heard an interruption during a paid run, the render command
+// during an export, or the script command while its page was open.
 let heardInterruption = false;
 
 // Listens for the three signals on the real process until the returned function is
@@ -39,8 +39,8 @@ function onInterrupt(listener: (signal: InterruptSignal) => void): () => void {
 }
 
 // The only place the real environment and the real fetch enter the program: the plan
-// command reads ANTHROPIC_API_KEY and its tracing variables from `env`, the voice command is
-// given ELEVENLABS_API_KEY alone, and the collect command reads GITHUB_TOKEN or GH_TOKEN.
+// command reads ANTHROPIC_API_KEY and its tracing variables from `env`, the voice and script
+// commands use ELEVENLABS_API_KEY alone, and the collect command reads GITHUB_TOKEN or GH_TOKEN.
 const io = { stdout: process.stdout, stderr: process.stderr };
 const planEnvironment: PlanEnvironment = { env: process.env, fetch: globalThis.fetch, onInterrupt };
 const exitCode = await runCli(process.argv.slice(2), io, planEnvironment);
