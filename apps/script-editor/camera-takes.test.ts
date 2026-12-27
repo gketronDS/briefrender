@@ -1,10 +1,13 @@
 // Camera takes on the page: one upload gives sound and picture, using it shows the face, and what
 // `render` then makes has both in step.
 import assert from 'node:assert/strict';
-import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import nodeFs from 'node:fs';
+import nodeFiles, { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
+import type { TestContext } from 'node:test';
 import { runRenderCommand } from '../cli/src/render-command.ts';
 import { loudnessByFrame, runTestFfmpeg } from '../media-executor/src/testing/audio.ts';
 import { brightnessByPicture, changesOf, writeCameraRecording } from '../media-executor/src/testing/camera-recording.ts';
@@ -169,6 +172,56 @@ test('a presenter.json that render would refuse is said on the page and never wr
   const without = await editor.view();
   assert.match(without.presenter.problem ?? '', /^Scene 1: its camera video .* is missing/);
   assert.equal(without.scenes[0]?.face, 'none');
+});
+
+// Until the returned function is called, this function of Node refuses every path with that ending.
+// Rights on files cannot be used for it: root may do everything.
+function refusePaths(t: TestContext, module: object, name: string, ending: string, pathIndex = 0): () => void {
+  const functions = module as Record<string, (...values: any[]) => unknown>;
+  const real = functions[name];
+  assert.ok(real !== undefined);
+  const mocked = t.mock.method(functions, name, (...values: any[]) => {
+    if (String(values[pathIndex]).endsWith(ending)) {
+      throw Object.assign(new Error('refused by the test'), { code: 'EACCES' });
+    }
+    return real(...values);
+  });
+  syncBuiltinESMExports();
+  return () => {
+    mocked.mock.restore();
+    syncBuiltinESMExports();
+  };
+}
+
+test('when only the face step cannot use a file, the change of the sound is shown, with a note', async (t) => {
+  const folder = await freshJob();
+  const editor = await openEditor(t, folder);
+  await editor.record('scn_01', camera, CAMERA_TYPE);
+
+  const allowReading = refusePaths(t, nodeFs, 'createReadStream', '.mp4');
+  const unread = await use(editor, 1);
+  allowReading();
+  assert.equal(unread.status, 200, unread.text);
+  assert.deepEqual([firstScene(unread).audio.state, firstScene(unread).face], ['recorded', 'none']);
+  assert.match(replyOf(unread).notes.join(), /^The sound of take 1 is used, but the face is not shown: .*take-1\.mp4" cannot be read \(EACCES\)\.$/);
+
+  // The new file gets its name last, so that is where a write is refused here.
+  const allowWriting = refusePaths(t, nodeFiles, 'rename', 'presenter.json', 1);
+  const unwritten = await use(editor, 1);
+  allowWriting();
+  assert.equal(unwritten.status, 200, unwritten.text);
+  assert.match(replyOf(unwritten).notes.join(), /the face is not shown: presenter\.json could not be changed \(EACCES\)\.$/);
+
+  await use(editor, 1);
+  const allowRemoving = refusePaths(t, nodeFiles, 'rm', 'presenter.json');
+  const voiceOnly = await use(editor, 1, { show_face: false });
+  const cleared = await change(editor, '/api/take/clear', { scene_id: 'scn_01' });
+  allowRemoving();
+  assert.equal(firstScene(voiceOnly).face, 'shown');
+  assert.deepEqual(replyOf(voiceOnly).notes, ['presenter.json could not be changed (EACCES), so the face chosen before is still in it.']);
+  assert.equal(cleared.status, 200, cleared.text);
+  assert.equal(firstScene(cleared).audio.state, 'none');
+  assert.match(replyOf(cleared).notes.join(), /presenter\.json could not be changed \(EACCES\)/);
 });
 
 test('a scene that has lost its words, or got others, keeps the face with its sound', async (t) => {

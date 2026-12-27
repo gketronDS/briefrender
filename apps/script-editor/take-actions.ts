@@ -254,10 +254,7 @@ export async function clearTake(context: TakeContext, body: unknown): Promise<{ 
   }
   return changeRecording(context, shown.plan, async (work) => {
     const problem = await clearRecording(work, shown.scene);
-    if (problem === null) {
-      await removeFace(work, shown.scene.id);
-    }
-    return changedUnless(problem);
+    return problem ?? removeFace(work, shown.scene.id);
   });
 }
 

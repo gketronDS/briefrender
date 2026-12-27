@@ -63,7 +63,7 @@ export function sceneProblem(sceneId: string, sentence: string): string {
   return `Scene ${quoted(sceneId, LONG_TEXT)}: ${sentence}; ${ADVICE}`;
 }
 
-function errorCode(error: unknown): string | null {
+export function errorCode(error: unknown): string | null {
   return error instanceof Error && 'code' in error && typeof error.code === 'string' ? error.code : null;
 }
 
@@ -158,7 +158,7 @@ export async function resolveCameraFile(realJobFolder: string, file: string): Pr
   }
 }
 
-function unreadable(name: string, error: unknown): string {
+export function unreadable(name: string, error: unknown): string {
   const code = errorCode(error);
   if (code === null) throw error;
   return `${name} cannot be read (${code})`;

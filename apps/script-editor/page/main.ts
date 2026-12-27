@@ -229,7 +229,11 @@ async function putTakeInUse(scene_id: string, take: number, accept_other_words: 
 
 async function stopUsingRecording(scene_id: string): Promise<void> {
   const base_fingerprint = currentView?.fingerprint ?? '';
-  await work('Taking the recording off the scene…', async () => showReply(await clearTake({ base_fingerprint, scene_id }), () => 'The scene no longer uses your recording. It is kept as a take.'));
+  await work('Taking the recording off the scene…', async () => {
+    const reply = await clearTake({ base_fingerprint, scene_id });
+    const noteLines = reply.ok ? reply.notes : [];
+    return showReply(reply, () => ['The scene no longer uses your recording. It is kept as a take.', ...noteLines].join(' '));
+  });
 }
 
 async function saveFaceLook(look: FaceLook): Promise<void> {
