@@ -2,8 +2,8 @@
 // the wrapper that shows each model request under its step.
 //
 // Everything the tracing libraries could otherwise take from the environment, and that
-// decides where data goes, whether it is sent, how long the end of a run takes or what is
-// printed, is set here on purpose.
+// decides where data goes, what is in it, whether it is sent, how long the end of a run
+// takes or what is printed, is set or hidden here on purpose.
 import { LangfuseOtelSpanAttributes, LogLevel, configureGlobalLogger } from '@langfuse/core';
 import { CallbackHandler } from '@langfuse/langchain';
 import { LangfuseSpanProcessor } from '@langfuse/otel';
@@ -56,9 +56,13 @@ export const FLUSH_LIMIT_MS = 10_000;
 const SPANS_PER_BATCH = 512;
 const BATCH_INTERVAL_SECONDS = 5;
 
-// Variables the libraries read when they are set up and give no option to override. They
-// are hidden for that moment, which leaves the libraries' own defaults.
-const VARIABLES_WITHOUT_AN_OPTION = [
+// Variables the libraries read when they are set up, and that no option given below always
+// overrides. They are hidden for that moment, which leaves the libraries' own defaults.
+const HIDDEN_VARIABLES = [
+  // Text the library would write on every span. It is meant for another program's traces, and
+  // may name a person, a customer or a branch.
+  'LANGFUSE_RELEASE',
+  'LANGFUSE_TRACING_ENVIRONMENT',
   // How many spans may wait in memory; 0 drops every one.
   'OTEL_BSP_MAX_QUEUE_SIZE',
   // How long to wait for a batch; too short a time reports a delivered batch as lost.
@@ -88,7 +92,7 @@ export function startLangfuseRun(recording: Recording, exporter?: SpanExporter, 
       baseUrl: server.baseUrl,
       publicKey: server.publicKey,
       secretKey: server.secretKey,
-      // The library writes it on every span; without it LANGFUSE_TRACING_ENVIRONMENT would.
+      // The library writes it on every span.
       environment: runFacts?.environment,
       flushAt: SPANS_PER_BATCH,
       flushInterval: BATCH_INTERVAL_SECONDS,
@@ -99,7 +103,7 @@ export function startLangfuseRun(recording: Recording, exporter?: SpanExporter, 
       shouldExportSpan: () => true,
       exporter: countingExporter,
     });
-  const langfuseProcessor = withVariablesHidden(VARIABLES_WITHOUT_AN_OPTION, createLangfuseProcessor);
+  const langfuseProcessor = withVariablesHidden(HIDDEN_VARIABLES, createLangfuseProcessor);
   // Order matters: runSpans writes the attributes Langfuse reads before the span is queued.
   const provider = new NodeTracerProvider({
     // The default service name holds the path Node was started from, and so perhaps a user name.

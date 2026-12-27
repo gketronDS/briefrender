@@ -4,6 +4,7 @@ import type { Refusal, ScriptView, ViewReply } from '../script-types.ts';
 import { makeLeftoverText } from './leftover-text.ts';
 import { findElement, makeElement, showLines } from './make-element.ts';
 import { changesInPlan } from './plan-changes.ts';
+import { makePlayer } from './player/player.ts';
 import { makeSceneList } from './scene-list.ts';
 import { checkScenes, readScript, saveScenes } from './server-calls.ts';
 import { makeVoicePanel } from './voice-panel.ts';
@@ -17,6 +18,7 @@ const notes = findElement('notes', HTMLElement);
 const checkResult = findElement('check-result', HTMLElement);
 const conflict = findElement('conflict', HTMLElement);
 const leftoverText = makeLeftoverText(showButtons);
+const player = makePlayer();
 const sceneList = makeSceneList(showButtons, keepTextOfGoneScene);
 
 // The plan this page was loaded with or last saved. Its revision and fingerprint go back with a
@@ -44,11 +46,13 @@ function showButtons(): void {
   saveButton.textContent = unsavedCount === 0 ? 'Save' : `Save ${unsavedCount} ${unsavedCount === 1 ? 'scene' : 'scenes'}`;
   // Every button that asks something of the server. The text boxes stay usable.
   // The one that spends money is turned off in voice-panel.ts, in a way that still notices a press.
-  const buttons = document.querySelectorAll<HTMLButtonElement>('button:not(#approve)');
+  // Those of the player ask nothing, and a voice run can last minutes.
+  const buttons = document.querySelectorAll<HTMLButtonElement>('button:not(#approve, #player button)');
   buttons.forEach((button) => (button.disabled = isWorking || currentView === null));
   saveButton.disabled ||= unsavedCount === 0;
   voiceButton.disabled = currentView === null;
   voicePanel.showApproveButton();
+  player.showUnsavedText(unsavedProblem() !== null);
 }
 
 function hideMessages(): void {
@@ -88,6 +92,7 @@ function showView(view: ScriptView): void {
   document.title = `${view.folderName} – script editor`;
   sceneList.show(view);
   voicePanel.update(view);
+  player.refresh();
   showLines(findElement('check-lines', HTMLElement), view.checkLines ?? []);
   checkResult.hidden = view.checkLines === null;
 }

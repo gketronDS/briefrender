@@ -217,6 +217,13 @@ test('the traced runs of one folder share a session, and two folders do not', as
   assert.notEqual(await sessionOfRun(t, await deckFolder(t)), sessionId);
 });
 
+test('no session file is written when the tracing libraries cannot be loaded', async (t) => {
+  const folder = await deckFolder(t);
+  const run = await runWithoutLibraries([folder, '--stand-in'], { HOME: await homeWith(t), ...KEYS });
+  assert.match(run.stderr, /must not be loaded by this run/);
+  assert.ok(!existsSync(join(folder, TRACE_SESSION_FILE)));
+});
+
 test('a damaged or linked session file does not stop a traced run', async (t) => {
   const folder = await deckFolder(t);
   const sessionFile = join(folder, TRACE_SESSION_FILE);

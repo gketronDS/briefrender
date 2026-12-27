@@ -267,9 +267,10 @@ async function startRunTracing(
   if (decision.kind !== 'on' && decision.kind !== 'save') {
     return null;
   }
-  // Only here, because it may write a file into the folder.
-  const runFacts: RunFacts = { environment: runKind, sessionId: await traceSessionId(folder) };
-  const tracing = await startTracing(decision, exporter, runFacts);
+  // A function, because it may write a file into the folder: startTracing calls it only when the
+  // tracing libraries could be loaded.
+  const readRunFacts = async (): Promise<RunFacts> => ({ environment: runKind, sessionId: await traceSessionId(folder) });
+  const tracing = await startTracing(decision, exporter, readRunFacts);
   if (tracing !== null) {
     io.stdout.write(`${tracing.startLine}\n`);
   }

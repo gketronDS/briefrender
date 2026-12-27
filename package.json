@@ -12,11 +12,13 @@
     "demo:scene": "node apps/web/demo/server.ts",
     "cli": "node apps/cli/src/main.ts",
     "test:demo": "node --test apps/web/demo/*.test.ts",
-    "test:pipeline": "node --test \"packages/contracts/src/**/*.test.ts\" \"packages/render/**/*.test.ts\" \"apps/media-executor/src/**/*.test.ts\" \"apps/cli/src/**/*.test.ts\" \"apps/orchestrator/**/*.test.ts\" \"apps/script-editor/**/*.test.ts\" \"infra/**/*.test.ts\"",
+    "test:pipeline": "node --test \"packages/contracts/src/**/*.test.ts\" \"packages/render/**/*.test.ts\" \"packages/server/src/**/*.test.ts\" \"apps/media-executor/src/**/*.test.ts\" \"apps/cli/src/**/*.test.ts\" \"apps/orchestrator/**/*.test.ts\" \"apps/script-editor/**/*.test.ts\" \"infra/**/*.test.ts\"",
+    "test:database": "node packages/server/src/testing/with-test-database.ts \"packages/server/database-tests/**/*.test.ts\"",
     "typecheck": "tsc -p ."
   },
   "devDependencies": {
     "@types/node": "22.20.5",
+    "@types/pg": "8.23.1",
     "@types/yauzl": "3.4.0",
     "typescript": "5.9.3"
   },
@@ -37,6 +39,7 @@
     "@opentelemetry/resources": "2.12.2",
     "@opentelemetry/sdk-trace-node": "2.12.2",
     "@xmldom/xmldom": "0.9.12",
+    "pg": "8.23.1",
     "yauzl": "3.4.0",
     "zod": "4.6.7"
   }

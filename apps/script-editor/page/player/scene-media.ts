@@ -1,0 +1,99 @@
+// Loads what one scene of the video needs: its slide, drawn and ready, and its sound. A picture or
+// a font that cannot be loaded fails the scene, because the frame would be wrong without it. A clip
+// that cannot be played does not: the scene is then silent and says so.
+import type { ManifestScene, RenderManifest } from '../../../../packages/contracts/src/render-manifest.ts';
+import type { FileAddress, PlayerVideo } from '../../script-types.ts';
+import type { SceneMedia } from './playback-parts.ts';
+import { drawSlideOnce, fontFamily } from './slide-canvas.ts';
+import { decodeClip } from './web-sound.ts';
+
+function addressOf(list: FileAddress[], file: string): string {
+  const found = list.find((one) => one.file === file);
+  if (found === undefined) {
+    throw new Error(`the server gave no address for ${file}`);
+  }
+  return found.url;
+}
+
+// By address: every scene uses the same few fonts, so they stay loaded.
+const loadedFonts = new Map<string, Promise<void>>();
+
+function loadFont(file: string, url: string): Promise<void> {
+  const known = loadedFonts.get(url);
+  if (known !== undefined) {
+    return known;
+  }
+  const loading = new FontFace(fontFamily(file), `url(${url})`).load().then((font) => {
+    document.fonts.add(font);
+  });
+  loadedFonts.set(url, loading);
+  // So that the next Play tries again.
+  loading.catch(() => loadedFonts.delete(url));
+  return loading;
+}
+
+function fontFilesOf(manifest: RenderManifest, scene: ManifestScene): string[] {
+  const drawnWith = scene.drawing?.texts.map((text) => text.font_file) ?? [];
+  return [...new Set([manifest.font.file_name, ...drawnWith])];
+}
+
+async function fetchFile(url: string, signal: AbortSignal): Promise<Response> {
+  const response = await fetch(url, { signal });
+  if (!response.ok) {
+    throw new Error(`status ${response.status}`);
+  }
+  return response;
+}
+
+async function loadPicture(url: string, signal: AbortSignal): Promise<ImageBitmap> {
+  const response = await fetchFile(url, signal);
+  // FFmpeg takes the numbers in the file as they are, so no colour profile is applied here either.
+  return createImageBitmap(await response.blob(), { colorSpaceConversion: 'none' });
+}
+
+async function loadSlide(video: PlayerVideo, scene: ManifestScene, sceneNumber: number, signal: AbortSignal): Promise<HTMLCanvasElement> {
+  const { manifest } = video;
+  const fonts = fontFilesOf(manifest, scene).map((file) => loadFont(file, addressOf(video.fonts, file)));
+  await Promise.all(fonts).catch(() => {
+    throw new Error(`The letters of scene ${sceneNumber} could not be loaded, so it is not shown. Press Play to try again.`);
+  });
+  const pictureFile = (scene.picture ?? scene.drawing?.logo?.picture)?.path;
+  if (pictureFile === undefined) {
+    return drawSlideOnce(manifest, scene, null);
+  }
+  const picture = await loadPicture(addressOf(video.pictures, pictureFile), signal).catch(() => {
+    throw new Error(`The picture of scene ${sceneNumber} could not be loaded, so it is not shown. Press Play to try again.`);
+  });
+  const slide = drawSlideOnce(manifest, scene, picture);
+  picture.close();
+  return slide;
+}
+
+async function loadSound(video: PlayerVideo, scene: ManifestScene, sceneNumber: number, signal: AbortSignal): Promise<Omit<SceneMedia<never, AudioBuffer>, 'slide'>> {
+  if (scene.audio === undefined) {
+    return { clip: null, soundProblem: null, isClipMissing: false };
+  }
+  let bytes: ArrayBuffer;
+  try {
+    const response = await fetchFile(addressOf(video.clips, scene.audio.path), signal);
+    bytes = await response.arrayBuffer();
+    signal.throwIfAborted();
+  } catch {
+    return { clip: null, soundProblem: `The audio of scene ${sceneNumber} could not be loaded, so the scene is silent here. Pause and press Play to try again.`, isClipMissing: true };
+  }
+  try {
+    return { clip: await decodeClip(bytes), soundProblem: null, isClipMissing: false };
+  } catch {
+    return { clip: null, soundProblem: `This browser cannot play the audio file of scene ${sceneNumber}, so the scene is silent here. The video has its sound.`, isClipMissing: false };
+  }
+}
+
+export async function loadSceneMedia(video: PlayerVideo, sceneIndex: number, signal: AbortSignal, knownSlide: HTMLCanvasElement | null): Promise<SceneMedia<HTMLCanvasElement, AudioBuffer>> {
+  const scene = video.manifest.scenes[sceneIndex];
+  if (scene === undefined) {
+    throw new Error(`the video has no scene ${sceneIndex + 1}`);
+  }
+  const sceneNumber = sceneIndex + 1;
+  const [slide, sound] = await Promise.all([knownSlide ?? loadSlide(video, scene, sceneNumber, signal), loadSound(video, scene, sceneNumber, signal)]);
+  return { slide, ...sound };
+}
