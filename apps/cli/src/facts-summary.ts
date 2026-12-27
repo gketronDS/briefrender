@@ -1,6 +1,6 @@
 // The lines the `facts` command prints: one for each fact, and the result, which claims only
 // what the comparison established.
-import type { Fact } from '../../../packages/contracts/src/brief.ts';
+import type { Fact, FactSource } from '../../../packages/contracts/src/brief.ts';
 import type { ComparedFact, FactOutcome, FactsRecordCheck, OutcomeCounts } from '../../../packages/contracts/src/facts-record-check.ts';
 import { LONG_TEXT, printableLine, printableSentence, quoted } from '../../../packages/contracts/src/printable-text.ts';
 import type { RepositoryName } from '../../../packages/contracts/src/repository-evidence.ts';
@@ -151,11 +151,18 @@ function titleSentences({ titles_that_differ: count }: OutcomeCounts): string[] 
   return count === 0 ? [] : [`${count} ${plural(count, 'fact gives', 'facts give')} a pull request another title than the record does.`];
 }
 
+function citedNumbers(source: FactSource): number[] {
+  if (source.kind === 'delivery_count') {
+    return source.pull_requests;
+  }
+  return source.kind === 'pull_request' ? [source.number] : [];
+}
+
 // The command that collects every pull request the facts lean on: the ones they cite by number,
 // and the ones whose commits they cite, as far as the present record knows them. All of them,
 // not only the ones that are missing, because `collect` replaces the record in the folder.
 export function collectHint(facts: readonly Fact[], compared: readonly ComparedFact[], repository: RepositoryName, folder: string): string {
-  const citedByNumber = facts.flatMap(({ source }) => (source.kind === 'pull_request' ? [source.number] : []));
+  const citedByNumber = facts.flatMap(({ source }) => citedNumbers(source));
   const citedByCommit = compared.flatMap((fact) => fact.commit_pull_requests.map(({ number }) => number));
   const inOrder = [...new Set([...citedByNumber, ...citedByCommit])].sort((first, second) => first - second);
   const name = printableLine(`${repository.owner}/${repository.name}`, LONG_TEXT);

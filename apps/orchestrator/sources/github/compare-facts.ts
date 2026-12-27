@@ -33,11 +33,11 @@ export function compareFactsWithRecord(facts: readonly Fact[], evidence: Reposit
     source_kind: fact.source.kind,
     pull_request: null,
     commit_pull_requests: [],
-    ...compareSource(fact.source, record),
+    ...compareSource(fact, record),
   }));
 }
 
-function compareSource(source: FactSource, record: RepositoryRecord): Comparison {
+function compareSource({ source, value }: Fact, record: RepositoryRecord): Comparison {
   switch (source.kind) {
     case 'pull_request':
       return comparePullRequest(source, record);
@@ -51,7 +51,54 @@ function compareSource(source: FactSource, record: RepositoryRecord): Comparison
       return notCompared(`The fact cites the document ${quoted(source.name)}; what a document says is not in the record.`);
     case 'statement':
       return notCompared(`A person said so (${quoted(source.by)}); the record cannot confirm that.`);
+    case 'delivery_count':
+      return compareDeliveryCount(source, value, record);
   }
+}
+
+// Counts again: the same pull requests must be in one of the fact's states in this record too.
+// Anything else is a difference, also when the record covers other days than the fact's did.
+function compareDeliveryCount(source: SourceOfKind<'delivery_count'>, value: Fact['value'], { evidence, context }: RepositoryRecord): Comparison {
+  const { owner, name } = evidence.repository;
+  const recordName = `${owner}/${name}`;
+  // GitHub does not tell capitals from small letters in a name.
+  if (source.repository.toLowerCase() !== recordName.toLowerCase()) {
+    return { outcome: 'differs', reason: `The fact counts pull requests of ${source.repository}, and the record is of ${recordName}.` };
+  }
+  const counted = new Set(source.pull_requests);
+  if (typeof value === 'number' && value !== counted.size) {
+    return { outcome: 'differs', reason: `The fact's value is ${value}, and it names ${countOfPullRequests(counted.size)}.` };
+  }
+  const states: ReadonlySet<DeliveryAssessment> = new Set(source.states);
+  const inStates = evidence.pull_requests.filter((pullRequest) => states.has(assessDelivery(pullRequest, context).assessment));
+  const recorded = new Set(inStates.map(({ number }) => number));
+  const listed = new Set(evidence.pull_requests.map(({ number }) => number));
+
+  const notCounted = [...recorded].filter((number) => !counted.has(number));
+  const inAnotherState = [...counted].filter((number) => listed.has(number) && !recorded.has(number));
+  const notListed = [...counted].filter((number) => !listed.has(number));
+  const differences: string[] = [];
+  if (notCounted.length > 0) {
+    differences.push(`The record also counts ${namedPullRequests(notCounted)}.`);
+  }
+  if (inAnotherState.length > 0) {
+    differences.push(`The record gives another state for ${namedPullRequests(inAnotherState)}.`);
+  }
+  if (differences.length > 0) {
+    return { outcome: 'differs', reason: [`The fact counts ${countOfPullRequests(counted.size)}.`, ...differences].join(' ') };
+  }
+  if (notListed.length > 0) {
+    return { outcome: 'not_in_record', reason: `The record does not list ${namedPullRequests(notListed)}: it covers ${describeCoverage(evidence.selection)}.` };
+  }
+  return { outcome: 'agrees', reason: `The record counts the same ${countOfPullRequests(counted.size)}.` };
+}
+
+function countOfPullRequests(count: number): string {
+  return count === 1 ? '1 pull request' : `${count} pull requests`;
+}
+
+function namedPullRequests(numbers: readonly number[]): string {
+  return `pull ${numbers.length === 1 ? 'request' : 'requests'} ${listNumbers(numbers)}`;
 }
 
 function notCompared(reason: string): Comparison {

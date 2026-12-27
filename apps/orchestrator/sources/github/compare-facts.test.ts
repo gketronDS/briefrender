@@ -181,3 +181,24 @@ test('every fact is compared, in the order of the brief', () => {
   assert.deepEqual(compareFactsWithRecord(facts, evidence).map((fact) => [fact.fact_id, fact.outcome]), [['f_b', 'not_compared'], ['f_a', 'consistent']]);
   assert.deepEqual(compareFactsWithRecord([], evidence), []);
 });
+
+// In the sample, 3 is delivered and checked, and the others are open.
+function countOf(pull_requests: number[], changes: Partial<Extract<FactSource, { kind: 'delivery_count' }>> = {}): FactSource {
+  return { kind: 'delivery_count', repository: 'example-org/example-repo', collected_at: '2026-12-24T07:12:00Z', states: ['in_progress'], pull_requests, ...changes };
+}
+
+testCases([
+  ['the same pull requests', countOf([8, 7, 6, 5]), 'agrees', 'The record counts the same 4 pull requests.'],
+  ['none, where the record has none', countOf([], { states: ['dropped'] }), 'agrees', 'The record counts the same 0 pull requests.'],
+  ['a repository name in other capitals', countOf([3], { repository: 'Example-Org/Example-Repo', states: ['delivered_and_checked'] }), 'agrees', 'The record counts the same 1 pull request.'],
+  ['another repository', countOf([5, 6, 7, 8], { repository: 'example-org/other' }), 'differs', 'The fact counts pull requests of example-org/other, and the record is of example-org/example-repo.'],
+  ['one that the fact left out', countOf([5, 6, 7]), 'differs', 'The fact counts 3 pull requests. The record also counts pull request 8.'],
+  ['one in another state', countOf([3, 5, 6, 7, 8]), 'differs', 'The fact counts 5 pull requests. The record gives another state for pull request 3.'],
+  ['one that the record does not list', countOf([5, 6, 7, 8, 9]), 'not_in_record', 'The record does not list pull request 9: it covers pull requests from 21 to 24 December 2026.'],
+]);
+
+test('delivery_count: a value that is not the number of pull requests differs', () => {
+  const [compared] = compareFactsWithRecord([{ id: 'f_one', statement: 'Nine are open.', value: 9, source: countOf([5, 6, 7, 8]) }], evidence);
+  assert.equal(compared?.outcome, 'differs');
+  assert.equal(compared?.reason, "The fact's value is 9, and it names 4 pull requests.");
+});

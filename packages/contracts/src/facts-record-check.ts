@@ -2,6 +2,8 @@
 // of a brief (kept in deck.json) with a repository's record (repository-evidence.json).
 // Not to be confused with fact-check.ts, which is about a plan's narration.
 import { z } from 'zod';
+import { DeliveryAssessmentSchema } from './delivery-assessment.ts';
+import type { DeliveryAssessment } from './delivery-assessment.ts';
 import { BoundedTextSchema, BranchNameSchema, MAX_PULL_REQUESTS, OwnerNameSchema, PullRequestNumberSchema, RepositoryNameSchema, SelectionSchema, TimestampSchema } from './repository-evidence.ts';
 
 export const FACTS_RECORD_CHECK_FORMAT = 'briefrender-facts-check/1';
@@ -9,22 +11,8 @@ export const FACTS_RECORD_CHECK_FORMAT = 'briefrender-facts-check/1';
 // docs/facts-against-the-record.md explains each with an example.
 export const FactOutcomeSchema = z.enum(['agrees', 'differs', 'not_in_record', 'consistent', 'not_compared']);
 
-// What assessDelivery (apps/orchestrator/sources/github) says about a pull request.
-const AssessmentSchema = z.enum([
-  'delivered_and_checked',
-  'delivered_checked_before_merge',
-  'delivered_checks_failing',
-  'delivered_checks_pending',
-  'delivered_checks_unavailable',
-  'delivered_unchecked',
-  'merged_elsewhere',
-  'merged_reach_unknown',
-  'in_progress',
-  'dropped',
-]);
-
 // The kinds of a fact's source, as in brief.ts.
-const SourceKindSchema = z.enum(['git_commit', 'pull_request', 'test_run', 'file', 'document', 'statement']);
+const SourceKindSchema = z.enum(['git_commit', 'pull_request', 'test_run', 'file', 'document', 'statement', 'delivery_count']);
 const sha256 = z.string().regex(/^[0-9a-f]{64}$/);
 // Room for two branch names, or for quoted text in which every character is escaped.
 const sentence = z.string().min(1).max(5_000);
@@ -38,7 +26,7 @@ export const ComparedFactSchema = z.strictObject({
   pull_request: z
     .strictObject({
       number: PullRequestNumberSchema,
-      assessment: AssessmentSchema,
+      assessment: DeliveryAssessmentSchema,
       sentence,
       // Both titles when the fact gives one and it is not the record's. Titles get edited, so
       // this is a note and never changes the outcome.
@@ -47,7 +35,7 @@ export const ComparedFactSchema = z.strictObject({
     .nullable(),
   // Only for a git_commit or test_run whose commit the record knows: every pull request with
   // that head or merge commit. Without the sentences, because many can share one commit.
-  commit_pull_requests: z.array(z.strictObject({ number: PullRequestNumberSchema, assessment: AssessmentSchema })).max(MAX_PULL_REQUESTS),
+  commit_pull_requests: z.array(z.strictObject({ number: PullRequestNumberSchema, assessment: DeliveryAssessmentSchema })).max(MAX_PULL_REQUESTS),
 });
 
 const count = z.number().int().min(0);
@@ -95,8 +83,6 @@ export type ComparedFact = z.output<typeof ComparedFactSchema>;
 export type OutcomeCounts = z.output<typeof OutcomeCountsSchema>;
 export type FactsRecordCheck = z.output<typeof FactsRecordCheckSchema>;
 
-type Assessment = z.output<typeof AssessmentSchema>;
-
 export function countOutcomes(facts: readonly ComparedFact[]): OutcomeCounts {
   const withOutcome = (outcome: FactOutcome) => facts.filter((fact) => fact.outcome === outcome);
   const leanedOn = [
@@ -104,7 +90,7 @@ export function countOutcomes(facts: readonly ComparedFact[]): OutcomeCounts {
     ...facts.flatMap((fact) => fact.commit_pull_requests),
   ];
   // Two facts can lean on the same pull request, so its number is counted once.
-  const pullRequestsAssessed = (...assessments: Assessment[]) => {
+  const pullRequestsAssessed = (...assessments: DeliveryAssessment[]) => {
     return new Set(leanedOn.filter(({ assessment }) => assessments.includes(assessment)).map(({ number }) => number)).size;
   };
   return {

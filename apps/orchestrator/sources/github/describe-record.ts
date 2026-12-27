@@ -39,7 +39,8 @@ export function listNumbers(numbers: readonly number[]): string {
   return `${shown.join(', ')} and ${last}`;
 }
 
-function describeWindow({ since, until }: TimeWindow): string {
+// 'from 21 to 24 December 2026', which follows a noun such as 'pull requests'.
+export function describeWindow({ since, until }: TimeWindow): string {
   if (since === null) {
     return until === null ? 'of any day' : `up to ${fullDay(until)}`;
   }
@@ -63,7 +64,8 @@ function firstDay(since: string, until: string): string {
   return first.month === last.month ? `${first.day}` : `${first.day} ${first.month}`;
 }
 
-function fullDay(timestamp: string): string {
+// '24 December 2026'
+export function fullDay(timestamp: string): string {
   const { day, month, year } = utcDay(timestamp);
   return `${day} ${month} ${year}`;
 }

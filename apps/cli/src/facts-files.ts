@@ -1,4 +1,4 @@
-// Reads the two files the `facts` command compares. Either may be hostile: its size is checked
+// Reads the two files the `facts` command compares; `draft` reads one of them. Either may be hostile: its size is checked
 // before it is parsed, and what cannot be used becomes one plain sentence.
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
@@ -84,9 +84,14 @@ export async function readFactsInputs(folder: string): Promise<{ deck: DeckFactR
   if (repeatedId !== null) {
     return refusal('file_invalid', join(folder, DECK_FILE), `it defines the fact ${quoted(repeatedId)} more than once.`);
   }
-  // Its own reader already refuses a pull request number that is listed twice.
-  const evidence = await readInput(folder, EVIDENCE);
+  const evidence = await readEvidenceFile(folder);
   return 'issue' in evidence ? evidence : { deck, evidence: evidence.value };
+}
+
+// What `collect` wrote into the folder. Its own reader already refuses a pull request number that
+// is listed twice.
+export function readEvidenceFile(folder: string): Promise<Reading<RepositoryEvidence>> {
+  return readInput(folder, EVIDENCE);
 }
 
 function refusal(code: FactsInputIssue['code'], path: string, problem: string): { issue: FactsInputIssue } {
