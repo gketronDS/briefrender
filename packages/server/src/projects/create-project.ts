@@ -5,6 +5,9 @@ import type { MutationOutcome, MutationRequest } from '../db/run-mutation.ts';
 import type { Principal } from '../ports.ts';
 import { insertDeck, insertVersion } from './insert-version.ts';
 import { readProjectName } from './names.ts';
+import { checkOriginal } from './original-file.ts';
+import type { OriginalFile } from './original-file.ts';
+import { insertOriginal } from './original-rows.ts';
 import type { PreparedVersion } from './prepare-version.ts';
 import { uploadFiles } from './project-services.ts';
 import type { ProjectServices } from './project-services.ts';
@@ -16,8 +19,10 @@ const OPERATION = 'createProject';
 export interface NewProject {
   name: string;
   prepared: PreparedVersion;
+  // The PowerPoint file the deck was read from, or null when it is not kept.
+  original: OriginalFile | null;
   // Left out, it is derived from the content: the same content under the same name is the same
-  // project, and a second copy needs another name.
+  // project, and a second copy needs another name. The original is part of the content.
   mutationId?: string;
 }
 
@@ -29,7 +34,14 @@ export async function createProject(services: ProjectServices, principal: Princi
   }
   const { name } = nameResult;
   const { prepared } = input;
-  const requestHash = requestSha256(OPERATION, [name, prepared.deckSha256, prepared.planSha256]);
+  const originalCheck = input.original === null ? null : checkOriginal(prepared.deckText, input.original);
+  if (originalCheck?.status === 'refused') {
+    return originalCheck;
+  }
+  const original = originalCheck?.file ?? null;
+  const requestHash = requestSha256(OPERATION, [
+    name, prepared.deckSha256, prepared.planSha256, original?.sha256 ?? null, original?.fileName ?? null,
+  ]);
   // Made here and not in `work`, which may run more than once.
   const version: VersionRef = { projectId: services.ids.newId(), versionNumber: 1, versionId: services.ids.newId() };
   const createdAt = services.clock.now();
@@ -60,6 +72,9 @@ export async function createProject(services: ProjectServices, principal: Princi
         changedPaths: [],
         createdAt,
       });
+      if (original !== null) {
+        await insertOriginal(sql, principal, { projectId: version.projectId, file: original, createdAt });
+      }
       return { status: 'done', projectId: version.projectId, value: version };
     },
   };
@@ -67,6 +82,6 @@ export async function createProject(services: ProjectServices, principal: Princi
   if (before.status === 'settled') {
     return before.outcome;
   }
-  await uploadFiles(services, principal, prepared.files);
+  await uploadFiles(services, principal, original === null ? prepared.files : [...prepared.files, original]);
   return runMutation(services.database, services.clock, request);
 }

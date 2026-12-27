@@ -32,7 +32,7 @@ afterEach(async () => {
 });
 
 function create(changes: Partial<Parameters<typeof createProject>[2]> = {}, principal = LOCAL_PRINCIPAL): Promise<MutationOutcome<VersionRef>> {
-  return createProject(services, principal, { name: 'Review', prepared: sampleVersion(sample.picture), ...changes });
+  return createProject(services, principal, { name: 'Review', prepared: sampleVersion(sample.picture), original: null, ...changes });
 }
 
 function committed(outcome: MutationOutcome<VersionRef>): { value: VersionRef; replayed: boolean } {
@@ -110,7 +110,7 @@ test('a lost COMMIT is unknown until the same request is sent again', async () =
     throw new ConnectionLostError('lost', true);
   };
   const silent = { ...services, database: { ...database, write: savesThenGoesSilent } };
-  const input = { name: 'Review', prepared: sampleVersion(sample.picture), mutationId: 'id-1' };
+  const input = { name: 'Review', prepared: sampleVersion(sample.picture), original: null, mutationId: 'id-1' };
   assert.deepEqual(await createProject(silent, LOCAL_PRINCIPAL, input), { status: 'unknown', mutationId: 'id-1' });
   assert.equal(committed(await create({ mutationId: 'id-1' })).replayed, true);
   assert.deepEqual(await rows(), ONE_PROJECT);

@@ -7,6 +7,7 @@ import { dirname, join } from 'node:path';
 import type { Database } from '../db/database.ts';
 import { openFolderObjectStore } from '../objects/folder-object-store.ts';
 import type { LocalFile } from '../projects/deck-files.ts';
+import type { OriginalFile } from '../projects/original-file.ts';
 import { prepareVersion } from '../projects/prepare-version.ts';
 import type { PreparedVersion } from '../projects/prepare-version.ts';
 import type { ProjectServices } from '../projects/project-services.ts';
@@ -51,4 +52,10 @@ export function sampleVersion(picture: LocalFile, changes: { deck?: Json; plan?:
   const result = prepareVersion({ deckJson: sampleDeck({ units, ...changes.deck }), planJson, files: [picture] });
   assert.ok(result.status === 'ready', JSON.stringify(result));
   return result.prepared;
+}
+
+// A made-up PowerPoint file, and the `source` of a deck that was read from it.
+export async function writeOriginal(folder: string, fileName: string): Promise<{ original: OriginalFile; source: Json }> {
+  const file = await writeLocalFile(folder, fileName, `slides of ${fileName}`, 'application/octet-stream');
+  return { original: { ...file, fileName }, source: { format: 'pptx', filename: fileName, sha256: file.sha256 } };
 }
