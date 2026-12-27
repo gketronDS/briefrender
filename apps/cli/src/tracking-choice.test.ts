@@ -1,13 +1,16 @@
 // Reading and writing the one tracking choice. Every test names its own folder; none looks at
 // the real home folder.
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
-import { MAX_COPIES, MAX_SETTINGS_BYTES, readTrackingChoice, settingsPath, storeTrackingChoice } from './tracking-choice.ts';
+import { fileURLToPath } from 'node:url';
+import { MAX_SETTINGS_BYTES, readTrackingChoice, settingsPath, storeTrackingChoice } from './tracking-choice.ts';
+
+const MAIN = fileURLToPath(new URL('./main.ts', import.meta.url));
 
 async function emptyHome(t: TestContext): Promise<{ env: Record<string, string>; path: string }> {
   const home = await mkdtemp(join(tmpdir(), 'briefrender-tracking-choice-'));
@@ -122,25 +125,41 @@ test('a file that would be too large to read again is left as it is', async (t) 
   assert.equal(await readFile(path, 'utf8'), before);
 });
 
+async function copiesBeside(path: string): Promise<string[]> {
+  const names = await readdir(dirname(path));
+  return names.filter((name) => name.startsWith(`${basename(path)}.unusable-`));
+}
+
 test('a file whose fields cannot be read is kept beside the new one, and an earlier copy is not overwritten', async (t) => {
-  const { path } = await homeWithSettings(t, '{"theme": "dark",}');
-  const copyPath = `${path}.unusable`;
-  assert.deepEqual(await storeTrackingChoice(path, 'off'), { ok: true, replacement: { kind: 'copied', copyPath } });
-  await writeFile(path, 'damaged again');
-  assert.deepEqual(await storeTrackingChoice(path, 'off'), { ok: true, replacement: { kind: 'copied', copyPath: `${copyPath}-2` } });
-  assert.equal(await readFile(copyPath, 'utf8'), '{"theme": "dark",}');
-  assert.equal(await readFile(`${copyPath}-2`, 'utf8'), 'damaged again');
+  const { path } = await homeWithSettings(t, '');
+  for (const damaged of ['{"theme": "dark",}', 'damaged again']) {
+    await writeFile(path, damaged);
+    const result = await storeTrackingChoice(path, 'off');
+    assert.ok(result.ok && result.replacement?.kind === 'copied');
+    assert.equal(await readFile(result.replacement.copyPath, 'utf8'), damaged);
+  }
+  assert.equal((await copiesBeside(path)).length, 2);
   assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), { tracking: 'off' });
 });
 
 test('when no copy can be made, the choice is stored all the same', async (t) => {
+  const { env } = await emptyHome(t);
+  // A name may have 255 characters. This one leaves room for the temporary file, not for a copy.
+  const path = join(env.HOME!, 'x'.repeat(235));
+  await writeFile(path, 'damaged');
+  assert.deepEqual(await storeTrackingChoice(path, 'off'), { ok: true, replacement: { kind: 'not-copied', code: 'ENAMETOOLONG' } });
+  assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), { tracking: 'off' });
+});
+
+test('when the choice cannot be stored, no copy is left behind', async (t) => {
   const { env, path } = await homeWithSettings(t, 'damaged');
-  for (let number = 1; number <= MAX_COPIES; number += 1) {
-    await writeFile(number === 1 ? `${path}.unusable` : `${path}.unusable-${number}`, `copy ${number}`);
-  }
-  assert.deepEqual(await storeTrackingChoice(path, 'off'), { ok: true, replacement: { kind: 'not-copied', code: 'EEXIST' } });
-  assert.deepEqual(await readTrackingChoice(env), { kind: 'off' });
-  assert.equal(await readFile(`${path}.unusable`, 'utf8'), 'copy 1');
+  // With a file size limit of 0 a copy (a second name) can be made, but nothing can be written.
+  const command = 'ulimit -f 0; exec "$0" "$1" tracking off';
+  const run = spawnSync('sh', ['-c', command, process.execPath, MAIN], { env, encoding: 'utf8' });
+  assert.equal(run.status, 1);
+  assert.match(run.stderr, /^Your choice was not stored: .* cannot be written \(EFBIG\)/);
+  assert.deepEqual(await readdir(dirname(path)), ['settings.json']);
+  assert.equal(await readFile(path, 'utf8'), 'damaged');
 });
 
 test('a file that may not be read is never taken as on', { skip: process.getuid?.() === 0 && 'root may read every file' }, async (t) => {
@@ -148,7 +167,8 @@ test('a file that may not be read is never taken as on', { skip: process.getuid?
   await chmod(path, 0o000);
   const choice = await readTrackingChoice(env);
   assert.ok(choice.kind === 'unreadable' && choice.message.includes(`${path} cannot be read (EACCES)`));
-  assert.deepEqual(await storeTrackingChoice(path, 'off'), { ok: true, replacement: { kind: 'copied', copyPath: `${path}.unusable` } });
+  const result = await storeTrackingChoice(path, 'off');
+  assert.ok(result.ok && result.replacement?.kind === 'copied');
 });
 
 test('a link to nothing is not the same as no file', async (t) => {

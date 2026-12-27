@@ -1,7 +1,7 @@
 // The `tracking` command. Every test names its own home folder.
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -86,7 +86,9 @@ test('a damaged file: status names the repair, and the repair works', async (t) 
 
   const repaired = await runTracking(['off'], env);
   assert.equal(repaired.exitCode, 0);
-  const replacedLine = `The earlier settings file could not be used and was replaced. It is kept as ${path}.unusable.\n`;
+  const copyName = (await readdir(dirname(path))).find((name) => name.startsWith('settings.json.unusable-'));
+  assert.ok(copyName !== undefined);
+  const replacedLine = `The earlier settings file could not be used and was replaced. It is kept as ${join(dirname(path), copyName)}.\n`;
   assert.ok(repaired.stdout.startsWith(replacedLine + OFF_LINE), repaired.stdout);
   assert.equal((await runTracking(['status'], env)).exitCode, 0);
 });

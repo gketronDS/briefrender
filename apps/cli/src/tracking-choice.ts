@@ -3,7 +3,8 @@
 //
 // readTrackingChoice is the only function that decides. A setting for a whole workspace or
 // account would be looked up there too.
-import { link, lstat, mkdir, stat } from 'node:fs/promises';
+import { randomBytes } from 'node:crypto';
+import { link, lstat, mkdir, rm, stat } from 'node:fs/promises';
 import { dirname, isAbsolute, join } from 'node:path';
 import { z } from 'zod';
 import { LONG_TEXT, printableLine } from '../../../packages/contracts/src/printable-text.ts';
@@ -241,6 +242,10 @@ export async function storeTrackingChoice(path: string, tracking: TrackingWord):
     await mkdir(dirname(path), { recursive: true, mode: PRIVATE_FOLDER });
     await writeFileAtomically(path, text, { permissions: PRIVATE_FILE });
   } catch (error) {
+    // The file itself is still there, so its copy is not needed. Trying again makes a new one.
+    if (replacement?.kind === 'copied') {
+      await rm(replacement.copyPath, { force: true }).catch(() => {});
+    }
     const fileError = fileSystemError(error);
     if (fileError === null) throw error;
     return { ok: false, message: `Your choice was not stored: ${file} cannot be written (${fileError.code}). ${CANNOT_WRITE_ADVICE}` };
@@ -248,28 +253,20 @@ export async function storeTrackingChoice(path: string, tracking: TrackingWord):
   return { ok: true, replacement };
 }
 
-export const MAX_COPIES = 100;
-
 // Gives a file whose fields cannot be read a second name (a hard link) before it is replaced.
 // Renaming it would leave a moment without any settings file, which plan would take as "on".
-// A second name also needs no permission to read the file, and never replaces an earlier copy.
+// The random part keeps an earlier copy from being in the way.
 async function keepUnusableFile(path: string, earlier: UnusableSettings): Promise<Replacement> {
   if (earlier.fields !== null) {
     return { kind: 'fields-kept' };
   }
-  let code = '';
-  for (let number = 1; number <= MAX_COPIES; number += 1) {
-    const copyPath = number === 1 ? `${path}.unusable` : `${path}.unusable-${number}`;
-    try {
-      await link(path, copyPath);
-      return { kind: 'copied', copyPath };
-    } catch (error) {
-      const fileError = fileSystemError(error);
-      if (fileError === null) throw error;
-      code = fileError.code;
-      // Only a name that is taken is worth another try.
-      if (code !== 'EEXIST') break;
-    }
+  const copyPath = `${path}.unusable-${randomBytes(6).toString('hex')}`;
+  try {
+    await link(path, copyPath);
+    return { kind: 'copied', copyPath };
+  } catch (error) {
+    const fileError = fileSystemError(error);
+    if (fileError === null) throw error;
+    return { kind: 'not-copied', code: fileError.code };
   }
-  return { kind: 'not-copied', code };
 }
