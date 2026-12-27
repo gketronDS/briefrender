@@ -23,11 +23,16 @@ const WRITE_SETTINGS = {
   project_lock: { begin: 'BEGIN ISOLATION LEVEL READ COMMITTED', maxRuns: 3 },
   serializable: { begin: 'BEGIN ISOLATION LEVEL SERIALIZABLE', maxRuns: 20 },
 };
+// Each program that opens the database has a pool of its own, and together they must stay below
+// PostgreSQL's own limit. A save that waits for a locked project holds a connection meanwhile.
+const DEFAULT_POOL_SIZE = 10;
 const CONFLICT_CODES = ['40001', '40P01']; // serialization failure, deadlock
 
 type Work<T> = (sql: SqlRunner) => Promise<T>;
 
 export interface DatabaseOptions {
+  // How many transactions can be open at once; more wait for a free connection.
+  poolSize?: number;
   lockMs?: number;
   idleInTransactionMs?: number;
   // The operations rely on the project lock, and are correct with it alone. The other setting is
@@ -39,6 +44,7 @@ export function openPgDatabase(url: string, options: DatabaseOptions = {}): Data
   const writeSettings = WRITE_SETTINGS[options.isolation ?? 'project_lock'];
   const pool = new pg.Pool({
     connectionString: url,
+    max: options.poolSize ?? DEFAULT_POOL_SIZE,
     connectionTimeoutMillis: CONNECT_LIMIT_MS,
     statement_timeout: STATEMENT_LIMIT_MS,
     query_timeout: ANSWER_LIMIT_MS,
