@@ -379,6 +379,24 @@ test('the record of a run that was killed goes into the history', async () => {
   assert.deepStrictEqual(lines.map((line) => line.outcome), ['in_progress', 'ok']);
 });
 
+test('a doubt outlives a history line that could not be written and a later run that was refused', async () => {
+  const folder = await freshJob();
+  const history = join(folder, 'voice-cost-history.jsonl');
+  const failing = fakeElevenLabs(async () => {
+    await mkdir(history);
+    return new Response('', { status: 500 });
+  });
+  assert.match((await confirmed(folder, failing)).stderr, /Cannot write to the job folder/);
+  await rm(history, { recursive: true });
+  await confirmed(folder, fakeElevenLabs(() => new Response('', { status: 401 })));
+  assert.match((await voice(folder, fakeElevenLabs(goodReply))).stdout, /Warning: scene "scn_01" was sent before/);
+  const outcomes = async () => (await readFile(history, 'utf8')).trim().split('\n').map((line) => JSON.parse(line).requests[0].outcome);
+  assert.deepStrictEqual(await outcomes(), ['uncertain', 'refused']);
+  // A run whose line was written is not added again.
+  await confirmed(folder, fakeElevenLabs(() => new Response('', { status: 401 })));
+  assert.deepStrictEqual(await outcomes(), ['uncertain', 'refused', 'refused']);
+});
+
 test('a paid clip that a person edited is kept like a recording, also beside scenes to send', async () => {
   const folder = await freshJob();
   const service = fakeElevenLabs(goodReply);
