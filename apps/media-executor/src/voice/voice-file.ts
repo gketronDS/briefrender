@@ -125,7 +125,7 @@ export async function readVoiceEntries(jobFolder: string): Promise<{ entries: Vo
 }
 
 // Read in pieces, so a large file is never held in memory whole.
-async function fileSha256(path: string): Promise<string> {
+export async function fileSha256(path: string): Promise<string> {
   const hash = createHash('sha256');
   for await (const chunk of createReadStream(path)) {
     hash.update(chunk as Buffer);
