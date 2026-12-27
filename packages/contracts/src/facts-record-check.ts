@@ -53,6 +53,7 @@ export const OutcomeCountsSchema = z.strictObject({
   // Pull requests, not facts: those of a fact that agrees, and every fact's related ones.
   // "Merged" alone would say too much about them.
   merged_not_known_in_default_branch: count,
+  delivered_then_reverted: count,
   delivered_checks_failing: count,
   delivered_checks_pending: count,
   delivered_checks_unavailable: count,
@@ -103,6 +104,7 @@ export function countOutcomes(facts: readonly ComparedFact[]): OutcomeCounts {
     not_compared: withOutcome('not_compared').length,
     pull_request_facts_not_compared: withOutcome('not_compared').filter((fact) => fact.source_kind === 'pull_request').length,
     merged_not_known_in_default_branch: pullRequestsAssessed('merged_elsewhere', 'merged_reach_unknown'),
+    delivered_then_reverted: pullRequestsAssessed('delivered_then_reverted'),
     delivered_checks_failing: pullRequestsAssessed('delivered_checks_failing'),
     delivered_checks_pending: pullRequestsAssessed('delivered_checks_pending'),
     delivered_checks_unavailable: pullRequestsAssessed('delivered_checks_unavailable'),

@@ -1,9 +1,9 @@
-// The page: the `script` command of the tried version, as a process of its own.
+// The page of the tried version, as a process of its own.
 import { limitAwakeTime } from './awake-limit.ts';
 import { pageEnvironment } from './environment.ts';
 import { killGroup, startInOwnGroup } from './run-program.ts';
 
-// What the `script` command prints once its page can be opened.
+// What the page prints once it can be opened.
 const PAGE_ADDRESS = /http:\/\/127\.0\.0\.1:\d+\//;
 const START_LIMIT_MS = 60_000;
 const SAY_WAITING_AFTER_MS = 2_000;
@@ -14,7 +14,8 @@ const STOP_LIMIT_MS = 5 * 60_000;
 export interface PageOptions {
   // The folder of the tried version.
   folder: string;
-  jobFolder: string;
+  // From page-command.ts; the port follows it.
+  command: string[];
   port: number;
   stop: AbortSignal;
   say: (line: string) => void;
@@ -34,7 +35,7 @@ export interface Page {
 export type PageStart = { ok: true; page: Page } | { ok: false; problem: string };
 
 export async function startPage(options: PageOptions): Promise<PageStart> {
-  const args = ['apps/cli/src/main.ts', 'script', options.jobFolder, '--port', String(options.port)];
+  const args = [...options.command, '--port', String(options.port)];
   const child = startInOwnGroup(process.execPath, args, {
     cwd: options.folder,
     env: pageEnvironment(process.env),

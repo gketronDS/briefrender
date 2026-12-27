@@ -39,7 +39,12 @@ const open = { state: 'open', merged_at: null, closed_at: null, merge_commit: nu
 const dropped = { state: 'closed_unmerged', merged_at: null, merge_commit: null, reached_default_branch: null } as const;
 const CONTEXT = { defaultBranch: 'main', collectedAt: '2026-04-01T08:00:00.000Z' };
 
+const revertedOn = (committed_at: string) => ({ revert: { state: 'reverted', commit: 'c'.repeat(40), committed_at } }) as const;
+
 const cases: [PullRequestEvidence, string, string][] = [
+  [pullRequest(['success'], revertedOn('2026-03-14T10:00:00Z')), 'delivered_then_reverted', 'Merged on 12 March, then reverted on 14 March.'],
+  [pullRequest(['failure'], revertedOn('2026-03-14T10:00:00Z')), 'delivered_then_reverted', 'Merged on 12 March, then reverted on 14 March.'],
+  [pullRequest(['success'], { revert: { state: 'not_found' } }), 'delivered_and_checked', 'Merged on 12 March; its 1 check passed at the merged commit.'],
   [pullRequest(['success', 'success', 'success']), 'delivered_and_checked', 'Merged on 12 March; its 3 checks passed at the merged commit.'],
   [pullRequest(['success']), 'delivered_and_checked', 'Merged on 12 March; its 1 check passed at the merged commit.'],
   [

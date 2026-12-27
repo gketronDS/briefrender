@@ -20,7 +20,13 @@ interface ScriptArguments {
   port: number;
 }
 
-// argv is what follows 'script'. Null for bad usage. Port 0 means any free one.
+// Null for what is no port. 0 means any free one.
+export function readPort(text: string): number | null {
+  const port = Number(text);
+  return /^\d{1,5}$/.test(text) && port <= HIGHEST_PORT ? port : null;
+}
+
+// argv is what follows 'script'. Null for bad usage.
 export function parseScriptArguments(argv: string[]): ScriptArguments | null {
   let parsed;
   try {
@@ -29,15 +35,14 @@ export function parseScriptArguments(argv: string[]): ScriptArguments | null {
     return null;
   }
   const folder = parsed.positionals[0] ?? '';
-  const portText = parsed.values.port ?? String(DEFAULT_PORT);
-  const port = Number(portText);
-  if (parsed.positionals.length !== 1 || folder.trim() === '' || !/^\d{1,5}$/.test(portText) || port > HIGHEST_PORT) {
+  const port = readPort(parsed.values.port ?? String(DEFAULT_PORT));
+  if (parsed.positionals.length !== 1 || folder.trim() === '' || port === null) {
     return null;
   }
   return { folder, port };
 }
 
-function firstSignal(onInterrupt: PlanEnvironment['onInterrupt']): { heard: Promise<InterruptSignal>; stopListening: () => void } {
+export function firstSignal(onInterrupt: PlanEnvironment['onInterrupt']): { heard: Promise<InterruptSignal>; stopListening: () => void } {
   let stopListening = () => {};
   const heard = new Promise<InterruptSignal>((resolve) => {
     stopListening = onInterrupt?.(resolve) ?? stopListening;

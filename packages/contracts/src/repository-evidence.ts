@@ -93,6 +93,34 @@ export const ChecksSchema = z.looseObject({
   head_commit: CommitChecksSchema,
 });
 
+export const MAX_RELEASES = 100;
+
+// A published release. Drafts are not kept: they are not out.
+export const ReleaseSchema = z.looseObject({
+  tag: BoundedTextSchema,
+  name: BoundedTextSchema.nullable(),
+  published_at: TimestampSchema,
+  // GitHub's mark for a version that is not final, such as a beta.
+  prerelease: z.boolean(),
+});
+
+// Is a merged change in a release? 'unknown' includes a repository that publishes no releases:
+// nothing can be said about it, so it must not be told as "not released yet".
+export const ChangeReleaseSchema = z.discriminatedUnion('state', [
+  // The first release found, prereleases aside, that contains the merge commit.
+  z.looseObject({ state: z.literal('released'), tag: BoundedTextSchema }),
+  z.looseObject({ state: z.literal('not_released') }),
+  z.looseObject({ state: z.literal('unknown') }),
+]);
+
+// Was a merged change undone later? Only commit messages say so. 'not_found' therefore means
+// that no message names the change, not that its code is still there.
+export const ChangeRevertSchema = z.discriminatedUnion('state', [
+  z.looseObject({ state: z.literal('reverted'), commit: CommitIdSchema, committed_at: TimestampSchema }),
+  z.looseObject({ state: z.literal('not_found') }),
+  z.looseObject({ state: z.literal('unknown') }),
+]);
+
 export const PullRequestEvidenceSchema = z
   .looseObject({
     // `github:<owner>/<name>#<number>`; see pullRequestId.
@@ -116,11 +144,14 @@ export const PullRequestEvidenceSchema = z
     // Null when the author's account no longer exists.
     author_login: BoundedTextSchema.nullable(),
     labels: z.array(BoundedTextSchema).max(MAX_LABELS),
-    // Present only when the sizes were asked for.
-    changed_files: CountSchema.optional(),
-    additions: CountSchema.optional(),
-    deletions: CountSchema.optional(),
     checks: ChecksSchema,
+    // Only on a merged pull request. Absent in a file from before these were collected.
+    release: ChangeReleaseSchema.optional(),
+    revert: ChangeRevertSchema.optional(),
+  })
+  .refine((pullRequest) => pullRequest.state === 'merged' || (pullRequest.release === undefined && pullRequest.revert === undefined), {
+    path: ['release'],
+    message: 'and "revert" must be absent unless the pull request was merged',
   })
   .refine((pullRequest) => (pullRequest.state === 'merged') === (pullRequest.merged_at !== null), {
     path: ['merged_at'],
@@ -238,6 +269,8 @@ export const RepositoryEvidenceSchema = z
     incomplete_reason: z.enum(['newest_limit', 'request_limit']).nullable(),
     // The numbers the selection covers that could not be read. Only with 'request_limit'.
     not_read: z.array(PullRequestNumberSchema).min(1).max(MAX_PULL_REQUESTS).optional(),
+    // The newest published releases, newest first. Absent when they were not read.
+    releases: z.array(ReleaseSchema).max(MAX_RELEASES).optional(),
     // Sorted by number, each number once.
     pull_requests: z.array(PullRequestEvidenceSchema).max(MAX_PULL_REQUESTS),
   })
@@ -298,6 +331,9 @@ export type CheckRun = z.output<typeof CheckRunSchema>;
 export type ChecksSummary = z.output<typeof ChecksSummarySchema>;
 export type CommitChecks = z.output<typeof CommitChecksSchema>;
 export type Checks = z.output<typeof ChecksSchema>;
+export type Release = z.output<typeof ReleaseSchema>;
+export type ChangeRelease = z.output<typeof ChangeReleaseSchema>;
+export type ChangeRevert = z.output<typeof ChangeRevertSchema>;
 export type Selection = z.output<typeof SelectionSchema>;
 export type PullRequestEvidence = z.output<typeof PullRequestEvidenceSchema>;
 export type RepositoryEvidence = z.output<typeof RepositoryEvidenceSchema>;

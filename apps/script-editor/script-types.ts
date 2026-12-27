@@ -78,6 +78,8 @@ export interface SceneView {
   id: string;
   // The id as it is shown: any text may stand in a file.
   shownId: string;
+  // The slide's title on one line. Null when the slide has no text.
+  title: string | null;
   slide: SlideView;
   slideText: string;
   narration: string;
