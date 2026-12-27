@@ -15,6 +15,7 @@ export type VoiceIssueCode =
   | 'clip_unsupported'
   | 'clip_too_big'
   | 'clip_unreadable'
+  | 'clip_not_measured'
   | 'clip_not_supplied'
   | 'several_clips_supplied'
   | 'audio_too_long'
@@ -26,6 +27,7 @@ export type VoiceIssueCode =
   | 'voice_folder_outside'
   | 'voice_name_invalid'
   | 'ffprobe_missing'
+  | 'ffprobe_unusable'
   | 'say_missing'
   | 'say_failed'
   | 'clip_not_saved'
@@ -101,6 +103,11 @@ export function clipUnreadable(sceneId: string, file: string): VoiceIssue {
   return sceneIssue('clip_unreadable', sceneId, `the length of its audio file ${shorten(file)} cannot be measured; use a sound file whose format matches its name.`);
 }
 
+// About ffprobe or the moment, not about the file: it may be a good one.
+export function clipNotMeasured(sceneId: string, file: string, reason: string): VoiceIssue {
+  return sceneIssue('clip_not_measured', sceneId, `the length of its audio file ${shorten(file)} could not be measured this time (ffprobe: ${reason}). Run the command again.`);
+}
+
 export function clipCannotBeRead(sceneId: string, file: string, errorCode: string): VoiceIssue {
   return sceneIssue('clip_unreadable', sceneId, `its audio file ${shorten(file)} cannot be read (${errorCode}); check that you may read it.`);
 }
@@ -162,6 +169,10 @@ export function ffprobeMissing(): VoiceIssue {
   return wholeRunIssue('ffprobe_missing', 'ffprobe was not found, so audio cannot be measured; it comes with FFmpeg, so install FFmpeg or put ffprobe on PATH.');
 }
 
+export function ffprobeUnusable(reason: string): VoiceIssue {
+  return wholeRunIssue('ffprobe_unusable', `ffprobe does not work here (${reason}), so audio cannot be measured; it comes with FFmpeg, so install FFmpeg again or put a working ffprobe on PATH.`);
+}
+
 export function sayMissing(): VoiceIssue {
   return wholeRunIssue('say_missing', 'The say program was not found; it comes only with macOS, so use --driver files with your own recordings on this machine.');
 }
@@ -182,6 +193,11 @@ export function paidClipUnusable(sceneId: string, file: string, reason: string):
     `its ElevenLabs audio ${shorten(file)} was paid for but cannot be used, because ${reason}. ` +
       `Record the scene yourself as voice/${sceneId}.wav, or change its narration, or delete that file; the last two mean paying for the scene again.`,
   );
+}
+
+// Adds to clipNotMeasured what the owner of a paid clip needs to know.
+export function paidClipNotMeasured(issue: VoiceIssue): VoiceIssue {
+  return { ...issue, message: `${issue.message} This audio was paid for and is kept; the scene is not sent again.` };
 }
 
 // A person's recording is never replaced by a made voice, also not when its file has gone.

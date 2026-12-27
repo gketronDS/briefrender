@@ -9,6 +9,7 @@ import { after, test } from 'node:test';
 import { toneWav } from '../../media-executor/src/testing/audio.ts';
 import { FAKE_KEY, fakeElevenLabs, neverAnswers, speechReply, toneMp3 } from '../../media-executor/src/testing/fake-elevenlabs.ts';
 import type { FakeElevenLabs, RecordedRequest } from '../../media-executor/src/testing/fake-elevenlabs.ts';
+import { writeFakeFfprobe } from '../../media-executor/src/testing/fake-ffmpeg.ts';
 import { writeMarkerJob } from '../../media-executor/src/testing/marker-job.ts';
 import { assertFfmpegInstalled } from '../../media-executor/src/testing/markers.ts';
 import { runCli } from './cli.ts';
@@ -43,12 +44,12 @@ interface CommandRun {
   stderr: string;
 }
 
-async function voice(folder: string, service: FakeElevenLabs, flags: string[] = [], environment: Partial<VoiceEnvironment> = {}): Promise<CommandRun> {
+async function voice(folder: string, service: FakeElevenLabs, flags: string[] = [], environment: Partial<VoiceEnvironment> = {}, ffprobe = 'ffprobe'): Promise<CommandRun> {
   let stdout = '';
   let stderr = '';
   const io = { stdout: { write: (text: string) => (stdout += text) }, stderr: { write: (text: string) => (stderr += text) } };
   const argv = [folder, '--driver', 'elevenlabs', '--voice', 'voice123', ...flags];
-  const exitCode = await runVoiceCommand(argv, io, { environment: { elevenLabsApiKey: FAKE_KEY, fetch: service.fetch, ...environment } });
+  const exitCode = await runVoiceCommand(argv, io, { tools: { ffprobe }, environment: { elevenLabsApiKey: FAKE_KEY, fetch: service.fetch, ...environment } });
   assert.ok(!(stdout + stderr).includes(FAKE_KEY));
   return { exitCode, stdout, stderr };
 }
@@ -430,6 +431,48 @@ test('paid audio that cannot be used says that it was paid for and what can be d
     assert.equal(later.exitCode, 1);
     assert.ok(later.stderr.includes(message), later.stderr);
     assert.equal(service.requests.length, 1);
+  }
+});
+
+test('nothing is previewed or sent while ffprobe does not work', async () => {
+  const folder = await freshJob();
+  const digest = await digestFor(folder);
+  const service = fakeElevenLabs(goodReply);
+  for (const version of ['echo "error while loading shared libraries" >&2; exit 127', 'exit 0']) {
+    const broken = await writeFakeFfprobe('exit 127', version);
+    for (const flags of [[], ['--confirm-cost', digest]]) {
+      const refused = await voice(folder, service, flags, {}, broken);
+      assert.equal(refused.exitCode, 1);
+      assert.match(refused.stderr, /ffprobe does not work here \(.*\), so audio cannot be measured; .*\nNothing was sent\.\n$/);
+      assert.equal(refused.stdout, '');
+    }
+  }
+  assert.equal(service.requests.length, 0);
+});
+
+test('a paid clip that ffprobe could not measure this time is kept, not called unusable, and not sent again', async () => {
+  // Stopped by Ctrl-C while it measured, or broken since the run began.
+  const later: [body: string, message: RegExp][] = [
+    ['kill -INT $$', /^Scene "scn_01": the length of its audio file "voice\/elevenlabs\/scn_01-\w+\.mp3" could not be measured this time \(ffprobe: it was stopped by SIGINT\)\. Run the command again\. This audio was paid for and is kept; the scene is not sent again\.\n/],
+    ['exit 127', /^ffprobe does not work here \(it stopped with exit code 127\)/],
+  ];
+  for (const [body, message] of later) {
+    const folder = await freshJob();
+    // $0 is the program's own path: once the marker lies beside it, it stops working.
+    const ffprobe = await writeFakeFfprobe(body, body === 'exit 127' ? 'if [ -e "$0.broken" ]; then exit 127; fi; exec "$REAL" "$@"' : undefined);
+    const service = fakeElevenLabs(async (request) => {
+      await writeFile(`${ffprobe}.broken`, '');
+      return goodReply(request);
+    });
+    const stopped = await voice(folder, service, ['--confirm-cost', await digestFor(folder)], {}, ffprobe);
+    assert.equal(stopped.exitCode, 1);
+    assert.match(stopped.stderr, message);
+    assert.doesNotMatch(stopped.stderr, /cannot be used|delete/);
+    assert.equal(service.requests.length, 1);
+
+    const rest = await confirmed(folder, service);
+    assert.equal(rest.exitCode, 0, rest.stderr);
+    assert.deepStrictEqual(service.requests.map((request) => request.text), NARRATIONS);
   }
 });
 
