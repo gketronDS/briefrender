@@ -379,3 +379,14 @@ test('options are recorded', () => {
   assert.equal(manifest.watermark?.text, 'Made with Briefrender');
   assert.equal(manifest.watermark?.width_em, 10.79248046875);
 });
+
+test('the camera rests on the whole frame for the whole picture of a notebook cell, so it stays above the captions', () => {
+  const deck = structuredClone(charts.deck);
+  deck.units = deck.units.map((unit) => ({ ...unit, kind: 'cell' }));
+  const whole = { x: 0, y: 0, w: 1, h: 1 };
+  const moves = ['hold', 'zoom'].map((kind, index) => ({ kind, element_id: null, bbox: whole, start: index, duration: 1 }));
+  const plan = planOfScenes(charts.plan, 1, 4, { source_unit_id: 'unit_1', focus_order: moves });
+  const [scene] = readyManifest(compile({ ...charts, deck, plan })).scenes;
+  assert.ok(scene !== undefined && scene.camera.segments.length > 0);
+  assert.deepStrictEqual(scene.camera.segments.flatMap((segment) => [segment.from.zoom, segment.to.zoom]).filter((zoom) => zoom !== 1), []);
+});

@@ -1,7 +1,7 @@
 // The compiler: deck.json + plan.json -> the render manifest. Pure: it reads nothing from disk
 // (the command measures the pictures and passes their sizes in) and changes neither input.
 // Every time is turned into whole frames here, once (D5); nothing downstream rounds again.
-import type { Deck, SourceUnit } from '../../contracts/src/deck.ts';
+import type { BBox, Deck, SourceUnit } from '../../contracts/src/deck.ts';
 import { MAX_SCENE_AUDIO_MS, parseRenderManifest, RENDER_MANIFEST_FORMAT } from '../../contracts/src/render-manifest.ts';
 import type { CameraSegment, Cue, Rect, RenderManifest, ScenePicture, SlideDrawing, Watermark } from '../../contracts/src/render-manifest.ts';
 import type { Scene, VideoPlan } from '../../contracts/src/video-plan.ts';
@@ -208,14 +208,22 @@ function resolveBrand(input: CompileInput, unitsById: ReadonlyMap<string, Source
 
 // The plan's boxes are fractions of the slide; the camera works in fractions of the frame,
 // so each box is mapped through the picture's place in the frame first (D7).
-function sceneSegments(scene: Scene, pictureRect: Rect, timing: SceneTiming): CameraSegment[] {
+//
+// The whole picture of a notebook's cell stands for the whole frame. Its place in the frame would
+// make the camera zoom until the picture fills the height, and end up under the captions again.
+function sceneSegments(scene: Scene, visual: Visual, isCell: boolean, timing: SceneTiming): CameraSegment[] {
+  const boxInFrame = (box: BBox): Rect => (isCell && coversPicture(box) ? { ...WHOLE_FRAME } : slideBoxToFrame(box, visual.pictureRect));
   const moves: TimedMove[] = scene.focus_order.map((move) => ({
     kind: move.kind,
-    box: move.bbox === null ? null : slideBoxToFrame(move.bbox, pictureRect),
+    box: move.bbox === null ? null : boxInFrame(move.bbox),
     start: move.start * timing.moveScale,
     duration: move.duration * timing.moveScale,
   }));
   return cameraTimeline(moves, timing.frameCount);
+}
+
+function coversPicture(box: BBox): boolean {
+  return box.x <= 0 && box.y <= 0 && box.x + box.w >= 1 && box.y + box.h >= 1;
 }
 
 // Stage 3b: the scene's caption cues. When captions are not drawn, the font need not cover them.
@@ -266,7 +274,7 @@ function resolveScene(
   if (visual === null || captions === null) {
     return null;
   }
-  const segments = sceneSegments(scene, visual.pictureRect, timing);
+  const segments = sceneSegments(scene, visual, unit?.kind === 'cell', timing);
   return { ...visual, scene, timing, clip, segments, ...captions };
 }
 

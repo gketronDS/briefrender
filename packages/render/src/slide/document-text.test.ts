@@ -63,3 +63,9 @@ test('a word too wide for the page is shortened, so the page can still be drawn'
   assert.ok(page !== undefined && page.includes('…'));
   assert.equal(drawingStatus('Notes', page), 'drawn');
 });
+
+test('a very long paragraph takes time in proportion, and stops at the number of pages wanted', () => {
+  const start = performance.now();
+  assert.equal(pagesOfText(['A few words here. '.repeat(500_000)], body, 200).length, 200);
+  assert.ok(performance.now() - start < 5_000);
+});

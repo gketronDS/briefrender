@@ -10,8 +10,8 @@ export interface TextRoom {
 }
 
 const CUT_MARK = '…';
-// Far more than any box holds; it bounds the work on a very long text.
-const MAX_MEASURED_CHARACTERS = 2_000;
+// More than any box holds, even of the narrowest letters; it bounds the work on a very long text.
+const MAX_MEASURED_CHARACTERS = 6_000;
 
 function fits(text: string, room: TextRoom): boolean {
   const lines = breakLines(text, room.measure);
@@ -46,12 +46,15 @@ function longestFit(characters: string[], room: TextRoom): number {
 }
 
 // The paragraphs as pages, each of which fits the room; paragraphs on one page are separated by
-// a line break.
-export function pagesOfText(paragraphs: string[], room: TextRoom): string[] {
+// a line break. It stops at `maxPages`, because a hostile text could go on for thousands.
+export function pagesOfText(paragraphs: string[], room: TextRoom, maxPages = Number.POSITIVE_INFINITY): string[] {
   const pages: string[] = [];
   let page: string[] = [];
   for (const paragraph of paragraphs) {
-    for (const piece of piecesOfParagraph(withNarrowWords(paragraph, room), room)) {
+    for (const piece of piecesOfParagraph(paragraph, room)) {
+      if (pages.length >= maxPages) {
+        return pages;
+      }
       if (page.length > 0 && !fits([...page, piece].join('\n'), room)) {
         pages.push(page.join('\n'));
         page = [];
@@ -72,22 +75,37 @@ function withNarrowWords(paragraph: string, room: TextRoom): string {
 }
 
 // A paragraph taller than the room, cut into pieces that fit: after a sentence when one ends in
-// the piece, otherwise after a line.
-function piecesOfParagraph(paragraph: string, room: TextRoom): string[] {
-  const pieces: string[] = [];
-  let rest = paragraph;
-  while (!fits(rest, room)) {
-    const lines = breakLines(rest, room.measure);
+// the piece, otherwise after a line. Only the start of the rest is measured for each piece, so a
+// long paragraph takes time in proportion to its length.
+function* piecesOfParagraph(paragraph: string, room: TextRoom): Generator<string> {
+  let measured = '';
+  let isAtEnd = false;
+  let unread = paragraph;
+  while (true) {
+    while (!isAtEnd && measured.length < MAX_MEASURED_CHARACTERS) {
+      const end = unread.indexOf(' ', MAX_MEASURED_CHARACTERS);
+      const next = end === -1 ? unread : unread.slice(0, end);
+      measured = measured === '' ? withNarrowWords(next, room) : `${measured} ${withNarrowWords(next, room)}`;
+      unread = end === -1 ? '' : unread.slice(end + 1);
+      isAtEnd = end === -1;
+    }
+    if (isAtEnd && fits(measured, room)) {
+      if (measured !== '') {
+        yield measured;
+      }
+      return;
+    }
+    const lines = breakLines(measured, room.measure);
     if (lines === null) {
       // Signs and words that must stay together are too wide; only cutting them helps.
-      return [...pieces, clippedToRoom(rest, room)];
+      yield clippedToRoom(measured, room);
+      return;
     }
     const fullPiece = lines.slice(0, room.maxLines).join(' ');
     const sentenceEnd = Math.max(...['. ', '! ', '? '].map((end) => fullPiece.lastIndexOf(end)));
     const endsWithSentence = /[.!?]$/.test(fullPiece);
     const piece = sentenceEnd > 0 && !endsWithSentence ? fullPiece.slice(0, sentenceEnd + 1) : fullPiece;
-    pieces.push(piece);
-    rest = rest.slice(piece.length).trimStart();
+    yield piece;
+    measured = measured.slice(piece.length).trimStart();
   }
-  return rest === '' ? pieces : [...pieces, rest];
 }
