@@ -1,0 +1,174 @@
+// Recording on the page: what is sent, what is kept, and what is refused. The recordings are made
+// by FFmpeg in the formats that browsers write.
+import assert from 'node:assert/strict';
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { request as httpRequest } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, test } from 'node:test';
+import { runTestFfmpeg } from '../media-executor/src/testing/audio.ts';
+import { writeMarkerJob } from '../media-executor/src/testing/marker-job.ts';
+import { MAX_CLIP_BYTES } from '../media-executor/src/voice/voice-file.ts';
+import type { SceneView } from './script-types.ts';
+import { openEditor, saveBody } from './testing/editor-client.ts';
+import type { Answer, EditorClient } from './testing/editor-client.ts';
+
+const scratch = await mkdtemp(join(tmpdir(), 'briefrender-take-actions-'));
+after(() => rm(scratch, { recursive: true, force: true }));
+const markerJob = join(scratch, 'marker');
+await writeMarkerJob(markerJob);
+
+async function recording(name: string, seconds: number, output: string[]): Promise<Buffer> {
+  const path = join(scratch, name);
+  await runTestFfmpeg(['-f', 'lavfi', '-i', `sine=frequency=440:duration=${seconds}`, ...output, `file:${path}`]);
+  return readFile(path);
+}
+const webm = await recording('a.webm', 1, ['-c:a', 'libopus', '-live', '1']);
+const ogg = await recording('a.ogg', 1.5, ['-c:a', 'libopus']);
+const mp4 = await recording('a.mp4', 2, ['-c:a', 'aac', '-movflags', 'frag_keyframe+empty_moov']);
+
+let copyCount = 0;
+async function freshJob(): Promise<string> {
+  copyCount += 1;
+  const folder = join(scratch, `copy-${copyCount}`);
+  await cp(markerJob, folder, { recursive: true });
+  return folder;
+}
+
+const replyOf = (answer: Answer): any => JSON.parse(Buffer.from(answer.text, 'latin1').toString('utf8'));
+const messagesOf = (answer: Answer): string => replyOf(answer).messages.join('\n');
+
+async function sceneOf(editor: EditorClient, index = 0): Promise<SceneView> {
+  return (await editor.view()).scenes[index] as SceneView;
+}
+
+// Everything in the job folder but its pictures: a refusal must leave it as it was.
+async function namesIn(folder: string): Promise<string[]> {
+  return (await readdir(folder, { recursive: true })).filter((name) => !name.startsWith('assets')).sort();
+}
+
+async function uploadsLeft(): Promise<string[]> {
+  return (await readdir(tmpdir())).filter((name) => /^briefrender-take-[A-Za-z0-9]{6}$/.test(name));
+}
+
+test('webm, ogg and mp4 recordings become takes that can be played, and nothing is put in use', async (t) => {
+  const folder = await freshJob();
+  const editor = await openEditor(t, folder);
+  assert.deepEqual((await editor.view()).scenes.map((scene) => [scene.takes.length, scene.canRecord]), [[0, true], [0, true], [0, false]]);
+  const types = [['audio/webm;codecs=opus', webm], ['audio/ogg; codecs=opus', ogg], ['Audio/MP4', mp4]] as const;
+  for (const [index, [type, body]] of types.entries()) {
+    const answer = await editor.record('scn_01', body, { 'content-type': type });
+    assert.equal(answer.status, 200, answer.text);
+    const reply = replyOf(answer);
+    assert.deepEqual([reply.ok, reply.take, reply.notes], [true, index + 1, []]);
+    assert.equal(reply.view.scenes[0].takes[0].number, index + 1);
+  }
+  const scene = await sceneOf(editor);
+  assert.equal(scene.audio.state, 'none');
+  assert.deepEqual(scene.takes.map(({ number, inUse, forTheseWords, origin }) => [number, inUse, forTheseWords, origin]), [[3, false, true, 'recorded'], [2, false, true, 'recorded'], [1, false, true, 'recorded']]);
+  assert.ok(Math.abs((scene.takes[2]?.seconds ?? 0) - 1) < 0.1);
+  const played = await editor.send('GET', scene.takes[0]?.url ?? '');
+  assert.deepEqual([played.status, played.headers['content-type'], played.text.slice(0, 4)], [200, 'audio/wav', 'RIFF']);
+  assert.ok(!(await readdir(folder)).includes('voice.json'));
+  assert.deepEqual(await uploadsLeft(), []);
+
+  // A take whose file is gone is left out.
+  await rm(join(folder, 'voice/takes/scn_01/take-2.wav'));
+  assert.deepEqual((await sceneOf(editor)).takes.map((take) => take.number), [3, 1]);
+});
+
+test('a recording that cannot be used is refused in words, and nothing is kept', async (t) => {
+  const folder = await freshJob();
+  const editor = await openEditor(t, folder);
+  const before = await namesIn(folder);
+  const long = await recording('long.webm', 125, ['-c:a', 'libopus', '-b:a', '6k']);
+  const cases: [string | Buffer, RegExp][] = [
+    ['', /recording is empty/],
+    ['not a recording', /could not be read as sound/],
+    [Buffer.alloc(100_000, 7), /could not be read as sound/],
+    [long, /The audio of scene 1 lasts 125.* at most 120 seconds.*Nothing was saved/],
+  ];
+  for (const [body, expected] of cases) {
+    const refused = await editor.record('scn_01', body);
+    assert.equal(refused.status, 422);
+    assert.match(messagesOf(refused), expected);
+  }
+  const tooLarge = await editor.record('scn_01', Buffer.alloc(MAX_CLIP_BYTES + 1));
+  assert.equal(tooLarge.status, 413);
+  assert.match(tooLarge.text, /larger than 100 MB/);
+  assert.deepEqual(await namesIn(folder), before);
+  assert.deepEqual(await uploadsLeft(), []);
+});
+
+test('an upload that breaks off saves nothing, and the editor goes on', async (t) => {
+  const folder = await freshJob();
+  const editor = await openEditor(t, folder);
+  const { fingerprint } = await editor.view();
+  const headers = { origin: editor.origin, 'x-script-token': editor.token, 'content-type': 'audio/webm', 'x-take-scene': 'scn_01', 'x-take-plan': fingerprint, 'content-length': String(webm.length) };
+  await new Promise<void>((resolve) => {
+    const upload = httpRequest(`${editor.origin}/api/take`, { method: 'POST', headers, agent: false });
+    upload.on('error', () => resolve());
+    upload.write(webm.subarray(0, webm.length - 10), () => setTimeout(() => upload.destroy(), 100));
+    upload.on('close', () => resolve());
+  });
+  let answer = await editor.record('scn_01', webm);
+  while (answer.status === 409) {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    answer = await editor.record('scn_01', webm);
+  }
+  assert.equal(replyOf(answer).take, 1);
+  assert.deepEqual(await uploadsLeft(), []);
+  assert.equal(editor.terminal(), '');
+});
+
+test('a scene that cannot be recorded is refused before its id is used as a path', async (t) => {
+  const folder = await freshJob();
+  const plan = JSON.parse(await readFile(join(folder, 'plan.json'), 'utf8'));
+  plan.scenes[1].id = '../../evil';
+  await writeFile(join(folder, 'plan.json'), JSON.stringify(plan));
+  const editor = await openEditor(t, folder);
+  assert.deepEqual((await editor.view()).scenes.map((scene) => scene.canRecord), [true, false, false]);
+  const before = await namesIn(folder);
+  const cases: [string, RegExp][] = [['../../evil', /cannot name a recording/], ['scn_09', /no scene "scn_09"/], ['scn_03', /no words in scene 3/], ['__proto__', /no scene/]];
+  for (const [id, expected] of cases) {
+    const { fingerprint } = await editor.view();
+    for (const refused of [await editor.record(id, webm), await editor.change('/api/take/use', { base_fingerprint: fingerprint, scene_id: id, take: 1, accept_other_words: true })]) {
+      assert.equal(refused.status, 422);
+      assert.match(messagesOf(refused), expected);
+    }
+  }
+  const conflict = await editor.record('scn_01', webm, { 'x-take-plan': 'another' });
+  assert.deepEqual([conflict.status, replyOf(conflict).reason], [409, 'conflict']);
+  const { 'x-take-plan': _plan, ...without } = { 'x-take-plan': '', origin: editor.origin, 'x-script-token': editor.token, 'content-type': 'audio/webm', 'x-take-scene': 'scn_01' };
+  assert.equal((await editor.send('POST', '/api/take', without, webm)).status, 422);
+  assert.deepEqual(await namesIn(folder), before);
+});
+
+test('a takes folder that leads outside, a broken takes.json and a missing FFmpeg refuse the recording', async (t) => {
+  const outside = await mkdtemp(join(scratch, 'outside-'));
+  for (const linked of ['voice', 'voice/takes', 'voice/takes/scn_01']) {
+    const folder = await freshJob();
+    await mkdir(join(folder, linked, '..'), { recursive: true });
+    await symlink(outside, join(folder, linked));
+    assert.match(messagesOf(await (await openEditor(t, folder)).record('scn_01', webm)), /leads outside the job folder/);
+    assert.deepEqual(await readdir(outside), []);
+  }
+
+  const broken = await freshJob();
+  await writeFile(join(broken, 'takes.json'), '{');
+  const editor = await openEditor(t, broken);
+  assert.deepEqual((await sceneOf(editor)).takes, []);
+  assert.match(messagesOf(await editor.record('scn_01', webm)), /^takes\.json cannot be used/);
+  assert.equal(await readFile(join(broken, 'takes.json'), 'utf8'), '{');
+
+  const withoutFfmpeg = await openEditor(t, await freshJob(), { tools: { ffmpeg: join(scratch, 'none') } });
+  assert.match(messagesOf(await withoutFfmpeg.record('scn_01', webm)), /^FFmpeg was not found/);
+});
+
+test('a take of earlier words says so', async (t) => {
+  const editor = await openEditor(t, await freshJob());
+  await editor.record('scn_01', webm);
+  await editor.change('/api/save', saveBody(await editor.view(), { scn_01: 'Other words.' }));
+  await editor.record('scn_01', webm);
+  assert.deepEqual((await sceneOf(editor)).takes.map((take) => take.forTheseWords), [true, false]);
+});
