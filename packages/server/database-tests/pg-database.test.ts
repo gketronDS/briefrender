@@ -96,6 +96,18 @@ test('an error never contains the address', async () => {
   }
 });
 
+test('a person is told what to do about a server that is off or a database that was never made', async () => {
+  const cases = [
+    ['postgresql://127.0.0.1:1/projects', 'The database cannot be reached (ECONNREFUSED: nothing answers there; is PostgreSQL running?).'],
+    [testDatabase.url.replace(/\/test_[0-9a-f]+/, '/never_made'), 'The database cannot be reached (3D000: there is no database with this name; create it with createdb).'],
+  ] as const;
+  for (const [address, message] of cases) {
+    const database = openPgDatabase(address);
+    await assert.rejects(database.readSnapshot(countNotes), { message });
+    await database.close();
+  }
+});
+
 test('a deadlock is retried', async () => {
   const { database } = testDatabase;
   await database.write(async (sql) => {

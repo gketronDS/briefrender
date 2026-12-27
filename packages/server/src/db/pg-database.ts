@@ -26,6 +26,14 @@ const WRITE_SETTINGS = {
 // Each program that opens the database has a pool of its own, and together they must stay below
 // PostgreSQL's own limit. A save that waits for a locked project holds a connection meanwhile.
 const DEFAULT_POOL_SIZE = 10;
+const CONNECT_HINTS: Record<string, string> = {
+  '3D000': ': there is no database with this name; create it with createdb',
+  '28P01': ': the password was not accepted',
+  '28000': ': the user was not accepted',
+  ECONNREFUSED: ': nothing answers there; is PostgreSQL running?',
+  ENOTFOUND: ': there is no computer with this name',
+  ERR_INVALID_URL: ': the address is not a valid one',
+};
 const CONFLICT_CODES = ['40001', '40P01']; // serialization failure, deadlock
 
 type Work<T> = (sql: SqlRunner) => Promise<T>;
@@ -154,12 +162,15 @@ function safeCopyOf(error: pg.DatabaseError): StatementRefusedError {
 }
 
 // The driver's own message can hold the host, the port and the user, so only the error's short
-// code is passed on. The original is not attached as a `cause`, because Node prints causes.
+// code is passed on, with our own words for the ones a person can do something about. The
+// original is not attached as a `cause`, because Node prints causes.
 async function connect(pool: pg.Pool): Promise<pg.PoolClient> {
   try {
     return await pool.connect();
   } catch (error) {
-    throw new ConnectionLostError(`The database cannot be reached (${errorCode(error) ?? 'no answer'}).`, false);
+    const code = errorCode(error) ?? 'no answer';
+    const hint = CONNECT_HINTS[code] ?? '';
+    throw new ConnectionLostError(`The database cannot be reached (${code}${hint}).`, false);
   }
 }
 
