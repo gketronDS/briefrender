@@ -86,8 +86,14 @@ interface RunningRecorder {
 }
 
 async function askForStream(microphoneId: string): Promise<MediaStream> {
-  // 'ideal': when the remembered microphone is not there, the browser takes another one.
-  const audio = microphoneId === '' ? true : { deviceId: { ideal: microphoneId } };
+  // Echo cancellation and noise suppression are made for calls: they can dull a voice and swallow the
+  // ends of words, and nothing plays here that could echo. The level control stays on, because a
+  // narration that is too quiet is the likelier fault, and nobody here has to find the right level.
+  const audio: MediaTrackConstraints = { echoCancellation: false, noiseSuppression: false, autoGainControl: true };
+  if (microphoneId !== '') {
+    // 'ideal': when the remembered microphone is not there, the browser takes another one.
+    audio.deviceId = { ideal: microphoneId };
+  }
   return navigator.mediaDevices.getUserMedia({ audio });
 }
 
