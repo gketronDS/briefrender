@@ -8,9 +8,12 @@ import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod';
 import type * as z from 'zod';
 
 export type PlanStage = 'annotate' | 'outline' | 'narration';
+// The steps before the plan, which turn a source into a story (apps/orchestrator/story).
+export type StoryStage = 'story.select' | 'story.propose' | 'story.check';
+export type ModelStage = StoryStage | PlanStage;
 
 export interface TextRequest {
-  stage: PlanStage;
+  stage: ModelStage;
   // For messages and records only, never sent: 'el_1_2', 'outline', 'scn_02', 'scn_02 retry'.
   label: string;
   model: string;
