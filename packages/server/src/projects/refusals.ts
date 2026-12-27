@@ -50,7 +50,7 @@ export function mutationReused(): ProjectRefusal {
 }
 
 export function invalidMutationId(): ProjectRefusal {
-  return { code: 'invalid_mutation_id', message: 'A request id must have 1 to 200 characters and no NUL character, so nothing was saved.' };
+  return { code: 'invalid_mutation_id', message: 'A request id must have 1 to 200 characters and none that cannot be stored, so nothing was saved.' };
 }
 
 export function staleVersion(newest: { number: number; id: string }, changedPaths: string[], startedFrom: number): ProjectRefusal {

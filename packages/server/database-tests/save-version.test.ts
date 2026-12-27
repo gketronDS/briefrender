@@ -82,6 +82,13 @@ test('a new deck comes with its files, and going back to an earlier deck stores 
   assert.equal((await rows()).decks, before.decks);
 });
 
+test('a scene id with half a character pair is saved, and the list of changes still names it', async () => {
+  const withDuration = (duration: number) => sampleVersion(sample.picture, { plan: { scenes: [sampleScene('a\ud800', { duration }), sampleScene('a\ud801')] } });
+  const second = committed(await save(first, withDuration(4)));
+  committed(await save(second, withDuration(5)));
+  assert.deepEqual(refusalOf(await save(second, withDuration(6))).changedPaths, ['/scenes/a~ud800/duration']);
+});
+
 test('nothing changed is refused', async () => {
   assert.deepEqual(refusalOf(await save(first, withOutline('Intro'))), { code: 'nothing_changed', message: 'Nothing has changed since version 1, so there is nothing to save.' });
 });

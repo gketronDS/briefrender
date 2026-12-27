@@ -45,10 +45,10 @@ test('a repeat is answered without reading further', async () => {
 });
 
 test('a request id that cannot be kept is refused, before and during the save', async () => {
-  for (const mutationId of ['', 'x'.repeat(201), 'a\0']) {
+  for (const mutationId of ['', 'x'.repeat(201), 'a\0', 'a\ud800']) {
     const request = noteRequest(projectId, 'a', { mutationId });
     const settled = await readBeforeSaving(database, request, readSeven);
-    assert.ok(settled.status === 'settled' && settled.outcome.status === 'refused' && settled.outcome.refusal.code === 'invalid_mutation_id');
+    assert.ok(settled.status === 'settled' && settled.outcome.status === 'refused' && settled.outcome.refusal.code === 'invalid_mutation_id', JSON.stringify(mutationId));
     assert.deepEqual(await runMutation(database, clock, request), settled.outcome);
   }
 });

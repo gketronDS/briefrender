@@ -81,6 +81,10 @@ function differingFields(before: JsonRecord, after: JsonRecord): string[] {
 }
 
 // A scene id may hold a slash. JSON Pointer's own escapes (RFC 6901) keep the parts apart.
+// It may also hold half of a character pair, which the database would turn into U+FFFD, so that
+// the path would name no scene. JSON Pointer has no escape for it, so this adds one: ~ud800. No
+// other id can give the same path, because a ~ of the id itself is always written as ~0.
 function pathPart(text: string): string {
-  return text.replaceAll('~', '~0').replaceAll('/', '~1');
+  const escaped = text.replaceAll('~', '~0').replaceAll('/', '~1');
+  return escaped.replace(/\p{Cs}/gu, (half) => `~u${half.charCodeAt(0).toString(16)}`);
 }

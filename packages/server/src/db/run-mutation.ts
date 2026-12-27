@@ -2,6 +2,7 @@
 // and a receipt for it are saved in the same transaction; a repeat finds the receipt.
 import type { Clock, Principal } from '../ports.ts';
 import { sha256Hex } from '../projects/document-text.ts';
+import { CANNOT_BE_STORED } from '../projects/names.ts';
 import { invalidMutationId, mutationReused, projectBusy, projectNotFound } from '../projects/refusals.ts';
 import type { ProjectRefusal } from '../projects/refusals.ts';
 import { WAITS_BEFORE_ATTEMPTS_MS, waitBeforeAttempt } from './attempts.ts';
@@ -170,7 +171,7 @@ async function lockThenWork<Value>(sql: SqlRunner, createdAt: Date, request: Mut
 // The answer that an earlier request with this id already settled, or null when there is none.
 export async function readReplay<Value>(sql: SqlRunner, request: RequestIdentity<Value>): Promise<MutationOutcome<Value> | null> {
   const { principal, mutationId, operation, requestSha256 } = request;
-  const canBeKept = mutationId.length >= 1 && mutationId.length <= LONGEST_MUTATION_ID && !mutationId.includes('\0');
+  const canBeKept = mutationId.length >= 1 && mutationId.length <= LONGEST_MUTATION_ID && !CANNOT_BE_STORED.test(mutationId);
   if (!canBeKept) {
     return { status: 'refused', refusal: invalidMutationId() };
   }
