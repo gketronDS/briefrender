@@ -313,7 +313,8 @@ export function makeVoicePanel(host: VoicePanelHost): VoicePanel {
   });
   approveButton.addEventListener('click', (event) => {
     // Asked first in any case, because it also ends the press.
-    const isWholePress = pressGuard.end(event.timeStamp);
+    // detail counts the clicks of a finger or a mouse; it is 0 for a key and for a click made by a program.
+    const isWholePress = pressGuard.end(event.timeStamp, event.detail > 0);
     if (isWholePress && whyApprovalIsOff() === null) {
       void approve();
     } else {

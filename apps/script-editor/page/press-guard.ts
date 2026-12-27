@@ -8,8 +8,8 @@ export interface PressGuard {
   turnOff(): void;
   // A finger, a mouse button or a key goes down on the button.
   start(now: number): void;
-  // The click that ends a press. True when it counts.
-  end(now: number): boolean;
+  // The click that ends a press. True when it counts. byPointer: a finger or a mouse made the click.
+  end(now: number, byPointer: boolean): boolean;
 }
 
 export function makePressGuard(): PressGuard {
@@ -20,7 +20,12 @@ export function makePressGuard(): PressGuard {
     turnOn: (now) => (onSince = now),
     turnOff: () => (onSince = null),
     start: (now) => (startedAt = now),
-    end: (now) => {
+    end: (now, byPointer) => {
+      // The browser gives a tap's click to whatever is under the finger when it is lifted. If the page
+      // moved meanwhile, that is this button, although the finger went down on something else.
+      if (byPointer && startedAt === null) {
+        return false;
+      }
       // A screen reader or voice control may click without a press: that starts and ends at once.
       const start = startedAt ?? now;
       startedAt = null;
