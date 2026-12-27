@@ -89,6 +89,8 @@ export interface NewTake {
   sceneId: string;
   // The file to copy.
   sourcePath: string;
+  // Set when another program may still be writing that file: the copy must then have this hash.
+  sourceSha256?: string;
   extension: string;
   durationMs: number;
   narrationSha256: string;
@@ -103,6 +105,11 @@ async function nextNumber(folderPath: string, sceneId: string, takes: Take[]): P
   const listed = takes.filter((take) => take.scene_id === sceneId).map((take) => take.number);
   const inFolder = (await readdir(folderPath)).map((name) => Number(TAKE_NAME.exec(name)?.[1] ?? 0));
   return [...listed, ...inFolder].reduce((highest, number) => Math.max(highest, number), 0) + 1;
+}
+
+// For a person's own recording in the voice folder.
+export function changedMeanwhile(file: string): { problem: string } {
+  return { problem: `Your recording ${file} was changed by another program just now, so it was left as it is. Try again when that program has finished.` };
 }
 
 async function copyIntoFolder(realJobFolder: string, takes: Take[], added: NewTake, copiedPaths: string[]): Promise<{ take: Take } | { problem: string }> {
@@ -123,12 +130,16 @@ async function copyIntoFolder(realJobFolder: string, takes: Take[], added: NewTa
     throw error;
   });
   copiedPaths.push(path);
+  const sha256 = await fileSha256(path);
+  if (added.sourceSha256 !== undefined && added.sourceSha256 !== sha256) {
+    return changedMeanwhile(`voice/${added.sceneId}${added.extension}`);
+  }
   const take: Take = {
     scene_id: added.sceneId,
     number,
     file: takeFile(added.sceneId, number, added.extension),
     // Of the copy: that is the file that counts from now on.
-    sha256: await fileSha256(path),
+    sha256,
     duration_ms: added.durationMs,
     narration_sha256: added.narrationSha256,
     origin: added.origin,

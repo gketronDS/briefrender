@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
 import { runTestFfmpeg, toneWav } from '../testing/audio.ts';
+import { writeFakeFfprobe } from '../testing/fake-ffmpeg.ts';
 import { voicePlan } from '../testing/voice-plan.ts';
 import { chooseTake, clearRecording } from './choose-take.ts';
 import type { TakeProblem, TakeWork } from './choose-take.ts';
@@ -152,6 +153,29 @@ test('a take of other words is used only when that is accepted', async () => {
   assertProblem(await chooseTake(work, changed, 1, false), /recorded for other words/);
   assert.equal(await chooseTake(work, changed, 1, true), null);
   assert.equal((await entriesOf(work))[0].narration_sha256, narrationSha256('Other words.'));
+});
+
+test('a recording that another program is still writing is neither replaced nor removed', async () => {
+  // Measuring comes after the recording was hashed, so a stand-in for ffprobe can write to it then.
+  const measuringWrites = (path: string): Promise<string> => writeFakeFfprobe(`printf 'more' >> '${path}'\nexec "$REAL" "$@"`);
+  const expected = /recording voice\/scn_01\.\w+ was changed by another program just now.*Try again/;
+
+  const copied = await newWork();
+  await record(copied, toneWav(300, 1000));
+  await put(copied, 'voice/scn_01.wav', toneWav(500, 1000));
+  const growing = join(copied.realJobFolder, 'voice/scn_01.wav');
+  assertProblem(await chooseTake({ ...copied, ffprobe: await measuringWrites(growing) }, first, 1, false), expected);
+  assert.equal((await takesOf(copied)).length, 1);
+  assert.deepEqual(await voiceFiles(copied), ['scn_01.wav']);
+
+  // This one was a take already, and is written to while the other is kept.
+  const known = await newWork();
+  await record(known, toneWav(300, 1000));
+  await put(known, 'voice/scn_01.wav', toneWav(300, 1000));
+  await put(known, 'voice/scn_01.m4a', await readFile(m4a));
+  const changing = join(known.realJobFolder, 'voice/scn_01.wav');
+  assertProblem(await clearRecording({ ...known, ffprobe: await measuringWrites(changing) }, first), expected);
+  assert.deepEqual(await voiceFiles(known), ['scn_01.m4a', 'scn_01.wav']);
 });
 
 test('a recording that cannot be kept is not replaced', async () => {

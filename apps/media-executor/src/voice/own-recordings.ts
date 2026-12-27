@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import type { Scene } from '../../../../packages/contracts/src/video-plan.ts';
 import { CLIP_EXTENSIONS } from '../../../../packages/render/src/ffmpeg/audio-steps.ts';
 import { measureClip } from './measure-clip.ts';
-import { addTakes } from './takes.ts';
+import { addTakes, changedMeanwhile } from './takes.ts';
 import type { NewTake, Take } from './takes.ts';
 import { inspectClip, narrationSha256 } from './voice-file.ts';
 import type { VoiceEntry } from './voice-file.ts';
@@ -67,6 +67,16 @@ async function isKeptAlready(realJobFolder: string, recording: OwnRecording, sce
   return false;
 }
 
+async function findChanged(realJobFolder: string, sceneId: string, recordings: OwnRecording[]): Promise<OwnRecording | undefined> {
+  for (const recording of recordings) {
+    const inspected = await inspectClip(realJobFolder, sceneId, recording.file);
+    if ('issue' in inspected || inspected.sha256 !== recording.sha256) {
+      return recording;
+    }
+  }
+  return undefined;
+}
+
 // The words it was recorded for, as far as is known: those in voice.json, or else the present
 // ones, as the voice command also takes a new recording.
 function wordsOf(recording: OwnRecording, scene: Scene, entry: VoiceEntry | undefined): string {
@@ -75,7 +85,7 @@ function wordsOf(recording: OwnRecording, scene: Scene, entry: VoiceEntry | unde
 }
 
 // Makes a take of each of the scene's recordings in voice/ that is not one yet. Gives the files
-// that may now be replaced or removed. With a problem, nothing was changed.
+// that may now be replaced or removed. With a problem, nothing in voice/ itself was changed.
 export async function keepOwnRecordings(realJobFolder: string, scene: Scene, entry: VoiceEntry | undefined, takes: Take[], ffprobe: string): Promise<{ files: string[] } | { problem: string }> {
   const found = await findOwnRecordings(realJobFolder, scene.id);
   if ('problem' in found) {
@@ -92,8 +102,8 @@ export async function keepOwnRecordings(realJobFolder: string, scene: Scene, ent
       const isAboutTheFile = measured.issue.code === 'clip_unreadable' || measured.issue.code === 'audio_too_long';
       return isAboutTheFile ? cannotBeKept(recording.file, 'is not sound of at most 120 seconds') : { problem: measured.issue.message };
     }
-    const { path: sourcePath, extension } = recording;
-    newTakes.push({ sceneId: scene.id, sourcePath, extension, durationMs: measured.durationMs, narrationSha256: wordsOf(recording, scene, entry), origin: 'added' });
+    const { path: sourcePath, sha256: sourceSha256, extension } = recording;
+    newTakes.push({ sceneId: scene.id, sourcePath, sourceSha256, extension, durationMs: measured.durationMs, narrationSha256: wordsOf(recording, scene, entry), origin: 'added' });
   }
   if (newTakes.length > 0) {
     const added = await addTakes(realJobFolder, newTakes);
@@ -101,5 +111,7 @@ export async function keepOwnRecordings(realJobFolder: string, scene: Scene, ent
       return added;
     }
   }
-  return { files: found.recordings.map((recording) => recording.file) };
+  // Looked at once more: what was kept must be what is now replaced or removed.
+  const changed = await findChanged(realJobFolder, scene.id, found.recordings);
+  return changed === undefined ? { files: found.recordings.map((recording) => recording.file) } : changedMeanwhile(changed.file);
 }
