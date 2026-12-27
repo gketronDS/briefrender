@@ -1,7 +1,6 @@
 // The `try` command around the loop: checks what it needs, hears Ctrl-C, and says why it stops.
-import { stat } from 'node:fs/promises';
 import { createServer } from 'node:net';
-import { join } from 'node:path';
+import { dirname } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { printableLine, printableSentence } from '../../packages/contracts/src/printable-text.ts';
 import { parseTryArguments, TRY_USAGE_LINE } from './arguments.ts';
@@ -9,7 +8,11 @@ import { isBranchName, readRealAddress } from './followed-branches.ts';
 import { gitProblem, runGit } from './git.ts';
 import type { InstallCommand } from './install.ts';
 import { takeLoopLock } from './loop-lock.ts';
+import type { ServiceState } from './loop-lock.ts';
+import { findMissingFile } from './page-command.ts';
+import type { Videos } from './page-command.ts';
 import { killRunningGroups } from './run-program.ts';
+import { shellWord } from './shell-word.ts';
 import { openTriedCopy } from './tried-copy.ts';
 import { runTryLoop } from './try-loop.ts';
 
@@ -18,7 +21,7 @@ const EXIT_USAGE = 2;
 
 const STOP_REASONS = {
   SIGINT: { reason: 'you pressed Ctrl-C.', exitCode: 0 },
-  SIGTERM: { reason: 'another program asked it to end.', exitCode: 143 },
+  SIGTERM: { reason: 'another command asked it to end, such as npm run off.', exitCode: 143 },
   SIGHUP: { reason: 'the terminal was closed.', exitCode: 129 },
 } as const;
 type StopSignal = keyof typeof STOP_REASONS;
@@ -37,28 +40,84 @@ export interface TrySettings {
   installCommand: InstallCommand;
 }
 
-interface CommandEnd {
+// What to run, once the arguments are understood.
+export interface LoopRequest {
+  videos: Videos;
+  // Not checked yet; see isBranchName.
+  branches: string[];
+  port: number;
+}
+
+// What differs between `npm run try`, in a terminal, and `npm run on`, in the background.
+export interface Surroundings {
+  isInBackground: boolean;
+  howToStop: string;
+  // See TryLoopOptions.
+  restart: string;
+  // Called once, when all checks have passed and the page is about to start. Nothing waits for
+  // it. `stop` fires when the command ends.
+  onStart: (say: (line: string) => void, stop: AbortSignal, onServices: (services: ServiceState[]) => void) => void;
+  // What to say before the line "Stopped:".
+  lastLines: () => string[];
+}
+
+const IN_TERMINAL: Surroundings = {
+  isInBackground: false,
+  howToStop: 'Press Ctrl-C to stop.',
+  restart: 'Ctrl-C and the same command',
+  onStart: () => {},
+  lastLines: () => [],
+};
+
+export interface CommandEnd {
   reason: string;
   exitCode: number;
 }
 
-const failed = (reason: string): CommandEnd => ({ reason, exitCode: EXIT_FAILED });
+export const failed = (reason: string): CommandEnd => ({ reason, exitCode: EXIT_FAILED });
+export const NOT_UNDERSTOOD: CommandEnd = { reason: 'the command was not understood; the line with "Usage" shows how to write it.', exitCode: EXIT_USAGE };
 
 function say(line: string): void {
   process.stdout.write(`${line}\n`);
 }
 
-// Runs the command and ends the process.
+// `npm run try`. Ends the process.
 export async function runTryCommand(argv: string[], settings: TrySettings): Promise<void> {
+  await runLoopCommand(() => readTryRequest(argv), settings, IN_TERMINAL);
+}
+
+async function readTryRequest(argv: string[]): Promise<LoopRequest | CommandEnd> {
+  // npm sets INIT_CWD to the folder the user typed the command in.
+  const args = parseTryArguments(argv, process.env.INIT_CWD ?? process.cwd());
+  if (args === null || args.folder === null) {
+    process.stderr.write(`${TRY_USAGE_LINE}\n`);
+    return NOT_UNDERSTOOD;
+  }
+  // The page checks the files too, but the loop would take its refusal for a fault in the pushed
+  // code and wait for a push that cannot help.
+  const missingFile = await findMissingFile(args.folder);
+  if (missingFile !== null) {
+    return failed(`${printableLine(args.folder, { maxLength: 300 })} is not a job folder: it has no ${missingFile}.`);
+  }
+  return { videos: { videosFolder: dirname(args.folder), jobFolder: args.folder }, branches: args.branches, port: args.port };
+}
+
+// Runs the loop with all that is around it, and ends the process.
+export async function runLoopCommand(readRequest: () => Promise<LoopRequest | CommandEnd>, settings: TrySettings, surroundings: Surroundings): Promise<void> {
   // After the terminal was closed nothing more can be written; the page must still be ended.
   process.stdout.on('error', () => {});
   process.stderr.on('error', () => {});
   // Whatever ends this process, also an error in this code, takes the page along.
   process.on('exit', killRunningGroups);
+  const endProcess = (end: CommandEnd) => {
+    surroundings.lastLines().forEach(say);
+    // The callback also runs when the line cannot be written.
+    process.stdout.write(`Stopped: ${end.reason}\n`, () => process.exit(end.exitCode));
+  };
   process.on('uncaughtException', (error) => endProcess(unexpected(error)));
 
-  const { stop, heard } = listenForStop();
-  const end = await runUntilStopped(argv, settings, stop).catch(unexpected);
+  const { stop, heard } = listenForStop(endProcess);
+  const end = await runUntilStopped(readRequest, settings, surroundings, stop).catch(unexpected);
   const signal = heard();
   endProcess(end ?? STOP_REASONS[signal ?? 'SIGINT']);
 }
@@ -68,12 +127,7 @@ function unexpected(error: unknown): CommandEnd {
   return failed(printableSentence(`something unexpected went wrong: ${message}`));
 }
 
-function endProcess(end: CommandEnd): void {
-  // The callback also runs when the line cannot be written.
-  process.stdout.write(`Stopped: ${end.reason}\n`, () => process.exit(end.exitCode));
-}
-
-function listenForStop(): { stop: AbortSignal; heard: () => StopSignal | null } {
+function listenForStop(endProcess: (end: CommandEnd) => void): { stop: AbortSignal; heard: () => StopSignal | null } {
   const stopping = new AbortController();
   let first: { signal: StopSignal; at: number } | null = null;
 
@@ -97,54 +151,72 @@ function listenForStop(): { stop: AbortSignal; heard: () => StopSignal | null } 
 }
 
 // Null when a signal stopped it.
-async function runUntilStopped(argv: string[], settings: TrySettings, stop: AbortSignal): Promise<CommandEnd | null> {
-  // npm sets INIT_CWD to the folder the user typed the command in.
-  const args = parseTryArguments(argv, process.env.INIT_CWD ?? process.cwd());
-  if (args === null) {
-    process.stderr.write(`${TRY_USAGE_LINE}\n`);
-    return { reason: 'the command was not understood; the line with "Usage" shows how to write it.', exitCode: EXIT_USAGE };
+async function runUntilStopped(readRequest: () => Promise<LoopRequest | CommandEnd>, settings: TrySettings, surroundings: Surroundings, stop: AbortSignal): Promise<CommandEnd | null> {
+  const request = await readRequest();
+  if ('reason' in request) {
+    return request;
   }
 
-  const gitVersion = await runGit(settings.checkoutRoot, ['--version']);
-  if (gitVersion.exitCode !== 0) {
-    return failed(`Git is not installed or does not work (${gitProblem(gitVersion)}).`);
+  const noGit = await findGitProblem(settings.checkoutRoot);
+  if (noGit !== null) {
+    return failed(noGit);
   }
-  for (const branch of args.branches) {
+  for (const branch of request.branches) {
     if (!(await isBranchName(settings.checkoutRoot, branch))) {
       return { reason: `"${printableLine(branch, { maxLength: 300 })}" is not a branch name.`, exitCode: EXIT_USAGE };
     }
   }
   const realAddress = await readRealAddress(settings.checkoutRoot, settings.address);
   if (realAddress !== settings.address) {
-    const shownAddress = printableLine(realAddress, { maxLength: 300 });
-    return failed(`your Git settings replace the address ${settings.address} with "${shownAddress}" (a setting such as url.<address>.insteadOf); code from another place is not run.`);
-  }
-  const jobProblem = await findJobProblem(args.jobFolder);
-  if (jobProblem !== null) {
-    return failed(jobProblem);
+    // The other address is not shown: a GitHub token is often kept in it.
+    return failed(`your Git settings send the address ${settings.address} to another place (a setting such as url.<address>.insteadOf); code from another place is not run. docs/try-on-your-mac.md shows how to find the setting.`);
   }
   const opened = await openTriedCopy(settings.checkoutRoot);
   if (!opened.ok) {
     return failed(opened.problem);
   }
-  const lock = takeLoopLock(join(opened.copy.stateFolder, 'lock'));
+  const lock = takeLoopLock(opened.copy.stateFolder, {
+    processId: process.pid,
+    isInBackground: surroundings.isInBackground,
+    page: 'starting',
+    port: request.port,
+    services: [],
+  });
   if (lock === null) {
-    return failed('this command is already running for this repository, perhaps in another terminal window.');
+    return failed('this command is already running for this repository, perhaps in another terminal window or in the background; npm run off ends it.');
   }
 
+  stop.addEventListener('abort', () => lock.update({ page: 'ending' }));
   try {
-    if (!(await isPortFree(args.port))) {
-      return failed(`port ${args.port} is in use, perhaps by a page that is still open; end that program or choose another port with --port.`);
+    if (!(await isPortFree(request.port))) {
+      return failed(`port ${request.port} is in use, perhaps by a page that is still open; end that program or choose another port with --port.`);
     }
-    say(describeBranches(args.branches));
+    say(describeBranches(request.branches));
     say(`Only code from ${settings.address} is run. Looking for a push every ${settings.intervalMs / 1000} seconds.`);
     say(`For other commands in this version: cd ${shellWord(opened.copy.path)}`);
-    say('Press Ctrl-C to stop.');
-    const problem = await runTryLoop({ ...args, ...settings, copy: opened.copy, now: () => new Date(), say, onOutput: (chunk) => process.stdout.write(chunk), stop });
+    say(surroundings.howToStop);
+    surroundings.onStart(say, stop, (services) => lock.update({ services }));
+    const problem = await runTryLoop({
+      ...request,
+      ...settings,
+      copy: opened.copy,
+      restart: surroundings.restart,
+      now: () => new Date(),
+      say,
+      onOutput: (chunk) => process.stdout.write(chunk),
+      onPage: (page) => lock.update({ page }),
+      stop,
+    });
     return problem === null ? null : failed(problem);
   } finally {
     lock.release();
   }
+}
+
+// Null when Git can be used.
+export async function findGitProblem(folder: string): Promise<string | null> {
+  const version = await runGit(folder, ['--version']);
+  return version.exitCode === 0 ? null : `Git is not installed or does not work (${gitProblem(version)}).`;
 }
 
 function describeBranches(branches: string[]): string {
@@ -155,28 +227,10 @@ function describeBranches(branches: string[]): string {
   return `Following the branches ${shown.join(' and ')}; the one with the newest commit is run.`;
 }
 
-// The `script` command checks the files too, but the loop would take its refusal for a fault in
-// the pushed code and wait for a push that cannot help.
-async function findJobProblem(jobFolder: string): Promise<string | null> {
-  for (const name of ['deck.json', 'plan.json']) {
-    const found = await stat(join(jobFolder, name)).catch(() => null);
-    if (found === null || !found.isFile()) {
-      return `${printableLine(jobFolder, { maxLength: 300 })} is not a job folder: it has no ${name}.`;
-    }
-  }
-  return null;
-}
-
 function isPortFree(port: number): Promise<boolean> {
   return new Promise((resolve) => {
     const server = createServer();
     server.once('error', () => resolve(false));
     server.listen(port, '127.0.0.1', () => server.close(() => resolve(true)));
   });
-}
-
-// The path as it can be pasted after `cd`, also when it has spaces in it.
-function shellWord(path: string): string {
-  const shown = printableLine(path, { maxLength: 300 });
-  return /^[\w./-]+$/.test(shown) ? shown : `'${shown.replaceAll("'", "'\\''")}'`;
 }
