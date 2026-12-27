@@ -2,11 +2,11 @@
 // Reads nothing from disk. Whether a recording still fits the narration is not asked: that sound
 // may have been paid for, and the text may be changed back.
 import { z } from 'zod';
+import { LONG_TEXT, quoted } from '../../../contracts/src/printable-text.ts';
 import { HALF_CHARACTER, refuseListedTwice } from './deck-files.ts';
 import type { LocalFile } from './deck-files.ts';
 import { sha256Hex } from './document-text.ts';
 import { MAX_FILES, MAX_FILE_BYTES, Refused, readDocument, refusingWith } from './prepare-version.ts';
-import { printable } from './refusals.ts';
 import type { ProjectRefusal } from './refusals.ts';
 import { SOUND_MEDIA_TYPES } from './voice-media-type.ts';
 import { isSoundPath, isTimingPath } from './voice-paths.ts';
@@ -91,7 +91,7 @@ function parseText(voiceText: string): unknown {
 }
 
 function findSound({ file: path, sha256 }: VoiceEntry, filesByPath: ReadonlyMap<string, LocalFile>): LocalFile {
-  const shownPath = printable(path);
+  const shownPath = quoted(path, LONG_TEXT);
   if (!isSoundPath(path)) {
     throw new Refused('unsafe_file_path', `voice.json names the sound file ${shownPath}, which is not the path of a sound file inside the folder.`);
   }
@@ -110,7 +110,7 @@ function findSound({ file: path, sha256 }: VoiceEntry, filesByPath: ReadonlyMap<
 
 function findTimes(path: string, filesByPath: ReadonlyMap<string, LocalFile>): LocalFile | null {
   if (!isTimingPath(path)) {
-    throw new Refused('unsafe_file_path', `voice.json names the file ${printable(path)} for word times, which is not where the voice command keeps them.`);
+    throw new Refused('unsafe_file_path', `voice.json names the file ${quoted(path, LONG_TEXT)} for word times, which is not where the voice command keeps them.`);
   }
   const file = filesByPath.get(path);
   return file?.mediaType === 'application/json' ? withinSizeLimit(file) : null;
@@ -118,7 +118,7 @@ function findTimes(path: string, filesByPath: ReadonlyMap<string, LocalFile>): L
 
 function withinSizeLimit(file: LocalFile): LocalFile {
   if (file.sizeBytes > MAX_FILE_BYTES) {
-    throw new Refused('too_large', `The file ${printable(file.path)} is larger than 2 GB, so it cannot be saved.`);
+    throw new Refused('too_large', `The file ${quoted(file.path, LONG_TEXT)} is larger than 2 GB, so it cannot be saved.`);
   }
   return file;
 }

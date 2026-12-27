@@ -1,6 +1,6 @@
 // Where the files of a voice track may lie in the job folder. Opening a project writes them
 // back, so no path may ever take the place of deck.json, plan.json, voice.json or another
-// document. The database repeats these rules (0003_voice_tracks.sql).
+// document. The database repeats these rules (0004_voice_tracks.sql).
 import { isSafeRelativePath } from '../../../contracts/src/safe-path.ts';
 import { demuxerForClip } from '../../../render/src/ffmpeg/audio-steps.ts';
 import { HALF_CHARACTER } from './deck-files.ts';
