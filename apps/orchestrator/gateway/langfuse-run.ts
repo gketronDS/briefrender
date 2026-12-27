@@ -310,6 +310,8 @@ function describeForLangfuse(span: ReadableSpan): void {
       gateway: attributes[SPAN_ATTRIBUTE.gateway],
       stage: attributes[SPAN_ATTRIBUTE.stage],
       label: attributes[SPAN_ATTRIBUTE.label],
+      prompt_id: attributes[SPAN_ATTRIBUTE.promptId],
+      prompt_version: attributes[SPAN_ATTRIBUTE.promptVersion],
       from_cache: attributes[SPAN_ATTRIBUTE.fromCache],
       outcome: attributes[SPAN_ATTRIBUTE.outcome],
     },

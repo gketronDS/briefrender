@@ -217,6 +217,29 @@ test('each step carries its own counts, as numbers', async () => {
   assert.deepEqual(metadataOf(spanNamed(spans, 'briefrender.plan')), {});
 });
 
+test('each request says which prompt it used, in which version', async () => {
+  const deck = await readInputDeck('basic-shapes');
+  const chartsDeck = await readInputDeck('charts');
+  const exporter = new MemoryTraceExporter();
+  const tracing = await start(exporter);
+  await runTraced(deck, tracing);
+  await runTraced(chartsDeck, tracing, standInCitingUnknownSpan('scn_01', false));
+  await flushTracing();
+
+  const requests = exporter.getFinishedSpans().filter((span) => span.name in STEP_OF_REQUEST);
+  const promptOf = (span: ReadableSpan) => {
+    const { prompt_id: id, prompt_version: version } = metadataOf(span);
+    return `${span.name} ${id} ${version}`;
+  };
+  assert.deepEqual([...new Set(requests.map(promptOf))].toSorted(), [
+    'briefrender.annotate annotate.chart_oneliner 1',
+    'briefrender.annotate annotate.table_summary 1',
+    'briefrender.narration plan.narration 1.0.0',
+    'briefrender.outline plan.outline 1.0.0',
+  ]);
+  assert.ok(requests.some((span) => metadataOf(span).label === 'scn_01 retry'));
+});
+
 test('facts that cannot be recorded do not fail the run', async () => {
   const deck = await readInputDeck('charts');
   const brokenTracing = {

@@ -203,6 +203,8 @@ async function requestNarration(
     model: settings.model,
     maxTokens: settings.maxTokens,
     prompt,
+    // The same for a retry, whose label already tells it apart.
+    promptTemplate: { id: NARRATION_PROMPT_ID, version: NARRATION_PROMPT_VERSION },
     schemaName: 'NarrationResponse',
     schema: NarrationReplySchema,
   });
