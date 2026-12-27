@@ -86,3 +86,115 @@ test('at the end it stops on the last frame, and Play begins again', async () =>
   fake.player.play();
   assert.equal(fake.player.state().frame, 0);
 });
+
+// ── Pausing and jumping ──────────────────────────────────────────────────────
+
+test('Pause ends every sound, and pressing quickly leaves one run', async () => {
+  const fake = await openPlayer();
+  fake.player.play();
+  fake.moveClock(0.12 + 0.51);
+  fake.player.pause();
+  assert.deepEqual([fake.sounds(), fake.player.state().frame], [[], 15]);
+  fake.player.play();
+  fake.player.play();
+  fake.player.pause();
+  fake.player.play();
+  assert.deepEqual(fake.sounds(), ['v1@10.75+0.50', 'v2@11.25+0.00']);
+});
+
+test('a jump inside a scene starts its clip as far in, and ends the sound before', async () => {
+  const fake = await openPlayer();
+  fake.player.play();
+  for (const frame of [40, 50, 45]) {
+    fake.player.seek(frame);
+  }
+  await fake.finishLoads();
+  assert.deepEqual(fake.sounds(), ['v2@10.12+0.50', 'v3@11.62+0.00']);
+  assert.equal(fake.drawn.at(-1), 'v2:45');
+  fake.player.seek(-5);
+  assert.equal(fake.player.state().frame, 0);
+  fake.player.seek(5_000);
+  assert.equal(fake.player.state().frame, 119);
+});
+
+test('a jump while a scene loads: the late scene is neither shown nor heard', async () => {
+  const fake = makeFakePlayer();
+  fake.player.setVideo(videoOf('v', [['a', 30], ['b', 60], ['c', 30], ['d', 30]]));
+  const [first] = fake.loads.splice(0);
+  fake.player.play();
+  fake.player.seek(130);
+  assert.equal(first?.isAborted(), true);
+  await first?.finish();
+  assert.deepEqual([fake.drawn, fake.sounds()], [[], []]);
+  await fake.finishLoads();
+  assert.deepEqual([fake.drawn, fake.sounds()], [['v4:130'], ['v4@10.12+0.33']]);
+});
+
+test('no more than two scenes are held at any time', async () => {
+  const fake = makeFakePlayer();
+  fake.player.setVideo(videoOf('v', Array.from({ length: 60 }, (_, index) => [`s${index}`, 30])));
+  const everyLoad = [...fake.loads];
+  fake.player.play();
+  for (let step = 0; step < 100; step += 1) {
+    fake.moveClock(0.3);
+    everyLoad.push(...fake.loads.filter((load) => !everyLoad.includes(load)));
+    assert.ok(everyLoad.filter((load) => !load.isAborted()).length <= 2);
+    await fake.finishLoads();
+  }
+  assert.ok(fake.player.state().frame > 600);
+});
+
+// ── Trouble, and another video ───────────────────────────────────────────────
+
+test('a scene that cannot be shown clears the picture and stops; Play tries again', async () => {
+  const fake = makeFakePlayer();
+  fake.player.setVideo(videoOf('v', [['a', 30], ['b', 60]]));
+  const [first, second] = fake.loads.splice(0);
+  await first?.finish();
+  await second?.fail('The picture of scene 2 could not be loaded.');
+  assert.equal(fake.player.state().problem, null, 'not before the scene is reached');
+  fake.player.play();
+  fake.loads.splice(0).forEach((load) => void load.fail('The picture of scene 2 could not be loaded.'));
+  fake.moveClock(2);
+  await Promise.resolve();
+  const { frame, isPlaying, problem } = fake.player.state();
+  assert.deepEqual([frame, isPlaying, problem, fake.drawn.at(-1)], [30, false, 'The picture of scene 2 could not be loaded.', 'nothing']);
+  fake.player.play();
+  await fake.finishLoads();
+  assert.deepEqual([fake.drawn.at(-1), fake.sounds().length], ['v2:30', 1]);
+});
+
+test('a scene without a clip is silent, and says so', async () => {
+  const fake = makeFakePlayer();
+  fake.player.setVideo(videoOf('v', [['a', 30]]));
+  await fake.loads[0]?.finish({ clip: null, soundProblem: 'Not playable here.' });
+  fake.player.play();
+  assert.deepEqual([fake.sounds(), fake.player.state().soundProblem], [[], 'Not playable here.']);
+});
+
+test('the same video again changes nothing; another one pauses at the same place', async () => {
+  const fake = await openPlayer();
+  fake.player.play();
+  fake.moveClock(0.12 + 1.5);
+  await fake.finishLoads();
+  const sounds = fake.sounds();
+  fake.player.setVideo(videoOf('v', [['a', 30], ['b', 60], ['c', 30]]));
+  assert.equal(fake.sounds(), sounds);
+  assert.equal(fake.player.state().isPlaying, true);
+
+  fake.player.setVideo(videoOf('w', [['new', 90], ['b', 60]]));
+  assert.deepEqual([fake.sounds(), fake.player.state().isPlaying, fake.player.state().frame], [[], false, 105]);
+  await fake.finishLoads();
+  assert.equal(fake.drawn.at(-1), 'w2:105');
+});
+
+test('a video that is gone for a while comes back at the same place', async () => {
+  const fake = await openPlayer();
+  fake.player.seek(40);
+  await fake.finishLoads();
+  fake.player.setVideo(null);
+  fake.player.play();
+  assert.deepEqual([fake.drawn.at(-1), fake.player.state().isPlaying, fake.player.state().isLoading], ['nothing', false, false]);
+  fake.player.setVideo(videoOf('x', [['b', 60]]));
+  assert.equal(fake.player.state().frame, 10);
+});
