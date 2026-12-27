@@ -29,6 +29,7 @@ export type VoiceIssueCode =
   | 'say_missing'
   | 'say_failed'
   | 'clip_not_saved'
+  | 'paid_clip_unusable'
   | 'own_recording_missing'
   | 'narration_too_long_to_speak'
   | 'speech_failed';
@@ -170,6 +171,16 @@ export function sayFailed(sceneId: string, reason: string): VoiceIssue {
 
 export function clipNotSaved(sceneId: string): VoiceIssue {
   return sceneIssue('clip_not_saved', sceneId, 'it has no saved ElevenLabs audio for its narration as it stands now.');
+}
+
+// The usual advice for a clip (use another file) does not fit one that was paid for.
+export function paidClipUnusable(sceneId: string, file: string, reason: string): VoiceIssue {
+  return sceneIssue(
+    'paid_clip_unusable',
+    sceneId,
+    `its ElevenLabs audio ${shorten(file)} was paid for but cannot be used, because ${reason}. ` +
+      `Record the scene yourself as voice/${sceneId}.wav, or change its narration, or delete that file; the last two mean paying for the scene again.`,
+  );
 }
 
 // A person's recording is never replaced by a made voice, also not when its file has gone.

@@ -101,6 +101,21 @@ export interface ClipWork {
   madeFiles: string[];
 }
 
+// Says it in another way when the clip that cannot be measured was paid for.
+function explainUnusable(issue: VoiceIssue, driver: VoiceDriver, sceneId: string, file: string): VoiceIssue {
+  if (driver.name !== 'elevenlabs') {
+    return issue;
+  }
+  switch (issue.code) {
+    case 'clip_unreadable':
+      return issues.paidClipUnusable(sceneId, file, 'it cannot be read as sound');
+    case 'audio_too_long':
+      return issues.paidClipUnusable(sceneId, file, 'it is longer than the 120 seconds one scene may have');
+    default:
+      return issue;
+  }
+}
+
 async function makeEntry(scene: Scene, driver: VoiceDriver, { realJobFolder, ffprobe, madeFiles }: ClipWork): Promise<{ entry: VoiceEntry } | { issue: VoiceIssue }> {
   const produced = await askDriver(scene, driver, realJobFolder);
   if (produced.status === 'refused') {
@@ -113,7 +128,7 @@ async function makeEntry(scene: Scene, driver: VoiceDriver, { realJobFolder, ffp
   }
   const measured = await measureClip(inspected.path, produced.file, scene.id, ffprobe);
   if ('issue' in measured) {
-    return measured;
+    return { issue: explainUnusable(measured.issue, driver, scene.id, produced.file) };
   }
   const entry: VoiceEntry = {
     scene_id: scene.id,

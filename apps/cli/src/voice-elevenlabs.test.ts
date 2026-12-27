@@ -99,7 +99,7 @@ test('without a digest it shows what would be sent and its cost, and does nothin
   const digest = await digestFor(folder);
   assert.equal(
     preview.stdout,
-    'Voice preview for ElevenLabs: voice "voice123", model eleven_multilingual_v2. Nothing has been sent.\n' +
+    'Voice preview for ElevenLabs: voice "voice123", model eleven_multilingual_v2. This preview sends nothing.\n' +
       'Would be sent, as the text of the narration:\n' +
       '  "scn_01"  49 characters\n' +
       '  "scn_02"  39 characters\n' +
@@ -378,14 +378,59 @@ test('the record of a run that was killed goes into the history', async () => {
   assert.deepStrictEqual(lines.map((line) => line.outcome), ['in_progress', 'ok']);
 });
 
-test('a saved clip that was changed must be sent again; one that lost its record is still used', async () => {
+test('a paid clip that a person edited is kept like a recording, also beside scenes to send', async () => {
   const folder = await freshJob();
   const service = fakeElevenLabs(goodReply);
   assert.equal((await confirmed(folder, service)).exitCode, 0);
-  const track = await readJson(folder, 'voice.json');
-  await rm(join(folder, track.scenes[0].timing_file));
-  await writeFile(join(folder, track.scenes[1].file), 'changed');
-  assert.ok((await voice(folder, service)).stdout.includes('Would be sent, as the text of the narration:\n  "scn_02"  39 characters\nTotal: 1 '));
+  const file = (await readJson(folder, 'voice.json')).scenes[1].file;
+  const trimmed = await toneMp3(1);
+  await writeFile(join(folder, file), trimmed);
+  const keptLine = `Scene "scn_02" uses its paid audio "${file}", which was edited since it was saved; it is kept like a recording of your own and not sent.\n`;
+  const free = await voice(folder, service);
+  assert.equal(free.exitCode, 0, free.stderr);
+  assert.ok(free.stdout.startsWith(`${keptLine}Every scene has its audio already`), free.stdout);
+  assert.ok((await readJson(folder, 'voice.json')).scenes[1].duration_ms < 1100);
+
+  await editPlan(folder, (plan) => (plan.scenes[0].narration.text = 'Other words.'));
+  const preview = await voice(folder, service);
+  assert.ok(preview.stdout.includes(`${keptLine}Would be sent, as the text of the narration:\n  "scn_01"  12 characters\nTotal: 1 `), preview.stdout);
+  assert.equal((await confirmed(folder, service)).exitCode, 0);
+  assert.equal((await run([folder, '--driver', 'files'])).exitCode, 0);
+  assert.deepStrictEqual(await readFile(join(folder, file)), trimmed);
+  assert.deepStrictEqual(service.requests.slice(2).map((request) => request.text), ['Other words.']);
+  // The word times belong to the audio as it was paid for.
+  assert.match((await render(folder)).stderr, /scene "scn_02": its captions are timed by word count, because the word times of its audio cannot be used \(they belong to another audio file\)/);
+});
+
+test('a paid clip that lost its record is still used', async () => {
+  const folder = await freshJob();
+  const service = fakeElevenLabs(goodReply);
+  assert.equal((await confirmed(folder, service)).exitCode, 0);
+  await rm(join(folder, (await readJson(folder, 'voice.json')).scenes[0].timing_file));
+  assert.match((await voice(folder, service)).stdout, /^Every scene has its audio already/);
+});
+
+test('paid audio that cannot be used says that it was paid for and what can be done', async () => {
+  const tooLong = await toneMp3(125);
+  const cases: [audio: Buffer, reason: string][] = [
+    [Buffer.from('ID3 junk'), 'it cannot be read as sound'],
+    [tooLong, 'it is longer than the 120 seconds one scene may have'],
+  ];
+  for (const [audio, reason] of cases) {
+    const folder = await freshJob();
+    const service = fakeElevenLabs((request) => new Response(JSON.stringify(speechReply(request.text, audio, 2))));
+    const paid = await confirmed(folder, service);
+    assert.equal(paid.exitCode, 1);
+    assert.equal(service.requests.length, 1);
+    const [file] = (await readdir(join(folder, 'voice/elevenlabs'))).filter((name) => name.endsWith('.mp3'));
+    const message = `Scene "scn_01": its ElevenLabs audio "voice/elevenlabs/${file}" was paid for but cannot be used, because ${reason}. Record the scene yourself as voice/scn_01.wav, or change its narration, or delete that file; the last two mean paying for the scene again.`;
+    assert.ok(paid.stderr.startsWith(`${message}\n`), paid.stderr);
+    // Later runs, the preview included, say the same and send nothing.
+    const later = await voice(folder, service);
+    assert.equal(later.exitCode, 1);
+    assert.ok(later.stderr.includes(message), later.stderr);
+    assert.equal(service.requests.length, 1);
+  }
 });
 
 test('what would be paid for and lost is refused before anything is sent', async () => {

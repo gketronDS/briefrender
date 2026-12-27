@@ -11,7 +11,7 @@ import { CLIP_RECORD_FORMAT, readClipRecord, textSha256 } from '../clip-record.t
 import type { ClipRecord } from '../clip-record.ts';
 import { refused } from '../voice-driver.ts';
 import type { VoiceClipResult, VoiceDriver, VoiceRequest } from '../voice-driver.ts';
-import { inspectClip } from '../voice-file.ts';
+import type { VoiceEntry } from '../voice-file.ts';
 import { clipNotSaved } from '../voice-issues.ts';
 import { wordsFromCharacters } from '../word-timing.ts';
 import type { CharacterTiming } from '../word-timing.ts';
@@ -69,20 +69,26 @@ export async function saveClip(realJobFolder: string, sceneId: string, request: 
   await writeFileAtomically(join(realJobFolder, recordFile), JSON.stringify(clipRecord(request, audio, timing), null, 2) + '\n');
 }
 
-// The clip saved for exactly this request, or null. A clip that no longer matches its record
-// was changed since and does not count; one without a record is whole, but has no word times.
+// The clip saved for exactly this request, or null when there is no file. A file that a person
+// edited is found like any other, so that it is never sent for and written over; its word times
+// no longer fit it, which loadWordTimes sees by the hash. One without a record has no word times.
 async function findSavedClip(realJobFolder: string, sceneId: string, request: SpeechRequest): Promise<{ file: string; timingFile?: string } | null> {
   const { audioFile, recordFile } = clipFiles(sceneId, request);
-  if (typeof (await resolveJobFile(realJobFolder, audioFile)) === 'string') {
+  // A link that leads outside is found too: the caller's check then refuses it by name.
+  if ((await resolveJobFile(realJobFolder, audioFile)) === 'missing') {
     return null;
   }
   const record = await readClipRecord(realJobFolder, recordFile);
-  if (record === null) {
-    return { file: audioFile };
+  return record === null ? { file: audioFile } : { file: audioFile, timingFile: recordFile };
+}
+
+// True when the audio of a paid scene is not the audio that was paid for: someone trimmed it, say.
+export async function wasEdited(realJobFolder: string, entry: VoiceEntry): Promise<boolean> {
+  if (entry.driver !== 'elevenlabs' || entry.timing_file === undefined) {
+    return false;
   }
-  const inspected = await inspectClip(realJobFolder, sceneId, audioFile);
-  const isUnchanged = 'sha256' in inspected && inspected.sha256 === record.audio_sha256;
-  return isUnchanged ? { file: audioFile, timingFile: recordFile } : null;
+  const record = await readClipRecord(realJobFolder, entry.timing_file);
+  return record !== null && record.audio_sha256 !== entry.sha256;
 }
 
 // The ElevenLabs voice as the rest of the voice step sees it: it only finds clips that were

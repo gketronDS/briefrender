@@ -4,7 +4,7 @@
 // be sent and voice.json is written at once.
 import { realpath } from 'node:fs/promises';
 import type { VideoPlan } from '../../../packages/contracts/src/video-plan.ts';
-import { quoted } from '../../../packages/contracts/src/printable-text.ts';
+import { LONG_TEXT, quoted } from '../../../packages/contracts/src/printable-text.ts';
 import { createSpeechClient } from '../../media-executor/src/voice/elevenlabs/client.ts';
 import { sendApprovedScenes } from '../../media-executor/src/voice/elevenlabs/paid-run.ts';
 import type { PaidRunResult, SpeechCallRecord } from '../../media-executor/src/voice/elevenlabs/paid-run.ts';
@@ -57,9 +57,15 @@ export interface ElevenLabsArguments {
 
 // ── The preview ──────────────────────────────────────────────────────────────
 
-function ownRecordingLines(survey: VoiceSurvey): string[] {
+// The scenes whose audio a person made or edited: they are never sent, and this says so.
+function ownAudioLines(survey: VoiceSurvey): string[] {
   const recorded = [...survey.entries.values()].filter((entry) => entry.driver === 'files');
-  return recorded.map((entry) => `Scene ${quoted(entry.scene_id)} uses your own recording ${quoted(entry.file)}; it is not sent.`);
+  return [
+    ...recorded.map((entry) => `Scene ${quoted(entry.scene_id)} uses your own recording ${quoted(entry.file)}; it is not sent.`),
+    ...survey.editedClips.map(
+      (entry) => `Scene ${quoted(entry.scene_id)} uses its paid audio ${quoted(entry.file, LONG_TEXT)}, which was edited since it was saved; it is kept like a recording of your own and not sent.`,
+    ),
+  ];
 }
 
 function dollarsFor(characters: number, preview: VoicePreview): string {
@@ -85,10 +91,11 @@ function billedBeforeLines(preview: VoicePreview, costState: VoiceCostState): st
 }
 
 function previewLines(preview: VoicePreview, survey: VoiceSurvey, costState: VoiceCostState): string[] {
-  const paidBefore = [...survey.entries.values()].filter((entry) => entry.driver === 'elevenlabs').length;
+  const paidClips = [...survey.entries.values()].filter((entry) => entry.driver === 'elevenlabs');
+  const paidBefore = paidClips.length - survey.editedClips.length;
   return [
-    `Voice preview for ElevenLabs: voice ${quoted(preview.voice)}, model ${preview.model}. Nothing has been sent.`,
-    ...ownRecordingLines(survey),
+    `Voice preview for ElevenLabs: voice ${quoted(preview.voice)}, model ${preview.model}. This preview sends nothing.`,
+    ...ownAudioLines(survey),
     ...(paidBefore === 0 ? [] : [`Already saved, so not sent again: ${paidBefore} scene(s).`]),
     'Would be sent, as the text of the narration:',
     ...preview.scenes.map((scene) => `  ${quoted(scene.sceneId)}  ${scene.characters} characters`),
@@ -233,7 +240,7 @@ async function surveyAndRun(args: ElevenLabsArguments, plan: VideoPlan, price: S
   }
   const survey = surveyed.survey;
   if (survey.toSend.length === 0) {
-    printLines(io.stdout, [...ownRecordingLines(survey), 'Every scene has its audio already, so nothing was sent and nothing was paid.']);
+    printLines(io.stdout, [...ownAudioLines(survey), 'Every scene has its audio already, so nothing was sent and nothing was paid.']);
     return finishTrack(args, survey, io);
   }
 

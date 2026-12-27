@@ -15,7 +15,7 @@ import type { VoiceEntry } from '../voice-file.ts';
 import * as issues from '../voice-issues.ts';
 import type { VoiceIssue } from '../voice-issues.ts';
 import { billedCharacters } from './prices.ts';
-import { savedClipDriver, spokenText } from './saved-clips.ts';
+import { savedClipDriver, spokenText, wasEdited } from './saved-clips.ts';
 
 // At 15 characters a second, an ordinary pace, this is 120 seconds: the most one scene may last.
 // A longer clip would be paid for and then refused.
@@ -34,6 +34,8 @@ export interface VoiceSurvey {
   // What voice.json will hold for the scenes that need nothing sent, by scene id.
   entries: Map<string, VoiceEntry>;
   toSend: SceneToSend[];
+  // Those of `entries` whose paid audio a person edited.
+  editedClips: VoiceEntry[];
   // The clips that the present voice.json names.
   earlierFiles: string[];
 }
@@ -90,6 +92,7 @@ export async function surveyVoice(request: SurveyRequest): Promise<{ survey: Voi
   const saved = savedClipDriver(request.voice, request.model);
   const entries = new Map<string, VoiceEntry>();
   const toSend: SceneToSend[] = [];
+  const editedClips: VoiceEntry[] = [];
   const found: VoiceIssue[] = [];
   for (const scene of narrated) {
     const before = earlier.get(scene.id);
@@ -109,10 +112,13 @@ export async function surveyVoice(request: SurveyRequest): Promise<{ survey: Voi
       found.push(result.issue);
     } else {
       entries.set(scene.id, result.entry);
+      if (await wasEdited(work.realJobFolder, result.entry)) {
+        editedClips.push(result.entry);
+      }
     }
   }
   const earlierFiles = [...earlier.values()].map((entry) => entry.file);
-  return found.length > 0 ? { issues: found } : { survey: { work, narrated, entries, toSend, earlierFiles } };
+  return found.length > 0 ? { issues: found } : { survey: { work, narrated, entries, toSend, editedClips, earlierFiles } };
 }
 
 // For a run of the files driver: a scene with no recording keeps the clip that was paid for it,
