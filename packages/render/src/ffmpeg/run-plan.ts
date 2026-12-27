@@ -2,6 +2,7 @@
 // manifest; the builder (filter-graph.ts) turns it into arguments and a filter graph. Nothing
 // here knows the manifest, and nothing here is a free-form FFmpeg string.
 import type { Viewport } from '../../../contracts/src/render-manifest.ts';
+import type { PixelBox } from '../frame-pixels.ts';
 import type { AudioPlan } from './audio-steps.ts';
 
 export type OutputSizeName = '1080p' | '720p';
@@ -90,12 +91,24 @@ export interface DrawingSteps {
 // What a scene shows: a picture (its place in picturePaths) or a drawing.
 export type SceneSource = { kind: 'picture'; input: number } | { kind: 'drawing'; drawing: DrawingSteps };
 
+// The speaker's face over a scene: `source` is cut from the camera picture (in its pixels) and
+// scaled to `target` on the canvas. After `pictures` pictures the last one is held.
+export interface PresenterStep {
+  // Its number among all of FFmpeg's inputs.
+  input: number;
+  pictures: number;
+  source: PixelBox;
+  target: PixelBox;
+}
+
 // One scene: where its picture is scaled to on the canvas (whole pixels), then its camera steps.
 // A drawing always fills the canvas.
 export interface SceneSteps {
   source: SceneSource;
   fit: { x: number; y: number; width: number; height: number };
   steps: CameraStep[];
+  // Left out for a scene that does not show its speaker.
+  presenter?: PresenterStep;
 }
 
 // Something drawn on top of the joined video. Frames are of the whole video, inclusive;
@@ -124,7 +137,7 @@ export interface FfmpegRunPlan {
   // '0x1a1a2e'
   canvasColor: string;
   // Job-relative, in the order of FFmpeg's inputs: one for each scene with a picture, then the
-  // logos. Anything else that FFmpeg reads (audio) must be numbered after all of them.
+  // logos. After all of them come the audio's clips, and after those the presenters' files.
   picturePaths: string[];
   scenes: SceneSteps[];
   // In drawing order.
@@ -134,4 +147,6 @@ export interface FfmpegRunPlan {
   encoder: EncoderSettings;
   // Left out for a video with no audio track.
   audio?: AudioPlan;
+  // Job-relative, one for each scene with a presenter. Left out when there is none.
+  presenterPaths?: string[];
 }
