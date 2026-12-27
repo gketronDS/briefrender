@@ -12,6 +12,8 @@ import { makeTeleprompterNotice } from './teleprompter-notice.ts';
 import type { Phase, RunEnd, Teleprompter, TeleprompterGuard, TeleprompterListener, TeleprompterScene } from './teleprompter-types.ts';
 
 const COUNTDOWN_SECONDS = 3;
+// The second press of a double click on "Done", or of Space after the last word, must not begin anew.
+const HOLD_START_MS = 500;
 const MAIN_BUTTON_TEXTS: Record<Phase, string> = {
   ready: 'Start',
   countdown: 'Cancel',
@@ -47,6 +49,8 @@ export function makeTeleprompter(readScenes: () => TeleprompterScene[]): Telepro
   let wordCount = 0;
   let pace = makeReadingPace(0, 0);
   let countdownEndsAt = 0;
+  // Of the last run that the person has not left.
+  let runEndedAt = -HOLD_START_MS;
   // Of the scene before, when the teleprompter goes on by itself. Empty from the end of the countdown.
   let earlierResult = '';
   // Counts what was asked for while the guard is still thinking: only the latest wish is followed.
@@ -247,6 +251,7 @@ export function makeTeleprompter(readScenes: () => TeleprompterScene[]): Telepro
       notice.hide();
       return;
     }
+    runEndedAt = now;
     const result = resultSentence(spokenMs, endedScene.plannedSeconds, endedScene.text === endedScene.savedText);
     notice.showResult(endedScene.name, result);
     const goesOn = () => controls.goesOnByItself.checked && neighbour(1) !== null;
@@ -281,6 +286,9 @@ export function makeTeleprompter(readScenes: () => TeleprompterScene[]): Telepro
   }
 
   function pressMain(): void {
+    if (phase === 'ended' && performance.now() - runEndedAt < HOLD_START_MS) {
+      return;
+    }
     const actions: Record<Phase, () => void> = {
       ready: startCountdown,
       countdown: cancelCountdown,
