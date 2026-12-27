@@ -28,6 +28,9 @@ export interface FileReference {
 // writes for a picture it cannot name; a browser downloads it and does not run it.
 const ALLOWED_MEDIA_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/bmp', 'image/webp', 'application/octet-stream'];
 const SHA256 = /^[0-9a-f]{64}$/;
+// Half of a character pair, which UTF-8 cannot hold. The database would keep another character
+// in its place, so the stored path would no longer be the one the deck names.
+const HALF_CHARACTER = /\p{Cs}/u;
 
 // In deck order: slide pictures, the pictures of elements, then the logo of a deck that was made
 // from a brief. A reference without a path
@@ -72,7 +75,7 @@ export function checkDeckFiles(references: readonly FileReference[], files: read
 function checkReference({ path, sha256, mediaType }: FileReference, earlierHash: string): ProjectRefusal | null {
   const shownPath = printable(path);
   // Only `assets/`: a deck must not be able to replace plan.json when the project is opened.
-  if (!isSafeRelativePath(path) || !path.startsWith('assets/')) {
+  if (!isSafeRelativePath(path) || !path.startsWith('assets/') || HALF_CHARACTER.test(path)) {
     return refusal('unsafe_file_path', `deck.json names the file ${shownPath}, which is not a path inside the assets folder.`);
   }
   if (!SHA256.test(sha256)) {

@@ -68,7 +68,7 @@ test('files that are there as described are accepted', () => {
 });
 
 test('a deck file named plan.json, or outside assets, is refused', () => {
-  for (const path of ['plan.json', '../x', '/etc/x', 'assets/../plan.json', 'assets', 'assets/x\0']) {
+  for (const path of ['plan.json', '../x', '/etc/x', 'assets/../plan.json', 'assets', 'assets/x\0', 'assets/\ud800.png']) {
     assert.match(refusalFor({ path }), /^unsafe_file_path: /, path);
   }
 });
