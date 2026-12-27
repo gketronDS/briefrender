@@ -8,7 +8,7 @@ npm run cli -- voice <folder> --driver elevenlabs --voice <voice id> [--model <i
 npm run cli -- render <folder>
 ```
 
-Run `voice` after `plan`. It needs ffprobe, which comes with FFmpeg. Only `elevenlabs` uses the network and costs money, and only with `--confirm-cost`; see [Choosing a voice](choosing-a-voice.md).
+Run `voice` after `plan`. It needs ffprobe, which comes with FFmpeg. To add the sound, `render` needs a few more parts of FFmpeg than for a silent video; the README names them. Only `elevenlabs` uses the network and costs money, and only with `--confirm-cost`; see [Choosing a voice](choosing-a-voice.md).
 
 ## Drivers
 

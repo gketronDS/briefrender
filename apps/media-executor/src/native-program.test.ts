@@ -17,6 +17,12 @@ test('a missing program is missing', async () => {
   assert.deepStrictEqual(run, { outcome: 'missing' });
 });
 
+// Node throws for this one instead of reporting it as an event.
+test('a program that the system refuses to start is not_started', async () => {
+  const run = await runNativeProgram(NODE, ['x'.repeat(4_000_000)], { timeoutMs: 60_000 });
+  assert.deepStrictEqual(run, { outcome: 'not_started', reason: 'E2BIG' });
+});
+
 test('standard input is closed', async () => {
   const script = "let n = 0; process.stdin.on('data', (c) => { n += c.length; }); process.stdin.on('end', () => process.stdout.write(String(n)));";
   const run = await runNativeProgram(NODE, ['-e', script], { timeoutMs: 60_000 });

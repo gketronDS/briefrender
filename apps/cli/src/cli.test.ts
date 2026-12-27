@@ -101,6 +101,61 @@ test('decompose with slide images gives every unit a background file', async () 
   });
 });
 
+test('decompose into the same folder repairs a changed picture', async () => {
+  await withTempDir(async (tempDir) => {
+    const outputDir = join(tempDir, 'output');
+    const args = ['decompose', fixtureDeckPath('groups-and-pictures'), '--out', outputDir, '--skip-slide-images'];
+    assert.equal((await runCommand(args)).exitCode, 0);
+    const assetsDir = join(outputDir, 'assets');
+    const [fileName] = await readdir(assetsDir);
+    const picturePath = join(assetsDir, fileName as string);
+    const originalBytes = await readFile(picturePath);
+    await writeFile(picturePath, 'changed');
+
+    assert.equal((await runCommand(args)).exitCode, 0);
+
+    assert.deepEqual(await readFile(picturePath), originalBytes);
+  });
+});
+
+test('an assets folder that is a link out of the output folder exits 1 with one plain line', async () => {
+  await withTempDir(async (tempDir) => {
+    const outputDir = join(tempDir, 'output');
+    const outsideDir = join(tempDir, 'outside');
+    await mkdir(outputDir);
+    await mkdir(outsideDir);
+    const assetsDir = join(outputDir, 'assets');
+    await symlink(outsideDir, assetsDir);
+
+    const run = await runCommand(['decompose', fixtureDeckPath('groups-and-pictures'), '--out', outputDir, '--skip-slide-images']);
+
+    assert.equal(run.exitCode, 1);
+    assert.equal(run.stderr, `Cannot write output: ${assetsDir} is a link that leads outside the folder, or nowhere; remove that link and run again. Nothing was written.\n`);
+    assert.deepEqual(await readdir(outsideDir), []);
+    assert.equal(existsSync(join(outputDir, 'deck.json')), false);
+  });
+});
+
+test('a folder that has the name of a picture exits 1 and the message names it', async () => {
+  await withTempDir(async (tempDir) => {
+    const outputDir = join(tempDir, 'output');
+    const args = ['decompose', fixtureDeckPath('groups-and-pictures'), '--out', outputDir, '--skip-slide-images'];
+    assert.equal((await runCommand(args)).exitCode, 0);
+    const assetsDir = join(outputDir, 'assets');
+    const [fileName] = await readdir(assetsDir);
+    const picturePath = join(assetsDir, fileName as string);
+    await rm(picturePath);
+    await mkdir(picturePath);
+
+    const run = await runCommand(args);
+
+    assert.equal(run.exitCode, 1);
+    assert.equal(run.stderr, `Cannot write output: ${picturePath} (EISDIR)\n`);
+    // The temporary file is gone.
+    assert.equal((await readdir(assetsDir)).some((name) => name.endsWith('.tmp')), false);
+  });
+});
+
 test('without LibreOffice on PATH the deck is still written and the reason is printed', async () => {
   await withTempDir(async (tempDir) => {
     const outputDir = join(tempDir, 'out');
