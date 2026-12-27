@@ -2,8 +2,7 @@
 // left out and named. An output's HTML and scripts are never read: Jupyter saves a table as plain
 // text beside its HTML, and that text is what is used.
 import type { SourceGap } from '../../../../packages/contracts/src/source-gaps.ts';
-import { isCompletePng } from '../brief-deck/brand.ts';
-import { readPngSize } from '../slide-images.ts';
+import { usableChartPicture } from './chart-picture.ts';
 import { SavedTextSchema } from './read-notebook.ts';
 import type { CodeCell } from './read-notebook.ts';
 
@@ -26,7 +25,8 @@ export function cellContent(cell: CodeCell): CellContent {
     gapCodes.add(code);
   };
   const hasPicture = cell.outputs.some((output) => output.kind === 'data' && output.data['image/png'] !== undefined);
-  // Python prints in pieces; pieces that follow each other are one text.
+  // Python prints in pieces; pieces that follow each other are one text, also with a warning
+  // between them.
   let printed = '';
   const endPrinted = (): void => {
     addText(items, printed);
@@ -38,11 +38,12 @@ export function cellContent(cell: CodeCell): CellContent {
       printed += output.text;
       continue;
     }
+    if (output.kind === 'stream') {
+      addGap('warnings_left_out', `the warnings and progress messages of ${place} were left out`, true);
+      continue;
+    }
     endPrinted();
     switch (output.kind) {
-      case 'stream':
-        addGap('warnings_left_out', `the warnings and progress messages of ${place} were left out`, true);
-        break;
       case 'error':
         // The name only: the message and the traceback can quote private data.
         addGap('cell_failed', `${place} stopped with an error (${output.errorName.slice(0, 60)})`);
@@ -59,24 +60,26 @@ export function cellContent(cell: CodeCell): CellContent {
 
   function addDataOutput(data: Record<string, unknown>): void {
     if (data['image/png'] !== undefined) {
-      const png = decodedPng(data['image/png']);
-      if (png === null) {
-        addGap('picture_unreadable', `a picture in ${place} is damaged or larger than ${MAX_PICTURE_SIDE_PX} pixels a side`);
+      const picture = usableChartPicture(bytesOfBase64(data['image/png']));
+      if ('png' in picture) {
+        items.push({ kind: 'picture', png: picture.png });
+      } else if (picture.problem === 'see_through') {
+        addGap('picture_see_through', `a picture in ${place} has see-through parts of a kind that cannot be used; save it with a solid background`);
       } else {
-        items.push({ kind: 'picture', png });
+        addGap('picture_unreadable', `a picture in ${place} is damaged or too large`);
       }
       return;
     }
     const plainText = SavedTextSchema.safeParse(data['text/plain']);
     const text = plainText.success ? plainText.data : '';
-    if (hasPicture && namesAnObject(text)) {
+    const types = Object.keys(data).filter((type) => type !== 'text/plain');
+    if (types.length === 0 && hasPicture && isPlotCallResult(text)) {
       return; // what a plotting call returns, beside the plot itself
     }
-    if (text.trim() !== '' && !isOnlyAnObjectName(text)) {
+    if (text.trim() !== '' && !isOnlyAnObjectName(text) && !types.some((type) => PICTURE_LIKE.test(type))) {
       addText(items, text);
       return;
     }
-    const types = Object.keys(data).filter((type) => type !== 'text/plain');
     if (types.length > 0) {
       addGap('output_unsupported', `an output of ${place} cannot be read (${types.join(', ').slice(0, 120)}); save it as a picture or print it as text`);
     }
@@ -95,9 +98,14 @@ function isOnlyAnObjectName(text: string): boolean {
   return /^\s*\[?<[^<>]*>\]?\s*$/.test(text);
 }
 
-function namesAnObject(text: string): boolean {
-  return /<[A-Za-z_][^<>]*>|^(?:Text|Axes\w*)\(/.test(text);
+// "Text(0.5, 1.0, 'Sales')", or a list with '<matplotlib.lines.Line2D at 0x7f…>' or
+// '<BarContainer object of 10 artists>' in it. A column named '<lambda_0>' is not such a name.
+function isPlotCallResult(text: string): boolean {
+  return isOnlyAnObjectName(text) || /^\s*(?:Text|Axes\w*)\(/.test(text) || /<(?:[\w.]+ (?:at 0x|object)|a list of \d)/.test(text);
 }
+
+// Formats that are looked at, not read. The text beside one is only its name, such as 'Chart()'.
+const PICTURE_LIKE = /^image\/|plotly|vega|bokeh|javascript|widget/;
 
 const TERMINAL_CODE = /\u001b\[[0-9;?]*[ -/]*[@-~]/g;
 const TAB_WIDTH = 8;
@@ -126,19 +134,11 @@ function withTabsAsSpaces(line: string): string {
   return pieces.join('');
 }
 
-// A small file can unpack to an enormous picture, which FFmpeg would have to hold in memory.
-const MAX_PICTURE_SIDE_PX = 8_000;
-
-function decodedPng(saved: unknown): Uint8Array | null {
+// Null when it is not base64.
+function bytesOfBase64(saved: unknown): Uint8Array | null {
   const base64 = SavedTextSchema.safeParse(saved);
   if (!base64.success || !/^[A-Za-z0-9+/=\s]*$/.test(base64.data)) {
     return null;
   }
-  const png = new Uint8Array(Buffer.from(base64.data, 'base64'));
-  const size = readPngSize(png);
-  if (size === null || !isCompletePng(png)) {
-    return null;
-  }
-  const isUsable = Math.min(size.width, size.height) >= 1 && Math.max(size.width, size.height) <= MAX_PICTURE_SIDE_PX;
-  return isUsable ? png : null;
+  return new Uint8Array(Buffer.from(base64.data, 'base64'));
 }
