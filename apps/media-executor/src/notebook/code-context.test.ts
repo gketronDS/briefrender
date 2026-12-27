@@ -16,12 +16,12 @@ test('long values, which may be keys, are not kept', () => {
 });
 
 test('keys are taken out wherever they stand: after a word, in a label, in a setting', () => {
-  const secrets = ['x = "Bearer abcdefghijklmnopqrstuvwx"', 'plt.title("sk-abcdefghijklmnopqrstuvwxyz")', '%env NAME=hunter2', 'password = "hunter2"', '{"api_key": "hunter2"}', '!curl -H abcdefghij0123456789xyz'];
+  const secrets = ['x = "Bearer abcdefghijklmnopqrstuvwx"', 'plt.title("test-key-abcdefghijklmnopqrst")', '%env NAME=hunter2', 'password = "hunter2"', '{"api_key": "hunter2"}', '!curl -H abcdefghij0123456789xyz'];
   for (const secret of secrets) {
     assert.doesNotMatch(withoutLongValues(secret), /hunter2|abcdefghij/, secret);
   }
   assert.equal(withoutLongValues('df.sort_values(by="web", key=len)'), 'df.sort_values(by="web", key=len)');
-  assert.deepEqual(chartLabels(withoutLongValues('plt.title("sk-abcdefghijklmnopqrstuvwxyz")')), []);
+  assert.deepEqual(chartLabels(withoutLongValues('plt.title("test-key-abcdefghijklmnopqrst")')), []);
 });
 
 test('only a few labels of a bounded length are kept', () => {
