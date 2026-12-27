@@ -1,0 +1,56 @@
+// The page runs the code of the `edit`, `check` and `voice` commands and shows what they say. They
+// speak to a person at a terminal: of options, of running a command again, and of scenes by their
+// id. This file says the same in the words of the page. A sentence it does not know stays as it is.
+import { LONG_TEXT, printableLine, quoted } from '../../packages/contracts/src/printable-text.ts';
+
+const PAGE_ADVICE: [commandSays: string, pageSays: string][] = [
+  ['Run without --confirm-cost and confirm the digest it prints.', 'Use “Show scenes and cost” again.'],
+  ['run the command again without --confirm-cost to see what is left', 'use “Show scenes and cost” again to see what is left'],
+  ['run the voice command again, or render with --no-voice', 'use “Remake voice” below'],
+  ['run the command again', 'use “Show scenes and cost” again'],
+  ['render with --no-voice, or ', ''],
+  ['run voice again', 'use “Remake voice” below'],
+  ['run check again', 'use “Check” again'],
+];
+
+// A text in quotes, as `quoted` writes it, and a list of them.
+const QUOTED = '"(?:[^"\\\\]|\\\\.)*"';
+const SCENE_LIST = new RegExp(`([Ss])cene (${QUOTED}(?:, ${QUOTED})*)`, 'g');
+const LIST_ROW = new RegExp(`^  (${QUOTED})  `);
+
+function joined(numbers: number[]): string {
+  return numbers.length === 1 ? String(numbers[0]) : `${numbers.slice(0, -1).join(', ')} and ${numbers.at(-1)}`;
+}
+
+export function sentencesForPage(sceneIds: string[]): (line: string) => string {
+  // Under each way in which the commands write an id.
+  const numbers = new Map<string, number>();
+  sceneIds.forEach((id, index) => {
+    for (const written of [quoted(id), quoted(id, LONG_TEXT), printableLine(id)]) {
+      numbers.set(written, index + 1);
+    }
+  });
+
+  // Null unless every one is a scene.
+  function numbersOf(ids: string[]): number[] | null {
+    const found = ids.map((id) => numbers.get(id));
+    return found.every((number) => number !== undefined) ? found : null;
+  }
+
+  function sceneListForPage(whole: string, letter: string, list: string): string {
+    const found = numbersOf(list.match(new RegExp(QUOTED, 'g')) ?? []);
+    return found === null ? whole : `${letter}cene${found.length === 1 ? '' : 's'} ${joined(found)}`;
+  }
+
+  return (line) => {
+    const withNumbers = line
+      .replace(SCENE_LIST, sceneListForPage)
+      .replace(LIST_ROW, (whole, id: string) => (numbers.has(id) ? `  Scene ${numbers.get(id)}: ` : whole))
+      .replace(/\(([^()]+)\)/g, (whole, list: string) => {
+        const found = numbersOf(list.split(', '));
+        return found === null ? whole : `(${found.join(', ')})`;
+      })
+      .replace(/^Op \d+: /, '');
+    return PAGE_ADVICE.reduce((text, [commandSays, pageSays]) => text.replace(commandSays, pageSays), withNumbers);
+  };
+}

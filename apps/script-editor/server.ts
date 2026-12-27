@@ -15,6 +15,7 @@ import type { VoiceTools } from '../cli/src/voice-command.ts';
 import type { VoiceEnvironment } from '../cli/src/voice-elevenlabs.ts';
 import { createJobFileList } from './job-file-list.ts';
 import { loadPageFiles } from './page-files.ts';
+import { sentencesForPage } from './page-sentences.ts';
 import { checkNarration, refusal, saveNarration } from './plan-actions.ts';
 import { findChangeProblem, findHostProblem, readJsonBody } from './request-guard.ts';
 import type { Refusal, ViewReply, VoiceRunView } from './script-types.ts';
@@ -113,7 +114,9 @@ export async function startScriptServer(options: ScriptServerOptions): Promise<S
     }
     return () => void interruptListeners.delete(listener);
   }
-  const voiceContext: VoiceContext = { folder, environment: { ...options.voice, onInterrupt }, tools: options.tools, terminal: options.terminal, latestPreview: null };
+  // For the scenes the page was last told about.
+  let forPage = sentencesForPage([]);
+  const voiceContext: VoiceContext = { folder, environment: { ...options.voice, onInterrupt }, tools: options.tools, terminal: options.terminal, forPage: (line) => forPage(line), latestPreview: null };
 
   // The work that is going on, or null. It is set before anything is awaited, so of two requests
   // that arrive together only one gets to work: a double click cannot send twice.
@@ -140,12 +143,16 @@ export async function startScriptServer(options: ScriptServerOptions): Promise<S
 
   async function currentView(notes: string[]): Promise<ViewReply> {
     const read = await readScriptView(folder, jobFiles, voiceSetup);
-    return 'view' in read ? { ok: true, view: read.view, notes } : refusal('refused', read.problems);
+    if (!('view' in read)) {
+      return refusal('refused', read.problems);
+    }
+    forPage = sentencesForPage(read.view.scenes.map((scene) => scene.id));
+    return { ok: true, view: read.view, notes: notes.map(forPage) };
   }
 
   async function changePlan(change: () => Promise<{ notes: string[] } | Refusal>): Promise<ViewReply> {
     const done = await change();
-    return 'ok' in done ? done : currentView(done.notes);
+    return 'ok' in done ? { ...done, messages: done.messages.map(forPage) } : currentView(done.notes);
   }
 
   // Starts the run and answers at once: it can last minutes, and a browser gives up on a request

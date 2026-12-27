@@ -20,6 +20,7 @@ import { checkPlanFitsDeck } from '../orchestrator/director/plan-edits.ts';
 import { planFingerprint } from '../orchestrator/director/plan-fingerprint.ts';
 import type { JobFileList } from './job-file-list.ts';
 import { readPlanAudio } from './scene-audio.ts';
+import { sentencesForPage } from './page-sentences.ts';
 import { NOT_CHECKED, sceneCheckView } from './scene-check.ts';
 import { sourceReader } from './scene-sources.ts';
 import type { SceneCheckView, SceneView, ScriptView, VoiceSetupView } from './script-types.ts';
@@ -106,6 +107,7 @@ export async function readScriptView(folder: string, files: JobFileList, setup: 
   const planAudio = await readPlanAudio(folder, plan, files);
   const check = await readCheck(plan, deck);
 
+  const forPage = sentencesForPage(plan.scenes.map((scene) => scene.id));
   const scenes: SceneView[] = [];
   for (const scene of plan.scenes) {
     const unit = units.get(scene.source_unit_id);
@@ -116,9 +118,10 @@ export async function readScriptView(folder: string, files: JobFileList, setup: 
       slide: slideOf(scene, unit),
       slideText: printableSentence((unit?.text_context ?? '').replace(/\s+/g, ' ').trim()),
       narration: scene.narration.text,
+      canEdit: !scene.id.includes('/'),
       length: lengthOf(scene, audio.clip),
       sources: await sourcesOf(scene),
-      audio: audio.view,
+      audio: { ...audio.view, message: forPage(audio.view.message) },
       check: check.viewOf(scene.id),
     });
   }
@@ -129,8 +132,8 @@ export async function readScriptView(folder: string, files: JobFileList, setup: 
     totalSeconds: scenes.reduce((sum, scene) => sum + (scene.length?.seconds ?? 0), 0),
     wordsPerSecond: WORDS_PER_SECOND,
     scenes,
-    checkLines: check.lines,
-    voiceFileProblem: planAudio.problem,
+    checkLines: check.lines?.map(forPage) ?? null,
+    voiceFileProblem: planAudio.problem === null ? null : forPage(planAudio.problem),
     voice: voiceSetupView(setup, planAudio.entries),
   };
   return { view };

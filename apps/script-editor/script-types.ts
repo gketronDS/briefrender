@@ -70,6 +70,8 @@ export interface SceneView {
   slide: SlideView;
   slideText: string;
   narration: string;
+  // False for an id with a '/', which no edit can name.
+  canEdit: boolean;
   // How long the scene lasts in the video, and what decides that. Null when it has no usable length.
   length: { seconds: number; from: 'plan' | 'audio' } | null;
   sources: SourcesView;

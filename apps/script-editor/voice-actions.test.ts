@@ -58,6 +58,7 @@ test('a preview shows the scenes and the highest cost, and sends nothing', async
   const editor = await openEditor(t, await freshJob(), { voice: { fetch: service.fetch } });
   const { reply } = await preview(editor);
   assert.deepEqual([reply.kind, reply.sceneCount, reply.maxCost], ['preview', 2, '$0.0071']);
+  assert.ok(reply.lines.some((line: string) => /^  Scene 1: \d+ characters$/.test(line)), reply.lines.join('\n'));
   assert.ok(reply.lines.includes('Total: 2 request(s), 88 characters, at most $0.0071'));
   // How to approve on the command line is of no use on a page.
   assert.ok(!reply.lines.join('\n').includes('--confirm-cost'));
@@ -156,7 +157,7 @@ test('a scene that may already have been billed is named before it is paid for a
   await editor.change('/api/voice/send', { ...choice, digest: reply.digest });
   assert.equal((await finishedRun(editor)).succeeded, false);
   const again = (await preview(editor)).reply;
-  assert.ok(again.lines.some((line: string) => line.startsWith('Warning: scene "scn_01" was sent before without its audio being saved, so it may already have been billed.')), again.lines.join('\n'));
+  assert.ok(again.lines.some((line: string) => line.startsWith('Warning: scene 1 was sent before without its audio being saved, so it may already have been billed.')), again.lines.join('\n'));
   assert.notEqual(again.digest, reply.digest);
 });
 

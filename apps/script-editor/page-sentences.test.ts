@@ -1,0 +1,25 @@
+// The commands' own sentences, as the page shows them.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { sentencesForPage } from './page-sentences.ts';
+
+const forPage = sentencesForPage(['scn_01', 'scn_02', 'a"b']);
+
+test('a scene is called by its number, as on the page', () => {
+  assert.equal(forPage('Scene "scn_02": its words are gone.'), 'Scene 2: its words are gone.');
+  assert.equal(forPage('Warning: scene "a\\"b" was sent before.'), 'Warning: scene 3 was sent before.');
+  assert.equal(forPage('Scene "scn_01", "scn_02" may have cost up to $1 more.'), 'Scenes 1 and 2 may have cost up to $1 more.');
+  assert.equal(forPage('  "scn_02"  41 characters'), '  Scene 2: 41 characters');
+  assert.equal(forPage('Not compared: 2 of 3 scenes (scn_01, scn_02).'), 'Not compared: 2 of 3 scenes (1, 2).');
+});
+
+test('what is not the id of a scene stays as it is', () => {
+  for (const line of ['Scene "scn_09": gone.', 'voice "scn_01", model x', '1 element (elm_1)', '2 scenes (scn_01, other)', 'Scene "scn_01", "scn_09" x']) {
+    assert.equal(forPage(line), line);
+  }
+});
+
+test('advice for the command line becomes advice for the page', () => {
+  assert.equal(forPage('It speaks the earlier words; run voice again.'), 'It speaks the earlier words; use “Remake voice” below.');
+  assert.equal(forPage('Op 2: "x" is unknown.'), '"x" is unknown.');
+});

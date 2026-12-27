@@ -195,13 +195,13 @@ test('a save changes the words, times the scene again, and marks the audio', asy
   const view = await editor.view();
   const saved = await editor.change('/api/save', saveBody(view, { scn_01: 'One two three four five six seven eight nine ten eleven twelve thirteen.', scn_03: 'Now with words.' }));
   assert.equal(saved.status, 200, saved.text);
-  const reply = JSON.parse(saved.text);
+  const reply = JSON.parse(Buffer.from(saved.text, 'latin1').toString('utf8'));
   assert.equal(reply.view.revision, 1);
   assert.deepEqual(reply.view.scenes.map((scene: any) => scene.audio.state), ['outdated', 'silent', 'none']);
   assert.deepEqual(reply.view.scenes[0].length, { seconds: 5, from: 'plan' });
   // The earlier audio can still be played.
   assert.equal((await editor.send('GET', reply.view.scenes[0].audio.clip.url)).status, 200);
-  assert.deepEqual(reply.notes, ['Scene "scn_01": the audio in voice.json speaks the earlier words; run voice again.']);
+  assert.deepEqual(reply.notes, ['Scene 1: the audio in voice.json speaks the earlier words; use “Remake voice” below.']);
   const plan = await readPlan(folder);
   assert.deepEqual(plan.scenes.map((scene: any) => scene.narration.text).filter((_: string, index: number) => index !== 1), ['One two three four five six seven eight nine ten eleven twelve thirteen.', 'Now with words.']);
   // Unlike the marker job's own moves, these fill the new length.
@@ -286,8 +286,9 @@ test('the check says what it did not compare, and a save clears it', async (t) =
   }
   assert.ok(checked.view.checkLines.some((line: string) => line.startsWith('Fact check: ')));
 
-  const saved = JSON.parse((await editor.change('/api/save', saveBody(checked.view, { [checked.view.scenes[0].id]: 'Sales tripled in the last week.' }))).text);
-  assert.ok(saved.notes.includes('The fact check was cleared, because it describes the earlier plan; run check again.'));
+  const answer = await editor.change('/api/save', saveBody(checked.view, { [checked.view.scenes[0].id]: 'Sales tripled in the last week.' }));
+  const saved = JSON.parse(Buffer.from(answer.text, 'latin1').toString('utf8'));
+  assert.ok(saved.notes.includes('The fact check was cleared, because it describes the earlier plan; use “Check” again.'));
   assert.equal(saved.view.checkLines, null);
 });
 
@@ -305,6 +306,19 @@ test("a brief's scene shows its drawing and the facts behind what it cites", asy
   // The lines of code on a slide are quoted as one line, without escapes.
   const code = scenes[3]?.sources.cited[0]?.evidence.at(-1) ?? '';
   assert.match(code, /^const receipt = await withRetry\( \(\) => /);
+});
+
+test('a scene that no edit can name is shown, but not offered for editing', async (t) => {
+  const folder = await copyOf(briefJob);
+  const plan = await readPlan(folder);
+  plan.scenes[0].id = 'a/b';
+  await writeFile(join(folder, 'plan.json'), JSON.stringify(plan));
+  const editor = await openEditor(t, folder);
+  const view = await editor.view();
+  assert.deepEqual(view.scenes.slice(0, 2).map((scene) => scene.canEdit), [false, true]);
+  const refused = await editor.change('/api/save', saveBody(view, { 'a/b': 'New.' }));
+  assert.equal(refused.status, 422);
+  assert.doesNotMatch(refused.text, /Op \d/);
 });
 
 test('hostile text from the files reaches the page only as escapes', async (t) => {

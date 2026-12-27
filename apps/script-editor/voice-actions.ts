@@ -10,7 +10,7 @@ import type { ShownPreview, VoiceEnvironment } from '../cli/src/voice-elevenlabs
 import { findOtherPlan, fingerprint, readRequest, refusal } from './plan-actions.ts';
 import type { FreeVoiceRequest, Refusal, VoicePreviewReply, VoicePreviewRequest, VoiceRunView, VoiceSendRequest } from './script-types.ts';
 
-const voiceId = z.string().regex(ELEVENLABS_VOICE_ID, 'a voice id has 1 to 64 letters, digits, "-" or "_"');
+const voiceId = z.string().regex(ELEVENLABS_VOICE_ID, 'a voice id has 1 to 64 letters, digits, hyphens or underscores');
 const model = z.string().max(100);
 
 const PreviewRequestSchema = z.strictObject({ base_fingerprint: fingerprint, voice: voiceId, model });
@@ -23,6 +23,8 @@ export interface VoiceContext {
   tools: VoiceTools | undefined;
   // Where the command's own lines also go while it makes audio, so they are not lost with the page.
   terminal: CliIo;
+  // Puts a line of the command in the page's words.
+  forPage: (line: string) => string;
   // The cost a person was shown last, and for which plan. Only that can be approved, and only once.
   latestPreview: { digest: string; fingerprint: string } | null;
 }
@@ -54,7 +56,8 @@ async function runCommand(context: VoiceContext, options: string[], io: { repeat
   });
   const { terminal, tools, folder } = context;
   const exitCode = await runVoiceCommand([folder, ...options], { stdout: collect(terminal.stdout), stderr: collect(terminal.stderr) }, { environment, tools });
-  return { exitCode, lines: printed.split('\n').filter((line) => line !== '') };
+  const lines = printed.split('\n').filter((line) => line !== '');
+  return { exitCode, lines: lines.map(context.forPage) };
 }
 
 // `--name=value`, because a voice id may start with '-'.
@@ -84,7 +87,7 @@ export async function previewPaidVoice(context: VoiceContext, body: unknown): Pr
   }
   const { requests, maxCostUsd, digest } = shown.preview;
   context.latestPreview = { digest, fingerprint: read.value.base_fingerprint };
-  return { ok: true, kind: 'preview', lines: shown.lines, sceneCount: requests, maxCost: dollarsRoundedUp(maxCostUsd), digest };
+  return { ok: true, kind: 'preview', lines: shown.lines.map(context.forPage), sceneCount: requests, maxCost: dollarsRoundedUp(maxCostUsd), digest };
 }
 
 function readyRun(context: VoiceContext, options: string[]): ReadyRun {
