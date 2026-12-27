@@ -4,7 +4,6 @@
 // Everything the tracing libraries could otherwise take from the environment, and that
 // decides where data goes, whether it is sent, how long the end of a run takes or what is
 // printed, is set here on purpose.
-import type { BaseCallbackHandler } from '@langchain/core/callbacks/base';
 import { LogLevel, configureGlobalLogger } from '@langfuse/core';
 import { CallbackHandler } from '@langfuse/langchain';
 import { LangfuseSpanProcessor } from '@langfuse/otel';
@@ -14,7 +13,9 @@ import type { Context } from '@opentelemetry/api';
 import { defaultResource, resourceFromAttributes } from '@opentelemetry/resources';
 import { AlwaysOnSampler, NodeTracerProvider } from '@opentelemetry/sdk-trace-node';
 import type { ReadableSpan, Span, SpanExporter, SpanProcessor } from '@opentelemetry/sdk-trace-node';
+import type { DirectorStep, DirectorTracing } from '../director/director-graph.ts';
 import { PlanError } from '../director/plan-errors.ts';
+import { checkedStepFacts } from '../director/step-facts.ts';
 import { CountingExporter, NotRecordedError, createLangfuseExporter } from './langfuse-exporter.ts';
 import { OPT_OUT_HINT } from './langfuse-setup.ts';
 import type { LangfuseSettings } from './langfuse-setup.ts';
@@ -22,13 +23,12 @@ import { GatewayError } from './model-gateway.ts';
 import type { ModelGateway } from './model-gateway.ts';
 import { SPAN_ATTRIBUTE, withTracing } from './tracing.ts';
 
-// What the plan command needs to trace its run.
-export interface RunTracing {
+// What the plan command needs to trace its run. The part in DirectorTracing is for
+// runDirector: it shows the graph, its steps and what each step did.
+export interface RunTracing extends DirectorTracing {
   // Printed when the run starts: where the traces go, whether they carry
   // content, and how to turn tracking off.
   startLine: string;
-  // For runDirector: shows the graph and its steps.
-  callbacks: BaseCallbackHandler[];
   traceGateway(gateway: ModelGateway): ModelGateway;
 }
 
@@ -120,6 +120,7 @@ export function startLangfuseRun(settings: LangfuseSettings, exporter?: SpanExpo
   return {
     startLine: `Tracing this run to ${settings.baseUrl} (prompt and reply text are ${contentWords}). ${OPT_OUT_HINT}`,
     callbacks: [new StepHandler()],
+    recordStepFacts: (step, facts) => runSpans.addStepFacts(step, checkedStepFacts(step, facts)),
     traceGateway: (gateway) =>
       withTracing(gateway, provider.getTracer(REQUEST_TRACER_NAME), {
         includeContent: settings.includeContent,
@@ -249,6 +250,15 @@ class RunSpanProcessor implements SpanProcessor {
     const openSteps = [...this.#openSpans.values()].filter((span) => !isRequestSpan(span));
     const currentStep = openSteps.at(-1);
     return currentStep === undefined ? ROOT_CONTEXT : trace.setSpan(ROOT_CONTEXT, currentStep);
+  }
+
+  // Written straight onto the step's open span, so that the handler which ends the step
+  // still never sees anything the step produced. After an interruption the span may be
+  // closed already; the facts then have nowhere to go.
+  addStepFacts(step: DirectorStep, facts: Record<string, number>): void {
+    const stepSpan = [...this.#openSpans.values()].find((span) => !isRequestSpan(span) && span.name === step);
+    // One attribute per fact, because Langfuse filters on top-level metadata keys only.
+    stepSpan?.setAttributes(createObservationAttributes('span', { metadata: facts }));
   }
 
   // An interrupted run leaves its steps and the requests in flight open, and an open span

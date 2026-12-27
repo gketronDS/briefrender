@@ -294,7 +294,7 @@ async function runStandInMode(
   let plan: VideoPlan;
   try {
     const standInSettings = await withSomethingToSay(deck, settings);
-    plan = await runDirector(deck, gateway, standInSettings, printStepDone(io), tracing?.callbacks);
+    plan = await runDirector(deck, gateway, standInSettings, printStepDone(io), tracing);
   } catch (error) {
     io.stderr.write(`Plan failed: ${messageOf(error)}\n`);
     return EXIT_FAILED;
@@ -374,7 +374,7 @@ async function runConfirmedMode(
   const interruptions = listenForInterruptions(guarded, environment.onInterrupt);
   try {
     const outcome = await Promise.race([
-      directorOutcome(runDirector(deck, gateway, settings, printStepDone(io), tracing?.callbacks)),
+      directorOutcome(runDirector(deck, gateway, settings, printStepDone(io), tracing)),
       interruptions.interrupted,
     ]);
 

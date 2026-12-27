@@ -25,7 +25,7 @@ if (tracing === null) {
   throw new Error('this script must be started with tracing on');
 }
 const gateway = tracing.traceGateway(createFreeStandInGateway());
-await runDirector(deck, gateway, defaultPlanSettings(deck), undefined, tracing.callbacks);
+await runDirector(deck, gateway, defaultPlanSettings(deck), undefined, tracing);
 const problem = await flushTracing();
 
 const spans = exporter.getFinishedSpans().map((span) => ({ name: span.name, attributes: span.attributes }));
