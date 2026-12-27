@@ -22,7 +22,7 @@ briefrender() {
 
 sample=apps/media-executor/src/brief-deck/samples/week-of-pull-requests.brief.json
 briefrender brief "$sample" --out /videos/first
-briefrender plan /videos/first --stand-in --no-tracking
+briefrender plan /videos/first --stand-in
 briefrender voice /videos/first --driver silence
 briefrender render /videos/first
 test -s "$videos/first/video.mp4"

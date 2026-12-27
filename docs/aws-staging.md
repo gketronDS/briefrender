@@ -118,7 +118,7 @@ The server starts the `app` command, so the image must be built from a version t
 
    ```
    sudo docker exec briefrender-app node apps/cli/src/main.ts brief apps/media-executor/src/brief-deck/samples/week-of-pull-requests.brief.json --out /videos/first
-   sudo docker exec briefrender-app node apps/cli/src/main.ts plan /videos/first --stand-in --no-tracking
+   sudo docker exec briefrender-app node apps/cli/src/main.ts plan /videos/first --stand-in
    ```
 
 ## Later
