@@ -1,7 +1,8 @@
 // The takes: every recording of a scene that was made on the script editor's page, or that a
 // person had put in the voice folder and then replaced there. takes.json lists them; the files lie
-// in voice/takes/<scene id>/: the sound, and for a camera recording its picture beside it. A take is never changed, renamed or deleted here. Which take a scene
-// uses is not written down here: voice.json decides that (choose-take.ts).
+// in voice/takes/<scene id>/: the sound, and for a camera recording its picture beside it. A take is
+// never changed, renamed or deleted here. Which take a scene uses is not written down here:
+// voice.json decides that (choose-take.ts).
 import { constants } from 'node:fs';
 import { copyFile, lstat, readdir, readFile, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';

@@ -29,7 +29,7 @@ The speaker's face too is in the same place and shows the same camera picture on
 - The speaker's face is made smaller in another way, so its fine lines are a little softer or sharper. Its colours differ by a few levels when the camera file is tagged with another colour rule than the video's, and visibly when it has no tags. If the file says that its picture is to be turned, the browser turns it, and `render` does not.
 - The options of `render` do not show here: another size, a watermark, or no captions.
 
-**It shows the saved words.** While you have text that is not saved, a note says so. After a save, a voice run or "Load the current plan", the player looks again. If the video is another one now, it pauses at the same place in the same scene. If it is the same, it plays on.
+**It shows the saved words.** While you have text that is not saved, a note says so. After a save, a voice run, a recording, another take, another corner or size of your face, or "Load the current plan", the player looks again. If the video is another one now, it pauses at the same place in the same scene. If it is the same, it plays on.
 
 **A scene has no sound** in these cases, and the page says so:
 
