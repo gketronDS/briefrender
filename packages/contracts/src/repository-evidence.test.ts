@@ -23,9 +23,6 @@ function mergedPullRequest(number: number) {
     reached_default_branch: true as boolean | null,
     author_login: 'example-author' as string | null,
     labels: ['ci'],
-    changed_files: 2,
-    additions: 10,
-    deletions: 1,
     checks: {
       merge_commit: { commit: MERGE_COMMIT, summary: 'passed', runs: [{ name: 'test', outcome: 'success' }] },
       head_commit: { commit: HEAD_COMMIT, summary: 'none', runs: [] },
@@ -50,10 +47,9 @@ test('reads an evidence file and writes it back unchanged, unknown fields includ
   assert.deepEqual(JSON.parse(JSON.stringify(parseRepositoryEvidence(raw))), raw);
 });
 
-test('sizes, the author and the merge commit may be absent', () => {
-  const { changed_files, additions, deletions, ...withoutSizes } = mergedPullRequest(3);
-  const parsed = parseRepositoryEvidence(evidenceWith([{ ...withoutSizes, author_login: null, merge_commit: null, checks: { ...withoutSizes.checks, merge_commit: null } }]));
-  assert.equal(parsed.pull_requests[0]?.additions, undefined);
+test('the author and the merge commit may be absent', () => {
+  const complete = mergedPullRequest(3);
+  const parsed = parseRepositoryEvidence(evidenceWith([{ ...complete, author_login: null, merge_commit: null, checks: { ...complete.checks, merge_commit: null } }]));
   assert.equal(parsed.pull_requests[0]?.author_login, null);
 });
 

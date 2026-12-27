@@ -144,10 +144,6 @@ export const PullRequestEvidenceSchema = z
     // Null when the author's account no longer exists.
     author_login: BoundedTextSchema.nullable(),
     labels: z.array(BoundedTextSchema).max(MAX_LABELS),
-    // Present only when the sizes were asked for.
-    changed_files: CountSchema.optional(),
-    additions: CountSchema.optional(),
-    deletions: CountSchema.optional(),
     checks: ChecksSchema,
     // Only on a merged pull request. Absent in a file from before these were collected.
     release: ChangeReleaseSchema.optional(),

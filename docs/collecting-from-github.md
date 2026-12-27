@@ -3,7 +3,7 @@
 A pull request's own description says what its author meant to do. It does not say whether the change was merged, or whether its checks passed. This command writes down that state, so that a later step can check a video's claims against it.
 
 ```
-npm run cli -- collect github <owner>/<repo> --out <folder> [--since <date>] [--until <date>] [--pulls <n,n,...>] [--sizes]
+npm run cli -- collect github <owner>/<repo> --out <folder> [--since <date>] [--until <date>] [--pulls <n,n,...>]
 ```
 
 For example:
@@ -17,9 +17,8 @@ It writes `repository-evidence.json` into the folder (creating the folder if nee
 ## Which pull requests
 
 - `--since` and `--until` are days in UTC, and both are inside the window. Either can be left out. A merged pull request is placed by the time it was merged, one closed without merging by the time it was closed, and an open one by its latest update.
-- With no dates, it takes the 30 most recently updated pull requests. Without a token it takes the newest 8 (7 with `--sizes`), because more might not fit in the requests GitHub allows, and prints `No token: reading the newest 8`.
+- With no dates, it takes the 30 most recently updated pull requests. Without a token it takes the newest 8, because more might not fit in the requests GitHub allows, and prints `No token: reading the newest 8`.
 - `--pulls 12,15` reads exactly those numbers instead. It cannot be combined with dates.
-- `--sizes` adds the changed files and the added and deleted lines. Pull requests named with `--pulls` always have them.
 
 The file says how its list was made, so that a part is never taken for the whole:
 
@@ -120,7 +119,7 @@ GitHub allows 60 requests an hour without a token. A run makes:
 - 4 for a merged pull request's checks (2 if the merge made no commit of its own, or GitHub names none), and 2 for any other's;
 - 1 more for each commit where GitHub Actions ran a check of the same name more than once;
 - 1 more for one merged into a branch other than the default one, so at most 7 each;
-- 1 more for each pull request with `--sizes` or `--pulls`, so at most 8 each;
+- 1 more for each pull request named with `--pulls`, so at most 8 each;
 - 1 more for every further 100 checks of one kind at a commit;
 - when a merged pull request was read: 1 for the releases, 1 for each 100 commits in the default branch since the first merge (at most 5), and at most 3 for each merged pull request to look for its release. These come last and are left out when the allowance is used up.
 

@@ -63,7 +63,7 @@ function selectionThatFits(args: CollectArguments, hasToken: boolean): CollectAr
   if (hasToken || args.selection.kind !== 'newest') {
     return args.selection;
   }
-  return { kind: 'newest', count: newestCountWithoutToken(args.sizes) };
+  return { kind: 'newest', count: newestCountWithoutToken() };
 }
 
 // Written under a temporary name and renamed, so a reader never sees half a file.
@@ -215,7 +215,7 @@ export async function runCollectCommand(argv: string[], io: CliIo, environment: 
       io.stdout.write(`No token: reading the newest ${selection.count}\n`);
     }
     const now = environment.now ?? (() => new Date());
-    evidence = await collectRepositoryEvidence(client, { selection, sizes: args.sizes, now });
+    evidence = await collectRepositoryEvidence(client, { selection, now });
     requestCount = client.requestCount();
     limitReached = client.limitReached();
   } catch (error) {

@@ -440,7 +440,7 @@ test('plan with no mode prints the usage and exits 2', async () => {
 // Each command answers with its own usage line, which also shows that its name reaches it.
 const COMMAND_USAGE_LINES = {
   brief: 'Usage: npm run cli -- brief <brief.json> --out <folder> [--brand <brand.json>]',
-  collect: 'Usage: npm run cli -- collect github <owner>/<repo> --out <folder> [--since <date>] [--until <date>] [--pulls <n,n,...>] [--sizes]',
+  collect: 'Usage: npm run cli -- collect github <owner>/<repo> --out <folder> [--since <date>] [--until <date>] [--pulls <n,n,...>]',
   edit: 'Usage: npm run cli -- edit <folder> --ops <file.json> [--reassemble]',
   inspect: 'Usage: npm run cli -- inspect <folder> [--json]',
   check: 'Usage: npm run cli -- check <folder> [--strict]',

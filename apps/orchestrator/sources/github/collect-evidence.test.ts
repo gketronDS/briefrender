@@ -9,6 +9,7 @@ import type { FakeReply } from './testing/fake-github.ts';
 import { HEAD_COMMIT, MERGE_COMMIT, OPEN, pullRequestReply } from './testing/sample-replies.ts';
 
 const NEWEST: EvidenceRequest['selection'] = { kind: 'newest', count: 30 };
+// GitHub reports these for a pull request read by its number. They are not kept.
 const SIZES = { changed_files: 2, additions: 10, deletions: 1 };
 
 // Answers for a repository with the given pull requests, each with one passed check run.
@@ -35,7 +36,7 @@ function collect(pullRequests: Record<string, unknown>[], request: Partial<Evide
     return { status: 404 };
   };
   const client = createGitHubClient({ repository: { owner: 'example-org', name: 'example-repo' }, fetch: github.fetch, token: null });
-  const evidence = collectRepositoryEvidence(client, { selection: NEWEST, sizes: false, now: () => new Date('2026-04-01T08:00:00Z'), ...request });
+  const evidence = collectRepositoryEvidence(client, { selection: NEWEST, now: () => new Date('2026-04-01T08:00:00Z'), ...request });
   return { evidence, github, paths: () => github.requests.map((sent) => sent.path) };
 }
 
@@ -53,7 +54,6 @@ test('collects the pull requests sorted by number, each with its checks', async 
     merge_commit: { commit: MERGE_COMMIT, summary: 'passed', runs: [{ name: 'test', outcome: 'success' }] },
     head_commit: { commit: HEAD_COMMIT, summary: 'passed', runs: [{ name: 'test', outcome: 'success' }] },
   });
-  assert.ok(!('additions' in (evidence.pull_requests[1] ?? {})));
   assert.ok(run.paths().every((path) => !/^\/pulls\/\d/.test(path)));
 });
 
@@ -63,17 +63,11 @@ test('the file says when it holds only the newest pull requests', async () => {
   assert.deepEqual([evidence.selection, evidence.complete, evidence.incomplete_reason], [selection, false, 'newest_limit']);
 });
 
-test('sizes come from one more request for each pull request', async () => {
-  const run = collect([pullRequestReply(3)], { sizes: true });
-  const { changed_files, additions, deletions } = (await run.evidence).pull_requests[0] ?? {};
-  assert.deepEqual({ changed_files, additions, deletions }, SIZES);
-  assert.equal(run.paths().filter((path) => path === '/pulls/3').length, 1);
-});
-
-test('named pull requests are read one by one, without the list, and with their sizes', async () => {
+test('named pull requests are read one by one, without the list', async () => {
   const run = collect([pullRequestReply(12), pullRequestReply(3)], { selection: { kind: 'numbers', numbers: [12, 3] } });
   const evidence = await run.evidence;
-  assert.deepEqual(evidence.pull_requests.map((pullRequest) => [pullRequest.number, pullRequest.additions]), [[3, 10], [12, 10]]);
+  assert.deepEqual(evidence.pull_requests.map((pullRequest) => pullRequest.number), [3, 12]);
+  assert.ok(evidence.pull_requests.every((pullRequest) => !('additions' in pullRequest)));
   assert.deepEqual([evidence.selection, evidence.complete], [{ kind: 'numbers', numbers: [3, 12] }, true]);
   assert.ok(run.paths().every((path) => !path.startsWith('/pulls?')));
 });
@@ -162,7 +156,7 @@ test('a run is not refused for requests it may turn out not to need', async () =
 
 test('the newest that are read without a token fit in its allowance', async () => {
   const pullRequests = Array.from({ length: 20 }, (_, index) => pullRequestReply(index + 1, { base: { ref: 'part-1' } }));
-  const selection = { kind: 'newest', count: newestCountWithoutToken(false) } as const;
+  const selection = { kind: 'newest', count: newestCountWithoutToken() } as const;
   const run = collectWithRepeats(pullRequests, 60, { selection });
   assert.equal((await run.evidence).pull_requests.length, 8);
   assert.ok(run.paths().length <= 60);
@@ -183,7 +177,7 @@ test('when the allowance runs out, what was read is kept and marked as a part', 
 test('a short block also keeps what was read, and nothing is sent after it', async () => {
   const pullRequests = Array.from({ length: 30 }, (_, index) => pullRequestReply(index + 1));
   const blocked = { status: 403, headers: { 'retry-after': '60' } };
-  const run = collect(pullRequests, { sizes: true }, { '/pulls/6': blocked });
+  const run = collect(pullRequests, { selection: { kind: 'numbers', numbers: pullRequests.map((_, index) => index + 1) } }, { '/pulls/6': blocked });
   const evidence = await run.evidence;
   assert.deepEqual([evidence.complete, evidence.incomplete_reason], [false, 'request_limit']);
   assert.equal(evidence.pull_requests.length + (evidence.not_read?.length ?? 0), 30);

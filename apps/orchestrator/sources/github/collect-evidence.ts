@@ -1,6 +1,6 @@
-// Collects the evidence about one repository: which pull requests, then the checks (and, when
-// asked for, the sizes) of each, then what became of the merged ones, and last the whole document,
-// checked against its contract.
+// Collects the evidence about one repository: which pull requests, then the checks of
+// each, then what became of the merged ones, and last the whole document, checked against its
+// contract.
 import { z } from 'zod';
 import {
   BoundedTextSchema,
@@ -34,9 +34,6 @@ export const NEWEST_COUNT = 30;
 
 export interface EvidenceRequest {
   selection: ListSelection | { kind: 'numbers'; numbers: number[] };
-  // Read the size of every pull request. Named pull requests always have theirs: the request
-  // that finds them reports it.
-  sizes: boolean;
   now: () => Date;
 }
 
@@ -106,20 +103,13 @@ async function readEach<Item extends { number: number }>(
   return { pullRequests, notRead: notRead.toSorted((first, second) => first - second) };
 }
 
-async function collectListed(client: GitHubClient, defaultBranch: string, selection: ListSelection, withSizes: boolean): Promise<Collected> {
+async function collectListed(client: GitHubClient, defaultBranch: string, selection: ListSelection): Promise<Collected> {
   const { pullRequests: listed, complete } = await listPullRequests(client, selection);
-  const leastNeeded = listed.reduce((sum, facts) => sum + leastRequestsForPullRequest(facts, defaultBranch, withSizes), 0);
+  const leastNeeded = listed.reduce((sum, facts) => sum + leastRequestsForPullRequest(facts, defaultBranch), 0);
   client.requireAllowance(leastNeeded);
 
   const budget = createEvidenceBudget();
-  const read = await readEach(client, listed, async (facts) => {
-    const collected = await readState(client, facts, defaultBranch, budget);
-    if (!withSizes) {
-      return collected;
-    }
-    const { changed_files, additions, deletions } = await readPullRequest(client, facts.number);
-    return { ...collected, changed_files, additions, deletions };
-  });
+  const read = await readEach(client, listed, (facts) => readState(client, facts, defaultBranch, budget));
   return { ...read, listComplete: complete };
 }
 
@@ -151,7 +141,7 @@ export async function collectRepositoryEvidence(client: GitHubClient, request: E
     const collected =
       selection.kind === 'numbers'
         ? await collectNumbers(client, default_branch, selection.numbers)
-        : await collectListed(client, default_branch, selection, request.sizes);
+        : await collectListed(client, default_branch, selection);
 
     const incompleteReason = whyIncomplete(collected);
     const { pullRequests, releases } = await addAfterMerge(client, collected.pullRequests, default_branch, PULL_REQUESTS_AT_ONCE);
