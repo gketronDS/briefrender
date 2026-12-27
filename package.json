@@ -11,6 +11,7 @@
     "demo:source": "node apps/settings-demo/server.ts",
     "demo:scene": "node apps/web/demo/server.ts",
     "cli": "node apps/cli/src/main.ts",
+    "cases": "node apps/orchestrator/source-cases/main.ts",
     "try": "node --disable-warning=ExperimentalWarning infra/try-loop/main.ts",
     "test:demo": "node --test apps/web/demo/*.test.ts",
     "test:pipeline": "node --test \"packages/contracts/src/**/*.test.ts\" \"packages/render/**/*.test.ts\" \"packages/server/src/**/*.test.ts\" \"apps/media-executor/src/**/*.test.ts\" \"apps/cli/src/**/*.test.ts\" \"apps/orchestrator/**/*.test.ts\" \"apps/script-editor/**/*.test.ts\" \"apps/web/server/**/*.test.ts\" \"apps/web/client/**/*.test.ts\" \"infra/**/*.test.ts\"",
