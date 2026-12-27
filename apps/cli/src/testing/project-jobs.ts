@@ -24,6 +24,8 @@ export async function writePptxJob(folder: string): Promise<string> {
   await writeMarkerJob(folder);
   const { original, source } = await writeOriginal(folder, 'talk.pptx');
   await changeJson(join(folder, 'deck.json'), (deck) => { deck.source = source; });
+  // As the plan command writes it.
+  await changeJson(join(folder, 'plan.json'), (plan) => { plan.fact_check = null; });
   return original.sourcePath;
 }
 
