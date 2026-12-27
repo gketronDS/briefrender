@@ -75,13 +75,17 @@ export const DrawnTextSchema = z.strictObject({
   baseline_y: fraction,
 });
 
-// A slide with no picture, as instructions: fill the background, then draw the rectangles, the
-// texts and the logo, each list in order.
+const PlacedPictureSchema = z.strictObject({ picture: ScenePictureSchema, rect: InnerRectSchema });
+
+// A slide with no picture of its own, as instructions: fill the background, then draw the
+// rectangles, the texts, the pictures placed on it and the logo, each list in order.
 export const SlideDrawingSchema = z.strictObject({
   background_color: z.string().regex(HEX_COLOR),
   rectangles: z.array(DrawnRectangleSchema).max(60),
   texts: z.array(DrawnTextSchema).max(120),
-  logo: z.strictObject({ picture: ScenePictureSchema, rect: InnerRectSchema }).nullable(),
+  // Absent when there are none, so a manifest without them is what it always was.
+  pictures: z.array(PlacedPictureSchema).min(1).max(4).optional(),
+  logo: PlacedPictureSchema.nullable(),
 });
 
 export const DrawingFontSchema = z.strictObject({ file_name: fontFileName, sha256: z.string().regex(HEX_SHA256) });
@@ -202,6 +206,7 @@ export type SceneAudio = z.output<typeof SceneAudioSchema>;
 export type AudioTrack = z.output<typeof AudioTrackSchema>;
 export type DrawnRectangle = z.output<typeof DrawnRectangleSchema>;
 export type DrawnText = z.output<typeof DrawnTextSchema>;
+export type PlacedPicture = z.output<typeof PlacedPictureSchema>;
 export type SlideDrawing = z.output<typeof SlideDrawingSchema>;
 export type DrawingFont = z.output<typeof DrawingFontSchema>;
 export type ManifestScene = z.output<typeof ManifestSceneSchema>;

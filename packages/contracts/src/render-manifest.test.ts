@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { checkManifestSpans, parseRenderManifest } from './render-manifest.ts';
-import type { RenderManifest, SlideDrawing } from './render-manifest.ts';
+import type { PlacedPicture, RenderManifest, SlideDrawing } from './render-manifest.ts';
 import { drawnRenderManifest } from './testing/sample-drawing.ts';
 import { sampleRenderManifest } from './testing/sample-render-manifest.ts';
 
@@ -156,6 +156,17 @@ test('a scene has a picture or a drawing: exactly one', () => {
   assert.throws(() => parseRenderManifest(neither), /scene scn_01 must have a picture or a drawing, and not both/);
 });
 
+function placedPicture(change: object = {}): PlacedPicture {
+  return { picture: { path: 'assets/page.png', sha256: 'a'.repeat(64), width_px: 30, height_px: 20, ...change }, rect: { x: 0.1, y: 0.1, w: 0.3, h: 0.3 } };
+}
+
+test('a drawing may hold pictures, and one without them is written as before', () => {
+  const manifest = drawnRenderManifest();
+  assert.ok(!('pictures' in parseRenderManifest(manifest).scenes[0]!.drawing!));
+  manifest.scenes[0]!.drawing!.pictures = [placedPicture()];
+  assert.deepEqual(parseRenderManifest(manifest), manifest);
+});
+
 test('a drawing holds only colours, one-line texts, plain font names and places inside the frame', () => {
   const changes: ((drawing: SlideDrawing) => void)[] = [
     (drawing) => (drawing.background_color = 'red,scale=1'),
@@ -169,6 +180,8 @@ test('a drawing holds only colours, one-line texts, plain font names and places 
     (drawing) => (drawing.texts[0]!.font_file = 'NotListed.ttf'),
     (drawing) => (drawing.texts = Array(121).fill(drawing.texts[0])),
     (drawing) => (drawing.rectangles = Array(61).fill(drawing.rectangles[0])),
+    (drawing) => (drawing.pictures = Array(5).fill(placedPicture())),
+    (drawing) => (drawing.pictures = [placedPicture({ sha256: 'x' })]),
   ];
   for (const change of changes) {
     const manifest = drawnRenderManifest();

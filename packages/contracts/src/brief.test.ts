@@ -222,3 +222,45 @@ test('a fact may hold joiners and direction marks, which some scripts and emoji 
   (brief.facts[0] as { statement: string }).statement = 'Release 👩‍💻 by می‌خواهم \u200f(1)';
   assert.equal(parseBrief(brief).status, 'valid');
 });
+
+// --- code beside a picture -----------------------------------------------------------------
+
+// The change of the brief's one slide of this kind; f1 is a file, f2 a test run, f3 a commit.
+function besidePictureBrief(slide: Record<string, unknown> = {}) {
+  const brief = validBrief();
+  brief.facts[0] = { id: 'f1', statement: 'The code.', source: { kind: 'file', path: 'src/pay.ts', lines: [1, 2] } };
+  brief.facts.push({ id: 'f3', statement: 'A commit.', source: { kind: 'git_commit', sha: SHA } });
+  const picture = { path: 'shots/paid.png', shows: 'The page after paying', fact_ids: ['f2'] };
+  const code = { text: 'pay();', fact_ids: ['f1'] };
+  brief.slides = [{ kind: 'code_beside_picture', heading: 'Paying', picture, code, ...slide }];
+  return brief;
+}
+
+test('code beside a picture needs somebody who saw the picture, and a file for the code', () => {
+  assert.equal(parseBrief(besidePictureBrief()).status, 'valid');
+  const pictureCiting = (...factIds: string[]) => besidePictureBrief({ picture: { path: 'a.png', shows: 'x', fact_ids: factIds } });
+  // Code, a commit or a pull request does not say what the app did.
+  assertOneIssue(pictureCiting('f1'), 'picture_without_observation', /^Slide 1, the picture/);
+  assertOneIssue(pictureCiting('f3'), 'picture_without_observation', /^Slide 1, the picture/);
+  assertOneIssue(pictureCiting(), 'claim_without_fact', /^Slide 1, the picture cites no fact/);
+  assertOneIssue(pictureCiting('f2', 'f9'), 'unknown_fact_id', /f9/);
+  assert.equal(parseBrief(pictureCiting('f1', 'f2')).status, 'valid', 'one observation is enough');
+  const codeCiting = (...factIds: string[]) => besidePictureBrief({ code: { text: 'pay();', fact_ids: factIds } });
+  assertOneIssue(codeCiting('f2'), 'code_without_file', /^Slide 1, the code/);
+});
+
+test('the path of a picture stays in the folder of the brief', () => {
+  const withPath = (path: string) => besidePictureBrief({ picture: { path, shows: 'x', fact_ids: ['f2'] } });
+  assert.equal(parseBrief(withPath('a/b c.png')).status, 'valid');
+  for (const path of ['../a.png', '/a.png', 'a/../../b.png', 'C:\\a.png', 'a\\b.png', './a.png', 'a//b.png', 'a/', 'https://example.com/a.png']) {
+    assert.equal(parseBrief(withPath(path)).status, 'refused', path);
+  }
+});
+
+test('code beside a picture is at most 14 lines of 56 columns', () => {
+  const withCode = (text: string) => besidePictureBrief({ code: { text, fact_ids: ['f1'] } });
+  const longest = Array(14).fill('x'.repeat(56)).join('\n');
+  assert.equal(parseBrief(withCode(longest)).status, 'valid');
+  assertOneIssue(withCode(`${longest}\n`), 'invalid_brief', /at most 14 lines/);
+  assertOneIssue(withCode('x'.repeat(57)), 'invalid_brief', /at most 56 columns/);
+});
