@@ -1,7 +1,7 @@
 // Playing, pausing and jumping, with a clock that the test moves. Sound begins 0.12 s after Play.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { makeFakePlayer, videoOf } from './testing/fake-player.ts';
+import { makeFakePlayer, makeStageFace, videoOf } from './testing/fake-player.ts';
 
 async function openPlayer() {
   const fake = makeFakePlayer();
@@ -271,4 +271,61 @@ test('a browser that has no sound at all says so at once', async () => {
   fake.sound.failure = null;
   fake.player.play();
   assert.deepEqual([fake.player.state().isPlaying, fake.player.state().soundStart], [true, 'fine']);
+});
+
+// ── The speaker's face ───────────────────────────────────────────────────────
+
+// Two scenes of 30 frames, whose cameras took 20 pictures each.
+async function openFaces() {
+  const fake = makeFakePlayer();
+  fake.player.setVideo(videoOf('v', [['a', 30, 20], ['b', 30, 20], ['c', 30]]));
+  const [first, second] = fake.loads.splice(0);
+  assert.ok(first !== undefined && second !== undefined);
+  const faces = [first, second].map((load) => makeStageFace(load.onFaceChange));
+  const [one, two] = faces;
+  assert.ok(one !== undefined && two !== undefined);
+  one.change(0);
+  two.change(0);
+  await first.finish({ face: one.face });
+  await second.finish({ face: two.face });
+  return { fake, one, two };
+}
+
+test('a frame is drawn again when only its camera picture is another one', async () => {
+  const { fake, one, two } = await openFaces();
+  assert.deepEqual(fake.drawn, ['v1+face0:0']);
+  fake.player.seek(10);
+  one.change(10);
+  one.change(10);
+  two.change(5);
+  assert.deepEqual(fake.drawn, ['v1+face0:0', 'v1+face0:10', 'v1+face10:10']);
+});
+
+test('a scene begins to load at the camera picture that it needs first', async () => {
+  const fake = makeFakePlayer();
+  fake.player.setVideo(videoOf('v', [['a', 30, 20], ['b', 30, 20], ['c', 30]]));
+  fake.loads.splice(0);
+  fake.player.seek(68);
+  fake.player.seek(35);
+  assert.deepEqual(fake.loads.map((load) => [load.sceneIndex, load.pictureIndex]), [[2, 0], [1, 5]]);
+});
+
+test('a face that fails while it plays is no longer drawn, and Play asks for it again', async () => {
+  const { fake, one } = await openFaces();
+  fake.player.play();
+  fake.moveClock(0.2);
+  one.change(null, { sentence: 'Not loaded.', canTryAgain: true });
+  fake.moveClock(0.001);
+  assert.deepEqual([fake.drawn.at(-1), fake.player.state().faceProblem, fake.player.state().isPlaying], ['v1:2', 'Not loaded.', true]);
+  fake.player.pause();
+  fake.player.play();
+  assert.deepEqual(fake.loads.map((load) => [load.sceneIndex, load.knownSlide, load.pictureIndex]), [[0, 'v1', 2]]);
+});
+
+test('a face that this browser cannot play is not asked for again', async () => {
+  const { fake, one } = await openFaces();
+  one.change(null, { sentence: 'Not playable here.', canTryAgain: false });
+  assert.deepEqual([fake.drawn.at(-1), fake.player.state().faceProblem], ['v1:0', 'Not playable here.']);
+  fake.player.play();
+  assert.equal(fake.loads.length, 0);
 });

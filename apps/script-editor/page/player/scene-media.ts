@@ -3,7 +3,7 @@
 // that cannot be played does not: the scene is then silent and says so.
 import type { ManifestScene, RenderManifest } from '../../../../packages/contracts/src/render-manifest.ts';
 import type { FileAddress, PlayerVideo } from '../../script-types.ts';
-import type { SceneMedia } from './playback-parts.ts';
+import type { SceneMedia, SceneStart } from './playback-parts.ts';
 import { drawSlideOnce, fontFamily } from './slide-canvas.ts';
 import { decodeClip } from './web-sound.ts';
 
@@ -69,7 +69,7 @@ async function loadSlide(video: PlayerVideo, scene: ManifestScene, sceneNumber: 
   return slide;
 }
 
-async function loadSound(video: PlayerVideo, scene: ManifestScene, sceneNumber: number, signal: AbortSignal): Promise<Omit<SceneMedia<never, AudioBuffer>, 'slide'>> {
+async function loadSound(video: PlayerVideo, scene: ManifestScene, sceneNumber: number, signal: AbortSignal): Promise<Pick<SceneMedia<never, AudioBuffer>, 'clip' | 'soundProblem' | 'isClipMissing'>> {
   if (scene.audio === undefined) {
     return { clip: null, soundProblem: null, isClipMissing: false };
   }
@@ -88,12 +88,12 @@ async function loadSound(video: PlayerVideo, scene: ManifestScene, sceneNumber: 
   }
 }
 
-export async function loadSceneMedia(video: PlayerVideo, sceneIndex: number, signal: AbortSignal, knownSlide: HTMLCanvasElement | null): Promise<SceneMedia<HTMLCanvasElement, AudioBuffer>> {
+export async function loadSceneMedia(video: PlayerVideo, sceneIndex: number, signal: AbortSignal, start: SceneStart<HTMLCanvasElement>): Promise<SceneMedia<HTMLCanvasElement, AudioBuffer>> {
   const scene = video.manifest.scenes[sceneIndex];
   if (scene === undefined) {
     throw new Error(`the video has no scene ${sceneIndex + 1}`);
   }
   const sceneNumber = sceneIndex + 1;
-  const [slide, sound] = await Promise.all([knownSlide ?? loadSlide(video, scene, sceneNumber, signal), loadSound(video, scene, sceneNumber, signal)]);
-  return { slide, ...sound };
+  const [slide, sound] = await Promise.all([start.knownSlide ?? loadSlide(video, scene, sceneNumber, signal), loadSound(video, scene, sceneNumber, signal)]);
+  return { slide, ...sound, face: null };
 }

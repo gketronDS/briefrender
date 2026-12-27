@@ -63,7 +63,7 @@ export function makePlayer(): Player {
   const playback = makePlayback({
     sound: makeWebSound(),
     loadScene: loadSceneMedia,
-    drawFrame: (manifest, frame, slide: HTMLCanvasElement) => paintFrame(context, manifest, frame, slide, null),
+    drawFrame: (manifest, frame, slide: HTMLCanvasElement, face) => paintFrame(context, manifest, frame, slide, face),
     clearFrame: () => context.clearRect(0, 0, canvas.width, canvas.height),
     wallTime: () => performance.now() / 1000,
     onChange: () => showState(playback.state()),

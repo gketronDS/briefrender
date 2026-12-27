@@ -6,7 +6,7 @@
 import type { RenderManifest } from '../../../../packages/contracts/src/render-manifest.ts';
 import type { PlayerVideo } from '../../script-types.ts';
 import type { Playback, PlaybackParts, SceneMedia } from './playback-parts.ts';
-import { clipPartFrom, frameAtTime, frameOfPlace, placeOf, sceneIndexAt, timeOfFrame } from './player-clock.ts';
+import { cameraPictureAt, clipPartFrom, frameAtTime, frameOfPlace, placeOf, sceneIndexAt, timeOfFrame } from './player-clock.ts';
 import type { Place, RunningClock } from './player-clock.ts';
 import { makeSceneWindow } from './scene-window.ts';
 import { makeSoundStartWatch } from './sound-start.ts';
@@ -20,8 +20,9 @@ export function makePlayback<Slide, Clip>(parts: PlaybackParts<Slide, Clip>): Pl
   let video: PlayerVideo | null = null;
   let place: Place | null = null;
   let frame = 0;
-  // Null when the canvas does not show a frame of this video.
-  let drawnFrame: number | null = null;
+  // What the canvas shows, with the number of the camera picture on it. Null when it is no frame of
+  // this video.
+  let drawn: { frame: number; cameraPicture: number | null } | null = null;
   let wantsToPlay = false;
   // Set while the clock decides the frame. Sound was started for every frame before `startedUntil`.
   let run: { clock: RunningClock; startedUntil: number } | null = null;
@@ -30,8 +31,27 @@ export function makePlayback<Slide, Clip>(parts: PlaybackParts<Slide, Clip>): Pl
     if (video === null) {
       throw new Error('there is no video to load a scene of');
     }
-    return parts.loadScene(video, sceneIndex, signal, earlier?.slide ?? null);
+    const scene = video.manifest.scenes[sceneIndex];
+    const pictureIndex = scene === undefined ? 0 : cameraPictureAt(scene, frame);
+    return parts.loadScene(video, sceneIndex, signal, { knownSlide: earlier?.slide ?? null, pictureIndex, onFaceChange });
   }, update);
+
+  // While the clock runs, `tick` sees it, just before the screen shows the next picture.
+  function onFaceChange(): void {
+    if (run === null) {
+      update();
+    }
+  }
+
+  // Draws only what is not on the canvas yet. The camera picture can come later than its frame.
+  function draw(manifest: RenderManifest, media: SceneMedia<Slide, Clip>): void {
+    const face = media.face?.shown() ?? null;
+    const cameraPicture = face?.index ?? null;
+    if (drawn?.frame !== frame || drawn.cameraPicture !== cameraPicture) {
+      parts.drawFrame(manifest, frame, media.slide, face?.picture ?? null);
+      drawn = { frame, cameraPicture };
+    }
+  }
 
   function stopRun(): void {
     run = null;
@@ -64,10 +84,7 @@ export function makePlayback<Slide, Clip>(parts: PlaybackParts<Slide, Clip>): Pl
       scenes.keep([sceneIndex, sceneIndex + 1].filter((index) => index < manifest.scenes.length));
       const held = scenes.at(sceneIndex);
       if (held.state === 'ready') {
-        if (drawnFrame !== frame) {
-          parts.drawFrame(manifest, frame, held.media.slide);
-          drawnFrame = frame;
-        }
+        draw(manifest, held.media);
         if (wantsToPlay) {
           run ??= { clock: { startFrame: frame, startedAt: sound.time() + START_DELAY_SECONDS }, startedUntil: frame };
           startLoadedScenes(manifest);
@@ -98,7 +115,7 @@ export function makePlayback<Slide, Clip>(parts: PlaybackParts<Slide, Clip>): Pl
   }
 
   function showNothing(): void {
-    drawnFrame = null;
+    drawn = null;
     parts.clearFrame();
   }
 
@@ -130,6 +147,7 @@ export function makePlayback<Slide, Clip>(parts: PlaybackParts<Slide, Clip>): Pl
         isLoading: held?.state === 'loading',
         problem: held?.state === 'failed' ? held.problem : null,
         soundProblem: held?.state === 'ready' ? held.media.soundProblem : null,
+        faceProblem: held?.state === 'ready' ? (held.media.face?.problem()?.sentence ?? null) : null,
         soundStart: soundStart.result(),
       };
     },
@@ -143,7 +161,7 @@ export function makePlayback<Slide, Clip>(parts: PlaybackParts<Slide, Clip>): Pl
       wakeSound();
       wantsToPlay = soundStart.result() !== 'failed';
       scenes.forgetFailed();
-      scenes.reload((media) => media.isClipMissing);
+      scenes.reload((media) => media.isClipMissing || media.face?.problem()?.canTryAgain === true);
       update();
     },
     pause: () => {
@@ -170,11 +188,9 @@ export function makePlayback<Slide, Clip>(parts: PlaybackParts<Slide, Clip>): Pl
       if (run === null) {
         return;
       }
-      const before = frame;
       moveByClock();
-      if (frame !== before || run === null) {
-        update();
-      }
+      // Draws only when the frame or the camera picture is another one.
+      update();
     },
     setVideo: (newVideo) => {
       if (video !== null && newVideo?.digest === video.digest) {
@@ -191,7 +207,7 @@ export function makePlayback<Slide, Clip>(parts: PlaybackParts<Slide, Clip>): Pl
         showNothing();
       } else {
         frame = place === null ? 0 : frameOfPlace(newVideo.manifest, place);
-        drawnFrame = null;
+        drawn = null;
       }
       update();
     },

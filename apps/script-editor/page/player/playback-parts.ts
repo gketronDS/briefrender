@@ -42,13 +42,26 @@ export interface SceneMedia<Slide, Clip> {
   soundProblem: string | null;
   // Whether that is because the clip could not be fetched, which may work the next time.
   isClipMissing: boolean;
+  // Null for a scene that does not show its speaker. It draws on the same kind of picture as a slide.
+  face: SceneFace<Slide> | null;
+}
+
+// What a scene begins with.
+export interface SceneStart<Slide> {
+  // The scene's slide when it is loaded only because something else of it is missing.
+  knownSlide: Slide | null;
+  // The first camera picture that is needed.
+  pictureIndex: number;
+  // Called when the face shows another picture or cannot be shown any more.
+  onFaceChange(): void;
 }
 
 export interface PlaybackParts<Slide, Clip> {
   sound: Sound<Clip>;
-  // `knownSlide` is the scene's slide when only its clip is asked for again.
-  loadScene(video: PlayerVideo, sceneIndex: number, signal: AbortSignal, knownSlide: Slide | null): Promise<SceneMedia<Slide, Clip>>;
-  drawFrame(manifest: RenderManifest, frame: number, slide: Slide): void;
+  // `signal` ends when the scene is no longer needed, also after it was loaded.
+  loadScene(video: PlayerVideo, sceneIndex: number, signal: AbortSignal, start: SceneStart<Slide>): Promise<SceneMedia<Slide, Clip>>;
+  // `face` is the camera picture to draw, or null.
+  drawFrame(manifest: RenderManifest, frame: number, slide: Slide, face: Slide | null): void;
   clearFrame(): void;
   // Seconds that go on whatever the sound does.
   wallTime(): number;
@@ -65,6 +78,7 @@ export interface PlaybackState {
   // Why the present scene cannot be shown.
   problem: string | null;
   soundProblem: string | null;
+  faceProblem: string | null;
   soundStart: SoundStart;
 }
 
