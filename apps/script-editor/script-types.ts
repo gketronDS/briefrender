@@ -1,5 +1,6 @@
 // What the server and the page say to each other, as JSON. Types only: the page's files import
 // them with `import type`, which leaves nothing behind in the browser.
+import type { RenderManifest } from '../../packages/contracts/src/render-manifest.ts';
 
 // A slide drawn from a brief, in pixels of a 1920 x 1080 frame: the numbers FFmpeg is given.
 export interface DrawnSlideView {
@@ -130,6 +131,26 @@ export interface ScriptView {
   voice: VoiceSetupView;
 }
 
+// Where the page finds a file that the manifest names.
+export interface FileAddress {
+  file: string;
+  url: string;
+}
+
+export interface PlayerVideo {
+  // What `render` would write as manifest.json now, and the digest of that file. With
+  // `voiceProblems`, `render` would write nothing.
+  manifest: RenderManifest;
+  digest: string;
+  pictures: FileAddress[];
+  clips: FileAddress[];
+  fonts: FileAddress[];
+  captionNotes: string[];
+  // Why `render` refuses the audio there is; empty when it does not. A scene without audio that
+  // fits is silent and has its planned length, and the others keep their sound.
+  voiceProblems: string[];
+}
+
 // ── Requests ─────────────────────────────────────────────────────────────────
 
 export interface SaveRequest {
@@ -176,15 +197,17 @@ export interface TakeClearRequest {
 // ── Replies ──────────────────────────────────────────────────────────────────
 
 // 'conflict': plan.json is not the plan the page was loaded with. 'busy': other work is running.
+// 'no_answer' is never sent: the page says it itself when no answer came or none that it can read.
 export interface Refusal {
   ok: false;
-  reason: 'conflict' | 'busy' | 'refused';
+  reason: 'conflict' | 'busy' | 'refused' | 'no_answer';
   messages: string[];
 }
 
 export type ViewReply = { ok: true; view: ScriptView; notes: string[] } | Refusal;
 
 export type TakeSavedReply = { ok: true; take: number; view: ScriptView; notes: string[] } | Refusal;
+export type PlayerReply = { ok: true; video: PlayerVideo } | Refusal;
 
 export type VoicePreviewReply =
   | { ok: true; kind: 'preview'; lines: string[]; sceneCount: number; maxCost: string; digest: string }

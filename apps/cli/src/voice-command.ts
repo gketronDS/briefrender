@@ -18,8 +18,8 @@ import { silenceDriver } from '../../media-executor/src/voice/silence-driver.ts'
 import type { VoiceDriver, VoiceDriverName } from '../../media-executor/src/voice/voice-driver.ts';
 import type { VoiceIssue } from '../../media-executor/src/voice/voice-issues.ts';
 import type { CliIo } from './cli.ts';
+import { readInput } from './job-manifest.ts';
 import { fileSystemError } from './plan-files.ts';
-import { readInput } from './render-command.ts';
 import { runElevenLabsVoice } from './voice-elevenlabs.ts';
 import type { VoiceEnvironment } from './voice-elevenlabs.ts';
 import { printVoiceRefusal, printVoiceTrack } from './voice-output.ts';

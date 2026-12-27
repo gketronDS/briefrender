@@ -133,14 +133,14 @@ test('the page code is served without its types, and loads only files of its own
       pending.push(new URL(imported as string, `${editor.origin}${path}`).pathname);
     }
   }
-  assert.equal(seen.size, 28);
+  assert.equal(seen.size, 44);
 });
 
 test('every style file that the page names is served', async (t) => {
   const editor = await openEditor(t, markerJob);
   const html = (await editor.send('GET', '/')).text;
   const styles = [...html.matchAll(/<link rel="stylesheet" href="([^"]+)">/g)].map(([, address]) => address as string);
-  assert.deepEqual(styles, ['/page/page.css', '/page/recording/recording.css']);
+  assert.deepEqual(styles, ['/page/page.css', '/page/player/player.css', '/page/recording/recording.css']);
   for (const address of styles) {
     const answer = await editor.send('GET', address);
     assert.equal(answer.status, 200, address);

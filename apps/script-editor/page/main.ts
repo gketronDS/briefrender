@@ -4,6 +4,7 @@ import type { Refusal, ScriptView, ViewReply } from '../script-types.ts';
 import { makeLeftoverText } from './leftover-text.ts';
 import { findElement, makeElement, showLines } from './make-element.ts';
 import { changesInPlan } from './plan-changes.ts';
+import { makePlayer } from './player/player.ts';
 import { recordTakes } from './recording/record-takes.ts';
 import { makeTeleprompter } from './recording/teleprompter.ts';
 import { makeSceneList } from './scene-list.ts';
@@ -19,6 +20,7 @@ const notes = findElement('notes', HTMLElement);
 const checkResult = findElement('check-result', HTMLElement);
 const conflict = findElement('conflict', HTMLElement);
 const leftoverText = makeLeftoverText(showButtons);
+const player = makePlayer();
 const teleprompter = makeTeleprompter(() => sceneList.toPractise());
 const sceneList = makeSceneList(showButtons, keepTextOfGoneScene, { openTeleprompter: teleprompter.open, useTake: putTakeInUse, stopUsingRecording });
 
@@ -28,9 +30,10 @@ let currentView: ScriptView | null = null;
 let isWorking = false;
 
 // showButtons leaves these alone. #approve spends money: voice-panel.ts turns it off, in a way that
-// still notices a press. The buttons of a dialog, and the one that opens the teleprompter, belong to
+// still notices a press. Those of the player ask nothing of the server, and a voice run can last
+// minutes. The buttons of a dialog, and the one that opens the teleprompter, belong to
 // page/recording: a person who is speaking must be able to stop also while work is going on.
-const BUTTONS_LEFT_ALONE = '#approve, dialog button, .open-prompter';
+const BUTTONS_LEFT_ALONE = '#approve, #player button, dialog button, .open-prompter';
 
 const TEXT_WAS_MOVED = 'Some of your text is for a scene that is gone: it is at the top of the page.';
 
@@ -56,6 +59,7 @@ function showButtons(): void {
   saveButton.disabled ||= unsavedCount === 0;
   voiceButton.disabled = currentView === null;
   voicePanel.showApproveButton();
+  player.showUnsavedText(unsavedProblem() !== null);
 }
 
 function hideMessages(): void {
@@ -96,6 +100,7 @@ function showView(view: ScriptView): void {
   sceneList.show(view);
   teleprompter.planChanged();
   voicePanel.update(view);
+  player.refresh();
   showLines(findElement('check-lines', HTMLElement), view.checkLines ?? []);
   checkResult.hidden = view.checkLines === null;
 }

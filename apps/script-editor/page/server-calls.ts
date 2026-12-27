@@ -1,27 +1,27 @@
 // Every request the page makes. A request never throws: whatever goes wrong comes back as a
 // refusal with sentences to show.
-import type { CheckRequest, FreeVoiceRequest, Refusal, SaveRequest, StartReply, TakeChoiceRequest, TakeClearRequest, TakeSavedReply, ViewReply, VoicePreviewReply, VoicePreviewRequest, VoiceRunView, VoiceSendRequest } from '../script-types.ts';
+import type { CheckRequest, FreeVoiceRequest, PlayerReply, Refusal, SaveRequest, StartReply, TakeChoiceRequest, TakeClearRequest, TakeSavedReply, ViewReply, VoicePreviewReply, VoicePreviewRequest, VoiceRunView, VoiceSendRequest } from '../script-types.ts';
 
 let token = document.querySelector<HTMLMetaElement>('meta[name="script-token"]')?.content ?? '';
 
-function refused(message: string): Refusal {
-  return { ok: false, reason: 'refused', messages: [message] };
+function noAnswer(message: string): Refusal {
+  return { ok: false, reason: 'no_answer', messages: [message] };
 }
 
 const NO_ANSWER = 'The editor does not answer. Was it ended in the terminal? Your text is still on this page: copy it before you close or reload.';
 const NO_ANSWER_TO_TAKE = 'The editor does not answer. Was it ended in the terminal? Start it there again with the same port, then press “Try again”. Until then the recording is only on this page.';
 
-async function ask<Reply>(path: string, options: RequestInit, noAnswer = NO_ANSWER): Promise<Reply | Refusal> {
+async function ask<Reply>(path: string, options: RequestInit, sentence = NO_ANSWER): Promise<Reply | Refusal> {
   let response: Response;
   try {
     response = await fetch(path, options);
   } catch {
-    return refused(noAnswer);
+    return noAnswer(sentence);
   }
   try {
     return (await response.json()) as Reply | Refusal;
   } catch {
-    return refused(`The editor gave an answer this page cannot read (status ${response.status}).`);
+    return noAnswer(`The editor gave an answer this page cannot read (status ${response.status}).`);
   }
 }
 
@@ -31,6 +31,7 @@ function change<Reply>(path: string, body: unknown): Promise<Reply | Refusal> {
 }
 
 export const readScript = () => ask<ViewReply>('/api/script', {});
+export const readPlayer = () => ask<PlayerReply>('/api/player', {});
 export const readVoiceRun = () => ask<VoiceRunView>('/api/voice/run', {});
 export const saveScenes = (save: SaveRequest) => change<ViewReply>('/api/save', save);
 export const checkScenes = (check: CheckRequest) => change<ViewReply>('/api/check', check);

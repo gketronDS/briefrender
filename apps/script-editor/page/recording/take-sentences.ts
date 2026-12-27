@@ -75,6 +75,7 @@ export function saveProblem(refusal: Refusal): Problem {
     case 'conflict':
       return { lines: ['plan.json has changed since this page read it. Load the current plan first; the text you have typed stays on the page.'], isConflict: true };
     case 'refused':
+    case 'no_answer':
       return { lines: refusal.messages, isConflict: false };
   }
 }

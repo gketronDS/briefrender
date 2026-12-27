@@ -11,7 +11,7 @@ import type { SceneClip } from '../../packages/render/src/scene-timing.ts';
 import { checkWithDeck } from '../cli/src/check-command.ts';
 import { resultLines } from '../cli/src/check-summary.ts';
 import { readDeckFile, readPlanFile } from '../cli/src/edit-files.ts';
-import { measurePictures } from '../cli/src/render-command.ts';
+import { measurePictures } from '../cli/src/job-manifest.ts';
 import { DEFAULT_SPEECH_MODEL, SPEECH_PRICES } from '../media-executor/src/voice/elevenlabs/prices.ts';
 import { narrationSha256 } from '../media-executor/src/voice/voice-file.ts';
 import type { VoiceEntry } from '../media-executor/src/voice/voice-file.ts';

@@ -10,6 +10,37 @@ The folder must hold `deck.json` and `plan.json`; see [Plan a video](../README.m
 
 It costs nothing to open, edit, save and check. Only one button spends money, and it names the amount.
 
+## The video
+
+At the top of the page you can play the whole video, with its camera moves, captions and sound. No video file is made for this: the page draws every frame itself from the plan, the slides and the audio. So you can watch at once, also just after a save.
+
+Press Play. "Previous scene" and "Next scene" jump to the start of a scene. The slider goes to any frame; with the keyboard, an arrow key moves it by one frame. When a scene is not loaded yet, it says "Loading…" and goes on by itself.
+
+**What is the same as in the file that `render` makes** (without any option): every word, its place, the camera, the captions, and the frame on which each thing happens. Both use the same instructions and the same code to place them.
+
+**What is not the same:**
+
+- The two are not equal byte for byte. The browser smooths the edges of letters in its own way, and a video file loses a little detail when it is packed.
+- The band behind the captions lets the slide's colour through a little here. In the video file the band is dark grey without that tint. You see it most on a colourful slide.
+- A slide picture with see-through parts looks different: here they show the colour of the empty frame, and the video file shows the colour that the picture hides there. The slides that `decompose` makes should have no such parts. A logo with see-through parts is the same in both.
+- The sound comes from your audio files directly. In the video it is packed again as AAC.
+- The options of `render` do not show here: another size, a watermark, or no captions.
+
+**It shows the saved words.** While you have text that is not saved, a note says so. After a save, a voice run or "Load the current plan", the player looks again. If the video is another one now, it pauses at the same place in the same scene. If it is the same, it plays on.
+
+**A scene has no sound** in these cases, and the page says so:
+
+- There is no audio yet, for this scene or for any.
+- The scene's audio does not fit the words any more, or its file is missing or changed.
+- `voice.json` itself cannot be read. Then no scene has sound.
+- The browser cannot play a scene's file; Chrome, for example, cannot play `.aiff`. That scene is silent here, but the video does have its sound.
+
+In the first three cases the scene has its planned length. The other scenes keep their sound, so you can watch while only some of them are recorded. `render` is stricter: once there is a `voice.json`, it refuses to make the video until every scene with words has audio that fits, or until you give it `--no-voice`. The page names the scenes and the reasons.
+
+When a scene's file could not be fetched, that scene is silent too; Play asks for it again. When the browser does not start the sound at all, the video stops after a few seconds and says so, because the picture follows the sound.
+
+When `render` would refuse the video for another reason, such as a slide that was changed, there is no picture but the same message that `render` gives. When the editor does not answer, the video you have stays, with a note that it may be out of date.
+
 ## What a scene shows
 
 - **The slide.** For a deck, its picture. For a [brief](brief-to-deck.md), a drawing made of the same instructions and fonts as the video. It is the whole slide: without camera moves, captions or watermark.
@@ -103,17 +134,27 @@ It does not protect against other people who are logged in to the same computer:
 - At most 60 scenes, and 10,000 characters for each scene.
 - Words only. Slides, the order of scenes, citations and camera moves are changed with `edit`.
 - A scene whose id has a `/` in it is shown but cannot be edited here.
-- The slide's letters can differ from the video's by a fraction of a pixel, because the browser smooths them in its own way.
+- The letters on a slide and in the player can differ from the video's by about a pixel, because the browser smooths them in its own way.
+- The player has no volume, speed or full screen, and the page cannot make the video file: use `render`.
+- A video whose scenes last only a few frames can stop to load between them.
 
 ## For maintainers
 
-The code is in `apps/script-editor`: `server.ts` joins the parts, `request-guard.ts` decides which requests are answered, `plan-actions.ts` and `voice-actions.ts` call the code of the `edit`, `check` and `voice` commands, `take-actions.ts` saves and uses takes, `page-sentences.ts` puts the sentences of those commands in the words of the page, and `page/` is what the browser runs. There is no build step. Node removes the types from `page/*.ts` when the server starts, with `stripTypeScriptTypes`, which Node still calls experimental; `page-files.ts` is the only place that uses it.
+The player is in `page/player/`. `player-view.ts` answers `/api/player` with the manifest, compiled by the function that `render` uses (`apps/cli/src/job-manifest.ts`), and with its digest, the one that `render-report.json` names. Where `render` refuses the voice, it asks that function for a manifest with the audio that does fit. In the page, `playback.ts` decides which frame is shown and which sound is started; `web-sound.ts`, `scene-media.ts` and `frame-painter.ts` are its hands. The clock of the sound decides the frame, never the number of pictures drawn. Only the present scene and the next one are kept decoded.
 
-`npm run test:pipeline` tests the server and a few small parts of the page: which presses of the send button count (`page/press-guard.ts`), how a changed plan is described (`page/plan-changes.ts`), and the arithmetic, the keys and the remembered settings of the teleprompter (`reading-pace.ts`, `reading-lines.ts`, `teleprompter-keys.ts` and `teleprompter-settings.ts` in `page/recording/`), and the states, the time and the sentences of a recording (`take-flow.ts`, `take-clock.ts` and `take-sentences.ts` there). The rest of the page has no automatic test. After a change in `page/`, open it and try:
+The browser runs `frame-at.ts`, `camera.ts` and `frame-pixels.ts` from `packages/render/src` itself. So a change there changes the video and the player together. None of these files may import zod or a module of Node; a test follows the imports of every file that is served. What is drawn on a frame is a list of layers in `frame-painter.ts`; FFmpeg's list is in `ffmpeg/lower.ts`. A new layer belongs in both.
+
+The rest of the code is in `apps/script-editor`: `server.ts` joins the parts, `request-guard.ts` decides which requests are answered, `plan-actions.ts` and `voice-actions.ts` call the code of the `edit`, `check` and `voice` commands, `take-actions.ts` saves and uses takes, `page-sentences.ts` puts the sentences of those commands in the words of the page, and `page/` is what the browser runs. There is no build step. Node removes the types from `page/*.ts` when the server starts, with `stripTypeScriptTypes`, which Node still calls experimental; `page-files.ts` is the only place that uses it.
+
+`npm run test:pipeline` tests the server and a few small parts of the page: which presses of the send button count (`page/press-guard.ts`), how a changed plan is described (`page/plan-changes.ts`), and the arithmetic, the keys and the remembered settings of the teleprompter (`reading-pace.ts`, `reading-lines.ts`, `teleprompter-keys.ts` and `teleprompter-settings.ts` in `page/recording/`), and the states, the time and the sentences of a recording (`take-flow.ts`, `take-clock.ts` and `take-sentences.ts` there), and the player except for its sound, its loading and its buttons. The rest of the page has no automatic test. After a change in `page/`, open it and try:
 
 - saving, a conflict, a check and a voice preview;
 - the send button with a double tap at phone width, a press begun before it turns on and held for 2 seconds, and Enter kept down;
 - changing the voice id while the cost is on its way;
+- the player with a brief and with a picture deck, with real sound: play to the end, jump while it plays, press Play and Pause quickly, hide the tab for a while, and compare a frame with the same frame of `video.mp4`;
+- a save and a voice run while the player plays, and its buttons during the voice run;
+- the player with audio for only some scenes, with `/api/player` blocked in the browser's tools, and with a clip blocked and then allowed again;
+- the player at phone width, with the keyboard alone, and in a dark page;
 - typing in a scene while another program removes a scene from `plan.json` during a voice run;
 - the teleprompter with keys only and with clicks only: start, pause, another speed while the words move, "Done", the end, the next scene by itself, and Esc, after which the focus is on the button that opened it;
 - moving the words with a wheel, a mouse and a finger while they move, and a finger that rests on them: they wait, and go on from there;
