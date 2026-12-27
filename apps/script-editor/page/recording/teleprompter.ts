@@ -82,15 +82,26 @@ export function makeTeleprompter(readScenes: () => TeleprompterScene[]): Telepro
 
   function showScene(newScene: TeleprompterScene): void {
     scene = newScene;
-    sceneOrder = readScenes().map(({ id }) => id);
-    controls.heading.textContent = scene.name;
+    showPlace();
     wordCount = words.show(scene.text, `Words of ${scene.name.toLowerCase()}`);
     pace = makeReadingPace(wordCount, options.wordsPerMinute());
-    setAvailable(controls.earlier, neighbour(-1) !== null);
-    setAvailable(controls.later, neighbour(1) !== null);
     notice.hide();
     setPhase('ready');
     tell((listener) => listener.shown?.(newScene));
+  }
+
+  // The name of the scene and what lies before and after it.
+  function showPlace(): void {
+    if (scene === null) {
+      return;
+    }
+    const order = readScenes().map(({ id }) => id);
+    if (order.includes(scene.id)) {
+      sceneOrder = order;
+    }
+    controls.heading.textContent = scene.name;
+    setAvailable(controls.earlier, neighbour(-1) !== null);
+    setAvailable(controls.later, neighbour(1) !== null);
   }
 
   // The plan can change while the dialog is open, and with it the words of the scene.
@@ -104,6 +115,23 @@ export function makeTeleprompter(readScenes: () => TeleprompterScene[]): Telepro
     } else {
       showScene(current);
     }
+  }
+
+  // A save or a voice run can end while the dialog is open, and with it the length of the scene and
+  // its saved words can change. The words that are being read, or were read just now, stay.
+  function planChanged(): void {
+    if (scene === null) {
+      return;
+    }
+    if (phase === 'ready' || phase === 'countdown') {
+      readSceneAgain();
+    } else {
+      const current = readScenes().find((candidate) => candidate.id === scene?.id);
+      // A scene that is gone keeps what was known of it.
+      scene = current === undefined ? scene : { ...current, text: scene.text };
+    }
+    showPlace();
+    tell((listener) => listener.planChanged?.());
   }
 
   // Does `next` when the guard lets the teleprompter leave the scene: at once, or a little later.
@@ -210,7 +238,7 @@ export function makeTeleprompter(readScenes: () => TeleprompterScene[]): Telepro
       notice.hide();
       return;
     }
-    const result = resultSentence(spokenMs, endedScene.plannedSeconds, endedScene.isSaved);
+    const result = resultSentence(spokenMs, endedScene.plannedSeconds, endedScene.text === endedScene.savedText);
     notice.showResult(endedScene.name, result);
     const goesOn = () => controls.goesOnByItself.checked && neighbour(1) !== null;
     if (end !== 'stopped' && goesOn()) {
@@ -374,6 +402,7 @@ export function makeTeleprompter(readScenes: () => TeleprompterScene[]): Telepro
 
   return {
     open,
+    planChanged,
     slot: controls.slot,
     listen: (listener) => void listeners.push(listener),
     setGuard: (newGuard) => (guard = newGuard),

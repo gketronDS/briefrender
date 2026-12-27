@@ -5,7 +5,8 @@ export interface TeleprompterScene {
   name: string;
   // What stands in the text box.
   text: string;
-  isSaved: boolean;
+  // The words in plan.json, which the plan's length was made for.
+  savedText: string;
   // Null when the plan has no usable length for the scene.
   plannedSeconds: number | null;
   // The pace of the plan.
@@ -24,6 +25,8 @@ export interface TeleprompterListener {
   // Another scene is on the screen, or the same one with other words.
   shown?(scene: TeleprompterScene): void;
   phaseChanged?(phase: Phase): void;
+  // The plan on the page is another one, or was saved, while the dialog is open.
+  planChanged?(): void;
   // The countdown is over and the words begin to move.
   started?(scene: TeleprompterScene): void;
   paused?(): void;
@@ -50,6 +53,8 @@ export interface TeleprompterGuard {
 export interface Teleprompter {
   // `opener` gets the focus back in the end.
   open(sceneId: string, opener: HTMLElement): void;
+  // To be called when the page shows another plan, also while the dialog is open.
+  planChanged(): void;
   slot: HTMLElement;
   listen(listener: TeleprompterListener): void;
   setGuard(guard: TeleprompterGuard): void;

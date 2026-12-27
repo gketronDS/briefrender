@@ -94,6 +94,7 @@ function showView(view: ScriptView): void {
   findElement('folder-name', HTMLElement).textContent = view.folderName;
   document.title = `${view.folderName} – script editor`;
   sceneList.show(view);
+  teleprompter.planChanged();
   voicePanel.update(view);
   showLines(findElement('check-lines', HTMLElement), view.checkLines ?? []);
   checkResult.hidden = view.checkLines === null;
