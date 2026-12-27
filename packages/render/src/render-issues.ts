@@ -1,5 +1,6 @@
 // Why a plan cannot be rendered: one typed issue per problem, each with one plain sentence
 // that says what is wrong and what to do. The compiler collects them; the command prints them.
+import { quoted } from '../../contracts/src/printable-text.ts';
 import { MAX_SCENE_AUDIO_MS } from '../../contracts/src/render-manifest.ts';
 import { describeCharacters } from './font-metrics.ts';
 
@@ -136,6 +137,12 @@ export function narrationTooDense(sceneId: string, cueCount: number, frameCount:
     `Scene ${sceneId}: the narration needs ${cueCount} caption cues but the scene has only ${frameCount} frames; ` +
     'shorten the narration or lengthen the scene.';
   return { code: 'narration_too_dense', sceneId, message };
+}
+
+// Not a refusal: the captions are then timed by word count. Shared by the check of the word
+// times (in the media executor) and the compiler.
+export function captionsNotByWord(sceneId: string, reason: string): string {
+  return `Note: scene ${quoted(sceneId)}: its captions are timed by word count, because the word times of its audio cannot be used (${reason}).`;
 }
 
 export function watermarkTooLong(): RenderIssue {

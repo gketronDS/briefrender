@@ -41,7 +41,8 @@ export interface CompileInput {
   clips?: ReadonlyMap<string, SceneClip>;
 }
 
-export type CompileResult = { status: 'ready'; manifest: RenderManifest } | { status: 'refused'; issues: RenderIssue[] };
+// `captionNotes`: one sentence for each scene whose captions could not follow the spoken words.
+export type CompileResult = { status: 'ready'; manifest: RenderManifest; captionNotes: string[] } | { status: 'refused'; issues: RenderIssue[] };
 
 // One scene with everything decided, before it gets its place in the whole video.
 interface ResolvedScene {
@@ -52,6 +53,7 @@ interface ResolvedScene {
   pictureRect: Rect;
   segments: CameraSegment[];
   cues: SceneCue[];
+  wordTimingProblem?: string;
 }
 
 // True only for a relative POSIX path: not empty, no leading '/', no '\', no NUL, no ':'
@@ -173,11 +175,11 @@ function sceneSegments(scene: Scene, pictureRect: Rect, timing: SceneTiming): Ca
 }
 
 // Stage 3b: the scene's caption cues. When captions are not drawn, the font need not cover them.
-function resolveCues(scene: Scene, frameCount: number, input: CompileInput, found: RenderIssue[]): SceneCue[] | null {
+function resolveCues(scene: Scene, frameCount: number, input: CompileInput, found: RenderIssue[]): Pick<ResolvedScene, 'cues' | 'wordTimingProblem'> | null {
   const drawn = input.options.burnedCaptions;
-  const result = cutSceneCues(scene.narration.text, frameCount, CAPTION_STYLE, input.metrics, { drawn });
+  const result = cutSceneCues(scene.narration.text, frameCount, CAPTION_STYLE, input.metrics, { drawn, words: input.clips?.get(scene.id)?.words });
   if (result.ok) {
-    return result.cues;
+    return { cues: result.cues, wordTimingProblem: result.wordTimingProblem };
   }
   const problem = result.problem;
   if (problem.code === 'uncovered_characters') {
@@ -207,12 +209,12 @@ function resolveScene(scene: Scene, unitsById: ReadonlyMap<string, SourceUnit>, 
     found.push(issues.cameraTimesInvalid(scene.id));
     return null;
   }
-  const cues = resolveCues(scene, timing.frameCount, input, found);
-  if (placed === null || cues === null) {
+  const captions = resolveCues(scene, timing.frameCount, input, found);
+  if (placed === null || captions === null) {
     return null;
   }
   const segments = sceneSegments(scene, placed.pictureRect, timing);
-  return { scene, timing, clip, picture: placed.picture, pictureRect: placed.pictureRect, segments, cues };
+  return { scene, timing, clip, picture: placed.picture, pictureRect: placed.pictureRect, segments, ...captions };
 }
 
 // Stage 4: the watermark, drawn in the pinned font in the bottom-right margin (D14); frameAt
@@ -331,7 +333,8 @@ export function compileManifest(input: CompileInput): CompileResult {
   }
   const manifest = assembleManifest(input, resolved, watermark);
   checkCompiledManifest(manifest);
-  return { status: 'ready', manifest };
+  const captionNotes = resolved.flatMap((item) => (item.wordTimingProblem === undefined ? [] : [issues.captionsNotByWord(item.scene.id, item.wordTimingProblem)]));
+  return { status: 'ready', manifest, captionNotes };
 }
 
 // A self-check before the manifest leaves this file: the full contract (the schema, which
