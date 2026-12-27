@@ -62,7 +62,7 @@ The other shapes keep their ids (`el_<slide>_<shape number>`) and their order. T
 
 ### Only use it on decks you trust, for now
 
-Nothing named inside the deck reaches a command line, but LibreOffice opens the deck as it is. A deck's own content, such as a picture linked to a file instead of embedded, can make LibreOffice read local files from this machine into the slide pictures, and possibly reach the network. LibreOffice is started with links to outside content blocked and macros turned off, which narrows this but does not remove it. LibreOffice and pdftoppm get only `PATH` and a home folder of their own, not the environment the command was started with, so a key in that environment does not reach them. Text from the deck that the command prints (skip reasons, refusal messages) has its control characters shown as `\u{..}`, so a deck cannot colour the terminal or add lines of its own. This step is not a sandbox; putting one around LibreOffice belongs to a later step.
+Nothing named inside the deck reaches a command line, but LibreOffice opens the deck as it is. A deck's own content, such as a picture linked to a file instead of embedded, can make LibreOffice read local files from this machine into the slide pictures, and possibly reach the network. LibreOffice is started with links to outside content blocked and macros turned off, which narrows this but does not remove it. LibreOffice and pdftoppm are started with only `PATH`, `TMPDIR` and a home folder of their own, not with the environment the command was started with, so a key in that environment is not handed to them. It is still not out of reach: they run as the same user, and on Linux such a program can normally read the environment of the command that started it from `/proc`. Do not have a key set when you run `decompose` on a deck you do not trust. Text from the deck that the command prints (skip reasons, refusal messages) has its control characters shown as `\u{..}`, so a deck cannot colour the terminal or add lines of its own. This step is not a sandbox; putting one around LibreOffice belongs to a later step.
 
 ### Checks
 
@@ -209,7 +209,7 @@ Captions and the watermark use one committed font, Inter SemiBold (SIL Open Font
 
 You need FFmpeg 6.1 or later (`ffmpeg` and `ffprobe` on PATH) built with `libx264` and the filters `scale`, `pad`, `setsar`, `format`, `setparams`, `perspective`, `loop`, `settb`, `setpts`, `fps`, `trim`, `concat`, `drawbox` and `drawtext` (`sudo apt-get install ffmpeg`, or `brew install ffmpeg`). Nothing else is used in its place: a missing tool, encoder or filter is reported by name. The tests that export video need FFmpeg too, and fail with a plain sentence when it is absent.
 
-FFmpeg and ffprobe are started with `PATH` as their only environment variable, so a provider key set for the `plan` step never reaches a program that reads the slide pictures.
+FFmpeg and ffprobe are started with `PATH` as their only environment variable, so a provider key set for the `plan` step is not handed to a program that reads the slide pictures. On Linux a program run by the same user can still normally read it from `/proc` while the command runs, so this lowers the risk and does not remove it.
 
 ### Exit codes and refusals
 
