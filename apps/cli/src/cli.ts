@@ -19,6 +19,7 @@ import { BRIEF_USAGE_LINE, runBriefCommand } from './brief-command.ts';
 import { CHECK_USAGE_LINE, runCheckCommand } from './check-command.ts';
 import { COLLECT_USAGE_LINE, runCollectCommand } from './collect-command.ts';
 import { EDIT_USAGE_LINE, runEditCommand } from './edit-command.ts';
+import { FACTS_USAGE_LINE, runFactsCommand } from './facts-command.ts';
 import { INSPECT_USAGE_LINE, runInspectCommand } from './inspect-command.ts';
 import { PLAN_USAGE_LINE } from './plan-arguments.ts';
 import { runPlanCommand } from './plan-command.ts';
@@ -40,6 +41,7 @@ const USAGE_LINES = [
   DECOMPOSE_USAGE_LINE,
   BRIEF_USAGE_LINE,
   COLLECT_USAGE_LINE,
+  FACTS_USAGE_LINE,
   PLAN_USAGE_LINE,
   EDIT_USAGE_LINE,
   INSPECT_USAGE_LINE,
@@ -150,6 +152,8 @@ export async function runCli(argv: string[], io: CliIo, planEnvironment?: PlanEn
       return runBriefCommand(commandArguments, io);
     case 'collect':
       return runCollectCommand(commandArguments, io, environment);
+    case 'facts':
+      return runFactsCommand(commandArguments, io);
     case 'plan':
       // The plan command reads its own name too.
       return runPlanCommand(argv, io, environment);
