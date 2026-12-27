@@ -1,16 +1,13 @@
 // Slides that FFmpeg draws itself, with its `color`, `drawbox`, `drawtext` and `overlay`
-// filters: from the manifest's fractions to whole pixels (lowerDrawing), and from there to
+// filters: from the manifest to typed steps in whole pixels (lowerDrawing), and from there to
 // their piece of the filter graph (drawingChain).
 import { join } from 'node:path';
 import type { SlideDrawing } from '../../../contracts/src/render-manifest.ts';
+import { drawingPixels } from '../frame-pixels.ts';
+import type { PixelSize } from '../frame-pixels.ts';
 import { DRAWING_FONT_FOLDER } from '../slide/drawing-fonts.ts';
 import { escapeFilterPath } from './escape.ts';
 import type { DrawingSteps, FfmpegRunPlan } from './run-plan.ts';
-
-interface Size {
-  width: number;
-  height: number;
-}
 
 export interface TextFile {
   name: string;
@@ -22,40 +19,23 @@ export function ffmpegColor(hexColor: string): string {
   return `0x${hexColor.slice(1)}`;
 }
 
-// Both edges are rounded, not the width, so boxes that touch still touch. At least one pixel:
-// drawbox reads a width or height of 0 as "the whole picture".
-function pixelBox(rect: { x: number; y: number; w: number; h: number }, size: Size) {
-  const x = Math.round(rect.x * size.width);
-  const y = Math.round(rect.y * size.height);
-  const right = Math.round((rect.x + rect.w) * size.width);
-  const bottom = Math.round((rect.y + rect.h) * size.height);
-  return { x, y, width: Math.max(right - x, 1), height: Math.max(bottom - y, 1) };
-}
-
 function sceneTextFileName(sceneIndex: number, lineIndex: number): string {
   return `scene-${String(sceneIndex + 1).padStart(2, '0')}-${String(lineIndex + 1).padStart(3, '0')}.txt`;
 }
 
 // Adds one text file per line to `textFiles`.
-export function lowerDrawing(drawing: SlideDrawing, logoInput: number, sceneIndex: number, size: Size, textFiles: TextFile[]): DrawingSteps {
-  const texts = drawing.texts.map((text, lineIndex) => {
+export function lowerDrawing(drawing: SlideDrawing, logoInput: number, sceneIndex: number, size: PixelSize, textFiles: TextFile[]): DrawingSteps {
+  const pixels = drawingPixels(drawing, size);
+  const texts = pixels.texts.map(({ text, color, ...place }, lineIndex) => {
     const textFile = sceneTextFileName(sceneIndex, lineIndex);
-    textFiles.push({ name: textFile, text: text.text });
-    return {
-      textFile,
-      fontFile: text.font_file,
-      fontSizePx: Math.round(text.font_size * size.height),
-      align: text.align,
-      x: Math.round(text.x * size.width),
-      baselineY: Math.round(text.baseline_y * size.height),
-      color: ffmpegColor(text.color),
-    };
+    textFiles.push({ name: textFile, text });
+    return { ...place, textFile, color: ffmpegColor(color) };
   });
   return {
-    backgroundColor: ffmpegColor(drawing.background_color),
-    boxes: drawing.rectangles.map((rectangle) => ({ ...pixelBox(rectangle, size), color: ffmpegColor(rectangle.color) })),
+    backgroundColor: ffmpegColor(pixels.backgroundColor),
+    boxes: pixels.boxes.map((box) => ({ ...box, color: ffmpegColor(box.color) })),
     texts,
-    logo: drawing.logo === null ? null : { input: logoInput, ...pixelBox(drawing.logo.rect, size) },
+    logo: pixels.logo === null ? null : { input: logoInput, ...pixels.logo },
   };
 }
 
