@@ -1,14 +1,16 @@
 import assert from 'node:assert/strict';
-import { readFile, rm } from 'node:fs/promises';
+import { readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { LOCAL_PRINCIPAL } from '../../../packages/server/src/ports.ts';
 import { getOriginal } from '../../../packages/server/src/projects/get-original.ts';
 import type { ProjectServices } from '../../../packages/server/src/projects/project-services.ts';
+import { writeOriginal } from '../../../packages/server/src/testing/sample-project.ts';
 import { addOriginal } from '../src/project-original.ts';
+import { saveFolder } from '../src/project-save.ts';
 import { folderState } from '../src/project-status.ts';
 import { useSavedJob } from '../src/testing/project-fixture.ts';
-import { losingAnswers, unreachable } from '../src/testing/project-jobs.ts';
+import { changeJson, losingAnswers, unreachable } from '../src/testing/project-jobs.ts';
 
 const job = useSavedJob();
 
@@ -24,6 +26,41 @@ test('the original is added later, as often as you like, and makes no version', 
   assert.ok(state.status === 'known');
   assert.deepEqual([state.state.notKept.original, state.state.headVersion], ['kept', 1]);
   const copy = join(job.scratch, 'copy.pptx');
+  await getOriginal(job.services, LOCAL_PRINCIPAL, { projectId: job.first.projectId, destinationPath: copy });
+  assert.deepEqual(await readFile(copy), await readFile(job.originalPath));
+});
+
+test('a deck from another PowerPoint file has no original until that file is added', async () => {
+  await add(job.originalPath);
+  const earlierDeck = await readFile(join(job.folder, 'deck.json'));
+  const other = await writeOriginal(job.scratch, 'charts.pptx');
+  await changeJson(join(job.folder, 'deck.json'), (deck) => { deck.source = other.source; });
+  const stateOf = async () => {
+    const result = await folderState(job.services, LOCAL_PRINCIPAL, job.folder);
+    assert.ok(result.status === 'known');
+    return result.state.notKept.original;
+  };
+  assert.equal(await stateOf(), 'not_kept');
+  const saved = await saveFolder(job.services, LOCAL_PRINCIPAL, job.folder);
+  assert.ok(saved.status === 'saved');
+  assert.equal(saved.notKept.original, 'not_kept');
+  await add(other.original.sourcePath);
+  assert.equal(await stateOf(), 'kept');
+
+  await writeFile(join(job.folder, 'deck.json'), earlierDeck);
+  const goneBack = await saveFolder(job.services, LOCAL_PRINCIPAL, job.folder);
+  assert.ok(goneBack.status === 'saved');
+  assert.equal(goneBack.notKept.original, 'kept');
+});
+
+test('an original whose stored file is missing is not kept, until it is added again', async () => {
+  await add(job.originalPath);
+  await rm(join(job.scratch, 'store'), { recursive: true });
+  const before = await folderState(job.services, LOCAL_PRINCIPAL, job.folder);
+  assert.ok(before.status === 'known');
+  assert.equal(before.state.notKept.original, 'not_kept');
+  assert.equal((await add(job.originalPath)).status, 'kept');
+  const copy = join(job.scratch, 'copy-2.pptx');
   await getOriginal(job.services, LOCAL_PRINCIPAL, { projectId: job.first.projectId, destinationPath: copy });
   assert.deepEqual(await readFile(copy), await readFile(job.originalPath));
 });

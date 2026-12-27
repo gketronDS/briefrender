@@ -25,7 +25,7 @@ async function run(argv: string[], options?: ConnectOptions): Promise<{ exitCode
   return { exitCode, stdout: readable(stdout), stderr: readable(stderr) };
 }
 
-const ORIGINAL_ADVICE = 'The original PowerPoint file is not kept; to add it, run: npm run cli -- project save JOB --original <deck.pptx>\n';
+const ORIGINAL_ADVICE = 'The original PowerPoint file of this deck is not kept; to add it, run: npm run cli -- project save JOB --original <deck.pptx>\n';
 
 test('create says what was made, and what is not kept', async () => {
   await rm(join(job.folder, 'project.json'));

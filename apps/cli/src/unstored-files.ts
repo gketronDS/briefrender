@@ -55,6 +55,6 @@ export interface NotKept {
   original: OriginalState;
 }
 
-export async function whatIsNotKept(folder: string, job: { deckJson: unknown; planJson: unknown | null }, hasOriginal: boolean): Promise<NotKept> {
-  return { files: await unstoredFiles(folder, job.planJson), original: originalState(job.deckJson, hasOriginal) };
+export async function whatIsNotKept(folder: string, job: { planJson: unknown | null }, original: OriginalState): Promise<NotKept> {
+  return { files: await unstoredFiles(folder, job.planJson), original };
 }

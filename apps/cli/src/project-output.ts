@@ -68,7 +68,7 @@ export function notKeptLines(notKept: NotKept, folder: string): string[] {
 }
 
 export function originalAdvice(folder: string): string {
-  return `The original PowerPoint file is not kept; to add it, run: npm run cli -- project save ${shellWord(folder)} --original <deck.pptx>`;
+  return `The original PowerPoint file of this deck is not kept; to add it, run: npm run cli -- project save ${shellWord(folder)} --original <deck.pptx>`;
 }
 
 // A word of a command that the person may copy into a terminal.

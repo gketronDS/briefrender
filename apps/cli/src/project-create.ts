@@ -3,7 +3,6 @@ import { basename, resolve } from 'node:path';
 import type { Principal } from '../../../packages/server/src/ports.ts';
 import { createProject } from '../../../packages/server/src/projects/create-project.ts';
 import { openProject } from '../../../packages/server/src/projects/open-project.ts';
-import type { OpenedProject } from '../../../packages/server/src/projects/open-project.ts';
 import type { ProjectServices } from '../../../packages/server/src/projects/project-services.ts';
 import type { VersionRef } from '../../../packages/server/src/projects/version-ref.ts';
 import { prepareFolder } from './project-folder.ts';
@@ -13,8 +12,9 @@ import { reportOutcome, withJobFolder } from './project-outcome.ts';
 import type { NotKnown } from './project-outcome.ts';
 import { refusalForError, refused } from './project-refusal.ts';
 import type { Refused } from './project-refusal.ts';
-import { whatIsNotKept } from './unstored-files.ts';
-import type { NotKept } from './unstored-files.ts';
+import { readOriginalState } from './stored-files.ts';
+import { originalState, whatIsNotKept } from './unstored-files.ts';
+import type { NotKept, OriginalState } from './unstored-files.ts';
 
 export interface CreatedProject {
   status: 'created';
@@ -68,22 +68,25 @@ async function createFromLockedFolder(services: ProjectServices, principal: Prin
     return outcome;
   }
   const { projectId, versionNumber, versionId } = outcome.value;
-  const newest = outcome.replayed ? await readNewest(services, principal, projectId) : null;
+  const newest = outcome.replayed ? await readNewest(services, principal, projectId, job.deckJson) : null;
   return {
     status: 'created',
     version: outcome.value,
     alreadyAtVersion: outcome.replayed ? (newest?.headVersion ?? versionNumber) : null,
-    notKept: await whatIsNotKept(folder, job, newest?.hasOriginal ?? original !== null),
+    notKept: await whatIsNotKept(folder, job, newest?.original ?? originalState(job.deckJson, original !== null)),
     // The version this folder really holds, also when the project has gone on since.
     linkProblem: await tryToLink(folder, { projectId, versionNumber, versionId, pending: null }),
   };
 }
 
 // The project is saved by now, so a failure here must not be told as a failed save.
-async function readNewest(services: ProjectServices, principal: Principal, projectId: string): Promise<OpenedProject | null> {
+async function readNewest(
+  services: ProjectServices, principal: Principal, projectId: string, deckJson: unknown,
+): Promise<{ headVersion: number; original: OriginalState } | null> {
   try {
     const opened = await openProject(services, principal, { projectId });
-    return opened.status === 'opened' ? opened.project : null;
+    const original = await readOriginalState(services, principal, projectId, deckJson);
+    return opened.status === 'opened' ? { headVersion: opened.project.headVersion, original } : null;
   } catch (error) {
     refusalForError(error); // Throws on what is a mistake in the program.
     return null;

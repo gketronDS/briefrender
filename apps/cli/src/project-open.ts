@@ -15,7 +15,7 @@ import { fileSystemError } from './plan-files.ts';
 import { writeProjectLink } from './project-link.ts';
 import { refusalForError, refused } from './project-refusal.ts';
 import type { Refused } from './project-refusal.ts';
-import { originalState } from './unstored-files.ts';
+import { readOriginalState } from './stored-files.ts';
 import type { OriginalState } from './unstored-files.ts';
 
 export interface OpenedFolder {
@@ -46,7 +46,7 @@ export async function openIntoFolder(
     if (refusal !== null) {
       return refusal;
     }
-    const original = originalState(JSON.parse(project.deckText), project.hasOriginal);
+    const original = await readOriginalState(services, principal, project.version.projectId, JSON.parse(project.deckText));
     return { status: 'opened', name: project.name, version: project.version, headVersion: project.headVersion, original };
   } catch (error) {
     return refusalForError(error);

@@ -11,6 +11,7 @@ import type { NotKnown } from './project-outcome.ts';
 import { refusalForError } from './project-refusal.ts';
 import type { Refused } from './project-refusal.ts';
 import { readLink } from './project-status.ts';
+import { storeMissingFiles } from './stored-files.ts';
 
 export async function readOriginal(path: string): Promise<OriginalFile | Refused> {
   const fileName = basename(path);
@@ -33,7 +34,14 @@ export async function addOriginal(
   }
   try {
     const outcome = reportOutcome(await keepOriginal(services, principal, { projectId: linked.link.projectId, original }));
-    return outcome.status === 'committed' ? { status: 'kept', fileName: original.fileName } : outcome;
+    if (outcome.status !== 'committed') {
+      return outcome;
+    }
+    // A repeated request copies nothing, and the stored file may have gone missing since.
+    if (outcome.replayed) {
+      await storeMissingFiles(services, principal, [original]);
+    }
+    return { status: 'kept', fileName: original.fileName };
   } catch (error) {
     return refusalForError(error);
   }

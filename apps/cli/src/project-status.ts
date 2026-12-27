@@ -13,6 +13,7 @@ import { folderProblem, withJobFolder } from './project-outcome.ts';
 import type { NotKnown } from './project-outcome.ts';
 import { refusalForError, refused } from './project-refusal.ts';
 import type { Refused } from './project-refusal.ts';
+import { readOriginalState } from './stored-files.ts';
 import { whatIsNotKept } from './unstored-files.ts';
 import type { NotKept } from './unstored-files.ts';
 
@@ -133,6 +134,8 @@ export async function compareWithProject(services: ProjectServices, principal: P
   if (prepared.planText !== project.planText) {
     changed.push('plan.json');
   }
-  const notKept = await whatIsNotKept(folder, job, project.hasOriginal);
+  // Of the deck in the folder, which may come from another PowerPoint file than the saved one.
+  const original = await readOriginalState(services, principal, projectId, job.deckJson);
+  const notKept = await whatIsNotKept(folder, job, original);
   return { status: 'compared', prepared, state: { projectId, projectName: project.name, versionNumber, headVersion: project.headVersion, changed, notKept } };
 }
