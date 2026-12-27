@@ -1,0 +1,46 @@
+// The PowerPoint file a deck was read from, and the check that it really is that file.
+import type { LocalFile } from './deck-files.ts';
+import { CANNOT_BE_STORED } from './names.ts';
+import { MAX_FILE_BYTES } from './prepare-version.ts';
+import { printable } from './refusals.ts';
+import type { ProjectRefusal, ProjectRefusalCode } from './refusals.ts';
+
+export type OriginalFile = LocalFile & {
+  // The name the person knows it by, given back when they download it.
+  fileName: string;
+};
+
+export type OriginalCheck = { status: 'accepted'; file: OriginalFile } | { status: 'refused'; refusal: ProjectRefusal };
+
+export const ORIGINAL_MEDIA_TYPE = 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
+const LONGEST_FILE_NAME = 255;
+
+// `deckText` is the saved text of a deck that was checked before. The deck names the hash of the
+// file it was read from, and that decides: a name or an ending proves nothing.
+export function checkOriginal(deckText: string, file: OriginalFile): OriginalCheck {
+  const shownName = printable(file.fileName);
+  if (!isUsableFileName(file.fileName)) {
+    return refused('invalid_name', `The file name ${shownName} cannot be saved: it must be a plain name of 1 to ${LONGEST_FILE_NAME} characters.`);
+  }
+  const { source } = JSON.parse(deckText) as { source: Record<string, unknown> };
+  if (source.format !== 'pptx') {
+    return refused('original_mismatch', 'This deck was not read from a PowerPoint file, so no original can be saved with it.');
+  }
+  if (source.sha256 !== file.sha256) {
+    return refused('original_mismatch', `The file ${shownName} is not the PowerPoint file this deck was read from, so it was not saved.`);
+  }
+  if (file.sizeBytes > MAX_FILE_BYTES) {
+    return refused('too_large', `The file ${shownName} is larger than 2 GB, so it cannot be saved.`);
+  }
+  // From its first bytes a .pptx looks like any zip file. The hash says which file it is.
+  return { status: 'accepted', file: { ...file, mediaType: ORIGINAL_MEDIA_TYPE } };
+}
+
+function isUsableFileName(name: string): boolean {
+  const isPath = name.includes('/') || name.includes('\\') || name === '.' || name === '..';
+  return name.trim() !== '' && [...name].length <= LONGEST_FILE_NAME && !isPath && !CANNOT_BE_STORED.test(name);
+}
+
+function refused(code: ProjectRefusalCode, message: string): OriginalCheck {
+  return { status: 'refused', refusal: { code, message } };
+}

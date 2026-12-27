@@ -16,6 +16,8 @@ export type ProjectRefusalCode =
   | 'unsafe_file_path'
   | 'file_missing'
   | 'file_changed'
+  | 'original_mismatch'
+  | 'original_not_found'
   | 'too_large'
   | 'too_many_files';
 
