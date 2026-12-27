@@ -6,15 +6,25 @@ Tracking is on by default, and it goes to a Langfuse server of your own: this ma
 
 ## Turn it off
 
-For one run, add `--no-tracking`:
+There is one place to choose, for the user signed in on this computer:
 
 ```
-npm run cli -- plan path/to/output-folder --stand-in --no-tracking
+npm run cli -- tracking off
+npm run cli -- tracking on
+npm run cli -- tracking status
 ```
 
-For good, set `BRIEFRENDER_TRACKING=off` in your environment. `0`, `false` and `no` mean the same, in capitals or not. `DO_NOT_TRACK=1`, which many programs share, works too.
+The choice is kept in a small settings file of your own, `~/.config/briefrender/settings.json` (or `briefrender/settings.json` in the folder that `XDG_CONFIG_HOME` names). `status` says what the choice is and where that file is.
 
-Turned off means that no Langfuse library is loaded, no connection is made and the other tracking settings are not even checked. If one setting says off and another says on, off wins. A value of `BRIEFRENDER_TRACKING` that is not understood stops the run with one sentence; it is never taken as on.
+The choice belongs to that one folder. A run started with another `HOME` or `XDG_CONFIG_HOME`, for example by cron or with `sudo`, looks in another folder and has a choice of its own; run `tracking status` in the same way to see which one it follows. Other users of the computer, and your other computers, have a choice of their own. A container has one too, and forgets it unless you keep that folder.
+
+Turned off means that no Langfuse library is loaded, no connection is made and the other tracking settings are not even checked. It stops the recording of runs you start from then on. It does not delete what was recorded earlier; you can do that on your Langfuse server.
+
+`DO_NOT_TRACK=1`, a signal many programs share, also turns tracking off while it is set, whatever the file says. `status` tells you when that is the reason. (`status` cannot see a variable that only the `plan` command gets, such as one in a file named with `--env-file`.)
+
+If the settings file is damaged or may not be read, the run stops before anything is sent, with one sentence that names the file and says what to do. It is never taken as on. Usually `tracking off` (or `on`) writes the file again. When its other settings cannot be read, a copy of the old file is kept beside it where the system allows it, named `settings.json.unusable-` and a random ending. The command names the copy, or says that none could be kept. Where writing it again cannot work, the sentence says what to change first: a link in the path that leads nowhere, a folder that may not be opened, or a folder in the file's place. Without a home folder (neither `HOME` nor `XDG_CONFIG_HOME` is set to a full path, or `XDG_CONFIG_HOME` is not set to one and the folder that `HOME` names does not exist) there is no choice to read, so a run that would be recorded stops as well. But when the folder that `XDG_CONFIG_HOME` names is missing (for example on a disk that is not connected), that counts as no choice made, so tracking is on.
+
+Earlier versions had a `--no-tracking` flag and a `BRIEFRENDER_TRACKING` variable. Both are gone. A run that still gets the flag, or that finds the variable while tracking is on, stops and names the command above. `status` says so too when it finds the variable.
 
 ## What is recorded
 
@@ -66,7 +76,7 @@ The folder `infra/langfuse` starts a Langfuse server on this machine with Docker
 The first line the run prints says where the trace goes and whether it carries text:
 
 ```
-Tracing this run to http://localhost:3000 (prompt and reply text are not included). To run without tracking, add --no-tracking or set BRIEFRENDER_TRACKING=off.
+Tracing this run to http://localhost:3000 (prompt and reply text are not included). To turn tracking off, run: npm run cli -- tracking off
 ```
 
 `docker compose down` in `infra/langfuse` stops the server and keeps the traces. `docker compose down --volumes` deletes them all. The databases keep the passwords of their first start, so if you want new ones, delete the volumes and both `.env` files together.
@@ -89,10 +99,11 @@ Create a project and API keys in it, then set the three `LANGFUSE_…` variables
 
 ## All the settings
 
+Whether runs are recorded at all is chosen with `npm run cli -- tracking on` or `off`, not here (see "Turn it off"). These variables say where a recorded run goes and what is in it.
+
 | Variable | Meaning |
 | --- | --- |
-| `BRIEFRENDER_TRACKING` | `off` turns tracking off. Unset means on. |
-| `DO_NOT_TRACK` | `1` turns tracking off. |
+| `DO_NOT_TRACK` | `1` turns tracking off while it is set. Shared with other programs. |
 | `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` | The project's keys. With neither set, nothing is recorded. |
 | `LANGFUSE_BASE_URL` | The address of your server. Unset means `http://localhost:3000`. |
 | `BRIEFRENDER_TRACE_CONTENT` | `1` also records the prompt and reply text. Any other value leaves it out. |
@@ -103,7 +114,7 @@ Create a project and API keys in it, then set the three `LANGFUSE_…` variables
 With no keys set, the run is not recorded and says so:
 
 ```
-Nothing is recorded about this run: no tracking server is set up. docs/tracing-with-langfuse.md shows how to set up your own. To turn tracking off, add --no-tracking or set BRIEFRENDER_TRACKING=off.
+Nothing is recorded about this run: no tracking server is set up. docs/tracing-with-langfuse.md shows how to set up your own. To turn tracking off, run: npm run cli -- tracking off
 ```
 
 A setup that was begun but cannot work is refused before anything is sent, with one sentence: one key without the other, a key with a space or an invisible character in it, an address that is not a plain `http://` or `https://` one, or an address in Langfuse's cloud.
