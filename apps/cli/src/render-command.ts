@@ -2,8 +2,9 @@
 // captions.vtt, captions.srt, video.mp4 and render-report.json in the same folder.
 // It reads the inputs, measures the pictures, compiles the manifest, writes it and the caption
 // files, exports the video with one FFmpeg run, and records how the video was made.
-// With a voice.json (from the voice command) the video also gets the narration's audio.
-// It never changes deck.json, plan.json or voice.json, and it makes no network call.
+// With a voice.json (from the voice command) the video also gets the narration's audio, and with
+// a presenter.json the faces recorded with that audio.
+// It never changes deck.json, plan.json, voice.json or presenter.json, and it makes no network call.
 import { randomBytes } from 'node:crypto';
 import { readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -13,6 +14,7 @@ import type { RenderManifest } from '../../../packages/contracts/src/render-mani
 import { DEFAULT_ENCODER_SETTINGS, OUTPUT_SIZES } from '../../../packages/render/src/ffmpeg/run-plan.ts';
 import type { OutputSizeName } from '../../../packages/render/src/ffmpeg/run-plan.ts';
 import { CAPTION_FONT_PATH } from '../../../packages/render/src/font-metrics.ts';
+import { presenterLeftOut } from '../../../packages/render/src/render-issues.ts';
 import { toSrt, toWebVtt } from '../../../packages/render/src/sidecars.ts';
 import { exportVideo } from '../../media-executor/src/ffmpeg-export.ts';
 import type { ExportResult } from '../../media-executor/src/ffmpeg-export.ts';
@@ -22,7 +24,7 @@ import type { VoiceEntry } from '../../media-executor/src/voice/voice-file.ts';
 import { damageWarning } from '../../media-executor/src/voice/voice-issues.ts';
 import type { CliIo } from './cli.ts';
 import { manifestSha256, manifestText, readJobManifest } from './job-manifest.ts';
-import type { VoiceNotes } from './job-manifest.ts';
+import type { JobManifest } from './job-manifest.ts';
 import { interruptedExitCode } from './plan-command.ts';
 import type { InterruptSignal, PlanEnvironment } from './plan-command.ts';
 
@@ -151,9 +153,28 @@ function audioReportJson(manifest: RenderManifest, maybeDamaged: VoiceEntry[]) {
   return { audio: { codec, sample_rate_hz, channels, bitrate_kbps, clip_count: clipCount, maybe_damaged_scenes: maybeDamaged.map((entry) => entry.scene_id) } };
 }
 
+function scenesWithFace(manifest: RenderManifest): string[] {
+  return manifest.scenes.filter((scene) => scene.presenter !== undefined).map((scene) => scene.id);
+}
+
+// The report's `presenter` key, only for a job with camera files.
+function presenterReportJson(manifest: RenderManifest, facelessSceneIds: string[]) {
+  const shownSceneIds = scenesWithFace(manifest);
+  if (shownSceneIds.length === 0 && facelessSceneIds.length === 0) {
+    return {};
+  }
+  return { presenter: { shown_scenes: shownSceneIds, left_out_scenes: facelessSceneIds } };
+}
+
 // The build record (D19): which FFmpeg, which settings, and what came out. The encoder settings
 // are the ones the export reports it used. Exported for its test.
-export function reportJson(manifest: RenderManifest, manifestDigest: string, exported: Extract<ExportResult, { status: 'exported' }>, maybeDamaged: VoiceEntry[] = []) {
+export function reportJson(
+  manifest: RenderManifest,
+  manifestDigest: string,
+  exported: Extract<ExportResult, { status: 'exported' }>,
+  maybeDamaged: VoiceEntry[] = [],
+  facelessSceneIds: string[] = [],
+) {
   const encoder = exported.encoder;
   return {
     format: 'briefrender-render-report/1',
@@ -173,6 +194,7 @@ export function reportJson(manifest: RenderManifest, manifestDigest: string, exp
     watermark: manifest.watermark?.text ?? null,
     cue_count: manifest.captions.cues.length,
     ...audioReportJson(manifest, maybeDamaged),
+    ...presenterReportJson(manifest, facelessSceneIds),
   };
 }
 
@@ -207,13 +229,13 @@ export interface RenderOptions {
 // Writes the manifest and the caption files, exports the video and writes the report. Gives the
 // exit code, or 'interrupted' when a signal stopped the export; the caller then says so.
 async function writeRender(
-  manifest: RenderManifest,
-  voice: VoiceNotes,
+  job: Extract<JobManifest, { status: 'ready' }>,
   args: RenderArguments,
   io: CliIo,
   tools: Partial<FfmpegTools> | undefined,
   signal: AbortSignal,
 ): Promise<number | 'interrupted'> {
+  const { manifest, voice, facelessSceneIds } = job;
   const folder = args.folder;
   // The manifest and the caption files are correct without a video, so they are written first
   // and stay when the export fails. A video and report from an earlier render would not match
@@ -239,6 +261,13 @@ async function writeRender(
   if (voice.sceneCount !== null) {
     io.stdout.write(`Voice: ${voice.sceneCount} scenes have audio\n`);
   }
+  const faceCount = scenesWithFace(manifest).length;
+  if (faceCount > 0) {
+    io.stdout.write(`Presenter: ${faceCount} scenes show the speaker's face\n`);
+  }
+  for (const sceneId of facelessSceneIds) {
+    io.stderr.write(`${presenterLeftOut(sceneId)}\n`);
+  }
   for (const note of voice.captionNotes) {
     io.stderr.write(`${note}\n`);
   }
@@ -258,7 +287,7 @@ async function writeRender(
   }
 
   try {
-    await writeFileAtomically(reportPath, jsonText(reportJson(manifest, manifestSha256(manifest), exported, voice.maybeDamaged)));
+    await writeFileAtomically(reportPath, jsonText(reportJson(manifest, manifestSha256(manifest), exported, voice.maybeDamaged, facelessSceneIds)));
   } catch (error) {
     const code = fileErrorCode(error);
     if (code === null) throw error;
@@ -301,7 +330,7 @@ export async function runRenderCommand(argv: string[], io: CliIo, options: Rende
   });
   let ending: number | 'interrupted';
   try {
-    ending = await writeRender(read.manifest, read.voice, args, io, options.tools, stopping.signal);
+    ending = await writeRender(read, args, io, options.tools, stopping.signal);
   } finally {
     stopListening?.();
   }
