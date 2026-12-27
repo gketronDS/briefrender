@@ -24,6 +24,14 @@ export interface Dataset {
 
 export type DatasetLoading = { status: 'loaded'; dataset: Dataset } | { status: 'refused'; problems: string[] };
 
+// The cases that this file has read and checked.
+const loadedCases = new WeakSet<EvaluationCase>();
+
+// False for a copy too: its text may have been changed.
+export function cameFromLoader(evaluationCase: EvaluationCase): boolean {
+  return loadedCases.has(evaluationCase);
+}
+
 type JsonFile<T> = { status: 'valid'; value: T } | { status: 'refused'; problems: string[] };
 
 export async function loadDataset(folder: string): Promise<DatasetLoading> {
@@ -44,10 +52,20 @@ export async function loadDataset(folder: string): Promise<DatasetLoading> {
       problems.push(`${fileName} is not a valid case: its id is ${quoted(caseFile.value.id)}, and it must be the file's name.`);
     } else {
       cases.push(caseFile.value);
+      // Frozen, so that a case still says what was checked when somebody uses it later.
+      deepFreeze(caseFile.value);
+      loadedCases.add(caseFile.value);
     }
   }
   problems.push(...familyProblems(cases));
   return problems.length > 0 ? { status: 'refused', problems } : { status: 'loaded', dataset: { manifest, cases } };
+}
+
+function deepFreeze(value: unknown): void {
+  if (typeof value === 'object' && value !== null) {
+    Object.freeze(value);
+    Object.values(value).forEach(deepFreeze);
+  }
 }
 
 async function readJsonFile<T>(folder: string, fileName: string, schema: z.ZodType<T>, maxBytes: number): Promise<JsonFile<T>> {

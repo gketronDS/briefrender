@@ -44,7 +44,9 @@ const phrase = text(80).refine((value) => /[\p{L}\p{N}]/u.test(value), 'must hol
 const version = z.number().int().min(1);
 
 const ProvenanceSchema = z.strictObject({
-  kind: z.enum(['made_up', 'anonymised']),
+  // 'public' is text that anyone may already read. The kind also decides whether a trace may
+  // hold the case's text (see text-permission.ts).
+  kind: z.enum(['made_up', 'public', 'anonymised']),
   // Where the content comes from, in a sentence.
   note: text(300),
   // Who may use it, and for what.
