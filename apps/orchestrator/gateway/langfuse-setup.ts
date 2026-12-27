@@ -226,13 +226,15 @@ let activeRun: LangfuseRun | null = null;
 // off or not set up. Tests pass an exporter that keeps the spans in memory; without one they are
 // sent to the server or saved in the storage that was decided on. `readRunFacts` is called only
 // once the libraries are loaded, because the plan command writes a file in it, and only a run
-// that is traced may leave one.
+// that is traced may leave one. Aborting `givenUp` means that nobody waits for the run any more: if
+// it has not started by then, it never does, and the result is null.
 export async function startTracing(
   decision: TracingDecision,
   exporter?: SpanExporter,
   readRunFacts?: () => Promise<RunFacts>,
+  givenUp?: AbortSignal,
 ): Promise<RunTracing | null> {
-  return startRun(decision, exporter, readRunFacts);
+  return startRun(decision, exporter, readRunFacts, givenUp);
 }
 
 // The same for an evaluation, whose cases are traced one by one. `sessionId` groups them. The
@@ -257,6 +259,7 @@ async function startRun(
   decision: TracingDecision,
   exporter?: SpanExporter,
   readRunFacts?: () => Promise<RunFacts | EvaluationFacts>,
+  givenUp?: AbortSignal,
 ): Promise<LangfuseRun | null> {
   if (decision.kind === 'off' || decision.kind === 'not-set-up') {
     return null;
@@ -268,6 +271,10 @@ async function startRun(
   await flushTracing();
   const [{ startLangfuseRun }, version] = await Promise.all([import('./langfuse-run.ts'), codeVersion()]);
   const runFacts = await readRunFacts?.();
+  // Another run may be active by now, and must not be replaced.
+  if (givenUp?.aborted) {
+    return null;
+  }
   activeRun = startLangfuseRun(decision, exporter, runFacts, version);
   return activeRun;
 }

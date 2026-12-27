@@ -142,6 +142,12 @@ function writeInterrupted(io: CliIo, command: string): void {
   io.stderr.write(`This ${command} is not recorded: it was interrupted after its own work was done.\n`);
 }
 
+// `silentStorage` is the address of the trace storage, when that is what did not answer.
+function writeTimeIsUp(io: CliIo, command: string, silentStorage: string | null): void {
+  const reason = silentStorage === null ? 'tracing did not start in time' : `the trace storage ${silentStorage} did not answer in time`;
+  io.stderr.write(`${printableSentence(`This ${command} is not recorded: ${reason}.`)}\n`);
+}
+
 async function recordOutcome<Name extends OutcomeName>(
   io: CliIo,
   tracing: OutcomeTracing,
@@ -177,9 +183,30 @@ export interface LateRecord {
   prepare: () => Promise<(run: RunTracing) => void>;
 }
 
+// How long a command waits, after its own work, until it can record something. A trace storage in a
+// network folder may never answer. Sending has a limit of its own (FLUSH_LIMIT_MS).
+const RECORDING_LIMIT_MS = 10_000;
+
+type EarlyEnd = 'interrupted' | 'time is up';
+
+// Ends the wait for a step that may go on by itself.
+class EndedEarly extends Error {
+  readonly reason: EarlyEnd;
+
+  constructor(reason: EarlyEnd) {
+    super(reason);
+    this.reason = reason;
+  }
+}
+
 // Records something about a command whose own work is done. A signal therefore ends only this extra
-// work, and the command keeps its exit code. Never throws.
-export async function recordAfterWork(io: CliIo, { decision, exporter, onInterrupt }: OutcomeTracing, record: LateRecord): Promise<void> {
+// work, and the command keeps its exit code. Never throws. Only tests give another limit.
+export async function recordAfterWork(
+  io: CliIo,
+  { decision, exporter, onInterrupt }: OutcomeTracing,
+  record: LateRecord,
+  limitMs = RECORDING_LIMIT_MS,
+): Promise<void> {
   const { command, adding, target } = record;
   if (decision.kind === 'refused') {
     writeRefusal(io, command, decision.refusal);
@@ -188,35 +215,56 @@ export async function recordAfterWork(io: CliIo, { decision, exporter, onInterru
   if (!isRecorded(decision)) {
     return;
   }
-  let stopListening: (() => void) | undefined;
-  const interrupted = new Promise<'interrupted'>((resolve) => {
-    stopListening = onInterrupt?.(() => resolve('interrupted'));
-  });
+  // Aborted on a signal or when the time is up. It also keeps a step that goes on by itself from
+  // starting a traced run later, when another recording may be using tracing.
+  const early = new AbortController();
+  const stopListening = onInterrupt?.(() => early.abort(new EndedEarly('interrupted')));
+  const timer = setTimeout(() => early.abort(new EndedEarly('time is up')), limitMs);
+  let isStorageChecked = false;
   try {
     // Before the facts are counted, because that uses up a render's number.
-    const storeRefusal = await Promise.race([findStoreRefusal(decision), interrupted]);
-    if (storeRefusal === 'interrupted') {
-      writeInterrupted(io, command);
-      return;
-    }
+    const storeRefusal = await unlessAborted(findStoreRefusal(decision), early.signal);
+    isStorageChecked = true;
     if (storeRefusal !== null) {
       writeRefusal(io, command, storeRefusal);
       return;
     }
-    const addTo = await record.prepare();
-    const run = await Promise.race([startTracing(decision, exporter, record.readRunFacts), interrupted]);
-    if (run === 'interrupted') {
-      writeInterrupted(io, command);
-      return;
-    }
+    const addTo = await unlessAborted(record.prepare(), early.signal);
+    const run = await unlessAborted(startTracing(decision, exporter, record.readRunFacts, early.signal), early.signal);
     if (run !== null) {
       addTo(run);
     }
     const place = decision.kind === 'on' ? `to ${target} at ${decision.settings.baseUrl}` : `for ${target}, to ${decision.store.address}`;
     io.stdout.write(`${printableSentence(`${adding} ${place}. ${OPT_OUT_HINT}`)}\n`);
-  } catch {
-    io.stderr.write(`This ${command} is not recorded: tracing could not be started.\n`);
+  } catch (error) {
+    if (!(error instanceof EndedEarly)) {
+      io.stderr.write(`This ${command} is not recorded: tracing could not be started.\n`);
+    } else if (error.reason === 'interrupted') {
+      writeInterrupted(io, command);
+    } else {
+      const silentStorage = decision.kind === 'save' && !isStorageChecked ? decision.store.address : null;
+      writeTimeIsUp(io, command, silentStorage);
+    }
   } finally {
+    clearTimeout(timer);
     stopListening?.();
+  }
+}
+
+// The result of `work`, or the signal's reason as an error as soon as it is aborted. `work` itself
+// cannot be stopped; what it still does is ignored.
+async function unlessAborted<Result>(work: Promise<Result>, signal: AbortSignal): Promise<Result> {
+  let stopWaiting = (): void => {};
+  const aborted = new Promise<never>((_resolve, reject) => {
+    stopWaiting = () => reject(signal.reason);
+  });
+  signal.addEventListener('abort', stopWaiting);
+  if (signal.aborted) {
+    stopWaiting();
+  }
+  try {
+    return await Promise.race([work, aborted]);
+  } finally {
+    signal.removeEventListener('abort', stopWaiting);
   }
 }

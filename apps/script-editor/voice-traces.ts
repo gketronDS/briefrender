@@ -32,9 +32,9 @@ export async function recordInTurn(terminal: CliIo, record: () => Promise<void>)
   }
 }
 
-// How long the end of an editor waits for its recordings: time for a turn, and the 10 seconds that
-// sending may take (FLUSH_LIMIT_MS). Recording has no limit of its own, and a trace storage in a
-// network folder may never answer.
+// How long the end of an editor waits for its recordings: the 10 seconds that recording may take
+// (outcome-recording.ts) and the 10 that sending may take (FLUSH_LIMIT_MS). With several videos and
+// a trace storage that does not answer, waiting for a turn can take longer than this.
 const TRACES_LIMIT_MS = 20_000;
 
 export async function waitForTraces(terminal: CliIo, tracesSent: Promise<unknown>, limitMs = TRACES_LIMIT_MS): Promise<void> {

@@ -19,13 +19,15 @@ import { draftScenes } from '../../orchestrator/director/draft-comparison.ts';
 import { planFingerprint } from '../../orchestrator/director/plan-fingerprint.ts';
 import { readInputDeck } from '../../orchestrator/director/testing/reference-runs.ts';
 import type { PlanTrace } from '../../orchestrator/gateway/langfuse-run.ts';
-import { flushTracing } from '../../orchestrator/gateway/langfuse-setup.ts';
+import { flushTracing, startTracing } from '../../orchestrator/gateway/langfuse-setup.ts';
+import type { TracingDecision } from '../../orchestrator/gateway/langfuse-setup.ts';
 import { MemoryTraceExporter } from '../../orchestrator/gateway/testing/memory-trace-exporter.ts';
 import { checkWithDeck } from './check-command.ts';
 import { runCli } from './cli.ts';
 import { DRAFT_FILE, RENDER_COUNT_FILE, readDraft, rememberDraft } from './draft-record.ts';
 import type { DraftRecord } from './draft-record.ts';
-import { checkFacts, resultFacts } from './outcome-recording.ts';
+import { checkFacts, recordAfterWork, resultFacts } from './outcome-recording.ts';
+import type { LateRecord } from './outcome-recording.ts';
 import type { PlanEnvironment } from './plan-command.ts';
 
 const MAIN = fileURLToPath(new URL('./main.ts', import.meta.url));
@@ -288,6 +290,68 @@ test('a signal while the libraries load ends the recording only', async () => {
   assert.deepEqual([checked.exitCode, checked.spans.length], [1, 0]);
   assert.equal(checked.stderr, 'This check is not recorded: it was interrupted after its own work was done.\n');
   assert.equal(listenerCount, 0);
+});
+
+const NEVER = new Promise<never>(() => {});
+const SHORT_LIMIT_MS = 50;
+
+// A trace storage whose drive answers when `checking` does.
+function savingTo(checking: Promise<void>): TracingDecision {
+  const refuse = () => Promise.reject(new Error('not used in this test'));
+  const store = { address: '/drive/traces', checkSetup: () => checking, put: refuse, list: refuse, get: refuse };
+  return { kind: 'save', store, includeContent: false };
+}
+
+async function recordWithin(limitMs: number, decision: TracingDecision, exporter: MemoryTraceExporter, changes: Partial<LateRecord>) {
+  let printed = '';
+  const stream = { write: (text: string) => (printed += text) };
+  const record: LateRecord = {
+    command: 'voice run',
+    adding: 'Adding the cost',
+    target: 'its trace',
+    readRunFacts: async () => PLAN_TRACE,
+    prepare: async () => () => {},
+    ...changes,
+  };
+  await recordAfterWork({ stdout: stream, stderr: stream }, { decision, exporter }, record, limitMs);
+  return printed;
+}
+
+test('a trace storage that does not answer is given up after a while, in one line', async () => {
+  let isPrepared = false;
+  const prepare = async () => {
+    isPrepared = true;
+    return () => {};
+  };
+  const printed = await recordWithin(SHORT_LIMIT_MS, savingTo(NEVER), new MemoryTraceExporter(), { prepare });
+  assert.equal(printed, 'This voice run is not recorded: the trace storage /drive/traces did not answer in time.\n');
+  // So no number is used up for a render that is not recorded.
+  assert.equal(isPrepared, false);
+});
+
+test('what follows the storage check is given up as well', async () => {
+  const slowParts: Partial<LateRecord>[] = [{ prepare: () => NEVER }, { readRunFacts: () => NEVER }];
+  for (const slowPart of slowParts) {
+    const printed = await recordWithin(SHORT_LIMIT_MS, savingTo(Promise.resolve()), new MemoryTraceExporter(), slowPart);
+    assert.equal(printed, 'This voice run is not recorded: tracing did not start in time.\n');
+  }
+});
+
+test('a recording that was given up does not take the place of the next one when it goes on after all', async () => {
+  const decision = savingTo(Promise.resolve());
+  let answerLate = (): void => {};
+  const lateFacts = new Promise<PlanTrace>((resolve) => (answerLate = () => resolve(PLAN_TRACE)));
+  // Loads the libraries first, so that the limit is spent on the facts.
+  await startTracing(decision, new MemoryTraceExporter(), async () => PLAN_TRACE);
+  await recordWithin(SHORT_LIMIT_MS, decision, new MemoryTraceExporter(), { readRunFacts: () => lateFacts });
+
+  const nextExporter = new MemoryTraceExporter();
+  const nextRun = await startTracing(decision, nextExporter, async () => PLAN_TRACE);
+  answerLate();
+  await new Promise((resolve) => setImmediate(resolve));
+  nextRun?.recordOutcome(PLAN_TRACE, 'briefrender.check', { plan_revision: 1 } as Parameters<NonNullable<typeof nextRun>['recordOutcome']>[2]);
+  assert.equal(await flushTracing(), null);
+  assert.equal(nextExporter.getFinishedSpans().length, 1);
 });
 
 // The real program, in a process of its own.
