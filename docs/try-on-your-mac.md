@@ -38,7 +38,7 @@ cd ~/briefrender-try
 node infra/langfuse/make-env.ts
 ```
 
-If you already did this in another folder, copy `infra/langfuse/.env` and `infra/langfuse/.env.cli` from there instead: the databases keep their first passwords. [Tracking of plan runs](tracing-with-langfuse.md#set-up-your-own-server) says how much memory and disk Langfuse wants and how to sign in.
+If you already did this in another folder, do not make new ones: copy `infra/langfuse/.env` and `infra/langfuse/.env.cli` from there: the databases keep their first passwords. [Tracking of plan runs](tracing-with-langfuse.md#set-up-your-own-server) says how much memory and disk Langfuse wants and how to sign in.
 
 ## On and off
 
@@ -52,7 +52,7 @@ npm run on
 This opens Docker if it is not running, starts Langfuse in it, and starts the page. It shows how that goes, and then prints:
 
 - the address of the page, normally <http://127.0.0.1:4180/>. Open it in your browser.
-- the address of Langfuse and the name to sign in with. The password it was set up with is then **on your clipboard**: paste it into the sign-in page. The password is never shown, and it replaces what you had copied before. If you changed the password in Langfuse itself, use the new one.
+- the address of Langfuse and the name to sign in with. As soon as Docker has started Langfuse, the password it was set up with is **on your clipboard**: paste it into the sign-in page. The password is never shown, and it replaces what you had copied before. If you changed the password in Langfuse itself, use the new one.
 
 Everything runs in the background, so you can close the window. To turn it all off, in any Terminal window:
 
@@ -63,11 +63,12 @@ npm run off
 
 The page finishes work that has begun; that can take minutes, and the command says so. Then Langfuse is stopped. All data is kept, and Docker itself stays open.
 
-- **To get the password again,** type `npm run on` again. It changes nothing that runs, and it tries Langfuse again if that did not work before.
+- **To get the password again,** type `npm run on` again. It changes nothing that runs, and it tries Langfuse again if that did not work before. That try is cut off after three minutes; `npm run off` and then `npm run on` gives a slow download all the time it needs.
 - **To watch new versions arrive:** `tail -f ~/briefrender.log`. Ctrl-C ends only the watching. This file has all that the page prints; `~/briefrender.log.1` is the one before it.
 - **Another videos folder, branch or port:** first `npm run off`, then `npm run on -- <videos folder> --branch <name> --port <n>`, with only the parts you need. Without them it is `~/briefrender-videos`, the two branches [below](#which-version-runs), and 4180.
 - The first start of Langfuse downloads it, which takes some minutes. The page does not wait for that, and it works without Docker and Langfuse. The last lines say what is not on, and why.
 - Nothing starts by itself after a restart of the Mac, except that Docker, once it is open, starts Langfuse again if you did not turn it off. Type `npm run on` again.
+- **If you started Langfuse before `npm run on` existed,** its containers still have an older setting: they come back when Docker restarts, even after `npm run off`. The first `npm run on` that starts Langfuse replaces them and keeps the data; from then on, off stays off.
 
 Langfuse is started from your own files in `~/briefrender-try`, not from the tried version, so a push does not change what runs in Docker. Your `git pull` does.
 
@@ -137,7 +138,15 @@ The page itself does change your video folder when you save, as always. A new ve
   npm run on
   ```
 
-- **It says that an older version of these commands started the page:** press Ctrl-C in the Terminal window where that page runs. `npm run off` can end only what this version or a later one started.
+  If npm says that the script `off` is missing, your version is from before it existed: end the page with the command in the next point instead, then go on with `git pull`.
+
+- **It says that an older version of these commands started the page:** `npm run off` cannot end that one, and the page stays on. Both commands print the command that does; in any Terminal window:
+
+  ```
+  kill $(lsof -t ~/briefrender-try/.git/briefrender-try/lock)
+  ```
+
+  It ends the program that holds this lock file, which is the old loop, and its page ends with it. If it is saving something, that is finished first. Then type `npm run on`.
 - **It says that your Git settings replace the address:** a setting such as `url.<address>.insteadOf` sends Git to another place. This shows only which files have such a setting:
 
   ```
