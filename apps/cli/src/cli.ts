@@ -112,7 +112,9 @@ function parseDecomposeArguments(argv: string[]): DecomposeArguments | null {
 
 // A Node file-system error: it has a `code` such as ENOENT and the `syscall` that failed.
 function isFileSystemError(error: unknown): error is NodeJS.ErrnoException {
-  return error instanceof Error && 'code' in error && typeof error.code === 'string' && 'syscall' in error && typeof error.syscall === 'string';
+  const hasCode = error instanceof Error && 'code' in error && typeof error.code === 'string';
+  const hasSyscall = error instanceof Error && 'syscall' in error && typeof error.syscall === 'string';
+  return hasCode && hasSyscall;
 }
 
 function describeSlideImages(slideImages: SlideImagesResult): string {
@@ -122,6 +124,7 @@ function describeSlideImages(slideImages: SlideImagesResult): string {
   if (slideImages.status === 'skipped') {
     return 'Slide images: skipped';
   }
+  // The detail can quote a program's stderr, which may repeat text from the deck.
   return `Slide images: unavailable (${slideImages.reason}): ${printableSentence(slideImages.detail)}`;
 }
 
@@ -193,6 +196,7 @@ export async function runCli(argv: string[], io: CliIo, planEnvironment?: PlanEn
     await writeFileAtomically(deckJsonPath, JSON.stringify(result.deck, null, 2) + '\n');
   } catch (error) {
     if (error instanceof DeckReadError) {
+      // The message can quote the deck (a zip entry name, an attribute value).
       io.stderr.write(`Cannot read deck: ${printableSentence(error.message)}\n`);
       return EXIT_FAILED;
     }
@@ -212,6 +216,7 @@ export async function runCli(argv: string[], io: CliIo, planEnvironment?: PlanEn
     const shapeWord = leftOut.length === 1 ? 'shape' : 'shapes';
     io.stdout.write(`Skipped ${leftOut.length} ${shapeWord}:\n`);
     for (const shape of leftOut) {
+      // A skip reason can quote the deck, for example a placeholder type.
       io.stdout.write(`  ${printableSentence(shape.reason)}\n`);
     }
   }
