@@ -20,6 +20,7 @@ const refusals: [name: string, change: (sourceCase: SourceCase) => void, expecte
   ['a required claim without evidence', (item) => void (item.claims.required[0]!.evidence = []), /claims\.required\.0\.evidence/],
   ['no required claim', (item) => void (item.claims.required = []), /claims\.required/],
   ['no prohibited claim', (item) => void (item.claims.prohibited = []), /claims\.prohibited/],
+  ['ambiguous words without words', (item) => void (item.claims.ambiguous_words[0]!.words = []), /claims\.ambiguous_words/],
   ['two sources with one name', (item) => void (item.input.sources[1]!.id = 'changelog'), /two sources are called "changelog"/],
   ['a path from the top of the disk', (item) => void (item.input.sources[0]!.path = '/etc/hosts'), /inside the sources folder/],
   ['a path with a backslash', (item) => void (item.input.sources[0]!.path = 'a\\b'), /inside the sources folder/],

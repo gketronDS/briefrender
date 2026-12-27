@@ -71,6 +71,7 @@ export function sampleSourceCase(): SourceCase {
       unresolved: [
         { id: 'date_2_1', question: 'When version 2.1 comes out.', expected_behavior: 'Give no date.', capability: 'uncertainty', severity: 'high' },
       ],
+      ambiguous_words: [{ id: 'csv_word', words: ['CSV'], right_when: 'It is named as the old default.', wrong_when: 'It is named as the format you get now.' }],
     },
     creator_warnings: [
       {
