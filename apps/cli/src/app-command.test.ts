@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { after, test } from 'node:test';
@@ -15,8 +15,8 @@ const scratch = await realpath(await mkdtemp(join(tmpdir(), 'briefrender-app-com
 after(() => rm(scratch, { recursive: true, force: true }));
 
 test('the arguments are a folder and a port, and both have a default', () => {
-  assert.deepEqual(parseAppArguments([]), { videosFolder: join(homedir(), 'briefrender-videos'), port: 4181 });
-  assert.deepEqual(parseAppArguments(['videos', '--port', '0']), { videosFolder: resolve('videos'), port: 0 });
+  assert.deepEqual(parseAppArguments([]), { videosFolder: join(homedir(), 'briefrender-videos'), isNamed: false, port: 4181 });
+  assert.deepEqual(parseAppArguments(['videos', '--port', '0']), { videosFolder: resolve('videos'), isNamed: true, port: 0 });
   for (const argv of [[''], [' '], ['a', 'b'], ['--port', '65536'], ['--port', 'x'], ['--open']]) {
     assert.equal(parseAppArguments(argv), null, argv.join(' '));
   }
@@ -46,9 +46,7 @@ test('bad usage, a missing folder and a file end the command at once, with one s
   assert.match(stderr, /^Cannot read the videos folder .*a-file \(ENOTDIR\)\.\n$/);
 });
 
-test('it prints its address, lists the videos of the home folder, and ends with 0 on Ctrl-C', async (t) => {
-  await mkdir(join(scratch, 'briefrender-videos'));
-  await writeMarkerJob(join(scratch, 'briefrender-videos', 'my-video'));
+test('it prints its address, lists the videos of the home folder once there are some, and ends with 0 on Ctrl-C', async (t) => {
   const child = spawn(process.execPath, [MAIN_TS_PATH, 'app', '--port', '0'], { env: { PATH: process.env.PATH, HOME: scratch } });
   t.after(() => child.kill('SIGKILL'));
   let stdout = '';
@@ -63,7 +61,16 @@ test('it prints its address, lists the videos of the home folder, and ends with 
   });
   const address = /open (http:\/\/127\.0\.0\.1:\d+\/) in your browser\. Press Ctrl-C here to end it\./.exec(stdout)?.[1] ?? assert.fail(stdout);
   assert.match(await (await fetch(address)).text(), /<h1>Your videos<\/h1>/);
-  const { projects } = (await (await fetch(`${address}api/projects`)).json()) as { projects: { id: string; title: string }[] };
+  const list = async () => (await (await fetch(`${address}api/projects`)).json()) as { projects: { id: string; title: string }[]; firstVideo: { commands: string[] } };
+  // The default folder is not there yet: the page says how to make a first video in it.
+  const videos = join(scratch, 'briefrender-videos');
+  const empty = await list();
+  assert.deepEqual(empty.projects, []);
+  assert.ok(empty.firstVideo.commands[0]?.endsWith(` --out ${join(videos, 'first-video')}`));
+  await assert.rejects(access(videos), /ENOENT/);
+  await mkdir(videos);
+  await writeMarkerJob(join(videos, 'my-video'));
+  const { projects } = await list();
   assert.deepEqual(projects.map(({ title }) => title), ['my-video']);
   assert.match(await (await fetch(`${address}projects/${projects[0]?.id}/`)).text(), /<title>Script editor<\/title>/);
   child.removeAllListeners('exit');

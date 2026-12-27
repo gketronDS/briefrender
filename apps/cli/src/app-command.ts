@@ -28,6 +28,8 @@ const SAMPLE_BRIEF = 'apps/media-executor/src/brief-deck/samples/week-of-pull-re
 
 interface AppArguments {
   videosFolder: string;
+  // Whether the person named the folder. The default one need not be there yet.
+  isNamed: boolean;
   port: number;
 }
 
@@ -45,7 +47,7 @@ export function parseAppArguments(argv: string[]): AppArguments | null {
   if (parsed.positionals.length > 1 || videosFolder.trim() === '' || port === null) {
     return null;
   }
-  return { videosFolder: resolve(videosFolder), port };
+  return { videosFolder: resolve(videosFolder), isNamed: parsed.positionals.length === 1, port };
 }
 
 export function firstVideoAdvice(videosFolder: string): FirstVideoAdvice {
@@ -56,9 +58,9 @@ export function firstVideoAdvice(videosFolder: string): FirstVideoAdvice {
   };
 }
 
-async function openVideosFolder(videosFolder: string): Promise<ProjectStore | { problem: string }> {
+async function openVideosFolder({ videosFolder, isNamed }: AppArguments): Promise<ProjectStore | { problem: string }> {
   try {
-    const store = await createFolderProjects(videosFolder);
+    const store = await createFolderProjects(videosFolder, { mayBeMissing: !isNamed });
     // Listed once before the page is offered, so that a folder it cannot show is refused here.
     await store.list(LOCAL_PRINCIPAL);
     return store;
@@ -80,7 +82,7 @@ export async function runAppCommand(argv: string[], io: CliIo, environment: Plan
     io.stderr.write(`${APP_USAGE_LINE}\n`);
     return EXIT_USAGE;
   }
-  const store = await openVideosFolder(args.videosFolder);
+  const store = await openVideosFolder(args);
   if ('problem' in store) {
     io.stderr.write(`${store.problem}\n`);
     return EXIT_FAILED;

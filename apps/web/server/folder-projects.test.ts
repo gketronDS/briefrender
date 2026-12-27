@@ -212,4 +212,13 @@ test('a folder that is gone, or no folder of videos, is said in a sentence', asy
   await rm(root, { recursive: true });
   await assert.rejects(store.list(LOCAL_PRINCIPAL), (error) => error instanceof ProjectStoreProblem && /\(ENOENT\)/.test(error.message));
   await assert.rejects(createFolderProjects(root), /ENOENT/);
+
+  // The default folder: nothing is in it until someone makes it.
+  const patient = await createFolderProjects(root, { mayBeMissing: true });
+  assert.deepEqual(await patient.list(LOCAL_PRINCIPAL), []);
+  assert.equal(await patient.open(LOCAL_PRINCIPAL, '0'.repeat(32)), null);
+  await cp(markerJob, join(root, 'made-later'), { recursive: true });
+  const [made] = await patient.list(LOCAL_PRINCIPAL);
+  assert.equal(made?.title, 'made-later');
+  assert.deepEqual(await patient.open(LOCAL_PRINCIPAL, made?.id ?? ''), { folder: join(root, 'made-later') });
 });

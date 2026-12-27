@@ -1,6 +1,6 @@
 // The videos in a folder on this computer: each direct subfolder with a deck.json or a plan.json is
-// one. Links are not followed, not even inside the folder: they could lead out of it, or show one
-// video twice.
+// one. A subfolder that is a link is left out, wherever it leads: it could lead out of the folder, or
+// show one video twice. An editor that is already open does not ask here again before each change.
 import { createHash } from 'node:crypto';
 import { lstat, opendir, realpath, stat } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -152,6 +152,10 @@ function newestFirst(one: VideoFolder, other: VideoFolder): number {
   return difference === 0 ? one.name.localeCompare(other.name, 'en') : difference;
 }
 
+function cannotRead(videosFolder: string, code: string): ProjectStoreProblem {
+  return new ProjectStoreProblem(`Cannot read the videos folder ${printableSentence(videosFolder)} (${code}).`);
+}
+
 async function subfolderNames(root: string): Promise<string[]> {
   const names: string[] = [];
   let entryCount = 0;
@@ -169,16 +173,42 @@ async function subfolderNames(root: string): Promise<string[]> {
   } catch (error) {
     const code = fileSystemError(error)?.code;
     if (code === undefined) throw error;
-    throw new ProjectStoreProblem(`Cannot read the videos folder ${printableSentence(root)} (${code}).`);
+    throw cannotRead(root, code);
   }
   return names;
 }
 
-// Throws the error of the file system when there is no such folder.
-export async function createFolderProjects(videosFolder: string): Promise<ProjectStore> {
-  const root = await realpath(videosFolder);
+export interface FolderProjectsOptions {
+  // A missing folder then counts as an empty one, until someone makes it.
+  mayBeMissing?: boolean;
+}
+
+// Throws the error of the file system when there is no such folder, unless it may be missing.
+export async function createFolderProjects(videosFolder: string, { mayBeMissing = false }: FolderProjectsOptions = {}): Promise<ProjectStore> {
+  if (!mayBeMissing) {
+    await realpath(videosFolder);
+  }
+
+  // Looked up each time, because the folder may be made while the app runs. Null while it is missing
+  // and may be.
+  async function findRoot(): Promise<string | null> {
+    try {
+      return await realpath(videosFolder);
+    } catch (error) {
+      const code = fileSystemError(error)?.code;
+      if (code === undefined) throw error;
+      if (code === 'ENOENT' && mayBeMissing) {
+        return null;
+      }
+      throw cannotRead(videosFolder, code);
+    }
+  }
 
   async function list(): Promise<ProjectSummary[]> {
+    const root = await findRoot();
+    if (root === null) {
+      return [];
+    }
     const names = await subfolderNames(root);
     const found = await Promise.all(names.map((name) => lookAt(root, name)));
     const videos = found.filter((video) => video !== null).sort(newestFirst);
@@ -196,6 +226,10 @@ export async function createFolderProjects(videosFolder: string): Promise<Projec
   // No path comes from the id: it only picks one of the folders that are there now. For whom it is
   // makes no difference here: whoever runs the app may read the folder.
   async function open(_principal: Principal, id: string): Promise<{ folder: string } | null> {
+    const root = await findRoot();
+    if (root === null) {
+      return null;
+    }
     const name = (await subfolderNames(root)).find((candidate) => idOf(candidate) === id);
     const video = name === undefined ? null : await lookAt(root, name);
     const canOpen = video !== null && video.hasPlan && video.problem === null;
