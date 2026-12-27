@@ -210,6 +210,7 @@ The Python reference is `aacc` `dev` at 6b93724. This step keeps its rules, cons
 - (h) Scenes are narrated several at a time (`narrationConcurrency`, default 4), and all are allowed to finish before a failure is reported. The reference narrates one after another and stops at the first failure.
 - (i) The reference's pinned-duration budget (`compute_scene_budgets`, the `target_duration` argument) is not ported. The reference's own production path never used it.
 - (j) Each stage has its own reply limit here (the table above: 256, 4096 and 2048 tokens), where the reference uses 4096 for every call. A reply cut off at its limit fails the run. The reference would keep a cut-off annotation sentence; a cut-off outline or narration reply fails there too, as invalid JSON.
+- (k) When the brief names a [viewer](docs/brief-to-deck.md), the outline and narration prompts end with words about who is watching and what they should be able to do afterwards. Without one nothing is added.
 
 ### Known reference quirks (step 2)
 

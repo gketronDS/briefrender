@@ -19,7 +19,7 @@ export function checkPlanInputs(deck: Deck, settings: PlanSettings): void {
   checkNarrationConcurrency(settings.narrationConcurrency);
   assertPromptSafeDeck(deck);
   if (readDeckViewer(deck).isUnreadable) {
-    throw new PlanError('invalid_deck', 'The viewer in deck.json cannot be read: it needs an audience (client, public or executive) and an outcome of at most 200 characters.');
+    throw new PlanError('invalid_deck', 'The viewer in deck.json cannot be read: it needs an audience (client, public or executive) and an outcome of one line and at most 200 characters, and nothing else.');
   }
 }
 
