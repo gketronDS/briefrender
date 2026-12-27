@@ -8,7 +8,7 @@
 // The Langfuse libraries are loaded only when a traced run starts, so an untraced command
 // neither runs their code nor waits for them to load.
 import type { SpanExporter } from '@opentelemetry/sdk-trace-node';
-import type { LangfuseRun, RunFacts, RunTracing } from './langfuse-run.ts';
+import type { EvaluationFacts, EvaluationTracing, LangfuseRun, RunFacts, RunTracing } from './langfuse-run.ts';
 
 type Environment = Readonly<Record<string, string | undefined>>;
 
@@ -178,6 +178,26 @@ export async function startTracing(
   exporter?: SpanExporter,
   runFacts?: RunFacts,
 ): Promise<RunTracing | null> {
+  return startRun(decision, exporter, runFacts);
+}
+
+// The same for an evaluation, whose cases are traced one by one. `sessionId` groups them. The
+// setting that records the text of plan runs is left behind here: each case decides for itself.
+export async function startEvaluationTracing(
+  decision: TracingDecision,
+  sessionId: string,
+  exporter?: SpanExporter,
+): Promise<EvaluationTracing | null> {
+  const withoutContent: TracingDecision =
+    decision.kind === 'on' ? { kind: 'on', settings: { ...decision.settings, includeContent: false } } : decision;
+  return startRun(withoutContent, exporter, { environment: 'evaluation', sessionId });
+}
+
+async function startRun(
+  decision: TracingDecision,
+  exporter?: SpanExporter,
+  runFacts?: RunFacts | EvaluationFacts,
+): Promise<LangfuseRun | null> {
   if (decision.kind === 'off' || decision.kind === 'not-set-up') {
     return null;
   }
