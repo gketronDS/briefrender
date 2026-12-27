@@ -1,5 +1,7 @@
 // Which subfolders are listed as videos, in which order, and with which words.
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { cp, mkdir, mkdtemp, readFile, rename, rm, symlink, truncate, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -142,13 +144,62 @@ test('links are not followed: neither a folder nor its files can lead out', asyn
   }
 });
 
-test('too much to read is not read: the video stays, without its length', async () => {
-  const root = await videosFolder(['huge', 'normal']);
-  await setChanged(join(root, 'normal'), 1);
-  // A file with a hole: it is long but takes no space.
+test('too much audio is not read: the video stays, without its length', async () => {
+  const root = await videosFolder(['much-audio', 'broken-too', 'normal']);
+  const quiet = { stdout: { write: () => true }, stderr: { write: () => true } };
+  for (const name of ['much-audio', 'broken-too']) {
+    assert.equal(await runCli(['voice', join(root, name), '--driver', 'silence'], quiet), 0);
+    const voice = JSON.parse(await readFile(join(root, name, 'voice.json'), 'utf8'));
+    // A file with a hole: it is long but takes no space.
+    await truncate(join(root, name, voice.scenes[0].file), 500_000_000);
+  }
+  await writeFile(join(root, 'broken-too', 'plan.json'), '{');
+  const listed = await (await createFolderProjects(root)).list();
+  const byTitle = Object.fromEntries(listed.map((project) => [project.title, project]));
+  assert.deepEqual([byTitle['much-audio']?.sceneCount, byTitle['much-audio']?.totalSeconds, byTitle['much-audio']?.problem], [3, null, null]);
+  assert.match(byTitle['broken-too']?.problem ?? '', /plan\.json is not a video plan/);
+  assert.ok((byTitle.normal?.totalSeconds ?? 0) > 0);
+});
+
+test('without a plan, the deck decides what is said', async () => {
+  const root = await videosFolder(['fine', 'broken', 'huge']);
+  for (const name of ['fine', 'broken', 'huge']) {
+    await rm(join(root, name, 'plan.json'));
+  }
+  await writeFile(join(root, 'broken', 'deck.json'), '{');
   await truncate(join(root, 'huge', 'deck.json'), 500_000_000);
   const listed = await (await createFolderProjects(root)).list();
-  assert.deepEqual(listed.map(({ title, sceneCount, problem }) => [title, sceneCount, problem]), [['huge', null, null], ['normal', 3, null]]);
+  const problems = Object.fromEntries(listed.map(({ title, problem }) => [title, problem]));
+  assert.match(problems.fine ?? '', /^No script yet/);
+  assert.match(problems.broken ?? '', /^Cannot read deck: deck\.json is not a deck/);
+  assert.equal(problems.huge, 'Cannot read deck: deck.json is larger than 100 MB');
+});
+
+test('folders that come and go while the list is read do not fail it', async (t) => {
+  const root = await videosFolder(['steady']);
+  for (let index = 0; index < 20; index += 1) {
+    await mkdir(join(root, `moving-${index}`));
+    await writeFile(join(root, `moving-${index}`, 'deck.json'), '{');
+  }
+  // A process of its own, so that it renames folders between any two steps of the list.
+  const renameForever = `
+    const { renameSync } = require('node:fs');
+    for (let index = 0; ; index = (index + 1) % 20) {
+      const folder = process.argv[1] + '/moving-' + index;
+      renameSync(folder, folder + '-away');
+      renameSync(folder + '-away', folder);
+      if (index === 0) process.stdout.write('.');
+    }`;
+  const mover = spawn(process.execPath, ['-e', renameForever, root], { stdio: ['ignore', 'pipe', 'inherit'] });
+  t.after(() => mover.kill('SIGKILL'));
+  await once(mover.stdout, 'data');
+  mover.stdout.resume();
+  const store = await createFolderProjects(root);
+  for (let round = 0; round < 100; round += 1) {
+    const listed = await store.list();
+    assert.ok(listed.some(({ title, problem }) => title === 'steady' && problem === null));
+  }
+  assert.equal(mover.exitCode, null);
 });
 
 test('a folder that is gone, or no folder of videos, is said in a sentence', async () => {

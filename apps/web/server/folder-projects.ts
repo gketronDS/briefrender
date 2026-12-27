@@ -6,28 +6,32 @@ import { lstat, opendir, realpath, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { printableSentence } from '../../../packages/contracts/src/printable-text.ts';
 import { isSafeRelativePath } from '../../../packages/render/src/compile-manifest.ts';
+import { readDeckFile } from '../../cli/src/edit-files.ts';
 import { fileSystemError } from '../../cli/src/plan-files.ts';
 import { resolveJobFile } from '../../media-executor/src/job-files.ts';
 import { readVoiceEntries, VOICE_FILE } from '../../media-executor/src/voice/voice-file.ts';
 import { readVideoLength } from '../../script-editor/script-view.ts';
+import { sentenceWithoutFolder } from './problem-sentence.ts';
 import { ProjectStoreProblem } from './project-store.ts';
 import type { ProjectStore, ProjectSummary } from './project-store.ts';
 import { shellWord } from './shell-word.ts';
 
 // Far more than anyone's videos, but few enough for someone who names a wrong folder.
 const MAX_ENTRIES = 2_000;
-// For one list, all videos together. The audio is read too, because it sets the length of a scene.
-const MAX_LIST_BYTES = 400_000_000;
+// For one list, all videos together. The audio is read because it sets the length of a scene. Each
+// deck and plan is read whatever this says: only so can the list tell which videos open.
+const MAX_LIST_AUDIO_BYTES = 400_000_000;
 
-type JobFile = { state: 'absent' } | { state: 'unusable' } | { state: 'usable'; bytes: number; changedAt: Date };
+type JobFile = { state: 'absent' } | { state: 'unusable' } | { state: 'usable'; changedAt: Date };
 
 interface VideoFolder {
   id: string;
   name: string;
   folder: string;
+  // The newest of deck.json, plan.json and voice.json.
   changedAt: Date | null;
-  // Of deck.json, plan.json and voice.json.
-  bytes: number;
+  hasPlan: boolean;
+  // What is known without reading a file.
   problem: string | null;
 }
 
@@ -36,19 +40,28 @@ function idOf(name: string): string {
   return createHash('sha256').update(name).digest('hex').slice(0, 32);
 }
 
+// Also when it is taken away, or its folder is, while it is being looked at.
+function stateAfter(error: unknown): JobFile {
+  const isGone = ['ENOENT', 'ENOTDIR'].includes(fileSystemError(error)?.code ?? '');
+  return { state: isGone ? 'absent' : 'unusable' };
+}
+
 async function findJobFile(realFolder: string, name: string): Promise<JobFile> {
   try {
     await lstat(join(realFolder, name));
   } catch (error) {
-    return { state: fileSystemError(error)?.code === 'ENOENT' ? 'absent' : 'unusable' };
+    return stateAfter(error);
   }
   // Also refuses a link that leads out, and a pipe, which would never end.
   const resolved = await resolveJobFile(realFolder, name);
   if (typeof resolved === 'string') {
     return { state: 'unusable' };
   }
-  const { size, mtime } = await stat(resolved.path);
-  return { state: 'usable', bytes: size, changedAt: mtime };
+  try {
+    return { state: 'usable', changedAt: (await stat(resolved.path)).mtime };
+  } catch (error) {
+    return stateAfter(error);
+  }
 }
 
 function noScriptYet(folder: string): string {
@@ -59,7 +72,7 @@ function noScriptYet(folder: string): string {
   return `No script yet. This command makes a free one:\nnpm run cli -- plan ${shellWord(folder)} --stand-in`;
 }
 
-function findProblem(folder: string, deck: JobFile, plan: JobFile): string | null {
+function findProblem(deck: JobFile, plan: JobFile): string | null {
   if (deck.state === 'absent') {
     return 'This video cannot be opened, because its deck.json is missing.';
   }
@@ -67,7 +80,7 @@ function findProblem(folder: string, deck: JobFile, plan: JobFile): string | nul
   if (deck.state === 'unusable' || plan.state === 'unusable') {
     return `This video cannot be opened, because its ${unusable} is not a readable file inside its folder.`;
   }
-  return plan.state === 'absent' ? noScriptYet(folder) : null;
+  return null;
 }
 
 // Null when the folder is no video.
@@ -86,16 +99,15 @@ async function lookAt(root: string, name: string): Promise<VideoFolder | null> {
     name,
     folder,
     changedAt: usable.length === 0 ? null : new Date(newest),
-    bytes: usable.reduce((sum, file) => sum + file.bytes, 0),
-    problem: findProblem(folder, deck, plan),
+    hasPlan: plan.state !== 'absent',
+    problem: findProblem(deck, plan),
   };
 }
 
-// How much has to be read for the length of the video.
-async function bytesToRead({ folder, bytes }: VideoFolder): Promise<number> {
+async function audioBytesOf(folder: string): Promise<number> {
   const voice = await readVoiceEntries(folder);
   const entries = voice !== null && 'entries' in voice ? voice.entries : [];
-  let total = bytes;
+  let total = 0;
   for (const { file } of entries.filter((entry) => isSafeRelativePath(entry.file))) {
     const found = await stat(join(folder, file)).catch(() => null);
     total += found?.size ?? 0;
@@ -114,14 +126,25 @@ function summaryOf(video: VideoFolder): ProjectSummary {
   };
 }
 
-async function withLength(video: VideoFolder): Promise<ProjectSummary> {
-  const length = await readVideoLength(video.folder);
-  if (!('problems' in length)) {
-    return { ...summaryOf(video), ...length };
+// Reads the video. `audioBytesLeft` is what the list may still read of all audio.
+async function readSummary(video: VideoFolder, audioBytesLeft: number): Promise<{ summary: ProjectSummary; audioBytesRead: number }> {
+  const summary = summaryOf(video);
+  const withProblem = (problem: string) => ({ summary: { ...summary, problem }, audioBytesRead: 0 });
+  if (video.problem !== null) {
+    return withProblem(video.problem);
   }
-  // The person sees which folder it is; its whole path would only hide the reason.
-  const reason = (length.problems[0] ?? '').replaceAll(`${video.folder}/`, '');
-  return { ...summaryOf(video), problem: printableSentence(reason) };
+  if (!video.hasPlan) {
+    // The plan command could do nothing with a broken deck.
+    const deck = await readDeckFile(video.folder);
+    return withProblem(deck.ok ? noScriptYet(video.folder) : sentenceWithoutFolder(deck.issue.message, video.folder));
+  }
+  const audioBytes = await audioBytesOf(video.folder);
+  const isAudioRead = audioBytes <= audioBytesLeft;
+  const length = await readVideoLength(video.folder, isAudioRead);
+  if ('problems' in length) {
+    return withProblem(sentenceWithoutFolder(length.problems[0] ?? '', video.folder));
+  }
+  return { summary: { ...summary, ...length }, audioBytesRead: isAudioRead ? audioBytes : 0 };
 }
 
 function newestFirst(one: VideoFolder, other: VideoFolder): number {
@@ -160,14 +183,12 @@ export async function createFolderProjects(videosFolder: string): Promise<Projec
     const found = await Promise.all(names.map((name) => lookAt(root, name)));
     const videos = found.filter((video) => video !== null).sort(newestFirst);
     const summaries: ProjectSummary[] = [];
-    let bytesLeft = MAX_LIST_BYTES;
+    let audioBytesLeft = MAX_LIST_AUDIO_BYTES;
     // One after another, so that only one deck is in memory at a time.
     for (const video of videos) {
-      const bytes = video.problem === null ? await bytesToRead(video) : 0;
-      // One that does not fit any more can still be opened; only its length is not known.
-      const isRead = video.problem === null && bytes <= bytesLeft;
-      bytesLeft -= isRead ? bytes : 0;
-      summaries.push(isRead ? await withLength(video) : summaryOf(video));
+      const { summary, audioBytesRead } = await readSummary(video, audioBytesLeft);
+      audioBytesLeft -= audioBytesRead;
+      summaries.push(summary);
     }
     return summaries;
   }
@@ -176,7 +197,8 @@ export async function createFolderProjects(videosFolder: string): Promise<Projec
   async function open(id: string): Promise<{ folder: string } | null> {
     const name = (await subfolderNames(root)).find((candidate) => idOf(candidate) === id);
     const video = name === undefined ? null : await lookAt(root, name);
-    return video === null || video.problem !== null ? null : { folder: video.folder };
+    const canOpen = video !== null && video.hasPlan && video.problem === null;
+    return canOpen ? { folder: video.folder } : null;
   }
 
   return { list, open };

@@ -107,17 +107,22 @@ function totalSeconds(lengths: SceneView['length'][]): number {
 
 export interface VideoLength {
   sceneCount: number;
-  totalSeconds: number;
+  // Null when the audio was not read: it decides how long a scene lasts.
+  totalSeconds: number | null;
 }
 
 // Only what a list of videos shows: the same length as in the view below, for a fraction of its
 // work. It finds the same problems, so a video that a list offers can also be opened.
-export async function readVideoLength(realFolder: string): Promise<VideoLength | { problems: string[] }> {
+// The audio is by far the most to read, so the caller says whether to.
+export async function readVideoLength(realFolder: string, isAudioRead: boolean): Promise<VideoLength | { problems: string[] }> {
   const read = await readDeckAndPlan(realFolder);
   if ('problems' in read) {
     return read;
   }
   const { scenes } = read.plan;
+  if (!isAudioRead) {
+    return { sceneCount: scenes.length, totalSeconds: null };
+  }
   // Nobody asks for the audio's addresses here, so this list of files is dropped again.
   const planAudio = await readPlanAudio(realFolder, read.plan, createJobFileList(realFolder, ''));
   const lengths: SceneView['length'][] = [];
