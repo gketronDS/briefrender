@@ -60,7 +60,7 @@ async function linkForReading(services: ProjectServices, principal: Principal, f
   return withJobFolder(folder, () => readSettledLink(services, principal, folder));
 }
 
-async function readLink(folder: string): Promise<LinkedFolder | Refused> {
+export async function readLink(folder: string): Promise<LinkedFolder | Refused> {
   const found = await readProjectLink(folder);
   if (found.status === 'none') {
     return refused('not_linked', 'This folder does not belong to a saved project yet. To save it, use project create.');

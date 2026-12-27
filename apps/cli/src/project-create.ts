@@ -4,11 +4,11 @@ import type { Principal } from '../../../packages/server/src/ports.ts';
 import { createProject } from '../../../packages/server/src/projects/create-project.ts';
 import { openProject } from '../../../packages/server/src/projects/open-project.ts';
 import type { OpenedProject } from '../../../packages/server/src/projects/open-project.ts';
-import type { OriginalFile } from '../../../packages/server/src/projects/original-file.ts';
 import type { ProjectServices } from '../../../packages/server/src/projects/project-services.ts';
 import type { VersionRef } from '../../../packages/server/src/projects/version-ref.ts';
-import { prepareFolder, readLocalFile } from './project-folder.ts';
+import { prepareFolder } from './project-folder.ts';
 import { readProjectLink, tryToLink } from './project-link.ts';
+import { readOriginal } from './project-original.ts';
 import { reportOutcome, withJobFolder } from './project-outcome.ts';
 import type { NotKnown } from './project-outcome.ts';
 import { refusalForError, refused } from './project-refusal.ts';
@@ -77,12 +77,6 @@ async function createFromLockedFolder(services: ProjectServices, principal: Prin
     // The version this folder really holds, also when the project has gone on since.
     linkProblem: await tryToLink(folder, { projectId, versionNumber, versionId, pending: null }),
   };
-}
-
-export async function readOriginal(path: string): Promise<OriginalFile | Refused> {
-  const fileName = basename(path);
-  const file = await readLocalFile(path, fileName);
-  return 'status' in file ? file : { ...file, fileName };
 }
 
 // The project is saved by now, so a failure here must not be told as a failed save.
