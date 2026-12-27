@@ -2,7 +2,13 @@
 // refusal with sentences to show.
 import type { CheckRequest, FreeVoiceRequest, PlayerReply, PresenterRequest, Refusal, SaveRequest, ScriptView, StartReply, TakeChoiceRequest, TakeClearRequest, TakeSavedReply, ViewReply, VoicePreviewReply, VoicePreviewRequest, VoiceRunView, VoiceSendRequest } from '../script-types.ts';
 
-let token = document.querySelector<HTMLMetaElement>('meta[name="script-token"]')?.content ?? '';
+// What the server wrote into the page.
+function pageSetting(name: string): string {
+  return document.querySelector<HTMLMetaElement>(`meta[name="${name}"]`)?.content ?? '';
+}
+let token = pageSetting('script-token');
+// Stands before every address of this video, because the web app serves several.
+const prefix = pageSetting('script-prefix');
 // The job folder of this page: that of the first view it got. It stays the same for as long as the
 // page is open, so nothing typed or recorded here can reach another folder.
 let pageJobId: string | null = null;
@@ -24,7 +30,7 @@ const NO_ANSWER_TO_TAKE = 'The editor does not answer. Was it ended in the termi
 async function ask<Reply>(path: string, options: RequestInit, sentence = NO_ANSWER): Promise<Reply | Refusal> {
   let response: Response;
   try {
-    response = await fetch(path, options);
+    response = await fetch(`${prefix}${path}`, options);
   } catch {
     return noAnswer(sentence);
   }
@@ -49,7 +55,7 @@ function change<Reply>(path: string, body: unknown, signal: AbortSignal | null =
 
 async function readTokenAgain(): Promise<void> {
   try {
-    const html = await (await fetch('/', { signal: AbortSignal.timeout(LONGEST_READ_MS) })).text();
+    const html = await (await fetch(`${prefix}/`, { signal: AbortSignal.timeout(LONGEST_READ_MS) })).text();
     token = /name="script-token" content="([0-9a-f]{64})"/.exec(html)?.[1] ?? token;
   } catch {
     // The refusal that the page already has is shown.

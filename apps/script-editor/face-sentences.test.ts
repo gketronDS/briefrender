@@ -6,15 +6,15 @@ import type { SceneView, TakeView } from './script-types.ts';
 
 const filmed: TakeView = { number: 2, url: '/files/2', seconds: 4, inUse: false, forTheseWords: true, origin: 'recorded', video: { url: '/files/v', width: 1280, height: 720 } };
 const voice: TakeView = { ...filmed, number: 1, video: null };
-const textsOf = (take: TakeView, face: SceneView['face'] = 'none', state: 'recorded' | 'outdated' = 'recorded', canRecord = true): string[] =>
-  useChoices({ canRecord, face, audio: { state } }, take).map(({ text }) => text);
+const textsOf = (take: TakeView, face: SceneView['face'] = 'none', isAudioOutdated = false, canRecord = true): string[] =>
+  useChoices({ canRecord, face, isAudioOutdated }, take).map(({ text }) => text);
 
 test('a take with a face can be used with it or for its voice only', () => {
   assert.deepEqual(textsOf(voice), ['Use this take']);
   assert.deepEqual(textsOf(filmed), ['Use with my face', 'Use voice only']);
-  assert.deepEqual(useChoices({ canRecord: true, face: 'none', audio: { state: 'none' } }, filmed).map(({ showFace }) => showFace), [true, false]);
+  assert.deepEqual(useChoices({ canRecord: true, face: 'none', isAudioOutdated: false }, filmed).map(({ showFace }) => showFace), [true, false]);
   assert.deepEqual(textsOf({ ...filmed, forTheseWords: false }), ['Use with my face although the words have changed', 'Use voice only although the words have changed']);
-  assert.deepEqual(textsOf(filmed, 'none', 'recorded', false), []);
+  assert.deepEqual(textsOf(filmed, 'none', false, false), []);
 });
 
 test('a take in use offers only what would change something', () => {
@@ -24,8 +24,8 @@ test('a take in use offers only what would change something', () => {
   // It was accepted for the other words already.
   assert.deepEqual(textsOf({ ...filmed, inUse: true, forTheseWords: false }, 'shown'), ['Use voice only']);
   // The words have changed since it was put in use: using it again accepts them.
-  assert.deepEqual(textsOf({ ...voice, inUse: true, forTheseWords: false }, 'none', 'outdated'), ['Use this take although the words have changed']);
-  assert.equal(textsOf({ ...filmed, inUse: true, forTheseWords: false }, 'shown', 'outdated').length, 2);
+  assert.deepEqual(textsOf({ ...voice, inUse: true, forTheseWords: false }, 'none', true), ['Use this take although the words have changed']);
+  assert.equal(textsOf({ ...filmed, inUse: true, forTheseWords: false }, 'shown', true).length, 2);
 });
 
 test('a scene says whether its face is shown, and why not', () => {

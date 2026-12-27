@@ -1,6 +1,7 @@
 // The takes of each scene, as the page lists them.
 import type { Scene, VideoPlan } from '../../packages/contracts/src/video-plan.ts';
 import { resolveJobFile } from '../media-executor/src/job-files.ts';
+import { hasOwnRecording } from '../media-executor/src/voice/own-recordings.ts';
 import { canNameFiles } from '../media-executor/src/voice/produce-voice.ts';
 import { isTakeOfOtherWords, readTakes } from '../media-executor/src/voice/takes.ts';
 import type { Take } from '../media-executor/src/voice/takes.ts';
@@ -24,6 +25,12 @@ async function usedRecording(realJobFolder: string, entry: VoiceEntry | undefine
   }
   const inspected = await inspectClip(realJobFolder, entry.scene_id, entry.file);
   return 'sha256' in inspected && inspected.sha256 === entry.sha256 ? entry.sha256 : null;
+}
+
+// Also when voice.json has other audio for the scene, such as silence: the next voice run would take
+// the recording that lies in voice/, so the page must offer to take it off.
+export async function usesRecording(realJobFolder: string, scene: Scene, plan: VideoPlan, entry: VoiceEntry | undefined): Promise<boolean> {
+  return entry?.driver === 'files' || (canNameFiles(scene, plan) && (await hasOwnRecording(realJobFolder, scene.id)));
 }
 
 export interface PlanTakes {

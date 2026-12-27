@@ -1,4 +1,4 @@
-// The takes of a scene in its Audio part: listen to each, put one in use, or stop using any.
+// The takes of a scene, under its audio: listen to each, put one in use, or stop using any.
 import type { SceneView, TakeView } from '../../script-types.ts';
 import { makeElement } from '../make-element.ts';
 import { faceSentence, useChoices } from './face-sentences.ts';
@@ -13,6 +13,22 @@ export interface TakeActions {
   stopUsingRecording(sceneId: string): void;
   // Why the faces chosen for the video cannot be used as they are, or null.
   faceProblem(): string | null;
+}
+
+// All that the list shows. The page builds it again only when something in here has changed.
+export interface TakeListView {
+  sceneId: string;
+  takes: TakeView[];
+  usesRecording: boolean;
+  canRecord: boolean;
+  isAudioOutdated: boolean;
+  face: SceneView['face'];
+  faceProblem: string | null;
+}
+
+export function takeListOf(scene: SceneView, faceProblem: string | null): TakeListView {
+  const { id, takes, usesRecording, canRecord, audio, face } = scene;
+  return { sceneId: id, takes, usesRecording, canRecord, isAudioOutdated: audio.state === 'outdated', face, faceProblem };
 }
 
 function describeTake(take: TakeView): string {
@@ -32,15 +48,15 @@ function describeTake(take: TakeView): string {
   return parts.join(', ');
 }
 
-function makeUseButton(scene: SceneView, take: TakeView, { text, showFace }: UseChoice, actions: TakeActions): HTMLButtonElement {
+function makeUseButton(view: TakeListView, take: TakeView, { text, showFace }: UseChoice, actions: TakeActions): HTMLButtonElement {
   const button = makeButton(text);
   // The text that is seen comes first, for a person who speaks to the computer.
   button.setAttribute('aria-label', `${text}: take ${take.number}`);
-  button.addEventListener('click', () => actions.useTake(scene.id, take.number, !take.forTheseWords, showFace));
+  button.addEventListener('click', () => actions.useTake(view.sceneId, take.number, !take.forTheseWords, showFace));
   return button;
 }
 
-function makeTake(scene: SceneView, take: TakeView, actions: TakeActions): HTMLElement {
+function makeTake(view: TakeListView, take: TakeView, actions: TakeActions): HTMLElement {
   const item = makeElement('li');
   const description = makeElement('p', take.inUse ? 'take-in-use' : '', describeTake(take));
   const player = makeTakePlayer(playableTake(take));
@@ -48,37 +64,39 @@ function makeTake(scene: SceneView, take: TakeView, actions: TakeActions): HTMLE
     description.textContent = `${describeTake(take)}. This browser cannot play the file.`;
   });
   const buttons = makeElement('div', 'take-buttons');
-  buttons.append(...useChoices(scene, take).map((choice) => makeUseButton(scene, take, choice, actions)));
+  buttons.append(...useChoices(view, take).map((choice) => makeUseButton(view, take, choice, actions)));
   item.append(description, player.root, buttons);
   return item;
 }
 
-function makeStopButton(scene: SceneView, actions: TakeActions): HTMLButtonElement {
+function makeStopButton(view: TakeListView, actions: TakeActions): HTMLButtonElement {
   const button = makeButton('Stop using my recording');
-  button.addEventListener('click', () => actions.stopUsingRecording(scene.id));
+  button.addEventListener('click', () => actions.stopUsingRecording(view.sceneId));
   return button;
 }
 
-// `isOpen`: whether the list was unfolded before the page was built again.
-export function makeTakeList(scene: SceneView, isOpen: boolean, actions: TakeActions): HTMLElement[] {
-  const parts: HTMLElement[] = [];
-  const aboutFace = faceSentence(scene, actions.faceProblem());
+// `isOpen`: whether the list was unfolded before it was built again.
+export function makeTakeList(view: TakeListView, isOpen: boolean, actions: TakeActions): HTMLElement {
+  const part = makeElement('div', 'take-part');
+  const aboutFace = faceSentence(view, view.faceProblem);
   if (aboutFace !== null) {
-    parts.push(makeElement('p', '', aboutFace));
+    part.append(makeElement('p', '', aboutFace));
   }
-  if (scene.usesRecording) {
-    parts.push(makeStopButton(scene, actions));
+  if (view.usesRecording) {
+    part.append(makeStopButton(view, actions));
   }
-  if (scene.takes.length === 0) {
-    return parts;
+  if (view.takes.length === 0) {
+    return part;
   }
   const list = makeElement('ul', 'takes');
-  list.append(...scene.takes.map((take) => makeTake(scene, take, actions)));
-  if (scene.takes.length === 1) {
-    return [...parts, list];
+  list.append(...view.takes.map((take) => makeTake(view, take, actions)));
+  if (view.takes.length === 1) {
+    part.append(list);
+    return part;
   }
   const folded = makeElement('details', 'take-list');
   folded.open = isOpen;
-  folded.append(makeElement('summary', '', `${scene.takes.length} takes`), list);
-  return [...parts, folded];
+  folded.append(makeElement('summary', '', `${view.takes.length} takes`), list);
+  part.append(folded);
+  return part;
 }

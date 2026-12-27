@@ -2,8 +2,11 @@
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
 
-// All that server-calls.ts takes from the browser besides fetch: the token in the page.
-Object.assign(globalThis, { document: { querySelector: () => null } });
+// All that server-calls.ts takes from the browser besides fetch: what the server wrote into the page.
+// This page is that of one video in the web app, so every address has to begin with its prefix.
+const PREFIX = '/projects/one';
+const querySelector = (selector: string) => (selector.includes('script-prefix') ? { content: PREFIX } : null);
+Object.assign(globalThis, { document: { querySelector } });
 const { readPlayer, readScript, saveScenes, sendTake, useTake } = await import('./page/server-calls.ts');
 const realFetch = globalThis.fetch;
 after(() => (globalThis.fetch = realFetch));
@@ -32,7 +35,7 @@ function startAgain(token: string): string[] {
   const paths: string[] = [];
   globalThis.fetch = async (address, options) => {
     paths.push(String(address));
-    if (address === '/') {
+    if (address === `${PREFIX}/`) {
       return new Response(`<meta name="script-token" content="${token}">`);
     }
     const isAllowed = tokenOf(options) === token;
@@ -44,28 +47,28 @@ function startAgain(token: string): string[] {
 test('a take is saved and used also after the editor was started again', async () => {
   const saving = startAgain('a'.repeat(64));
   assert.ok((await sendTake(upload)).ok);
-  assert.deepEqual(saving, ['/api/take', '/', '/api/take']);
+  assert.deepEqual(saving, ['/api/take', '/', '/api/take'].map((path) => PREFIX + path));
   const using = startAgain('b'.repeat(64));
   assert.ok((await useTake(choice)).ok);
-  assert.deepEqual(using, ['/api/take/use', '/', '/api/take/use']);
+  assert.deepEqual(using, ['/api/take/use', '/', '/api/take/use'].map((path) => PREFIX + path));
 });
 
 test('a refusal for any other reason is not sent again', async () => {
   const paths: string[] = [];
   globalThis.fetch = async (address) => {
     paths.push(String(address));
-    return address === '/' ? new Response('') : Response.json({ ok: false, reason: 'refused', messages: ['The disk is full.'] }, { status: 422 });
+    return address === `${PREFIX}/` ? new Response('') : Response.json({ ok: false, reason: 'refused', messages: ['The disk is full.'] }, { status: 422 });
   };
   const reply = await sendTake(upload);
   assert.deepEqual(reply, { ok: false, reason: 'refused', messages: ['The disk is full.'] });
-  assert.deepEqual(paths, ['/api/take', '/']);
+  assert.deepEqual(paths, ['/api/take', '/'].map((path) => PREFIX + path));
 });
 
 test('every change names the job folder that the page was opened with', async () => {
   const jobs: (string | null)[] = [];
   let jobId = 'first';
   globalThis.fetch = async (address, options) => {
-    if (address === '/api/script') {
+    if (address === `${PREFIX}/api/script`) {
       return Response.json({ ok: true, view: { jobId } });
     }
     jobs.push(new Headers(options?.headers).get('x-script-job'));

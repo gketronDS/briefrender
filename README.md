@@ -23,6 +23,10 @@ To run the same checks on your machine (install LibreOffice, poppler and FFmpeg 
 npm ci && npm run typecheck && npm run --if-present test:pipeline && npm run --if-present test:web && npm run test:demo
 ```
 
+## Run it on a server (prepared, not in use yet)
+
+[The app's Docker image](docs/app-image.md) holds the app and every program it needs. [Staging on AWS](docs/aws-staging.md) describes the Terraform files for a small server, a database, private storage and workers that exist only while they work. Nothing has been created with them yet. On your own computer you need neither.
+
 ## Replay the reviewed FAC-103 batch
 
 Use Node 22.18+ and run `npm ci`. Extract `preview.json` from [preview run 46117830674](https://github.com/gketronDS/briefrender/actions/runs/46117830674) and `results.json` from the [collected scorecard](https://github.com/gketronDS/briefrender/actions/runs/46752888175) for batch `msgbatch_01NacvSDPHcQoSYWbN2dQKPe`. The replay checks both files against their reviewed SHA-256 digests.
@@ -40,10 +44,26 @@ If you have no deck, write a brief instead: a JSON file of facts, each with its 
 ## Collect what a GitHub repository delivered (optional)
 
 ```
-npm run cli -- collect github <owner>/<repo> --out <folder> [--since <date>] [--until <date>] [--pulls <n,n,...>] [--sizes]
+npm run cli -- collect github <owner>/<repo> --out <folder> [--since <date>] [--until <date>] [--pulls <n,n,...>]
 ```
 
-This writes a repository's pull requests to `repository-evidence.json`, with the state of each: merged or not, and whether its checks passed. It only reads from GitHub. No other command reads the file yet. A public repository needs no token, but without one GitHub allows few requests. See [Collecting from GitHub](docs/collecting-from-github.md).
+This writes a repository's pull requests to `repository-evidence.json`, with the state of each: merged or not, whether its checks passed, and for a merged one whether it was released or reverted since. It only reads from GitHub. The next two sections use it: `draft` makes a brief from it, and `facts` compares a brief with it. A public repository needs no token, but without one GitHub allows few requests. See [Collecting from GitHub](docs/collecting-from-github.md).
+
+## Draft a client update from that record (optional)
+
+```
+npm run cli -- draft <folder> [--replace]
+```
+
+This turns the folder's `repository-evidence.json` into `brief.json`: what changed, what is not finished, and what the automatic checks said. Every point cites a fact from the record. It uses no model, no key and no network. The changes are named by their pull request titles, so read the brief, and change its words where a client would not understand them, before `brief` makes the slides. It does not write over a `brief.json` that you changed, unless you add `--replace`. See [A client update from a repository](docs/client-update.md).
+
+## Compare a brief's facts with that record (optional)
+
+```
+npm run cli -- facts <folder>
+```
+
+When `brief` and `collect` have both written into the folder, this compares the two: the facts in `deck.json`, what the brief says, with `repository-evidence.json`, what GitHub said. It prints a line for every fact and a result, and writes `facts-check.json`. It exits with 0 when at least one fact agrees or is consistent with the record, none differs, and every fact that cites a pull request agrees. That does not mean that every fact was confirmed: facts of other kinds that could not be compared are only counted, so read the result line. It uses no model, no key and no network, and it does not read the wording of a fact, only its source. See [Facts against the record](docs/facts-against-the-record.md).
 
 ## Decompose a deck (pipeline step 1)
 
@@ -168,7 +188,7 @@ A spending limit set in the Anthropic console is the final stop behind all of th
 
 ### Known differences from the reference (step 2)
 
-The Python reference is `aacc` `dev` at 6b93724. This step keeps its rules, constants and prompt text, except:
+The Python reference is `aacc` `dev` at 6b93724. This step keeps its rules, constants and prompt text (each prompt's first version; to change one, see [Changing a prompt](docs/changing-a-prompt.md)), except:
 
 - (a) No JSON-schema text is appended to prompts. Replies are requested as structured output (`output_config.format`, built from the reply's zod schema).
 - (b) The model is configurable per stage.
@@ -218,6 +238,26 @@ npm run cli -- script <folder> [--port <n>]
 
 This prints the address of a page on your own computer. The page shows each scene with its slide, words, sources, audio and fact check. You can change the words, save, check, practise with a teleprompter, record your own voice, and remake the voice; a paid voice first shows its highest cost and is sent only after a second click. See [the script editor](docs/script-editor.md).
 
+## Open all your videos in a browser (optional)
+
+```
+npm run cli -- app [<videos folder>] [--port <n>]
+```
+
+This prints the address of a page on your own computer, by default `http://127.0.0.1:4181/`. It lists the videos in the folder, by default `briefrender-videos` in your home folder, and opens each one in the script editor. See [the web app](docs/web-app.md).
+
+## Try new versions on your Mac (optional)
+
+```
+npm run on -- [<videos folder>] [--branch <name>] [--port <n>]
+npm run off
+npm run try -- <folder> [--branch <name>] [--port <n>]
+```
+
+`on` starts everything in the background: Langfuse in Docker, if you have set it up, and the page with your videos. `off` ends it and keeps the data. `try` runs the page alone, in the terminal. See [the steps](docs/try-on-your-mac.md).
+
+`on` and `try` keep the page at the newest version of `main` or of the branch fixes are pushed to: a pushed fix runs on your computer about 15 seconds later. With `--branch` they follow that branch alone. They run what is pushed without asking, so read [who can put code on your Mac this way](docs/try-on-your-mac.md#who-can-put-code-on-your-mac-this-way) first.
+
 ## Check the narration against the deck (optional)
 
 ```
@@ -266,7 +306,7 @@ A slide made from a brief has no picture. FFmpeg draws it from the instructions 
 
 Captions and the watermark use one committed font, Inter SemiBold (SIL Open Font License; see `packages/render/fonts/README.md`). There is no fallback font: drawn text with a character Inter lacks (an emoji, CJK) is refused, naming the characters (the first 10, then how many more). With `--no-burned-captions` the narration is not drawn, so it is not checked.
 
-You need FFmpeg 6.1 or later (`ffmpeg` and `ffprobe` on PATH) built with `libx264` and the filters `scale`, `pad`, `setsar`, `format`, `setparams`, `perspective`, `loop`, `settb`, `setpts`, `fps`, `trim`, `concat`, `drawbox`, `drawtext`, `color` and `overlay` (`sudo apt-get install ffmpeg`, or `brew install ffmpeg`). A video with sound also needs the `aac` encoder and the filters `anullsrc`, `aresample`, `aformat`, `asetpts`, `apad` and `atrim`. A video that shows the speaker's face also needs the filter `crop`. Nothing else is used in its place: a missing tool, encoder or filter, or an FFmpeg older than 6.1, is reported by name. The tests that export video need FFmpeg too, and fail with a plain sentence when it is absent.
+You need FFmpeg 6.1 or later (`ffmpeg` and `ffprobe` on PATH) built with `libx264` and the filters `scale`, `pad`, `setsar`, `format`, `setparams`, `perspective`, `loop`, `settb`, `setpts`, `fps`, `trim`, `concat`, `drawbox`, `drawtext`, `color` and `overlay` (`sudo apt-get install ffmpeg`; on a Mac `brew install ffmpeg@6` and [put it on your PATH](docs/try-on-your-mac.md#set-up-once), because plain `brew install ffmpeg` no longer has `drawtext`). A video with sound also needs the `aac` encoder and the filters `anullsrc`, `aresample`, `aformat`, `asetpts`, `apad` and `atrim`. A video that shows the speaker's face also needs the filter `crop`. Nothing else is used in its place: a missing tool, encoder or filter, or an FFmpeg older than 6.1, is reported by name. The tests that export video need FFmpeg too, and fail with a plain sentence when it is absent.
 
 FFmpeg and ffprobe are started with `PATH` as their only environment variable, so a provider key set for the `plan` step is not handed to a program that reads the slide pictures. On Linux a program run by the same user can still normally read it from `/proc` while the command runs, so this lowers the risk and does not remove it.
 

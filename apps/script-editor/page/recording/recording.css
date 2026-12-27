@@ -106,7 +106,7 @@
 .prompter-keys kbd { padding: 0 0.35rem; border: 1px solid var(--field-line); border-radius: 0.25rem; color: var(--text); font: inherit; }
 
 /* The button in a scene that opens the teleprompter. */
-.open-prompter { align-self: flex-start; min-height: 2.75rem; }
+.open-prompter { justify-self: start; }
 
 @media (max-width: 44rem) {
   .prompter-controls { padding: 0.4rem 0.6rem; }
@@ -148,16 +148,14 @@
 .recorder-buttons { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.5rem; }
 .prompter { --record: #b3171f; }
 
-/* The takes in the Audio part of a scene. */
-.takes { list-style: none; margin: 0.5rem 0 0; padding: 0; display: grid; gap: 0.8rem; }
-.takes p { margin-bottom: 0.2rem; }
+/* The takes under the audio of a scene. */
+.take-part { display: grid; gap: 0.5rem; justify-items: start; margin-top: 0.5rem; }
+.take-part:empty { display: none; }
+.takes, .take-list { width: 100%; }
+.takes { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.8rem; }
+.takes li { display: grid; gap: 0.4rem; justify-items: start; }
 .take-in-use { font-weight: 600; }
-.take-list { margin-top: 0.5rem; }
 .take-list summary { min-height: 2.75rem; align-content: center; cursor: pointer; }
-
-@media (prefers-color-scheme: dark) {
-  .prompter { --record: #ff9d9d; }
-}
 
 /* What the camera sees, beside the line that is read. The words make room for it, so it never covers
    them: on both sides in a wide window, where they then stay in the middle, below the camera. */
@@ -192,13 +190,16 @@
 
 /* A take with a face, played. It is no mirror: this is how others see it. */
 /* The sound stands beside the picture, or below it where there is no room. */
-.take-player { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 0.6rem; margin-bottom: 0.3rem; }
+.take-player { width: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 0.6rem; margin-bottom: 0.3rem; }
 .take-player audio { flex: 1 1 13rem; width: auto; min-width: 0; margin: 0; }
 .take-picture { width: 7rem; height: 7rem; object-fit: cover; border-radius: 0.3rem; background: var(--neutral-back); }
 .take-buttons { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.take-buttons:empty { display: none; }
 .recorder progress { width: 10rem; accent-color: var(--accent); }
 
 /* "Your face in the video" */
-.face-fields { display: flex; flex-wrap: wrap; align-items: end; gap: 0.6rem 1rem; margin-bottom: 0.6rem; }
-.face-fields > div { flex: 0 1 12rem; }
-.face-fields select { min-height: 2.5rem; }
+#face { display: grid; gap: 0.5rem; }
+/* Corner and size side by side, also in the narrowest inspector. */
+.face-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; justify-items: start; }
+.face-fields > div { width: 100%; }
+.face-fields button { grid-column: 1 / -1; }

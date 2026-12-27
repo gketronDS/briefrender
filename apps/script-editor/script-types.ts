@@ -94,6 +94,8 @@ export interface SceneView {
   id: string;
   // The id as it is shown: any text may stand in a file.
   shownId: string;
+  // The slide's title on one line. Null when the slide has no text.
+  title: string | null;
   slide: SlideView;
   slideText: string;
   narration: string;
@@ -107,7 +109,8 @@ export interface SceneView {
   plannedSeconds: number | null;
   sources: SourcesView;
   audio: AudioView;
-  // Whether voice.json names a recording of the person's own for this scene, usable or not.
+  // Whether voice.json names a recording of the person's own for this scene, usable or not, or a
+  // voice run would take one that lies in the folder.
   usesRecording: boolean;
   // Newest first.
   takes: TakeView[];

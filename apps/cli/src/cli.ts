@@ -15,10 +15,13 @@ import { DeckReadError, OutputLinkError } from '../../media-executor/src/errors.
 import { findOutsideLink, outsideLinkRefusal, writeFileAtomically } from '../../media-executor/src/job-files.ts';
 import { sniffDeckFormat } from '../../media-executor/src/sniff.ts';
 import type { SlideImagesResult } from '../../media-executor/src/slide-images.ts';
+import { APP_USAGE_LINE, runAppCommand } from './app-command.ts';
 import { BRIEF_USAGE_LINE, runBriefCommand } from './brief-command.ts';
 import { CHECK_USAGE_LINE, runCheckCommand } from './check-command.ts';
 import { COLLECT_USAGE_LINE, runCollectCommand } from './collect-command.ts';
+import { DRAFT_USAGE_LINE, runDraftCommand } from './draft-command.ts';
 import { EDIT_USAGE_LINE, runEditCommand } from './edit-command.ts';
+import { FACTS_USAGE_LINE, runFactsCommand } from './facts-command.ts';
 import { INSPECT_USAGE_LINE, runInspectCommand } from './inspect-command.ts';
 import { PLAN_USAGE_LINE } from './plan-arguments.ts';
 import { runPlanCommand } from './plan-command.ts';
@@ -39,14 +42,17 @@ const DECOMPOSE_USAGE_LINE = 'Usage: npm run cli -- decompose <deck.pptx> --out 
 // In the order a user meets the commands.
 const USAGE_LINES = [
   DECOMPOSE_USAGE_LINE,
-  BRIEF_USAGE_LINE,
   COLLECT_USAGE_LINE,
+  DRAFT_USAGE_LINE,
+  BRIEF_USAGE_LINE,
+  FACTS_USAGE_LINE,
   PLAN_USAGE_LINE,
   EDIT_USAGE_LINE,
   INSPECT_USAGE_LINE,
   CHECK_USAGE_LINE,
   VOICE_USAGE_LINE,
   SCRIPT_USAGE_LINE,
+  APP_USAGE_LINE,
   RENDER_USAGE_LINE,
   TRACKING_USAGE_LINE,
 ];
@@ -152,6 +158,10 @@ export async function runCli(argv: string[], io: CliIo, planEnvironment?: PlanEn
       return runBriefCommand(commandArguments, io);
     case 'collect':
       return runCollectCommand(commandArguments, io, environment);
+    case 'draft':
+      return runDraftCommand(commandArguments, io);
+    case 'facts':
+      return runFactsCommand(commandArguments, io);
     case 'plan':
       // The plan command reads its own name too.
       return runPlanCommand(argv, io, environment);
@@ -168,6 +178,8 @@ export async function runCli(argv: string[], io: CliIo, planEnvironment?: PlanEn
       });
     case 'script':
       return runScriptCommand(commandArguments, io, environment);
+    case 'app':
+      return runAppCommand(commandArguments, io, environment);
     case 'render':
       return runRenderCommand(commandArguments, io, { onInterrupt: environment.onInterrupt });
     case 'tracking':

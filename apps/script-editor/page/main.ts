@@ -3,7 +3,7 @@
 import type { Refusal, ScriptView, ViewReply } from '../script-types.ts';
 import { makeLeftoverText } from './leftover-text.ts';
 import { findElement, makeElement, showLines } from './make-element.ts';
-import { changesInPlan } from './plan-changes.ts';
+import { changesInPlan, otherWordsLines } from './plan-changes.ts';
 import { makePlayer } from './player/player.ts';
 import type { FaceLook } from './recording/face-look.ts';
 import { takeInUseSentence } from './recording/face-sentences.ts';
@@ -13,6 +13,7 @@ import { makeTeleprompter } from './recording/teleprompter.ts';
 import { makeSceneList } from './scene-list.ts';
 import { checkScenes, clearTake, isOfThisPage, readScript, readScriptSoon, savePresenter, saveScenes, useTake } from './server-calls.ts';
 import { makeVoicePanel } from './voice-panel.ts';
+import { makeWorkbench } from './workbench.ts';
 
 const saveButton = findElement('save', HTMLButtonElement);
 const checkButton = findElement('check', HTMLButtonElement);
@@ -23,10 +24,11 @@ const notes = findElement('notes', HTMLElement);
 const checkResult = findElement('check-result', HTMLElement);
 const conflict = findElement('conflict', HTMLElement);
 const leftoverText = makeLeftoverText(showButtons);
-const player = makePlayer();
 const teleprompter = makeTeleprompter(() => sceneList.toPractise());
-const sceneList = makeSceneList(showButtons, keepTextOfGoneScene, { openTeleprompter, useTake: putTakeInUse, stopUsingRecording, faceProblem: () => currentView?.presenter.problem ?? null });
+const sceneList = makeSceneList(showChangedText, keepTextOfGoneScene, { openTeleprompter, useTake: putTakeInUse, stopUsingRecording, faceProblem: () => currentView?.presenter.problem ?? null });
 const faceSetting = makeFaceSetting((look) => void saveFaceLook(look));
+const player = makePlayer((manifest, sceneId) => workbench.showPlace(manifest, sceneId));
+const workbench = makeWorkbench(sceneList, player.goToScene);
 
 // The plan this page was loaded with or last saved. Its revision and fingerprint go back with a
 // save, so a plan that someone else changed is never written over unseen.
@@ -34,10 +36,10 @@ let currentView: ScriptView | null = null;
 let isWorking = false;
 
 // showButtons leaves these alone. #approve spends money: voice-panel.ts turns it off, in a way that
-// still notices a press. Those of the player ask nothing of the server, and a voice run can last
-// minutes. The buttons of a dialog, and the one that opens the teleprompter, belong to
+// still notices a press. Those of the player and those that only show something ask nothing of the
+// server, and a voice run can last minutes. The buttons of a dialog, and the one that opens the teleprompter, belong to
 // page/recording: a person who is speaking must be able to stop also while work is going on.
-const BUTTONS_LEFT_ALONE = '#approve, #player button, dialog button, .open-prompter';
+const BUTTONS_LEFT_ALONE = '#approve, #player button, #strip button, #tools button, #inspector-close, #voice-back, dialog button, .open-prompter';
 
 const TEXT_WAS_MOVED = 'Some of your text is for a scene that is gone: it is at the top of the page.';
 
@@ -46,6 +48,16 @@ const TEXT_WAS_MOVED = 'Some of your text is for a scene that is gone: it is at 
 function openTeleprompter(sceneId: string, opener: HTMLElement): void {
   player.pause();
   teleprompter.open(sceneId, opener);
+}
+
+// Afterwards the page shows the scene that was read last, which need not be the one that was opened.
+function showLastRead(sceneId: string): void {
+  if (sceneList.isShown(sceneId)) {
+    return;
+  }
+  if (workbench.select(sceneId)) {
+    sceneList.focusTeleprompterButton(sceneId);
+  }
 }
 
 // ── What the page shows ──────────────────────────────────────────────────────
@@ -71,6 +83,11 @@ function showButtons(): void {
   voiceButton.disabled = currentView === null;
   voicePanel.showApproveButton();
   player.showUnsavedText(unsavedProblem() !== null);
+}
+
+function showChangedText(): void {
+  showButtons();
+  workbench.refresh();
 }
 
 function hideMessages(): void {
@@ -107,14 +124,26 @@ function showView(view: ScriptView): void {
   currentView = view;
   conflict.hidden = true;
   findElement('folder-name', HTMLElement).textContent = view.folderName;
+  findElement('project-name', HTMLElement).textContent = view.folderName;
   document.title = `${view.folderName} – script editor`;
   sceneList.show(view);
+  workbench.showPlan(view);
   teleprompter.planChanged();
   voicePanel.update(view);
   faceSetting.update(view);
   player.refresh();
   showLines(findElement('check-lines', HTMLElement), view.checkLines ?? []);
   checkResult.hidden = view.checkLines === null;
+  showOtherWords();
+}
+
+// The warning beside the text box is only in sight when its scene is selected, and the next save
+// replaces the words of someone else.
+function showOtherWords(): void {
+  const names = sceneList.unsavedBlocks().filter((block) => block.hidesOtherWords()).map((block) => block.name());
+  if (names.length > 0) {
+    showMessages('The plan has other words for scenes you changed', otherWordsLines(names));
+  }
 }
 
 function lengthSentence(view: ScriptView): string {
@@ -204,6 +233,9 @@ async function save(): Promise<void> {
     notes.hidden = reply.notes.length === 0;
     return showReply(reply, (saved) => `Saved. ${lengthSentence(saved)}`);
   });
+  if (!notes.hidden) {
+    notes.scrollIntoView({ block: 'nearest' });
+  }
 }
 
 async function check(): Promise<void> {
@@ -213,7 +245,14 @@ async function check(): Promise<void> {
     return;
   }
   const fingerprint = currentView?.fingerprint ?? '';
-  await work('Checking…', async () => showReply(await checkScenes({ base_fingerprint: fingerprint }), () => 'Checked. Read what was compared and what was not.'));
+  await work('Checking…', async () => {
+    const outcome = showReply(await checkScenes({ base_fingerprint: fingerprint }), () => 'Checked. Read what was compared and what was not.');
+    if (typeof outcome === 'string') {
+      // To the top: the sheet of a phone covers the lower part of the page.
+      checkResult.scrollIntoView({ block: 'start' });
+    }
+    return outcome;
+  });
 }
 
 // ── Recordings ───────────────────────────────────────────────────────────────
@@ -267,6 +306,8 @@ recordTakes(teleprompter, {
   say: (sentence) => (status.textContent = sentence),
 });
 
+teleprompter.listen({ closed: showLastRead });
+
 const voicePanel = makeVoicePanel({
   work,
   unsavedProblem,
@@ -274,6 +315,8 @@ const voicePanel = makeVoicePanel({
   fingerprint: () => currentView?.fingerprint ?? '',
   loadCurrentPlan,
   showConflict: () => (conflict.hidden = false),
+  showRefusal,
+  say: (sentence) => (status.textContent = sentence),
   reload: async () => {
     const before = currentView;
     const reply = await readScript();
@@ -291,7 +334,10 @@ const voicePanel = makeVoicePanel({
 
 saveButton.addEventListener('click', () => void save());
 checkButton.addEventListener('click', () => void check());
-voiceButton.addEventListener('click', () => voicePanel.goTo());
+voiceButton.addEventListener('click', () => {
+  workbench.openVoice();
+  voicePanel.goTo();
+});
 findElement('load-plan', HTMLButtonElement).addEventListener('click', () => void loadCurrentPlan());
 
 window.addEventListener('beforeunload', (event) => {

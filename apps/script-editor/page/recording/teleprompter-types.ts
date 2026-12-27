@@ -32,7 +32,8 @@ export interface TeleprompterListener {
   paused?(): void;
   resumed?(): void;
   ended?(scene: TeleprompterScene, end: RunEnd, spokenMs: number): void;
-  closed?(): void;
+  // `lastSceneId`: the scene that was on the screen.
+  closed?(lastSceneId: string): void;
 }
 
 // Asked before the teleprompter does something that a recorder may have to hold back. Without a

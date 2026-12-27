@@ -6,15 +6,15 @@ export interface UseChoice {
   showFace: boolean;
 }
 
-type SceneForChoices = Pick<SceneView, 'canRecord' | 'face'> & { audio: Pick<SceneView['audio'], 'state'> };
+type SceneForChoices = Pick<SceneView, 'canRecord' | 'face'> & { isAudioOutdated: boolean };
 
 // The buttons of a take: only those that would change something.
-export function useChoices({ canRecord, face, audio }: SceneForChoices, take: TakeView): UseChoice[] {
+export function useChoices({ canRecord, face, isAudioOutdated }: SceneForChoices, take: TakeView): UseChoice[] {
   if (!canRecord) {
     return [];
   }
   // A take in use that was made for earlier words can be used again: for the words as they are now.
-  const isUsedAlready = take.inUse && audio.state !== 'outdated';
+  const isUsedAlready = take.inUse && !isAudioOutdated;
   const ending = take.forTheseWords || isUsedAlready ? '' : ' although the words have changed';
   if (take.video === null) {
     return isUsedAlready ? [] : [{ text: `Use this take${ending}`, showFace: false }];

@@ -1,15 +1,16 @@
-// The section "Video": plays what `render` would make now, from the manifest and the job's own
+// The player: plays what `render` would make now, from the manifest and the job's own
 // pictures and clips, without making a video file. playback.ts decides what is shown and heard;
 // this file joins it to the page.
 import type { RenderManifest } from '../../../../packages/contracts/src/render-manifest.ts';
 import type { PlayerReply, PlayerVideo } from '../../script-types.ts';
 import { makeElement, showLines } from '../make-element.ts';
+import { clockText } from '../scene-times.ts';
 import { readPlayer } from '../server-calls.ts';
 import { paintFrame } from './frame-painter.ts';
 import { askForNewest } from './newest-answer.ts';
 import type { PlaybackState } from './playback-parts.ts';
 import { makePlayback } from './playback.ts';
-import { placeText, sceneIndexAt } from './player-clock.ts';
+import { lengthInSeconds, placeText, sceneIndexAt, secondsAt } from './player-clock.ts';
 import { makePlayerElements } from './player-elements.ts';
 import { loadSceneMedia } from './scene-media.ts';
 import { makeWebSound } from './web-sound.ts';
@@ -20,6 +21,8 @@ export interface Player {
   // Also when Play was pressed and nothing is heard yet.
   pause(): void;
   showUnsavedText(hasUnsavedText: boolean): void;
+  // Moves to the start of this scene. When the video does not have it, that waits for the next video.
+  goToScene(sceneId: string): void;
 }
 
 const MAX_SHOWN_REASONS = 5;
@@ -31,6 +34,11 @@ function setText(element: HTMLElement, text: string): void {
   if (element.textContent !== text) {
     element.textContent = text;
   }
+}
+
+function showNotes(list: HTMLElement, notes: string[]): void {
+  showLines(list, notes);
+  list.hidden = notes.length === 0;
 }
 
 function firstReasons(reasons: string[]): string[] {
@@ -55,7 +63,9 @@ function statusSentence(state: PlaybackState): string {
   return [state.soundProblem, state.faceProblem].filter((problem) => problem !== null).join(' ');
 }
 
-export function makePlayer(): Player {
+// `onPlace` gets the video on the page and the scene in the picture, or null twice without a video.
+// It is called for every frame.
+export function makePlayer(onPlace: (manifest: RenderManifest | null, sceneId: string | null) => void): Player {
   const parts = makePlayerElements();
   const { canvas, slider } = parts;
   const context = canvas.getContext('2d', { alpha: false });
@@ -71,6 +81,8 @@ export function makePlayer(): Player {
     onChange: () => showState(playback.state()),
   });
   let isFollowing = false;
+  // A scene the person chose while there was no video that has it.
+  let awaitedSceneId: string | null = null;
 
   // Follows the clock for as long as it plays.
   function follow(): void {
@@ -94,6 +106,7 @@ export function makePlayer(): Player {
   function showState(state: PlaybackState): void {
     parts.stage.hidden = state.video === null;
     if (state.video === null) {
+      onPlace(null, null);
       return;
     }
     const { manifest } = state.video;
@@ -103,13 +116,16 @@ export function makePlayer(): Player {
     if (slider.getAttribute('aria-valuetext') !== text) {
       slider.setAttribute('aria-valuetext', text);
     }
-    setText(parts.place, text);
+    setText(parts.place, `${clockText(secondsAt(manifest, state.frame))} / ${clockText(lengthInSeconds(manifest))}`);
     setText(parts.playButton, state.isPlaying ? 'Pause' : 'Play');
+    parts.playButton.classList.toggle('is-playing', state.isPlaying);
     // Not `disabled`: the button would lose the focus of a person who uses the keyboard.
-    const isLastScene = sceneIndexAt(manifest, state.frame) === manifest.scenes.length - 1;
+    const sceneIndex = sceneIndexAt(manifest, state.frame);
+    const isLastScene = sceneIndex === manifest.scenes.length - 1;
     parts.nextButton.setAttribute('aria-disabled', String(isLastScene));
     parts.previousButton.setAttribute('aria-disabled', String(state.frame === 0));
     setText(parts.status, statusSentence(state));
+    onPlace(manifest, manifest.scenes[sceneIndex]?.id ?? null);
     if (state.isPlaying) {
       follow();
     }
@@ -151,9 +167,12 @@ export function makePlayer(): Player {
     parts.outdatedNote.hidden = true;
     const hadFocus = parts.stage.contains(document.activeElement);
     playback.setVideo(reply.ok ? reply.video : null);
-    showLines(parts.sceneNotes, reply.ok ? [...reply.video.facelessNotes, ...reply.video.captionNotes] : []);
-    parts.sceneNotes.hidden = parts.sceneNotes.childElementCount === 0;
+    showNotes(parts.faceNotes, reply.ok ? reply.video.facelessNotes : []);
+    showNotes(parts.captionNotes, reply.ok ? reply.video.captionNotes : []);
     if (reply.ok) {
+      if (awaitedSceneId !== null) {
+        goToScene(awaitedSceneId);
+      }
       showSoundNotice(reply.video);
       return;
     }
@@ -171,7 +190,15 @@ export function makePlayer(): Player {
     return manifest.scenes[Math.max(sceneIndex, 0)]?.first_frame ?? null;
   }
 
-  function goToScene(step: -1 | 1): void {
+  function goToScene(sceneId: string): void {
+    const scene = playback.state().video?.manifest.scenes.find((candidate) => candidate.id === sceneId);
+    awaitedSceneId = scene === undefined ? sceneId : null;
+    if (scene !== undefined) {
+      playback.seek(scene.first_frame);
+    }
+  }
+
+  function stepToScene(step: -1 | 1): void {
     const { video } = playback.state();
     const frame = video === null ? null : sceneStart(video.manifest, step);
     if (frame !== null) {
@@ -180,13 +207,14 @@ export function makePlayer(): Player {
   }
 
   parts.playButton.addEventListener('click', () => (playback.state().isPlaying ? playback.pause() : playback.play()));
-  parts.previousButton.addEventListener('click', () => goToScene(-1));
-  parts.nextButton.addEventListener('click', () => goToScene(1));
+  parts.previousButton.addEventListener('click', () => stepToScene(-1));
+  parts.nextButton.addEventListener('click', () => stepToScene(1));
   slider.addEventListener('input', () => playback.seek(Number(slider.value)));
 
   return {
     refresh: () => void refresh(),
     pause: playback.pause,
+    goToScene,
     showUnsavedText: (hasUnsavedText) => void parts.unsavedNote.classList.toggle('is-shown', hasUnsavedText),
   };
 }
