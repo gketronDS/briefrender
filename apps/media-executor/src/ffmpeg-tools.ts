@@ -29,6 +29,7 @@ export type ExportFailureCode =
   | 'picture_changed'
   | 'work_folder_failed'
   | 'ffmpeg_version_unreadable'
+  | 'ffmpeg_too_old'
   | 'ffmpeg_failed'
   | 'ffmpeg_timed_out'
   | 'output_check_failed'
@@ -83,6 +84,20 @@ function parseBuild(versionOutput: string): FfmpegBuild {
   return { version: versionMatch?.[1] ?? 'unknown', configuration: configurationMatch?.[1]?.trim() ?? '' };
 }
 
+// The filters are used as FFmpeg 6.1 has them. Gives '<major>.<minor>' for a release before 6.1,
+// and null for a later one or a version with no release number (a build from git; see
+// graphFileOptionFor).
+export function tooOldRelease(version: string): string | null {
+  const match = /^n?(\d+)\.(\d+)/.exec(version);
+  if (match === null) {
+    return null;
+  }
+  const major = Number(match[1]);
+  const minor = Number(match[2]);
+  const isTooOld = major < 6 || (major === 6 && minor < 1);
+  return isTooOld ? `${major}.${minor}` : null;
+}
+
 // `ffmpeg -filters` lists one filter a line: ' T.C perspective  V->V  Change the video perspective.'
 function listedFilterNames(filtersOutput: string): Set<string> {
   const names = new Set<string>();
@@ -103,13 +118,17 @@ async function runFfmpegCheck(tools: FfmpegTools, args: string[]): Promise<{ out
   return { output: run.stdout };
 }
 
-// In this order: ffmpeg -version, the encoder, the filters, then ffprobe -version.
+// In this order: ffmpeg -version (6.1 or later), the encoder, the filters, then ffprobe -version.
 export async function checkFfmpeg(tools: FfmpegTools, encoder: string): Promise<{ status: 'ready'; build: FfmpegBuild } | ExportFailure> {
   const version = await runFfmpegCheck(tools, ['-hide_banner', '-version']);
   if ('status' in version) {
     return version;
   }
   const build = parseBuild(version.output);
+  const tooOld = tooOldRelease(build.version);
+  if (tooOld !== null) {
+    return exportFailure('ffmpeg_too_old', `The installed FFmpeg is version ${tooOld}, and this export needs 6.1 or later; install a newer FFmpeg.`);
+  }
 
   const encoders = await runFfmpegCheck(tools, ['-hide_banner', '-encoders']);
   if ('status' in encoders) {
