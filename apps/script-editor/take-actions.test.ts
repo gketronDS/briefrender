@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { cp, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { request as httpRequest } from 'node:http';
+import type { ClientRequest } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -47,13 +48,14 @@ async function namesIn(folder: string): Promise<string[]> {
   return (await readdir(folder, { recursive: true })).filter((name) => !name.startsWith('assets')).sort();
 }
 
-async function uploadsLeft(): Promise<string[]> {
-  return (await readdir(tmpdir())).filter((name) => /^briefrender-take-[A-Za-z0-9]{6}$/.test(name));
-}
+// Not the shared temporary folder: other test files upload at the same time.
+const uploadsFolder = join(scratch, 'uploads');
+await mkdir(uploadsFolder);
+const uploadsLeft = (): Promise<string[]> => readdir(uploadsFolder);
 
 test('webm, ogg and mp4 recordings become takes that can be played, and nothing is put in use', async (t) => {
   const folder = await freshJob();
-  const editor = await openEditor(t, folder);
+  const editor = await openEditor(t, folder, { uploadsFolder });
   assert.deepEqual((await editor.view()).scenes.map((scene) => [scene.takes.length, scene.canRecord]), [[0, true], [0, true], [0, false]]);
   const types = [['audio/webm;codecs=opus', webm], ['audio/ogg; codecs=opus', ogg], ['Audio/MP4', mp4]] as const;
   for (const [index, [type, body]] of types.entries()) {
@@ -79,7 +81,7 @@ test('webm, ogg and mp4 recordings become takes that can be played, and nothing 
 
 test('a recording that cannot be used is refused in words, and nothing is kept', async (t) => {
   const folder = await freshJob();
-  const editor = await openEditor(t, folder);
+  const editor = await openEditor(t, folder, { uploadsFolder });
   const before = await namesIn(folder);
   const long = await recording('long.webm', 125, ['-c:a', 'libopus', '-b:a', '6k']);
   const cases: [string | Buffer, RegExp][] = [
@@ -102,15 +104,22 @@ test('a recording that cannot be used is refused in words, and nothing is kept',
 
 test('an upload that breaks off saves nothing, and the editor goes on', async (t) => {
   const folder = await freshJob();
-  const editor = await openEditor(t, folder);
+  const editor = await openEditor(t, folder, { uploadsFolder });
   const { fingerprint } = await editor.view();
   const headers = { origin: editor.origin, 'x-script-token': editor.token, 'content-type': 'audio/webm', 'x-take-scene': 'scn_01', 'x-take-plan': fingerprint, 'content-length': String(webm.length) };
+  let uploadsSeen: string[] = [];
+  const breakOff = async (upload: ClientRequest): Promise<void> => {
+    uploadsSeen = await uploadsLeft();
+    upload.destroy();
+  };
   await new Promise<void>((resolve) => {
     const upload = httpRequest(`${editor.origin}/api/take`, { method: 'POST', headers, agent: false });
     upload.on('error', () => resolve());
-    upload.write(webm.subarray(0, webm.length - 10), () => setTimeout(() => upload.destroy(), 100));
+    upload.write(webm.subarray(0, webm.length - 10), () => setTimeout(() => void breakOff(upload), 100));
     upload.on('close', () => resolve());
   });
+  // The broken upload had a folder of its own there, or the check at the end would say nothing.
+  assert.equal(uploadsSeen.length, 1);
   let answer = await editor.record('scn_01', webm);
   while (answer.status === 409) {
     await new Promise((resolve) => setTimeout(resolve, 20));

@@ -2,7 +2,6 @@
 // What happens to the files is decided in apps/media-executor/src/voice (takes.ts, choose-take.ts).
 import { mkdtemp, rm } from 'node:fs/promises';
 import type { IncomingMessage } from 'node:http';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { quoted } from '../../packages/contracts/src/printable-text.ts';
@@ -41,6 +40,7 @@ export interface EditorTools extends VoiceTools {
 export interface TakeContext {
   folder: string;
   tools: EditorTools | undefined;
+  uploadsFolder: string;
 }
 
 function refused(message: string): Refusal {
@@ -136,7 +136,7 @@ export async function saveTake(context: TakeContext, request: IncomingMessage): 
   let workFolder: string | undefined;
   try {
     // Outside the job folder: a crash leaves nothing there that could be taken for a recording.
-    workFolder = await mkdtemp(join(tmpdir(), 'briefrender-take-'));
+    workFolder = await mkdtemp(join(context.uploadsFolder, 'briefrender-take-'));
     return await receiveTake(context, request, shown.scene, words, workFolder);
   } catch (error) {
     const brokeOff = request.destroyed && !request.complete;

@@ -7,6 +7,7 @@ import { realpath } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
 import { printableSentence } from '../../packages/contracts/src/printable-text.ts';
 import type { CliIo } from '../cli/src/cli.ts';
 import type { InterruptSignal } from '../cli/src/plan-command.ts';
@@ -36,6 +37,8 @@ export interface ScriptServerOptions {
   tools?: EditorTools;
   // Whether this computer has the `say` program of macOS.
   hasSay: boolean;
+  // Where a recording lies until it is a take. The system's folder for temporary files when left out.
+  uploadsFolder?: string | undefined;
 }
 
 export interface ScriptServer {
@@ -128,7 +131,7 @@ export async function startScriptServer(options: ScriptServerOptions): Promise<S
   let forPage = sentencesForPage([]);
   const voiceContext: VoiceContext = { folder, environment: { ...options.voice, onInterrupt }, tools: options.tools, terminal: options.terminal, forPage: (line) => forPage(line), latestPreview: null };
 
-  const takeContext: TakeContext = { folder, tools: options.tools };
+  const takeContext: TakeContext = { folder, tools: options.tools, uploadsFolder: options.uploadsFolder ?? tmpdir() };
 
   // The work that is going on, or null. It is set before anything is awaited, so of two requests
   // that arrive together only one gets to work: a double click cannot send twice.

@@ -37,6 +37,7 @@ export interface EditorOptions {
   voice?: Partial<VoiceEnvironment>;
   tools?: EditorTools;
   hasSay?: boolean;
+  uploadsFolder?: string;
 }
 
 export async function openEditor(t: TestContext, folder: string, options: EditorOptions = {}): Promise<EditorClient> {
@@ -48,6 +49,7 @@ export async function openEditor(t: TestContext, folder: string, options: Editor
     voice: { elevenLabsApiKey: undefined, fetch: NO_NETWORK, ...options.voice },
     tools: options.tools,
     hasSay: options.hasSay ?? false,
+    uploadsFolder: options.uploadsFolder,
     terminal: { stdout: stream, stderr: stream },
   });
   assert.equal(started.status, 'listening', JSON.stringify(started));
