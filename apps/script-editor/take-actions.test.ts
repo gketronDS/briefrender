@@ -107,6 +107,23 @@ test('a recording that cannot be used is refused in words, and nothing is kept',
   assert.deepEqual(await uploadsLeft(), []);
 });
 
+test('a recording that is sent again, because the answer was lost, is one take', async (t) => {
+  const folder = await freshJob();
+  const editor = await openEditor(t, folder, { uploadsFolder });
+  const takeOf = async (body: Buffer, change = {}) => replyOf(await editor.record('scn_01', body, change)).take;
+  assert.equal(await takeOf(webm), 1);
+  assert.equal(await takeOf(webm), 1);
+  assert.equal((await sceneOf(editor)).takes.length, 1);
+  assert.deepEqual(await readdir(join(folder, 'voice/takes/scn_01')), ['take-1.wav']);
+  // Read from other words, it is another take.
+  assert.equal(await takeOf(webm, { 'x-take-words': 'a'.repeat(64) }), 2);
+  // A file that is gone or was changed is no copy of the recording, so that is kept again.
+  await writeFile(join(folder, 'voice/takes/scn_01/take-1.wav'), 'something else');
+  assert.equal(await takeOf(webm), 3);
+  await rm(join(folder, 'voice/takes/scn_01/take-3.wav'));
+  assert.equal(await takeOf(webm), 4);
+});
+
 test('a page of another job folder changes nothing here, also when the folder is an equal copy', async (t) => {
   const folder = await freshJob();
   const copy = await freshJob();

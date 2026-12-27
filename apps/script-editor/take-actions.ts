@@ -14,7 +14,7 @@ import type { TakeProblem, TakeWork } from '../media-executor/src/voice/choose-t
 import { canNameFiles } from '../media-executor/src/voice/produce-voice.ts';
 import { convertRecording } from '../media-executor/src/voice/take-conversion.ts';
 import type { RecordingDemuxer } from '../media-executor/src/voice/take-conversion.ts';
-import { addTakes, readTakes } from '../media-executor/src/voice/takes.ts';
+import { addTakes, findSameRecording, readTakes } from '../media-executor/src/voice/takes.ts';
 import { hasNarration, MAX_CLIP_BYTES, narrationSha256 } from '../media-executor/src/voice/voice-file.ts';
 import { fingerprint, readRequest, readShownPlan, refusal } from './plan-actions.ts';
 import { mediaTypeOf, saveBody } from './request-guard.ts';
@@ -112,13 +112,19 @@ async function receiveTake(context: TakeContext, request: IncomingMessage, scene
   if ('problem' in converted) {
     return refused(converted.problem);
   }
+  const notes = converted.mayBeDamaged ? [DAMAGE_NOTE] : [];
+  // The page sends a recording again when the answer to the first try was lost on its way.
+  const sameTake = await findSameRecording(context.folder, takesRead.takes, { sceneId: scene.id, path: wavPath, narrationSha256: words });
+  if (sameTake !== null) {
+    return { take: sameTake.number, notes };
+  }
   const newTake = { sceneId: scene.id, sourcePath: wavPath, extension: '.wav', durationMs: converted.durationMs, narrationSha256: words, origin: 'recorded', maybeDamaged: converted.mayBeDamaged } as const;
   const saved = await addTakes(context.folder, [newTake]);
   if ('problem' in saved) {
     return refused(saved.problem);
   }
   const [take] = saved.added;
-  return { take: take?.number ?? 0, notes: converted.mayBeDamaged ? [DAMAGE_NOTE] : [] };
+  return { take: take?.number ?? 0, notes };
 }
 
 // Keeps the request's body as a new take. It never changes which audio a scene uses.

@@ -27,6 +27,9 @@ await writeMarkerJob(markerJob);
 const webmPath = join(scratch, 'a.webm');
 await runTestFfmpeg(['-f', 'lavfi', '-i', 'sine=frequency=440:duration=1', '-c:a', 'libopus', `file:${webmPath}`]);
 const webm = await readFile(webmPath);
+const otherWebmPath = join(scratch, 'other-tone.webm');
+await runTestFfmpeg(['-f', 'lavfi', '-i', 'sine=frequency=880:duration=1', '-c:a', 'libopus', `file:${otherWebmPath}`]);
+const otherWebm = await readFile(otherWebmPath);
 const mp3 = await toneMp3(2);
 const goodReply = (request: RecordedRequest): Response => new Response(JSON.stringify(speechReply(request.text, mp3, 2)));
 
@@ -88,7 +91,8 @@ test('a take in use is the audio of its scene, and the page says which one it is
   const folder = await freshJob();
   const editor = await openEditor(t, folder);
   await editor.record('scn_01', webm);
-  await editor.record('scn_01', webm.subarray(0));
+  // The same sound a second time, which is a take of its own only for other words.
+  await editor.record('scn_01', webm, { 'x-take-words': 'a'.repeat(64) });
   await writeFile(join(folder, 'voice/scn_01.mp3'), mp3);
   const [before] = (await editor.view()).scenes;
   const used = await use(editor, 'scn_01', 1);
@@ -119,7 +123,8 @@ test('a recording that a second editor keeps during an upload stays in the list'
   await writeFile(join(folder, 'voice/scn_01.mp3'), mp3);
   const uploading = await openEditor(t, folder);
   const other = await openEditor(t, folder);
-  await other.record('scn_01', webm);
+  // Another sound than the upload below, or both would be one take.
+  await other.record('scn_01', otherWebm);
   const headers = { origin: uploading.origin, 'x-script-token': uploading.token, 'content-type': 'audio/webm', 'x-take-scene': 'scn_01', 'x-take-plan': (await uploading.view()).fingerprint, 'content-length': String(webm.length) };
   const upload = httpRequest(`${uploading.origin}/api/take`, { method: 'POST', headers, agent: false });
   const answered = once(upload, 'response') as Promise<[IncomingMessage]>;
