@@ -23,6 +23,9 @@ import { escapeInvisible, printable } from './safe-text.ts';
 export { COLLECT_USAGE_LINE } from './collect-arguments.ts';
 
 const EVIDENCE_FILE = 'repository-evidence.json';
+// For what was read before GitHub's request limit stopped the run. It has a name of its own, so
+// that it neither replaces an earlier whole file nor is taken for one.
+const PARTIAL_EVIDENCE_FILE = 'repository-evidence.partial.json';
 
 const EXIT_OK = 0;
 const EXIT_FAILED = 1;
@@ -64,9 +67,9 @@ function selectionThatFits(args: CollectArguments, hasToken: boolean): CollectAr
 }
 
 // Written under a temporary name and renamed, so a reader never sees half a file.
-async function writeEvidence(folder: string, evidence: RepositoryEvidence): Promise<string> {
+async function writeEvidence(folder: string, fileName: string, evidence: RepositoryEvidence): Promise<string> {
   await mkdir(folder, { recursive: true });
-  const path = join(folder, EVIDENCE_FILE);
+  const path = join(folder, fileName);
   const temporaryPath = `${path}.${randomBytes(6).toString('hex')}.tmp`;
   // Titles are other people's text: escaping keeps the file safe to show in a terminal, and
   // the JSON means exactly the same.
@@ -117,8 +120,14 @@ function summaryLines(evidence: RepositoryEvidence, requestCount: number): strin
   ];
 
   // Without this line a default run could be taken for the repository's whole history.
-  if (!evidence.complete) {
+  if (evidence.incomplete_reason === 'newest_limit') {
     lines.push(`These are only the ${pullRequests.length} most recently updated; the repository has more`);
+  }
+  const notReadCount = evidence.not_read?.length ?? 0;
+  if (notReadCount > 0) {
+    const missing = notReadCount === 1 ? '1 more pull request' : `${notReadCount} more pull requests`;
+    const them = notReadCount === 1 ? 'it' : 'them';
+    lines.push(`This is only a part: ${missing} could not be read; the file names ${them} under not_read`);
   }
   const elsewhere = withAssessment('merged_elsewhere');
   const reachUnknown = withAssessment('merged_reach_unknown');
@@ -157,7 +166,7 @@ export async function runCollectCommand(argv: string[], io: CliIo, environment: 
   const args = parsed.args;
 
   // Before the first request: finding this out afterwards would waste the requests.
-  const unwritable = await findUnwritableOutput(args.folder, EVIDENCE_FILE);
+  const unwritable = (await findUnwritableOutput(args.folder, EVIDENCE_FILE)) ?? (await findUnwritableOutput(args.folder, PARTIAL_EVIDENCE_FILE));
   if (unwritable !== null) {
     io.stderr.write(`Cannot write output: ${unwritable.path} (${unwritable.code})\n`);
     return EXIT_FAILED;
@@ -165,6 +174,7 @@ export async function runCollectCommand(argv: string[], io: CliIo, environment: 
 
   let evidence: RepositoryEvidence;
   let requestCount: number;
+  let limitReached: GitHubError | null;
   try {
     const token = readToken(environment.env);
     const client = createGitHubClient({ repository: args.repository, fetch: environment.fetch, token });
@@ -175,6 +185,7 @@ export async function runCollectCommand(argv: string[], io: CliIo, environment: 
     const now = environment.now ?? (() => new Date());
     evidence = await collectRepositoryEvidence(client, { selection, sizes: args.sizes, now });
     requestCount = client.requestCount();
+    limitReached = client.limitReached();
   } catch (error) {
     if (!(error instanceof GitHubError)) throw error;
     io.stderr.write(`${error.message}\n`);
@@ -183,7 +194,7 @@ export async function runCollectCommand(argv: string[], io: CliIo, environment: 
 
   let evidencePath: string;
   try {
-    evidencePath = await writeEvidence(args.folder, evidence);
+    evidencePath = await writeEvidence(args.folder, limitReached === null ? EVIDENCE_FILE : PARTIAL_EVIDENCE_FILE, evidence);
   } catch (error) {
     const fileError = fileSystemError(error);
     if (fileError === null) throw error;
@@ -193,6 +204,10 @@ export async function runCollectCommand(argv: string[], io: CliIo, environment: 
 
   for (const line of [...summaryLines(evidence, requestCount), `Wrote ${evidencePath}`]) {
     io.stdout.write(`${line}\n`);
+  }
+  if (limitReached !== null) {
+    io.stderr.write(`${limitReached.message}\n`);
+    return EXIT_FAILED;
   }
   return EXIT_OK;
 }

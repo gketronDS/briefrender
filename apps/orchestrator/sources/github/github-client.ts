@@ -6,7 +6,7 @@
 // address found in a reply or a header is never requested, and no redirect is followed.
 import { OwnerNameSchema, RepositoryNameSchema } from '../../../../packages/contracts/src/repository-evidence.ts';
 import type { RepositoryName } from '../../../../packages/contracts/src/repository-evidence.ts';
-import { GitHubError, allowanceTooSmall, networkError, repositoryNotFound, requestTimedOut, tookTooLong, unexpectedReply } from './github-errors.ts';
+import { GitHubError, allowanceTooSmall, isRequestLimit, networkError, repositoryNotFound, requestTimedOut, tookTooLong, unexpectedReply } from './github-errors.ts';
 import { readBoundedText } from './read-body.ts';
 import { readAllowance, refusalForStatus } from './reply-status.ts';
 import type { RequestAllowance } from './reply-status.ts';
@@ -41,6 +41,9 @@ export interface GitHubClient {
   // Throws when GitHub's last reply said that fewer than `count` requests are left. Use it only
   // for requests that will certainly be needed.
   requireAllowance(count: number): void;
+  // The refusal by which GitHub said that its limit is reached, or null. After it no request is
+  // sent: every later one fails with the same refusal.
+  limitReached(): GitHubError | null;
   // Ends the requests in flight and refuses later ones: used once a collection has failed.
   stop(): void;
 }
@@ -82,13 +85,18 @@ export function createGitHubClient(options: GitHubClientOptions): GitHubClient {
   let requestCount = 0;
   // What GitHub's latest reply said is left; null until a reply has said so.
   let allowance: RequestAllowance | null = null;
+  let limitRefusal: GitHubError | null = null;
 
   async function fetchText(url: string, signal: AbortSignal, notFound: GitHubError, maxBytes: number): Promise<string> {
     const response = await sendRequest(url, { method: 'GET', headers, redirect: 'manual', signal });
     allowance = readAllowance(response.headers) ?? allowance;
     if (response.status !== 200) {
       const bodyText = await readRefusalText(response);
-      throw refusalForStatus(response, { repository, hasToken, notFound, bodyText });
+      const refusal = refusalForStatus(response, { repository, hasToken, notFound, bodyText });
+      if (isRequestLimit(refusal)) {
+        limitRefusal ??= refusal;
+      }
+      throw refusal;
     }
     return readBoundedText(response, maxBytes);
   }
@@ -130,6 +138,9 @@ export function createGitHubClient(options: GitHubClientOptions): GitHubClient {
       if (stopped) {
         throw networkError();
       }
+      if (limitRefusal !== null) {
+        throw limitRefusal;
+      }
       const text = await fetchTextInTime(`${API_BASE}/repos/${owner}/${name}${path}`, notFound, maxBytes);
       try {
         return JSON.parse(text) as unknown;
@@ -139,6 +150,7 @@ export function createGitHubClient(options: GitHubClientOptions): GitHubClient {
     },
 
     requestCount: () => requestCount,
+    limitReached: () => limitRefusal,
 
     requireAllowance(count) {
       if (allowance !== null && allowance.remaining < count) {

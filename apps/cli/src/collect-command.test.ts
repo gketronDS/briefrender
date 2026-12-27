@@ -105,6 +105,25 @@ test('goes on past a merge commit GitHub no longer has, and names the pull reque
   assert.deepEqual(evidence.pull_requests.map((each) => each.checks.merge_commit?.summary), ['unavailable', 'failed', 'pending', 'none', undefined, undefined]);
 });
 
+test('a run the request limit stops writes a part under another name and fails', async () => {
+  const folder = join(scratch, 'part');
+  await mkdir(folder);
+  await writeFile(join(folder, 'repository-evidence.json'), 'earlier');
+  let sentCount = 0;
+  const run = await collect(['github', REPOSITORY, '--out', folder], { GITHUB_TOKEN: TOKEN }, (path) => {
+    sentCount += 1;
+    return sentCount <= 21 ? answer(path) : { status: 403, headers: { 'x-ratelimit-remaining': '0' } };
+  });
+  const partPath = join(folder, 'repository-evidence.partial.json');
+  assert.equal(run.exitCode, 1);
+  assert.match(run.stdout, /^Collected 4 pull requests .*\nThis is only a part: 2 more pull requests could not be read; the file names them under not_read\n/);
+  assert.ok(run.stdout.endsWith(`Wrote ${partPath}\n`), run.stdout);
+  assert.match(run.stderr, /^GitHub's hourly request allowance is used up\. [^\n]+\n$/);
+  const evidence = parseRepositoryEvidence(JSON.parse(await readFile(partPath, 'utf8')));
+  assert.deepEqual([evidence.complete, evidence.incomplete_reason, evidence.not_read], [false, 'request_limit', [5, 6]]);
+  assert.equal(await readFile(join(folder, 'repository-evidence.json'), 'utf8'), 'earlier');
+});
+
 test('says so when only the newest were read: 30 with a token, and without one as many as always fit', async () => {
   const many = Array.from({ length: 31 }, (_, index) => pullRequestReply(index + 1));
   const run = await collect(['github', REPOSITORY, '--out', join(scratch, 'newest')], { GITHUB_TOKEN: TOKEN }, (path) => (path.startsWith('/pulls?') ? { json: many } : answer(path)));

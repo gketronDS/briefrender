@@ -59,6 +59,11 @@ export function isAboutOneQuestion(error: unknown): boolean {
   return error instanceof GitHubError && ABOUT_ONE_QUESTION.has(error.code);
 }
 
+// GitHub answers no more requests for a while. What was read before is still good.
+export function isRequestLimit(error: unknown): error is GitHubError {
+  return error instanceof GitHubError && (error.code === 'allowance_used_up' || error.code === 'blocked_for_now');
+}
+
 function fullName(repository: RepositoryName): string {
   return `${repository.owner}/${repository.name}`;
 }

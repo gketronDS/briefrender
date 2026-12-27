@@ -24,9 +24,12 @@ It writes `repository-evidence.json` into the folder (creating the folder if nee
 The file says how its list was made, so that a part is never taken for the whole:
 
 - `selection` is `newest` (with the `count`), `window` (with `since` and `until`) or `numbers` (with the numbers).
-- `complete` is `false` when a limit cut the list short, and `incomplete_reason` says which: `newest_limit` means the repository has more pull requests than the newest that were read. `true` means that nothing the selection covers was left out. It does not mean that these are all the repository's pull requests: read it together with `selection`.
+- `complete` is `false` when a limit cut the list short, and `incomplete_reason` says which. `newest_limit` means the repository has more pull requests than the newest that were read. `request_limit` means that GitHub's limit on requests stopped the run; `not_read` then lists the numbers that are missing.
+- `complete` is about the list only. `true` means that no pull request the selection covers was left out. It does not mean that these are all the repository's pull requests: read it together with `selection`. Nor does it mean that all their checks could be read: look for the summary `unavailable` as well.
 
 Every other limit refuses the run instead of cutting the list.
+
+If GitHub's request limit stops a run after at least one pull request was read, the command writes what it has to `repository-evidence.partial.json` instead, says so, and ends with exit code 1. An earlier `repository-evidence.json` stays as it was. A later whole run does not remove the partial file.
 
 ## What it reads
 
@@ -48,7 +51,7 @@ When the same check ran more than once at a commit, only its latest run counts. 
 
 `unavailable` is recorded only when GitHub says that it does not have the commit (HTTP 422). If it answers that it cannot find the checks (HTTP 404), the run stops, because that can also mean that the token may not see them.
 
-A commit that is gone does not stop the run: the other pull requests are still read, and the command names the ones whose checks are not known. A missing permission or a used-up allowance does stop it.
+A commit that is gone does not stop the run: the other pull requests are still read, and the command names the ones whose checks are not known. A missing permission or a reached request limit does stop it.
 
 ## What each state means
 
@@ -100,7 +103,7 @@ Before it starts on the pull requests, the command compares the least they can n
 
 ## Limits
 
-One run handles at most 300 pull requests, 10 pages of the list (if the window is not finished after the tenth, the run is refused rather than cut short), 1,000 check runs and 1,000 commit statuses at a commit, 20 seconds a request, 5 MB a reply (50 MB for a page of the list, because GitHub sends every description with it), 5 minutes in all, 4 requests at once, and 100,000 checks and 20 MB of text in the whole file. Past any of them it stops with one sentence and writes nothing. It never writes a partial file, and an earlier file stays as it was.
+One run handles at most 300 pull requests, 10 pages of the list (if the window is not finished after the tenth, the run is refused rather than cut short), 1,000 check runs and 1,000 commit statuses at a commit, 20 seconds a request, 5 MB a reply (50 MB for a page of the list, because GitHub sends every description with it), 5 minutes in all, 4 requests at once, and 100,000 checks and 20 MB of text in the whole file. Past any of them it stops with one sentence and writes nothing, and an earlier file stays as it was. Only GitHub's own request limit leaves a partial file, as described above.
 
 It sends requests only to `https://api.github.com`, to addresses it builds itself, and follows no redirect. A repository whose default branch has a name with other characters than letters, digits, `.`, `_`, `-` and `/` is refused, because the name goes into an address. If the repository was renamed, it says so and you run it again with the new name.
 
@@ -108,4 +111,4 @@ The output folder is checked before the first request.
 
 ## Exit codes
 
-0 when the file was written, 1 when GitHub refused, a limit was reached or the file could not be written, and 2 for bad arguments.
+0 when the file was written, 1 when GitHub refused, a limit was reached (also when a partial file was written) or the file could not be written, and 2 for bad arguments.

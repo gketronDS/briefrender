@@ -166,3 +166,33 @@ test('the newest that are read without a token fit in its allowance', async () =
   assert.equal((await run.evidence).pull_requests.length, 8);
   assert.ok(run.paths().length <= 60);
 });
+
+test('when the allowance runs out, what was read is kept and marked as a part', async () => {
+  const pullRequests = Array.from({ length: 5 }, (_, index) => pullRequestReply(index + 1));
+  const selection = { kind: 'numbers', numbers: [1, 2, 3, 4, 5] } as const;
+  // 26 requests are needed, so the run gets into the last pull request and no further.
+  const run = collect(pullRequests, { selection: { ...selection, numbers: [...selection.numbers] } }, {}, 23);
+  const evidence = await run.evidence;
+  assert.deepEqual([evidence.complete, evidence.incomplete_reason], [false, 'request_limit']);
+  assert.deepEqual(evidence.pull_requests.map((pullRequest) => pullRequest.number), [1, 2, 3, 4]);
+  assert.deepEqual([evidence.not_read, evidence.selection], [[5], selection]);
+  assert.equal(run.paths().length, 24);
+});
+
+test('a short block also keeps what was read, and nothing is sent after it', async () => {
+  const pullRequests = Array.from({ length: 30 }, (_, index) => pullRequestReply(index + 1));
+  const blocked = { status: 403, headers: { 'retry-after': '60' } };
+  const run = collect(pullRequests, { sizes: true }, { '/pulls/6': blocked });
+  const evidence = await run.evidence;
+  assert.deepEqual([evidence.complete, evidence.incomplete_reason], [false, 'request_limit']);
+  assert.equal(evidence.pull_requests.length + (evidence.not_read?.length ?? 0), 30);
+  assert.ok(evidence.not_read?.includes(6));
+  const paths = run.paths();
+  // Only the requests of the three other pull requests in flight can come after it.
+  assert.ok(paths.length - paths.indexOf('/pulls/6') <= 4, paths.join(' '));
+});
+
+test('when the limit comes before the first pull request is read, the collection is refused', async () => {
+  const run = collect([pullRequestReply(1)], {}, {}, 5);
+  await assert.rejects(run.evidence, { code: 'allowance_used_up' });
+});
