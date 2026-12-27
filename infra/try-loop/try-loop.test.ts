@@ -270,8 +270,6 @@ describe('npm run try', { concurrency: 4 }, () => {
       const page = await world.pageIs('v1');
       await loop.says('Running ');
       loop.child.kill(signal);
-      // npm passes on the Ctrl-C that the terminal has already sent.
-      loop.child.kill(signal);
       assert.equal(await loop.ended, expectedExitCode, loop.output);
       assert.equal(isRunning(page.pid), false);
       assert.equal(loop.count('Stopped: '), 1);
@@ -298,6 +296,9 @@ describe('npm run try', { concurrency: 4 }, () => {
     const page = await world.pageIs('slow');
     await world.pushPage('v2');
     await loop.says('The page is finishing work that has begun.');
+    loop.child.kill('SIGINT');
+    // The same press, passed on by npm a moment later.
+    await wait(100);
     loop.child.kill('SIGINT');
     await loop.says('Press Ctrl-C again to end at once.');
     assert.equal(isRunning(page.pid), true);
