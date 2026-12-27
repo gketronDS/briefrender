@@ -75,6 +75,21 @@ test('an empty lock, or one that is no file, says what to do and is not removed'
   }
 });
 
+test('a lock that another command is just creating is reported as a running command', async () => {
+  const message = `Another command is changing plan.json (${lockPath} exists); wait for it to end, or delete that file if no command is running.`;
+  // The other command has created the file but not yet written into it.
+  const nextSteps = [() => fs.writeFileSync(lockPath, '1234\n'), () => fs.rmSync(lockPath)];
+  for (const nextStep of nextSteps) {
+    fs.writeFileSync(lockPath, '');
+    // The call looks at the file before it returns its promise, so it always sees it empty. The
+    // next step follows without an await, so it always comes before a second look.
+    const refusal = withPlanLock(folder, async () => 'ran');
+    nextStep();
+    assert.deepEqual(await refusal, { ok: false, issue: { code: 'plan_locked', message } });
+    await rm(lockPath, { force: true });
+  }
+});
+
 // ── Real processes ───────────────────────────────────────────────────────────
 
 // Says "ready", waits for a line, then edits. With "hold" it waits again in the middle of the
