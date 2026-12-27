@@ -49,3 +49,12 @@ export function originalState(deckJson: unknown, hasOriginal: boolean): Original
   }
   return hasOriginal ? 'kept' : 'not_kept';
 }
+
+export interface NotKept {
+  files: string[];
+  original: OriginalState;
+}
+
+export async function whatIsNotKept(folder: string, job: { deckJson: unknown; planJson: unknown | null }, hasOriginal: boolean): Promise<NotKept> {
+  return { files: await unstoredFiles(folder, job.planJson), original: originalState(job.deckJson, hasOriginal) };
+}

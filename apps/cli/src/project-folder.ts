@@ -50,9 +50,13 @@ export async function readJobFolder(folder: string): Promise<JobFolder | Refused
 }
 
 // The folder as the version that would be saved, with every check that needs no database.
-export async function prepareFolder(folder: string): Promise<{ status: 'ready'; prepared: PreparedVersion } | Refused> {
+export async function prepareFolder(folder: string): Promise<{ status: 'ready'; prepared: PreparedVersion; job: JobFolder } | Refused> {
   const job = await readJobFolder(folder);
-  return job.status === 'refused' ? job : prepareVersion(job);
+  if (job.status === 'refused') {
+    return job;
+  }
+  const result = prepareVersion(job);
+  return result.status === 'refused' ? result : { ...result, job };
 }
 
 // A file that is missing or has an unsafe path is left out; prepareVersion then says so.

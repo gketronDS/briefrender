@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { readFileSafely } from '../../media-executor/src/brief-deck/safe-file.ts';
 import { writeFileAtomically } from '../../media-executor/src/job-files.ts';
 import { firstProblem } from './input-problem.ts';
+import { fileSystemError } from './plan-files.ts';
 import { refused } from './project-refusal.ts';
 import type { Refused } from './project-refusal.ts';
 
@@ -68,4 +69,16 @@ export async function writeProjectLink(folder: string, link: ProjectLink): Promi
     pending: pending === null ? null : { kind: pending.kind, mutation_id: pending.mutationId },
   };
   await writeFileAtomically(join(folder, PROJECT_FILE), JSON.stringify(file, null, 2) + '\n');
+}
+
+// For a project that is saved already: failing to note it is a warning and not a failed save.
+export async function tryToLink(folder: string, link: ProjectLink): Promise<string | null> {
+  try {
+    await writeProjectLink(folder, link);
+    return null;
+  } catch (error) {
+    const fileError = fileSystemError(error);
+    if (fileError === null) throw error;
+    return `${PROJECT_FILE} could not be written (${fileError.code}), so this folder does not say yet what was saved. Run the same command again; it cannot save twice.`;
+  }
 }

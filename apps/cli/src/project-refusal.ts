@@ -6,12 +6,15 @@ import { ObjectStoreError } from '../../../packages/server/src/ports.ts';
 import type { ObjectStoreErrorCode } from '../../../packages/server/src/ports.ts';
 import type { ProjectRefusal, ProjectRefusalCode } from '../../../packages/server/src/projects/refusals.ts';
 import type { FileIssueCode } from './edit-files.ts';
+import type { PlanLockIssue } from './plan-lock.ts';
 
 export type FolderRefusalCode =
   | ProjectRefusalCode
   | FileIssueCode
   | ObjectStoreErrorCode
+  | PlanLockIssue['code']
   | 'link_damaged'
+  | 'already_linked'
   | 'setting_missing'
   | 'setting_invalid'
   | 'database_unavailable'
