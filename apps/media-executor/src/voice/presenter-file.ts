@@ -59,7 +59,7 @@ function fileProblem(reason: string): string {
   return `presenter.json cannot be used (${reason}); ${ADVICE}`;
 }
 
-function sceneProblem(sceneId: string, sentence: string): string {
+export function sceneProblem(sceneId: string, sentence: string): string {
   return `Scene ${quoted(sceneId, LONG_TEXT)}: ${sentence}; ${ADVICE}`;
 }
 

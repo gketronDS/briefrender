@@ -68,7 +68,7 @@ test('a change without the token, the Origin or JSON is refused and changes noth
     [{ ...good, 'content-type': 'application/x-www-form-urlencoded' }, 415],
   ];
   const audio: [Record<string, string>, number] = [{ ...good, 'content-type': 'audio/webm' }, 415];
-  for (const path of ['/api/save', '/api/check', '/api/voice/preview', '/api/voice/send', '/api/voice/free', '/api/take/use', '/api/take/clear']) {
+  for (const path of ['/api/save', '/api/check', '/api/voice/preview', '/api/voice/send', '/api/voice/free', '/api/take/use', '/api/take/clear', '/api/presenter']) {
     for (const [headers, status] of [...cases, audio]) {
       assert.equal((await editor.send('POST', path, headers, body)).status, status, `${path} ${JSON.stringify(headers)}`);
     }

@@ -23,7 +23,7 @@ import type { GuardProblem } from './request-guard.ts';
 import type { Refusal, TakeSavedReply, ViewReply, VoiceRunView } from './script-types.ts';
 import { readScriptView } from './script-view.ts';
 import type { VoiceSetup } from './script-view.ts';
-import { clearTake, saveTake, useTake } from './take-actions.ts';
+import { changeLook, clearTake, saveTake, useTake } from './take-actions.ts';
 import type { EditorTools, TakeContext } from './take-actions.ts';
 import { prepareFreeVoice, preparePaidVoice, previewPaidVoice } from './voice-actions.ts';
 import type { ReadyRun, VoiceContext } from './voice-actions.ts';
@@ -230,6 +230,7 @@ export async function startScriptServer(options: ScriptServerOptions): Promise<S
     ['/api/check', (body: unknown) => changePlan(() => checkNarration(folder, body))],
     ['/api/take/use', (body: unknown) => changePlan(() => useTake(takeContext, body))],
     ['/api/take/clear', (body: unknown) => changePlan(() => clearTake(takeContext, body))],
+    ['/api/presenter', (body: unknown) => changePlan(() => changeLook(takeContext, body))],
     ['/api/voice/preview', (body: unknown) => previewPaidVoice(voiceContext, body)],
     ['/api/voice/send', (body: unknown) => startVoiceRun(() => preparePaidVoice(voiceContext, body))],
     ['/api/voice/free', (body: unknown) => startVoiceRun(() => prepareFreeVoice(voiceContext, body, voiceSetup.freeDrivers))],

@@ -20,6 +20,7 @@ import { MAX_NARRATION_CHARACTERS } from '../orchestrator/director/fact-check-li
 import { checkPlanFitsDeck } from '../orchestrator/director/plan-edits.ts';
 import { planFingerprint } from '../orchestrator/director/plan-fingerprint.ts';
 import type { JobFileList } from './job-file-list.ts';
+import { readPlanFaces } from './face-views.ts';
 import { readPlanAudio } from './scene-audio.ts';
 import { sentencesForPage } from './page-sentences.ts';
 import { NOT_CHECKED, sceneCheckView } from './scene-check.ts';
@@ -108,6 +109,7 @@ export async function readScriptView(folder: string, files: JobFileList, setup: 
   const sourcesOf = sourceReader(deck);
   const planTakes = await readPlanTakes(folder, files);
   const planAudio = await readPlanAudio(folder, plan, files, planTakes.isOfOtherWords);
+  const faces = await readPlanFaces(folder, plan);
   const check = await readCheck(plan, deck);
 
   const forPage = sentencesForPage(plan.scenes.map((scene) => scene.id));
@@ -131,6 +133,7 @@ export async function readScriptView(folder: string, files: JobFileList, setup: 
       usesRecording: entry?.driver === 'files',
       takes: await planTakes.takesOf(scene, entry, audio.clip !== undefined),
       canRecord: canRecord(scene, plan),
+      face: faces.faceOf(scene, entry),
       check: check.viewOf(scene.id),
     });
   }
@@ -144,6 +147,7 @@ export async function readScriptView(folder: string, files: JobFileList, setup: 
     checkLines: check.lines?.map(forPage) ?? null,
     voiceFileProblem: planAudio.problem === null ? null : forPage(planAudio.problem),
     takesProblem: planTakes.problem,
+    presenter: { ...faces.presenter, problem: faces.presenter.problem === null ? null : forPage(faces.presenter.problem) },
     voice: voiceSetupView(setup, planAudio.entries),
   };
   return { view };

@@ -1,6 +1,7 @@
 // What the server and the page say to each other, as JSON. Types only: the page's files import
 // them with `import type`, which leaves nothing behind in the browser.
 import type { RenderManifest } from '../../packages/contracts/src/render-manifest.ts';
+import type { PresenterCorner, PresenterSize } from '../../packages/render/src/presenter-layout.ts';
 
 // A slide drawn from a brief, in pixels of a 1920 x 1080 frame: the numbers FFmpeg is given.
 export interface DrawnSlideView {
@@ -73,6 +74,15 @@ export interface TakeView {
   video: { url: string; width: number; height: number } | null;
 }
 
+// Where the speaker's face goes in the whole video, and how large it is.
+export interface PresenterView {
+  corner: PresenterCorner;
+  size: PresenterSize;
+  // Why `render` refuses presenter.json. A camera file whose content was changed is found only by
+  // `render` itself.
+  problem: string | null;
+}
+
 export interface SceneCheckView {
   // 'not_compared' must never look like a good result.
   result: 'not_checked' | 'not_compared' | 'problem' | 'nothing_found';
@@ -103,6 +113,9 @@ export interface SceneView {
   takes: TakeView[];
   // False for a scene without words, or with an id that cannot be a file name.
   canRecord: boolean;
+  // Whether the video shows the speaker's face here. 'other_audio': a face was chosen, but the scene's
+  // audio is not the sound that was recorded with it, so the face is left out.
+  face: 'none' | 'shown' | 'other_audio';
   check: SceneCheckView;
 }
 
@@ -130,6 +143,7 @@ export interface ScriptView {
   voiceFileProblem: string | null;
   // Set when takes.json cannot be used.
   takesProblem: string | null;
+  presenter: PresenterView;
   voice: VoiceSetupView;
 }
 
@@ -189,6 +203,14 @@ export interface TakeChoiceRequest {
   take: number;
   // Whether the take may be used although the scene's words have changed since.
   accept_other_words: boolean;
+  // Whether a camera take shows its face too. True when left out.
+  show_face?: boolean | undefined;
+}
+
+export interface PresenterRequest {
+  base_fingerprint: string;
+  corner: PresenterCorner;
+  size: PresenterSize;
 }
 
 export interface TakeClearRequest {

@@ -1,5 +1,6 @@
-// The page's recordings: saving one as a take, putting a take in use, and no longer using any.
-// What happens to the files is decided in apps/media-executor/src/voice (takes.ts, choose-take.ts).
+// The page's recordings: saving one as a take, putting a take in use, no longer using any, and where
+// the speaker's face goes. What happens to the files is decided in apps/media-executor/src/voice
+// (takes.ts, choose-take.ts, take-face.ts).
 import { mkdtemp, rm } from 'node:fs/promises';
 import type { IncomingMessage } from 'node:http';
 import { join } from 'node:path';
@@ -7,6 +8,7 @@ import { z } from 'zod';
 import { quoted } from '../../packages/contracts/src/printable-text.ts';
 import type { Scene, VideoPlan } from '../../packages/contracts/src/video-plan.ts';
 import { fileSystemError } from '../cli/src/plan-files.ts';
+import { PRESENTER_CORNERS, PRESENTER_SIZES } from '../../packages/render/src/presenter-layout.ts';
 import type { VoiceTools } from '../cli/src/voice-command.ts';
 import { withVoiceLock } from '../cli/src/voice-lock.ts';
 import { chooseTake, clearRecording } from '../media-executor/src/voice/choose-take.ts';
@@ -15,13 +17,14 @@ import { convertCameraPicture } from '../media-executor/src/voice/camera-convers
 import { canNameFiles } from '../media-executor/src/voice/produce-voice.ts';
 import { convertRecording } from '../media-executor/src/voice/take-conversion.ts';
 import type { RecordingDemuxer } from '../media-executor/src/voice/take-conversion.ts';
+import { removeFace, setPresenterLook, showFaceOfTake } from '../media-executor/src/voice/take-face.ts';
 import { addTakes, readTakes } from '../media-executor/src/voice/takes.ts';
 import type { NewTake } from '../media-executor/src/voice/takes.ts';
 import { hasNarration, MAX_CLIP_BYTES, narrationSha256 } from '../media-executor/src/voice/voice-file.ts';
 import { fingerprint, readRequest, readShownPlan, refusal } from './plan-actions.ts';
 import { mediaTypeOf, saveBody } from './request-guard.ts';
 import type { GuardProblem } from './request-guard.ts';
-import type { Refusal, TakeChoiceRequest, TakeClearRequest } from './script-types.ts';
+import type { PresenterRequest, Refusal, TakeChoiceRequest, TakeClearRequest } from './script-types.ts';
 
 const sceneId = z.string().max(1_000);
 const UploadHeadersSchema = z.object({
@@ -32,7 +35,8 @@ const UploadHeadersSchema = z.object({
   'x-take-words': z.string().regex(/^[0-9a-f]{64}$/).optional(),
 });
 const ClearRequestSchema = z.strictObject({ base_fingerprint: fingerprint, scene_id: sceneId });
-const ChoiceRequestSchema = ClearRequestSchema.extend({ take: z.number().int().min(1), accept_other_words: z.boolean() });
+const ChoiceRequestSchema = ClearRequestSchema.extend({ take: z.number().int().min(1), accept_other_words: z.boolean(), show_face: z.boolean().optional() });
+const PresenterRequestSchema = z.strictObject({ base_fingerprint: fingerprint, corner: z.enum(PRESENTER_CORNERS), size: z.enum(PRESENTER_SIZES) });
 
 // The programs a test replaces. The voice command itself has no use for ffmpeg.
 export interface EditorTools extends VoiceTools {
@@ -186,15 +190,21 @@ export async function saveTake(context: TakeContext, request: IncomingMessage): 
 
 // ── Using takes ──────────────────────────────────────────────────────────────
 
+type Changed = { notes: string[] } | { problem: string };
+
+function changedUnless(problem: TakeProblem): Changed {
+  return problem ?? { notes: [] };
+}
+
 // Under the lock of the paid voice command, which reads and writes the same files.
-async function changeRecording(context: TakeContext, plan: VideoPlan, change: (work: TakeWork) => Promise<TakeProblem>): Promise<{ notes: string[] } | Refusal> {
+async function changeRecording(context: TakeContext, plan: VideoPlan, change: (work: TakeWork) => Promise<Changed>): Promise<{ notes: string[] } | Refusal> {
   try {
     const work: TakeWork = { realJobFolder: context.folder, plan, ffprobe: context.tools?.ffprobe ?? 'ffprobe' };
     const locked = await withVoiceLock(context.folder, () => change(work), 'recordings');
     if (!locked.ok) {
       return refusal('refused', [locked.message, 'The recordings were not changed.']);
     }
-    return locked.value === null ? { notes: [] } : refused(locked.value.problem);
+    return 'problem' in locked.value ? refused(locked.value.problem) : locked.value;
   } catch (error) {
     return cannotWrite(error);
   }
@@ -211,7 +221,11 @@ export async function useTake(context: TakeContext, body: unknown): Promise<{ no
     return shown;
   }
   const { plan, scene } = shown;
-  return withoutWords(scene) ?? changeRecording(context, plan, (work) => chooseTake(work, scene, choice.take, choice.accept_other_words));
+  return withoutWords(scene) ?? changeRecording(context, plan, async (work) => {
+    const problem = await chooseTake(work, scene, choice.take, choice.accept_other_words);
+    // After voice.json: the face is bound to the sound that is now in use (see take-face.ts).
+    return problem ?? showFaceOfTake(work, scene.id, choice.take, choice.show_face ?? true);
+  });
 }
 
 // Also for a scene that has lost its words since it was recorded.
@@ -222,5 +236,28 @@ export async function clearTake(context: TakeContext, body: unknown): Promise<{ 
   }
   const clear: TakeClearRequest = read.value;
   const shown = await readShownScene(context.folder, clear.base_fingerprint, clear.scene_id);
-  return 'ok' in shown ? shown : changeRecording(context, shown.plan, (work) => clearRecording(work, shown.scene));
+  if ('ok' in shown) {
+    return shown;
+  }
+  return changeRecording(context, shown.plan, async (work) => {
+    const problem = await clearRecording(work, shown.scene);
+    if (problem === null) {
+      await removeFace(work, shown.scene.id);
+    }
+    return changedUnless(problem);
+  });
+}
+
+// Where the speaker's face goes in the whole video, and how large it is.
+export async function changeLook(context: TakeContext, body: unknown): Promise<{ notes: string[] } | Refusal> {
+  const read = readRequest(PresenterRequestSchema, body);
+  if ('ok' in read) {
+    return read;
+  }
+  const { base_fingerprint: expected, corner, size }: PresenterRequest = read.value;
+  const shown = await readShownPlan(context.folder, expected);
+  if ('ok' in shown) {
+    return shown;
+  }
+  return changeRecording(context, shown.plan, async (work) => changedUnless(await setPresenterLook(work, { corner, size })));
 }
