@@ -29,6 +29,8 @@ import type { ModelGateway, PromptTemplateRef } from './model-gateway.ts';
 import { checkedOutcomeFacts, promptVersionFacts } from './outcome-facts.ts';
 import type { OutcomeFacts, OutcomeName } from './outcome-facts.ts';
 import { SPAN_ATTRIBUTE, withTracing } from './tracing.ts';
+import { voiceRequestAttributes, voiceRunAttributes } from './voice-facts.ts';
+import type { VoiceRunFacts } from './voice-facts.ts';
 
 // What the plan command needs to trace its run. The part in DirectorTracing is for
 // runDirector: it shows the graph, its steps and what each step did.
@@ -41,6 +43,9 @@ export interface RunTracing extends DirectorTracing {
   planTrace(): PlanTrace | null;
   // Adds one observation with numbers to the trace of an earlier plan run.
   recordOutcome<Name extends OutcomeName>(plan: PlanTrace, name: Name, facts: OutcomeFacts<Name>): void;
+  // Adds a paid voice run and each request it sent: to the trace of an earlier plan run, or as a
+  // trace of its own when `plan` is null.
+  recordVoice(plan: PlanTrace | null, voiceRun: VoiceRunFacts): void;
 }
 
 // What Langfuse can filter whole runs by. Both are written on every span of the run, because
@@ -254,6 +259,18 @@ export function startLangfuseRun(recording: Recording, exporter?: SpanExporter, 
       const metadata = { ...checkedOutcomeFacts(name, facts), ...promptVersionFacts(plan.prompts) };
       const attributes = createObservationAttributes('span', { metadata });
       provider.getTracer(OUTCOME_TRACER_NAME).startSpan(name, { attributes }, contextOfPlanRun(plan)).end();
+    },
+    recordVoice: (plan, voiceRun) => {
+      const tracer = provider.getTracer(OUTCOME_TRACER_NAME);
+      const parentContext = plan === null ? ROOT_CONTEXT : contextOfPlanRun(plan);
+      const runOptions = { attributes: voiceRunAttributes(voiceRun), startTime: voiceRun.startedAt };
+      const runSpan = tracer.startSpan('briefrender.voice', runOptions, parentContext);
+      const requestContext = trace.setSpan(parentContext, runSpan);
+      for (const request of voiceRun.requests) {
+        const requestOptions = { attributes: voiceRequestAttributes(voiceRun, request), startTime: request.sentAt };
+        tracer.startSpan('briefrender.voice_request', requestOptions, requestContext).end(request.endedAt);
+      }
+      runSpan.end(voiceRun.endedAt);
     },
     finish,
   };
