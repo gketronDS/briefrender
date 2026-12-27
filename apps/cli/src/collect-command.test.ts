@@ -99,16 +99,16 @@ test('counts merges that did not reach the default branch apart, and names their
 
 test('names the changes that were reverted, and counts those in a release', async () => {
   const release = { tag_name: 'v2', name: null, draft: false, prerelease: false, published_at: '2026-03-20T10:00:00Z' };
-  const undo = { sha: commit('9'), commit: { message: `Undo\n\nThis reverts commit ${commit('2')}.`, committer: { date: '2026-03-14T10:00:00Z' } } };
+  const undo = { sha: commit('9'), commit: { message: `Undo\n\nThis reverts commit ${commit('2')}.`, committer: { date: '2026-03-14T10:00:00Z' } }, parents: [] };
   const run = await collect(['github', REPOSITORY, '--out', join(scratch, 'after')], {}, (path) => {
     if (path.startsWith('/releases?')) return { json: [release] };
     if (path.startsWith('/commits?')) return { json: [undo] };
     if (path.startsWith('/compare/')) return path.includes(commit('4')) ? { status: 502 } : { json: { status: path.includes(commit('3')) ? 'diverged' : 'ahead' } };
     return answer(path);
   });
-  assert.match(run.stdout, /\nChecks of the 3 merged ones that reached main and were not reverted: 1 passed, .* 0 failing, 1 pending, 1 with no checks\n/);
+  assert.match(run.stdout, /\nChecks of the 3 merged ones that reached main, not counting 1 reverted: 1 passed, .* 0 failing, 1 pending, 1 with no checks\n/);
   assert.ok(run.stdout.includes('\nReverted after merging: pull request 2\n'), run.stdout);
-  assert.ok(run.stdout.includes('\nReleases: 2 of the 4 merged pull requests are in one, 1 not yet, 1 not known\n'), run.stdout);
+  assert.ok(run.stdout.includes('\nReleases: 1 of the 3 merged pull requests left after the reverted ones is in one, 1 not, 1 not known\n'), run.stdout);
 });
 
 test('says when it is not known whether a change was reverted', async () => {

@@ -118,14 +118,16 @@ function afterMergeLines(merged: PullRequestEvidence[]): string[] {
     lines.push(`Not known whether reverted: ${numberList(revertUnknown)}`);
   }
 
-  const countRelease = (state: 'released' | 'not_released' | 'unknown') => merged.filter((each) => each.release?.state === state).length;
-  const all = `the ${merged.length} merged ${merged.length === 1 ? 'pull request' : 'pull requests'}`;
+  // A release can hold a change together with its revert, so a reverted one is not counted.
+  const kept = merged.filter((each) => each.revert?.state !== 'reverted');
+  const countRelease = (state: 'released' | 'not_released' | 'unknown') => kept.filter((each) => each.release?.state === state).length;
+  const all = `the ${kept.length} merged ${kept.length === 1 ? 'pull request' : 'pull requests'}${reverted.length > 0 ? ' left after the reverted ones' : ''}`;
   const unknownCount = countRelease('unknown');
-  if (merged.length > 0 && unknownCount === merged.length) {
+  if (kept.length > 0 && unknownCount === kept.length) {
     lines.push(`Releases: not known for ${unknownCount} of ${all}`);
-  } else if (merged.length > 0) {
+  } else if (kept.length > 0) {
     const inOne = countRelease('released');
-    lines.push(`Releases: ${inOne} of ${all} ${inOne === 1 ? 'is' : 'are'} in one, ${countRelease('not_released')} not yet, ${unknownCount} not known`);
+    lines.push(`Releases: ${inOne} of ${all} ${inOne === 1 ? 'is' : 'are'} in one, ${countRelease('not_released')} not, ${unknownCount} not known`);
   }
   return lines;
 }
@@ -164,9 +166,9 @@ function summaryLines(evidence: RepositoryEvidence, requestCount: number): strin
     const unavailableCount = count('delivered_checks_unavailable');
     const notKnown = unavailableCount === 0 ? '' : `, ${unavailableCount} not known`;
     const ones = reachedCount === 1 ? 'one' : 'ones';
-    const notReverted = revertedCount === 0 ? '' : ` and ${reachedCount === 1 ? 'was' : 'were'} not reverted`;
+    const notCounted = revertedCount === 0 ? '' : `, not counting ${revertedCount} reverted`;
     lines.push(
-      `Checks of the ${reachedCount} merged ${ones} that reached ${defaultBranch}${notReverted}: ${count('delivered_and_checked')} passed, ` +
+      `Checks of the ${reachedCount} merged ${ones} that reached ${defaultBranch}${notCounted}: ${count('delivered_and_checked')} passed, ` +
         `${count('delivered_checked_before_merge')} passed only before merging, ${count('delivered_checks_failing')} failing, ` +
         `${count('delivered_checks_pending')} pending, ${count('delivered_unchecked')} with no checks${notKnown}`,
     );

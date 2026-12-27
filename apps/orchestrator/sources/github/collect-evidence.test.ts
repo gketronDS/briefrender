@@ -200,7 +200,7 @@ test('when the limit comes before the first pull request is read, the collection
 
 const HISTORY_PATH = '/commits?sha=main&since=2026-03-12T10%3A00%3A00Z&per_page=100&page=1';
 const RELEASE = { tag_name: 'v2', name: 'Two', draft: false, prerelease: false, published_at: '2026-03-20T10:00:00Z' };
-const REVERT_COMMIT = { sha: 'c'.repeat(40), commit: { message: 'Undo\n\nReverts #3', committer: { date: '2026-03-14T10:00:00Z' } } };
+const REVERT_COMMIT = { sha: 'c'.repeat(40), commit: { message: 'Undo\n\nReverts #3', committer: { date: '2026-03-14T10:00:00Z' } }, parents: [] };
 const NOT_KNOWN = { state: 'unknown' };
 
 test('records the release and the revert of each merged change, and nothing for the others', async () => {
@@ -233,4 +233,11 @@ test('an allowance that runs out after the last pull request leaves the list com
   assert.deepEqual([evidence.complete, evidence.incomplete_reason], [true, null]);
   assert.deepEqual([evidence.pull_requests[0]?.release, evidence.pull_requests[0]?.revert], [NOT_KNOWN, NOT_KNOWN]);
   assert.equal(run.paths().length, 8);
+});
+
+test('looks through the commits since the first of the merges', async () => {
+  const later = pullRequestReply(4, { merged_at: '2026-03-15T10:00:00Z', updated_at: '2026-03-15T10:00:00Z', closed_at: '2026-03-15T10:00:00Z' });
+  const run = collect([later, pullRequestReply(3)]);
+  await run.evidence;
+  assert.deepEqual(run.paths().filter((path) => path.startsWith('/commits?')), [HISTORY_PATH]);
 });

@@ -9,7 +9,7 @@ const REVERT = 'c'.repeat(40);
 const REAPPLY = 'd'.repeat(40);
 const DATE = '2026-03-14T10:00:00Z';
 const change = { number: 12, merge_commit: MERGE_COMMIT, reached_default_branch: true };
-const commitReply = (sha: string, message: string) => ({ sha, commit: { message, committer: { date: DATE } } });
+const commitReply = (sha: string, message: string) => ({ sha, commit: { message, committer: { date: DATE } }, parents: [] });
 
 async function history(pages: Record<string, unknown>[][]) {
   const github = createFakeGitHub((path) => ({ json: pages[Number(path.split('&page=')[1]) - 1] ?? [] }));
@@ -34,18 +34,47 @@ test('finds a commit whose message names the pull request, in this repository on
   }
 });
 
-test('a change that was put back again is not reverted', async () => {
-  const revert = commitReply(REVERT, `This reverts commit ${MERGE_COMMIT}.`);
-  const reapply = commitReply(REAPPLY, `Reapply "Change 12"\n\nThis reverts commit ${REVERT}.`);
-  assert.deepEqual(await revertIn(reapply, revert), { state: 'not_found' });
-  const again = commitReply('e'.repeat(40), `This reverts commit ${REAPPLY}.`);
-  assert.deepEqual(await revertIn(again, reapply, revert), REVERTED);
+// A merge into the default branch: its first parent is where the branch was, the second what came in.
+const mergeReply = (sha: string, message: string, before: string, broughtIn: string) => ({ ...commitReply(sha, message), parents: [{ sha: before }, { sha: broughtIn }] });
+const REVERT_MERGE = 'e'.repeat(40);
+const UNKNOWN = { state: 'unknown' };
+
+test('finds the short commit id of git revert --reference, and one in capitals', async () => {
+  assert.deepEqual(await revertIn(commitReply(REVERT, `This reverts commit ${MERGE_COMMIT.slice(0, 7)} (Change 12, 2026-03-12).`)), REVERTED);
+  assert.deepEqual(await revertIn(commitReply(REVERT, `This reverts commit ${MERGE_COMMIT.toUpperCase()}.`)), REVERTED);
 });
 
-test('two messages that name each other do not loop', async () => {
-  const first = commitReply(REVERT, `This reverts commit ${REAPPLY}.\n\nThis reverts commit ${MERGE_COMMIT}.`);
-  const second = commitReply(REAPPLY, `This reverts commit ${REVERT}.`);
-  assert.equal((await revertIn(first, second)).state, 'reverted');
+test('a revert of only a part, in words, is not a revert of the change', async () => {
+  assert.deepEqual(await revertIn(commitReply(REVERT, 'Reverts #12 only for the login page')), { state: 'not_found' });
+});
+
+test('a change that may have been put back again is not known', async () => {
+  const revert = commitReply(REVERT, `Revert "Change 12" (#13)\n\nThis reverts commit ${MERGE_COMMIT}.`);
+  // The revert's own commit is named, or its pull request.
+  assert.deepEqual(await revertIn(commitReply(REAPPLY, `This reverts commit ${REVERT}.`), revert), UNKNOWN);
+  assert.deepEqual(await revertIn(commitReply(REAPPLY, 'Reverts #13'), revert), UNKNOWN);
+  // The merge that brought the revert in is named, or the pull request in that merge's message.
+  const merge = mergeReply(REVERT_MERGE, 'Merge pull request #14 from example-org/undo', MERGE_COMMIT, REVERT);
+  assert.deepEqual(await revertIn(commitReply(REAPPLY, `This reverts commit ${REVERT_MERGE}, reversing`), merge, revert), UNKNOWN);
+  assert.deepEqual(await revertIn(commitReply(REAPPLY, 'Reverts #14'), merge, revert), UNKNOWN);
+});
+
+test('one message that also reverts a commit that is not in the history is not known', async () => {
+  // A pull request that undid the change and put it back, squashed into one commit.
+  const message = `Try again\n\nThis reverts commit ${MERGE_COMMIT}.\n\nThis reverts commit ${'f'.repeat(40)}.`;
+  assert.deepEqual(await revertIn(commitReply(REVERT, message)), UNKNOWN);
+});
+
+test('the revert of a later, unrelated merge does not matter', async () => {
+  const revert = commitReply(REVERT, `This reverts commit ${MERGE_COMMIT}.`);
+  const laterMerge = mergeReply(REVERT_MERGE, 'Merge pull request #20 from example-org/other', REVERT, 'f'.repeat(40));
+  assert.deepEqual(await revertIn(commitReply(REAPPLY, `This reverts commit ${REVERT_MERGE}.`), laterMerge, revert), REVERTED);
+});
+
+test('messages that name each other end quickly', async () => {
+  const id = (index: number) => index.toString(16).padStart(40, '0');
+  const commits = Array.from({ length: 99 }, (_, index) => commitReply(id(index), [index + 1, index + 2, index - 1].map((other) => `This reverts commit ${id(Math.max(other, 0))}.`).join('\n')));
+  assert.equal((await revertIn(...commits, commitReply(REVERT, `This reverts commit ${MERGE_COMMIT}.`))).state, 'reverted');
 });
 
 test('reads the default branch since the first merge, page by page', async () => {

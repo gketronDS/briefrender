@@ -16,18 +16,20 @@ function clientFor(answer: FakeAnswer) {
 }
 
 // Finds the release of the merged change when only the tags in `containing` hold its commit.
-async function find(releases: ReturnType<typeof release>[] | null, containing: string[] = [], facts: { merged_at: string; merge_commit: string | null } = merged) {
+async function find(releases: ReturnType<typeof release>[] | null, containing: string[] = [], facts: { merged_at: string; merge_commit: string | null } = merged, complete = true) {
   const { client, paths } = clientFor((path) => {
     const tag = decodeURIComponent(path.split('...')[1]?.split('?')[0] ?? '').replace('refs/tags/', '');
     return { json: { status: containing.includes(tag) ? 'ahead' : 'diverged' } };
   });
-  return { found: await findRelease(client, facts, releases), paths: paths() };
+  const page = releases === null ? null : { releases, complete };
+  return { found: await findRelease(client, facts, page), paths: paths() };
 }
 
 test('keeps the published releases and drops drafts and the notes', async () => {
   const reply = { tag_name: 'v1.0', name: 'One', draft: false, prerelease: false, published_at: '2026-03-13T10:00:00Z', body: 'Long notes' };
   const { client, paths } = clientFor(() => ({ json: [{ ...reply, tag_name: 'v1.1', draft: true, published_at: null }, reply] }));
-  assert.deepEqual(await readReleases(client), [{ tag: 'v1.0', name: 'One', published_at: '2026-03-13T10:00:00Z', prerelease: false }]);
+  const kept = { tag: 'v1.0', name: 'One', published_at: '2026-03-13T10:00:00Z', prerelease: false };
+  assert.deepEqual(await readReleases(client), { releases: [kept], complete: true });
   assert.deepEqual(paths(), ['/releases?per_page=100']);
 });
 
@@ -67,7 +69,33 @@ test('is not known without releases, without a merge commit, or when more releas
   assert.deepEqual([found, paths.length], [{ state: 'unknown' }, 3]);
 });
 
+test('a full page that does not reach back to the merge leaves the answer open', async () => {
+  assert.deepEqual((await find([release('v1.0.1', '15')], [], merged, false)).found, { state: 'unknown' });
+  assert.deepEqual((await find([release('v1.0.1', '15'), release('v1', '10')], [], merged, false)).found, { state: 'not_released' });
+});
+
+test('a full page is not complete', async () => {
+  const reply = { tag_name: 'v1', name: null, draft: false, prerelease: false, published_at: '2026-03-13T10:00:00Z' };
+  const { client } = clientFor(() => ({ json: Array.from({ length: 100 }, () => reply) }));
+  assert.equal((await readReleases(client)).complete, false);
+});
+
+test('a release published at the moment of the merge is looked at', async () => {
+  assert.deepEqual((await find([release('v2', '12')], ['v2'])).found, { state: 'released', tag: 'v2' });
+});
+
+test('refuses a tag that is not proper text, with an error the collection survives', async () => {
+  const { client } = clientFor(() => ({ body: '[{"tag_name":"v\\ud800","name":null,"draft":false,"prerelease":false,"published_at":"2026-03-13T10:00:00Z"}]' }));
+  await assert.rejects(readReleases(client), { code: 'unexpected_reply' });
+});
+
+test('reads release notes that are very long together', async () => {
+  const reply = { tag_name: 'v1', name: null, draft: false, prerelease: false, published_at: '2026-03-13T10:00:00Z', body: 'x'.repeat(100_000) };
+  const { client } = clientFor(() => ({ json: Array.from({ length: 60 }, () => reply) }));
+  assert.equal((await readReleases(client)).releases.length, 60);
+});
+
 test('is not known when GitHub cannot compare', async () => {
   const { client } = clientFor(() => ({ status: 404 }));
-  assert.deepEqual(await findRelease(client, merged, [release('v2', '15')]), { state: 'unknown' });
+  assert.deepEqual(await findRelease(client, merged, { releases: [release('v2', '15')], complete: true }), { state: 'unknown' });
 });

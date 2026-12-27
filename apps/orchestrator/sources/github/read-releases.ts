@@ -16,7 +16,8 @@ const MAX_PAGE_BYTES = 50_000_000;
 const MAX_RELEASES_ASKED = 3;
 
 const ReleaseReplySchema = z.object({
-  tag_name: BoundedTextSchema,
+  // Half of a character pair is not proper text and cannot go into an address.
+  tag_name: BoundedTextSchema.regex(/^\P{Surrogate}+$/u),
   name: BoundedTextSchema.nullable(),
   draft: z.boolean(),
   prerelease: z.boolean(),
@@ -24,29 +25,37 @@ const ReleaseReplySchema = z.object({
 });
 const ReleasePageSchema = z.array(ReleaseReplySchema).max(MAX_RELEASES);
 
+export interface ReleasePage {
+  releases: Release[];
+  // False when the page was full, so that there can be more.
+  complete: boolean;
+}
+
 // The newest published releases, one page of them.
-export async function readReleases(client: GitHubClient): Promise<Release[]> {
+export async function readReleases(client: GitHubClient): Promise<ReleasePage> {
   const raw = await client.get(`/releases?per_page=${MAX_RELEASES}`, undefined, MAX_PAGE_BYTES);
   const releases: Release[] = [];
-  for (const { tag_name: tag, name, draft, prerelease, published_at } of parseReply(ReleasePageSchema, raw, 'the releases')) {
+  const replies = parseReply(ReleasePageSchema, raw, 'the releases');
+  for (const { tag_name: tag, name, draft, prerelease, published_at } of replies) {
     if (!draft && published_at !== null) {
       releases.push({ tag, name, published_at, prerelease });
     }
   }
-  return releases;
+  return { releases, complete: replies.length < MAX_RELEASES };
 }
 
 function publishedTime(release: Release): number {
   return Date.parse(release.published_at);
 }
 
-// `releases` is null when they could not be read.
+// `page` is null when the releases could not be read.
 export async function findRelease(
   client: GitHubClient,
   facts: Pick<PullRequestFacts, 'merged_at' | 'merge_commit'>,
-  releases: Release[] | null,
+  page: ReleasePage | null,
 ): Promise<ChangeRelease> {
-  const finalReleases = (releases ?? []).filter((release) => !release.prerelease);
+  const releases = page?.releases ?? [];
+  const finalReleases = releases.filter((release) => !release.prerelease);
   if (facts.merged_at === null || facts.merge_commit === null || finalReleases.length === 0) {
     return { state: 'unknown' };
   }
@@ -55,7 +64,9 @@ export async function findRelease(
     .filter((release) => publishedTime(release) >= mergedTime)
     .toSorted((first, second) => publishedTime(first) - publishedTime(second));
 
-  let allAnswered = publishedLater.length <= MAX_RELEASES_ASKED;
+  // GitHub lists the newest first, so one from before the merge shows that the page reaches back to it.
+  const reachesMerge = page?.complete === true || releases.some((release) => publishedTime(release) < mergedTime);
+  let allAnswered = reachesMerge && publishedLater.length <= MAX_RELEASES_ASKED;
   for (const { tag } of publishedLater.slice(0, MAX_RELEASES_ASKED)) {
     // With its full name a tag is not mistaken for a branch, and encoded it cannot change the address.
     const isInRelease = await containsCommit(client, encodeURIComponent(`refs/tags/${tag}`), facts.merge_commit);

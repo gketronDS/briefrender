@@ -45,15 +45,15 @@ export async function addAfterMerge<Facts extends CollectedFacts>(
   if (since === null) {
     return { pullRequests, releases: null };
   }
-  const releases = await unlessRefused(readReleases(client));
+  const releasePage = await unlessRefused(readReleases(client));
   const history = await unlessRefused(readHistory(client, defaultBranch, since));
 
   const withAnswers = await mapWithLimit(pullRequests, requestsAtOnce, async (facts) => {
     if (facts.state !== 'merged') {
       return facts;
     }
-    const release: ChangeRelease = (await unlessRefused(findRelease(client, facts, releases))) ?? { state: 'unknown' };
+    const release: ChangeRelease = (await unlessRefused(findRelease(client, facts, releasePage))) ?? { state: 'unknown' };
     return { ...facts, release, revert: findRevert(facts, history) };
   });
-  return { pullRequests: withAnswers, releases };
+  return { pullRequests: withAnswers, releases: releasePage?.releases ?? null };
 }

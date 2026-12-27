@@ -54,24 +54,24 @@ For a merged pull request it also records what became of the change. The file ha
 | `release.state` | Meaning |
 | --- | --- |
 | `released` | a published GitHub release contains the merge commit; `tag` names the first one found |
-| `not_released` | the repository publishes releases, and none since the merge contains the merge commit |
-| `unknown` | the repository publishes no releases, GitHub could not answer, or none of the first 3 releases after the merge has it and there are more |
+| `not_released` | the repository publishes releases, and none published since the merge contains the merge commit |
+| `unknown` | the repository publishes no releases, GitHub could not answer, none of the first 3 releases after the merge has it and there are more, or the 100 newest releases do not reach back to the merge |
 
 A prerelease, such as a beta, does not count as a release. The newest 100 published releases are listed under `releases`. GitHub's deployment records are not read, because a workflow job can make one without anything reaching a customer.
 
 | `revert.state` | Meaning |
 | --- | --- |
-| `reverted` | a later commit in the default branch says that it reverts the change; `commit` and `committed_at` tell which |
+| `reverted` | a later commit in the default branch says that it reverts the change, and nothing suggests that the change was put back; `commit` and `committed_at` tell which |
 | `not_found` | no commit message in the default branch since the first merge in the file says so |
-| `unknown` | there were more than 500 commits to look through, GitHub could not answer, or the change is not known to be in the default branch |
+| `unknown` | the change was reverted and may have been put back, there were 500 commits or more to look through, GitHub could not answer, or the change is not known to be in the default branch |
 
-A message counts when a line starts with `This reverts commit <the merge commit>`, as Git writes, or with `Reverts <owner>/<repo>#<number>` or `Reverts #<number>`. If the revert was itself reverted, the change is back, so it is not `reverted`. The messages are not stored.
+A message counts when a line starts with `This reverts commit <the merge commit>`, as Git writes, or is `Reverts <owner>/<repo>#<number>` or `Reverts #<number>` and nothing more. The commit may be shortened to 7 characters. If a message also names the revert, its pull request or the merge that brought it in, the change may be back: a person has to look, so the answer is `unknown`. The messages are not stored.
 
 These two are read last. If GitHub refuses or its request limit is reached there, the answers are `unknown` and the run still succeeds. A file from before they were collected does not have the fields: nobody looked.
 
 `unavailable` is recorded only when GitHub says that it does not have the commit (HTTP 422). If it answers that it cannot find the checks (HTTP 404), the run stops, because that can also mean that the token may not see them.
 
-A commit that is gone does not stop the run: the other pull requests are still read, and the command names the ones whose checks are not known. A missing permission or a reached request limit does stop it.
+A commit that is gone does not stop the run: the other pull requests are still read, and the command names the ones whose checks are not known. A missing permission or a reached request limit does stop it, until every pull request has been read.
 
 ## What each state means
 
@@ -97,7 +97,8 @@ A branch name in a sentence is shown as GitHub gave it. Escape it before printin
 
 - A revert is found only by its commit message. A change that was undone by hand, in part, or with another message still shows as delivered. If a pull request was merged by rebasing, only a revert of its last commit is found.
 - A revert's own pull request is a merged pull request too, and shows as delivered.
-- "In a release" does not mean that customers use it. A repository that ships several products can put a change in a release of another one, and a project that ships without GitHub releases shows `unknown`.
+- "In a release" does not mean that customers use it. A repository that ships several products can put a change in a release of another one, and a project that ships without GitHub releases shows `unknown`. A release can also hold a change together with its revert.
+- `not_released` is about the merge commit. A change that was copied into a release (a cherry-pick), or a release whose tag was moved after it was published, is not noticed.
 - Checks that ran only on the pull request's own last commit say nothing certain about the merged result.
 - Commits pushed without a pull request are not listed.
 - If two pull requests have the same branch and last commit but different target branches, GitHub does not say which one a workflow run belongs to. The later run is then taken for a second run of the earlier one.
@@ -127,7 +128,7 @@ Before it starts on the pull requests, the command compares the least they can n
 
 ## Limits
 
-One run handles at most 300 pull requests, 10 pages of the list (if the window is not finished after the tenth, the run is refused rather than cut short), 1,000 check runs and 1,000 commit statuses at a commit, 20 seconds a request, 5 MB a reply (50 MB for a page of the list, because GitHub sends every description with it), 5 minutes in all, 4 requests at once, and 100,000 checks and 20 MB of text in the whole file. Past any of them it stops with one sentence and writes nothing, and an earlier file stays as it was. Only GitHub's own request limit leaves a partial file, as described above.
+One run handles at most 300 pull requests, 10 pages of the list (if the window is not finished after the tenth, the run is refused rather than cut short), 1,000 check runs and 1,000 commit statuses at a commit, 20 seconds a request, 5 MB a reply (50 MB for a page of the list, because GitHub sends every description with it), 5 minutes in all, 4 requests at once, and 100,000 checks and 20 MB of text in the whole file. Reading the releases may also take 50 MB. Past any of these limits it stops with one sentence and writes nothing, and an earlier file stays as it was. Only GitHub's own request limit leaves a partial file, as described above. While the releases and reverts are read, no limit stops the run: the answers it could not get are `unknown`.
 
 It sends requests only to `https://api.github.com`, to addresses it builds itself, and follows no redirect. A repository whose default branch has a name with other characters than letters, digits, `.`, `_`, `-` and `/` is refused, because the name goes into an address. If the repository was renamed, it says so and you run it again with the new name.
 
@@ -135,4 +136,4 @@ The output folder is checked before the first request.
 
 ## Exit codes
 
-0 when the file was written, 1 when GitHub refused, a limit was reached (also when a partial file was written) or the file could not be written, and 2 for bad arguments.
+0 when the file was written, 1 when GitHub refused, a limit was reached before every pull request was read (also when a partial file was written) or the file could not be written, and 2 for bad arguments.

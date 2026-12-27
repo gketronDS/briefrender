@@ -127,8 +127,8 @@ function describeNothingAtMerge(atMerge: CommitChecks | null): string {
 }
 
 // For a change that reached the default branch. The order matters: a change that was undone is no
-// longer there, whatever its checks said. Then a failure at either commit outweighs the rest, then an unfinished check, then checks that could not be read, and only
-// then does a pass count.
+// longer there, whatever its checks said. Then a failure at either commit outweighs the rest,
+// then an unfinished check, then checks that could not be read, and only then does a pass count.
 function assessDelivered(pullRequest: PullRequestEvidence, { collectedAt }: DeliveryContext): Delivery {
   const { merge_commit: atMerge, head_commit: atHead } = pullRequest.checks;
   const merged = `Merged${onDay(pullRequest.merged_at, collectedAt)}`;
