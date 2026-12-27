@@ -57,11 +57,17 @@ test('names a table whose cell evidence is not its cell', async () => {
   assert.deepStrictEqual((await compareEvidenceWithDeck(plan, deck)).differingElementIds, [table.id]);
 });
 
+// Replaces the plan's elements, and lets every scene feature them all.
+function useElements(plan: VideoPlan, elements: VideoPlan['elements']): void {
+  plan.elements = elements;
+  plan.scenes.forEach((scene) => (scene.element_ids = Object.keys(elements)));
+}
+
 test('an element the deck does not have differs, whatever its name', async () => {
   const plan = await chartsPlan();
   const deck = await readInputDeck('charts');
   const [element] = Object.values(plan.elements);
-  plan.elements = { constructor: element!, ghost: element! };
+  useElements(plan, { constructor: element!, ghost: element! });
   assert.deepStrictEqual((await compareEvidenceWithDeck(plan, deck)).differingElementIds, ['constructor', 'ghost']);
 });
 
@@ -81,7 +87,7 @@ test('evidence on a picture differs, since the plan step takes none from it', as
   const plan = await chartsPlan();
   const deck = await readInputDeck('groups-and-pictures');
   const picture = Object.values(deck.elements).find((element) => element.kind === 'image')!;
-  plan.elements = { [picture.id]: structuredClone(picture) };
+  useElements(plan, { [picture.id]: structuredClone(picture) });
   assert.deepStrictEqual(await compareEvidenceWithDeck(plan, deck), SAME);
   plan.elements[picture.id]!.evidence = [FORGED];
   assert.deepStrictEqual(await compareEvidenceWithDeck(plan, deck), { ...SAME, differingElementIds: [picture.id] });
