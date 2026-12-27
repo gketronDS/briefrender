@@ -135,12 +135,12 @@ const HIDDEN_LANGGRAPH_TAG = 'langsmith:hidden';
 // would take these from the environment, or name Langfuse's cloud. It sends nothing itself.
 const NO_SERVER = { baseUrl: '', publicKey: '', secretKey: '' };
 
-export function startLangfuseRun(recording: Recording, exporter?: SpanExporter, runFacts?: RunFacts | EvaluationFacts): LangfuseRun {
+export function startLangfuseRun(recording: Recording, exporter?: SpanExporter, runFacts?: RunFacts | EvaluationFacts, codeVersion: string | null = null): LangfuseRun {
   // At its debug level, which LANGFUSE_DEBUG can turn on, the library prints the public key
   // and every span to the terminal.
   configureGlobalLogger({ level: LogLevel.ERROR });
 
-  const runSpans = new RunSpanProcessor(runFacts?.sessionId);
+  const runSpans = new RunSpanProcessor(runFacts?.sessionId, codeVersion);
   const countingExporter = new CountingExporter(exporter ?? createExporter(recording));
   const server = recording.kind === 'on' ? recording.settings : NO_SERVER;
   const includeContent = recording.kind === 'on' ? recording.settings.includeContent : recording.includeContent;
@@ -420,9 +420,11 @@ class RunSpanProcessor implements SpanProcessor {
   // The version of each prompt the run used, by prompt id.
   #promptVersions = new Map<string, string>();
   #sessionId: string | undefined;
+  #codeVersion: string | null;
 
-  constructor(sessionId: string | undefined) {
+  constructor(sessionId: string | undefined, codeVersion: string | null) {
     this.#sessionId = sessionId;
+    this.#codeVersion = codeVersion;
   }
 
   onStart(span: Span): void {
@@ -431,6 +433,10 @@ class RunSpanProcessor implements SpanProcessor {
       // for compatibility. Both are set, so it does not matter which one a server reads.
       span.setAttribute(LangfuseOtelSpanAttributes.TRACE_SESSION_ID, this.#sessionId);
       span.setAttribute(LangfuseOtelSpanAttributes.TRACE_COMPAT_SESSION_ID, this.#sessionId);
+    }
+    if (this.#codeVersion !== null) {
+      // Langfuse's own field for the version of the program. The libraries leave it empty.
+      span.setAttribute(LangfuseOtelSpanAttributes.VERSION, this.#codeVersion);
     }
     this.#openSpans.set(span.spanContext().spanId, span);
     if (span.parentSpanContext === undefined) {

@@ -6,6 +6,7 @@ import { runDirector } from '../director/director-graph.ts';
 import { createFreeStandInGateway } from '../director/free-stand-in.ts';
 import { defaultPlanSettings } from '../director/plan-settings.ts';
 import { readInputDeck } from '../director/testing/reference-runs.ts';
+import { codeVersion } from './code-version.ts';
 import type { PlanTrace, RunFacts } from './langfuse-run.ts';
 import { flushTracing, readTracingSettings, startTracing } from './langfuse-setup.ts';
 import { MemoryTraceExporter } from './testing/memory-trace-exporter.ts';
@@ -53,10 +54,13 @@ test('an outcome joins the trace of the plan run, under its root, with its sessi
   assert.equal(span.name, 'briefrender.check');
   assert.equal(span.spanContext().traceId, PLAN.traceId);
   assert.equal(span.parentSpanContext?.spanId, PLAN.rootSpanId);
+  const version = await codeVersion();
   // No name outside the list, no value that is not a number, and no claim to be the trace's root.
   // Langfuse's library writes metadata as JSON text.
   assert.deepEqual(span.attributes, {
     'langfuse.environment': 'paid',
+    // Left out when this repository's version cannot be known.
+    ...(version === null ? {} : { 'langfuse.version': version }),
     'session.id': PLAN.sessionId,
     'langfuse.session.id': PLAN.sessionId,
     'langfuse.observation.type': 'span',

@@ -13,6 +13,7 @@ import type { SpanExporter } from '@opentelemetry/sdk-trace-node';
 import { openTraceStore } from '../trace-store/store-location.ts';
 import { TraceStoreError } from '../trace-store/trace-store.ts';
 import type { TraceStore } from '../trace-store/trace-store.ts';
+import { codeVersion } from './code-version.ts';
 import type { EvaluationFacts, EvaluationTracing, LangfuseRun, RunFacts, RunTracing } from './langfuse-run.ts';
 
 type Environment = Readonly<Record<string, string | undefined>>;
@@ -265,9 +266,9 @@ async function startRun(
     throw new Error(decision.refusal.message);
   }
   await flushTracing();
-  const { startLangfuseRun } = await import('./langfuse-run.ts');
+  const [{ startLangfuseRun }, version] = await Promise.all([import('./langfuse-run.ts'), codeVersion()]);
   const runFacts = await readRunFacts?.();
-  activeRun = startLangfuseRun(decision, exporter, runFacts);
+  activeRun = startLangfuseRun(decision, exporter, runFacts, version);
   return activeRun;
 }
 
