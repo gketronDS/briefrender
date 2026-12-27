@@ -3,10 +3,10 @@
 // reach a model provider: the fake never calls the real fetch, and the key is not real.
 import assert from 'node:assert/strict';
 import { chmod, copyFile, link, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import { parseDeck } from '../../../packages/contracts/src/deck.ts';
 import type { Deck } from '../../../packages/contracts/src/deck.ts';
 import { parseVideoPlan, planNotes } from '../../../packages/contracts/src/video-plan.ts';
@@ -742,9 +742,12 @@ test('a second signal while the cost files are written is caught, and both files
   });
 });
 
+// An empty folder of this run: no choice is stored in it, so tracking is on.
+const EMPTY_CONFIG_FOLDER = mkdtempSync(join(tmpdir(), 'briefrender-empty-config-'));
+after(() => rm(EMPTY_CONFIG_FOLDER, { recursive: true, force: true }));
+
 const TRACING_ENV = {
-  // A folder that does not exist: no choice is stored, so tracking is on.
-  XDG_CONFIG_HOME: join(tmpdir(), 'briefrender-no-such-settings'),
+  XDG_CONFIG_HOME: EMPTY_CONFIG_FOLDER,
   LANGFUSE_BASE_URL: 'http://localhost:3000',
   LANGFUSE_PUBLIC_KEY: 'public-not-real',
   LANGFUSE_SECRET_KEY: 'secret-not-real',

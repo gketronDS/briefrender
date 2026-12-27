@@ -127,6 +127,12 @@ export async function readSettings(path: string): Promise<SettingsReading> {
   if (fields === null) {
     return replaceable(path, 'is not a JSON object');
   }
+  const wrongCapitals = Object.keys(fields).filter((name) => name !== 'tracking' && name.toLowerCase() === 'tracking');
+  if (wrongCapitals.length > 0) {
+    // Left out of the fields to keep; it would make the file unusable again.
+    const otherFields = Object.fromEntries(Object.entries(fields).filter(([name]) => !wrongCapitals.includes(name)));
+    return replaceable(path, 'has a "tracking" that is not written in small letters', otherFields);
+  }
   const tracking = TrackingSchema.safeParse(fields.tracking);
   if (!tracking.success) {
     return replaceable(path, 'has a "tracking" that is neither "on" nor "off"', fields);
@@ -221,10 +227,12 @@ export async function storeTrackingChoice(path: string, tracking: TrackingWord):
   if (earlier.kind === 'unusable' && !earlier.canBeReplaced) {
     return { ok: false, message: `Your choice was not stored: ${earlier.problem}` };
   }
-  const text = `${JSON.stringify({ ...earlier.fields, tracking }, null, 2)}\n`;
+  const settings = { ...earlier.fields, tracking };
+  const indented = `${JSON.stringify(settings, null, 2)}\n`;
+  // The indentation can make a file that was just small enough too large to be read again.
+  const text = Buffer.byteLength(indented) <= MAX_SETTINGS_BYTES ? indented : JSON.stringify(settings);
   const file = printableLine(path, LONG_TEXT);
   if (Buffer.byteLength(text) > MAX_SETTINGS_BYTES) {
-    // The indentation can make a file that was just small enough too large to be read again.
     return { ok: false, message: `Cannot write ${file}: it would be too large. Remove other settings from it. Your choice was not stored.` };
   }
   // The choice is stored even when no copy can be made: an opt-out must not depend on that.

@@ -98,6 +98,30 @@ test('repairing a wrong "tracking" keeps the other fields', async (t) => {
   assert.deepEqual(await readdir(dirname(path)), ['settings.json']);
 });
 
+test('"tracking" in other capitals is not passed over, and storing a choice removes it', async (t) => {
+  const { env, path } = await homeWithSettings(t, '{"Tracking": "off", "theme": "dark"}');
+  const choice = await readTrackingChoice(env);
+  assert.ok(choice.kind === 'unreadable' && choice.message.includes(`${path} has a "tracking" that is not written in small letters`));
+  await storeTrackingChoice(path, 'off');
+  assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), { theme: 'dark', tracking: 'off' });
+});
+
+test('a file that only its indentation would make too large is written without it', async (t) => {
+  const list = Array(2_400).fill(1);
+  const { env, path } = await homeWithSettings(t, JSON.stringify({ list }));
+  assert.equal((await storeTrackingChoice(path, 'off')).ok, true);
+  assert.deepEqual(await readTrackingChoice(env), { kind: 'off' });
+  assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), { list, tracking: 'off' });
+});
+
+test('a file that would be too large to read again is left as it is', async (t) => {
+  const { path } = await homeWithSettings(t, JSON.stringify({ text: 'x'.repeat(MAX_SETTINGS_BYTES - 15) }));
+  const before = await readFile(path, 'utf8');
+  const result = await storeTrackingChoice(path, 'off');
+  assert.ok(!result.ok && result.message.endsWith('it would be too large. Remove other settings from it. Your choice was not stored.'));
+  assert.equal(await readFile(path, 'utf8'), before);
+});
+
 test('a file whose fields cannot be read is kept beside the new one, and an earlier copy is not overwritten', async (t) => {
   const { path } = await homeWithSettings(t, '{"theme": "dark",}');
   const copyPath = `${path}.unusable`;
