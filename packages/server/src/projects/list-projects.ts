@@ -1,6 +1,7 @@
 // The projects of a workspace, and the versions of one project, without their texts.
 import { isUuid } from '../db/run-mutation.ts';
 import type { Principal } from '../ports.ts';
+import { JOIN_NEWEST_DECK_AND_ORIGINAL } from './original-rows.ts';
 import type { ProjectServices } from './project-services.ts';
 
 export interface ProjectSummary {
@@ -11,7 +12,7 @@ export interface ProjectSummary {
   // Of the newest version's plan; null when it has no plan yet.
   sceneCount: number | null;
   totalSeconds: number | null;
-  // Whether the uploaded PowerPoint file is kept.
+  // Whether the PowerPoint file that the newest version's deck was read from is kept.
   hasOriginal: boolean;
 }
 
@@ -31,7 +32,7 @@ const LARGEST_PAGE = 100;
 // So the plan is read from a copy without them. First each escaped backslash goes, so that the
 // \u that is left is always the start of an escape. The ? keeps the copy valid JSON, and cannot
 // turn another key into one that is read here.
-const READABLE_PLAN = String.raw`replace(replace(version.plan_body::text, '\\', '?'), '\u', '?')::json`;
+const READABLE_PLAN = String.raw`replace(replace(newest.plan_body::text, '\\', '?'), '\u', '?')::json`;
 
 // The project that was changed last comes first. A page has 1 to 100 projects; another limit is
 // moved to the nearest of these.
@@ -44,18 +45,14 @@ export function listProjects(services: ProjectServices, principal: Principal, pa
        SELECT workspace_id, id, name, head_version, updated_at FROM projects
        WHERE workspace_id = $1 ORDER BY updated_at DESC, id LIMIT $2 OFFSET $3
      )
-     SELECT page.id, page.name, page.head_version AS "headVersion", page.updated_at AS "updatedAt",
+     SELECT project.id, project.name, project.head_version AS "headVersion", project.updated_at AS "updatedAt",
        json_array_length(plan.body -> 'scenes') AS "sceneCount",
        (plan.body ->> 'total_duration')::float8 AS "totalSeconds",
-       EXISTS (
-         SELECT 1 FROM project_originals AS original
-         WHERE original.workspace_id = page.workspace_id AND original.project_id = page.id
-       ) AS "hasOriginal"
-     FROM page
-     JOIN project_versions AS version
-       ON version.workspace_id = page.workspace_id AND version.project_id = page.id AND version.number = page.head_version
+       original.object_sha256 IS NOT NULL AS "hasOriginal"
+     FROM page AS project
+     ${JOIN_NEWEST_DECK_AND_ORIGINAL}
      CROSS JOIN LATERAL (SELECT ${READABLE_PLAN} AS body) AS plan
-     ORDER BY page.updated_at DESC, page.id`,
+     ORDER BY project.updated_at DESC, project.id`,
     [principal.workspaceId, limit, offset],
   ));
 }

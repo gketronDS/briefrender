@@ -2,6 +2,7 @@
 import type { SqlRunner } from '../db/database.ts';
 import { isUuid } from '../db/run-mutation.ts';
 import type { Principal } from '../ports.ts';
+import { JOIN_NEWEST_DECK_AND_ORIGINAL } from './original-rows.ts';
 import { projectNotFound } from './refusals.ts';
 import type { ProjectRefusal } from './refusals.ts';
 
@@ -9,6 +10,7 @@ export interface SavedVersion {
   projectName: string;
   // The number of the project's newest version.
   headVersion: number;
+  // Whether the file that the newest version's deck was read from is kept, whichever version this is.
   hasOriginal: boolean;
   number: number;
   id: string;
@@ -34,11 +36,9 @@ export async function readSavedVersion(sql: SqlRunner, principal: Principal, pro
     `SELECT project.name AS "projectName", project.head_version AS "headVersion", version.number, version.id,
        deck.body::text AS "deckText", version.deck_sha256 AS "deckSha256",
        version.plan_body::text AS "planText", version.plan_sha256 AS "planSha256",
-       EXISTS (
-         SELECT 1 FROM project_originals AS original
-         WHERE original.workspace_id = project.workspace_id AND original.project_id = project.id
-       ) AS "hasOriginal"
+       original.object_sha256 IS NOT NULL AS "hasOriginal"
      FROM projects AS project
+     ${JOIN_NEWEST_DECK_AND_ORIGINAL}
      LEFT JOIN project_versions AS version
        ON version.workspace_id = project.workspace_id AND version.project_id = project.id
        AND version.number = COALESCE($3, project.head_version)

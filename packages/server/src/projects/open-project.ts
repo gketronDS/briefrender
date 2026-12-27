@@ -11,7 +11,7 @@ export interface OpenedProject {
   name: string;
   version: VersionRef;
   headVersion: number;
-  // Whether the uploaded PowerPoint file is kept. It is not among `files`: see getOriginal.
+  // Whether the PowerPoint file that the newest version's deck was read from is kept. It is not among `files`: see getOriginal.
   hasOriginal: boolean;
   deckText: string;
   planText: string | null;

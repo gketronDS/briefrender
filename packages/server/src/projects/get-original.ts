@@ -1,10 +1,13 @@
-// Copies a project's uploaded PowerPoint file out of the object store, for download.
+// Copies the PowerPoint file that a project's newest deck was read from out of the object store,
+// for download.
 import type { SqlRunner } from '../db/database.ts';
+import { isUuid } from '../db/run-mutation.ts';
 import type { Principal, StoredObject } from '../ports.ts';
 import { ORIGINAL_MEDIA_TYPE } from './original-file.ts';
+import { JOIN_NEWEST_DECK_AND_ORIGINAL } from './original-rows.ts';
 import type { ProjectServices } from './project-services.ts';
+import { projectNotFound } from './refusals.ts';
 import type { ProjectRefusal } from './refusals.ts';
-import { readSavedVersion } from './saved-version.ts';
 
 export interface OriginalDetails {
   fileName: string;
@@ -40,25 +43,23 @@ export async function getOriginal(
   return { status: 'copied', original: { fileName, sha256, sizeBytes: object.sizeBytes, mediaType: object.mediaType } };
 }
 
-// A project keeps more than one original when a later deck was read from another file. The one
-// of the newest deck is meant; when that was never kept, the one that was kept last.
 async function findOriginal(sql: SqlRunner, principal: Principal, projectId: string): Promise<FoundOriginal> {
-  const newest = await readSavedVersion(sql, principal, projectId, null);
-  if (newest.status === 'refused') {
-    return newest;
+  if (!isUuid(projectId)) {
+    return { status: 'refused', refusal: projectNotFound() };
   }
-  const originals = await sql.query<OriginalRow>(
+  const [row] = await sql.query<OriginalRow | (Omit<OriginalRow, 'sha256'> & { sha256: null })>(
     `SELECT original.file_name AS "fileName", object.sha256, object.object_key AS key, object.size_bytes AS "sizeBytes"
-     FROM project_originals AS original
-     JOIN objects AS object ON object.workspace_id = original.workspace_id AND object.sha256 = original.object_sha256
-     WHERE original.workspace_id = $1 AND original.project_id = $2
-     ORDER BY original.created_at DESC, original.object_sha256`,
+     FROM projects AS project
+     ${JOIN_NEWEST_DECK_AND_ORIGINAL}
+     LEFT JOIN objects AS object ON object.workspace_id = original.workspace_id AND object.sha256 = original.object_sha256
+     WHERE project.workspace_id = $1 AND project.id = $2`,
     [principal.workspaceId, projectId],
   );
-  if (originals.length === 0) {
-    return { status: 'refused', refusal: { code: 'original_not_found', message: 'The original PowerPoint file of this project is not kept.' } };
+  if (row === undefined) {
+    return { status: 'refused', refusal: projectNotFound() };
   }
-  const { source } = JSON.parse(newest.found.deckText) as { source: Record<string, unknown> };
-  const ofNewestDeck = originals.find((original) => original.sha256 === source.sha256);
-  return { status: 'found', row: ofNewestDeck ?? originals[0] };
+  if (row.sha256 === null) {
+    return { status: 'refused', refusal: { code: 'original_not_found', message: 'The original PowerPoint file of the newest version is not kept.' } };
+  }
+  return { status: 'found', row };
 }
