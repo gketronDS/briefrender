@@ -10,6 +10,7 @@ export type DeckIssueCode =
   | 'unsafe_logo_path'
   | 'logo_unreadable'
   | 'logo_not_png'
+  | 'picture_unusable'
   | 'text_does_not_fit'
   | 'characters_not_drawable'
   | 'element_not_drawable';

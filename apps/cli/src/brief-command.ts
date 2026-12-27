@@ -1,5 +1,6 @@
 // The `brief` command: a brief (and optionally a brand) -> a job folder with deck.json, whose
-// slides `render` draws, and the brand's logo in assets/. `plan` and `render` read the folder
+// slides `render` draws, and the pictures it uses (the brand's logo, and those the brief names) in
+// assets/. `plan` and `render` read the folder
 // like one that `decompose` made. Everything is read, checked and built in memory first; a
 // refusal writes nothing.
 import { randomBytes } from 'node:crypto';
@@ -9,6 +10,7 @@ import { basename, dirname, join, sep } from 'node:path';
 import { parseArgs } from 'node:util';
 import { MAX_BRIEF_BYTES, readBrief } from '../../../packages/contracts/src/brief.ts';
 import { DEFAULT_BRAND, loadBrand } from '../../media-executor/src/brief-deck/brand.ts';
+import { loadBriefPictures } from '../../media-executor/src/brief-deck/brief-pictures.ts';
 import type { AnyDeckIssue } from '../../media-executor/src/brief-deck/deck-issues.ts';
 import { deckJsonText, makeDeck } from '../../media-executor/src/brief-deck/make-deck.ts';
 import { fileErrorCode, readFileSafely } from '../../media-executor/src/brief-deck/safe-file.ts';
@@ -96,7 +98,7 @@ async function outputThatIsAnInput(outputPaths: string[], inputPaths: string[]):
   return null;
 }
 
-// `render` reads pictures only from inside the job folder, so the logo is not written through a
+// `render` reads pictures only from inside the job folder, so no picture is written through a
 // link that leads out of it.
 async function assetsLeadOutside(folder: string): Promise<boolean> {
   const assetsPath = join(folder, 'assets');
@@ -218,18 +220,24 @@ export async function runBriefCommand(argv: string[], io: CliIo): Promise<number
     inputPaths.push(...brandLoading.inputPaths);
   }
 
-  // 3. The deck, in memory.
+  // 3. The pictures the slides name.
   const { brief } = briefReading;
-  const made = makeDeck({ brief, briefBytes: briefFile.bytes, briefFileName: basename(args.briefPath), brand });
+  const pictureLoading = await loadBriefPictures(brief, args.briefPath);
+  if (pictureLoading.status === 'refused') {
+    return printRefusal(io, pictureLoading.issues);
+  }
+  const { pictures } = pictureLoading;
+  inputPaths.push(...pictureLoading.inputPaths);
+
+  // 4. The deck, in memory.
+  const made = makeDeck({ brief, briefBytes: briefFile.bytes, briefFileName: basename(args.briefPath), brand, pictures });
   if (made.status === 'refused') {
     return printRefusal(io, made.issues);
   }
 
-  // 4. The files. The logo comes first, so deck.json never names a picture that is not there.
-  const outputs: OutputFile[] = [];
-  if (made.logoFile !== null) {
-    outputs.push({ path: join(args.folder, made.logoFile.path), content: made.logoFile.png });
-  }
+  // 5. The files. The pictures come first, so deck.json never names one that is not there.
+  const pictureFiles = made.logoFile === null ? made.pictureFiles : [made.logoFile, ...made.pictureFiles];
+  const outputs: OutputFile[] = pictureFiles.map((file) => ({ path: join(args.folder, file.path), content: file.png }));
   const deckPath = join(args.folder, 'deck.json');
   const previousDeckPath = join(args.folder, 'deck.previous.json');
   const deckText = deckJsonText(made.deck);

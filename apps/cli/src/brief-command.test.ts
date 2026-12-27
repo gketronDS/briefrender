@@ -57,6 +57,56 @@ test('the logo is copied to assets under its sha256', async () => {
   assert.deepEqual(copied, await readFile(join(folder, 'logo.png')));
 });
 
+// The sample with a picture beside code, in a folder of its own. `change` edits the JSON first.
+async function pictureBrief(change: (content: any) => void = () => {}): Promise<{ folder: string; path: string }> {
+  const folder = await freshFolder();
+  const content = JSON.parse(await readFile(join(SAMPLES, 'code-beside-picture.brief.json'), 'utf8'));
+  change(content);
+  await writeFile(join(folder, 'brief.json'), JSON.stringify(content));
+  await copyFile(join(SAMPLES, 'order-paid.png'), join(folder, 'order-paid.png'));
+  return { folder, path: join(folder, 'brief.json') };
+}
+
+test('a picture that a slide names is copied to assets once, and the code stays text', async () => {
+  // The same picture on two slides.
+  const { folder, path } = await pictureBrief((content) => content.slides.push(content.slides[1]));
+  const run = await brief(path, '--out', join(folder, 'job'));
+  assert.equal(run.exitCode, 0, run.stderr);
+  const deck = parseDeck(JSON.parse(await readFile(join(folder, 'job', 'deck.json'), 'utf8')));
+  const pictures = Object.values(deck.elements).filter((element) => element.role === 'picture');
+  assert.equal(pictures.length, 2);
+  assert.deepEqual(pictures[0]?.fact_ids, ['f_seen']);
+  assert.deepEqual(await readdir(join(folder, 'job', 'assets')), [`${pictures[0]?.raster?.sha256}.png`]);
+  assert.deepEqual(await readFile(join(folder, 'job', pictures[1]?.raster?.path as string)), await readFile(join(folder, 'order-paid.png')));
+  const code = Object.values(deck.elements).find((element) => element.role === 'side_code');
+  assert.match(code?.text ?? '', /^const key = /);
+  assert.equal(code?.code_language, 'checkout.ts, lines 5 to 13');
+});
+
+test('a picture that cannot be used is refused by slide and name, and nothing is written', async () => {
+  const outside = join(await freshFolder(), 'outside.png');
+  await writeFile(outside, pngOf(30, 20));
+  const complete = pngOf(30, 20);
+  const cases: [RegExp, (picturePath: string) => Promise<void>][] = [
+    [/cannot be read \(ENOENT\)/, async () => {}],
+    [/symbolic link/, (picturePath) => symlink(outside, picturePath)],
+    [/not an ordinary file/, (picturePath) => mkdir(picturePath)],
+    [/not a complete PNG picture/, (picturePath) => writeFile(picturePath, 'GIF89a')],
+    [/not a complete PNG picture/, (picturePath) => writeFile(picturePath, complete.subarray(0, -20))],
+    [/larger than 10 MB/, (picturePath) => writeFile(picturePath, new Uint8Array(10_000_001))],
+  ];
+  for (const [problem, put] of cases) {
+    const { folder, path } = await pictureBrief();
+    await rm(join(folder, 'order-paid.png'));
+    await put(join(folder, 'order-paid.png'));
+    const run = await brief(path, '--out', join(folder, 'job'));
+    assert.equal(run.exitCode, 1);
+    assert.match(run.stderr, /Slide 2, the picture "order-paid\.png" .*\(picture_unusable\)/);
+    assert.match(run.stderr, problem);
+    assert.ok(!(await readdir(folder)).includes('job'));
+  }
+});
+
 test('bad usage prints the usage line and exits with 2', async () => {
   const cases = [
     [],

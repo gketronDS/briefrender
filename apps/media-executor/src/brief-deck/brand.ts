@@ -1,15 +1,13 @@
 // The look of a deck: colours, a font and an optional logo, read from a brand.json that a user
 // hands in. The logo is the only file it can name, and only inside brand.json's own folder.
-import { realpath } from 'node:fs/promises';
-import { dirname, join, posix } from 'node:path';
-import { crc32 } from 'node:zlib';
+import { dirname, join } from 'node:path';
 import { z } from 'zod';
 import { quoted } from '../../../../packages/contracts/src/printable-text.ts';
-import { readPngSize } from '../slide-images.ts';
 import { contrastRatio } from '../../../../packages/render/src/slide/colors.ts';
 import type { DeckIssue, DeckIssueCode } from './deck-issues.ts';
-import { fileErrorCode, readFileSafely } from './safe-file.ts';
-import type { FileReading } from './safe-file.ts';
+import { loadPngInside } from './png-file.ts';
+import type { PngPicture } from './png-file.ts';
+import { readFileSafely, readingProblem } from './safe-file.ts';
 import { isSupportedFamily, supportedFamilies } from '../../../../packages/render/src/slide/text-fit.ts';
 
 export interface BrandColors {
@@ -19,11 +17,7 @@ export interface BrandColors {
   muted: string;
 }
 
-export interface Logo {
-  png: Uint8Array;
-  widthPx: number;
-  heightPx: number;
-}
+export type Logo = PngPicture;
 
 export interface Brand {
   name: string;
@@ -39,8 +33,6 @@ export type BrandLoading = { status: 'loaded'; brand: Brand; inputPaths: string[
 const DEFAULT_FONT_FAMILY = 'Liberation Sans';
 const MAX_BRAND_BYTES = 100_000;
 const MAX_LOGO_BYTES = 1_000_000;
-// A small file can unpack to an enormous picture; FFmpeg would have to hold it in memory.
-const MAX_LOGO_SIDE_PX = 4000;
 
 // WCAG 2 asks for a contrast of at least 3 for large text. The text, accent and muted colours
 // all colour some text (points, kickers and labels), so each must meet it.
@@ -126,80 +118,14 @@ function contrastIssues(colors: BrandColors): DeckIssue[] {
   return issues;
 }
 
-function readingProblem(reading: Extract<FileReading, { status: 'failed' }>, limit: string): string {
-  if (reading.reason === 'too_large') return `is larger than ${limit}`;
-  if (reading.reason === 'not_a_file') return 'is not an ordinary file';
-  return `cannot be read (${reading.reason.errorCode})`;
-}
-
 // --- the logo ------------------------------------------------------------------------
 
 async function loadLogo(brandFolder: string, logoPath: string): Promise<Logo | DeckIssue> {
-  const shownPath = quoted(logoPath);
-  if (!isRelativePathInside(logoPath)) {
-    const message = `The logo ${shownPath} must be a relative path inside the brand file's folder, with no ".." and no backslash.`;
-    return { code: 'unsafe_logo_path', message };
+  const loading = await loadPngInside(brandFolder, logoPath, { maxBytes: MAX_LOGO_BYTES, sizeLimit: '1 MB' });
+  if (loading.status === 'loaded') {
+    return loading.picture;
   }
-  const fullPath = join(brandFolder, logoPath);
-  const symlinkIssue: DeckIssue = { code: 'unsafe_logo_path', message: `The logo ${shownPath} is reached through a symbolic link; use the picture file itself.` };
-  try {
-    // The folder itself may be reached through a link (the user chose it); nothing below it may.
-    const expectedRealPath = join(await realpath(brandFolder), logoPath);
-    if ((await realpath(fullPath)) !== expectedRealPath) {
-      return symlinkIssue;
-    }
-  } catch (error) {
-    const errorCode = fileErrorCode(error);
-    if (errorCode === null) throw error;
-    return { code: 'logo_unreadable', message: `The logo ${shownPath} cannot be read (${errorCode}).` };
-  }
-
-  const reading = await readFileSafely(fullPath, { maxBytes: MAX_LOGO_BYTES, refuseSymlink: true });
-  if (reading.status === 'failed') {
-    return { code: 'logo_unreadable', message: `The logo ${shownPath} ${readingProblem(reading, '1 MB')}.` };
-  }
-  const size = readPngSize(reading.bytes);
-  if (size === null || !isCompletePng(reading.bytes)) {
-    return { code: 'logo_not_png', message: `The logo ${shownPath} is not a complete PNG picture.` };
-  }
-  const longestSide = Math.max(size.width, size.height);
-  const shortestSide = Math.min(size.width, size.height);
-  if (shortestSide < 1 || longestSide > MAX_LOGO_SIDE_PX) {
-    return { code: 'logo_not_png', message: `The logo ${shownPath} must be at least 1 and at most ${MAX_LOGO_SIDE_PX} pixels on each side.` };
-  }
-  return { png: reading.bytes, widthPx: size.width, heightPx: size.height };
-}
-
-function isRelativePathInside(path: string): boolean {
-  const isPlain = !path.includes('\\') && !path.includes('\0') && !/^[A-Za-z]:/.test(path);
-  // Only an already normal path is taken: no "..", ".", "//" or trailing "/".
-  const isNormal = posix.normalize(path) === path && !path.endsWith('/') && path !== '.';
-  return isPlain && isNormal && !posix.isAbsolute(path) && !path.split('/').includes('..');
-}
-
-const PNG_SIGNATURE_BYTES = 8;
-// Each chunk is a 4-byte length, a 4-byte type, the data and a 4-byte checksum.
-const CHUNK_OVERHEAD_BYTES = 12;
-
-// Walks the PNG's chunks: every checksum must match, there must be picture data, and the file
-// must end right after its IEND chunk. The picture data itself is not unpacked.
-function isCompletePng(bytes: Uint8Array): boolean {
-  const file = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  let hasPictureData = false;
-  let offset = PNG_SIGNATURE_BYTES;
-  while (offset + CHUNK_OVERHEAD_BYTES <= file.length) {
-    const dataLength = file.readUInt32BE(offset);
-    const checksumOffset = offset + 8 + dataLength;
-    if (checksumOffset + 4 > file.length) {
-      return false;
-    }
-    if (crc32(file.subarray(offset + 4, checksumOffset)) !== file.readUInt32BE(checksumOffset)) {
-      return false;
-    }
-    const type = file.toString('latin1', offset + 4, offset + 8);
-    offset = checksumOffset + 4;
-    if (type === 'IDAT') hasPictureData = true;
-    if (type === 'IEND') return hasPictureData && offset === file.length;
-  }
-  return false;
+  const codes = { unsafe: 'unsafe_logo_path', unreadable: 'logo_unreadable', not_png: 'logo_not_png' } as const;
+  const problem = loading.reason === 'unsafe' && !loading.isLink ? "must be a relative path inside the brand file's folder, with no \"..\" and no backslash" : loading.problem;
+  return { code: codes[loading.reason], message: `The logo ${quoted(logoPath)} ${problem}.` };
 }
