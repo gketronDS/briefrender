@@ -89,6 +89,8 @@ npm run test:pipeline
 
 The tests need both `soffice` and `pdftoppm` installed: the slide-picture tests run the real programs and are not allowed to skip.
 
+`npm run evaluate -- plan-first-ten --stand-in` plans ten made-up briefs for free and checks each plan against what the case expects. See [Test datasets](docs/test-datasets.md).
+
 [The fixture decks README](apps/media-executor/fixtures/decks/README.md) has three lists: the quirks of the earlier Python version that this step copies instead of fixing, the places where it differs from that version, and its known limits.
 
 If you have no deck yet, write a brief instead: a JSON file of facts and slides. The `brief` command makes `deck.json` from it, with no PowerPoint file. See [From a brief to a video](docs/brief-to-deck.md).
