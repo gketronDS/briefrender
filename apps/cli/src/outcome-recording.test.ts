@@ -166,14 +166,6 @@ test('check adds its counts to the trace of the plan run, and is otherwise the s
   assert.deepEqual(await readFile(join(folder, 'plan.json')), await readFile(join(untracedFolder, 'plan.json')));
 });
 
-test('with only a trace storage set, the counts are saved there', async () => {
-  const folder = await draftedMarkerJob();
-  const store = newFolder();
-  const checked = await run(['check', folder], { HOME, BRIEFRENDER_TRACE_STORE: store });
-  assert.ok(checked.stdout.includes(`Adding counts of this check, and no text, for the trace of its plan run, to ${store}. `), checked.stdout + checked.stderr);
-  assertOnTrace(checked.spans[0], PLAN_TRACE);
-});
-
 test('a check names what the checker matched, and counts the short sentences it passed over', async () => {
   const folder = await copyOf(markerJob);
   const plan = await readPlan(folder);
@@ -298,14 +290,19 @@ test('a signal while the libraries load ends the recording only', async () => {
   assert.equal(listenerCount, 0);
 });
 
-// The real program, in a process where loading a tracing library is an error.
-function runWithoutLibraries(argv: string[], env: Record<string, string>) {
+// The real program, in a process of its own.
+function runMain(argv: string[], env: Record<string, string>, nodeOptions: string[] = []) {
   return new Promise<{ exitCode: number; stdout: string; stderr: string }>((resolve) => {
-    const nodeArgs = ['--import', REFUSE_LANGFUSE, MAIN, ...argv];
+    const nodeArgs = [...nodeOptions, MAIN, ...argv];
     const child = execFile(process.execPath, nodeArgs, { env: { PATH: process.env.PATH, ...env } }, (_error, stdout, stderr) => {
       resolve({ exitCode: child.exitCode ?? -1, stdout, stderr });
     });
   });
+}
+
+// The same where loading a tracing library is an error.
+function runWithoutLibraries(argv: string[], env: Record<string, string>) {
+  return runMain(argv, env, ['--import', REFUSE_LANGFUSE]);
 }
 
 // `check` finds unsupported claims in the marker plan, so its exit code is 1 in any case.
@@ -360,13 +357,49 @@ for (const [command, exitCode, argvFor] of COMMANDS) {
     assert.equal(blocked.stderr, `This ${command} is not recorded: tracing could not be started.\n`);
 
     // Port 9 of this machine: nothing listens there.
-    const env = { PATH: process.env.PATH, ...TRACED, LANGFUSE_BASE_URL: 'http://127.0.0.1:9' };
-    const down = await new Promise<{ exitCode: number | null; stderr: string }>((resolve) => {
-      const child = execFile(process.execPath, [MAIN, ...argvFor(folder)], { env }, (_error, _stdout, stderr) => resolve({ exitCode: child.exitCode, stderr }));
-    });
+    const down = await runMain(argvFor(folder), { ...TRACED, LANGFUSE_BASE_URL: 'http://127.0.0.1:9' });
     assert.equal(down.exitCode, exitCode);
-    assert.match(down.stderr, /^The trace of this run could not be sent to http:\/\/127\.0\.0\.1:9 [^\n]+\n$/);
+    assert.equal(down.stderr, `The counts of this ${command} could not be sent to http://127.0.0.1:9 (the server could not be reached). The ${command} itself is not affected.\n`);
     assert.ok(existsSync(join(folder, command === 'check' ? 'plan.json' : 'video.mp4')));
+  });
+
+  test(`${command}: with only a trace storage set, a file with the counts and no text is written there`, async () => {
+    const folder = await draftedMarkerJob();
+    const store = newFolder();
+    const result = await runMain(argvFor(folder), { HOME, BRIEFRENDER_TRACE_STORE: store, BRIEFRENDER_TRACE_CONTENT: '1' });
+    assert.deepEqual([result.exitCode, result.stderr], [exitCode, '']);
+    assert.ok(result.stdout.includes(`Adding counts of this ${command}, and no text, for the trace of its plan run, to ${store}. `), result.stdout);
+
+    const [file = '', ...others] = await readdir(store);
+    assert.deepEqual(others, []);
+    const saved = await readFile(join(store, file), 'utf8');
+    const { spans } = JSON.parse(saved).resourceSpans[0].scopeSpans[0];
+    assert.equal(spans.length, 1);
+    const { name, traceId, parentSpanId } = spans[0];
+    assert.deepEqual([name, traceId, parentSpanId], [command === 'check' ? 'briefrender.check' : 'briefrender.result', PLAN_TRACE.traceId, PLAN_TRACE.rootSpanId]);
+    const plan = await readPlan(folder);
+    const words = plan.scenes.flatMap((scene) => scene.narration.text.toLowerCase().match(/[a-z]{5,}/g) ?? []);
+    assert.ok(words.length > 5);
+    for (const word of words) {
+      assert.ok(!saved.toLowerCase().includes(word), word);
+    }
+  });
+
+  test(`${command}: a storage that can never work costs one line that says why, and promises nothing`, async () => {
+    const folder = await draftedMarkerJob();
+    const aFile = join(folder, 'deck.json');
+    const cases: [string, string][] = [
+      [aFile, `The trace storage ${aFile} is not a folder.`],
+      ['s3://my-bucket/traces', 'No region is set for the trace storage; set BRIEFRENDER_TRACE_STORE_REGION (many providers other than AWS use "auto" or "us-east-1").'],
+    ];
+    for (const [place, reason] of cases) {
+      const result = await runMain(argvFor(folder), { HOME, BRIEFRENDER_TRACE_STORE: place });
+      assert.equal(result.exitCode, exitCode);
+      assert.equal(result.stderr, `This ${command} is not recorded. ${reason} To turn tracking off, run: npm run cli -- tracking off\n`);
+      assert.doesNotMatch(result.stdout, /Adding counts/);
+    }
+    // No number was used up for a render that could not be recorded.
+    assert.ok(!existsSync(join(folder, RENDER_COUNT_FILE)));
   });
 }
 

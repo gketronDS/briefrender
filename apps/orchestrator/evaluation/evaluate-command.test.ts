@@ -200,17 +200,49 @@ test('a push that fails says how many cases arrived', async (t) => {
   assert.match(stderr, /did not accept the keys \(HTTP 401\)\. 0 of 1 cases were pushed; pushing again is safe\.\n$/);
 });
 
+// The text of every file in the storage, one after another.
+async function readSavedFiles(store: string): Promise<string> {
+  const names = await readdir(store);
+  assert.ok(names.length > 0);
+  const texts = await Promise.all(names.map((name) => readFile(join(store, name), 'utf8')));
+  return texts.join('\n');
+}
+
 test('--stand-in saves its records in the trace storage when no server is set up', async () => {
   const store = await mkdtemp(join(scratch, 'store-'));
   const { exitCode, stdout, stderr } = await evaluate([datasetFolder, '--stand-in'], { env: { BRIEFRENDER_TRACE_STORE: store } });
   assert.equal(await flushTracing(), null);
   assert.equal(exitCode, 0, stderr);
   assert.ok(stdout.startsWith(`Saving the trace of this evaluation to ${store} (environment "evaluation", session `), stdout);
-  const names = (await readdir(store, { recursive: true, withFileTypes: true })).filter((entry) => entry.isFile());
-  assert.ok(names.length > 0);
-  const saved = await Promise.all(names.map((entry) => readFile(join(entry.parentPath, entry.name), 'utf8')));
-  assert.ok(saved.join('').includes('briefrender.evaluation_case'));
+  assert.ok((await readSavedFiles(store)).includes('briefrender.evaluation_case'));
 });
+
+for (const [name, contentSetting] of [
+  ['without BRIEFRENDER_TRACE_CONTENT', {}],
+  ['with BRIEFRENDER_TRACE_CONTENT=1', { BRIEFRENDER_TRACE_CONTENT: '1' }],
+] as const) {
+  test(`the saved files hold the text of a made-up case and none of an anonymised one, ${name}`, async (t) => {
+    const madeUp = sampleCase('a');
+    madeUp.brief.slides[0]!.heading = 'Week 7 for Quillmark';
+    const anonymised = sampleCase('b');
+    anonymised.provenance.kind = 'anonymised';
+    anonymised.brief.slides[0]!.heading = 'Week 7 for Brackwater';
+    const folder = await newRepositoryDatasetFolder();
+    t.after(() => rm(folder, { recursive: true, force: true }));
+    await writeDataset(folder, sampleManifest(['a', 'b']), { a: madeUp, b: anonymised });
+    const store = await mkdtemp(join(scratch, 'store-'));
+
+    const { exitCode, stderr } = await evaluate([folder, '--stand-in'], { env: { ...contentSetting, BRIEFRENDER_TRACE_STORE: store } });
+    assert.equal(await flushTracing(), null);
+
+    assert.equal(exitCode, 0, stderr);
+    const saved = await readSavedFiles(store);
+    // Both cases were saved, so the second name is missing because its text was left out.
+    assert.equal(saved.split('"briefrender.evaluation_case"').length - 1, 2);
+    assert.ok(saved.includes('Quillmark'));
+    assert.ok(!saved.includes('Brackwater'));
+  });
+}
 
 test('--stand-in is refused before anything runs when the trace storage cannot be used', async () => {
   const file = join(scratch, 'not-a-folder');

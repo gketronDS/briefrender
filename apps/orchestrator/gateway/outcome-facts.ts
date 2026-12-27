@@ -43,6 +43,9 @@ const OUTCOME_FACT_NAMES = {
 
 export type OutcomeName = keyof typeof OUTCOME_FACT_NAMES;
 
+// The command that records each outcome, for messages.
+export const COMMAND_OF_OUTCOME: Record<OutcomeName, string> = { 'briefrender.check': 'check', 'briefrender.result': 'render' };
+
 type OutcomeFactValue = number | boolean;
 
 // A fact that is not known is left out.

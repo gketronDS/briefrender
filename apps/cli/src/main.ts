@@ -52,8 +52,8 @@ process.exitCode = exitCode;
 
 const command = process.argv[2];
 
-const whatIsSent = command === 'voice' ? 'the cost' : 'the counts';
-const STOPPED_SENDING = `Stopped waiting for the tracking server, so ${whatIsSent} may be missing there. The command itself had finished.`;
+const whatIsSent = process.argv[2] === 'voice' ? 'the cost' : 'the counts';
+const STOPPED_SENDING = `Stopped waiting for ${whatIsSent} to be sent or saved, so the trace may lack ${whatIsSent}. The command itself had finished.`;
 
 // Like flushTracing, but the next signal ends the wait. The process then ends below with the
 // command's own exit code.
