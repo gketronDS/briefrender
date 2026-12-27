@@ -87,3 +87,30 @@ test('no path can take the place of a document, leave the folder or be too long'
     await assert.rejects(insertFile(path), { constraint: 'voice_files_path_check' }, path);
   }
 });
+
+function insertPaidClip(path: string, number = 1, sha256 = OWN_FILE): Promise<unknown> {
+  return write('INSERT INTO paid_clips VALUES ($1, $2, $3, $4, $5, now())', [WORKSPACE, projectId, path, number, sha256]);
+}
+
+test('a paid clip is kept without any voice track, and each file that had its name', async () => {
+  const path = 'voice/elevenlabs/s1-0a.mp3';
+  await insertPaidClip(path);
+  await insertPaidClip(path, 2);
+  await assert.rejects(insertPaidClip(path, 2), { constraint: 'paid_clips_pkey' });
+  await assert.rejects(insertPaidClip(path, 0), { constraint: 'paid_clips_number_check' });
+  await assert.rejects(insertPaidClip(path, 3, OTHERS_FILE), { constraint: 'paid_clips_workspace_id_object_sha256_fkey' });
+  await assert.rejects(write('UPDATE paid_clips SET number = 9'), { constraint: 'never_changes' });
+});
+
+test('paid clips lie only in the two places where the voice command saves them', async () => {
+  for (const path of ['voice/elevenlabs/s1-0a.json', 'voice/elevenlabs/s1-0a.WAV', 'paid-voice-s1-0a.mp3', 'paid-voice-s1-0a.json']) {
+    await insertPaidClip(path);
+  }
+  const elsewhere = [
+    'voice/s1.mp3', 'voice/say/s1.aiff', 'voice/elevenlabs/', 'voice/elevenlabs/s1.html', 'voice/elevenlabs/a.mp3/b.mp3', 'x/paid-voice-s1.mp3',
+    'plan.json', 'paid-voice-x/../plan.json', 'voice/elevenlabs/..\\..\\a.mp3', '../voice/elevenlabs/a.mp3', `paid-voice-${'a'.repeat(486)}.mp3`,
+  ];
+  for (const path of elsewhere) {
+    await assert.rejects(insertPaidClip(path), { constraint: 'paid_clips_path_check' }, path);
+  }
+});

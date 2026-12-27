@@ -36,5 +36,27 @@ CREATE TABLE voice_files (
   FOREIGN KEY (workspace_id, object_sha256) REFERENCES objects (workspace_id, sha256)
 );
 
+-- The clips that were paid for, and the record that lies beside each. The voice command finds them by
+-- name instead of paying again, also those that voice.json no longer names, or never did because a
+-- run stopped halfway. So they are kept apart from the tracks. Someone can edit a clip under its own
+-- name; then both files are kept, and the one with the highest number is the newest.
+CREATE TABLE paid_clips (
+  workspace_id uuid NOT NULL,
+  project_id uuid NOT NULL,
+  path text NOT NULL CHECK (
+    char_length(path) <= 500 AND path ~ '^(voice/elevenlabs/|paid-voice-)[^/\\]+$'
+    AND (path ~* '[.](wav|m4a|mp3|aiff)$' OR path ~ '[.]json$')
+  ),
+  -- 1, 2, 3 ... for each time that clips were kept, given out under the project lock. A clock can go
+  -- backwards; this cannot. In the key, because a clip can also return to an earlier content.
+  number integer NOT NULL CHECK (number >= 1),
+  object_sha256 text NOT NULL,
+  created_at timestamptz NOT NULL,
+  PRIMARY KEY (workspace_id, project_id, path, number),
+  FOREIGN KEY (workspace_id, project_id) REFERENCES projects (workspace_id, id),
+  FOREIGN KEY (workspace_id, object_sha256) REFERENCES objects (workspace_id, sha256)
+);
+
 CREATE TRIGGER never_changes BEFORE UPDATE ON voice_tracks FOR EACH ROW EXECUTE FUNCTION refuse_update();
 CREATE TRIGGER never_changes BEFORE UPDATE ON voice_files FOR EACH ROW EXECUTE FUNCTION refuse_update();
+CREATE TRIGGER never_changes BEFORE UPDATE ON paid_clips FOR EACH ROW EXECUTE FUNCTION refuse_update();
