@@ -1,5 +1,6 @@
 // How long a take has lasted, how long it may last, and whether any sound arrives. Pure arithmetic:
 // every time is the browser's performance.now().
+
 // In milliseconds. The server takes from 0.3 to 120 seconds, and what a browser records differs a
 // little from what the clock here has counted.
 export const TAKE_LIMITS = { shortestMs: 500, longestMs: 118_000, warnFromMs: 100_000 };
