@@ -19,3 +19,6 @@ apps/web/demo/media/
 *.tfvars
 *.tfplan
 state.config
+
+# The version that `npm run try` keeps here; see docs/try-on-your-mac.md.
+/trying/
