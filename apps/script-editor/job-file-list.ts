@@ -24,21 +24,21 @@ interface JobFile {
 }
 
 export interface JobFileList {
-  // Each gives the file's address. `contentHash` changes the address when the content changes.
+  // Each gives the file's address, with the editor's prefix. `contentHash` changes the address when the content changes.
   addPicture(relativePath: string, contentHash: string): string;
   // Null when the path is unsafe or is not an audio file.
   addClip(relativePath: string, contentHash: string): string | null;
-  // False when the address is not one of these files.
+  // False when the address, given without the prefix, is not one of these files.
   send(request: IncomingMessage, response: ServerResponse, address: string): Promise<boolean>;
 }
 
-export function createJobFileList(realJobFolder: string): JobFileList {
+export function createJobFileList(realJobFolder: string, prefix: string): JobFileList {
   const files = new Map<string, JobFile>();
 
   function add(file: JobFile, contentHash: string): string {
     const key = createHash('sha256').update(JSON.stringify([file.relativePath, contentHash])).digest('hex');
     files.set(key, file);
-    return `/files/${key}`;
+    return `${prefix}/files/${key}`;
   }
 
   return {

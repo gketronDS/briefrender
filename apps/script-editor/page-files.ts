@@ -26,6 +26,9 @@ const SHARED_SCRIPTS = [
   'packages/render/src/frame-time.ts',
 ];
 const TOKEN_PLACE = '{{token}}';
+const PREFIX_PLACE = '{{prefix}}';
+const ALL_VIDEOS_PLACE = '{{all-videos}}';
+const ALL_VIDEOS_LINK = '<a class="all-videos" href="/">All videos</a>';
 
 export interface PageFile {
   contentType: string;
@@ -57,10 +60,15 @@ export async function loadScript(path: string): Promise<PageFile> {
   return { contentType: 'text/javascript; charset=utf-8', content: withoutTypes(await readFile(path, 'utf8')) };
 }
 
-// `token` is what the page must send back with every change; see request-guard.ts.
-export async function loadEditorHtml(token: string): Promise<PageFile> {
+// `token` is what the page must send back with every change; see request-guard.ts. `prefix` is what
+// it puts before the addresses it asks for: '' for the `script` command, which has only one video.
+export async function loadEditorHtml(token: string, prefix: string): Promise<PageFile> {
   const html = await readFile(join(PAGE_FOLDER, 'index.html'), 'utf8');
-  return { contentType: 'text/html; charset=utf-8', content: html.replace(TOKEN_PLACE, token) };
+  const content = html
+    .replace(TOKEN_PLACE, token)
+    .replace(PREFIX_PLACE, prefix)
+    .replace(ALL_VIDEOS_PLACE, prefix === '' ? '' : ALL_VIDEOS_LINK);
+  return { contentType: 'text/html; charset=utf-8', content };
 }
 
 // By address: everything that is the same for every video.

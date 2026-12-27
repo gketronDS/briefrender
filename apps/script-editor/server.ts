@@ -30,6 +30,9 @@ import type { ReadyRun, VoiceContext } from './voice-actions.ts';
 
 export interface FolderEditorOptions {
   folder: string;
+  // What stands before every address of this editor, such as '/projects/1f2e'. '' for the only
+  // editor of a server.
+  prefix: string;
   voice: Omit<VoiceEnvironment, 'onInterrupt' | 'onPreview'>;
   terminal: CliIo;
   // The programs a test replaces.
@@ -38,12 +41,12 @@ export interface FolderEditorOptions {
   hasSay: boolean;
 }
 
-export interface ScriptServerOptions extends FolderEditorOptions {
+export interface ScriptServerOptions extends Omit<FolderEditorOptions, 'prefix'> {
   // 0 takes any free port.
   port: number;
 }
 
-// `path` is without the query. `host` is the only Host
+// `path` is without the query, and for an editor also without its prefix. `host` is the only Host
 // that is answered; it was compared already.
 export type Answer = (request: IncomingMessage, response: ServerResponse, path: string, host: string) => Promise<void>;
 
@@ -126,8 +129,8 @@ export async function openFolderEditor(options: FolderEditorOptions): Promise<Fo
     return { status: 'failed', messages: [`Cannot open the job folder: ${printableSentence(options.folder)} (${fileSystemError(error)?.code ?? 'unreadable'})`] };
   }
   const token = randomBytes(32).toString('hex');
-  const jobFiles = createJobFileList(folder);
-  const html = await loadEditorHtml(token);
+  const jobFiles = createJobFileList(folder, options.prefix);
+  const html = await loadEditorHtml(token, options.prefix);
   const voiceSetup: VoiceSetup = { hasKey: (options.voice.elevenLabsApiKey ?? '') !== '', freeDrivers: options.hasSay ? ['say', 'silence'] : ['silence'] };
 
   // Why the editor is ending, once it is. The program's own signal handler belongs to whoever
@@ -352,7 +355,7 @@ export async function listenLocally(options: ListenOptions): Promise<{ status: '
 }
 
 export async function startScriptServer(options: ScriptServerOptions): Promise<ScriptServerStart> {
-  const opened = await openFolderEditor(options);
+  const opened = await openFolderEditor({ ...options, prefix: '' });
   if (opened.status === 'failed') {
     return opened;
   }
