@@ -1,13 +1,16 @@
 // The `tracking` command: says whether plan runs are recorded, and turns that on or off for
-// the person signed in on this computer. See docs/tracing-with-langfuse.md.
+// the person signed in on this computer. See docs/tracing-with-langfuse.md. `tracking collect` is
+// in tracking-collect-command.ts.
 import { LONG_TEXT, printableLine } from '../../../packages/contracts/src/printable-text.ts';
 import { oldVariableIsSet } from '../../orchestrator/gateway/langfuse-setup.ts';
 import type { CliIo } from './cli.ts';
 import type { PlanEnvironment } from './plan-command.ts';
+import type { TrackingCollectEnvironment } from './tracking-collect-command.ts';
 import { doNotTrackIsSet, findSettings, readSettings, storeTrackingChoice, unusableMessage } from './tracking-choice.ts';
 import type { Replacement, SettingsPlace, TrackingWord } from './tracking-choice.ts';
 
 export const TRACKING_USAGE_LINE = 'Usage: npm run cli -- tracking [on|off|status]';
+export const TRACKING_COLLECT_USAGE_LINE = 'Usage: npm run cli -- tracking collect [<folder> | s3://<bucket>/<folder>] [--watch]';
 
 const EXIT_OK = 0;
 const EXIT_FAILED = 1;
@@ -20,11 +23,19 @@ const OLD_VARIABLE_LINE =
   'BRIEFRENDER_TRACKING is set, and plan stops while it is (except with --preview). It is no longer used: unset it, and choose with: npm run cli -- tracking off (or on)';
 
 // argv is what follows 'tracking'.
-export async function runTrackingCommand(argv: string[], io: CliIo, env: PlanEnvironment['env']): Promise<number> {
+export async function runTrackingCommand(argv: string[], io: CliIo, environment: TrackingCollectEnvironment): Promise<number> {
+  if (argv[0] === 'collect') {
+    // Loaded only here, because it loads a Langfuse library, which no other command may do unasked.
+    const { runTrackingCollectCommand } = await import('./tracking-collect-command.ts');
+    return runTrackingCollectCommand(argv.slice(1), io, environment);
+  }
+
+  const { env } = environment;
   const action = argv[0] ?? 'status';
   const isKnownAction = action === 'on' || action === 'off' || action === 'status';
   if (argv.length > 1 || !isKnownAction) {
-    io.stderr.write(`${TRACKING_USAGE_LINE}\n`);
+    const collectUsage = TRACKING_COLLECT_USAGE_LINE.replace('Usage: ', '       ');
+    io.stderr.write(`${TRACKING_USAGE_LINE}\n${collectUsage}\n`);
     return EXIT_USAGE;
   }
 

@@ -12,6 +12,10 @@ const ON_LINE = 'Tracking is on: plan runs are recorded on your own Langfuse ser
 const OFF_LINE = 'Tracking is off: plan runs are not recorded.\n';
 const DO_NOT_TRACK_LINE = 'Tracking is off: DO_NOT_TRACK is set, so plan runs are not recorded.\n';
 
+const USAGE = `Usage: npm run cli -- tracking [on|off|status]
+       npm run cli -- tracking collect [<folder> | s3://<bucket>/<folder>] [--watch]
+`;
+
 async function emptyHome(t: TestContext) {
   const home = await mkdtemp(join(tmpdir(), 'briefrender-tracking-command-'));
   t.after(() => rm(home, { recursive: true, force: true }));
@@ -131,9 +135,9 @@ test('a choice that cannot be stored exits 1 and does not say that tracking is o
 
 test('anything else prints the usage and stores nothing', async (t) => {
   const { env, path } = await emptyHome(t);
-  for (const args of [['OFF'], ['no'], ['off', 'now'], ['--off'], ['']]) {
+  for (const args of [['OFF'], ['no'], ['off', 'now'], ['--off'], [''], ['collected']]) {
     const run = await runTracking(args, env);
-    assert.deepEqual(run, { exitCode: 2, stdout: '', stderr: 'Usage: npm run cli -- tracking [on|off|status]\n' });
+    assert.deepEqual(run, { exitCode: 2, stdout: '', stderr: USAGE });
   }
   await assert.rejects(readFile(path), { code: 'ENOENT' });
 });

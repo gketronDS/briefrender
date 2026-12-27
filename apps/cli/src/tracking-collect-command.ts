@@ -15,8 +15,8 @@ import { openTraceStore } from '../../orchestrator/trace-store/store-location.ts
 import { TraceStoreError } from '../../orchestrator/trace-store/trace-store.ts';
 import type { CliIo } from './cli.ts';
 import type { InterruptSignal, PlanEnvironment } from './plan-command.ts';
-
-export const TRACKING_COLLECT_USAGE_LINE = 'Usage: npm run cli -- tracking collect [<folder> | s3://<bucket>/<folder>] [--watch]';
+import { readTrackingChoice } from './tracking-choice.ts';
+import { TRACKING_COLLECT_USAGE_LINE } from './tracking-command.ts';
 
 const EXIT_OK = 0;
 const EXIT_FAILED = 1;
@@ -44,10 +44,14 @@ function parseArguments(argv: string[], env: TrackingCollectEnvironment['env']):
   }
 }
 
-// The same checks as for a run that sends its traces itself: the keys, and no cloud unless it
-// was allowed.
-function readLangfuseSettings(env: TrackingCollectEnvironment['env']): LangfuseSettings | { refusal: string } {
-  const decision = readTracingSettings(env);
+// The same checks as for a run that sends its traces itself: the person's choice, the keys, and
+// no cloud unless it was allowed.
+async function readLangfuseSettings(env: TrackingCollectEnvironment['env']): Promise<LangfuseSettings | { refusal: string }> {
+  const choice = await readTrackingChoice(env);
+  if (choice.kind === 'no-home') {
+    return { refusal: choice.message };
+  }
+  const decision = readTracingSettings(env, choice);
   switch (decision.kind) {
     case 'on':
       return decision.settings;
@@ -64,7 +68,8 @@ function readLangfuseSettings(env: TrackingCollectEnvironment['env']): LangfuseS
 // Where programs keep what they remember between runs, by the XDG convention.
 function stateFolder(env: TrackingCollectEnvironment['env']): string {
   const configured = env.XDG_STATE_HOME ?? '';
-  const base = isAbsolute(configured) ? configured : join(homedir(), '.local', 'state');
+  const home = isAbsolute(env.HOME ?? '') ? env.HOME! : homedir();
+  const base = isAbsolute(configured) ? configured : join(home, '.local', 'state');
   return join(base, 'briefrender', 'trace-collector');
 }
 
@@ -96,10 +101,16 @@ async function runOnce(parts: CollectorParts, say: Say): Promise<number> {
 
 // Waits between rounds, so two never overlap. A state that lasts, such as an expired sign-in or
 // a server that is off, is said once and not every minute.
-async function watch(parts: CollectorParts, everyMs: number, say: Say): Promise<number> {
+async function watch(parts: CollectorParts, env: TrackingCollectEnvironment['env'], everyMs: number, say: Say): Promise<number> {
   let lastProblem: RoundProblem['message'] | null = null;
   let lastOtherNames: string | null = null;
   while (!parts.stop.aborted) {
+    // Read again each time, so that turning tracking off also ends a collector that runs for weeks.
+    const settings = await readLangfuseSettings(env);
+    if ('refusal' in settings) {
+      say('stderr', settings.refusal);
+      return EXIT_FAILED;
+    }
     const result = await collectOnce(parts);
     if (result.loadedCount > 0) {
       say('stdout', loadedSentence(result.loadedCount));
@@ -134,7 +145,7 @@ export async function runTrackingCollectCommand(
     io.stderr.write(`${TRACKING_COLLECT_USAGE_LINE}\n`);
     return EXIT_USAGE;
   }
-  const settings = readLangfuseSettings(environment.env);
+  const settings = await readLangfuseSettings(environment.env);
   if ('refusal' in settings) {
     say('stderr', settings.refusal);
     return EXIT_FAILED;
@@ -155,7 +166,7 @@ export async function runTrackingCollectCommand(
       say('stdout', `The list of files already loaded is ${state.path}`);
       if (args.watch) {
         say('stdout', 'Looking for new traces every minute; press Ctrl-C to end.');
-        return watch(parts, options.watchEveryMs ?? WATCH_EVERY_MS, say);
+        return watch(parts, environment.env, options.watchEveryMs ?? WATCH_EVERY_MS, say);
       }
       const exitCode = await runOnce(parts, say);
       return heardSignal === null ? exitCode : 128 + constants.signals[heardSignal];

@@ -14,8 +14,10 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { startFakeS3 } from '../../orchestrator/trace-store/testing/fake-s3.ts';
 import { traceFileBytes } from '../../orchestrator/trace-store/testing/trace-files.ts';
 import { MAX_TRACE_FILE_BYTES, newTraceFileName } from '../../orchestrator/trace-store/trace-store.ts';
+import { runCli } from './cli.ts';
 import type { InterruptSignal } from './plan-command.ts';
-import { TRACKING_COLLECT_USAGE_LINE, runTrackingCollectCommand } from './tracking-collect-command.ts';
+import { runTrackingCollectCommand } from './tracking-collect-command.ts';
+import { TRACKING_COLLECT_USAGE_LINE } from './tracking-command.ts';
 
 const scratch = await mkdtemp(join(tmpdir(), 'briefrender-tracking-collect-test-'));
 after(() => rm(scratch, { recursive: true, force: true }));
@@ -41,7 +43,7 @@ async function setUp() {
     langfuse.posted.push(Buffer.from(init?.body as Uint8Array<ArrayBuffer>));
     return langfuse.answer();
   };
-  const env: Record<string, string> = { XDG_STATE_HOME: join(folder, 'state'), LANGFUSE_PUBLIC_KEY: 'public-not-real', LANGFUSE_SECRET_KEY: 'secret-not-real' };
+  const env: Record<string, string> = { HOME: folder, XDG_STATE_HOME: join(folder, 'state'), LANGFUSE_PUBLIC_KEY: 'public-not-real', LANGFUSE_SECRET_KEY: 'secret-not-real' };
   const stateFolder = join(folder, 'state', 'briefrender', 'trace-collector');
   const save = (name: string, bytes: Uint8Array | string = traceFileBytes()) => writeFile(join(traces, name), bytes);
 
@@ -49,7 +51,7 @@ async function setUp() {
     let stdout = '';
     let stderr = '';
     const io = { stdout: { write: (text: string) => (stdout += text) }, stderr: { write: (text: string) => (stderr += text) } };
-    const exitCode = await runTrackingCollectCommand([place], io, { env: { ...env, ...extraEnv }, fetch: send });
+    const exitCode = await runCli(['tracking', 'collect', place], io, { env: { ...env, ...extraEnv }, fetch: send });
     return { exitCode, stdout, stderr };
   }
   return { traces, stateFolder, langfuse, send, env, save, collect };
@@ -335,7 +337,12 @@ test('settings that cannot work are one sentence, and nothing is read or sent', 
   const { langfuse, save, collect } = await setUp();
   await save(nameAt('2026-01-01T00:00:00Z'));
   for (const [env, sentence] of [
-    [{ BRIEFRENDER_TRACKING: 'off' }, 'Tracking is turned off, so no traces are collected.'],
+    [{ DO_NOT_TRACK: '1' }, 'Tracking is turned off, so no traces are collected.'],
+    [{ HOME: '' }, 'Cannot tell whether you turned tracking off: neither HOME nor XDG_CONFIG_HOME names a folder by its full path. Set HOME and run again.'],
+    [
+      { BRIEFRENDER_TRACKING: 'off' },
+      'BRIEFRENDER_TRACKING is no longer used: unset it to keep tracking on, or turn tracking off for good with: npm run cli -- tracking off',
+    ],
     [{ LANGFUSE_PUBLIC_KEY: '', LANGFUSE_SECRET_KEY: '' }, 'No keys for Langfuse are set; set LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY to those of your project.'],
     [
       { LANGFUSE_BASE_URL: 'https://cloud.langfuse.com' },
@@ -349,6 +356,44 @@ test('settings that cannot work are one sentence, and nothing is read or sent', 
   assert.deepEqual([usage.exitCode, usage.stderr], [2, `${TRACKING_COLLECT_USAGE_LINE}\n`]);
   assert.equal((await collect('ftp://example.com/x')).exitCode, 1);
   assert.equal(langfuse.posted.length, 0);
+});
+
+test('the stored choice counts: after "off", or in a damaged file, nothing is read, sent or created', async () => {
+  const { stateFolder, langfuse, env, save, collect } = await setUp();
+  await save(nameAt('2026-01-01T00:00:00Z'));
+  const settingsFolder = join(env.HOME!, '.config', 'briefrender');
+  await mkdir(settingsFolder, { recursive: true });
+  for (const [settings, sentence] of [
+    ['{"tracking": "off"}', /^Tracking is turned off, so no traces are collected\.\n$/],
+    ['{"tracking": "of', /^Cannot tell whether you turned tracking off: .* is not a JSON object\. .*\n$/],
+  ] as const) {
+    await writeFile(join(settingsFolder, 'settings.json'), settings);
+    const refused = await collect();
+    assert.deepEqual([refused.exitCode, refused.stdout], [1, '']);
+    assert.match(refused.stderr, sentence);
+  }
+  assert.equal(langfuse.posted.length, 0);
+  await assert.rejects(readdir(stateFolder), { code: 'ENOENT' });
+});
+
+test('without XDG_STATE_HOME the list is kept in the home folder that HOME names', async () => {
+  const { env, save, collect } = await setUp();
+  await save(nameAt('2026-01-01T00:00:00Z'));
+  assert.equal((await collect(undefined, { XDG_STATE_HOME: '' })).exitCode, 0);
+  const names = await readdir(join(env.HOME!, '.local', 'state', 'briefrender', 'trace-collector'));
+  assert.equal(names.filter((name) => name.endsWith('.json')).length, 1);
+});
+
+test('--watch ends when tracking is turned off while it runs', async () => {
+  const { traces, langfuse, env, save, send } = await setUp();
+  let stderr = '';
+  const io = { stdout: { write: () => {} }, stderr: { write: (text: string) => (stderr += text) } };
+  const ended = runTrackingCollectCommand([traces, '--watch'], io, { env, fetch: send }, { watchEveryMs: 2 });
+  await save(nameAt('2026-01-01T00:00:00Z'));
+  await until(() => langfuse.posted.length === 1);
+  await runCli(['tracking', 'off'], io, { env, fetch: send });
+  assert.equal(await ended, 1);
+  assert.equal(stderr, 'Tracking is turned off, so no traces are collected.\n');
 });
 
 async function startServer(t: TestContext): Promise<{ address: string; bodies: Buffer[] }> {
