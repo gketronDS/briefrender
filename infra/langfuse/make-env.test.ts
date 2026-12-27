@@ -58,7 +58,7 @@ test("the CLI's file holds the project's keys, and none of the server's own secr
   // The beginnings Langfuse insists on.
   assert.match(cli.LANGFUSE_PUBLIC_KEY!, /^pk-lf-/);
   assert.match(cli.LANGFUSE_SECRET_KEY!, /^sk-lf-/);
-  assert.equal(readTracingSettings(cli).kind, 'on');
+  assert.equal(readTracingSettings(cli, { kind: 'on' }).kind, 'on');
 });
 
 test('a file that exists is never overwritten, and nothing is written beside it', async (t) => {

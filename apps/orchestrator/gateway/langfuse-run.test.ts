@@ -19,7 +19,8 @@ import { createFreeStandInGateway } from '../director/free-stand-in.ts';
 import { defaultPlanSettings } from '../director/plan-settings.ts';
 import { readInputDeck } from '../director/testing/reference-runs.ts';
 import { createLangfuseExporter } from './langfuse-exporter.ts';
-import { flushTracing, startTracing } from './langfuse-setup.ts';
+import { flushTracing, readTracingSettings, startTracing } from './langfuse-setup.ts';
+import type { TracingDecision } from './langfuse-setup.ts';
 import type { RunTracing } from './langfuse-run.ts';
 import { GatewayError } from './model-gateway.ts';
 import type { ModelGateway, ModelReply } from './model-gateway.ts';
@@ -40,8 +41,13 @@ const STEP_OF_REQUEST: Record<string, string> = {
   'briefrender.narration': 'narrate',
 };
 
+// These tests are about runs whose person left tracking on.
+function decisionFor(env: Record<string, string>): TracingDecision {
+  return readTracingSettings(env, { kind: 'on' });
+}
+
 async function start(exporter: SpanExporter, extraEnv: Record<string, string> = {}): Promise<RunTracing> {
-  const tracing = await startTracing({ ...TRACED_ENV, ...extraEnv }, exporter);
+  const tracing = await startTracing(decisionFor({ ...TRACED_ENV, ...extraEnv }), exporter);
   assert.ok(tracing !== null);
   return tracing;
 }
@@ -174,7 +180,7 @@ for (const deckName of ['charts', 'basic-shapes'] as const) {
     const exporter = new MemoryTraceExporter();
     const tracing = await start(exporter);
     const { gateway, texts } = recordingStandIn();
-    assert.equal(tracing.startLine, 'Tracing this run to http://localhost:3000 (prompt and reply text are not included). To run without tracking, add --no-tracking or set BRIEFRENDER_TRACKING=off.');
+    assert.equal(tracing.startLine, 'Tracing this run to http://localhost:3000 (prompt and reply text are not included). To turn tracking off, run: npm run cli -- tracking off');
 
     await runTraced(deck, tracing, gateway);
     await flushTracing();
@@ -191,7 +197,7 @@ for (const deckName of ['charts', 'basic-shapes'] as const) {
     const exporter = new MemoryTraceExporter();
     const tracing = await start(exporter, { BRIEFRENDER_TRACE_CONTENT: '1' });
     const { gateway, texts } = recordingStandIn();
-    assert.equal(tracing.startLine, 'Tracing this run to http://localhost:3000 (prompt and reply text are included). To run without tracking, add --no-tracking or set BRIEFRENDER_TRACKING=off.');
+    assert.equal(tracing.startLine, 'Tracing this run to http://localhost:3000 (prompt and reply text are included). To turn tracking off, run: npm run cli -- tracking off');
 
     await runTraced(deck, tracing, gateway);
     await flushTracing();
@@ -263,7 +269,7 @@ test('flushTracing sends the spans of a run that was interrupted, marked as unfi
 
 test('flushTracing does nothing when nothing was traced, or a second time', async () => {
   assert.equal(await flushTracing(), null);
-  assert.equal(await startTracing({}), null);
+  assert.equal(await startTracing(decisionFor({})), null);
   assert.equal(await flushTracing(), null);
 });
 
@@ -415,7 +421,7 @@ function fakeHttp(t: TestContext, server: FakeServer): Record<string, string>[] 
 
 // Traces one request with the real exporter and returns what flushTracing says.
 async function flushOneRequest(env: Record<string, string> = TRACED_ENV): Promise<string | null> {
-  const tracing = await startTracing(env);
+  const tracing = await startTracing(decisionFor(env));
   assert.ok(tracing !== null);
   await sendOneRequest(tracing);
   return flushTracing();
@@ -475,7 +481,7 @@ for (const { name, body, lost, reason } of [
 ]) {
   test(`a server that answers 200 with ${name} is not taken to have recorded everything`, async (t) => {
     fakeHttp(t, { status: 200, body });
-    const tracing = await startTracing(TRACED_ENV);
+    const tracing = await startTracing(decisionFor(TRACED_ENV));
     assert.ok(tracing !== null);
     for (let sent = 0; sent < 3; sent += 1) {
       await sendOneRequest(tracing);
