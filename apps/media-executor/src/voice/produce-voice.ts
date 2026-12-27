@@ -30,7 +30,14 @@ export type VoiceRunResult =
   | { status: 'refused'; issues: VoiceIssue[] };
 
 // A scene id becomes a file name, so it may hold only characters that are safe in one.
-const FILE_NAME_ID = /^[A-Za-z0-9_-]{1,100}$/;
+export const FILE_NAME_ID = /^[A-Za-z0-9_-]{1,100}$/;
+
+// Whether files can be named after this scene. Compared in lower case: on a Mac, A.wav and a.wav
+// are the same file, so two scenes would share their recordings.
+export function canNameFiles(scene: Scene, plan: VideoPlan): boolean {
+  const sameName = plan.scenes.filter((other) => other.id.toLowerCase() === scene.id.toLowerCase());
+  return FILE_NAME_ID.test(scene.id) && sameName.length === 1;
+}
 
 // Problems of the plan as a whole, found before any audio is made.
 export function checkPlan(plan: VideoPlan, narrated: Scene[]): VoiceIssue[] {
