@@ -10,6 +10,29 @@ The server never needs the address or the keys of your Langfuse. The laptop is n
 
 **What has never been tried:** a real bucket at any provider, and a real Langfuse server. The tests use plain folders, a small stand-in for S3 storage and a stand-in for Langfuse, all on one machine. Addresses with the bucket's name in front of the host name (everything but path style), and sign-in by single sign-on, have not been tried either.
 
+## Save the runs on the server
+
+On the server, set `BRIEFRENDER_TRACE_STORE` to the storage and no `LANGFUSE_…` keys:
+
+```
+BRIEFRENDER_TRACE_STORE=s3://my-bucket/traces npm run cli -- plan path/to/output-folder --stand-in
+```
+
+The first line then says where the records go and whether they carry text:
+
+```
+Saving the trace of this run to s3://my-bucket/traces/ (prompt and reply text are not included). To turn tracking off, run: npm run cli -- tracking off
+```
+
+- With `LANGFUSE_…` keys set, the run sends its traces to Langfuse itself and saves nothing. So the laptop may set `BRIEFRENDER_TRACE_STORE` for the collector and still record its own runs directly.
+- Your choice counts here too. After `tracking off`, or with `DO_NOT_TRACK=1`, nothing is saved and no folder is made. If the choice cannot be read, or the server has no home folder to look in, the run stops with one sentence before it plans anything. A service often runs without `HOME`, so set it.
+- A place that can never work stops the run as well: a wrong address, something that is not a folder, no region. A storage that is only out of reach does not, because tracking must not make a run fail.
+- If records could not be saved, the run says so in one line at the end, with the reason, and is not affected. Those records are lost; they are not tried again later.
+
+```
+The trace of this run could not be saved. The sign-in for the trace storage s3://my-bucket/traces/ is missing or has expired; sign in again. The run itself is not affected.
+```
+
 ## Load what is there
 
 Set the same three `LANGFUSE_…` variables as for a run (see [tracing-with-langfuse.md](tracing-with-langfuse.md)), or read them from the file that the Langfuse setup made:
@@ -34,7 +57,7 @@ Always write a plain folder the same way: a path through a link counts as anothe
 
 | Variable | Meaning |
 | --- | --- |
-| `BRIEFRENDER_TRACE_STORE` | The storage, when the command does not name it. |
+| `BRIEFRENDER_TRACE_STORE` | For `plan`: where to save, when no Langfuse keys are set. For `tracking collect`: the storage to load from, when the command does not name it. |
 | `BRIEFRENDER_TRACE_STORE_REGION` | The bucket's region. Unset means the one in your AWS settings. Cloudflare R2 uses `auto`. |
 | `BRIEFRENDER_TRACE_STORE_ENDPOINT` | The address of a provider other than AWS. Unset means `AWS_ENDPOINT_URL_S3`, then `AWS_ENDPOINT_URL`, then AWS itself. Use an `https://` address: over `http://` the traces travel unencrypted. |
 | `BRIEFRENDER_TRACE_STORE_PATH_STYLE` | `1` puts the bucket's name into the path of the address, which MinIO usually needs. |
@@ -43,7 +66,7 @@ Always write a plain folder the same way: a path through a link counts as anothe
 
 There is no setting for a storage key. Amazon's library looks for your sign-in itself, in the places the `aws` command uses, so short-lived sign-ins work. For another provider, put its key in a profile there and name it in `AWS_PROFILE`. Briefrender never stores or prints a key.
 
-If tracking is turned off, the collector does nothing and says so.
+The collector follows the same choice as `plan` (`npm run cli -- tracking off`, or `DO_NOT_TRACK=1`). When tracking is off, or the choice cannot be read, it loads nothing, says so and ends with exit code 1. With `--watch` it looks at the choice before every round, so turning tracking off also ends a collector that is already running.
 
 ## What the laptop may do
 
@@ -62,9 +85,13 @@ These states are normal, and pass:
 | The storage cannot be reached or refuses | exit code 1 | The same. |
 | Langfuse does not accept the keys, or something else answers at its address | exit code 1 | The same. |
 
-Exit code 0 means that everything new was loaded. Exit code 1 also stands for a file that was set aside in this round, and 2 for a wrong command line. A sign-in kept in environment variables cannot be renewed while the collector runs; start it again.
+Exit code 0 means that everything new was loaded, apart from files that an earlier round has reported. Exit code 1 also stands for a file that was set aside in this round, and 2 for a wrong command line. A sign-in kept in environment variables cannot be renewed while the collector runs; start it again.
 
-One file that makes Langfuse answer with an error of its own (HTTP 5xx) every time holds up the files after it. Nothing is lost, but you would have to remove that file from the storage.
+## When Langfuse fails at one file
+
+Langfuse may answer one file with an error of its own (HTTP 5xx), or not at all, again and again. After such an answer the round ends, because the server itself may be in trouble. The next round begins with the other files and tries the failed one last, so it cannot hold up the rest.
+
+When this has happened to a file in three rounds in which Langfuse did take another file, the command names it once. From then on it no longer ends a round. It is not forgotten: every round tries it again, last, until Langfuse takes it or it leaves the storage. As long as no other file arrives, the command cannot tell such a file from a server in trouble, and says that Langfuse cannot take traces.
 
 ## Why nothing is loaded twice
 
@@ -79,7 +106,9 @@ Langfuse does not reliably remove repeats, so the collector keeps a list of the 
 
 If you empty your Langfuse server or make a new project at the same address, the list does not know. Delete the list to load everything that is still in the storage again.
 
-Only one collector can work with a list at a time. A second one is refused. After a crash or a power loss the lock file may be left behind; the message names the file to delete.
+Only one collector can work with a list at a time; a second one is refused. The operating system keeps this lock on a file beside the list (its name ends in `.lock`) and lets go of it when the collector ends, however it ends. So after a crash or a power loss a new collector just starts, and you have nothing to delete. The empty file stays; leave it there. This needs a folder on the computer's own disk: a network drive may not support such locks.
+
+Nothing starts the collector again after a restart of the laptop. Use what your system has for that, such as a login item or a service.
 
 ## Files are deleted by the storage, not by Briefrender
 

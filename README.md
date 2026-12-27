@@ -104,7 +104,7 @@ npm run cli -- plan <folder> (--preview | --stand-in | --confirm-cost <digest>)
 
 `<folder>` is the folder step 1 wrote. The command reads `deck.json` from it and writes `plan.json`, `plan-cost.json`, `plan-cost-history.jsonl` (real runs only) and the reply cache `model-replies/` into it, so the plan's paths to the deck's pictures stay valid. The plan id is `plan_<deck id>`.
 
-Each run is tracked (models, tokens, cost, times; not the deck's text) on a [Langfuse](https://langfuse.com) server of your own, and nowhere else. Until you set one up, nothing is recorded. Turn it off with `npm run cli -- tracking off`: one choice for every run that uses the same home folder (`HOME`, or `XDG_CONFIG_HOME`); see [docs/tracing-with-langfuse.md](docs/tracing-with-langfuse.md).
+Each run is tracked (models, tokens, cost, times; not the deck's text) on a [Langfuse](https://langfuse.com) server of your own, or saved in a storage you name, and goes nowhere else. Until you set one up, nothing is recorded. Turn it off with `npm run cli -- tracking off`: one choice for every run that uses the same home folder (`HOME`, or `XDG_CONFIG_HOME`); see [docs/tracing-with-langfuse.md](docs/tracing-with-langfuse.md).
 
 ### The three modes
 

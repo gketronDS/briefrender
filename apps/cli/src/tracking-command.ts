@@ -16,7 +16,7 @@ const EXIT_OK = 0;
 const EXIT_FAILED = 1;
 const EXIT_USAGE = 2;
 
-const ON_LINE = 'Tracking is on: plan runs are recorded on your own Langfuse server, if you have set one up.';
+const ON_LINE = 'Tracking is on: plan runs are recorded on your own Langfuse server or in your own trace storage, if you have set one up.';
 const OFF_LINE = 'Tracking is off: plan runs are not recorded.';
 const DO_NOT_TRACK_LINE = 'Tracking is off: DO_NOT_TRACK is set, so plan runs are not recorded.';
 const OLD_VARIABLE_LINE =
