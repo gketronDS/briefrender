@@ -43,7 +43,7 @@ The counts of this check could not be saved. The sign-in for the trace storage s
 
 ### Paid voice runs
 
-A paid ElevenLabs run, from the `voice` command or the script editor page, saves its cost in the same storage, in one small file and without any text. Unlike `check` and `render` it does so also when no recorded run wrote the plan (see [What a paid voice run cost](tracing-with-langfuse.md#what-a-paid-voice-run-cost)). Tracking does not stop it either: if the place can never work, the voice run goes on and one line says why nothing is recorded. If the cost is lost later, the line says that:
+A paid ElevenLabs run, from the `voice` command or the script editor page (`script` or `app`), saves its cost in the same storage, in one small file and without any text. Unlike `check` and `render` it does so also when no recorded run wrote the plan (see [What a paid voice run cost](tracing-with-langfuse.md#what-a-paid-voice-run-cost)). Tracking does not stop it either: if the place can never work, the voice run goes on and one line says why nothing is recorded. If the cost is lost later, the line says that:
 
 ```
 The cost of this voice run is missing from the trace: its records could not be saved. The sign-in for the trace storage s3://my-bucket/traces/ at AWS is missing or has expired; sign in again. The voice run itself is not affected.

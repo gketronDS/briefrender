@@ -80,7 +80,7 @@ A trace of the plan run alone shows cost and speed, not what became of the draft
 | `edited` | `true` when an edit was saved since the draft, or a sentence is not as it was |
 | `share_kept` | `kept_sentences` divided by `draft_sentences`, from 0 to 1; missing when `edited` is `false`, or when the draft had no sentence |
 | `scenes`, `scenes_touched` | all scenes, and those with a sentence rewritten, removed or added |
-| `plan_revision`, `times_edited` | the plan's revision, and how many edits were saved since the draft with `edit` or on the script editor page |
+| `plan_revision`, `times_edited` | the plan's revision, and how many edits were saved since the draft with `edit` or on the script editor page (`script` or `app`) |
 | `seconds_since_draft` | from the draft to the end of the render |
 | `render_number` | 1 for the first recorded render of this draft, then 2, and so on; use the highest one of a trace |
 
@@ -96,7 +96,7 @@ Both commands follow the choice made with `tracking on` or `off` when they are r
 
 ### What a paid voice run cost
 
-A paid [ElevenLabs](choosing-a-voice.md#elevenlabs) run adds what it spent to the trace of the plan run that wrote the plan, so that one trace shows what the video cost: the model requests and the voice. This holds for the `voice` command and for the voice button of the script editor page. The free voices and the preview record nothing.
+A paid [ElevenLabs](choosing-a-voice.md#elevenlabs) run adds what it spent to the trace of the plan run that wrote the plan, so that one trace shows what the video cost: the model requests and the voice. This holds for the `voice` command and for the voice button of the script editor page, whether you opened it with `script` or in the [web app](web-app.md) (`app`). The free voices and the preview record nothing.
 
 `briefrender.voice` describes the run in metadata: how it ended (`ok`, `failed` or `interrupted`), the model, the listed price, how many requests were approved, sent, saved, refused and uncertain, and the characters sent. Under it is one `briefrender.voice_request` for each request that was sent, with the model, the times, the outcome and the number of characters. A scene that reuses a saved clip sends nothing and is not listed.
 
@@ -115,7 +115,8 @@ The characters are usage of a kind of their own, `characters`. They are not toke
 - If no recorded run wrote the plan (there is no usable `trace-draft.json`), the voice run is **a trace of its own**, named `briefrender.voice`, and stands apart from the planning costs. It has the session of the output folder, so the session still shows both. This can write `trace-session.json`.
 - The environment is always `paid`, also under a plan by the free stand-in, because this money was spent. Leave out neither environment when you add up what a video cost.
 - A run that failed, or that you ended with Ctrl-C, records what it had sent. Only a run whose process was killed records nothing; `voice-cost.json` still lists its requests.
-- The cost is sent after the audio and `voice-cost.json` are written. The command waits for that at most 10 seconds, and Ctrl-C ends the wait. The script editor page does not wait; only ending the editor does.
+- The cost is sent after the audio and `voice-cost.json` are written. The command waits for that at most 10 seconds, and Ctrl-C ends the wait. The script editor page does not wait; only ending `script` or `app` does, for at most about 20 seconds. What there is to say about the recording is then in the terminal, not on the page.
+- In the web app, paid runs of several videos can go on at once. Each cost goes into the trace of its own video.
 - The choice about tracking works as for `check` and `render`: where `plan` would refuse, the voice run goes on unrecorded and one line says why.
 
 ## What is not recorded

@@ -8,7 +8,7 @@ npm run cli -- app [<videos folder>] [--port <n>]
 
 The videos folder is `briefrender-videos` in your home folder when you name none. That one need not exist yet: the page then says how to make a first video, and a video made later appears when you reload. A folder that you name must exist. The command prints an address, by default `http://127.0.0.1:4181/`; open it in a browser on the same computer. The command never opens one. `--port 0` takes any free port. The `script` command uses 4180, so both can run.
 
-Press Ctrl-C in the terminal to end the app. Work that has begun in any video is finished first, and a paid voice run sends nothing more.
+Press Ctrl-C in the terminal to end the app. Work that has begun in any video is finished first, and a paid voice run sends nothing more. With tracking set up, the cost of paid voice runs is still recorded, which can take up to about 20 seconds when the tracking server does not answer; see [What a paid voice run cost](tracing-with-langfuse.md#what-a-paid-voice-run-cost).
 
 ## What is a video
 
