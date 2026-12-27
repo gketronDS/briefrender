@@ -137,3 +137,116 @@ test('a digest of another brief, or of a plan that changed since, is refused', a
   assert.equal((await update(job, '--apply', digest)).exitCode, 1);
   assert.deepEqual(await textsOf(job.folder), { deck: deckText, plan: editedPlan });
 });
+
+test('when words are needed they are asked for, and --words supplies them', async () => {
+  const job = await newJob(newChart);
+  const asked = await update(job);
+  assert.equal(asked.exitCode, 1);
+  assert.match(asked.out, /scn_03 needs new words/);
+  await assertUntouched(job.folder);
+
+  // What is printed can be saved and corrected as it is.
+  const template = JSON.parse(asked.out.slice(asked.out.indexOf('{'))) as Record<string, string>;
+  assert.deepEqual(Object.keys(template), ['scn_03']);
+  const wordsPath = join(scratch, 'words.json');
+  await writeFile(wordsPath, JSON.stringify({ scn_03: 'Lookup went from 480 to 80 milliseconds.' }));
+  const digest = digestIn((await update(job, '--words', wordsPath)).out);
+  // The words are part of what was approved.
+  assert.equal((await update(job, '--apply', digest)).exitCode, 1);
+  assert.equal((await update(job, '--words', wordsPath, '--apply', digest)).exitCode, 0);
+  assert.match((await textsOf(job.folder)).plan, /Lookup went from 480 to 80 milliseconds\./);
+});
+
+test('a words file that is not a list of scenes and texts is refused', async () => {
+  const job = await newJob(newChart);
+  const wordsPath = join(scratch, 'bad-words.json');
+  for (const text of ['not json', '["a"]', '{"scn_03": 5}']) {
+    await writeFile(wordsPath, text);
+    const { exitCode, err } = await update(job, '--words', wordsPath);
+    assert.equal(exitCode, 1, text);
+    assert.match(err, /Nothing was changed/);
+  }
+});
+
+test('when plan.json changes at the last moment, deck.json is put back', async () => {
+  const { folder, briefPath } = await newJob(newCount);
+  const request = { folder, briefPath, wordsPath: null };
+  const preview = await updateFolder({ ...request, confirmedDigest: null });
+  assert.ok(preview.status === 'ready');
+  const changedPlan = `${planText}\n`;
+  const beforePlanReplace = () => writeFile(join(folder, 'plan.json'), changedPlan);
+  const result = await updateFolder({ ...request, confirmedDigest: preview.update.digest, beforePlanReplace });
+  assert.equal(result.status, 'refused');
+  assert.deepEqual(await textsOf(folder), { deck: deckText, plan: changedPlan });
+});
+
+test('--apply waits for no one: a folder that another command holds is refused', async () => {
+  const job = await newJob(newCount);
+  const digest = digestIn((await update(job)).out);
+  const held = await withPlanLock(job.folder, () => update(job, '--apply', digest));
+  assert.ok(held.ok);
+  assert.equal(held.value.exitCode, 1);
+  await assertUntouched(job.folder);
+});
+
+test('a folder whose deck.previous.json points elsewhere is refused', async () => {
+  const job = await newJob(newCount);
+  const outside = join(scratch, 'outside.json');
+  await writeFile(outside, 'mine');
+  await symlink(outside, join(job.folder, 'deck.previous.json'));
+  const digest = digestIn((await update(job)).out);
+  assert.equal((await update(job, '--apply', digest)).exitCode, 1);
+  assert.equal(await readFile(outside, 'utf8'), 'mine');
+  await assertUntouched(job.folder);
+});
+
+test('a PowerPoint deck is refused', async () => {
+  const deckFromPowerPoint = JSON.stringify(await readInputDeck('basic-shapes'));
+  const plan = JSON.stringify((await readReferenceRun('basic-shapes', 'standard')).video_plan);
+  const { exitCode, err } = await update(await newJob(newCount, { deck: deckFromPowerPoint, plan }));
+  assert.equal(exitCode, 1);
+  assert.match(err, /not made from a brief/);
+});
+
+test('a fact that changes while its slide still shows the old value is refused', async () => {
+  const factOnly = changedBrief((brief) => {
+    brief.facts[0] = { ...(brief.facts[0] as Brief['facts'][number]), value: 324 };
+  });
+  const job = await newJob(factOnly);
+  const { exitCode, err } = await update(job);
+  assert.equal(exitCode, 1);
+  assert.match(err, /318/);
+  await assertUntouched(job.folder);
+});
+
+test('words that are kept although the slide changed are printed, to be read again', async () => {
+  const job = await newJob(newCount, { plan: planText.replace(/"el_2_2:text:0",?/, '') });
+  const scene = (JSON.parse(await readFile(join(job.folder, 'plan.json'), 'utf8')) as VideoPlan).scenes[1];
+  assert.ok(scene !== undefined);
+  const plan = (await textsOf(job.folder)).plan.replace(JSON.stringify(scene.narration.text), '"Nearly all of it works."');
+  await writeFile(join(job.folder, 'plan.json'), plan);
+  const { exitCode, out, err } = await update(job);
+  assert.equal(exitCode, 0, err);
+  assert.match(out, /scn_02 keeps its words; check that they are still true: "Nearly all of it works\."/);
+});
+
+test('words from a person that still say the old value are listed', async () => {
+  const job = await newJob(newCount);
+  const wordsPath = join(scratch, 'old-value.json');
+  await writeFile(wordsPath, JSON.stringify({ scn_02: 'The 318 tests pass.' }));
+  assert.match((await update(job, '--words', wordsPath)).out, /The narration of scn_02: it still says "318": "The 318 tests pass\."/);
+});
+
+test('when an update is undone at the last moment, the backups of the update before stay', async () => {
+  const job = await newJob(newCount);
+  assert.equal((await update(job, '--apply', digestIn((await update(job)).out))).exitCode, 0);
+  await writeFile(job.briefPath, JSON.stringify(changedBrief((brief) => setFirstPoint(brief, 'All 330 checkout tests pass'))));
+  const request = { ...job, wordsPath: null };
+  const preview = await updateFolder({ ...request, confirmedDigest: null });
+  assert.ok(preview.status === 'ready', JSON.stringify(preview));
+  const beforePlanReplace = () => writeFile(join(job.folder, 'plan.json'), '{}');
+  const result = await updateFolder({ ...request, confirmedDigest: preview.update.digest, beforePlanReplace });
+  assert.equal(result.status, 'refused');
+  assert.equal(await readFile(join(job.folder, 'deck.previous.json'), 'utf8'), deckText);
+  assert.equal(await readFile(join(job.folder, 'plan.previous.json'), 'utf8'), planText);
+});
