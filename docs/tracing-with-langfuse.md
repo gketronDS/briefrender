@@ -47,9 +47,38 @@ Each record also names the program (`briefrender`) and the tracing libraries wit
 
 A reply from the cache is shown with the tokens it used when it was first fetched, and a cost of 0. `--preview` sends nothing and is not recorded.
 
+### Was the draft any good?
+
+A trace of the plan run alone shows cost and speed, not whether the draft was any use. So when a plan was written by a recorded run, two later commands add an observation to that run's trace, under `briefrender.plan`, with the same session and environment. Both hold numbers only, as metadata.
+
+`check` adds `briefrender.check`: `scenes`, `scenes_compared`, `scenes_not_compared`, `sentences_audited`, `supported_claims`, `unsupported_claims`, `questions_asked`, `questions_answered`, `questions_unanswerable`, `elements_differing`, `elements_not_compared`, `failures` (how many reasons the check had not to pass; 0 is a pass) and `plan_revision`. [The fact check](fact-check.md) says what they mean, and how little a pass proves. The Check button of the script editor page records nothing.
+
+`render`, when it has written the video, adds `briefrender.result`. **It measures how much people changed the draft's narration**, not how good the video is: a draft that nobody read is also kept whole.
+
+| Number | Meaning |
+| --- | --- |
+| `draft_sentences` | sentences in the draft's narration |
+| `kept_sentences` | those still in the same scene, word for word; spacing and order do not count |
+| `rewritten_sentences` | in each scene, draft sentences that are gone and have a new sentence in their place: the smaller of the two counts |
+| `removed_sentences`, `added_sentences` | what is left over after that: draft sentences with nothing in their place, and extra new ones |
+| `share_kept` | `kept_sentences` divided by `draft_sentences`, from 0 to 1; missing when the draft had no sentence |
+| `scenes`, `scenes_touched` | all scenes, and those with a sentence rewritten, removed or added |
+| `plan_revision`, `times_edited` | the plan's revision, and how many edits were saved since the draft with `edit` or on the script editor page |
+| `seconds_since_draft` | from the draft to the end of the render |
+| `render_number` | 1 for the first recorded render of this draft, then 2, and so on; use the highest one of a trace |
+
+One changed comma makes a sentence a rewritten one, and a sentence moved to another scene counts as gone from the first and new in the second. The plan that is rendered is compared with the draft, so it does not matter how the words were changed.
+
+To compare versions of a prompt, both observations also name the version of each prompt the plan run used: `plan_outline_version`, `plan_narration_version`, `annotate_chart_oneliner_version`, `annotate_table_summary_version`. Leave out the environment `stand-in`, whose drafts are filler. These observations come later than the run, so Langfuse may show the time from draft to video as the length of the whole trace; read the speed of a run on its `briefrender.plan` observation.
+
+For this a recorded plan run writes `trace-draft.json` into the output folder: the ids of its trace, the prompt versions, the time, and the scene ids with a fingerprint (a short hash) of each sentence. The fingerprints and scene ids never leave your computer. They hide the words, but someone who has the file can test whether a sentence they guess was in the draft. The next plan run replaces the file, or removes it when that run is not recorded. `trace-renders.json` holds the number of the last recorded render. If you delete `trace-draft.json`, or it is damaged or a link, `check` and `render` record nothing. A copy of the folder adds to the same trace.
+
+Both commands follow the choice made with `tracking on` or `off` when they are run. Unlike `plan`, they never stop because of tracking: where `plan` would refuse, they go on unrecorded and print one line that says why. Tracking changes neither their exit code nor `plan.json` or the video.
+
 ## What is not recorded
 
 - The deck, the plan, the prompts and the replies, unless you set `BRIEFRENDER_TRACE_CONTENT=1`.
+- Any sentence of the narration, or a fingerprint of one, with the numbers of `check` and `render`.
 - What a step read or produced, whatever the settings. Its numbers are the only thing recorded about it.
 - The name or path of the output folder.
 - Error messages. Only the code is sent, because a message can quote the deck.
