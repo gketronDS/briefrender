@@ -43,6 +43,40 @@ A recording that looks damaged is still used. `voice` and `render` print a `Warn
 
 Limits: one scene's audio lasts at most 120 seconds and its file is at most 100 MB. The limits of 60 scenes, 600 seconds and 1,000 camera segments count the audio's lengths.
 
+## The speaker's face
+
+When a scene was recorded with a camera, `render` can show the speaker in a corner of the video. `presenter.json` in the job folder says which scenes and where:
+
+```json
+{
+  "format": "briefrender-presenter/1",
+  "corner": "bottom_right",
+  "size": "medium",
+  "scenes": [
+    {
+      "scene_id": "scn_01",
+      "file": "voice/takes/scn_01/take-1.mp4",
+      "sha256": "<of the file>",
+      "duration_ms": 4200,
+      "width_px": 1280,
+      "height_px": 720,
+      "audio_sha256": "<of the sound of the same take>"
+    }
+  ]
+}
+```
+
+- `corner` is `bottom_right`, `bottom_left`, `top_right` or `top_left`. `size` is `small`, `medium` or `large`: a square of 22, 30 or 38 % of the video's height, cut from the middle of the camera picture.
+- The face keeps the captions' margin from the edges. The bottom corners are just above a caption of two lines, also when captions are not burned in, so that switching them does not move it. The camera moves of the slide do not move it either.
+- A face is shown only while the scene's audio in `voice.json` is the sound recorded with it. With any other audio, or with `--no-voice`, the lips would not match: the scene is shown without the face, and a `Note:` line names it.
+- Frame 0 of the scene shows picture 0 of the camera file, frame 1 picture 1, and so on. The last picture is held to the end of the scene. The file's own sound, if any, is not used.
+- The file is an MP4 of H.264 video in `yuv420p` at 30 pictures a second, at most 1280x720, with even sizes, and at most 100 MB. Its colours are read by the tags in the file, so it must have them: FFmpeg reads a file without tags by the SD rule, and the colours then come out a little wrong.
+- `render-report.json` lists the scenes under `presenter.shown_scenes` and `presenter.left_out_scenes`.
+
+`render` refuses a `presenter.json` that is broken or names a scene that is not in the plan, and a camera file that is missing, changed, or outside the folder. Choose the take again, or delete `presenter.json` to show no faces. With no `presenter.json`, the video is exactly what it was.
+
+COST
+
 ## When render refuses
 
 `render` checks every entry before it writes anything. It refuses when the narration was edited, a scene has narration but no audio, an audio file changed or went missing, a path leads outside the folder (by name or by a link), or a length is unusable. Each refusal is one line that names the scene. Run `voice` again, or render with `--no-voice`.

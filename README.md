@@ -253,7 +253,7 @@ npm run cli -- plan path/to/job --stand-in
 npm run cli -- render path/to/job
 ```
 
-It writes into the same folder, and never changes `deck.json`, `plan.json` or `voice.json`:
+It writes into the same folder, and never changes `deck.json`, `plan.json`, `voice.json` or `presenter.json`:
 
 - `manifest.json`: everything the video shows, decided once in whole frames at 30 frames a second: each scene's first frame and frame count, its slide picture and where it sits in the frame, its camera segments (a start and an end view, in a straight line), and the caption cues with their exact line breaks and frames. The export reads only this file; the script editor's player shows the same manifest through the same frame function.
 - `captions.vtt` and `captions.srt`: the same cues as sidecar files.
@@ -266,7 +266,7 @@ A slide made from a brief has no picture. FFmpeg draws it from the instructions 
 
 Captions and the watermark use one committed font, Inter SemiBold (SIL Open Font License; see `packages/render/fonts/README.md`). There is no fallback font: drawn text with a character Inter lacks (an emoji, CJK) is refused, naming the characters (the first 10, then how many more). With `--no-burned-captions` the narration is not drawn, so it is not checked.
 
-You need FFmpeg 6.1 or later (`ffmpeg` and `ffprobe` on PATH) built with `libx264` and the filters `scale`, `pad`, `setsar`, `format`, `setparams`, `perspective`, `loop`, `settb`, `setpts`, `fps`, `trim`, `concat`, `drawbox`, `drawtext`, `color` and `overlay` (`sudo apt-get install ffmpeg`, or `brew install ffmpeg`). A video with sound also needs the `aac` encoder and the filters `anullsrc`, `aresample`, `aformat`, `asetpts`, `apad` and `atrim`. Nothing else is used in its place: a missing tool, encoder or filter, or an FFmpeg older than 6.1, is reported by name. The tests that export video need FFmpeg too, and fail with a plain sentence when it is absent.
+You need FFmpeg 6.1 or later (`ffmpeg` and `ffprobe` on PATH) built with `libx264` and the filters `scale`, `pad`, `setsar`, `format`, `setparams`, `perspective`, `loop`, `settb`, `setpts`, `fps`, `trim`, `concat`, `drawbox`, `drawtext`, `color` and `overlay` (`sudo apt-get install ffmpeg`, or `brew install ffmpeg`). A video with sound also needs the `aac` encoder and the filters `anullsrc`, `aresample`, `aformat`, `asetpts`, `apad` and `atrim`, and one that shows the speaker's face needs `crop`. Nothing else is used in its place: a missing tool, encoder or filter, or an FFmpeg older than 6.1, is reported by name. The tests that export video need FFmpeg too, and fail with a plain sentence when it is absent.
 
 FFmpeg and ffprobe are started with `PATH` as their only environment variable, so a provider key set for the `plan` step is not handed to a program that reads the slide pictures. On Linux a program run by the same user can still normally read it from `/proc` while the command runs, so this lowers the risk and does not remove it.
 
