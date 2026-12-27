@@ -93,7 +93,7 @@ export function showPrice(price: StoryPrice, page: StoryPage, sourceName: string
   const canPay = page.noPaidReason === null;
   showSentence('at-most', `at most ${price.atMost}`);
   showSentence('expected', `Expected: about ${price.expected}. The run stops before it can cost more than ${price.atMost}.`);
-  showSentence('what-is-sent', `What is sent: the text of “${sourceName}” and your two answers, to Anthropic. The pictures in it are not sent.`);
+  showSentence('what-is-sent', `${canPay ? 'What is sent' : 'What would be sent'}: the text of “${sourceName}” and your two answers, to Anthropic. The pictures in it are not sent.`);
   showSentence('tracking', canPay ? price.tracking : null);
   showSentence('how-much-is-read', readingLine(price));
   showSentence('no-paid', page.noPaidReason);

@@ -190,14 +190,15 @@ async function follow(): Promise<void> {
     return;
   }
   isFollowing = true;
-  let hasLostAnswer = false;
+  let lostAnswer: string | null = null;
   while (isWorking()) {
     await new Promise((resolve) => setTimeout(resolve, POLL_EVERY_MS));
     const refused = await refresh();
-    if (hasLostAnswer && refused === null) {
+    // Only that sentence is over: refresh() may have put another one there.
+    if (refused === null && lostAnswer !== null && notice.textContent === lostAnswer) {
       say(notice, null);
     }
-    hasLostAnswer = refused !== null;
+    lostAnswer = refused?.messages.join(' ') ?? null;
   }
   isFollowing = false;
 }
@@ -221,8 +222,12 @@ async function alone(work: () => Promise<void>): Promise<void> {
 // then the page itself is what counts.
 async function showAfterRefusal({ reason, messages }: StoryRefusalReply): Promise<void> {
   const unread = await refresh();
+  if (unread === null && isWorking() && (reason === 'no_answer' || reason === 'busy')) {
+    // The page shows the work itself, and a sentence about it would stay when it has ended.
+    return;
+  }
   if (unread === null && reason === 'no_answer') {
-    say(notice, isWorking() ? null : 'The answer was lost. This page shows how things stand now.');
+    say(notice, 'The answer was lost. This page shows how things stand now.');
   } else if (unread === null) {
     say(notice, messages.join(' '));
   }
