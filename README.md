@@ -263,7 +263,7 @@ npm run cli -- render path/to/job
 
 It writes into the same folder, and never changes `deck.json`, `plan.json` or `voice.json`:
 
-- `manifest.json`: everything the video shows, decided once in whole frames at 30 frames a second: each scene's first frame and frame count, its slide picture and where it sits in the frame, its camera segments (a start and an end view, in a straight line), and the caption cues with their exact line breaks and frames. The export reads only this file; the browser preview will read the same file through the same frame function.
+- `manifest.json`: everything the video shows, decided once in whole frames at 30 frames a second: each scene's first frame and frame count, its slide picture and where it sits in the frame, its camera segments (a start and an end view, in a straight line), and the caption cues with their exact line breaks and frames. The export reads only this file; the script editor's player shows the same manifest through the same frame function.
 - `captions.vtt` and `captions.srt`: the same cues as sidecar files.
 - `video.mp4`: H.264, `yuv420p`, bt709 colours in limited range (and tagged so), 30 frames a second, 1920x1080 (or 1280x720 with `--size 720p`), index at the front for web playback, with an AAC audio track when the folder has a `voice.json` (`--no-voice` leaves it out) and none otherwise. Made by exactly one FFmpeg run, then checked with ffprobe (frame count, size, rate, codec, pixel format, colour tags) before it is kept.
 - `render-report.json`: the FFmpeg version and build configuration, the encoder and its settings, frames, length, wall-clock time and file size.
