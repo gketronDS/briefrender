@@ -29,7 +29,7 @@ The deck and the plan of every video are read for the list, and its audio too, b
 - The folder appears only when everything worked. After a failure nothing is left, and the page keeps your choices.
 - Your file is read, not kept: the folder holds the deck that was made from it.
 - One video is made at a time. It goes on when you close the tab, and "New video" shows it again.
-- Slides of a PowerPoint need LibreOffice and pdftoppm. Without them the video is made too, and the page says so, but it cannot be played: only its words can be read and changed.
+- Slides of a PowerPoint need LibreOffice and pdftoppm. On a Mac the app of LibreOffice is found where its installer puts it; pdftoppm comes with `brew install poppler`. Without them the video is made too, and the page says so, but it cannot be played: only its words can be read and changed.
 - Ctrl-C waits for the video that is being made. In a terminal it also ends LibreOffice; if it was still drawing the slides, that video is not kept.
 - When LangSmith tracing is turned on in the environment, nothing is made, because the deck's text would be sent there.
 
