@@ -12,7 +12,7 @@ For example:
 npm run cli -- collect github example-org/example-repo --out path/to/job --since 2026-03-01 --until 2026-03-31
 ```
 
-It writes `repository-evidence.json` into the folder (creating the folder if needed, and replacing an earlier file) and prints how many pull requests were merged, open and closed without merging, how the checks ended for the merged ones that reached the default branch, how many were merged elsewhere and into which branches, and how many requests it made. It only reads from GitHub.
+It writes `repository-evidence.json` into the folder (creating the folder if needed, and replacing an earlier file) and prints how many pull requests were merged, open and closed without merging, how the checks ended for the merged ones that reached the default branch, how many were merged elsewhere and into which branches, which were reverted, how many are in a release, and how many requests it made. It only reads from GitHub.
 
 ## Which pull requests
 
@@ -49,6 +49,26 @@ When the same check ran more than once at a commit, only its latest run counts. 
 | `none` | there are no checks, or all were skipped, neutral or stale |
 | `unavailable` | the checks could not be read, so nothing is known; `unavailable_reason` says why: `commit_not_found` means that GitHub no longer has the commit |
 
+For a merged pull request it also records what became of the change. The file has two more fields for it:
+
+| `release.state` | Meaning |
+| --- | --- |
+| `released` | a published GitHub release contains the merge commit; `tag` names the first one found |
+| `not_released` | the repository publishes releases, and none since the merge contains the merge commit |
+| `unknown` | the repository publishes no releases, GitHub could not answer, or none of the first 3 releases after the merge has it and there are more |
+
+A prerelease, such as a beta, does not count as a release. The newest 100 published releases are listed under `releases`. GitHub's deployment records are not read, because a workflow job can make one without anything reaching a customer.
+
+| `revert.state` | Meaning |
+| --- | --- |
+| `reverted` | a later commit in the default branch says that it reverts the change; `commit` and `committed_at` tell which |
+| `not_found` | no commit message in the default branch since the first merge in the file says so |
+| `unknown` | there were more than 500 commits to look through, GitHub could not answer, or the change is not known to be in the default branch |
+
+A message counts when a line starts with `This reverts commit <the merge commit>`, as Git writes, or with `Reverts <owner>/<repo>#<number>` or `Reverts #<number>`. If the revert was itself reverted, the change is back, so it is not `reverted`. The messages are not stored.
+
+These two are read last. If GitHub refuses or its request limit is reached there, the answers are `unknown` and the run still succeeds. A file from before they were collected does not have the fields: nobody looked.
+
 `unavailable` is recorded only when GitHub says that it does not have the commit (HTTP 422). If it answers that it cannot find the checks (HTTP 404), the run stops, because that can also mean that the token may not see them.
 
 A commit that is gone does not stop the run: the other pull requests are still read, and the command names the ones whose checks are not known. A missing permission or a reached request limit does stop it.
@@ -63,6 +83,7 @@ A commit that is gone does not stop the run: the other pull requests are still r
 | `dropped` | closed without being merged | Closed on 12 March without being merged. |
 | `merged_elsewhere` | merged into another branch, and the default branch does not contain the merge commit | Merged into feature/part-1 on 12 March; its merge commit is not in main. |
 | `merged_reach_unknown` | merged into another branch, and GitHub could not say whether the default branch contains the merge commit | Merged into feature/part-1 on 12 March; whether its merge commit is in main is not known. |
+| `delivered_then_reverted` | in the default branch, but a later commit there says that it reverts the change | Merged on 12 March, then reverted on 14 March. |
 | `delivered_checks_failing` | in the default branch, but a check did not pass at one of the two commits, or at both | Merged on 12 March, but 1 of its 2 checks did not pass at the merged commit. |
 | `delivered_checks_pending` | in the default branch, but a check was not finished, or its result is not recognised | Merged on 12 March, but 1 of its 2 checks had no result yet at the merged commit. |
 | `delivered_checks_unavailable` | in the default branch, but GitHub no longer has one of the two commits, and no failure is known | Merged on 12 March, but GitHub no longer has the merged commit, so what its checks said is not known. |
@@ -74,7 +95,9 @@ A branch name in a sentence is shown as GitHub gave it. Escape it before printin
 
 ## What it cannot know
 
-- A change that was merged and later reverted still shows as delivered.
+- A revert is found only by its commit message. A change that was undone by hand, in part, or with another message still shows as delivered. If a pull request was merged by rebasing, only a revert of its last commit is found.
+- A revert's own pull request is a merged pull request too, and shows as delivered.
+- "In a release" does not mean that customers use it. A repository that ships several products can put a change in a release of another one, and a project that ships without GitHub releases shows `unknown`.
 - Checks that ran only on the pull request's own last commit say nothing certain about the merged result.
 - Commits pushed without a pull request are not listed.
 - If two pull requests have the same branch and last commit but different target branches, GitHub does not say which one a workflow run belongs to. The later run is then taken for a second run of the earlier one.
@@ -97,7 +120,8 @@ GitHub allows 60 requests an hour without a token. A run makes:
 - 1 more for each commit where GitHub Actions ran a check of the same name more than once;
 - 1 more for one merged into a branch other than the default one, so at most 7 each;
 - 1 more for each pull request with `--sizes` or `--pulls`, so at most 8 each;
-- 1 more for every further 100 checks of one kind at a commit.
+- 1 more for every further 100 checks of one kind at a commit;
+- when a merged pull request was read: 1 for the releases, 1 for each 100 commits in the default branch since the first merge (at most 5), and at most 3 for each merged pull request to look for its release. These come last and are left out when the allowance is used up.
 
 Before it starts on the pull requests, the command compares the least they can need with what GitHub says is left, and stops with one sentence if even that does not fit. It is not stopped for requests it may not need. With a full allowance, up to 7 numbers with `--pulls` fit without a token, unless a commit has more than 100 checks of one kind. The newest 30 need a token.
 

@@ -97,11 +97,37 @@ function branchList(pullRequests: PullRequestEvidence[]): string {
 function unavailableLine(pullRequests: PullRequestEvidence[]): string | null {
   const isUnavailable = ({ checks }: PullRequestEvidence) => [checks.merge_commit, checks.head_commit].some((atCommit) => atCommit?.summary === 'unavailable');
   const numbers = pullRequests.filter(isUnavailable).map((pullRequest) => pullRequest.number);
-  if (numbers.length === 0) {
-    return null;
+  return numbers.length === 0 ? null : `Checks not known, because GitHub no longer has a commit of ${numberList(numbers)}`;
+}
+
+// 'pull request 3' or 'pull requests 3, 12'
+function numberList(numbers: number[]): string {
+  return `${numbers.length === 1 ? 'pull request' : 'pull requests'} ${numbers.join(', ')}`;
+}
+
+// What became of the merged pull requests: undone since, and in a release or not.
+function afterMergeLines(merged: PullRequestEvidence[]): string[] {
+  const lines: string[] = [];
+  const withRevert = (state: 'reverted' | 'unknown') => merged.filter((each) => each.revert?.state === state).map((each) => each.number);
+  const reverted = withRevert('reverted');
+  if (reverted.length > 0) {
+    lines.push(`Reverted after merging: ${numberList(reverted)}`);
   }
-  const noun = numbers.length === 1 ? 'pull request' : 'pull requests';
-  return `Checks not known, because GitHub no longer has a commit of ${noun} ${numbers.join(', ')}`;
+  const revertUnknown = withRevert('unknown');
+  if (revertUnknown.length > 0) {
+    lines.push(`Not known whether reverted: ${numberList(revertUnknown)}`);
+  }
+
+  const countRelease = (state: 'released' | 'not_released' | 'unknown') => merged.filter((each) => each.release?.state === state).length;
+  const all = `the ${merged.length} merged ${merged.length === 1 ? 'pull request' : 'pull requests'}`;
+  const unknownCount = countRelease('unknown');
+  if (merged.length > 0 && unknownCount === merged.length) {
+    lines.push(`Releases: not known for ${unknownCount} of ${all}`);
+  } else if (merged.length > 0) {
+    const inOne = countRelease('released');
+    lines.push(`Releases: ${inOne} of ${all} ${inOne === 1 ? 'is' : 'are'} in one, ${countRelease('not_released')} not yet, ${unknownCount} not known`);
+  }
+  return lines;
 }
 
 function summaryLines(evidence: RepositoryEvidence, requestCount: number): string[] {
@@ -112,7 +138,8 @@ function summaryLines(evidence: RepositoryEvidence, requestCount: number): strin
   const withAssessment = (assessment: DeliveryAssessment) => assessed.filter((each) => each.assessment === assessment).map((each) => each.pullRequest);
   const count = (assessment: DeliveryAssessment) => withAssessment(assessment).length;
 
-  const mergedCount = pullRequests.filter((pullRequest) => pullRequest.state === 'merged').length;
+  const merged = pullRequests.filter((pullRequest) => pullRequest.state === 'merged');
+  const mergedCount = merged.length;
   const { owner, name } = evidence.repository;
   const noun = pullRequests.length === 1 ? 'pull request' : 'pull requests';
   const lines = [
@@ -131,13 +158,15 @@ function summaryLines(evidence: RepositoryEvidence, requestCount: number): strin
   }
   const elsewhere = withAssessment('merged_elsewhere');
   const reachUnknown = withAssessment('merged_reach_unknown');
-  const reachedCount = mergedCount - elsewhere.length - reachUnknown.length;
+  const revertedCount = count('delivered_then_reverted');
+  const reachedCount = mergedCount - elsewhere.length - reachUnknown.length - revertedCount;
   if (reachedCount > 0) {
     const unavailableCount = count('delivered_checks_unavailable');
     const notKnown = unavailableCount === 0 ? '' : `, ${unavailableCount} not known`;
     const ones = reachedCount === 1 ? 'one' : 'ones';
+    const notReverted = revertedCount === 0 ? '' : ` and ${reachedCount === 1 ? 'was' : 'were'} not reverted`;
     lines.push(
-      `Checks of the ${reachedCount} merged ${ones} that reached ${defaultBranch}: ${count('delivered_and_checked')} passed, ` +
+      `Checks of the ${reachedCount} merged ${ones} that reached ${defaultBranch}${notReverted}: ${count('delivered_and_checked')} passed, ` +
         `${count('delivered_checked_before_merge')} passed only before merging, ${count('delivered_checks_failing')} failing, ` +
         `${count('delivered_checks_pending')} pending, ${count('delivered_unchecked')} with no checks${notKnown}`,
     );
@@ -152,6 +181,7 @@ function summaryLines(evidence: RepositoryEvidence, requestCount: number): strin
   if (unavailable !== null) {
     lines.push(unavailable);
   }
+  lines.push(...afterMergeLines(merged));
   lines.push(`Made ${requestCount} requests to GitHub`);
   return lines;
 }
@@ -192,9 +222,13 @@ export async function runCollectCommand(argv: string[], io: CliIo, environment: 
     return EXIT_FAILED;
   }
 
+  // The pull requests come first, so a limit reached after them leaves the list whole: only some
+  // answers about releases and reverts are then 'unknown'.
+  const isPart = evidence.incomplete_reason === 'request_limit';
+
   let evidencePath: string;
   try {
-    evidencePath = await writeEvidence(args.folder, limitReached === null ? EVIDENCE_FILE : PARTIAL_EVIDENCE_FILE, evidence);
+    evidencePath = await writeEvidence(args.folder, isPart ? PARTIAL_EVIDENCE_FILE : EVIDENCE_FILE, evidence);
   } catch (error) {
     const fileError = fileSystemError(error);
     if (fileError === null) throw error;
@@ -202,10 +236,14 @@ export async function runCollectCommand(argv: string[], io: CliIo, environment: 
     return EXIT_FAILED;
   }
 
-  for (const line of [...summaryLines(evidence, requestCount), `Wrote ${evidencePath}`]) {
+  const lines = summaryLines(evidence, requestCount);
+  if (limitReached !== null && !isPart) {
+    lines.push("GitHub's request limit was reached before all releases and reverts were read");
+  }
+  for (const line of [...lines, `Wrote ${evidencePath}`]) {
     io.stdout.write(`${line}\n`);
   }
-  if (limitReached !== null) {
+  if (limitReached !== null && isPart) {
     io.stderr.write(`${limitReached.message}\n`);
     return EXIT_FAILED;
   }

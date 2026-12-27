@@ -43,6 +43,7 @@ function answer(path: string): FakeReply {
   if (path === '') return { json: { full_name: REPOSITORY, default_branch: 'main' } };
   if (path.startsWith('/pulls?')) return { json: path.endsWith('&page=1') ? PULL_REQUESTS : [] };
   if (path.includes('/status')) return { json: { state: 'pending', total_count: 0, statuses: [] } };
+  if (path.startsWith('/releases?') || path.startsWith('/commits?')) return { json: [] };
   return CHECKS[path.split('/')[2] ?? ''] ?? checkRuns();
 }
 
@@ -61,16 +62,18 @@ test('writes the evidence and a summary of what was delivered in what state', as
   const run = await collect(['github', REPOSITORY, '--out', folder]);
   assert.equal(run.exitCode, 0, run.stderr);
   const path = join(folder, 'repository-evidence.json');
-  // 1 for the repository, 2 pages, 4 for each merged pull request and 2 for each of the others.
+  // 1 for the repository, 2 pages, 4 for each merged pull request and 2 for each of the others,
+  // then 1 for the releases and 1 for the commits since the first merge.
   assert.equal(
     run.stdout,
     'No token: reading the newest 8\n' +
       `Collected 6 pull requests from ${REPOSITORY}: 4 merged, 1 open, 1 closed without merging\n` +
       'Checks of the 4 merged ones that reached main: 1 passed, 0 passed only before merging, 1 failing, 1 pending, 1 with no checks\n' +
-      'Made 23 requests to GitHub\n' +
+      'Releases: not known for 4 of the 4 merged pull requests\n' +
+      'Made 25 requests to GitHub\n' +
       `Wrote ${path}\n`,
   );
-  assert.equal(run.requests.length, 23);
+  assert.equal(run.requests.length, 25);
   assert.deepEqual(await readdir(folder), ['repository-evidence.json']);
 
   const text = await readFile(path, 'utf8');
@@ -92,6 +95,36 @@ test('counts merges that did not reach the default branch apart, and names their
   assert.match(run.stdout, /: 5 merged, 0 open, .*\nChecks of the 1 merged one that reached main: 1 passed, 0 passed only before merging, 0 failing, 0 pending, 0 with no checks\n/);
   assert.ok(run.stdout.includes('\nMerged elsewhere, merge commit not in main: 3, into "part-1", "part-\\u202e2"\n'), run.stdout);
   assert.ok(run.stdout.includes('\nMerged elsewhere, not known whether the merge commit is in main: 1, into "old"\n'), run.stdout);
+});
+
+test('names the changes that were reverted, and counts those in a release', async () => {
+  const release = { tag_name: 'v2', name: null, draft: false, prerelease: false, published_at: '2026-03-20T10:00:00Z' };
+  const undo = { sha: commit('9'), commit: { message: `Undo\n\nThis reverts commit ${commit('2')}.`, committer: { date: '2026-03-14T10:00:00Z' } } };
+  const run = await collect(['github', REPOSITORY, '--out', join(scratch, 'after')], {}, (path) => {
+    if (path.startsWith('/releases?')) return { json: [release] };
+    if (path.startsWith('/commits?')) return { json: [undo] };
+    if (path.startsWith('/compare/')) return path.includes(commit('4')) ? { status: 502 } : { json: { status: path.includes(commit('3')) ? 'diverged' : 'ahead' } };
+    return answer(path);
+  });
+  assert.match(run.stdout, /\nChecks of the 3 merged ones that reached main and were not reverted: 1 passed, .* 0 failing, 1 pending, 1 with no checks\n/);
+  assert.ok(run.stdout.includes('\nReverted after merging: pull request 2\n'), run.stdout);
+  assert.ok(run.stdout.includes('\nReleases: 2 of the 4 merged pull requests are in one, 1 not yet, 1 not known\n'), run.stdout);
+});
+
+test('says when it is not known whether a change was reverted', async () => {
+  const run = await collect(['github', REPOSITORY, '--out', join(scratch, 'no-history')], {}, (path) => (path.startsWith('/commits?') ? { status: 502 } : answer(path)));
+  assert.ok(run.stdout.includes('\nNot known whether reverted: pull requests 1, 2, 3, 4\n'), run.stdout);
+});
+
+test('a request limit reached after the last pull request does not fail the run', async () => {
+  const folder = join(scratch, 'late-limit');
+  let sentCount = 0;
+  const run = await collect(['github', REPOSITORY, '--out', folder], {}, (path) => {
+    sentCount += 1;
+    return sentCount <= 23 ? answer(path) : { status: 403, headers: { 'x-ratelimit-remaining': '0' } };
+  });
+  assert.deepEqual([run.exitCode, run.stderr, await readdir(folder)], [0, '', ['repository-evidence.json']]);
+  assert.ok(run.stdout.includes("\nGitHub's request limit was reached before all releases and reverts were read\n"), run.stdout);
 });
 
 test('goes on past a merge commit GitHub no longer has, and names the pull request', async () => {

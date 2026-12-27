@@ -1,5 +1,6 @@
 // Collects the evidence about one repository: which pull requests, then the checks (and, when
-// asked for, the sizes) of each, and last the whole document, checked against its contract.
+// asked for, the sizes) of each, then what became of the merged ones, and last the whole document,
+// checked against its contract.
 import { z } from 'zod';
 import {
   BoundedTextSchema,
@@ -18,6 +19,7 @@ import { listPullRequests } from './list-pull-requests.ts';
 import type { ListSelection } from './list-pull-requests.ts';
 import { mapWithLimit } from './map-with-limit.ts';
 import { parseReply } from './parse-reply.ts';
+import { addAfterMerge } from './read-after-merge.ts';
 import { readChecks } from './read-checks.ts';
 import { readPullRequest } from './read-pull-request.ts';
 import type { PullRequestFacts } from './read-pull-request.ts';
@@ -152,7 +154,8 @@ export async function collectRepositoryEvidence(client: GitHubClient, request: E
         : await collectListed(client, default_branch, selection, request.sizes);
 
     const incompleteReason = whyIncomplete(collected);
-    const byNumber = collected.pullRequests.toSorted((first, second) => first.number - second.number);
+    const { pullRequests, releases } = await addAfterMerge(client, collected.pullRequests, default_branch, PULL_REQUESTS_AT_ONCE);
+    const byNumber = pullRequests.toSorted((first, second) => first.number - second.number);
     const evidence = {
       schema_version: REPOSITORY_EVIDENCE_SCHEMA_VERSION,
       repository: { host: 'github.com', owner, name, default_branch },
@@ -161,6 +164,7 @@ export async function collectRepositoryEvidence(client: GitHubClient, request: E
       complete: incompleteReason === null,
       incomplete_reason: incompleteReason,
       ...(collected.notRead.length > 0 ? { not_read: collected.notRead } : {}),
+      ...(releases === null ? {} : { releases }),
       pull_requests: byNumber.map((pullRequest) => ({
         // Built, not copied: the address in GitHub's reply could lead anywhere.
         id: pullRequestId({ owner, name }, pullRequest.number),
