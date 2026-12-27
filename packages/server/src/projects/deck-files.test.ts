@@ -80,6 +80,12 @@ test('a refusal shows no character that a terminal may act on or that nobody can
   }
 });
 
+test('a path of more than 500 characters is refused in one sentence', () => {
+  const pathOf = (length: number) => `assets/${'😀'.repeat(length - 'assets/'.length)}`;
+  assert.equal(refusalFor({ path: pathOf(500) }), 'accepted');
+  assert.match(refusalFor({ path: pathOf(501) }), /^unsafe_file_path: deck\.json names the file "assets\/😀+…", whose path is longer than 500 characters, so it cannot be saved\.$/u);
+});
+
 test('text/html is refused, even when the file says the same', () => {
   assert.match(refusalFor({ mediaType: 'text/html' }, { mediaType: 'text/html' }), /^invalid_document: .*"text\/html"/);
 });

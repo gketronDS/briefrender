@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { randomInt, randomUUID } from 'node:crypto';
 import { after, before, test } from 'node:test';
 import type { SqlRunner } from '../src/db/database.ts';
 import { LOCAL_PRINCIPAL, objectKey } from '../src/ports.ts';
@@ -62,6 +62,14 @@ test('a deck is stored with the hash of the PowerPoint file it was read from', a
     return deck.source_sha256;
   }));
   assert.deepEqual(stored, [sha256, null, null, null]);
+});
+
+test('the longest path that is accepted fits into the index', async () => {
+  // Random, because PostgreSQL makes a text that repeats itself shorter before it looks.
+  const randomCharacter = () => String.fromCodePoint(0x20000 + randomInt(0xa000));
+  const path = `assets/${Array.from({ length: 493 }, randomCharacter).join('')}`;
+  const prepared = sampleVersion({ ...sample.picture, path });
+  await testDatabase.database.write((sql) => insertFirstVersion(sql, randomUUID(), prepared));
 });
 
 test('the same picture in two projects is one object', async () => {
