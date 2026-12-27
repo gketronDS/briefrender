@@ -17,6 +17,7 @@ import { sniffDeckFormat } from '../../media-executor/src/sniff.ts';
 import type { SlideImagesResult } from '../../media-executor/src/slide-images.ts';
 import { BRIEF_USAGE_LINE, runBriefCommand } from './brief-command.ts';
 import { CHECK_USAGE_LINE, runCheckCommand } from './check-command.ts';
+import { CODE_USAGE_LINE, runCodeCommand } from './code-command.ts';
 import { COLLECT_USAGE_LINE, runCollectCommand } from './collect-command.ts';
 import { EDIT_USAGE_LINE, runEditCommand } from './edit-command.ts';
 import { INSPECT_USAGE_LINE, runInspectCommand } from './inspect-command.ts';
@@ -40,6 +41,7 @@ const DECOMPOSE_USAGE_LINE = 'Usage: npm run cli -- decompose <deck.pptx> --out 
 const USAGE_LINES = [
   DECOMPOSE_USAGE_LINE,
   BRIEF_USAGE_LINE,
+  CODE_USAGE_LINE,
   COLLECT_USAGE_LINE,
   PLAN_USAGE_LINE,
   EDIT_USAGE_LINE,
@@ -150,6 +152,8 @@ export async function runCli(argv: string[], io: CliIo, planEnvironment?: PlanEn
   switch (argv[0]) {
     case 'brief':
       return runBriefCommand(commandArguments, io);
+    case 'code':
+      return runCodeCommand(commandArguments, io);
     case 'collect':
       return runCollectCommand(commandArguments, io, environment);
     case 'plan':
