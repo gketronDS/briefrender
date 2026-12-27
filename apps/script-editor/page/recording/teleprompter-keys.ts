@@ -1,5 +1,5 @@
-// Which key does what in the teleprompter, and which scene the arrows go to. A control that has the focus keeps the keys it uses
-// itself: Space presses a button, and the arrows move a slider.
+// Which key does what in the teleprompter, and which scene the arrows go to. A control that has the
+// focus keeps the keys it uses itself: Space presses a button, and the arrows move a slider.
 export type KeyAction = 'main' | 'faster' | 'slower' | 'earlier' | 'later';
 
 // 'field': any other control, such as a list or a sound player. It keeps every key.
