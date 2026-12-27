@@ -32,8 +32,8 @@ export interface ProjectRefusal {
   // shows what changed. Every place is listed here; the sentence names only the first few.
   newest?: { number: number; id: string };
   changedPaths?: string[];
-  // With 'stale_voice': the number of the project's newest voice track, or null when it has none.
-  newestVoice?: number | null;
+  // With 'stale_voice': the project's newest voice track, or null when it has none.
+  newestVoice?: { number: number; id: string } | null;
   // With 'edit_refused': one sentence for each problem, when the rules of editing found any.
   reasons?: string[];
 }
@@ -64,13 +64,12 @@ export function staleVersion(newest: { number: number; id: string }, changedPath
   return { code: 'stale_version', message, newest, changedPaths };
 }
 
-// Both numbers are null for "no voice track yet".
-export function staleVoice(newestVoice: number | null, startedFrom: number | null): ProjectRefusal {
-  const hasNewer = (newestVoice ?? 0) > (startedFrom ?? 0);
-  const reason = hasNewer
+// `startedFromKnown` is false when the caller's folder holds a track that is not in the project:
+// after a backup is restored, a folder can be ahead of its project.
+export function staleVoice(newestVoice: { number: number; id: string } | null, startedFromKnown: boolean): ProjectRefusal {
+  const reason = startedFromKnown
     ? 'the project has a newer voice track than your folder'
-    // After a backup is restored, a folder can be ahead of its project.
-    : `your folder started from voice track ${startedFrom}, which this project does not have`;
+    : 'your folder started from a voice track that this project does not have';
   return { code: 'stale_voice', message: `The voice was not saved: ${reason}.`, newestVoice };
 }
 

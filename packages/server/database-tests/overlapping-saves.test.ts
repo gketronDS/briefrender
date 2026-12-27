@@ -52,9 +52,9 @@ function save(services: ProjectServices, from: VersionRef, prepared: PreparedVer
   return saveVersion(services, LOCAL_PRINCIPAL, { projectId: from.projectId, expectedVersionId: from.versionId, prepared });
 }
 
-function record(services: ProjectServices, prepared: PreparedVoice, replacesNumber: number | null): Promise<MutationOutcome<unknown>> {
+function record(services: ProjectServices, prepared: PreparedVoice, replaces: string | null): Promise<MutationOutcome<unknown>> {
   const { projectId, versionId } = first;
-  return recordVoiceTrack(services, LOCAL_PRINCIPAL, { projectId, versionId, prepared, replacesNumber });
+  return recordVoiceTrack(services, LOCAL_PRINCIPAL, { projectId, versionId, prepared, replaces });
 }
 
 async function open(): Promise<OpenedProject> {
@@ -177,8 +177,8 @@ for (const isolation of ['project_lock', 'serializable'] as const) {
     for (let round = 1; round <= 10; round += 1) {
       const together = { ...services, database: releasedTogether(services.database, 2) };
       const voices = [await sampleVoice(sample.folder, randomUUID()), await sampleVoice(sample.folder, randomUUID())];
-      const replacesNumber = round === 1 ? null : round - 1;
-      const outcomes = await Promise.all(voices.map((voice) => record(together, voice, replacesNumber)));
+      const replaces = (await open()).voice?.id ?? null;
+      const outcomes = await Promise.all(voices.map((voice) => record(together, voice, replaces)));
       assert.deepEqual(outcomes.map(summaryOf).sort(), ['committed', 'stale_voice']);
       const { voice } = await open();
       const winner = outcomes.findIndex((outcome) => outcome.status === 'committed');

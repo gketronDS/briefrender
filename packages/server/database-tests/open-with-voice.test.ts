@@ -10,6 +10,7 @@ import type { OpenedVoice } from '../src/projects/open-project.ts';
 import { prepareVoice } from '../src/projects/prepare-voice.ts';
 import type { PreparedVoice } from '../src/projects/prepare-voice.ts';
 import { recordVoiceTrack } from '../src/projects/record-voice-track.ts';
+import type { VoiceTrackRef } from '../src/projects/record-voice-track.ts';
 import { saveVersion } from '../src/projects/save-version.ts';
 import type { VersionRef } from '../src/projects/version-ref.ts';
 import { createSampleProject, sampleVersion, writeLocalFile } from '../src/testing/sample-project.ts';
@@ -42,10 +43,13 @@ async function openVoice(versionNumber?: number): Promise<OpenedVoice | null> {
   return result.project.voice;
 }
 
-async function record(prepared: PreparedVoice, replacesNumber: number | null): Promise<void> {
+// Replaces the newest track, whatever it is.
+async function record(prepared: PreparedVoice): Promise<VoiceTrackRef> {
   const { projectId, versionId } = version;
-  const outcome = await recordVoiceTrack(sample.services, LOCAL_PRINCIPAL, { projectId, versionId, prepared, replacesNumber });
+  const replaces = (await openVoice())?.id ?? null;
+  const outcome = await recordVoiceTrack(sample.services, LOCAL_PRINCIPAL, { projectId, versionId, prepared, replaces });
   assert.ok(outcome.status === 'committed' && !outcome.replayed, JSON.stringify(outcome));
+  return outcome.value;
 }
 
 test('the voice comes back byte for byte, from wherever its files lay', async () => {
@@ -58,11 +62,11 @@ test('the voice comes back byte for byte, from wherever its files lay', async ()
   const files = [recording, paid, times];
   const result = prepareVoice({ voiceText, files });
   assert.ok(result.status === 'ready');
-  await record(result.prepared, null);
+  const track = await record(result.prepared);
 
   const voice = await openVoice();
   assert.ok(voice !== null);
-  assert.deepEqual([voice.number, voice.voiceText], [1, voiceText]);
+  assert.deepEqual([voice.id, voice.number, voice.voiceText], [track.id, 1, voiceText]);
   assert.deepEqual(voice.files.map((file) => file.path).sort(), files.map((file) => file.path).sort());
   for (const { path, object } of voice.files) {
     const source = files.find((file) => file.path === path);
@@ -76,10 +80,10 @@ test('the voice comes back byte for byte, from wherever its files lay', async ()
 test('Ann, then Bob, then Ann: opening gives Ann', async () => {
   const [ann, bob] = [await sampleVoice(sample.folder, 'Ann'), await sampleVoice(sample.folder, 'Bob')];
   assert.equal(await openVoice(), null);
-  await record(ann, null);
-  await record(bob, 1);
+  await record(ann);
+  await record(bob);
   assert.deepEqual([(await openVoice())?.number, (await openVoice())?.voiceText], [2, bob.voiceText]);
-  await record(ann, 2);
+  await record(ann);
   const voice = await openVoice();
   assert.deepEqual([voice?.number, voice?.voiceText], [3, ann.voiceText]);
   assert.deepEqual(voice?.files.map((file) => file.path), ann.files.map((file) => file.path).sort());
@@ -99,29 +103,29 @@ test('a version opens with the newest voice recorded for it or for an earlier on
   const first = version;
   const second = await saveOtherWords();
   version = second;
-  await record(ann, null);
+  await record(ann);
   assert.equal(await openVoice(1), null, 'a version older than every voice has none');
   // Sound for the old words, recorded after the text changed.
   version = first;
-  await record(bob, 1);
+  await record(bob);
   assert.equal((await openVoice(1))?.voiceText, bob.voiceText);
   // The newest version always opens with the newest voice.
   assert.equal((await openVoice(2))?.voiceText, bob.voiceText);
   version = second;
-  await record(ann, 2);
+  await record(ann);
   assert.deepEqual([(await openVoice(1))?.number, (await openVoice(2))?.number, (await openVoice())?.number], [2, 3, 3]);
 });
 
 test('a voice made again for an old version does not hide the voice of the newest one', async () => {
-  await record(await sampleVoice(sample.folder, 'Ann'), null);
+  await record(await sampleVoice(sample.folder, 'Ann'));
   const first = version;
   const second = await saveOtherWords();
   version = second;
-  await record(await sampleVoice(sample.folder, 'Bob'), 1);
+  await record(await sampleVoice(sample.folder, 'Bob'));
   const startedFrom = await openVoice(1);
   const { projectId, versionId } = first;
   const outcome = await recordVoiceTrack(sample.services, LOCAL_PRINCIPAL, {
-    projectId, versionId, prepared: await sampleVoice(sample.folder, 'Cat'), replacesNumber: startedFrom?.number ?? null });
+    projectId, versionId, prepared: await sampleVoice(sample.folder, 'Cat'), replaces: startedFrom?.id ?? null });
   assert.ok(outcome.status === 'refused' && outcome.refusal.code === 'stale_voice', JSON.stringify(outcome));
   assert.equal((await openVoice())?.number, 2);
 });

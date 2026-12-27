@@ -58,7 +58,7 @@ const OPERATIONS: Record<string, (services: ProjectServices) => Promise<Mutation
   applyEdit: (services) => applyEdit(services, LOCAL_PRINCIPAL, raiseRevision, { ...from(), edits: {}, reassemble: false }),
   keepOriginal: (services) => keepOriginal(services, LOCAL_PRINCIPAL, { projectId: version.projectId, original }),
   recordVoiceTrack: (services) => recordVoiceTrack(services, LOCAL_PRINCIPAL, {
-    projectId: version.projectId, versionId: version.versionId, prepared: voice, replacesNumber: null }),
+    projectId: version.projectId, versionId: version.versionId, prepared: voice, replaces: null }),
 };
 const rows = () => countRows(testDatabase.database, ['project_versions', 'project_originals', 'voice_tracks', 'voice_files', 'decks', 'objects', 'mutation_receipts']);
 const withDatabase = (changes: Partial<Database>): ProjectServices => ({ ...sample.services, database: { ...testDatabase.database, ...changes } });

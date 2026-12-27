@@ -20,11 +20,11 @@ export type VoiceToRecord = VoicePlace & { prepared: PreparedVoice; mutationId?:
 // Makes no new version, so nobody's open edit becomes stale. Throws an ObjectStoreError when a
 // file cannot be stored; nothing was saved then.
 export async function recordVoiceTrack(services: ProjectServices, principal: Principal, input: VoiceToRecord): Promise<MutationOutcome<VoiceTrackRef>> {
-  const { projectId, versionId, prepared, replacesNumber } = input;
+  const { projectId, versionId, prepared, replaces } = input;
   // The track it replaces is part of the request: Ann, then Bob, then Ann again are three
   // requests. The files are too, because voice.json holds no hash of the word times.
   const files = JSON.stringify(prepared.files.map((file) => [file.path, file.sha256]));
-  const requestHash = requestSha256(OPERATION, [projectId, versionId, replacesNumber, prepared.voiceSha256, files]);
+  const requestHash = requestSha256(OPERATION, [projectId, versionId, replaces, prepared.voiceSha256, files]);
   const request: RequestIdentity<VoiceTrackRef> = {
     principal,
     mutationId: input.mutationId ?? mutationIdFor(OPERATION, requestHash),
@@ -36,7 +36,6 @@ export async function recordVoiceTrack(services: ProjectServices, principal: Pri
   if (before.status === 'settled') {
     return before.outcome;
   }
-  const number = (replacesNumber ?? 0) + 1;
   // Made here and not in `work`, which may run more than once.
   const id = services.ids.newId();
   const createdAt = services.clock.now();
@@ -49,7 +48,7 @@ export async function recordVoiceTrack(services: ProjectServices, principal: Pri
       if (place.status === 'refused') {
         return place;
       }
-      const { versionNumber } = place.found;
+      const { versionNumber, trackNumber: number } = place.found;
       await insertVoiceTrack(sql, principal, { projectId, number, id, versionNumber, prepared, createdAt });
       return { status: 'done', projectId, value: { number, id } };
     },

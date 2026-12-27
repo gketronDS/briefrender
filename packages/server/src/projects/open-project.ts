@@ -14,8 +14,9 @@ export interface OpenedFile {
 }
 
 export interface OpenedVoice {
-  id: string;
   // What a later recordVoiceTrack says it replaces.
+  id: string;
+  // For showing.
   number: number;
   // voice.json, byte for byte. Scenes whose text changed since are still in it.
   voiceText: string;

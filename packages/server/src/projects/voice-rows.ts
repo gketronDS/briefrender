@@ -11,41 +11,67 @@ export interface VoicePlace {
   projectId: string;
   // The version the voice was recorded for. It need not be the newest.
   versionId: string;
-  // The track that the caller's folder started from, or null when it held none.
-  replacesNumber: number | null;
+  // The id of the track that the caller's folder started from, or null when it held none. A
+  // number would not do: after a backup is restored, another track can have it.
+  replaces: string | null;
 }
 
-// The number of the version a voice is for, or why it cannot be recorded now. Read before the
-// transaction, another voice can still come first: ask again under the project lock.
-export async function findVoicePlace(sql: SqlRunner, principal: Principal, place: VoicePlace): Promise<ReadResult<{ versionNumber: number }>> {
-  const { projectId, versionId, replacesNumber } = place;
+export interface FoundVoicePlace {
+  versionNumber: number;
+  // The number that the new track gets.
+  trackNumber: number;
+}
+
+interface VoicePlaceRow {
+  versionNumber: number | null;
+  // Both null when the project has no voice yet.
+  newestNumber: number | null;
+  newestId: string | null;
+  hasReplaced: boolean;
+}
+
+// Where a voice goes, or why it cannot be recorded now. Read before the transaction, another
+// voice can still come first: ask again under the project lock.
+export async function findVoicePlace(sql: SqlRunner, principal: Principal, place: VoicePlace): Promise<ReadResult<FoundVoicePlace>> {
+  const { projectId, versionId, replaces } = place;
   if (!isUuid(projectId)) {
     return { status: 'refused', refusal: projectNotFound() };
   }
-  // The outer join keeps a project whose version was not found, so that the two can be told apart.
-  const [row] = await sql.query<{ versionNumber: number | null; newestVoice: number | null }>(
-    `SELECT version.number AS "versionNumber", (
-       SELECT max(track.number) FROM voice_tracks AS track
-       WHERE track.workspace_id = project.workspace_id AND track.project_id = project.id
-     ) AS "newestVoice"
+  // The outer joins keep a project whose version or voice was not found, to tell those apart.
+  const [row] = await sql.query<VoicePlaceRow>(
+    `SELECT version.number AS "versionNumber", newest.number AS "newestNumber", newest.id AS "newestId", EXISTS (
+       SELECT FROM voice_tracks AS track
+       WHERE track.workspace_id = project.workspace_id AND track.project_id = project.id AND track.id = $4
+     ) AS "hasReplaced"
      FROM projects AS project
      LEFT JOIN project_versions AS version
        ON version.workspace_id = project.workspace_id AND version.project_id = project.id AND version.id = $3
+     LEFT JOIN LATERAL (
+       SELECT track.number, track.id FROM voice_tracks AS track
+       WHERE track.workspace_id = project.workspace_id AND track.project_id = project.id
+       ORDER BY track.number DESC LIMIT 1
+     ) AS newest ON true
      WHERE project.workspace_id = $1 AND project.id = $2`,
-    [principal.workspaceId, projectId, isUuid(versionId) ? versionId : null],
+    [principal.workspaceId, projectId, uuidOrNull(versionId), uuidOrNull(replaces)],
   );
   if (row === undefined) {
     return { status: 'refused', refusal: projectNotFound() };
   }
-  const { versionNumber, newestVoice } = row;
+  const { versionNumber, newestNumber, newestId, hasReplaced } = row;
   if (versionNumber === null) {
     const message = 'The voice was not saved: this project has no version with the id your copy started from.';
     return { status: 'refused', refusal: { code: 'version_not_found', message } };
   }
-  if (newestVoice !== replacesNumber) {
-    return { status: 'refused', refusal: staleVoice(newestVoice, replacesNumber) };
+  if (newestId !== replaces) {
+    const newest = newestNumber === null || newestId === null ? null : { number: newestNumber, id: newestId };
+    return { status: 'refused', refusal: staleVoice(newest, replaces === null || hasReplaced) };
   }
-  return { status: 'found', found: { versionNumber } };
+  return { status: 'found', found: { versionNumber, trackNumber: (newestNumber ?? 0) + 1 } };
+}
+
+// A malformed id is one that no row has.
+function uuidOrNull(id: string | null): string | null {
+  return id !== null && isUuid(id) ? id : null;
 }
 
 export async function insertVoiceTrack(
