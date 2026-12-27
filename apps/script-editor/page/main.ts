@@ -3,7 +3,7 @@
 import type { Refusal, ScriptView, ViewReply } from '../script-types.ts';
 import { makeLeftoverText } from './leftover-text.ts';
 import { findElement, makeElement, showLines } from './make-element.ts';
-import { changesInPlan } from './plan-changes.ts';
+import { changesInPlan, otherWordsLines } from './plan-changes.ts';
 import { makePlayer } from './player/player.ts';
 import { makeSceneList } from './scene-list.ts';
 import { checkScenes, readScript, saveScenes } from './server-calls.ts';
@@ -104,6 +104,16 @@ function showView(view: ScriptView): void {
   player.refresh();
   showLines(findElement('check-lines', HTMLElement), view.checkLines ?? []);
   checkResult.hidden = view.checkLines === null;
+  showOtherWords();
+}
+
+// The warning beside the text box is only in sight when its scene is selected, and the next save
+// replaces the words of someone else.
+function showOtherWords(): void {
+  const names = sceneList.unsavedBlocks().filter((block) => block.hidesOtherWords()).map((block) => block.name());
+  if (names.length > 0) {
+    showMessages('The plan has other words for scenes you changed', otherWordsLines(names));
+  }
 }
 
 function lengthSentence(view: ScriptView): string {
@@ -193,6 +203,9 @@ async function save(): Promise<void> {
     notes.hidden = reply.notes.length === 0;
     return showReply(reply, (saved) => `Saved. ${lengthSentence(saved)}`);
   });
+  if (!notes.hidden) {
+    notes.scrollIntoView({ block: 'nearest' });
+  }
 }
 
 async function check(): Promise<void> {
@@ -205,7 +218,8 @@ async function check(): Promise<void> {
   await work('Checking…', async () => {
     const outcome = showReply(await checkScenes({ base_fingerprint: fingerprint }), () => 'Checked. Read what was compared and what was not.');
     if (typeof outcome === 'string') {
-      checkResult.scrollIntoView({ block: 'nearest' });
+      // To the top: the sheet of a phone covers the lower part of the page.
+      checkResult.scrollIntoView({ block: 'start' });
     }
     return outcome;
   });

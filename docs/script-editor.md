@@ -20,7 +20,7 @@ It costs nothing to open, edit, save and check. Only one button spends money, an
 
 One scene is selected: its card has a dark line and a red dot. Press a card to select its scene; the video goes to its start. While the inspector is closed, the selection follows the video. While it is open the selection stays, so nothing changes under your hands, and the card of the scene in the picture says "On screen". Close the inspector and the selection is where the video is.
 
-You can change several scenes before you save. Each card with changes says "Not saved", and Save saves them all.
+You can change several scenes before you save. Each card with changes says "Not saved", and Save saves them all. When something else changed the plan meanwhile, a card says "Changed elsewhere" where a save would replace those other words with yours.
 
 In a narrow window, such as a phone's, the inspector is a sheet from below that leaves the picture in sight, and there is no side panel.
 

@@ -4,8 +4,9 @@ import { parseDeck } from '../../../packages/contracts/src/deck.ts';
 import type { Deck } from '../../../packages/contracts/src/deck.ts';
 import type { FixtureDeckName } from '../../media-executor/src/testing/fixture-decks.ts';
 import { createScriptedGateway } from '../gateway/scripted-gateway.ts';
-import { buildOutlinePrompt, normalizeSceneGroups, requestOutline } from './outline.ts';
+import { OUTLINE_PROMPT_TEMPLATE, buildOutlinePrompt, normalizeSceneGroups, requestOutline } from './outline.ts';
 import type { OutlineReply } from './outline.ts';
+import { fillPromptTemplate } from './python-text.ts';
 import { readFunctionCases, readReferenceRun } from './testing/reference-runs.ts';
 
 // The annotated deck the reference produced for a fixture deck's standard run.
@@ -38,7 +39,9 @@ test('normalizeSceneGroups matches every recorded reference case', async (t) => 
 test('the outline window for the charts deck is 15-73 seconds', async () => {
   const deck = await annotatedDeckOf('charts');
   const prompt = buildOutlinePrompt(deck);
-  assert.ok(prompt.includes('for a 15-73 second video'));
+  const windowLine = OUTLINE_PROMPT_TEMPLATE.split('\n').find((line) => line.includes('{min_s}')) ?? '';
+  assert.ok(windowLine.includes('{max_s}'), 'both ends of the window are on one line');
+  assert.ok(prompt.includes(fillPromptTemplate(windowLine, { min_s: '15', max_s: '73' })));
 });
 
 test('buildOutlinePrompt matches the recorded outline prompt of every standard run', async (t) => {
