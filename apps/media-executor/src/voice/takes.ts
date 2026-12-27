@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { MAX_SCENE_AUDIO_MS } from '../../../../packages/contracts/src/render-manifest.ts';
 import { CLIP_EXTENSIONS } from '../../../../packages/render/src/ffmpeg/audio-steps.ts';
-import { makeJobSubfolder, resolveJobFile, writeFileAtomically } from '../job-files.ts';
+import { makeJobSubfolder, resolveJobFile, syncFolderToDisk, syncToDisk, writeFileAtomically } from '../job-files.ts';
 import { FILE_NAME_ID } from './produce-voice.ts';
 import { withTakesLock } from './takes-lock.ts';
 import { fileSha256 } from './voice-file.ts';
@@ -130,6 +130,7 @@ async function copyIntoFolder(realJobFolder: string, takes: Take[], added: NewTa
     throw error;
   });
   copiedPaths.push(path);
+  await syncToDisk(path);
   const sha256 = await fileSha256(path);
   if (added.sourceSha256 !== undefined && added.sourceSha256 !== sha256) {
     return changedMeanwhile(`voice/${added.sceneId}${added.extension}`);
@@ -148,9 +149,18 @@ async function copyIntoFolder(realJobFolder: string, takes: Take[], added: NewTa
 }
 
 // Copies the files into the folders of takes and then lists them: all of them, or none. A crash in
-// between leaves only files that are not listed. File system errors are thrown.
+// between leaves only files that are not listed. File system errors are thrown. All of it is on the
+// disk when this ends: the caller may then remove the file that was copied.
 export async function addTakes(realJobFolder: string, newTakes: NewTake[], waitMs?: number): Promise<{ added: Take[] } | { problem: string }> {
   return withTakesLock(realJobFolder, () => addWhileLocked(realJobFolder, newTakes), waitMs);
+}
+
+// The names of the new files, and of the folders that may be new too.
+async function syncTakeFolders(realJobFolder: string, added: Take[]): Promise<void> {
+  const sceneFolders = new Set(added.map((take) => `voice/takes/${take.scene_id}`));
+  for (const folder of [...sceneFolders, 'voice/takes', 'voice', '.']) {
+    await syncFolderToDisk(join(realJobFolder, folder));
+  }
 }
 
 async function addWhileLocked(realJobFolder: string, newTakes: NewTake[]): Promise<{ added: Take[] } | { problem: string }> {
@@ -175,8 +185,9 @@ async function addWhileLocked(realJobFolder: string, newTakes: NewTake[]): Promi
       added.push(copied.take);
     }
     const file = { format: TAKES_FORMAT, takes: [...takes, ...added] };
-    await writeFileAtomically(join(realJobFolder, TAKES_FILE), JSON.stringify(file, null, 2) + '\n');
+    await writeFileAtomically(join(realJobFolder, TAKES_FILE), JSON.stringify(file, null, 2) + '\n', { toDisk: true });
     isListed = true;
+    await syncTakeFolders(realJobFolder, added);
     return { added };
   } finally {
     if (!isListed) {

@@ -1,7 +1,7 @@
 // Reading and writing inside a job folder whose files may be hostile: a path from a file is
 // resolved and must stay inside the folder, and output is renamed into place when complete.
 import { randomBytes } from 'node:crypto';
-import { chmod, lstat, mkdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdir, open, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join, resolve, sep } from 'node:path';
 
 // A job-relative path as its real path, which must be a file inside the job folder's real
@@ -77,9 +77,26 @@ export function outsideLinkRefusal(path: string, nothing: string): string {
   return `Cannot write output: ${path} is a link that leads outside the folder, or nowhere; remove that link and run again. Nothing was ${nothing}.`;
 }
 
+// Waits until the file is on the disk itself, so that a power loss cannot take it away any more.
+export async function syncToDisk(path: string): Promise<void> {
+  const file = await open(path, 'r');
+  try {
+    await file.sync();
+  } finally {
+    await file.close();
+  }
+}
+
+// The same for the names in a folder. Some file systems cannot do this for a folder; the content of
+// its files is then still safe, so that is no error.
+export async function syncFolderToDisk(path: string): Promise<void> {
+  await syncToDisk(path).catch(() => undefined);
+}
+
 // Written under a temporary name and renamed, so a reader never sees half a file, and a link in
 // the file's place is replaced, not followed. A file that is replaced keeps its permissions.
-export async function writeFileAtomically(path: string, content: string | Uint8Array): Promise<void> {
+// `toDisk` waits for the disk before the earlier file is replaced.
+export async function writeFileAtomically(path: string, content: string | Uint8Array, options: { toDisk?: boolean } = {}): Promise<void> {
   const temporaryPath = `${path}.${randomBytes(6).toString('hex')}.tmp`;
   try {
     const permissionBits = await permissionsOf(path);
@@ -89,6 +106,9 @@ export async function writeFileAtomically(path: string, content: string | Uint8A
       // Readable by its owner only until it has the earlier file's permissions.
       await writeFile(temporaryPath, content, { mode: 0o600 });
       await chmod(temporaryPath, permissionBits);
+    }
+    if (options.toDisk === true) {
+      await syncToDisk(temporaryPath);
     }
     await rename(temporaryPath, path);
   } catch (error) {

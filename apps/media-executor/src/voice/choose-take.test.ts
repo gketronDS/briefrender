@@ -2,7 +2,9 @@
 // recording of a person is ever lost.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, open, readdir, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import type { FileHandle } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
@@ -153,6 +155,31 @@ test('a take of other words is used only when that is accepted', async () => {
   assertProblem(await chooseTake(work, changed, 1, false), /recorded for other words/);
   assert.equal(await chooseTake(work, changed, 1, true), null);
   assert.equal((await entriesOf(work))[0].narration_sha256, narrationSha256('Other words.'));
+});
+
+test("the kept copy and the list are on the disk before a person's own file is removed", async (t) => {
+  const work = await newWork();
+  const ownPath = join(work.realJobFolder, 'voice/scn_01.m4a');
+  await put(work, 'voice/scn_01.m4a', await readFile(m4a));
+
+  // Which files were written through to the disk while the person's own one was still there.
+  const syncedInTime = new Set<number>();
+  const anyFile = await open(m4a);
+  const { sync } = anyFile;
+  t.mock.method(Object.getPrototypeOf(anyFile), 'sync', async function (this: FileHandle) {
+    if (existsSync(ownPath)) {
+      syncedInTime.add((await this.stat()).ino);
+    }
+    return sync.call(this);
+  });
+  await anyFile.close();
+  assert.equal(await clearRecording(work, first), null);
+
+  assert.deepEqual(await voiceFiles(work), []);
+  for (const path of ['voice/takes/scn_01/take-1.m4a', 'takes.json', 'voice/takes/scn_01', '.']) {
+    const { ino } = await stat(join(work.realJobFolder, path));
+    assert.ok(syncedInTime.has(ino), path);
+  }
 });
 
 test('a recording that another program is still writing is neither replaced nor removed', async () => {
