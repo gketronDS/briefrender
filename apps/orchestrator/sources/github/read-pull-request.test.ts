@@ -74,15 +74,15 @@ function clientAnswering(json: unknown, status = 200) {
   return { github, client: createGitHubClient({ repository: REPOSITORY, fetch: github.fetch, token: null }) };
 }
 
-test('reads one pull request by number, with its sizes', async () => {
-  const { github, client } = clientAnswering(pullRequestReply(3, { merged: true, changed_files: 2, additions: 10, deletions: 1 }));
+test('reads one pull request by number', async () => {
+  const { github, client } = clientAnswering(pullRequestReply(3));
   const facts = await readPullRequest(client, 3);
-  assert.deepEqual([facts.number, facts.changed_files, facts.additions, facts.deletions], [3, 2, 10, 1]);
+  assert.deepEqual([facts.number, facts.state], [3, 'merged']);
   assert.deepEqual(github.requests.map((request) => request.path), ['/pulls/3']);
 });
 
 test('refuses a pull request that does not exist, or a reply about another one', async () => {
   await assert.rejects(readPullRequest(clientAnswering(null, 404).client, 3), { code: 'pull_request_not_found' });
-  const other = clientAnswering(pullRequestReply(4, { changed_files: 2, additions: 10, deletions: 1 }));
+  const other = clientAnswering(pullRequestReply(4));
   await assert.rejects(readPullRequest(other.client, 3), { code: 'unexpected_reply' });
 });
