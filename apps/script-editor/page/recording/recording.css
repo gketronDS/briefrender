@@ -124,3 +124,33 @@
   .prompter-count { font-size: 2rem; }
   .prompter-result { font-size: 1rem; }
 }
+
+/* The recorder, in the slot of the teleprompter. */
+.recorder { display: grid; gap: 0.4rem; justify-items: center; }
+.recorder [role='status']:empty { display: none; }
+.recorder-choices { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0 1.2rem; margin: 0; padding: 0; border: 0; min-width: 0; }
+.recorder-choices:disabled { opacity: 0.6; }
+.recorder-choices legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.recorder-choices label { padding: 0; }
+.recorder-choices select { width: auto; max-width: 18rem; min-height: 2.75rem; }
+.recorder-line { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0.2rem 0.8rem; min-height: 2rem; }
+.recorder-status.is-recording { padding: 0.1rem 0.8rem; border: 2px solid var(--record); border-radius: 1rem; color: var(--record); font-weight: 700; }
+.recorder-time { font-weight: 700; font-variant-numeric: tabular-nums; }
+.recorder meter { width: 10rem; height: 1rem; }
+.recorder .warning { max-width: 60rem; }
+.recorder-result { width: 100%; max-width: 44rem; display: grid; gap: 0.4rem; }
+.recorder-result > div { display: grid; gap: 0.4rem; }
+.recorder-result audio { margin: 0; }
+.recorder-buttons { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.5rem; }
+.prompter { --record: #b3171f; }
+
+/* The takes in the Audio part of a scene. */
+.takes { list-style: none; margin: 0.5rem 0 0; padding: 0; display: grid; gap: 0.8rem; }
+.takes p { margin-bottom: 0.2rem; }
+.take-in-use { font-weight: 600; }
+.take-list { margin-top: 0.5rem; }
+.take-list summary { min-height: 2.75rem; align-content: center; cursor: pointer; }
+
+@media (prefers-color-scheme: dark) {
+  .prompter { --record: #ff9d9d; }
+}

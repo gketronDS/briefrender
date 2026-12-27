@@ -53,7 +53,7 @@ export function focusedControl(target: EventTarget | null): FocusedControl {
     return 'button';
   }
   if (target instanceof HTMLInputElement) {
-    const kinds: Record<string, FocusedControl> = { checkbox: 'button', range: 'slider' };
+    const kinds: Record<string, FocusedControl> = { checkbox: 'button', range: 'slider', radio: 'slider' };
     return kinds[target.type] ?? 'field';
   }
   const isOtherField = target instanceof HTMLSelectElement || target instanceof HTMLTextAreaElement || target instanceof HTMLMediaElement;
