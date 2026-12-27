@@ -1,6 +1,6 @@
 // What any one frame of the video shows (D9). This is the only place that decides where the
 // caption band, its lines and the watermark go; the FFmpeg lowering converts these fractions
-// to pixels and decides nothing, and the browser preview will draw from the same function.
+// to pixels and decides nothing, and the script editor's player draws from the same function.
 // All positions are fractions: x and widths of the frame width, y and heights of its height.
 import type { Cue, Rect, RenderManifest, ScenePicture, SlideDrawing, Viewport } from '../../contracts/src/render-manifest.ts';
 import { shownRect, viewportAt } from './camera.ts';

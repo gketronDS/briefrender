@@ -1,17 +1,30 @@
-// The page itself: its HTML, its style, its code and the slide fonts. All of it is read once when
-// the server starts, under a fixed list of names.
+// The page itself: its HTML, its style, its code and the fonts of slides and captions. All of it is
+// read once when the server starts, under a fixed list of names.
 //
 // The browser cannot run TypeScript, so Node removes the types, as it does for this program's own
 // files. It leaves white space in their place, so a line number in the browser is the one here.
 import { readFile } from 'node:fs/promises';
 import { stripTypeScriptTypes } from 'node:module';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { CAPTION_FONT_PATH } from '../../packages/render/src/font-metrics.ts';
 import { DRAWING_FONT_FOLDER } from '../../packages/render/src/slide/drawing-fonts.ts';
 import { measuredFaces } from '../../packages/render/src/slide/text-fit.ts';
 
 const PAGE_FOLDER = fileURLToPath(new URL('./page/', import.meta.url));
 const PAGE_SCRIPTS = ['leftover-text.ts', 'main.ts', 'make-element.ts', 'plan-changes.ts', 'press-guard.ts', 'scene-block.ts', 'scene-list.ts', 'server-calls.ts', 'slide-picture.ts', 'voice-panel.ts'];
+const PLAYER_SCRIPTS = ['frame-painter.ts', 'newest-answer.ts', 'playback.ts', 'player-clock.ts', 'player-elements.ts', 'player.ts', 'scene-media.ts', 'scene-window.ts', 'slide-canvas.ts', 'sound-start.ts', 'web-sound.ts'];
+// The code that decides what a frame of the video shows. The browser runs it too, under its path in
+// this repository, so that a page file imports it by the same relative path here and there. None of
+// it may import zod or a module of Node; page-files.test.ts checks that.
+const REPOSITORY = fileURLToPath(new URL('../../', import.meta.url));
+const SHARED_SCRIPTS = [
+  'packages/contracts/src/render-fps.ts',
+  'packages/render/src/camera.ts',
+  'packages/render/src/frame-at.ts',
+  'packages/render/src/frame-pixels.ts',
+  'packages/render/src/frame-time.ts',
+];
 const TOKEN_PLACE = '{{token}}';
 
 export interface PageFile {
@@ -45,13 +58,20 @@ export async function loadPageFiles(token: string): Promise<ReadonlyMap<string, 
   const files = new Map<string, PageFile>();
   const html = await readFile(join(PAGE_FOLDER, 'index.html'), 'utf8');
   files.set('/', { contentType: 'text/html; charset=utf-8', content: html.replace(TOKEN_PLACE, token) });
-  files.set('/page/page.css', { contentType: 'text/css; charset=utf-8', content: await readFile(join(PAGE_FOLDER, 'page.css')) });
+  for (const name of ['page.css', 'player/player.css']) {
+    files.set(`/page/${name}`, { contentType: 'text/css; charset=utf-8', content: await readFile(join(PAGE_FOLDER, name)) });
+  }
   files.set('/page/icon.svg', { contentType: 'image/svg+xml', content: await readFile(join(PAGE_FOLDER, 'icon.svg')) });
-  for (const name of PAGE_SCRIPTS) {
+  for (const name of [...PAGE_SCRIPTS, ...PLAYER_SCRIPTS.map((script) => `player/${script}`)]) {
     const source = await readFile(join(PAGE_FOLDER, name), 'utf8');
     files.set(`/page/${name}`, { contentType: 'text/javascript; charset=utf-8', content: withoutTypes(source) });
   }
-  for (const { fileName } of measuredFaces()) {
+  for (const path of SHARED_SCRIPTS) {
+    const source = await readFile(join(REPOSITORY, path), 'utf8');
+    files.set(`/${path}`, { contentType: 'text/javascript; charset=utf-8', content: withoutTypes(source) });
+  }
+  const fontFiles = [basename(CAPTION_FONT_PATH), ...measuredFaces().map((face) => face.fileName)];
+  for (const fileName of fontFiles) {
     const contentType = fileName.endsWith('.otf') ? 'font/otf' : 'font/ttf';
     files.set(fontAddress(fileName), { contentType, content: await readFile(join(DRAWING_FONT_FOLDER, fileName)) });
   }

@@ -4,33 +4,25 @@
 // files, exports the video with one FFmpeg run, and records how the video was made.
 // With a voice.json (from the voice command) the video also gets the narration's audio.
 // It never changes deck.json, plan.json or voice.json, and it makes no network call.
-import { createHash, randomBytes } from 'node:crypto';
-import { open, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { randomBytes } from 'node:crypto';
+import { readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
-import { parseDeck } from '../../../packages/contracts/src/deck.ts';
-import type { Deck } from '../../../packages/contracts/src/deck.ts';
-import { LONG_TEXT, printableLine, printableSentence } from '../../../packages/contracts/src/printable-text.ts';
+import { printableLine, printableSentence } from '../../../packages/contracts/src/printable-text.ts';
 import type { RenderManifest } from '../../../packages/contracts/src/render-manifest.ts';
-import { parseVideoPlan } from '../../../packages/contracts/src/video-plan.ts';
-import type { VideoPlan } from '../../../packages/contracts/src/video-plan.ts';
-import { compileManifest, scenePicturePaths } from '../../../packages/render/src/compile-manifest.ts';
-import type { PictureSize } from '../../../packages/render/src/compile-manifest.ts';
 import { DEFAULT_ENCODER_SETTINGS, OUTPUT_SIZES } from '../../../packages/render/src/ffmpeg/run-plan.ts';
 import type { OutputSizeName } from '../../../packages/render/src/ffmpeg/run-plan.ts';
-import { CAPTION_FONT_PATH, loadCaptionFontMetrics } from '../../../packages/render/src/font-metrics.ts';
+import { CAPTION_FONT_PATH } from '../../../packages/render/src/font-metrics.ts';
 import { toSrt, toWebVtt } from '../../../packages/render/src/sidecars.ts';
-import { exportVideo, findPictureProblem } from '../../media-executor/src/ffmpeg-export.ts';
+import { exportVideo } from '../../media-executor/src/ffmpeg-export.ts';
 import type { ExportResult } from '../../media-executor/src/ffmpeg-export.ts';
 import type { FfmpegTools } from '../../media-executor/src/ffmpeg-tools.ts';
 import { writeFileAtomically } from '../../media-executor/src/job-files.ts';
-import { findJobPicture } from '../../media-executor/src/job-picture.ts';
-import { readPngSize } from '../../media-executor/src/slide-images.ts';
-import { loadVoiceTrack } from '../../media-executor/src/voice/voice-file.ts';
-import type { VoiceEntry, VoiceTrack } from '../../media-executor/src/voice/voice-file.ts';
+import type { VoiceEntry } from '../../media-executor/src/voice/voice-file.ts';
 import { damageWarning } from '../../media-executor/src/voice/voice-issues.ts';
 import type { CliIo } from './cli.ts';
-import { firstProblem } from './input-problem.ts';
+import { manifestSha256, manifestText, readJobManifest } from './job-manifest.ts';
+import type { VoiceNotes } from './job-manifest.ts';
 import { interruptedExitCode } from './plan-command.ts';
 import type { InterruptSignal, PlanEnvironment } from './plan-command.ts';
 
@@ -105,58 +97,6 @@ function fileErrorCode(error: unknown): string | null {
   return null;
 }
 
-// Reads one JSON input. Returns the parsed value, or the sentence that says why it cannot.
-export async function readInput<T>(path: string, label: 'deck' | 'plan', kind: string, parse: (raw: unknown) => T): Promise<{ value: T } | { problem: string }> {
-  let text: string;
-  try {
-    text = await readFile(path, 'utf8');
-  } catch (error) {
-    const code = fileErrorCode(error);
-    if (code === null) throw error;
-    return { problem: `Cannot read ${label}: ${path} (${code})` };
-  }
-  try {
-    return { value: parse(JSON.parse(text) as unknown) };
-  } catch (error) {
-    return { problem: `Cannot read ${label}: ${path} is not ${kind} (${firstProblem(error)})` };
-  }
-}
-
-// A PNG gives its size in its first 24 bytes, so no more than that is read.
-async function readPictureSize(path: string): Promise<PictureSize | null> {
-  const file = await open(path, 'r');
-  try {
-    const header = Buffer.alloc(24);
-    const { bytesRead } = await file.read(header, 0, header.length, 0);
-    return readPngSize(new Uint8Array(header.subarray(0, bytesRead)));
-  } finally {
-    await file.close();
-  }
-}
-
-// Each picture the plan's scenes show, measured from its PNG header. A picture that leads out of
-// the job folder is not opened; its path goes in `outside`. A picture that cannot be read or is
-// not a PNG is left out of `sizes`; the compiler then reports it as picture_unreadable.
-export async function measurePictures(folder: string, deck: Deck, plan: VideoPlan): Promise<{ sizes: Map<string, PictureSize>; outside: string[] }> {
-  const sizes = new Map<string, PictureSize>();
-  const outside: string[] = [];
-  for (const path of scenePicturePaths(deck, plan)) {
-    try {
-      const picture = await findJobPicture(folder, path);
-      if (picture.status === 'outside') {
-        outside.push(path);
-      }
-      const size = picture.status === 'found' ? await readPictureSize(picture.realPath) : null;
-      if (size !== null) {
-        sizes.set(path, size);
-      }
-    } catch {
-      // Left out on purpose; see above.
-    }
-  }
-  return { sizes, outside };
-}
-
 function temporaryPathFor(path: string): string {
   return `${path}.${randomBytes(6).toString('hex')}.tmp`;
 }
@@ -200,10 +140,6 @@ function jsonText(value: unknown): string {
   return JSON.stringify(value, null, 2) + '\n';
 }
 
-function sha256Hex(text: string): string {
-  return createHash('sha256').update(text).digest('hex');
-}
-
 // The report's `audio` key, only for a video with an audio track.
 function audioReportJson(manifest: RenderManifest, maybeDamaged: VoiceEntry[]) {
   const track = manifest.audio_track;
@@ -217,13 +153,13 @@ function audioReportJson(manifest: RenderManifest, maybeDamaged: VoiceEntry[]) {
 
 // The build record (D19): which FFmpeg, which settings, and what came out. The encoder settings
 // are the ones the export reports it used. Exported for its test.
-export function reportJson(manifest: RenderManifest, manifestSha256: string, exported: Extract<ExportResult, { status: 'exported' }>, maybeDamaged: VoiceEntry[] = []) {
+export function reportJson(manifest: RenderManifest, manifestDigest: string, exported: Extract<ExportResult, { status: 'exported' }>, maybeDamaged: VoiceEntry[] = []) {
   const encoder = exported.encoder;
   return {
     format: 'briefrender-render-report/1',
     video: VIDEO_FILE,
     manifest: MANIFEST_FILE,
-    manifest_sha256: manifestSha256,
+    manifest_sha256: manifestDigest,
     ffmpeg: { version: exported.build.version, configuration: exported.build.configuration },
     encoder: { name: encoder.encoder, preset: encoder.preset, crf: encoder.crf, tune: encoder.tune, pixel_format: encoder.pixelFormat },
     width: exported.probe.width,
@@ -268,14 +204,6 @@ export interface RenderOptions {
   onInterrupt?: PlanEnvironment['onInterrupt'];
 }
 
-// What the command says about the narration's audio, besides what the manifest holds.
-interface VoiceNotes {
-  // Null when the video has no voice.
-  sceneCount: number | null;
-  captionNotes: string[];
-  maybeDamaged: VoiceEntry[];
-}
-
 // Writes the manifest and the caption files, exports the video and writes the report. Gives the
 // exit code, or 'interrupted' when a signal stopped the export; the caller then says so.
 async function writeRender(
@@ -291,12 +219,11 @@ async function writeRender(
   // and stay when the export fails. A video and report from an earlier render would not match
   // them, so both are removed first: after a failed export neither is left.
   // (A refused plan returned above, before anything was written or removed.)
-  const manifestText = jsonText(manifest);
   const reportPath = join(folder, REPORT_FILE);
   try {
     await removeLeftoverTemporaryFiles(folder);
     await replaceEarlierRender(folder, [
-      { name: MANIFEST_FILE, content: manifestText },
+      { name: MANIFEST_FILE, content: manifestText(manifest) },
       { name: 'captions.vtt', content: toWebVtt(manifest) },
       { name: 'captions.srt', content: toSrt(manifest) },
     ]);
@@ -331,7 +258,7 @@ async function writeRender(
   }
 
   try {
-    await writeFileAtomically(reportPath, jsonText(reportJson(manifest, sha256Hex(manifestText), exported, voice.maybeDamaged)));
+    await writeFileAtomically(reportPath, jsonText(reportJson(manifest, manifestSha256(manifest), exported, voice.maybeDamaged)));
   } catch (error) {
     const code = fileErrorCode(error);
     if (code === null) throw error;
@@ -354,50 +281,15 @@ export async function runRenderCommand(argv: string[], io: CliIo, options: Rende
   }
   const folder = args.folder;
 
-  const deckRead = await readInput(join(folder, 'deck.json'), 'deck', 'a deck', parseDeck);
-  if ('problem' in deckRead) {
-    io.stderr.write(`${deckRead.problem}\n`);
+  const read = await readJobManifest(folder, args);
+  if (read.status === 'unreadable') {
+    io.stderr.write(`${read.problem}\n`);
     return EXIT_FAILED;
   }
-  const planRead = await readInput(join(folder, 'plan.json'), 'plan', 'a video plan', parseVideoPlan);
-  if ('problem' in planRead) {
-    io.stderr.write(`${planRead.problem}\n`);
+  if (read.status !== 'ready') {
+    writeRefusal(io, read.problems);
     return EXIT_FAILED;
   }
-  const deck = deckRead.value;
-  const plan = planRead.value;
-
-  const voice: VoiceTrack = args.noVoice ? { status: 'absent' } : await loadVoiceTrack(folder, plan);
-  if (voice.status === 'refused') {
-    writeRefusal(io, voice.issues.map((issue) => issue.message));
-    return EXIT_FAILED;
-  }
-  const clips = voice.status === 'ready' ? voice.clips : undefined;
-
-  const pictures = await measurePictures(folder, deck, plan);
-  if (pictures.outside.length > 0) {
-    writeRefusal(io, pictures.outside.map((path) => `The picture ${printableLine(path, LONG_TEXT)} leads outside the job folder; refusing to read it.`));
-    return EXIT_FAILED;
-  }
-  const metrics = await loadCaptionFontMetrics();
-  const compiled = compileManifest({ deck, plan, pictureSizes: pictures.sizes, metrics, options: { burnedCaptions: args.burnedCaptions, watermarkText: args.watermarkText }, clips });
-  if (compiled.status === 'refused') {
-    writeRefusal(io, compiled.issues.map((issue) => issue.message));
-    return EXIT_FAILED;
-  }
-  // Checked before anything is removed: the earlier video could not be made again from a picture
-  // that has changed.
-  const pictureProblem = await findPictureProblem(folder, compiled.manifest);
-  if (pictureProblem !== null) {
-    writeRefusal(io, [pictureProblem]);
-    return EXIT_FAILED;
-  }
-
-  const voiceNotes: VoiceNotes = {
-    sceneCount: clips?.size ?? null,
-    captionNotes: [...(voice.status === 'ready' ? voice.timingNotes : []), ...compiled.captionNotes],
-    maybeDamaged: voice.status === 'ready' ? voice.maybeDamaged : [],
-  };
 
   // From here on files are written and FFmpeg runs, so a signal must not end this process at
   // once: it stops FFmpeg, the export removes its temporary files, and then the command ends.
@@ -409,7 +301,7 @@ export async function runRenderCommand(argv: string[], io: CliIo, options: Rende
   });
   let ending: number | 'interrupted';
   try {
-    ending = await writeRender(compiled.manifest, voiceNotes, args, io, options.tools, stopping.signal);
+    ending = await writeRender(read.manifest, read.voice, args, io, options.tools, stopping.signal);
   } finally {
     stopListening?.();
   }
