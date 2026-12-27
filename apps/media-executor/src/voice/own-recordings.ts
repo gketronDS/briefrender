@@ -103,7 +103,7 @@ export async function keepOwnRecordings(realJobFolder: string, scene: Scene, ent
       return isAboutTheFile ? cannotBeKept(recording.file, 'is not sound of at most 120 seconds') : { problem: measured.issue.message };
     }
     const { path: sourcePath, sha256: sourceSha256, extension } = recording;
-    newTakes.push({ sceneId: scene.id, sourcePath, sourceSha256, extension, durationMs: measured.durationMs, narrationSha256: wordsOf(recording, scene, entry), origin: 'added' });
+    newTakes.push({ sceneId: scene.id, sourcePath, sourceSha256, extension, durationMs: measured.durationMs, narrationSha256: wordsOf(recording, scene, entry), origin: 'added', maybeDamaged: measured.mayBeDamaged });
   }
   if (newTakes.length > 0) {
     const added = await addTakes(realJobFolder, newTakes);

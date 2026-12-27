@@ -37,6 +37,8 @@ const TakeSchema = z
     narration_sha256: hexSha256,
     // 'added': a file that the person had put in the voice folder.
     origin: z.enum(['recorded', 'added']),
+    // Present only when sound seemed to be lost on the way to this file, which itself may not show it.
+    maybe_damaged: z.literal(true).optional(),
   })
   // The path follows from the rest, so an edited file cannot name any other.
   .refine((take) => CLIP_EXTENSIONS.some((extension) => take.file === takeFile(take.scene_id, take.number, extension)), 'a take has another file name');
@@ -95,6 +97,7 @@ export interface NewTake {
   durationMs: number;
   narrationSha256: string;
   origin: Take['origin'];
+  maybeDamaged?: boolean;
 }
 
 const TAKE_NAME = /^take-(\d{1,6})(?:\.|$)/i;
@@ -144,6 +147,7 @@ async function copyIntoFolder(realJobFolder: string, takes: Take[], added: NewTa
     duration_ms: added.durationMs,
     narration_sha256: added.narrationSha256,
     origin: added.origin,
+    ...(added.maybeDamaged === true ? { maybe_damaged: true as const } : {}),
   };
   return { take };
 }

@@ -112,7 +112,9 @@ async function putInPlace(work: TakeWork, scene: Scene, take: Take, state: Folde
   if ('issue' in made) {
     return { problem: `The take is in place, but voice.json could not be changed: ${made.issue.message}` };
   }
-  await replaceEntry(work, state.entries, scene.id, made.entry);
+  // A take that was converted shows no damage itself, but the list of takes knows of it.
+  const entry: VoiceEntry = take.maybe_damaged === true ? { ...made.entry, maybe_damaged: true } : made.entry;
+  await replaceEntry(work, state.entries, scene.id, entry);
   return null;
 }
 

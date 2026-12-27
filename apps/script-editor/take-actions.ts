@@ -110,7 +110,7 @@ async function receiveTake(context: TakeContext, request: IncomingMessage, scene
   if ('problem' in converted) {
     return refused(converted.problem);
   }
-  const newTake = { sceneId: scene.id, sourcePath: wavPath, extension: '.wav', durationMs: converted.durationMs, narrationSha256: words, origin: 'recorded' } as const;
+  const newTake = { sceneId: scene.id, sourcePath: wavPath, extension: '.wav', durationMs: converted.durationMs, narrationSha256: words, origin: 'recorded', maybeDamaged: converted.mayBeDamaged } as const;
   const saved = await addTakes(context.folder, [newTake]);
   if ('problem' in saved) {
     return refused(saved.problem);

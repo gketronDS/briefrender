@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { runTestFfmpeg } from '../media-executor/src/testing/audio.ts';
+import { writeFakeFfmpeg } from '../media-executor/src/testing/fake-ffmpeg.ts';
 import { writeMarkerJob } from '../media-executor/src/testing/marker-job.ts';
 import { MAX_CLIP_BYTES } from '../media-executor/src/voice/voice-file.ts';
 import type { SceneView } from './script-types.ts';
@@ -173,6 +174,16 @@ test('a takes folder that leads outside, a broken takes.json and a missing FFmpe
 
   const withoutFfmpeg = await openEditor(t, await freshJob(), { tools: { ffmpeg: join(scratch, 'none') } });
   assert.match(messagesOf(await withoutFfmpeg.record('scn_01', webm)), /^FFmpeg was not found/);
+});
+
+test('a take that lost sound says so when it is saved and as long as it is used', async (t) => {
+  // FFmpeg converts it and says that something could not be read.
+  const complainingFfmpeg = await writeFakeFfmpeg('echo "Error while decoding" >&2\nexec "$REAL" "$@"');
+  const editor = await openEditor(t, await freshJob(), { tools: { ffmpeg: complainingFfmpeg } });
+  assert.match(replyOf(await editor.record('scn_01', webm)).notes[0], /some sound may be missing/);
+  const choice = { base_fingerprint: (await editor.view()).fingerprint, scene_id: 'scn_01', take: 1, accept_other_words: false };
+  await editor.change('/api/take/use', choice);
+  assert.match((await sceneOf(editor)).audio.message, /may be damaged/);
 });
 
 test('a take of earlier words says so', async (t) => {

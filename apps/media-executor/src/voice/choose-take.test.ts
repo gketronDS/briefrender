@@ -17,7 +17,7 @@ import { filesDriver } from './files-driver.ts';
 import { produceVoice } from './produce-voice.ts';
 import { silenceDriver } from './silence-driver.ts';
 import { addTakes, readTakes } from './takes.ts';
-import type { Take } from './takes.ts';
+import type { NewTake, Take } from './takes.ts';
 import { loadVoiceTrack, narrationSha256 } from './voice-file.ts';
 
 const scratch = await realpath(await mkdtemp(join(tmpdir(), 'briefrender-choose-take-')));
@@ -38,11 +38,11 @@ async function takesOf(work: TakeWork): Promise<Take[]> {
   return read.takes;
 }
 
-async function record(work: TakeWork, content: Buffer, sceneId = 'scn_01'): Promise<void> {
+async function record(work: TakeWork, content: Buffer, sceneId = 'scn_01', change: Partial<NewTake> = {}): Promise<void> {
   const sourcePath = join(await mkdtemp(join(scratch, 'source-')), 'recording');
   await writeFile(sourcePath, content);
   const words = plan.scenes.find((scene) => scene.id === sceneId)?.narration.text ?? '';
-  await addTakes(work.realJobFolder, [{ sceneId, sourcePath, extension: '.wav', durationMs: 1000, narrationSha256: narrationSha256(words), origin: 'recorded' }]);
+  await addTakes(work.realJobFolder, [{ sceneId, sourcePath, extension: '.wav', durationMs: 1000, narrationSha256: narrationSha256(words), origin: 'recorded', ...change }]);
 }
 
 async function put(work: TakeWork, path: string, content: Buffer | string): Promise<void> {
@@ -190,6 +190,23 @@ test('what a killed program left behind while it used a take is removed, and not
   await mkdir(join(work.realJobFolder, 'voice/.take-ba9876543210.tmp'));
   assert.equal(await chooseTake(work, first, 1, false), null);
   assert.deepEqual(await voiceFiles(work), ['.take-notes.tmp', 'scn_01.wav']);
+});
+
+test('damage that was found when a take was saved is said again whenever it is used', async () => {
+  const work = await newWork();
+  await record(work, toneWav(300, 1000), 'scn_01', { maybeDamaged: true });
+  await record(work, toneWav(500, 1000));
+  assert.deepEqual((await takesOf(work)).map((take) => take.maybe_damaged), [true, undefined]);
+  for (const [number, expected] of [[1, true], [2, undefined], [1, true]] as const) {
+    assert.equal(await chooseTake(work, first, number, false), null);
+    assert.equal((await entriesOf(work))[0].maybe_damaged, expected);
+  }
+
+  // An own file that ends too early, kept as a take. Its bytes still show the damage.
+  const own = await newWork();
+  await put(own, 'voice/scn_01.wav', toneWav(300, 1000).subarray(0, 60_000));
+  assert.equal(await clearRecording(own, first), null);
+  assert.deepEqual((await takesOf(own)).map((take) => take.maybe_damaged), [true]);
 });
 
 test('a recording that another program is still writing is neither replaced nor removed', async () => {

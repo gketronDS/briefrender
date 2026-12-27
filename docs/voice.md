@@ -36,7 +36,7 @@ A recording that looks damaged is still used. `voice` and `render` print a `Warn
 The script editor keeps every recording made there as a take, and lets you choose the one a scene uses.
 
 - `voice/takes/<scene id>/take-<number>.wav` is the recording, as 48 kHz mono 16-bit WAV. Your browser records webm, ogg or mp4; FFmpeg converts it. A number is never used twice in a scene, and no take is ever changed or deleted by this program.
-- `takes.json` lists the takes: `{ "format": "briefrender-takes/1", "takes": [...] }`. Each has `scene_id`, `number`, `file`, `sha256`, `duration_ms`, `narration_sha256` (of the scene's words when it was recorded) and `origin`: `recorded` in the editor, or `added`.
+- `takes.json` lists the takes: `{ "format": "briefrender-takes/1", "takes": [...] }`. Each has `scene_id`, `number`, `file`, `sha256`, `duration_ms`, `narration_sha256` (of the scene's words when it was recorded) and `origin`: `recorded` in the editor, or `added`. A take that seemed to lose sound when it was saved also has `maybe_damaged`, and so has its entry in `voice.json` when you use it.
 
 A take must last from 0.3 to 120 seconds. Saving one does not change which audio a scene uses.
 
