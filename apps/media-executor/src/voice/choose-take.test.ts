@@ -182,6 +182,16 @@ test("the kept copy and the list are on the disk before a person's own file is r
   }
 });
 
+test('what a killed program left behind while it used a take is removed, and nothing else', async () => {
+  const work = await newWork();
+  await record(work, toneWav(300, 1000));
+  await put(work, 'voice/.take-0123456789ab.tmp', 'left behind');
+  await put(work, 'voice/.take-notes.tmp', 'mine');
+  await mkdir(join(work.realJobFolder, 'voice/.take-ba9876543210.tmp'));
+  assert.equal(await chooseTake(work, first, 1, false), null);
+  assert.deepEqual(await voiceFiles(work), ['.take-notes.tmp', 'scn_01.wav']);
+});
+
 test('a recording that another program is still writing is neither replaced nor removed', async () => {
   // Measuring comes after the recording was hashed, so a stand-in for ffprobe can write to it then.
   const measuringWrites = (path: string): Promise<string> => writeFakeFfprobe(`printf 'more' >> '${path}'\nexec "$REAL" "$@"`);

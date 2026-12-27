@@ -2,7 +2,7 @@
 // command looks for a person's own recordings, and the scene's entry in voice.json names it.
 // The caller holds the folder's voice lock. File system errors are thrown.
 import { randomBytes } from 'node:crypto';
-import { copyFile, rename, rm } from 'node:fs/promises';
+import { copyFile, readdir, rename, rm } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import type { Scene, VideoPlan } from '../../../../packages/contracts/src/video-plan.ts';
 import { quoted } from '../../../../packages/contracts/src/printable-text.ts';
@@ -62,6 +62,21 @@ async function replaceEntry(work: TakeWork, earlier: VoiceEntry[], sceneId: stri
   await removeUnusedClips(work.realJobFolder, earlierFiles, []);
 }
 
+// Starts with a dot: a name that starts with the scene's id would look like a recording of it.
+const STAGED_NAME = /^\.take-[0-9a-f]{12}\.tmp$/;
+
+function newStagedName(): string {
+  return `.take-${randomBytes(6).toString('hex')}.tmp`;
+}
+
+// A killed program leaves its copy behind, up to 100 MB. Whoever holds the voice lock is the only
+// one that makes these, so every one that is there now is an old one.
+async function removeOldStaged(voiceFolder: string): Promise<void> {
+  const found = await readdir(voiceFolder, { withFileTypes: true });
+  const old = found.filter((entry) => entry.isFile() && STAGED_NAME.test(entry.name));
+  await Promise.all(old.map((entry) => rm(join(voiceFolder, entry.name), { force: true })));
+}
+
 // Copies the take beside its new place and checks the copy, so that the bytes that were checked
 // are the bytes that are used.
 async function stageTake(work: TakeWork, scene: Scene, take: Take, stagedPath: string): Promise<TakeProblem> {
@@ -117,8 +132,8 @@ export async function chooseTake(work: TakeWork, scene: Scene, takeNumber: numbe
   if (folder === 'outside') {
     return { problem: voiceFolderOutside().message };
   }
-  // Starts with a dot: a name that starts with the scene's id would look like a recording of it.
-  const stagedPath = join(folder.path, `.take-${randomBytes(6).toString('hex')}.tmp`);
+  await removeOldStaged(folder.path);
+  const stagedPath = join(folder.path, newStagedName());
   try {
     return (await stageTake(work, scene, take, stagedPath)) ?? (await putInPlace(work, scene, take, state, stagedPath));
   } finally {
