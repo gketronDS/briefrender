@@ -22,10 +22,15 @@ export type ProjectRefusalCode =
   | 'too_many_files';
 
 const MAX_SHOWN_CHARACTERS = 200;
+const MAX_SHOWN_PATHS = 5;
 
 export interface ProjectRefusal {
   code: ProjectRefusalCode;
   message: string;
+  // With 'stale_version', the same facts for programs: a browser fetches the newest version and
+  // shows what changed. Every place is listed here; the sentence names only the first few.
+  newest?: { number: number; id: string };
+  changedPaths?: string[];
 }
 
 // One sentence for an unknown id, a malformed id and another workspace's project, so the answer
@@ -44,6 +49,14 @@ export function mutationReused(): ProjectRefusal {
 
 export function invalidMutationId(): ProjectRefusal {
   return { code: 'invalid_mutation_id', message: 'A request id must have 1 to 200 characters and no NUL character, so nothing was saved.' };
+}
+
+export function staleVersion(newest: { number: number; id: string }, changedPaths: string[], startedFrom: number): ProjectRefusal {
+  const shownPaths = changedPaths.slice(0, MAX_SHOWN_PATHS).map(printable).join(', ');
+  const hiddenCount = changedPaths.length - MAX_SHOWN_PATHS;
+  const shownChanges = hiddenCount > 0 ? `${shownPaths} and ${hiddenCount} more` : shownPaths;
+  const message = `Not saved: the project is now at version ${newest.number} (changed: ${shownChanges}), and your copy started from version ${startedFrom}.`;
+  return { code: 'stale_version', message, newest, changedPaths };
 }
 
 // What JSON.stringify leaves as it is but nobody can see, or what reorders the text around it:
