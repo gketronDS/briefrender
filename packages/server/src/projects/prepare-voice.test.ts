@@ -1,0 +1,72 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { voiceEntry, voiceJsonText } from '../testing/sample-voice.ts';
+import type { LocalFile } from './deck-files.ts';
+import { sha256Hex } from './document-text.ts';
+import { MAX_FILE_BYTES, MAX_FILES } from './prepare-version.ts';
+import { prepareVoice } from './prepare-voice.ts';
+import type { PreparedVoice } from './prepare-voice.ts';
+
+const localFile = (path: string, mediaType = 'audio/mpeg'): LocalFile => (
+  { path, sourcePath: `job/${path}`, sha256: sha256Hex(path), sizeBytes: 3, mediaType });
+const SOUND = localFile('voice/elevenlabs/s1-0a.mp3');
+const PAID_ENTRY = voiceEntry('s1', SOUND, { driver: 'elevenlabs' });
+
+function ready(voiceText: string, files: LocalFile[]): PreparedVoice {
+  const result = prepareVoice({ voiceText, files });
+  assert.ok(result.status === 'ready', JSON.stringify(result));
+  return result.prepared;
+}
+
+function refusal(voiceText: string, files: LocalFile[] = [SOUND]): string {
+  const result = prepareVoice({ voiceText, files });
+  return result.status === 'refused' ? `${result.refusal.code}: ${result.refusal.message}` : 'ready';
+}
+
+test('the text is kept as it was written, with the files it names', () => {
+  const voiceText = `${voiceJsonText([PAID_ENTRY]).replaceAll('  ', '\t')}\n\n`;
+  const unused = localFile('voice/s1.wav', 'audio/wav');
+  assert.deepEqual(ready(voiceText, [unused, SOUND]), { voiceText, voiceSha256: sha256Hex(voiceText), files: [SOUND] });
+});
+
+test('a file that two scenes use is kept once', () => {
+  assert.deepEqual(ready(voiceJsonText([PAID_ENTRY, { ...PAID_ENTRY, scene_id: 's2' }]), [SOUND]).files, [SOUND]);
+});
+
+test('a recording outside voice/ is kept, and so is a paid clip in the folder itself', () => {
+  const recording = localFile('recordings/Ann 1.WAV', 'audio/wav');
+  const paid = localFile('paid-voice-s2-0b.mp3');
+  const entries = [voiceEntry('s1', recording), voiceEntry('s2', paid)];
+  assert.deepEqual(ready(voiceJsonText(entries), [recording, paid]).files, [recording, paid]);
+});
+
+test('a path that could take the place of a document or leave the folder is refused', () => {
+  const plan = localFile('plan.json', 'application/json');
+  assert.equal(
+    refusal(voiceJsonText([voiceEntry('s1', plan)]), [plan]),
+    'unsafe_file_path: voice.json names the sound file "plan.json", which is not the path of a sound file inside the folder.',
+  );
+});
+
+test('a sound file that is missing, changed or no sound is refused by name', () => {
+  const text = voiceJsonText([PAID_ENTRY]);
+  assert.equal(refusal(text, []), 'file_missing: The file "voice/elevenlabs/s1-0a.mp3", which voice.json names, is missing.');
+  assert.match(refusal(text, [{ ...SOUND, sha256: 'f'.repeat(64) }]), /^file_changed: The file "voice\/elevenlabs\/s1-0a\.mp3" is not the one voice\.json describes/);
+  for (const mediaType of ['text/html', 'audio/ogg', 'application/json', 'application/octet-stream']) {
+    assert.match(refusal(text, [{ ...SOUND, mediaType }]), /^invalid_document: The file ".*" is not a kind of sound that can be saved\.$/);
+  }
+  assert.match(refusal(text, [SOUND, SOUND]), /^invalid_document: The file ".*" is listed twice/);
+  assert.match(refusal(text, [{ ...SOUND, sizeBytes: MAX_FILE_BYTES + 1 }]), /^too_large: The file/);
+});
+
+test('a voice.json that is not one is refused in one plain sentence', () => {
+  assert.equal(refusal('{"format": NaN}'), 'invalid_document: voice.json is not valid JSON, so it cannot be saved.');
+  assert.match(refusal('[]'), /^invalid_document: voice\.json does not hold a JSON object/);
+  assert.match(refusal('{"format": "other", "scenes": []}'), /^invalid_document: voice\.json does not have the expected shape; .* "format"\.$/);
+  assert.match(refusal(voiceJsonText([{ ...PAID_ENTRY, sha256: 'x' }])), /"scenes\.0\.sha256"/);
+  assert.match(refusal(`{"extra": ${'['.repeat(10_000)}${']'.repeat(10_000)}}`), /^invalid_document: voice\.json is nested/);
+  assert.match(refusal(voiceJsonText([{ ...PAID_ENTRY, voice: 'x'.repeat(1_000_000) }])), /^too_large: voice\.json is larger than 1 MB/);
+  assert.match(refusal(voiceJsonText([{ ...PAID_ENTRY, voice: 'Ann' }]).replace('Ann', '\ud800')), /^invalid_document: voice\.json holds half a character/);
+  const many = Array.from({ length: MAX_FILES + 1 }, (_, index) => localFile(`voice/${index}.mp3`));
+  assert.match(refusal(voiceJsonText(many.map((file) => ({ file: file.path, sha256: file.sha256 }))), many), /^too_many_files: .* 2001 files/);
+});

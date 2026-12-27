@@ -12,6 +12,8 @@ const MP4_BOXES = ['ftyp', 'moov', 'mdat', 'wide', 'free', 'skip'];
 
 export type VoiceMediaType = 'audio/wav' | 'audio/aiff' | 'audio/mp4' | 'audio/mpeg' | 'application/json';
 
+export const SOUND_MEDIA_TYPES: readonly string[] = ['audio/wav', 'audio/aiff', 'audio/mp4', 'audio/mpeg'] satisfies VoiceMediaType[];
+
 // `firstBytes` is the start of the file, up to VOICE_FIRST_BYTES. Null for any other kind of file.
 export function voiceMediaType(firstBytes: Uint8Array): VoiceMediaType | null {
   // One character for each byte.
