@@ -1,20 +1,28 @@
-// Runs the real command with stand-ins for `docker` and `open`. No container is ever started.
+// Runs the real commands `on` and `off` with stand-ins for `docker`, `open` and `pbcopy`. No
+// container is ever started.
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
-import { access, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { execFile, spawn } from 'node:child_process';
+import { access, mkdir, readdir, readFile, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
+import { closeSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { after, describe, test } from 'node:test';
 import type { TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { dockerEnvironment } from '../try-loop/environment.ts';
-import { BRANCH, isRunning, makeWorld, removeTemplate, until } from '../try-loop/testing/try-world.ts';
+import { askLoopToEnd, lookAtLoop } from '../try-loop/loop-lock.ts';
+import { BRANCH, isRunning, makeWorld, pageCode, removeTemplate, until } from '../try-loop/testing/try-world.ts';
 import type { Loop, World } from '../try-loop/testing/try-world.ts';
+import { keepLogSmall, openNewLog } from './log-file.ts';
 import { LOCAL_SERVICES } from './services.ts';
+import { readValue } from './sign-in.ts';
 
-const LOCAL_FOR_TESTS = fileURLToPath(new URL('./testing/local-for-tests.ts', import.meta.url));
+const ON = fileURLToPath(new URL('./testing/on-for-tests.ts', import.meta.url));
+const OFF = fileURLToPath(new URL('./testing/off-for-tests.ts', import.meta.url));
+const PASSWORD = 'TOP-SECRET-2';
 const REPOSITORY = fileURLToPath(new URL('../../', import.meta.url));
 const run = promisify(execFile);
 
@@ -38,7 +46,14 @@ echo "$*" >> open.log
 if [ ! -e open-does-nothing ]; then : > docker-runs; fi
 `;
 
+// Keeps what it is given, and writes down how it was called.
+const pbcopyCode = (world: string) => `#!/bin/sh
+echo "called with: $*" >> '${world}/pbcopy.log'
+exec /bin/cat > '${world}/clipboard'
+`;
+
 interface Options {
+  mac?: boolean;
   installed?: boolean;
   running?: boolean;
   envFile?: boolean;
@@ -48,6 +63,10 @@ class LocalWorld {
   readonly world: World;
   readonly programs: string;
   readonly serviceFolder: string;
+  readonly stateFolder: string;
+  readonly logPath: string;
+  // The folder with the videos.
+  readonly videos: string;
   // Where the stand-in for Langfuse answers.
   address = '';
 
@@ -55,6 +74,10 @@ class LocalWorld {
     this.world = world;
     this.programs = join(world.folder, 'programs');
     this.serviceFolder = join(world.checkout, 'infra/langfuse');
+    this.stateFolder = join(world.checkout, '.git/briefrender-try');
+    this.logPath = join(world.home, 'briefrender.log');
+    this.videos = join(world.folder, 'my videos');
+    world.beforeRemove = () => this.endLoop();
   }
 
   async build(t: TestContext, options: Options): Promise<void> {
@@ -64,11 +87,12 @@ class LocalWorld {
     const { stdout: git } = await run('sh', ['-c', 'command -v git']);
     await symlink(git.trim(), join(this.programs, 'git'));
     await writeFile(join(this.programs, 'open'), openCode(this.world.folder), { mode: 0o755 });
+    if (options.mac !== false) await writeFile(join(this.programs, 'pbcopy'), pbcopyCode(this.world.folder), { mode: 0o755 });
     if (options.installed !== false) {
       await writeFile(join(this.programs, 'docker'), dockerCode(this.world.folder), { mode: 0o755 });
     }
     if (options.running !== false) await this.mark('docker-runs');
-    if (options.envFile !== false) await writeFile(join(this.serviceFolder, '.env'), 'POSTGRES_PASSWORD=TOP-SECRET\n');
+    if (options.envFile !== false) await writeFile(join(this.serviceFolder, '.env'), `POSTGRES_PASSWORD=TOP-SECRET\nLANGFUSE_INIT_USER_EMAIL=owner@example.com\nLANGFUSE_INIT_USER_PASSWORD=${PASSWORD}\n`);
 
     const server = createServer((_request, response) => {
       const isReady = this.isMarked('langfuse-answers');
@@ -91,16 +115,58 @@ class LocalWorld {
     return await readFile(join(this.world.folder, name), 'utf8').catch(() => '');
   }
 
-  // `args` stand in place of the job folder and the branch.
-  start(args = [this.world.jobFolder, '--branch', BRANCH, '--port', String(this.world.port)], more: { platform?: string; limitMs?: number; env?: NodeJS.ProcessEnv } = {}): Loop {
+  on(args = this.usualArgs(), more: More = {}): Loop {
+    return this.world.run(ON, this.settings(more), args, { PATH: this.programs, ...more.env });
+  }
+
+  off(args: string[] = [], more: More = {}): Loop {
+    return this.world.run(OFF, this.settings(more), args, { PATH: this.programs, ...more.env });
+  }
+
+  usualArgs(): string[] {
+    return [this.videos, '--branch', BRANCH, '--port', String(this.world.port)];
+  }
+
+  private settings(more: More): object {
     const limitMs = more.limitMs ?? 10_000;
-    const settings = {
+    return {
       services: [{ ...LOCAL_SERVICES[0], address: this.address }],
       platform: more.platform ?? 'linux',
       times: { lookEveryMs: 50, sayEveryMs: 300, dockerLimitMs: limitMs, answerLimitMs: limitMs },
+      logPath: this.logPath,
+      pageWaitMs: more.pageWaitMs ?? 15_000,
+      servicesWaitMs: more.servicesWaitMs ?? 10_000,
+      endWaitMs: more.endWaitMs ?? 15_000,
     };
-    return this.world.run(LOCAL_FOR_TESTS, settings, args, { PATH: this.programs, ...more.env });
   }
+
+  async readLog(): Promise<string> {
+    return await readFile(this.logPath, 'utf8').catch(() => '');
+  }
+
+  loopProcess(): number {
+    const loop = lookAtLoop(this.stateFolder);
+    assert.ok(loop.isOn && loop.status !== null, 'no loop runs');
+    return loop.status.processId;
+  }
+
+  // Leaves nothing behind when a test ends early.
+  private async endLoop(): Promise<void> {
+    const asked = await access(this.stateFolder).then(() => askLoopToEnd(this.stateFolder), () => null);
+    if (asked?.isOn && asked.status !== null) {
+      const { processId } = asked.status;
+      await until('the loop has ended', () => !isRunning(processId));
+    }
+  }
+}
+
+interface More {
+  platform?: string;
+  limitMs?: number;
+  pageWaitMs?: number;
+  servicesWaitMs?: number;
+  endWaitMs?: number;
+  env?: NodeJS.ProcessEnv;
 }
 
 async function makeLocalWorld(t: TestContext, options: Options = {}): Promise<LocalWorld> {
@@ -111,164 +177,390 @@ async function makeLocalWorld(t: TestContext, options: Options = {}): Promise<Lo
 
 after(removeTemplate);
 
-describe('npm run local', { concurrency: 6, timeout: 60_000 }, () => {
-  test('starts Langfuse from the user\'s own checkout, and the page; Ctrl-C ends the page only', async (t) => {
+describe('npm run on and npm run off', { concurrency: 6, timeout: 60_000 }, () => {
+  test('on returns while everything runs; off, another process, ends it and keeps the data', async (t) => {
     const local = await makeLocalWorld(t);
-    const loop = local.start(undefined, { env: { ANTHROPIC_API_KEY: 'k', POSTGRES_PASSWORD: 'other', COMPOSE_FILE: '/x' } });
-    await local.world.pageIs('v1');
-    await loop.says('Running ');
-    const compose = `compose --project-directory ${local.serviceFolder}`;
-    await until('docker up', async () => (await local.log('docker.log')).includes(`${compose} up -d\n`));
-    assert.equal(loop.count('Langfuse answers'), 0);
     await local.mark('langfuse-answers');
-    await loop.says(`Langfuse answers at ${local.address}`);
+    const on = local.on(undefined, { env: { ANTHROPIC_API_KEY: 'k', POSTGRES_PASSWORD: 'other', COMPOSE_FILE: '/x' } });
+    assert.equal(await on.ended, 0, on.output);
+    const page = await local.world.pageIs('v1');
+    for (const line of [`The page is on: http://127.0.0.1:${local.world.port}/`, `Langfuse is on: ${local.address}`, 'Sign in as owner@example.com', 'The password it was set up with is on the clipboard.', 'npm run off', 'tail -f ~/briefrender.log']) {
+      assert.ok(on.output.includes(line), `${line} is not in\n${on.output}`);
+    }
 
+    const compose = `compose --project-directory ${local.serviceFolder}`;
+    assert.ok((await local.log('docker.log')).includes(`${compose} up -d\n`));
     assert.equal(await local.log('docker-folder'), `${local.serviceFolder}\n`);
-
     const environment = await local.log('docker-environment');
     assert.match(environment, /^PATH=/m);
     assert.doesNotMatch(environment, /^(ANTHROPIC_API_KEY|POSTGRES_PASSWORD|COMPOSE_FILE)=/m);
+    assert.equal((await stat(local.logPath)).mode & 0o777, 0o600);
 
-    assert.equal(await loop.stop(), 0);
-    assert.match(loop.output, /\nLangfuse goes on running in Docker\. To stop it: npm run local -- stop\nStopped: you pressed Ctrl-C\.\n$/);
-    assert.doesNotMatch(await local.log('docker.log'), / (stop|down)\b/);
+    const loopProcess = local.loopProcess();
+    const off = local.off();
+    assert.equal(await off.ended, 0, off.output);
+    assert.match(off.output, /The page has ended.*\n.*\nLangfuse is stopped\. Its data is kept\.\nDocker itself is still open\.\n$/);
+    assert.equal(isRunning(page.pid), false);
+    await until('the loop has ended', () => !isRunning(loopProcess));
+    const calls = (await local.log('docker.log')).trim().split('\n').filter((line) => line.startsWith('compose'));
+    assert.deepEqual(calls, [`${compose} up -d`, `${compose} stop`]);
+  });
+
+  test('the password is on the clipboard and nowhere else', async (t) => {
+    const local = await makeLocalWorld(t);
+    await local.mark('langfuse-answers');
+    const on = local.on();
+    assert.equal(await on.ended, 0, on.output);
+    const again = local.on([]);
+    assert.equal(await again.ended, 0, again.output);
+    await local.off().ended;
+
+    assert.equal(await local.log('clipboard'), PASSWORD);
+    assert.equal(await local.log('pbcopy.log'), 'called with: \ncalled with: \n');
+    assert.ok(!`${on.output}${again.output}`.includes('TOP-SECRET'));
+    // Everything any of the programs has written, except the two places it belongs in.
+    const folders = [local.world.folder, local.world.home, local.stateFolder];
+    for (const folder of folders) {
+      for (const entry of await readdir(folder, { withFileTypes: true })) {
+        if (!entry.isFile() || entry.name === 'clipboard') continue;
+        assert.ok(!(await readFile(join(folder, entry.name), 'utf8')).includes('TOP-SECRET'), entry.name);
+      }
+    }
+  });
+
+  test('without pbcopy says where the password is', async (t) => {
+    const local = await makeLocalWorld(t, { mac: false });
+    await local.mark('langfuse-answers');
+    const on = local.on();
+    assert.equal(await on.ended, 0);
+    assert.equal(on.count('The password it was set up with is LANGFUSE_INIT_USER_PASSWORD in infra/langfuse/.env.'), 1);
+    assert.equal(on.count('TOP-SECRET'), 0);
+  });
+
+  test('the loop survives the end of the command and of its terminal', async (t) => {
+    const local = await makeLocalWorld(t);
+    await writeFile(join(local.world.folder, 'install-hangs'), '');
+    const on = local.on();
+    await on.says('Installing packages');
+    const loopProcess = local.loopProcess();
+    // A session of its own has the process as its leader, so no terminal can reach it.
+    const { stdout: group } = await run('ps', ['-o', 'pgid=', '-p', String(loopProcess)]);
+    assert.equal(Number(group), loopProcess);
+    assert.equal(await on.stop('SIGHUP'), 0);
+    assert.equal(on.count('The page goes on in the background.'), 1);
+    assert.equal(isRunning(loopProcess), true);
+    await local.off().ended;
+    await until('the loop has ended', () => !isRunning(loopProcess));
+
+    await rm(join(local.world.folder, 'install-hangs'));
+    await local.mark('langfuse-answers');
+    assert.equal(await local.on().ended, 0);
+    await local.world.pushPage('v2');
+    await local.world.pageIs('v2');
+    assert.match(await local.readLog(), /Running .* "page v2"/);
+    assert.match(await readFile(`${local.logPath}.1`, 'utf8'), /Installing packages/);
+  });
+
+  test('on a second time says so, changes nothing, and tries Langfuse again', async (t) => {
+    const local = await makeLocalWorld(t);
+    await local.mark('up-fails');
+    const first = local.on();
+    assert.equal(await first.ended, 0, first.output);
+    const page = await local.world.pageIs('v1');
+    assert.equal(first.count('TOP-SECRET'), 0);
+    assert.equal(await local.log('clipboard'), '');
+    assert.ok(first.output.split('The page is on')[1]?.includes('Docker could not start Langfuse; the page works without it.'));
+
+    await rm(join(local.world.folder, 'up-fails'));
+    await local.mark('langfuse-answers');
+    const second = local.on(['--port', '5000']);
+    assert.equal(await second.ended, 0, second.output);
+    for (const line of ['It is already on, in the background.', 'It stays as it was started.', `The page is on: http://127.0.0.1:${local.world.port}/`, 'Langfuse is on', 'on the clipboard']) {
+      assert.equal(second.count(line), 1, second.output);
+    }
+    assert.equal((await local.world.page())?.pid, page.pid);
+  });
+
+  test('a try in another window is recognised by on, and ended by off', async (t) => {
+    const local = await makeLocalWorld(t);
+    await local.mark('langfuse-answers');
+    const loop = local.world.start();
+    await local.world.pageIs('v1');
+    const on = local.on([]);
+    assert.equal(await on.ended, 0, on.output);
+    assert.equal(on.count('already on, in another Terminal window'), 1);
+    assert.equal(on.count('Langfuse is on'), 1);
+    const off = local.off();
+    assert.equal(await off.ended, 0);
+    assert.equal(off.count('The page in the other Terminal window has ended'), 1);
+    assert.equal(await loop.ended, 143);
+    assert.match(loop.output, /^Stopped: another command asked it to end/m);
+  });
+
+  test('off with nothing on is fine, and does not open Docker', async (t) => {
+    const local = await makeLocalWorld(t, { running: false });
+    for (const _ of [1, 2]) {
+      const off = local.off([], { platform: 'darwin' });
+      assert.equal(await off.ended, 0);
+      assert.match(off.output, /^The page was not on\.\nDocker is not running/);
+    }
+    assert.equal(await local.log('open.log'), '');
+    await assert.rejects(access(local.world.trying));
+
+    await rm(join(local.serviceFolder, '.env'));
+    await local.mark('docker-runs');
+    const never = local.off();
+    assert.equal(await never.ended, 0);
+    assert.match(never.output, /infra\/langfuse\/\.env is missing/);
+  });
+
+  test('off does not end a stranger that has the process id of a loop that crashed', async (t) => {
+    const local = await makeLocalWorld(t);
+    const loop = local.world.start();
+    const page = await local.world.pageIs('v1');
+    loop.child.kill('SIGKILL');
+    await loop.ended;
+    process.kill(page.pid, 'SIGKILL');
+    const stranger = spawn('sleep', ['60']);
+    t.after(() => stranger.kill());
+    const statusPath = join(local.stateFolder, 'loop.json');
+    const status = JSON.parse(await readFile(statusPath, 'utf8'));
+    await writeFile(statusPath, JSON.stringify({ ...status, processId: stranger.pid }));
+
+    const off = local.off();
+    assert.equal(await off.ended, 0);
+    assert.match(off.output, /^The page was not on\./);
+    assert.equal(stranger.signalCode, null);
+    assert.equal(isRunning(stranger.pid as number), true);
+    await local.mark('langfuse-answers');
+    assert.equal(await local.on().ended, 0);
+  });
+
+  test('a loop of an older version, which wrote nothing down, is left alone', async (t) => {
+    const local = await makeLocalWorld(t);
+    await mkdir(local.stateFolder);
+    const older = new DatabaseSync(join(local.stateFolder, 'lock'));
+    t.after(() => older.close());
+    older.exec('BEGIN EXCLUSIVE');
+    const on = local.on();
+    assert.equal(await on.ended, 1);
+    assert.match(on.output, /^Stopped: a page is on that an older version/m);
+    const off = local.off();
+    assert.equal(await off.ended, 1);
+    assert.match(off.output, /^A page is on that an older version/);
+  });
+
+  test('off waits for work that has begun, and says so', async (t) => {
+    const local = await makeLocalWorld(t);
+    await local.mark('langfuse-answers');
+    // Ends only when the test lets it.
+    const mayEnd = JSON.stringify(join(local.world.folder, 'may-end'));
+    const ending = `() => setInterval(() => { if (existsSync(${mayEnd})) process.exit(0); }, 50)`;
+    const slowPage = `import { existsSync } from 'node:fs';${pageCode('slow').replace('() => process.exit(0)', ending)}`;
+    await local.world.pushFiles('slow', { 'apps/cli/src/main.ts': slowPage });
+    assert.equal(await local.on().ended, 0);
+    const page = await local.world.pageIs('slow');
+
+    const impatient = local.off([], { endWaitMs: 300 });
+    assert.equal(await impatient.ended, 1);
+    assert.match(impatient.output, /^The page is still ending\. .*tail -f/);
+    const meanwhile = local.on();
+    assert.equal(await meanwhile.ended, 1);
+    assert.match(meanwhile.output, /^Stopped: the page is just ending/m);
+    const off = local.off();
+    await off.says('The page is finishing work that has begun.');
+    await local.mark('may-end');
+    assert.equal(await off.ended, 0);
+    assert.equal(isRunning(page.pid), false);
+  });
+
+  test('a page that fails is said, and the next push is still picked up', async (t) => {
+    const local = await makeLocalWorld(t);
+    await local.mark('langfuse-answers');
+    await local.world.pushFiles('broken', { 'apps/cli/src/main.ts': 'console.error("the fault"); process.exit(1);' });
+    const on = local.on();
+    assert.equal(await on.ended, 1);
+    assert.match(on.output, /the fault[^]*The page is NOT running\. .*briefrender\.log/);
+    assert.equal(on.count('Langfuse is on'), 1);
+    await local.world.pushPage('v3');
+    await local.world.pageIs('v3');
+  });
+
+  test('a start that takes long gives the prompt back', async (t) => {
+    const local = await makeLocalWorld(t);
+    await local.mark('up-hangs');
+    await writeFile(join(local.world.folder, 'install-hangs'), '');
+    const on = local.on(undefined, { pageWaitMs: 1_500, servicesWaitMs: 200 });
+    assert.equal(await on.ended, 0);
+    assert.match(on.output, /The page is still starting; .*tail -f/);
+    assert.equal(on.count('Langfuse is still starting; it will be at'), 1);
+
+    // Docker's download does not go on after `off`.
+    const processId = Number(await until('docker', async () => (await local.log('up-process')).trim()));
+    assert.equal(await local.off().ended, 0);
+    await until('docker has ended', () => !isRunning(processId));
+  });
+
+  test('says why nothing was turned on', async (t) => {
+    const local = await makeLocalWorld(t);
+    const port = new URL(local.address).port;
+    const taken = local.on([local.videos, '--branch', BRANCH, '--port', port]);
+    assert.equal(await taken.ended, 1);
+    assert.match(taken.output, new RegExp(`Stopped: port ${port} is in use`));
+    assert.match(taken.output, /Stopped: nothing was turned on/);
+
+    const oneVideo = local.on([local.world.jobFolder]);
+    assert.equal(await oneVideo.ended, 1);
+    assert.match(oneVideo.output, /is a single video\. .*npm run on -- '.*my videos'\n$/);
+    const nowhere = local.on([join(local.videos, 'nowhere')]);
+    assert.equal(await nowhere.ended, 1);
+    assert.match(nowhere.output, /^Stopped: there is no folder/);
+    assert.equal(await local.log('docker.log'), '');
+    assert.deepEqual(lookAtLoop(local.stateFolder), { isOn: false });
   });
 
   test('without the .env file says how to make it, leaves Docker alone, and runs the page', async (t) => {
     const local = await makeLocalWorld(t, { envFile: false });
-    const loop = local.start();
+    const on = local.on();
+    assert.equal(await on.ended, 0);
     await local.world.pageIs('v1');
-    await loop.says('Langfuse is not started: infra/langfuse/.env is missing.');
-    await loop.says('node infra/langfuse/make-env.ts');
+    assert.ok(on.output.includes('Langfuse is not started: infra/langfuse/.env is missing. To make it: node infra/langfuse/make-env.ts'));
     await assert.rejects(access(join(local.serviceFolder, '.env')));
     assert.equal(await local.log('docker.log'), '');
-    await loop.stop();
-    assert.equal(loop.count('goes on running'), 0);
+    assert.equal(on.count('clipboard'), 0);
   });
 
   test('without Docker the page runs', async (t) => {
     const local = await makeLocalWorld(t, { installed: false });
-    const loop = local.start();
+    const on = local.on();
+    assert.equal(await on.ended, 0);
     await local.world.pageIs('v1');
-    await loop.says('Docker is not installed');
+    assert.ok(on.count('Docker is not installed') > 0);
   });
 
   test('on a Mac opens Docker and waits for it, while the page runs already', async (t) => {
     const local = await makeLocalWorld(t, { running: false });
     await local.mark('open-does-nothing');
     await local.mark('langfuse-answers');
-    const loop = local.start(undefined, { platform: 'darwin', env: { ELEVENLABS_API_KEY: 'k' } });
-    await loop.says('Docker is not running, so it is being opened');
+    const on = local.on(undefined, { platform: 'darwin' });
+    await on.says('Docker is not running, so it is being opened');
     await local.world.pageIs('v1');
-    await loop.says('Still waiting for Docker');
+    await on.says('Still waiting for Docker');
     assert.equal(await local.log('open.log'), '-a Docker\n');
     await local.mark('docker-runs');
-    await loop.says('Langfuse answers');
+    assert.equal(await on.ended, 0);
+    assert.equal(on.count('Langfuse is on'), 1);
   });
 
-  test('gives up on a Docker that does not get ready; the page runs on', async (t) => {
+  test('gives up on a Docker that does not get ready; elsewhere says how to start it', async (t) => {
     const local = await makeLocalWorld(t, { running: false });
     await local.mark('open-does-nothing');
-    const loop = local.start(undefined, { platform: 'darwin', limitMs: 200 });
-    await loop.says('Docker is still not ready');
+    const mac = local.on(undefined, { platform: 'darwin', limitMs: 200 });
+    assert.equal(await mac.ended, 0);
+    assert.ok(mac.count('Docker is still not ready') > 0);
     await local.world.pageIs('v1');
-    assert.doesNotMatch(await local.log('docker.log'), /compose/);
-  });
+    await rm(join(local.world.folder, 'open.log'));
 
-  test('elsewhere does not open anything, and says how to start Docker', async (t) => {
-    const local = await makeLocalWorld(t, { running: false });
-    const loop = local.start();
-    await loop.says('sudo systemctl start docker');
-    await local.world.pageIs('v1');
+    const linux = local.on();
+    assert.equal(await linux.ended, 0);
+    assert.ok(linux.count('sudo systemctl start docker') > 0);
     assert.equal(await local.log('open.log'), '');
-  });
-
-  test('a service that does not start is said without Docker\'s output, which can hold a password', async (t) => {
-    const local = await makeLocalWorld(t);
-    await local.mark('up-fails');
-    const loop = local.start();
-    await loop.says('Docker could not start Langfuse');
-    await local.world.pageIs('v1');
-    await loop.stop();
-    assert.equal(loop.count('TOP-SECRET'), 0);
-    assert.equal(loop.count('Langfuse may be running in part'), 1);
+    assert.doesNotMatch(await local.log('docker.log'), /compose/);
   });
 
   test('says how to look when Langfuse does not answer in time', async (t) => {
     const local = await makeLocalWorld(t);
-    const loop = local.start(undefined, { limitMs: 200 });
-    await loop.says('docker compose --project-directory infra/langfuse logs');
-    await local.world.pageIs('v1');
+    const on = local.on(undefined, { limitMs: 200 });
+    assert.equal(await on.ended, 0);
+    assert.ok(on.count('docker compose --project-directory infra/langfuse logs') > 0);
   });
 
-  test('Ctrl-C while Docker is downloading leaves no process behind', async (t) => {
+  test('off says when Docker could not stop a service, without its output', async (t) => {
     const local = await makeLocalWorld(t);
-    await local.mark('up-hangs');
-    const loop = local.start();
-    await local.world.pageIs('v1');
-    await loop.says('Docker is still starting Langfuse');
-    const processId = Number(await until('docker', async () => (await local.log('up-process')).trim()));
-    assert.equal(await loop.stop(), 0);
-    await until('docker has ended', () => !isRunning(processId));
-    assert.equal(loop.count('Langfuse may be running in part'), 1);
-  });
-
-  test('without a folder uses the usual one, and says how to make it', async (t) => {
-    const local = await makeLocalWorld(t);
-    const home = join(local.world.folder, 'home');
-    const args = ['--branch', BRANCH, '--port', String(local.world.port)];
-    const refused = local.start(args, { env: { HOME: home } });
-    assert.equal(await refused.ended, 1);
-    assert.match(refused.output, /npm run cli -- brief .* --out ~\/briefrender-videos\/first\n.*npm run cli -- plan ~\/briefrender-videos\/first --stand-in\nStopped: .*has no deck\.json/);
-    assert.equal(await local.log('docker.log'), '');
-
-    const folder = join(home, 'briefrender-videos/first');
-    await mkdir(folder, { recursive: true });
-    await writeFile(join(folder, 'deck.json'), '{}');
-    await writeFile(join(folder, 'plan.json'), '{}');
-    local.start(args, { env: { HOME: home } });
-    assert.equal((await local.world.pageIs('v1')).jobFolder, folder);
-  });
-
-  test('stop stops the services and nothing else', async (t) => {
-    const local = await makeLocalWorld(t);
-    const loop = local.start(['stop']);
-    assert.equal(await loop.ended, 0);
-    assert.match(loop.output, /^Stopped: Langfuse\. .*data/m);
-    const calls = (await local.log('docker.log')).trim().split('\n').filter((line) => line.startsWith('compose'));
-    assert.deepEqual(calls, [`compose --project-directory ${local.serviceFolder} stop`]);
-    await assert.rejects(access(local.world.trying));
-
     await local.mark('stop-fails');
-    const failing = local.start(['stop']);
-    assert.equal(await failing.ended, 1);
-    assert.match(failing.output, /^Stopped: Docker could not stop Langfuse/m);
-    assert.equal(failing.count('TOP-SECRET'), 0);
+    const off = local.off();
+    assert.equal(await off.ended, 1);
+    assert.match(off.output, /^Docker could not stop Langfuse/m);
+    assert.equal(off.count('TOP-SECRET'), 0);
   });
 
-  test('stop with nothing to stop says so, and does not open Docker', async (t) => {
-    const local = await makeLocalWorld(t, { running: false });
-    const loop = local.start(['stop'], { platform: 'darwin' });
-    assert.equal(await loop.ended, 0);
-    assert.match(loop.output, /^Stopped: Docker is not running/m);
-    assert.equal(await local.log('open.log'), '');
+  test('takes the video `first`, else the one changed last; the web app needs none', async (t) => {
+    const local = await makeLocalWorld(t);
+    await local.mark('langfuse-answers');
+    const usual = join(local.world.home, 'briefrender-videos');
+    const args = local.usualArgs().slice(1);
 
-    await rm(join(local.serviceFolder, '.env'));
-    await local.mark('docker-runs');
-    const never = local.start(['stop']);
-    assert.equal(await never.ended, 0);
-    assert.match(never.output, /^Stopped: .*infra\/langfuse\/\.env is missing/m);
+    const none = local.on(args);
+    assert.equal(await none.ended, 1);
+    assert.match(none.output, /npm run cli -- brief .* --out '?\/.*briefrender-videos\/first'?\n.*npm run cli -- plan .* --stand-in\n/);
+
+    // The page follows by itself once there is a video.
+    for (const [name, changedAt] of [['old', 1_000], ['new', 3_000], ['middle', 2_000]] as const) {
+      const folder = join(usual, name);
+      await mkdir(folder, { recursive: true });
+      await writeFile(join(folder, 'deck.json'), '{}');
+      await utimes(join(folder, 'deck.json'), changedAt, changedAt);
+    }
+    for (const [name, changedAt] of [['old', 1_000], ['new', 3_000], ['middle', 2_000]] as const) {
+      await writeFile(join(usual, name, 'plan.json.part'), '{}');
+      await utimes(join(usual, name, 'plan.json.part'), changedAt, changedAt);
+    }
+    // All three get their plan at the same moment, so that the loop cannot see only some.
+    await run('sh', ['-c', 'mv old/plan.json.part old/plan.json; mv middle/plan.json.part middle/plan.json; mv new/plan.json.part new/plan.json'], { cwd: usual });
+    await local.world.pageIs('v1');
+    await local.off().ended;
+    assert.equal(await local.on(args).ended, 0);
+    assert.equal((await local.world.page())?.jobFolder, join(usual, 'new'));
+    await local.off().ended;
+    await local.world.makeVideo(join(usual, 'first'));
+    assert.equal(await local.on(args).ended, 0);
+    assert.equal((await local.world.page())?.jobFolder, join(usual, 'first'));
+
+    // A push brings the web app, and another takes it away again.
+    await local.world.pushFiles('page v2', { 'apps/cli/src/app-command.ts': '', 'apps/cli/src/main.ts': pageCode('v2') });
+    const app = await local.world.pageIs('v2');
+    assert.deepEqual([app.command, app.jobFolder], ['app', usual]);
+    await local.off().ended;
+    await rm(usual, { recursive: true });
+    assert.equal(await local.on(args).ended, 0);
+    // The app itself knows the usual folder, and explains how to make a first video.
+    assert.deepEqual([(await local.world.page())?.command, (await local.world.page())?.jobFolder], ['app', null]);
   });
 
   test('bad usage shows the usage line', async (t) => {
     const local = await makeLocalWorld(t);
-    for (const args of [['stop', 'x'], ['a', 'b'], ['--force']]) {
-      const loop = local.start(args);
-      assert.equal(await loop.ended, 2);
-      assert.match(loop.output, /^Usage: npm run local -- /m);
-      assert.match(loop.output, /^Stopped: /m);
+    for (const args of [['a', 'b'], ['--force'], ['--port', '0']]) {
+      const on = local.on(args);
+      assert.equal(await on.ended, 2);
+      assert.match(on.output, /^Usage: npm run on -- /m);
     }
+    const off = local.off(['x']);
+    assert.equal(await off.ended, 2);
+    assert.match(off.output, /^Usage: npm run off$/m);
   });
+});
+
+test('the log starts again when it is large, and the earlier one is kept', async (t) => {
+  const { world } = await makeLocalWorld(t);
+  const path = join(world.home, 'some.log');
+  await writeFile(path, 'from before', { mode: 0o644 });
+  closeSync(openNewLog(path));
+  assert.equal(await readFile(path, 'utf8'), '');
+  assert.equal(await readFile(`${path}.1`, 'utf8'), 'from before');
+  await writeFile(path, 'x'.repeat(100));
+  keepLogSmall(path, 100);
+  assert.equal((await stat(path)).size, 100);
+  keepLogSmall(path, 99);
+  assert.equal((await stat(path)).size, 0);
+  assert.equal((await stat(`${path}.1`)).size, 100);
+  for (const name of [path, `${path}.1`]) assert.equal((await stat(name)).mode & 0o777, 0o600);
+});
+
+test('reads one value of a .env file', () => {
+  const text = '# A=no\nA=first\r\nAB=other\nA="a b"\nB=\n';
+  assert.equal(readValue(text, 'A'), 'a b');
+  assert.equal(readValue(text, 'B'), '');
+  assert.equal(readValue(text, 'C'), '');
 });
 
 test('no variable of the shell can replace a value of the real compose file', async () => {
@@ -285,5 +577,6 @@ test('the real Langfuse entry fits its compose file', async () => {
   const [langfuse] = LOCAL_SERVICES;
   assert.ok(langfuse !== undefined);
   const compose = await readFile(join(REPOSITORY, langfuse.folder, 'docker-compose.yml'), 'utf8');
+  for (const name of Object.values(langfuse.signIn)) assert.ok(compose.includes(`\${${name}`), name);
   assert.ok(compose.includes(`127.0.0.1:${new URL(langfuse.address).port}:`));
 });
