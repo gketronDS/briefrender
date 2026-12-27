@@ -1,6 +1,6 @@
 // The tried version: a Git worktree of its own in the folder `trying`, at a detached commit.
 // Everything that reads or changes that folder's Git state is here. Nothing here ever resets,
-// stashes or cleans, and --force is passed only for the record of a folder that is gone.
+// stashes or cleans, and nothing passes --force.
 import { lstat, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { printableLine } from '../../packages/contracts/src/printable-text.ts';
@@ -101,7 +101,10 @@ export async function findReasonToWait(copy: TriedCopy, target: string): Promise
 
   const ownCommits = [await readCommit(copy.root, CURRENT_REF), await readCommit(copy.root, NEXT_REF)];
   if (!ownCommits.includes(look.commit)) {
-    return [`The folder trying is at a commit that this command did not put there: ${look.commit.slice(0, 7)}`];
+    return [
+      `The folder trying is at a commit that this command did not put there: ${look.commit.slice(0, 7)}`,
+      'If it is your own, first run "git branch <name>" in that folder: a copy of the folder does not keep a commit.',
+    ];
   }
 
   // -z: the names come as they are, without quotes. A line is two letters, a space and the name.
@@ -204,11 +207,12 @@ export async function checkOutCopy(copy: TriedCopy, commit: string, branch: stri
 async function addWorktree(copy: TriedCopy, commit: string) {
   // When the user deleted the folder, Git still has it on its list and would refuse. Only this
   // one record is removed: `worktree prune` would also take those of the user's worktrees that
-  // are out of reach, on a disk that is not mounted for example. --force twice, because Git
-  // locks the record while it adds a worktree, and a crash leaves the lock behind. There is
-  // nothing to lose, as the folder is gone. Git also refuses when there is no record; that is
-  // the normal case at the first start.
-  await runGit(copy.root, ['worktree', 'remove', '--force', '--force', copy.path]);
+  // are out of reach, on a disk that is not mounted for example. It is unlocked first, because
+  // Git locks the record while it adds a worktree, and a crash leaves the lock behind. --force
+  // would do both, but would also delete the folder if it came back at this moment. Git refuses
+  // both when there is no record; that is the normal case at the first start.
+  await runGit(copy.root, ['worktree', 'unlock', copy.path]);
+  await runGit(copy.root, ['worktree', 'remove', copy.path]);
   return await runGit(copy.root, ['worktree', 'add', '--quiet', '--detach', copy.path, commit]);
 }
 
