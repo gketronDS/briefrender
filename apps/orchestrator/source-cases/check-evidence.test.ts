@@ -50,16 +50,39 @@ test('a JSON value is looked up by its pointer', async () => {
   assert.equal((await lookUp(record, { type: 'json_pointer', pointer: '/pulls/1' }, 'Merged on Monday')).result, 'not_found');
 });
 
+test('half a word or half a number is not a quote', async () => {
+  const at: Locator = { type: 'line_range', start: 1, end: 1 };
+  assert.equal((await lookUp('costs rose 120%', at, '20%')).result, 'not_found');
+  assert.equal((await lookUp('costs rose 120%, not 20%', at, '20%')).result, 'found');
+  assert.equal((await lookUp('unsafe', at, 'safe')).result, 'not_found');
+  assert.equal((await lookUp('safely', at, 'safe')).result, 'not_found');
+});
+
+test('an accent counts the same however it is stored', async () => {
+  assert.equal((await lookUp('cafe\u0301', { type: 'line_range', start: 1, end: 1 }, 'caf\u00e9')).result, 'found');
+});
+
+test('a quote is not put together from two outputs, and a list has no quotable length', async () => {
+  const twoOutputs = JSON.stringify({ cells: [{ outputs: [{ text: 'saved' }, { text: '12%' }] }] });
+  assert.equal((await lookUp(twoOutputs, { type: 'notebook_cell', cell: 1, part: 'output' }, 'saved 12%')).result, 'not_found');
+  assert.equal((await lookUp('{"a":[1,2,3]}', { type: 'json_pointer', pointer: '/a/length' }, '3')).result, 'not_found');
+  assert.equal((await lookUp('{"~1":"yes"}', { type: 'json_pointer', pointer: '/~01' }, 'yes')).result, 'found');
+});
+
+test('a file that is no notebook does not hold a notebook quote', async () => {
+  assert.equal((await lookUp('# words', { type: 'notebook_cell', cell: 1, part: 'source' }, 'words')).result, 'not_found');
+});
+
 test('a place that code cannot read is left to a person, never called found', async () => {
   const check = await lookUp('anything', { type: 'pdf_page', page: 1 }, 'anything');
-  assert.equal(check.result, 'not_checked');
+  assert.equal(check.result, 'needs_person');
   assert.match(check.reason!, /a person has to look/);
 });
 
 test('a source with another fingerprint is a problem, and its quotes are not checked', async () => {
   const { sources, evidence } = await checkEvidence(sampleSourceCase(), async () => bytesOf('something else'));
   assert.match(sources[0]!.problem!, /fingerprint differs/);
-  assert.ok(evidence.every((check) => check.result === 'not_checked'));
+  assert.ok(evidence.every((check) => check.result === 'no_source'));
 });
 
 test('a file that may not be kept can be absent; a kept one cannot', async () => {

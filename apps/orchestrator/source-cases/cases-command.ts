@@ -1,5 +1,6 @@
 // The `cases` command: checks source cases and says what each still needs. It changes nothing.
 import { printableSentence } from '../../../packages/contracts/src/printable-text.ts';
+import { approvalState } from './approval.ts';
 import { loadCase } from './load-case.ts';
 import type { CaseReport } from './load-case.ts';
 
@@ -37,12 +38,13 @@ function reportLines(folder: string, report: CaseReport): string[] {
   }
   const { sourceCase, evidence, stillNeeded, contentSha256 } = report;
   const found = evidence.filter((check) => check.result === 'found').length;
-  const notChecked = evidence.filter((check) => check.result === 'not_checked');
+  const seen = evidence.filter((check) => check.result === 'seen_by_person').length;
+  const onlyApprovalIsLeft = report.status === 'draft' && stillNeeded.length === 1 && approvalState(sourceCase) !== 'approved';
   return [
     `${sourceCase.id} version ${sourceCase.version}: ${report.status}`,
-    `  evidence: ${found} of ${evidence.length} quotes found in the sources`,
-    ...notChecked.map((check) => `  a person has to check the evidence of "${check.ownerId}": ${check.reason}`),
+    `  evidence: ${found} of ${evidence.length} quotes found in the sources${seen === 0 ? '' : `, ${seen} looked up by a person`}`,
     ...stillNeeded.map((need) => `  still needs ${need}`),
-    ...(report.status === 'draft' ? [`  fingerprint to approve: ${contentSha256}`] : []),
+    // Not earlier: every answer and every change gives another fingerprint.
+    ...(onlyApprovalIsLeft ? [`  fingerprint to approve: ${contentSha256}`] : []),
   ];
 }

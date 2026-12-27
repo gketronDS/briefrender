@@ -50,15 +50,15 @@ Each required claim quotes the words that support it and says where they are. Th
 | `locator.type` | Checked by code |
 | --- | --- |
 | `line_range`, `notebook_cell`, `json_pointer` | yes |
-| `pdf_page`, `slide_shape`, `place` | not yet; the command says that a person has to look |
+| `pdf_page`, `slide_shape`, `place` | not yet: a person looks the quote up and sets `seen_by_person` to `true` |
 
 A quote that is at its place does not prove that it supports the claim. That is judged by the person who approves the case.
 
 ## From draft to benchmark
 
 1. **Draft.** Anybody can write one, also from a correction or a failure in real use.
-2. **Approved.** The owner has answered every decision and agrees with the claims. `approval` then holds the fingerprint that the command printed. If anything in the case changes, the fingerprint no longer fits and the case is a draft again.
-3. **Runnable.** Approved, and every source and quote that code can check is right.
+2. **Approved.** The owner has answered every decision and agrees with the claims. `approval` then holds the fingerprint that the command printed. If any part of the case changes, the fingerprint no longer fits and the case is a draft again. Raise `version` with every change after an approval. The command cannot tell when you forget, so results must name a case by its fingerprint as well.
+3. **Runnable.** Approved, every source file is here with the right fingerprint, and every quote was found by code or looked up by a person.
 
 Only a runnable case may be used to call a version better or worse. The fingerprint catches quiet changes. It does not prove who approved a case: only the owner's own merge does.
 

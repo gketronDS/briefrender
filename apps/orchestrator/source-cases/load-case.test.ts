@@ -39,12 +39,57 @@ test('an approved case is runnable', async () => {
   assert.equal((await loadCase(folder)).status, 'runnable');
 });
 
-test('one changed word after the approval makes it a draft again', async () => {
-  const changed = approved(sampleSourceCase());
-  changed.claims.prohibited[0]!.severity = 'low';
-  const report = await loadCase(await writeCaseFolder(await newParent(), changed));
+const neededBy = async (folder: string) => {
+  const report = await loadCase(folder);
   assert.equal(report.status, 'draft');
-  assert.match((report as { stillNeeded: string[] }).stillNeeded.join(), /what changed since the last one/);
+  return (report as { stillNeeded: string[] }).stillNeeded.join('\n');
+};
+
+const changesAfterApproval: Record<string, (sourceCase: SourceCase) => void> = {
+  version: (item) => void (item.version = 2),
+  title: (item) => void (item.title = 'Another title'),
+  metadata: (item) => void (item.metadata.difficulty = 'easy'),
+  input: (item) => void (item.input.entry_source_id = 'readme'),
+  task: (item) => void (item.task.audience = 'Somebody else'),
+  claims: (item) => void (item.claims.prohibited[0]!.severity = 'low'),
+  creator_warnings: (item) => void (item.creator_warnings = []),
+  decisions: (item) => void (item.decisions[0]!.answer = 'It must.'),
+  provenance: (item) => void (item.provenance.may_be_published = false),
+  description: (item) => void (item.description = 'Other words.'),
+};
+
+test('a change to any part after the approval makes it a draft again', async () => {
+  const parts = Object.keys(sampleSourceCase()).filter((part) => !['schema_version', 'id', 'approval'].includes(part));
+  assert.deepEqual(Object.keys(changesAfterApproval), parts, 'every part of a case is tried');
+  for (const change of Object.values(changesAfterApproval)) {
+    const changed = approved(sampleSourceCase());
+    change(changed);
+    assert.match(await neededBy(await writeCaseFolder(await newParent(), changed)), /what changed since the last one/);
+  }
+});
+
+test('an approved case with a source that is not here is not runnable', async () => {
+  const absent = sampleSourceCase();
+  absent.input.sources[1] = { ...absent.input.sources[1]!, kind: 'git_file', repository: 'https://example.com/r', commit: 'a'.repeat(40) };
+  const folder = await writeCaseFolder(await newParent(), approved(absent), { 'CHANGELOG.md': SAMPLE_FILES['CHANGELOG.md']! });
+  assert.match(await neededBy(folder), /the file of the source "readme"/);
+});
+
+test('evidence that code cannot read needs a person, and then the case can run', async () => {
+  const pdf = sampleSourceCase();
+  const piece = pdf.claims.required[0]!.evidence[0]!;
+  piece.locator = { type: 'pdf_page', page: 1 };
+  assert.match(await neededBy(await writeCaseFolder(await newParent(), approved(pdf))), /a person to look up the evidence of "json_default"/);
+  piece.seen_by_person = true;
+  const folder = await writeCaseFolder(await newParent(), approved(pdf));
+  assert.equal((await loadCase(folder)).status, 'runnable');
+  assert.match((await run([folder])).stdout, /2 of 3 quotes found in the sources, 1 looked up by a person/);
+});
+
+test('a file that the case does not name is a problem', async () => {
+  const folder = await writeCaseFolder(await newParent(), approved(sampleSourceCase()), { ...SAMPLE_FILES, 'docs/extra.md': 'More.' });
+  const report = await loadCase(folder);
+  assert.deepEqual(report, { status: 'invalid', problems: ['docs/extra.md is in the sources folder but not in the case'] });
 });
 
 test('an approved case with an open decision is not runnable', async () => {
@@ -81,6 +126,12 @@ test('a link that leads out of the sources folder is not followed', async () => 
   const folder = await writeCaseFolder(await newParent(), sampleSourceCase(), { 'README.md': SAMPLE_FILES['README.md']! });
   await symlink(outside, join(folder, 'sources', 'CHANGELOG.md'));
   assert.equal((await loadCase(folder)).status, 'invalid');
+
+  // Nor when the whole sources folder is a link.
+  const elsewhere = await writeCaseFolder(await newParent(), sampleSourceCase());
+  const linked = await writeCaseFolder(await newParent(), sampleSourceCase(), {});
+  await symlink(join(elsewhere, 'sources'), join(linked, 'sources'));
+  assert.equal((await loadCase(linked)).status, 'invalid');
 });
 
 test('one invalid case fails the command, and its text cannot control the terminal', async () => {

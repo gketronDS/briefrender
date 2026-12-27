@@ -5,7 +5,8 @@ import { createHash } from 'node:crypto';
 import { evidenceOf } from './case-schema.ts';
 import type { Evidence, Locator, Source, SourceCase } from './case-schema.ts';
 
-export type EvidenceResult = 'found' | 'not_found' | 'not_checked';
+// `needs_person`: code cannot read that place. `no_source`: the file is not here to look in.
+export type EvidenceResult = 'found' | 'not_found' | 'needs_person' | 'seen_by_person' | 'no_source';
 
 export interface EvidenceCheck {
   ownerId: string;
@@ -20,6 +21,8 @@ export type ReadSource = (source: Source) => Promise<Uint8Array | null>;
 
 export interface SourceCheck {
   sourceId: string;
+  // False for a file that may not be kept here and has not been fetched.
+  isHere: boolean;
   problem: string | null;
 }
 
@@ -35,11 +38,12 @@ async function loadSources(sourceCase: SourceCase, readSource: ReadSource): Prom
     const bytes = await readSource(source);
     if (bytes === null) {
       // A git_file is allowed to be absent: it is fetched for a run and may not be kept here.
-      sources.push({ sourceId: source.id, problem: source.kind === 'kept_file' ? `${source.path} is missing` : null });
+      const problem = source.kind === 'kept_file' ? `${source.path} is missing` : null;
+      sources.push({ sourceId: source.id, isHere: false, problem });
     } else if (createHash('sha256').update(bytes).digest('hex') !== source.sha256) {
-      sources.push({ sourceId: source.id, problem: `${source.path} is not the recorded version: its fingerprint differs` });
+      sources.push({ sourceId: source.id, isHere: true, problem: `${source.path} is not the recorded version: its fingerprint differs` });
     } else {
-      sources.push({ sourceId: source.id, problem: null });
+      sources.push({ sourceId: source.id, isHere: true, problem: null });
       bytesById.set(source.id, bytes);
     }
   }
@@ -59,13 +63,16 @@ type Checked = Pick<EvidenceCheck, 'result' | 'reason'>;
 
 function checkPiece(piece: Evidence, bytes: Uint8Array | undefined): Checked {
   if (bytes === undefined) {
-    return { result: 'not_checked', reason: 'the source file is not here, or is not the recorded version' };
+    return { result: 'no_source', reason: 'the source file is not here, or is not the recorded version' };
   }
   const place = textAt(piece.locator, bytes);
-  if (place.status !== 'read') {
-    return { result: place.status === 'missing' ? 'not_found' : 'not_checked', reason: place.reason };
+  if (place.status === 'missing') {
+    return { result: 'not_found', reason: place.reason };
   }
-  const isThere = oneSpaced(place.text).includes(oneSpaced(piece.supporting_excerpt));
+  if (place.status === 'unreadable') {
+    return piece.seen_by_person ? { result: 'seen_by_person', reason: null } : { result: 'needs_person', reason: place.reason };
+  }
+  const isThere = place.texts.some((text) => holdsQuote(oneSpaced(text), oneSpaced(piece.supporting_excerpt)));
   return isThere ? { result: 'found', reason: null } : { result: 'not_found', reason: 'the quoted words are not at that place' };
 }
 
@@ -74,7 +81,23 @@ function oneSpaced(text: string): string {
   return text.normalize('NFC').replace(/\s+/g, ' ').trim();
 }
 
-type Place = { status: 'read'; text: string } | { status: 'missing' | 'unreadable'; reason: string };
+const LETTER_OR_DIGIT = /[\p{L}\p{N}]/u;
+
+// The quote as whole words, so that "20%" is not found in "120%".
+function holdsQuote(text: string, quote: string): boolean {
+  for (let start = text.indexOf(quote); start !== -1; start = text.indexOf(quote, start + 1)) {
+    const end = start + quote.length;
+    const cutsFirstWord = LETTER_OR_DIGIT.test(quote.charAt(0)) && LETTER_OR_DIGIT.test(text.charAt(start - 1));
+    const cutsLastWord = LETTER_OR_DIGIT.test(quote.at(-1) ?? '') && LETTER_OR_DIGIT.test(text.charAt(end));
+    if (!cutsFirstWord && !cutsLastWord) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// Several texts when the place has separate parts: a quote must be in one of them, not across two.
+type Place = { status: 'read'; texts: string[] } | { status: 'missing'; reason: string } | { status: 'unreadable'; reason: string };
 
 function textAt(locator: Locator, bytes: Uint8Array): Place {
   switch (locator.type) {
@@ -92,11 +115,12 @@ function textAt(locator: Locator, bytes: Uint8Array): Place {
 }
 
 function linesOf(text: string, start: number, end: number): Place {
-  const lines = text.split(/\r?\n/);
+  // A line break at the very end closes the last line and does not begin another.
+  const lines = text.replace(/\r?\n$/, '').split(/\r?\n/);
   if (end > lines.length) {
     return { status: 'missing', reason: `the file has only ${lines.length} lines` };
   }
-  return { status: 'read', text: lines.slice(start - 1, end).join('\n') };
+  return { status: 'read', texts: [lines.slice(start - 1, end).join('\n')] };
 }
 
 function parsedJson(bytes: Uint8Array): unknown {
@@ -108,32 +132,42 @@ function parsedJson(bytes: Uint8Array): unknown {
 }
 
 function fieldOf(value: unknown, name: string): unknown {
-  return typeof value === 'object' && value !== null && Object.hasOwn(value, name) ? (value as Record<string, unknown>)[name] : undefined;
+  if (typeof value !== 'object' || value === null || !Object.hasOwn(value, name)) {
+    return undefined;
+  }
+  // A list has a `length` of its own, which is nothing that the file says.
+  if (Array.isArray(value) && !/^\d+$/.test(name)) {
+    return undefined;
+  }
+  return (value as Record<string, unknown>)[name];
 }
 
 // A notebook keeps a text as one string or as a list of lines.
 function joinedText(value: unknown): string {
-  return Array.isArray(value) ? value.join('') : typeof value === 'string' ? value : '';
+  if (Array.isArray(value)) {
+    return value.join('');
+  }
+  return typeof value === 'string' ? value : '';
 }
 
 function notebookCell(bytes: Uint8Array, cellNumber: number, part: 'source' | 'output'): Place {
   const cells = fieldOf(parsedJson(bytes), 'cells');
   if (!Array.isArray(cells)) {
-    return { status: 'unreadable', reason: 'the file is not a notebook' };
+    return { status: 'missing', reason: 'the file is not a notebook' };
   }
   const cell: unknown = cells[cellNumber - 1];
   if (cell === undefined) {
     return { status: 'missing', reason: `the notebook has only ${cells.length} cells` };
   }
   if (part === 'source') {
-    return { status: 'read', text: joinedText(fieldOf(cell, 'source')) };
+    return { status: 'read', texts: [joinedText(fieldOf(cell, 'source'))] };
   }
   const outputs = fieldOf(cell, 'outputs');
   const texts = (Array.isArray(outputs) ? outputs : []).flatMap((output) => [
     joinedText(fieldOf(output, 'text')),
     joinedText(fieldOf(fieldOf(output, 'data'), 'text/plain')),
   ]);
-  return { status: 'read', text: texts.join('\n') };
+  return { status: 'read', texts };
 }
 
 function jsonValue(bytes: Uint8Array, pointer: string): Place {
@@ -145,5 +179,5 @@ function jsonValue(bytes: Uint8Array, pointer: string): Place {
   if (value === undefined) {
     return { status: 'missing', reason: `there is nothing at ${pointer}` };
   }
-  return { status: 'read', text: typeof value === 'string' ? value : JSON.stringify(value) };
+  return { status: 'read', texts: [typeof value === 'string' ? value : JSON.stringify(value)] };
 }

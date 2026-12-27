@@ -51,11 +51,17 @@ const relativePath = z
 
 const fileFacts = { id: shortName, path: relativePath, sha256: z.string().regex(SHA256) };
 
+// No name or password in it: the case may become public.
+const publicAddress = z.url({ protocol: /^https$/ }).refine((address) => {
+  const { username, password } = new URL(address);
+  return username === '' && password === '';
+}, 'must not hold a user name or a password');
+
 const SourceSchema = z.discriminatedUnion('kind', [
   // A file kept beside the case.
   z.strictObject({ kind: z.literal('kept_file'), ...fileFacts }),
   // A file that may not be kept here, such as one without a licence. The commit pins its content.
-  z.strictObject({ kind: z.literal('git_file'), ...fileFacts, repository: z.url({ protocol: /^https$/ }), commit: z.string().regex(COMMIT) }),
+  z.strictObject({ kind: z.literal('git_file'), ...fileFacts, repository: publicAddress, commit: z.string().regex(COMMIT) }),
 ]);
 
 // ── Evidence ─────────────────────────────────────────────────────────────────
@@ -78,6 +84,8 @@ const EvidenceSchema = z.strictObject({
   supporting_excerpt: z.string().trim().min(1).max(1200),
   // `outdated` evidence is there to show the trap, not to support the claim.
   confidence: z.enum(['authoritative', 'supporting', 'outdated']),
+  // Set to true once a person has looked the quote up, for a place that code cannot read.
+  seen_by_person: z.boolean().default(false),
 });
 
 // ── Claims ───────────────────────────────────────────────────────────────────

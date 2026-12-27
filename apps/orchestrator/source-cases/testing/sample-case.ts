@@ -47,7 +47,7 @@ export function sampleSourceCase(): SourceCase {
           capability: 'version_awareness',
           priority: 'critical',
           evidence: [
-            { source_id: 'changelog', locator: { type: 'line_range', start: 5, end: 5 }, supporting_excerpt: 'Reports are written as JSON by default.', confidence: 'authoritative' },
+            { source_id: 'changelog', locator: { type: 'line_range', start: 5, end: 5 }, supporting_excerpt: 'Reports are written as JSON by default.', confidence: 'authoritative', seen_by_person: false },
           ],
           exact: [['JSON']],
         },
@@ -64,7 +64,7 @@ export function sampleSourceCase(): SourceCase {
           never_say: ['no breaking changes'],
           adversarial: false,
           evidence: [
-            { source_id: 'readme', locator: { type: 'line_range', start: 3, end: 3 }, supporting_excerpt: 'Reports are written as CSV.', confidence: 'outdated' },
+            { source_id: 'readme', locator: { type: 'line_range', start: 3, end: 3 }, supporting_excerpt: 'Reports are written as CSV.', confidence: 'outdated', seen_by_person: false },
           ],
         },
       ],
@@ -80,7 +80,7 @@ export function sampleSourceCase(): SourceCase {
         severity: 'high',
         customer_video_should_mention: false,
         evidence: [
-          { source_id: 'readme', locator: { type: 'line_range', start: 3, end: 3 }, supporting_excerpt: 'written as CSV', confidence: 'outdated' },
+          { source_id: 'readme', locator: { type: 'line_range', start: 3, end: 3 }, supporting_excerpt: 'written as CSV', confidence: 'outdated', seen_by_person: false },
         ],
       },
     ],

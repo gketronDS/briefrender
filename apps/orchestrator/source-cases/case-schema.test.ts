@@ -18,6 +18,12 @@ test('the sample case is valid', () => {
 const refusals: [name: string, change: (sourceCase: SourceCase) => void, expected: RegExp][] = [
   ['an unknown field', (item) => Object.assign(item, { evaluators: [] }), /evaluators/],
   ['a required claim without evidence', (item) => void (item.claims.required[0]!.evidence = []), /claims\.required\.0\.evidence/],
+  ['no required claim', (item) => void (item.claims.required = []), /claims\.required/],
+  ['no prohibited claim', (item) => void (item.claims.prohibited = []), /claims\.prohibited/],
+  ['two sources with one name', (item) => void (item.input.sources[1]!.id = 'changelog'), /two sources are called "changelog"/],
+  ['a path from the top of the disk', (item) => void (item.input.sources[0]!.path = '/etc/hosts'), /inside the sources folder/],
+  ['a path with a backslash', (item) => void (item.input.sources[0]!.path = 'a\\b'), /inside the sources folder/],
+  ['a repository address with a password', (item) => void (item.input.sources[0] = { ...item.input.sources[0]!, kind: 'git_file', repository: 'https://me:secret@example.com/r', commit: 'a'.repeat(40) }), /user name or a password/],
   ['a path that leaves the sources folder', (item) => void (item.input.sources[0]!.path = '../secret'), /\.\./],
   ['an entry point that is no source', (item) => void (item.input.entry_source_id = 'other'), /"other" is not one of the sources/],
   ['evidence in an unknown source', (item) => void (item.claims.required[0]!.evidence[0]!.source_id = 'other'), /"json_default" names the source "other"/],
