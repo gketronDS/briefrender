@@ -1,10 +1,12 @@
 // Real exports with an audio track, at 720p. Needs FFmpeg.
 import assert from 'node:assert/strict';
-import { cp, mkdtemp, readdir, rm, symlink } from 'node:fs/promises';
+import { cp, mkdtemp, readdir, readFile, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
 import type { RenderManifest } from '../../../packages/contracts/src/render-manifest.ts';
+import { audioChains, clipInputArgs } from '../../../packages/render/src/ffmpeg/audio-steps.ts';
+import type { AudioPlan } from '../../../packages/render/src/ffmpeg/audio-steps.ts';
 import { DEFAULT_ENCODER_SETTINGS, OUTPUT_SIZES } from '../../../packages/render/src/ffmpeg/run-plan.ts';
 import { CAPTION_FONT_PATH } from '../../../packages/render/src/font-metrics.ts';
 import { frameAt } from '../../../packages/render/src/frame-at.ts';
@@ -174,4 +176,31 @@ test('an FFmpeg without the AAC encoder is refused only for a video with audio',
   await rm(dirname(fake), { recursive: true, force: true });
   assert.equal(withoutAudio.status, 'ready');
   assert.ok(withAudio.status === 'failed' && withAudio.code === 'encoder_missing' && withAudio.message.includes('no aac encoder'), JSON.stringify(withAudio));
+});
+
+// The largest sample (1 is full scale) of one clip after the export's own audio filters. The
+// output keeps values over 1, which an MP4 would cut off.
+async function peakAfterMixing(clipPath: string): Promise<number> {
+  const audio: AudioPlan = { sampleRate: 48_000, channels: 1, bitrateKbps: 192, clips: [{ path: clipPath, demuxer: 'wav' }], scenes: [{ samples: 48_000, clipIndex: 0 }] };
+  const output = join(scratch, 'mixed.f32');
+  const graph = audioChains(audio, 0).join(';');
+  await runTestFfmpeg(['-y', ...clipInputArgs(audio, [clipPath]), '-filter_complex', graph, '-map', '[audio]', '-f', 'f32le', `file:${output}`]);
+  const raw = await readFile(output);
+  let peak = 0;
+  for (let offset = 0; offset < raw.length; offset += 4) {
+    peak = Math.max(peak, Math.abs(raw.readFloatLE(offset)));
+  }
+  return peak;
+}
+
+test('a stereo recording is as loud as the same recording in mono, and is not cut off', async () => {
+  const mono = join(scratch, 'loud-mono.wav');
+  const stereo = join(scratch, 'loud-stereo.wav');
+  // 0.9 of full scale: 3 dB more would be 1.27, which distorts.
+  await runTestFfmpeg(['-f', 'lavfi', '-i', 'aevalsrc=0.9*sin(2*PI*440*t):s=48000:d=1', '-c:a', 'pcm_s16le', `file:${mono}`]);
+  await runTestFfmpeg(['-i', `file:${mono}`, '-af', 'pan=stereo|c0=c0|c1=c0', '-c:a', 'pcm_s16le', `file:${stereo}`]);
+  const monoPeak = await peakAfterMixing(mono);
+  const stereoPeak = await peakAfterMixing(stereo);
+  assert.ok(Math.abs(monoPeak - 0.9) < 0.01, String(monoPeak));
+  assert.ok(Math.abs(stereoPeak - monoPeak) < 0.01, `stereo ${stereoPeak}, mono ${monoPeak}`);
 });

@@ -51,7 +51,7 @@ test('the graph pads and trims each clip, fills silent scenes, and joins them', 
   const videoGraph = buildFilterGraph(silentPlan, '/f.otf', '/t');
   const audioGraph =
     ';anullsrc=r=48000:cl=mono,atrim=end_sample=96000[a0]' +
-    ';[2:a:0]aresample=48000,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=mono,asetpts=N/SR/TB,apad=whole_len=48000,atrim=end_sample=48000[a1]' +
+    ';[2:a:0]aresample=48000:ochl=mono:rematrix_maxval=1,aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=mono,asetpts=N/SR/TB,apad=whole_len=48000,atrim=end_sample=48000[a1]' +
     ';[a0][a1]concat=n=2:v=0:a=1[audio]';
   assert.equal(buildFilterGraph(plan, '/f.otf', '/t'), videoGraph + audioGraph);
 });
