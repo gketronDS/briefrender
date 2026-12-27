@@ -17,7 +17,7 @@ Run `voice` after `plan`. It needs ffprobe, which comes with FFmpeg. Only `eleve
 | `say` | Speaks with the `say` program of macOS, free and offline, into `voice/say/`. `--voice` names a voice; without it, the plan's `voice_id` is used, or else the Mac's own setting. |
 | `files` | Uses your recordings: `voice/<scene id>.wav`, `.m4a`, `.mp3` or `.aiff`, one for every scene that has narration. The scene ids are in `plan.json`. |
 | `silence` | Writes silence of the planned length into `voice/silence/`, to try the audio path without a voice. |
-| `elevenlabs` | Speaks with a paid ElevenLabs voice, into `voice/elevenlabs/`. It never replaces a recording of yours. |
+| `elevenlabs` | Speaks with a paid ElevenLabs voice, into `voice/elevenlabs/`. It keeps clips you edited there, and never replaces a recording of yours. |
 
 The files that `say` and `silence` make have a part of their own hash in the name. A run that fails leaves the earlier `voice.json` and its files as they were; a run that succeeds removes the files it replaced.
 
