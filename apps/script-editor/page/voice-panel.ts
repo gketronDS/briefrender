@@ -18,6 +18,10 @@ export interface VoicePanelHost {
   fingerprint(): string;
   // Shows, at the top of the page, that plan.json is another plan now.
   showConflict(): void;
+  // Shows a refusal at the top of the page.
+  showRefusal(refusal: Refusal): void;
+  // Puts a sentence in the status line.
+  say(sentence: string): void;
   loadCurrentPlan(): Promise<void>;
   // Reads the script again, because the audio changed.
   reload(): Promise<void>;
@@ -33,6 +37,8 @@ export interface VoicePanel {
 }
 
 type PaidPreview = Extract<VoicePreviewReply, { kind: 'preview' }>;
+
+const WHERE_IT_SAYS_MORE = 'See what it says under “Narration”, “Remake voice”.';
 
 const POLL_EVERY_MS = 1_000;
 
@@ -139,7 +145,10 @@ export function makeVoicePanel(host: VoicePanelHost): VoicePanel {
 
   function showProblem(refusal: Refusal): void {
     const isConflict = refusal.reason === 'conflict';
-    if (isConflict) {
+    if (!section.checkVisibility()) {
+      // Another part is open, or none, so nobody would see it here alone.
+      host.showRefusal(refusal);
+    } else if (isConflict) {
       host.showConflict();
     }
     showLines(findElement('voice-problem-lines', HTMLElement), refusal.messages);
@@ -204,7 +213,7 @@ export function makeVoicePanel(host: VoicePanelHost): VoicePanel {
       if (run.state === 'finished') {
         showFinished(run);
         await host.reload();
-        return run.succeeded ? whenDone : 'The voice run did not finish. See what it says at the end of the page.';
+        return run.succeeded ? whenDone : `The voice run did not finish. ${WHERE_IT_SAYS_MORE}`;
       }
       if (run.state === 'none') {
         return 'No voice run is going on.';
@@ -337,8 +346,9 @@ export function makeVoicePanel(host: VoicePanelHost): VoicePanel {
     // Whatever went wrong was said about the plan or the audio as they were.
     problemPart.hidden = true;
     const hasAudio = view.scenes.some((scene) => scene.audio.state !== 'none' && scene.audio.state !== 'no_words');
-    heading.textContent = hasAudio ? 'Remake voice' : 'Make voice';
-    findElement('go-to-voice', HTMLButtonElement).textContent = `${heading.textContent} ↓`;
+    const action = hasAudio ? 'Remake voice' : 'Make voice';
+    heading.textContent = `${action} for the whole video`;
+    findElement('go-to-voice', HTMLButtonElement).textContent = action;
     if (shownPreview !== null && shownPreview.fingerprint !== view.fingerprint) {
       dropPreview();
     }
@@ -369,13 +379,18 @@ export function makeVoicePanel(host: VoicePanelHost): VoicePanel {
     }
     if (run.state === 'finished') {
       showFinished(run);
+      host.say(`Voice run ${run.succeeded ? 'finished' : 'not finished'}: see “Remake voice”.`);
       return;
     }
     await host.work('Making the audio…', () => waitForRun('The audio is ready.'), showProblem);
   }
 
+  // Called when the voice has just been opened in the inspector.
   function goTo(): void {
-    section.scrollIntoView();
+    // The button that spends money may have come under a finger that is about to tap again.
+    if (shownPreview !== null) {
+      holdApproval();
+    }
     heading.focus({ preventScroll: true });
   }
 
