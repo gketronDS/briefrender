@@ -25,14 +25,15 @@ const EXIT_USAGE = 2;
 type ArgumentsOf<Command> = Extract<ProjectArguments, { command: Command }>;
 
 // argv is what follows 'project'. Only the two settings are read from `env`.
-export async function runProjectCommand(argv: string[], io: CliIo, env: Record<string, string | undefined>, options: ConnectOptions = {}): Promise<number> {
+export async function runProjectCommand(argv: string[], io: CliIo, env: Record<string, string | undefined>, testOptions: ConnectOptions = {}): Promise<number> {
   const args = parseProjectArguments(argv);
   if (args === null) {
     return printUsage(io);
   }
   const settings = readProjectSettings(env);
+  const options: ConnectOptions = { sayWaiting: () => printLines(io.stderr, ['Waiting for the database ...']), ...testOptions };
   if (args.command === 'migrate') {
-    return runMigrate(io, settings);
+    return runMigrate(io, settings, options);
   }
   const connected = await connectProjects(settings, options);
   if (connected.status === 'refused') {
@@ -70,8 +71,8 @@ function runConnected(args: Exclude<ProjectArguments, { command: 'migrate' }>, i
   }
 }
 
-async function runMigrate(io: CliIo, settings: ProjectSettings): Promise<number> {
-  const result = await migrateProjects(settings);
+async function runMigrate(io: CliIo, settings: ProjectSettings, options: ConnectOptions): Promise<number> {
+  const result = await migrateProjects(settings, options);
   if (result.status === 'refused') {
     return printFailure(io, result);
   }

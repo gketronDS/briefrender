@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { setTimeout } from 'node:timers/promises';
 import { ConnectionLostError } from '../../../packages/server/src/db/database.ts';
 import { runCli } from '../src/cli.ts';
 import { runProjectCommand } from '../src/project-command.ts';
@@ -132,6 +133,13 @@ test('status names the missing pictures, and save and create store them again', 
   await rm(join(job.folder, 'project.json'));
   await rm(store, { recursive: true });
   assert.ok((await run(create)).stdout.includes(`is saved as its version 1.\n${storedAgain}`));
+});
+
+test('a database that keeps the person waiting is named on stderr', async () => {
+  const waiting = await run(['status', job.folder], { silenceMs: 0, wrapDatabase: (database) => ({
+    ...database, readSnapshot: (work) => database.readSnapshot(async (sql) => { await setTimeout(50); return work(sql); }),
+  }) });
+  assert.deepEqual([waiting.exitCode, waiting.stderr], [0, 'Waiting for the database ...\n']);
 });
 
 test('open says which version it wrote, and which is newest', async () => {

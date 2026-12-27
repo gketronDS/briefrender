@@ -10,6 +10,7 @@ import { openFolderObjectStore } from '../../../packages/server/src/objects/fold
 import type { ProjectServices } from '../../../packages/server/src/projects/project-services.ts';
 import { refusalForError, refused } from './project-refusal.ts';
 import type { Refused } from './project-refusal.ts';
+import { noticingSilence } from './silent-database.ts';
 
 const DATABASE_SETTING = 'BRIEFRENDER_DATABASE_URL';
 const OBJECTS_SETTING = 'BRIEFRENDER_OBJECTS_FOLDER';
@@ -28,9 +29,15 @@ export function readProjectSettings(env: Record<string, string | undefined>): Pr
 
 export type ConnectedProjects = { status: 'connected'; services: ProjectServices; close(): Promise<void> };
 
+// Long enough that a computer that is only busy says nothing.
+const SILENCE_MS = 5_000;
+
 export interface ConnectOptions {
   // Tests use it to lose an answer of the database.
   wrapDatabase?: (database: Database) => Database;
+  // Called once when the database has not answered for a while. Nothing here prints.
+  sayWaiting?: () => void;
+  silenceMs?: number;
 }
 
 // Refuses a database whose tables are older or newer than this code expects.
@@ -39,7 +46,7 @@ export async function connectProjects(settings: ProjectSettings, options: Connec
   if (problem !== null) {
     return problem;
   }
-  const opened = openPgDatabase(settings.databaseUrl);
+  const opened = openDatabase(settings.databaseUrl, options);
   const refusal = await schemaProblem(opened);
   if (refusal !== null) {
     await opened.close();
@@ -52,12 +59,14 @@ export async function connectProjects(settings: ProjectSettings, options: Connec
 
 // Makes the tables that are missing. No other command does it on its way. It stores no files, so
 // it does not ask for the objects folder.
-export async function migrateProjects(settings: Pick<ProjectSettings, 'databaseUrl'>): Promise<{ status: 'migrated'; applied: string[] } | Refused> {
+export async function migrateProjects(
+  settings: Pick<ProjectSettings, 'databaseUrl'>, options: ConnectOptions = {},
+): Promise<{ status: 'migrated'; applied: string[] } | Refused> {
   const problem = databaseSettingProblem(settings);
   if (problem !== null) {
     return problem;
   }
-  const database = openPgDatabase(settings.databaseUrl);
+  const database = openDatabase(settings.databaseUrl, options);
   try {
     const result = await migrate(database, await readMigrations(MIGRATIONS_FOLDER), clock);
     return 'problem' in result ? refused('database_not_migrated', result.problem) : { status: 'migrated', applied: result.applied };
@@ -66,6 +75,11 @@ export async function migrateProjects(settings: Pick<ProjectSettings, 'databaseU
   } finally {
     await database.close();
   }
+}
+
+function openDatabase(url: string, { sayWaiting, silenceMs = SILENCE_MS }: ConnectOptions): Database {
+  const database = openPgDatabase(url);
+  return sayWaiting === undefined ? database : noticingSilence(database, sayWaiting, silenceMs);
 }
 
 function databaseSettingProblem({ databaseUrl }: Pick<ProjectSettings, 'databaseUrl'>): Refused | null {
