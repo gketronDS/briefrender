@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { syncBuiltinESMExports } from 'node:module';
+import os, { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
-import { test } from 'node:test';
+import { mock, test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { crc32, deflateSync } from 'node:zlib';
 import { readFixtureDeck } from './testing/fixture-decks.ts';
@@ -406,6 +407,26 @@ test('a relative TMPDIR reaches the programs as a full path', async () => {
     const seenTmpdir = (await readFile(seenFile, 'utf8')).trim();
     assert.ok(seenTmpdir.startsWith(join(dir, 'briefrender-slides-')), seenTmpdir);
   });
+});
+
+// In some containers HOME is unset and the user id has no entry in /etc/passwd; homedir() then throws.
+test('a user with no home folder still gets slide pictures', async () => {
+  const noHome = Object.assign(new Error('uv_os_homedir returned ENOENT'), { code: 'ERR_SYSTEM_ERROR', syscall: 'uv_os_homedir' });
+  const mockedHomedir = mock.method(os, 'homedir', () => {
+    throw noHome;
+  });
+  // Makes the change visible to modules that import { homedir } by name.
+  syncBuiltinESMExports();
+  try {
+    await withTempDir(async (outputDir) => {
+      const result = await renderSlideImages(await inputFor('basic-shapes', 3, FOUR_BY_THREE, outputDir));
+      assert.equal(result.status, 'rendered', JSON.stringify(result));
+    });
+    assert.equal(mockedHomedir.mock.callCount(), 1);
+  } finally {
+    mockedHomedir.mock.restore();
+    syncBuiltinESMExports();
+  }
 });
 
 test('the LibreOffice settings for the run turn macros off', async () => {

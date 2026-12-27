@@ -131,12 +131,25 @@ function programEnvironment(workDir: string): NodeJS.ProcessEnv {
   };
 }
 
+// The user's home folder, or null when there is none. In some containers HOME is unset and the
+// user id has no entry in /etc/passwd; homedir() then throws. Such a user has no fonts of their own.
+function homeFolder(): string | null {
+  try {
+    return homedir();
+  } catch {
+    return null;
+  }
+}
+
 // Where fontconfig looks for the fonts one user installed, and for that user's font settings,
 // under the home folder. The programs get a home folder of their own, so each of these is linked
 // into it; without the links LibreOffice draws a slide with a substitute font and says nothing.
 // A folder the user does not have gives a link to nothing, which fontconfig ignores.
 async function linkUserFonts(workDir: string): Promise<void> {
-  const home = homedir();
+  const home = homeFolder();
+  if (home === null) {
+    return;
+  }
   const dataFolder = process.env.XDG_DATA_HOME || join(home, '.local', 'share');
   const configFolder = process.env.XDG_CONFIG_HOME || join(home, '.config');
   await mkdir(join(workDir, '.local', 'share'), { recursive: true });
