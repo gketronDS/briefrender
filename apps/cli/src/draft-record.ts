@@ -1,6 +1,7 @@
-// What `plan` leaves in the job folder for `check` and `render`, so that they can add to the
-// trace of the run that wrote the plan. trace-draft.json says which trace that is and holds a
-// fingerprint of each sentence of the draft; trace-renders.json counts the recorded renders.
+// What `plan` leaves in the job folder for `check`, `render` and a paid `voice` run, so that they
+// can add to the trace of the run that wrote the plan. trace-draft.json says which trace that is
+// and holds a fingerprint of each sentence of the draft; trace-renders.json counts the recorded
+// renders.
 //
 // The fingerprints and scene ids stay in this file. Only what `planTrace` holds, and the
 // numbers of draft-comparison.ts, go to the tracking server.

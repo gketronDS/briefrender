@@ -94,10 +94,35 @@ For this a recorded plan run writes `trace-draft.json` into the output folder: t
 
 Both commands follow the choice made with `tracking on` or `off` when they are run. Unlike `plan`, they never stop because of tracking: where `plan` would refuse, they go on unrecorded and print one line that says why. Tracking changes neither their exit code nor `plan.json` or the video. Ctrl-C while the counts are being sent ends only the wait: the command had finished, and it keeps its own exit code. The counts may then be missing on the server.
 
+### What a paid voice run cost
+
+A paid [ElevenLabs](choosing-a-voice.md#elevenlabs) run adds what it spent to the trace of the plan run that wrote the plan, so that one trace shows what the video cost: the model requests and the voice. This holds for the `voice` command and for the voice button of the script editor page. The free voices and the preview record nothing.
+
+`briefrender.voice` describes the run in metadata: how it ended (`ok`, `failed` or `interrupted`), the model, the listed price, how many requests were approved, sent, saved, refused and uncertain, and the characters sent. Under it is one `briefrender.voice_request` for each request that was sent, with the model, the times, the outcome and the number of characters. A scene that reuses a saved clip sends nothing and is not listed.
+
+| Outcome | Cost in Langfuse |
+| --- | --- |
+| `saved` | the characters times the listed price; it counts in the trace's total |
+| `uncertain`: it may have been billed, but no audio was saved | none, because it is not known. What it may have cost is in `possible_further_cost_usd`, on the request and summed on the run, and is **not** in the trace's total |
+| `refused` | 0 |
+
+**The dollars are calculated by Briefrender, not reported by ElevenLabs.** They are the characters times the listed price before tax, the same amounts as in `voice-cost.json`. Credits included in your plan and discounts are not known here. Your ElevenLabs invoice decides.
+
+ElevenLabs' documentation says that a reply names its cost in a `character-cost` header, but not in which unit. When it is there, the number is recorded as it came, as `reported_character_cost`, here and in `voice-cost.json`. It is not turned into dollars. **No real ElevenLabs reply has been seen yet**, so nobody knows whether the two numbers agree.
+
+The characters are usage of a kind of their own, `characters`. They are not tokens. Langfuse may add up all kinds of usage of a trace; read the number of tokens on the model requests.
+
+- If no recorded run wrote the plan (there is no usable `trace-draft.json`), the voice run is **a trace of its own**, named `briefrender.voice`, and stands apart from the planning costs. It has the session of the output folder, so the session still shows both. This can write `trace-session.json`.
+- The environment is always `paid`, also under a plan by the free stand-in, because this money was spent. Leave out neither environment when you add up what a video cost.
+- A run that failed, or that you ended with Ctrl-C, records what it had sent. Only a run whose process was killed records nothing; `voice-cost.json` still lists its requests.
+- The cost is sent after the audio and `voice-cost.json` are written. The command waits for that at most 10 seconds, and Ctrl-C ends the wait. The script editor page does not wait; only ending the editor does.
+- The choice about tracking works as for `check` and `render`: where `plan` would refuse, the voice run goes on unrecorded and one line says why.
+
 ## What is not recorded
 
 - The deck, the plan, the prompts and the replies, unless you set `BRIEFRENDER_TRACE_CONTENT=1`. Evaluation runs are different; see the next section.
 - Any sentence of the narration, or a fingerprint of one, with the numbers of `check` and `render`.
+- Of a paid voice run: the spoken text or a hash of it, scene ids, file names, the voice id (the id of a cloned voice can point to a person), your ElevenLabs key, and the reason why a request failed. `BRIEFRENDER_TRACE_CONTENT=1` changes none of this.
 - What a step read or produced, whatever the settings. Its numbers are the only thing recorded about it.
 - The name or path of the output folder.
 - Error messages. Only the code is sent, because a message can quote the deck.
