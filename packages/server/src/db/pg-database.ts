@@ -1,0 +1,153 @@
+// The only file that imports the `pg` driver.
+import { setTimeout as sleep } from 'node:timers/promises';
+import pg from 'pg';
+import { ConnectionLostError, StatementRefusedError } from './database.ts';
+import type { Database, SqlRunner } from './database.ts';
+
+const CONNECT_LIMIT_MS = 5_000;
+const STATEMENT_LIMIT_MS = 30_000; // PostgreSQL stops the statement and says so.
+const ANSWER_LIMIT_MS = 35_000; // The driver stops waiting: the server no longer answers at all.
+// How long one save may wait for another, and how long a program may stand still inside a
+// transaction. PostgreSQL has no limit of its own, so a frozen program could block a project.
+const LOCK_LIMIT_MS = 10_000;
+const IDLE_IN_TRANSACTION_LIMIT_MS = 60_000;
+const MAX_RUNS = 3;
+// Two writers that blocked each other would do it again if the loser came back at once: it could
+// lock its first row before the winner has woken up. The pause is random so that two losers do
+// not come back together.
+const SHORTEST_PAUSE_MS = 20;
+const LONGEST_PAUSE_MS = 70;
+const CONFLICT_CODES = ['40001', '40P01']; // serialization failure, deadlock
+
+type Work<T> = (sql: SqlRunner) => Promise<T>;
+
+export interface WaitLimits {
+  lockMs?: number;
+  idleInTransactionMs?: number;
+}
+
+export function openPgDatabase(url: string, limits: WaitLimits = {}): Database {
+  const pool = new pg.Pool({
+    connectionString: url,
+    connectionTimeoutMillis: CONNECT_LIMIT_MS,
+    statement_timeout: STATEMENT_LIMIT_MS,
+    query_timeout: ANSWER_LIMIT_MS,
+    lock_timeout: limits.lockMs ?? LOCK_LIMIT_MS,
+    idle_in_transaction_session_timeout: limits.idleInTransactionMs ?? IDLE_IN_TRANSACTION_LIMIT_MS,
+  });
+  // A waiting connection can be closed by the server. The pool replaces it, but without a
+  // listener Node would end the program.
+  pool.on('error', () => {});
+  return {
+    write: (work) => writeWithRetries(pool, work),
+    readSnapshot: (work) => runTransaction(pool, 'BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY', work),
+    close: () => pool.end(),
+  };
+}
+
+async function writeWithRetries<T>(pool: pg.Pool, work: Work<T>): Promise<T> {
+  for (let run = 1; ; run += 1) {
+    try {
+      return await runTransaction(pool, 'BEGIN ISOLATION LEVEL READ COMMITTED', work);
+    } catch (error) {
+      const isConflict = CONFLICT_CODES.includes(errorCode(error) ?? '');
+      if (!isConflict || run === MAX_RUNS) {
+        throw error;
+      }
+    }
+    await sleep(SHORTEST_PAUSE_MS + Math.random() * (LONGEST_PAUSE_MS - SHORTEST_PAUSE_MS));
+  }
+}
+
+async function runTransaction<T>(pool: pg.Pool, begin: string, work: Work<T>): Promise<T> {
+  const client = await connect(pool);
+  const connection = watchConnection(client);
+  const sql: SqlRunner = {
+    query: async <Row>(text: string, values: readonly unknown[] = []) => (await connection.send(text, values)).rows as Row[],
+  };
+  try {
+    await connection.send(begin);
+    const value = await work(sql);
+    await connection.commit();
+    connection.release();
+    return value;
+  } catch (error) {
+    await connection.rollBack();
+    throw error;
+  }
+}
+
+// Follows one connection through one transaction, so that a loss is noticed wherever it happens
+// and is reported with what was true at that moment: had COMMIT been sent or not?
+function watchConnection(client: pg.PoolClient) {
+  let commitWasSent = false;
+  let loss: ConnectionLostError | null = null;
+  const noteLoss = (): ConnectionLostError => {
+    loss ??= new ConnectionLostError('The connection to the database was lost.', commitWasSent);
+    return loss;
+  };
+  // The driver reports a connection that breaks between two statements as an event.
+  client.on('error', noteLoss);
+
+  const release = (): void => {
+    client.off('error', noteLoss);
+    client.release(loss !== null); // true: close this connection, do not use it again.
+  };
+  const send = async (text: string, values: readonly unknown[] = []): Promise<pg.QueryResult> => {
+    if (loss !== null) {
+      throw loss;
+    }
+    try {
+      return await client.query(text, [...values]);
+    } catch (error) {
+      throw isRefusedStatement(error) ? safeCopyOf(error) : noteLoss();
+    }
+  };
+  // After a failed statement PostgreSQL answers COMMIT with a rollback and no error. If `work`
+  // swallowed that failure, the caller must still not be told that its rows were saved.
+  const commit = async (): Promise<void> => {
+    commitWasSent = true;
+    const result = await send('COMMIT');
+    if (result.command !== 'COMMIT') {
+      throw new Error('A statement in this transaction had failed, so nothing was saved.');
+    }
+  };
+  // PostgreSQL rolls back by itself when a connection is lost.
+  const rollBack = async (): Promise<void> => {
+    if (loss === null) {
+      await send('ROLLBACK').catch(noteLoss);
+    }
+    release();
+  };
+  return { send, commit, rollBack, release };
+}
+
+// True when PostgreSQL answered and the connection still works. Any other failure means that no
+// answer came, or that the server closed the connection: class 08, 57P (shutdown, terminated)
+// and 25P03 (idle for too long inside a transaction).
+function isRefusedStatement(error: unknown): error is pg.DatabaseError {
+  const code = errorCode(error) ?? '';
+  const closesConnection = code.startsWith('08') || code.startsWith('57P') || code === '25P03';
+  return error instanceof pg.DatabaseError && !closesConnection;
+}
+
+// A new error, not the driver's with parts removed: a property that is added later stays out too.
+function safeCopyOf(error: pg.DatabaseError): StatementRefusedError {
+  const position = error.position === undefined ? null : Number(error.position);
+  return new StatementRefusedError(error.code ?? 'XXXXX', error.constraint ?? null, position);
+}
+
+// The driver's own message can hold the host, the port and the user, so only the error's short
+// code is passed on. The original is not attached as a `cause`, because Node prints causes.
+async function connect(pool: pg.Pool): Promise<pg.PoolClient> {
+  try {
+    return await pool.connect();
+  } catch (error) {
+    throw new ConnectionLostError(`The database cannot be reached (${errorCode(error) ?? 'no answer'}).`, false);
+  }
+}
+
+function errorCode(error: unknown): string | null {
+  const code = error instanceof Error && 'code' in error ? error.code : null;
+  return typeof code === 'string' ? code : null;
+}

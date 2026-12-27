@@ -94,12 +94,13 @@ export async function syncFolderToDisk(path: string): Promise<void> {
 }
 
 // Written under a temporary name and renamed, so a reader never sees half a file, and a link in
-// the file's place is replaced, not followed. A file that is replaced keeps its permissions.
-// `toDisk` waits for the disk before the earlier file is replaced.
-export async function writeFileAtomically(path: string, content: string | Uint8Array, options: { toDisk?: boolean } = {}): Promise<void> {
+// the file's place is replaced, not followed. A file that is replaced keeps its permissions,
+// unless the caller names the ones it must have. `toDisk` waits for the disk before the earlier
+// file is replaced.
+export async function writeFileAtomically(path: string, content: string | Uint8Array, options: { permissions?: number; toDisk?: boolean } = {}): Promise<void> {
   const temporaryPath = `${path}.${randomBytes(6).toString('hex')}.tmp`;
   try {
-    const permissionBits = await permissionsOf(path);
+    const permissionBits = options.permissions ?? (await permissionsOf(path));
     if (permissionBits === null) {
       await writeFile(temporaryPath, content);
     } else {

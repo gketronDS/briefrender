@@ -4,6 +4,7 @@
 import type { Deck, SourceUnit } from '../../contracts/src/deck.ts';
 import { MAX_SCENE_AUDIO_MS, parseRenderManifest, RENDER_MANIFEST_FORMAT } from '../../contracts/src/render-manifest.ts';
 import type { CameraSegment, Cue, Rect, RenderManifest, ScenePicture, SlideDrawing, Watermark } from '../../contracts/src/render-manifest.ts';
+import { isSafeRelativePath } from '../../contracts/src/safe-path.ts';
 import type { Scene, VideoPlan } from '../../contracts/src/video-plan.ts';
 import { cameraTimeline } from './camera.ts';
 import type { TimedMove } from './camera.ts';
@@ -63,17 +64,6 @@ interface ResolvedScene extends Visual {
   segments: CameraSegment[];
   cues: SceneCue[];
   wordTimingProblem?: string;
-}
-
-// True only for a relative POSIX path: not empty, no leading '/', no '\', no NUL, no ':'
-// (a Windows drive), and no segment that is '', '.' or '..'. Deliberately strict: step 1
-// writes `assets/<sha256>.png`, and anything else is refused rather than interpreted.
-export function isSafeRelativePath(path: string): boolean {
-  if (path === '' || path.startsWith('/') || path.includes('\\') || path.includes('\0') || path.includes(':')) {
-    return false;
-  }
-  const segments = path.split('/');
-  return segments.every((segment) => segment !== '' && segment !== '.' && segment !== '..');
 }
 
 function unitPicturePath(unit: SourceUnit | undefined): string | null {

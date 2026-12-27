@@ -22,7 +22,7 @@ await writeMarkerJob(markerJob);
 const briefJob = join(scratch, 'brief');
 const SAMPLE_BRIEF = fileURLToPath(new URL('../media-executor/src/brief-deck/samples/week-of-pull-requests.brief.json', import.meta.url));
 assert.equal(await runCli(['brief', SAMPLE_BRIEF, '--out', briefJob], silentIo), 0);
-assert.equal(await runCli(['plan', briefJob, '--stand-in', '--no-tracking'], silentIo), 0);
+assert.equal(await runCli(['plan', briefJob, '--stand-in'], silentIo), 0);
 
 let copyCount = 0;
 async function copyOf(job: string): Promise<string> {
