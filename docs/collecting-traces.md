@@ -21,7 +21,7 @@ BRIEFRENDER_TRACE_STORE=s3://my-bucket/traces npm run cli -- plan path/to/output
 The first line then says where the records go and whether they carry text:
 
 ```
-Saving the trace of this run to s3://my-bucket/traces/ (prompt and reply text are not included). To turn tracking off, run: npm run cli -- tracking off
+Saving the trace of this run to s3://my-bucket/traces/ at AWS (prompt and reply text are not included). To turn tracking off, run: npm run cli -- tracking off
 ```
 
 - With `LANGFUSE_…` keys set, the run sends its traces to Langfuse itself and saves nothing. So the laptop may set `BRIEFRENDER_TRACE_STORE` for the collector and still record its own runs directly.
@@ -30,7 +30,7 @@ Saving the trace of this run to s3://my-bucket/traces/ (prompt and reply text ar
 - If records could not be saved, the run says so in one line at the end, with the reason, and is not affected. Those records are lost; they are not tried again later.
 
 ```
-The trace of this run could not be saved. The sign-in for the trace storage s3://my-bucket/traces/ is missing or has expired; sign in again. The run itself is not affected.
+The trace of this run could not be saved. The sign-in for the trace storage s3://my-bucket/traces/ at AWS is missing or has expired; sign in again. The run itself is not affected.
 ```
 
 ## Load what is there
@@ -51,7 +51,7 @@ Without `--watch` it loads every new file once and ends. With `--watch` it looks
 | `path/to/folder` | A plain folder, for example one on a shared drive. |
 | `s3://bucket/folder` | S3-style storage: AWS, Cloudflare R2, MinIO and others. A folder in the bucket is required, and nothing outside it is listed or read. |
 
-Always write a plain folder the same way: a path through a link counts as another storage, and its files would be loaded again. If another program copies files into the folder, it must write under another name first and rename at the end, as rsync and Syncthing do. A half-copied file is taken for one that holds no trace, and is not read again.
+Always write a plain folder the same way: a path through a link counts as another storage, and its files would be loaded again. The same holds for the Langfuse address (`localhost` and `127.0.0.1` count as two servers) and for another `XDG_STATE_HOME`, which is another place for the list. If another program copies files into the folder, it must write under another name first and rename at the end, as rsync and Syncthing do. A half-copied file is taken for one that holds no trace, and is not read again.
 
 ## Settings
 
@@ -59,12 +59,12 @@ Always write a plain folder the same way: a path through a link counts as anothe
 | --- | --- |
 | `BRIEFRENDER_TRACE_STORE` | For `plan`: where to save, when no Langfuse keys are set. For `tracking collect`: the storage to load from, when the command does not name it. |
 | `BRIEFRENDER_TRACE_STORE_REGION` | The bucket's region. Unset means the one in your AWS settings. Cloudflare R2 uses `auto`. |
-| `BRIEFRENDER_TRACE_STORE_ENDPOINT` | The address of a provider other than AWS. Unset means `AWS_ENDPOINT_URL_S3`, then `AWS_ENDPOINT_URL`, then AWS itself. Use an `https://` address: over `http://` the traces travel unencrypted. |
+| `BRIEFRENDER_TRACE_STORE_ENDPOINT` | The address of a provider other than AWS. Unset means AWS itself. This is the only setting that names another server: `AWS_ENDPOINT_URL`, `AWS_ENDPOINT_URL_S3` and `endpoint_url` in an AWS profile are not used. Use an `https://` address: over `http://` the traces travel unencrypted. |
 | `BRIEFRENDER_TRACE_STORE_PATH_STYLE` | `1` puts the bucket's name into the path of the address, which MinIO usually needs. |
 | `LANGFUSE_BASE_URL`, `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` | The Langfuse server to load into. An address in Langfuse's cloud is refused, as for a run. |
 | `XDG_STATE_HOME` | The folder for the collector's own list. Unset means `.local/state` in your home folder. |
 
-There is no setting for a storage key. Amazon's library looks for your sign-in itself, in the places the `aws` command uses, so short-lived sign-ins work. For another provider, put its key in a profile there and name it in `AWS_PROFILE`. Briefrender never stores or prints a key.
+There is no setting for a storage key. Amazon's library looks for your sign-in itself, in the places the `aws` command uses, so short-lived sign-ins work. For another provider, put its key in a profile there and name it in `AWS_PROFILE`; the provider's address goes into `BRIEFRENDER_TRACE_STORE_ENDPOINT`, not into the profile. Briefrender never stores or prints a key.
 
 The collector follows the same choice as `plan` (`npm run cli -- tracking off`, or `DO_NOT_TRACK=1`). When tracking is off, or the choice cannot be read, it loads nothing, says so and ends with exit code 1. With `--watch` it looks at the choice before every round, so turning tracking off also ends a collector that is already running.
 
@@ -87,11 +87,22 @@ These states are normal, and pass:
 
 Exit code 0 means that everything new was loaded, apart from files that an earlier round has reported. Exit code 1 also stands for a file that was set aside in this round, and 2 for a wrong command line. A sign-in kept in environment variables cannot be renewed while the collector runs; start it again.
 
-## When Langfuse fails at one file
+## When one file fails
 
-Langfuse may answer one file with an error of its own (HTTP 5xx), or not at all, again and again. After such an answer the round ends, because the server itself may be in trouble. The next round begins with the other files and tries the failed one last, so it cannot hold up the rest.
+Langfuse may answer one file with an error of its own (HTTP 5xx) again and again, or the storage may list a file and not hand it over, for example because another user owns it. After such a failure the round ends, because the server or the storage itself may be in trouble. The next round begins with the other files and tries the failed one last, so it cannot hold up the rest.
 
-When this has happened to a file in three rounds in which Langfuse did take another file, the command names it once. From then on it no longer ends a round. It is not forgotten: every round tries it again, last, until Langfuse takes it or it leaves the storage. As long as no other file arrives, the command cannot tell such a file from a server in trouble, and says that Langfuse cannot take traces.
+When this has happened to a file in three rounds in which another file was loaded, the command names it once. From then on it no longer ends a round. It is not forgotten: every round tries it again, last, until it is loaded or leaves the storage. As long as no other file arrives, the command cannot tell such a file from a server in trouble, and says that Langfuse cannot take traces or that the file could not be read.
+
+### Sent, but no answer
+
+If no connection to Langfuse was made, nothing was sent, and the file simply waits. It is different when the file was sent and the connection then broke, no answer came within a minute, or a proxy answered HTTP 502 or 504. Langfuse may have recorded the file, and each new try may add a copy.
+
+So before the next round sends anything, it asks Langfuse whether it is there (`/api/public/health`, without your keys). While it is not, nothing is sent. A file that was sent three times without an answer is set aside: the command says so once and does not send it again.
+
+To load such a file after all:
+
+1. Look in Langfuse for the run. The file's name begins with the time (UTC) at which it was saved. If the run is there and complete, you have nothing to do.
+2. Otherwise copy that one file from the storage into an empty folder, and load that folder: `tracking collect path/to/that-folder`. It counts as a storage of its own, with its own list, so no other file is sent again.
 
 ## Why nothing is loaded twice
 
@@ -102,7 +113,7 @@ Langfuse does not reliably remove repeats, so the collector keeps a list of the 
 - A file that Langfuse rejects for good, that is too large (over 32 MB) or that holds no trace is reported, put on the list and not tried again.
 - If Langfuse keeps only part of a file, the command says how many records are missing. The file is not sent again, because the other part would then be there twice.
 
-**One file can still be loaded twice** if the collector is killed, or the laptop loses power, after Langfuse took the file and before the list was written. The same happens if Langfuse took the file but its answer did not arrive within a minute.
+**One file can still be loaded twice** if the collector is killed, or the laptop loses power, after Langfuse took the file and before the list was written. If Langfuse takes a file and its answer never arrives, the file can be there up to three times (see "Sent, but no answer").
 
 If you empty your Langfuse server or make a new project at the same address, the list does not know. Delete the list to load everything that is still in the storage again.
 
@@ -120,4 +131,4 @@ Neither the server nor the collector ever deletes a file. Give the storage a rul
 
 Most providers call this a lifecycle rule or an expiry rule and have a page for it. In a bucket that keeps old versions, the rule must also delete those. A plain folder has no such rule, so clean it up yourself. A laptop that is asleep for longer than this time misses the files that expired.
 
-With `BRIEFRENDER_TRACE_CONTENT=1` the files hold the full prompts and replies, and so the deck's text. Everyone who can read the storage can then read the deck.
+With `BRIEFRENDER_TRACE_CONTENT=1` the files hold the full prompts and replies, and so the deck's text. Everyone who can read the storage can then read the deck. A folder that Briefrender makes is open to its owner only; in a folder that was already there, the files get the usual permissions, so close that folder to others yourself.
