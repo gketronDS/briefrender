@@ -25,7 +25,7 @@ Each file gets a new container, so one file never meets another's data. It is re
 
 ## What happens to the result
 
-A hostile deck may have taken the container over, so the result is not trusted either. Before anything is written, `checked-read-result.ts` checks that the deck belongs to the file that was sent, that every picture is named by the hash of its own bytes and is of the type it claims, and that nothing else came along. File names are worked out again on this side. A result that fails one check is dropped whole. The checks run in a thread of their own with 1 GB of memory and one minute, because a small result can be made to need far more; past either limit it is dropped too.
+A hostile deck may have taken the container over, so the result is not trusted either. Before anything is written, `checked-read-result.ts` checks that the deck belongs to the file that was sent, that every picture is named by the hash of its own bytes and is of the type it claims, and that nothing else came along. File names are worked out again on this side. A result that fails one check is dropped whole. The checks run in a thread of their own with a 1 GB heap and one minute, because a small result can be made to need far more; past either limit it is dropped too. The whole process can use up to about 3 GB for a moment, and can take some seconds longer to end.
 
 ## What this does not cover
 
@@ -35,7 +35,7 @@ A hostile deck may have taken the container over, so the result is not trusted e
 
 ## For code that takes uploads
 
-Call `readUntrustedFile` (`apps/media-executor/src/isolation/read-untrusted-file.ts`), never `decomposePptx`. The process that calls it needs to start containers. Never give the app's own container the Docker socket for that: whoever holds the socket controls the whole server.
+Call `readUntrustedFile` (`apps/media-executor/src/isolation/read-untrusted-file.ts`), never `decomposePptx`. Call it from a job, never from the web server: taking over a result that was made large on purpose can keep the calling process busy for some seconds. That process needs to start containers. Never give the app's own container the Docker socket for that: whoever holds the socket controls the whole server.
 
 ## Testing it
 

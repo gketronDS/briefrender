@@ -85,8 +85,8 @@ function readDeck(deckBytes: Uint8Array): Deck {
   }
   const deck = parseDeck(json);
   skippedShapes(deck);
-  // Throws when the indented text would be longer than a string can be.
-  JSON.stringify(deck, null, 2);
+  // The text that decompose writes. Throws when it would be longer than a string can be.
+  void (JSON.stringify(deck, null, 2) + '\n');
   return deck;
 }
 
