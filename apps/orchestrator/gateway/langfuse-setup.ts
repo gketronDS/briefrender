@@ -21,8 +21,18 @@ export interface LangfuseSettings {
   includeContent: boolean;
 }
 
+// What the person decided about tracking. apps/cli/src/tracking-choice.ts finds it out.
+export type TrackingChoice =
+  | { kind: 'on' }
+  | { kind: 'off' }
+  // A choice may be stored but cannot be read, so it must not be taken as "on".
+  | { kind: 'unreadable'; message: string }
+  // No home folder is known, or it does not exist, so there is no place to look for a choice.
+  | { kind: 'no-home'; message: string };
+
 export type TracingRefusalCode =
-  | 'unknown_tracking_value'
+  | 'choice_not_known'
+  | 'old_variable'
   | 'base_url_invalid'
   | 'cloud_not_allowed'
   | 'key_missing'
@@ -47,47 +57,35 @@ export type TracingDecision =
 const DEFAULT_BASE_URL = 'http://localhost:3000';
 const LANGFUSE_CLOUD_DOMAIN = 'langfuse.com';
 
-const OFF_SPELLINGS: readonly string[] = ['off', '0', 'false', 'no'];
-const ON_SPELLINGS: readonly string[] = ['', 'on', '1', 'true', 'yes'];
-
 // Visible ASCII characters only. Anything else came in while copying, and a key that holds
 // one cannot be sent in a request at all, or is not the key the server knows.
 const KEY_CHARACTERS = /^[\x21-\x7e]+$/;
 
-export const OPT_OUT_HINT = 'To run without tracking, add --no-tracking or set BRIEFRENDER_TRACKING=off.';
+export const OPT_OUT_HINT = 'To turn tracking off, run: npm run cli -- tracking off';
 
 // Printed instead of the start line when nothing is set up.
 export const NOT_RECORDED_LINE =
-  'Nothing is recorded about this run: no tracking server is set up. docs/tracing-with-langfuse.md shows how to set up your own. To turn tracking off, add --no-tracking or set BRIEFRENDER_TRACKING=off.';
+  'Nothing is recorded about this run: no tracking server is set up. docs/tracing-with-langfuse.md shows how to set up your own. To turn tracking off, run: npm run cli -- tracking off';
 
-// An opt-out always wins, whichever variable it is in.
-function readTrackingChoice(env: Environment): 'on' | 'off' | 'not-understood' {
-  // DO_NOT_TRACK is shared by many programs and is normally 1. Any value that does not
-  // clearly say "no" counts as an opt-out.
-  const doNotTrack = normalisedWord(env.DO_NOT_TRACK);
-  if (doNotTrack !== '' && !OFF_SPELLINGS.includes(doNotTrack)) {
-    return 'off';
-  }
-  const tracking = normalisedWord(env.BRIEFRENDER_TRACKING);
-  if (OFF_SPELLINGS.includes(tracking)) {
-    return 'off';
-  }
-  return ON_SPELLINGS.includes(tracking) ? 'on' : 'not-understood';
+// An earlier version read this variable. Someone who still sets it probably wants no tracking, so
+// it is not passed over in silence: a run that is not turned off stops.
+export function oldVariableIsSet(env: Environment): boolean {
+  return (env.BRIEFRENDER_TRACKING ?? '').trim() !== '';
 }
 
-function normalisedWord(value: string | undefined): string {
-  return (value ?? '').trim().toLowerCase();
-}
-
-export function readTracingSettings(env: Environment): TracingDecision {
-  const choice = readTrackingChoice(env);
-  if (choice === 'off') {
+// `choice` is what the person decided (see TrackingChoice). "Off" is looked at first, so nothing
+// else in the environment can turn tracking back on or stop such a run.
+export function readTracingSettings(env: Environment, choice: TrackingChoice): TracingDecision {
+  if (choice.kind === 'off') {
     return { kind: 'off' };
   }
-  if (choice === 'not-understood') {
+  if (choice.kind === 'unreadable') {
+    return refused('choice_not_known', choice.message);
+  }
+  if (oldVariableIsSet(env)) {
     return refused(
-      'unknown_tracking_value',
-      'BRIEFRENDER_TRACKING is set to a value that is not understood. Set it to off to turn tracking off, or unset it.',
+      'old_variable',
+      'BRIEFRENDER_TRACKING is no longer used: unset it to keep tracking on, or turn tracking off for good with: npm run cli -- tracking off',
     );
   }
 
@@ -111,6 +109,8 @@ export function readTracingSettings(env: Environment): TracingDecision {
   const publicKey = env.LANGFUSE_PUBLIC_KEY ?? '';
   const secretKey = env.LANGFUSE_SECRET_KEY ?? '';
   if (publicKey === '' && secretKey === '') return { kind: 'not-set-up' };
+  // Only now: without keys nothing is recorded, so a computer with no home folder may go on.
+  if (choice.kind === 'no-home') return refused('choice_not_known', choice.message);
   if (publicKey === '') return keyMissing('LANGFUSE_PUBLIC_KEY', 'LANGFUSE_SECRET_KEY');
   if (secretKey === '') return keyMissing('LANGFUSE_SECRET_KEY', 'LANGFUSE_PUBLIC_KEY');
   if (!KEY_CHARACTERS.test(publicKey)) return keyInvalid('LANGFUSE_PUBLIC_KEY');
@@ -170,10 +170,14 @@ function normalisedAddress(url: URL): string {
 // can flush it before the process ends without knowing whether there was one.
 let activeRun: LangfuseRun | null = null;
 
-// Starts tracing one run, or returns null when it is turned off or not set up. Tests pass an exporter that
-// keeps the spans in memory; without one they are sent to the server in the settings.
-export async function startTracing(env: Environment, exporter?: SpanExporter, runFacts?: RunFacts): Promise<RunTracing | null> {
-  const decision = readTracingSettings(env);
+// Starts tracing one run as readTracingSettings decided, or returns null when tracking is turned
+// off or not set up. Tests pass an exporter that keeps the spans in memory; without one they are
+// sent to the server in the settings.
+export async function startTracing(
+  decision: TracingDecision,
+  exporter?: SpanExporter,
+  runFacts?: RunFacts,
+): Promise<RunTracing | null> {
   if (decision.kind === 'off' || decision.kind === 'not-set-up') {
     return null;
   }

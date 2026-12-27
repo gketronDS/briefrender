@@ -6,7 +6,7 @@ import { runDirector } from '../../director/director-graph.ts';
 import { createFreeStandInGateway } from '../../director/free-stand-in.ts';
 import { defaultPlanSettings } from '../../director/plan-settings.ts';
 import { readInputDeck } from '../../director/testing/reference-runs.ts';
-import { flushTracing, startTracing } from '../langfuse-setup.ts';
+import { flushTracing, readTracingSettings, startTracing } from '../langfuse-setup.ts';
 import { MemoryTraceExporter } from './memory-trace-exporter.ts';
 
 // Answers a little later, as a real server does, so a too short time limit shows.
@@ -20,7 +20,7 @@ class SlowTraceExporter extends MemoryTraceExporter {
 
 const deck = await readInputDeck('charts');
 const exporter = new SlowTraceExporter();
-const tracing = await startTracing(process.env, exporter);
+const tracing = await startTracing(readTracingSettings(process.env, { kind: 'on' }), exporter);
 if (tracing === null) {
   throw new Error('this script must be started with tracing on');
 }

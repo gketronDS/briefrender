@@ -10,7 +10,7 @@ import { runDirector } from '../director/director-graph.ts';
 import { createFreeStandInGateway } from '../director/free-stand-in.ts';
 import { defaultPlanSettings } from '../director/plan-settings.ts';
 import { readInputDeck } from '../director/testing/reference-runs.ts';
-import { flushTracing, startTracing } from './langfuse-setup.ts';
+import { flushTracing, startTracing, readTracingSettings } from './langfuse-setup.ts';
 import { GatewayError } from './model-gateway.ts';
 import type { ModelGateway, TextRequest } from './model-gateway.ts';
 import { MemoryTraceExporter } from './testing/memory-trace-exporter.ts';
@@ -97,7 +97,7 @@ function watchedStandIn(misbehave: (request: TextRequest) => unknown = () => und
 async function sentJson(gateway: ModelGateway, contentSetting: Record<string, string> = {}) {
   const deck = await deckWithSecretWords();
   const exporter = new MemoryTraceExporter();
-  const tracing = await startTracing({ ...TRACED_ENV, ...contentSetting }, exporter, RUN_FACTS);
+  const tracing = await startTracing(readTracingSettings({ ...TRACED_ENV, ...contentSetting }, { kind: 'on' }), exporter, RUN_FACTS);
   assert.ok(tracing !== null);
   let failure: unknown = null;
   try {
