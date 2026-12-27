@@ -1,18 +1,16 @@
-// The `edit` command: changes plan.json in a job folder with no model call. It reads deck.json,
-// plan.json and the ops file, applies every op or none (apps/orchestrator/director/plan-edits.ts
-// holds the rules), and replaces plan.json. See docs/editing-a-plan.md.
+// The `edit` command: changes plan.json in a job folder with no model call. edit-folder.ts applies
+// every op of the ops file or none (apps/orchestrator/director/plan-edits.ts holds the rules);
+// this file reads the arguments and prints the outcome. See docs/editing-a-plan.md.
 import { parseArgs } from 'node:util';
 import type { Scene, VideoPlan } from '../../../packages/contracts/src/video-plan.ts';
-import { applyPlanEdits } from '../../orchestrator/director/plan-edits.ts';
 import type { PlanEditResult } from '../../orchestrator/director/plan-edits.ts';
 import { printableLine } from '../../../packages/contracts/src/printable-text.ts';
 import { planFingerprint } from '../../orchestrator/director/plan-fingerprint.ts';
 import type { CliIo } from './cli.ts';
 import { nextEditLine } from './edit-base.ts';
-import { planFileText, readDeckFile, readOpsFile, readPlanFile, replacePlanFile } from './edit-files.ts';
-import { editNotes } from './edit-notes.ts';
+import { readOpsFile } from './edit-files.ts';
+import { editFolder } from './edit-folder.ts';
 import { planJsonPath } from './plan-files.ts';
-import { withPlanLock } from './plan-lock.ts';
 
 export const EDIT_USAGE_LINE = 'Usage: npm run cli -- edit <folder> --ops <file.json> [--reassemble]';
 
@@ -99,52 +97,22 @@ export async function runEditCommand(argv: string[], io: CliIo, options: EditOpt
     io.stderr.write(`${EDIT_USAGE_LINE}\n`);
     return EXIT_USAGE;
   }
-  // Held from the first read to the rename, so no other edit can slip in between.
-  const locked = await withPlanLock(args.folder, () => editPlanFile(args, io, options));
-  if (!locked.ok) {
-    io.stderr.write(`${locked.issue.message}\n`);
+  const result = await editFolder({
+    folder: args.folder,
+    readEdits: () => readOpsFile(args.opsPath),
+    reassemble: args.reassemble,
+    beforeReplace: options.beforeReplace,
+  });
+  if (result.status === 'failed') {
+    io.stderr.write(`${result.issue.message}\n`);
     return EXIT_FAILED;
   }
-  return locked.value;
-}
-
-async function editPlanFile(args: EditArguments, io: CliIo, options: EditOptions): Promise<number> {
-  const deckRead = await readDeckFile(args.folder);
-  if (!deckRead.ok) {
-    io.stderr.write(`${deckRead.issue.message}\n`);
-    return EXIT_FAILED;
-  }
-  const planRead = await readPlanFile(args.folder);
-  if (!planRead.ok) {
-    io.stderr.write(`${planRead.issue.message}\n`);
-    return EXIT_FAILED;
-  }
-  const opsRead = await readOpsFile(args.opsPath);
-  if (!opsRead.ok) {
-    io.stderr.write(`${opsRead.issue.message}\n`);
-    return EXIT_FAILED;
-  }
-
-  const result = await applyPlanEdits(planRead.value, deckRead.value, opsRead.value, { reassemble: args.reassemble });
   if (result.status === 'refused') {
     io.stderr.write(refusalLines(result).map((line) => `${line}\n`).join(''));
     return EXIT_FAILED;
   }
-  const newFile = planFileText(result.plan);
-  if (!newFile.ok) {
-    io.stderr.write(`${newFile.issue.message}\n`);
-    return EXIT_FAILED;
-  }
-
-  await options.beforeReplace?.();
-  const issue = await replacePlanFile(args.folder, planRead.text, newFile.text);
-  if (issue !== null) {
-    io.stderr.write(`${issue.message}\n`);
-    return EXIT_FAILED;
-  }
-  io.stdout.write(summaryLines(planRead.value, result).map((line) => `${line}\n`).join(''));
+  io.stdout.write(summaryLines(result.before, result.edited).map((line) => `${line}\n`).join(''));
   io.stdout.write(`Wrote ${planJsonPath(args.folder)}\n`);
-  const notes = await editNotes(args.folder, planRead.value, result, { reassemble: args.reassemble });
-  io.stdout.write(notes.map((note) => `${note}\n`).join(''));
+  io.stdout.write(result.notes.map((note) => `${note}\n`).join(''));
   return EXIT_OK;
 }
