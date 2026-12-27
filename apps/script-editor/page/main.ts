@@ -8,7 +8,7 @@ import { makePlayer } from './player/player.ts';
 import { recordTakes } from './recording/record-takes.ts';
 import { makeTeleprompter } from './recording/teleprompter.ts';
 import { makeSceneList } from './scene-list.ts';
-import { checkScenes, clearTake, readScript, saveScenes, useTake } from './server-calls.ts';
+import { checkScenes, clearTake, isOfThisPage, readScript, readScriptSoon, saveScenes, useTake } from './server-calls.ts';
 import { makeVoicePanel } from './voice-panel.ts';
 
 const saveButton = findElement('save', HTMLButtonElement);
@@ -225,12 +225,11 @@ async function stopUsingRecording(scene_id: string): Promise<void> {
 
 // For a take that waits to be saved, so nothing is said at the top of the page.
 async function loadPlanForTake(): Promise<Refusal | null> {
-  const reply = await readScript();
+  const reply = await readScriptSoon();
   if (!reply.ok) {
     return reply;
   }
-  const isSameFolder = reply.view.folderName === currentView?.folderName;
-  if (!isSameFolder) {
+  if (!isOfThisPage(reply.view)) {
     return { ok: false, reason: 'refused', messages: ['The editor in the terminal now has another job folder, so the recording was not saved there. Download it, or start the editor with the earlier folder again.'] };
   }
   showView(reply.view);

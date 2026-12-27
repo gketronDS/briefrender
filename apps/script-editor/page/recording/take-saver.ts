@@ -1,7 +1,7 @@
 // Brings a recording to the server and puts it in use. Each step ends in an event of take-flow.ts;
 // nothing here is ever thrown away.
 import type { Refusal, ScriptView } from '../../script-types.ts';
-import { readTokenAgain, sendTake, useTake } from '../server-calls.ts';
+import { sendTake, useTake } from '../server-calls.ts';
 import type { FlowEvent, Problem, SavedTake, TakeEnd } from './take-flow.ts';
 import { saveProblem } from './take-sentences.ts';
 import type { TeleprompterScene } from './teleprompter-types.ts';
@@ -82,9 +82,8 @@ export function makeTakeSaver(host: TakeRecorderHost, happen: (event: FlowEvent)
     happen({ kind: 'used' });
   }
 
-  // The editor may have been started again meanwhile, and the plan may be another one.
+  // Null when nothing stands in the way of another try.
   async function prepareAgain(problem: Problem | null): Promise<Refusal | null> {
-    await readTokenAgain();
     return problem?.isConflict === true ? host.loadPlan() : null;
   }
 
