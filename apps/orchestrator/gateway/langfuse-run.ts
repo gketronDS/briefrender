@@ -4,12 +4,12 @@
 // Everything the tracing libraries could otherwise take from the environment, and that
 // decides where data goes, whether it is sent, how long the end of a run takes or what is
 // printed, is set here on purpose.
-import { LangfuseOtelSpanAttributes, LogLevel, configureGlobalLogger } from '@langfuse/core';
+import { LangfuseOtelSpanAttributes, LogLevel, configureGlobalLogger, setLangfuseTraceIdInBaggage } from '@langfuse/core';
 import { CallbackHandler } from '@langfuse/langchain';
 import { LangfuseSpanProcessor } from '@langfuse/otel';
 import { createObservationAttributes, setLangfuseTracerProvider } from '@langfuse/tracing';
-import { ROOT_CONTEXT, trace } from '@opentelemetry/api';
-import type { Context } from '@opentelemetry/api';
+import { ROOT_CONTEXT, TraceFlags, trace } from '@opentelemetry/api';
+import type { Context, SpanContext } from '@opentelemetry/api';
 import { defaultResource, resourceFromAttributes } from '@opentelemetry/resources';
 import { AlwaysOnSampler, NodeTracerProvider } from '@opentelemetry/sdk-trace-node';
 import type { ReadableSpan, Span, SpanExporter, SpanProcessor } from '@opentelemetry/sdk-trace-node';
@@ -20,7 +20,9 @@ import { CountingExporter, NotRecordedError, createLangfuseExporter } from './la
 import { OPT_OUT_HINT } from './langfuse-setup.ts';
 import type { LangfuseSettings } from './langfuse-setup.ts';
 import { GatewayError } from './model-gateway.ts';
-import type { ModelGateway } from './model-gateway.ts';
+import type { ModelGateway, PromptTemplateRef } from './model-gateway.ts';
+import { checkedOutcomeFacts, promptVersionFacts } from './outcome-facts.ts';
+import type { OutcomeFacts, OutcomeName } from './outcome-facts.ts';
 import { SPAN_ATTRIBUTE, withTracing } from './tracing.ts';
 
 // What the plan command needs to trace its run. The part in DirectorTracing is for
@@ -30,6 +32,10 @@ export interface RunTracing extends DirectorTracing {
   // content, and how to turn tracking off.
   startLine: string;
   traceGateway(gateway: ModelGateway): ModelGateway;
+  // What a later command needs to add to this run's trace; null before the graph has started.
+  planTrace(): PlanTrace | null;
+  // Adds one observation with numbers to the trace of an earlier plan run.
+  recordOutcome<Name extends OutcomeName>(plan: PlanTrace, name: Name, facts: OutcomeFacts<Name>): void;
 }
 
 // What Langfuse can filter whole runs by. Both are written on every span of the run, because
@@ -38,6 +44,14 @@ export interface RunFacts {
   environment: 'stand-in' | 'paid';
   // Groups the runs of one output folder; a random UUID.
   sessionId: string;
+}
+
+// Where a plan run's trace is, and what its later observations have in common with it.
+export interface PlanTrace extends RunFacts {
+  traceId: string;
+  rootSpanId: string;
+  // Each prompt the run used, once.
+  prompts: PromptTemplateRef[];
 }
 
 export interface LangfuseRun extends RunTracing {
@@ -64,6 +78,8 @@ const VARIABLES_WITHOUT_AN_OPTION = [
 
 // Names the spans made for model requests, which tells them apart from the step spans.
 const REQUEST_TRACER_NAME = 'briefrender-gateway';
+
+const OUTCOME_TRACER_NAME = 'briefrender-outcome';
 
 const HIDDEN_LANGGRAPH_TAG = 'langsmith:hidden';
 
@@ -136,8 +152,29 @@ export function startLangfuseRun(settings: LangfuseSettings, exporter?: SpanExpo
         includeContent: settings.includeContent,
         parentContext: () => runSpans.currentStepContext(),
       }),
+    planTrace: () => {
+      const { rootSpan } = runSpans;
+      if (rootSpan === null || runFacts === undefined) {
+        return null;
+      }
+      return { ...runFacts, traceId: rootSpan.traceId, rootSpanId: rootSpan.spanId, prompts: runSpans.usedPrompts() };
+    },
+    recordOutcome: (plan, name, facts) => {
+      const metadata = { ...checkedOutcomeFacts(name, facts), ...promptVersionFacts(plan.prompts) };
+      const attributes = createObservationAttributes('span', { metadata });
+      provider.getTracer(OUTCOME_TRACER_NAME).startSpan(name, { attributes }, contextOfPlanRun(plan)).end();
+    },
     finish,
   };
+}
+
+// The earlier run's root span as a parent, although that span ended in another process.
+function contextOfPlanRun(plan: PlanTrace): Context {
+  const parent = { traceId: plan.traceId, spanId: plan.rootSpanId, traceFlags: TraceFlags.SAMPLED, isRemote: true };
+  const context = trace.setSpanContext(ROOT_CONTEXT, parent);
+  // Langfuse's processor marks a span whose parent it has not seen as the root of the trace,
+  // unless the context says that the trace has one already.
+  return setLangfuseTraceIdInBaggage(context, plan.traceId);
 }
 
 // Calls `create` while the named environment variables are unset, then puts them back.
@@ -240,6 +277,10 @@ class RunSpanProcessor implements SpanProcessor {
   #openSpans = new Map<string, Span>();
   // How many spans have ended, and so should reach the server.
   endedCount = 0;
+  // The graph's own span: the first of the run, with no parent.
+  rootSpan: SpanContext | null = null;
+  // The version of each prompt the run used, by prompt id.
+  #promptVersions = new Map<string, string>();
   #sessionId: string | undefined;
 
   constructor(sessionId: string | undefined) {
@@ -254,13 +295,29 @@ class RunSpanProcessor implements SpanProcessor {
       span.setAttribute(LangfuseOtelSpanAttributes.TRACE_COMPAT_SESSION_ID, this.#sessionId);
     }
     this.#openSpans.set(span.spanContext().spanId, span);
+    if (span.parentSpanContext === undefined) {
+      this.rootSpan ??= span.spanContext();
+    }
   }
 
   onEnd(span: ReadableSpan): void {
     this.#openSpans.delete(span.spanContext().spanId);
     this.endedCount += 1;
     if (isRequestSpan(span)) {
+      this.#rememberPrompt(span);
       describeForLangfuse(span);
+    }
+  }
+
+  usedPrompts(): PromptTemplateRef[] {
+    return [...this.#promptVersions].map(([id, version]) => ({ id, version }));
+  }
+
+  #rememberPrompt(requestSpan: ReadableSpan): void {
+    const id = requestSpan.attributes[SPAN_ATTRIBUTE.promptId];
+    const version = requestSpan.attributes[SPAN_ATTRIBUTE.promptVersion];
+    if (typeof id === 'string' && typeof version === 'string') {
+      this.#promptVersions.set(id, version);
     }
   }
 
