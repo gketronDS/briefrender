@@ -38,7 +38,7 @@ export interface OpenedProject {
 
 export type OpenResult = { status: 'opened'; project: OpenedProject } | { status: 'refused'; refusal: ProjectRefusal };
 
-interface FileRow {
+export interface FileRow {
   path: string;
   key: string;
   sha256: string;
