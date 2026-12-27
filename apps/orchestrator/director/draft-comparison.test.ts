@@ -23,6 +23,10 @@ test('an untouched draft is kept whole, whatever its spacing', () => {
   assert.deepEqual(compare(DRAFT, [['a', '  One  is here.\nTwo is here! Three is here? '], ['b', 'Four is\there.']]), expected);
 });
 
+test('a letter with an accent is the same letter however it is stored', () => {
+  assert.equal(compare([['a', 'Caf\u00e9 is open.']], [['a', 'Cafe\u0301 is open.']]).kept_sentences, 1);
+});
+
 test('in each scene a new sentence rewrites a missing one; what is left over is removed or added', () => {
   const rewritten = compare(DRAFT, [['a', 'One is here. Two is there! Three is here?'], ['b', 'Four is here.']]);
   assert.deepEqual(rewritten, { draft_sentences: 4, kept_sentences: 3, rewritten_sentences: 1, removed_sentences: 0, added_sentences: 0, share_kept: 0.75, scenes: 2, scenes_touched: 1 });

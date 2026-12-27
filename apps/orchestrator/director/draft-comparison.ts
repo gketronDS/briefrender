@@ -32,9 +32,10 @@ export interface DraftComparison {
 
 const FINGERPRINT_HEX_DIGITS = 16;
 
-// Spacing does not count: it is not heard, and an editor may change it.
+// Spacing does not count, nor how an accent is stored (as part of the letter or after it): neither
+// is heard, and an editor may change both.
 function sentenceFingerprint(sentence: string): string {
-  const words = pythonSplitWhitespace(sentence).join(' ');
+  const words = pythonSplitWhitespace(sentence.normalize('NFC')).join(' ');
   return createHash('sha256').update(words).digest('hex').slice(0, FINGERPRINT_HEX_DIGITS);
 }
 
