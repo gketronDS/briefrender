@@ -1,7 +1,7 @@
 // Reads a job folder into what the page shows. It writes nothing. Every text from a file is made
 // printable here, except the narration and a drawn slide's words, which must stay as they are.
 import { basename } from 'node:path';
-import type { Deck } from '../../packages/contracts/src/deck.ts';
+import type { Deck, SourceUnit } from '../../packages/contracts/src/deck.ts';
 import { printableSentence, quoted } from '../../packages/contracts/src/printable-text.ts';
 import type { Scene, VideoPlan } from '../../packages/contracts/src/video-plan.ts';
 import { RENDER_FPS } from '../../packages/contracts/src/render-manifest.ts';
@@ -68,6 +68,19 @@ async function readCheck(plan: VideoPlan, deck: Deck): Promise<CheckViews> {
   );
   const lines = resultLines(scenes, summary).filter((line) => line !== '');
   return { lines, viewOf: (sceneId) => views.get(sceneId) ?? NOT_CHECKED };
+}
+
+// A brief's slide says which of its texts is the title. An uploaded deck does not: there it is the
+// first line of the slide's first text, which nearly always is the title.
+export function slideTitle(deck: Deck, unit: SourceUnit | undefined): string | null {
+  if (unit === undefined) {
+    return null;
+  }
+  const elements = unit.element_ids.flatMap((id) => (Object.hasOwn(deck.elements, id) ? [deck.elements[id]] : []));
+  const heading = elements.find((element) => element?.role === 'title' || element?.role === 'heading');
+  const firstLine = unit.text_context.split(/[\n\r\v]/).find((line) => line.trim() !== '');
+  const title = (heading?.text ?? firstLine ?? '').replace(/\s+/g, ' ').trim();
+  return title === '' ? null : printableSentence(title);
 }
 
 function lengthOf(scene: Scene, clip: SceneClip | undefined): SceneView['length'] {
@@ -153,6 +166,7 @@ export async function readScriptView(folder: string, files: JobFileList, setup: 
     scenes.push({
       id: scene.id,
       shownId: printableSentence(scene.id),
+      title: slideTitle(deck, unit),
       slide: slideOf(scene, unit),
       slideText: printableSentence((unit?.text_context ?? '').replace(/\s+/g, ' ').trim()),
       narration: scene.narration.text,

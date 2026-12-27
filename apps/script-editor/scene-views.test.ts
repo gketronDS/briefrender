@@ -1,9 +1,11 @@
 // Small rules of what a scene shows: links, and the words of the fact check.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { parseDeck } from '../../packages/contracts/src/deck.ts';
 import type { SceneCheck } from '../cli/src/check-summary.ts';
 import { sceneCheckView } from './scene-check.ts';
 import { describeFactSource, webAddress } from './scene-sources.ts';
+import { slideTitle } from './script-view.ts';
 
 test('only a plain http or https address becomes a link', () => {
   assert.equal(webAddress('https://example.com/report?q=1'), 'https://example.com/report?q=1');
@@ -57,4 +59,15 @@ test('unsupported sentences and unstated facts are listed', () => {
 
 test('evidence that is not the deck’s is a problem, whatever the comparison found', () => {
   assert.equal(sceneCheckView({ ...base, isCompared: true }, emptyReport, true).result, 'problem');
+});
+
+test('the title of a scene is the heading of its slide, or else the first line of its text', () => {
+  const element = (id: string, role: string | undefined, text: string) => ({ id, role, text, kind: 'text', bbox: { x: 0, y: 0, w: 1, h: 1 }, content_hash: '' });
+  const texts = [element('kicker', 'kicker', 'Delivered'), element('heading', 'heading', 'What\n changed'), element('body', undefined, 'Other')];
+  const deck = parseDeck({ id: 'd', source: {}, units: [], elements: Object.fromEntries(texts.map((one) => [one.id, one])) });
+  const titleOf = (elementIds: string[], textContext: string) => slideTitle(deck, { id: 'u', index: 1, kind: 'slide', background: null, speaker_notes: '', element_ids: elementIds, text_context: textContext });
+  assert.equal(titleOf(['kicker', 'heading'], 'Delivered\nWhat changed'), 'What changed');
+  assert.equal(titleOf(['body', 'gone'], ' \n Our  plan\u202e\nOther'), 'Our plan\\u202e', 'an uploaded deck; unsafe characters are written out');
+  assert.equal(titleOf([], ' \n'), null);
+  assert.equal(slideTitle(deck, undefined), null);
 });
