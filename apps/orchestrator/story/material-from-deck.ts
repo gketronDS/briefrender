@@ -14,6 +14,9 @@ const HEADING_ROLES: readonly (string | undefined)[] = ['title', 'heading'];
 const SHA256 = /^[0-9a-f]{64}$/;
 const HAS_WORD_OR_NUMBER = /[\p{L}\p{N}]/u;
 const MAX_HEADING_CHARACTERS = 200;
+// "Results" says nothing alone. "Revenue grew 12%" does, and on many slides only the title says it.
+const MIN_WORDS_OF_A_CLAIM = 4;
+const MIN_WORDS_WITH_A_NUMBER = 2;
 
 interface Piece {
   kind: Passage['kind'];
@@ -67,12 +70,18 @@ function unitPassages(unit: SourceUnit, elements: VisualElement[], filename: str
   const headings = elements.filter((element) => HEADING_ROLES.includes(element.role));
   const section = headings.map((element) => oneLine(element.text ?? '')).filter((heading) => heading !== '');
   const content = elements.filter((element) => !headings.includes(element));
+  const headingPieces = section.filter(saysSomething).flatMap((heading) => textPieces('text', heading));
   const pieces = content.flatMap((element) => elementPieces(element, unit));
   // What a presenter says is part of a slide deck. The notes of other files are the reader's own.
   const notes = unit.kind === 'slide' ? textPieces('text', unit.speaker_notes) : [];
   const place = `${PLACE_OF_UNIT[unit.kind] ?? 'slide'} ${numberOfUnit(unit, elements)}`;
   const passageOf = (piece: Piece, locator: string) => ({ ...piece, section, source: { kind: 'document' as const, name: filename, locator } });
-  return [...pieces.map((piece) => passageOf(piece, place)), ...notes.map((piece) => passageOf(piece, `${place}, notes`))];
+  return [...[...headingPieces, ...pieces].map((piece) => passageOf(piece, place)), ...notes.map((piece) => passageOf(piece, `${place}, notes`))];
+}
+
+function saysSomething(heading: string): boolean {
+  const words = heading.split(' ').filter((word) => /\p{L}/u.test(word)).length;
+  return words >= (/\d/.test(heading) ? MIN_WORDS_WITH_A_NUMBER : MIN_WORDS_OF_A_CLAIM);
 }
 
 // One notebook cell can make several parts, so a part's own number is not the cell's.
