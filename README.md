@@ -39,9 +39,9 @@ You need Node 22.18+ (run `npm ci` once). For the slide pictures you also need L
 npm run cli -- decompose path/to/deck.pptx --out path/to/output-folder [--skip-slide-images]
 ```
 
-The output folder holds `deck.json` and an `assets/` folder with the pictures taken out of the deck and one 1920-pixel-wide PNG per slide. Files are named by their content, so slides that look exactly alike share one picture file. A deck that cannot be read leaves no output folder behind. Running again into the same folder overwrites `deck.json` and keeps the pictures from earlier runs.
+The output folder holds `deck.json` and an `assets/` folder with the pictures taken out of the deck and one 1920-pixel-wide PNG per slide. Files are named by their content, so slides that look exactly alike share one picture file. A deck that cannot be read leaves no output folder behind (a folder that already existed keeps what it held, including an earlier `deck.json`). Running again into the same folder overwrites `deck.json` and keeps the pictures from earlier runs.
 
-The command exits with 0 when it wrote the output, 1 when the deck or the output could not be read or written, and 2 for bad usage or a file that is not a `.pptx`.
+The command exits with 0 when it wrote the output, 1 when the deck or the output could not be read or written, and 2 for bad usage or a file that is not recognised as a `.pptx` (for example a PDF). A damaged zip named `.pptx` exits with 1.
 
 The command prints three lines. The first says how many slides and elements it found, the second where it wrote `deck.json`, and the third is one of:
 
@@ -58,11 +58,11 @@ Skipped 1 shape:
   slide 2 shape 1: ink (p:contentPart) is not supported
 ```
 
-The other shapes keep their ids (`el_<slide>_<shape number>`) and their order. These problems still refuse the whole deck, with exit code 1: a file that is not a zip or is damaged, a deck or part that is too large (including a chart, or the deck's charts together, with more than 1,048,576 data points), a part that cannot be parsed, a slide with no shape list, a presentation with no readable slides, and unreadable speaker notes.
+The other shapes keep their ids (`el_<slide>_<shape number>`) and their order. These problems still refuse the whole deck, with exit code 1: a file that is not a zip or is damaged, a deck or part that is too large (including a chart, or the deck's charts together, with more than 1,048,576 data points), a presentation, slide or notes part that cannot be parsed, a slide with no shape list, a presentation with no readable slides, and unreadable speaker notes. A chart part, or the slide layout or master that a placeholder takes its position from, that cannot be parsed or is missing does not refuse the deck: the shapes that need it are skipped, one record each.
 
 ### Only use it on decks you trust, for now
 
-Nothing named inside the deck reaches a command line, but LibreOffice opens the deck as it is. A deck's own content, such as a picture linked to a file instead of embedded, can make LibreOffice read local files from this machine into the slide pictures, and possibly reach the network. LibreOffice is started with links to outside content blocked, which narrows this but does not remove it. This step is not a sandbox; putting one around LibreOffice belongs to a later step.
+Nothing named inside the deck reaches a command line, but LibreOffice opens the deck as it is. A deck's own content, such as a picture linked to a file instead of embedded, can make LibreOffice read local files from this machine into the slide pictures, and possibly reach the network. LibreOffice is started with links to outside content blocked and macros turned off, which narrows this but does not remove it. LibreOffice and pdftoppm get only `PATH` and a home folder of their own, not the environment the command was started with, so a key in that environment does not reach them. Text from the deck that the command prints (skip reasons, refusal messages) has its control characters shown as `\u{..}`, so a deck cannot colour the terminal or add lines of its own. This step is not a sandbox; putting one around LibreOffice belongs to a later step.
 
 ### Checks
 

@@ -108,8 +108,11 @@ These are the places where the TypeScript decomposer does not do what the refere
   absent when nothing was skipped, so the four reference decks still compare equal. A skipped shape
   keeps its place in the numbering, so the ids and `z_order` of the other shapes do not change. Its
   text still goes into `text_context`, as in the reference, and it adds no picture file and no chart
-  data points. Still refused: `too_large`, a bad zip, a bad XML part, a bad presentation or slide,
-  and bad notes.
+  data points. A part read while one shape is mapped counts too: a chart part, or the slide layout
+  or master that a placeholder takes its position from, that cannot be parsed (`invalid_xml`) or is
+  missing (`missing_part`) skips each shape that needs it, one record per shape. Still refused:
+  `too_large`, a bad zip, a presentation, slide or notes part that cannot be parsed, a slide with no
+  shape list, a presentation with no readable slides, and bad notes.
 
 - A text run with no `a:t` reads as empty text, where the reference fails the deck.
 - A chart that declares more than 1,048,576 data points is refused with `too_large`, where
@@ -144,12 +147,16 @@ These are the places where the TypeScript decomposer does not do what the refere
 - A `Relationship` with no `Id`, `Type` or `Target`, or a relationships part whose root has the
   wrong name: the reference refuses the deck, this code reads it.
 - A part written in UTF-16: the reference reads it, this code refuses it.
-- A DOCTYPE after the first 2,048 bytes of a part, and a backslash in a zip entry name: this code
-  refuses both, where the reference reads both (checked by running both readers).
+- A DOCTYPE after the first 2,048 bytes of a part, and a backslash in a zip entry name: the
+  reference reads both (checked by running both readers). This code refuses the deck for a backslash
+  in a name. It treats a late DOCTYPE as XML that cannot be parsed: in a presentation, slide or notes
+  part that refuses the deck; in a chart, layout or master part it skips the shapes that need it.
 - An XML part larger than 16 MB is refused with `too_large` before it is parsed; the reference has
   no such limit.
 - LibreOffice is started with links to content outside the deck blocked
-  (`BlockUntrustedRefererLinks`), where the reference starts it with its defaults.
+  (`BlockUntrustedRefererLinks`) and macros off (`MacroSecurityLevel` 3, `DisableMacrosExecution`),
+  where the reference starts it with its defaults. LibreOffice and pdftoppm get only `PATH` and a
+  `HOME` inside the run's work folder, where the reference passes them its whole environment.
 - Whole numbers in `deck.json` are written as `25` where the reference writes `25.0`; they are
   equal as JSON numbers.
 
@@ -166,6 +173,10 @@ These are the places where the TypeScript decomposer does not do what the refere
 - LibreOffice and pdftoppm each have a 120-second timeout, whatever the number of slides. It stops
   the launcher that was started, which stopped the real process in every trial, but it is not a
   hard bound.
+- `deck.json` is written in place, so a run stopped while writing it leaves a cut-off file. (The
+  pictures are written to a temporary name first and then renamed.)
+- There is no cap on the number of slides, on the size of the deck file the command reads, or on
+  the size of the pictures LibreOffice decodes; see the first limit above.
 - An interrupted run leaves its temporary work folder, with a copy of the deck, in the system
   temporary folder.
 - Only these four fixture decks, made with python-pptx, are compared in the repository; no deck

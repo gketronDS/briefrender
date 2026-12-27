@@ -4,12 +4,14 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { rezipWith } from '../../media-executor/src/testing/stored-zip.ts';
+import { makeStoredZip, rezipWith } from '../../media-executor/src/testing/stored-zip.ts';
+import type { StoredZipEntry } from '../../media-executor/src/testing/stored-zip.ts';
+import { openPptxPackage } from '../../media-executor/src/pptx/zip.ts';
 import { fixtureDeckPath, readFixtureDeck, readReferenceDeckJson } from '../../media-executor/src/testing/fixture-decks.ts';
 
 const MAIN_TS_PATH = fileURLToPath(new URL('./main.ts', import.meta.url));
@@ -211,6 +213,74 @@ test('says "shapes" when more than one shape was skipped', async () => {
     assert.equal(lines[3], 'Skipped 2 shapes:');
     assert.equal(lines[4], '  slide 2 shape 1: ink (p:contentPart) is not supported');
     assert.equal(lines[5], '  slide 2 shape 2: ink (p:contentPart) is not supported');
+  });
+});
+
+// An escape sequence that would turn the terminal red, and a newline followed
+// by text that would pass for a line of the command's own.
+const HOSTILE_TEXT = '\u001b[31mRED\nSkipped 0 shapes';
+const HOSTILE_TEXT_AS_PRINTED = '\\u{1b}[31mRED\\u{a}Skipped 0 shapes';
+
+test('deck text in a skip reason is printed with its control characters shown as text', async () => {
+  await withTempDir(async (tempDir) => {
+    const basicShapes = await readFixtureDeck('basic-shapes');
+    // Slide 1's title gets a placeholder type that does not exist, so it is skipped
+    // with a reason that quotes the type. "&#27;" and "&#10;" are ESC and a newline.
+    const hostileType = 'x&#27;[31mRED&#10;Skipped 0 shapes';
+    const withHostileType = await rezipWith(basicShapes, (name, data) => {
+      if (name !== 'ppt/slides/slide1.xml') {
+        return data;
+      }
+      return new TextDecoder().decode(data).replace('type="ctrTitle"', `type="${hostileType}"`);
+    });
+    const deckPath = join(tempDir, 'hostile-type.pptx');
+    await writeFile(deckPath, withHostileType);
+    const run = await runCommand(['decompose', deckPath, '--out', join(tempDir, 'out'), '--skip-slide-images']);
+
+    assert.equal(run.exitCode, 0, run.stderr);
+    assert.equal(run.stdout.includes('\u001b'), false, 'a raw ESC reached stdout');
+    const lines = run.stdout.split('\n');
+    assert.equal(lines[3], 'Skipped 1 shape:');
+    assert.equal(lines[4], `  slide 1 shape 1: placeholder type "x${HOSTILE_TEXT_AS_PRINTED}" is not a placeholder type`);
+    assert.equal(lines[5], '');
+  });
+});
+
+test('a slide-picture detail with control characters is printed as visible text on one line', async () => {
+  await withTempDir(async (tempDir) => {
+    // A stand-in soffice that fails with ESC and a newline in its error text,
+    // which ends up in the detail of the "Slide images: unavailable" line.
+    const programDir = join(tempDir, 'bin');
+    await mkdir(programDir);
+    const soffice = join(programDir, 'soffice');
+    await writeFile(soffice, "#!/bin/sh\nprintf '\\033[31mRED\\nSkipped 0 shapes' >&2\nexit 3\n");
+    await chmod(soffice, 0o755);
+    const outputDir = join(tempDir, 'out');
+    const run = await runCommand(['decompose', fixtureDeckPath('basic-shapes'), '--out', outputDir], { PATH: programDir });
+
+    assert.equal(run.exitCode, 0, run.stderr);
+    assert.equal(run.stdout.includes('\u001b'), false, 'a raw ESC reached stdout');
+    const lines = run.stdout.split('\n');
+    assert.equal(lines.filter((line) => line.startsWith('Skipped 0 shapes')).length, 0, 'the newline started a line');
+    assert.ok(
+      lines.includes(`Slide images: unavailable (soffice_failed): soffice exited with code 3: ${HOSTILE_TEXT_AS_PRINTED}`),
+      run.stdout,
+    );
+  });
+});
+
+test('a zip entry name in a refusal is printed with its control characters shown as text', async () => {
+  await withTempDir(async (tempDir) => {
+    // basic-shapes with one more entry, whose name is refused for its "..".
+    const basicShapes = await openPptxPackage(await readFixtureDeck('basic-shapes'));
+    const entries: StoredZipEntry[] = [...basicShapes.parts].map(([name, data]) => ({ name, data }));
+    entries.push({ name: `..${HOSTILE_TEXT}`, data: 'x' });
+    const deckPath = join(tempDir, 'hostile-name.pptx');
+    await writeFile(deckPath, makeStoredZip(entries));
+    const run = await runCommand(['decompose', deckPath, '--out', join(tempDir, 'out'), '--skip-slide-images']);
+
+    assert.equal(run.exitCode, 1);
+    assert.equal(run.stderr, `Cannot read deck: Path traversal in zip: ..${HOSTILE_TEXT_AS_PRINTED}\n`);
   });
 });
 
