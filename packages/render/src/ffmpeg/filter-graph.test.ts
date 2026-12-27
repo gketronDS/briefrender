@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { sampleRenderManifest } from '../../../contracts/src/testing/sample-render-manifest.ts';
 import type { RenderManifest } from '../../../contracts/src/render-manifest.ts';
+import { CAPTION_STYLE } from '../captions.ts';
 import { buildFfmpegInvocation, buildFilterGraph, formatNumber, graphFileOptionFor } from './filter-graph.ts';
 import type { InvocationPaths } from './filter-graph.ts';
 import { lowerManifest } from './lower.ts';
@@ -31,7 +32,8 @@ function oneStillScene(): RenderManifest {
 test('a one-scene still plan gives exactly this graph', () => {
   const plan = lowerManifest(oneStillScene(), OUTPUT_SIZES['720p']);
   const expected =
-    '[0:v]scale=1280:720:flags=bicubic,pad=1280:720:0:0:color=0x1a1a2e,setsar=1,format=yuv420p,loop=loop=1:size=1:start=0,' +
+    '[0:v]scale=1280:720:flags=bicubic,format=gbrp,pad=1280:720:0:0:color=0x1a1a2e,setsar=1,' +
+    'scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709,loop=loop=1:size=1:start=0,' +
     "perspective=x0='0':y0='0':x1='1280':y1='0':x2='0':y2='720':x3='1280':y3='720':sense=source:eval=frame," +
     "settb=1/30,setpts='if(eq(N,1),30,N+0)',fps=30,trim=end_frame=30[s0];" +
     '[s0]concat=n=1:v=1:a=0,settb=1/30,setpts=N[video]';
@@ -94,6 +96,19 @@ test('text files and the graph are returned as files', () => {
     { path: '/work/text/cue-0002-2.txt', content: '"quoted" {braces}' },
     { path: '/work/graph.txt', content: invocation.filterGraph },
   ]);
+});
+
+// drawbox and drawtext turn a colour into YUV with the SD rule. Black, white and grays are the
+// same under both rules; any other colour would come out shifted.
+test('everything drawn over the video is black, white or gray', () => {
+  const manifest = sampleRenderManifest();
+  manifest.captions.style = { ...CAPTION_STYLE };
+  manifest.watermark = { text: 'Made here', width_em: 6, font_size: 1 / 45, padding_em: 0.3, text_opacity: 0.8, band_opacity: 0.4 };
+  const plan = lowerManifest(manifest, OUTPUT_SIZES['720p']);
+  assert.equal(plan.overlays.length, 7);
+  for (const overlay of plan.overlays) {
+    assert.match(overlay.color, /^0x([0-9a-f]{2})\1\1$/);
+  }
 });
 
 test('no manifest text reaches the graph or the arguments', () => {

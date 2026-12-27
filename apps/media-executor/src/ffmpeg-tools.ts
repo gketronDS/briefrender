@@ -150,10 +150,25 @@ export interface VideoProbe {
   // Counted by decoding (-count_frames), not read from the header.
   frames: number;
   durationSeconds: number;
+  // The colour rule the file is tagged with: range, matrix, primaries, transfer. A missing tag
+  // is 'unknown', and a player then guesses.
+  colour: string;
+}
+
+interface ProbeColourJson {
+  color_range?: string;
+  color_space?: string;
+  color_primaries?: string;
+  color_transfer?: string;
+}
+
+function describeColour(stream: ProbeColourJson): string {
+  const tags = [stream.color_range, stream.color_space, stream.color_primaries, stream.color_transfer];
+  return tags.map((tag) => tag ?? 'unknown').join(' ');
 }
 
 interface ProbeJson {
-  streams?: { codec_name?: string; width?: number; height?: number; pix_fmt?: string; r_frame_rate?: string; nb_read_frames?: string }[];
+  streams?: ({ codec_name?: string; width?: number; height?: number; pix_fmt?: string; r_frame_rate?: string; nb_read_frames?: string } & ProbeColourJson)[];
   format?: { duration?: string };
 }
 
@@ -169,7 +184,7 @@ export async function probeVideo(
     '-select_streams',
     'v:0',
     '-show_entries',
-    'stream=codec_name,width,height,pix_fmt,r_frame_rate,nb_read_frames:format=duration',
+    'stream=codec_name,width,height,pix_fmt,r_frame_rate,nb_read_frames,color_range,color_space,color_primaries,color_transfer:format=duration',
     '-of',
     'json',
     `file:${videoPath}`,
@@ -196,6 +211,7 @@ export async function probeVideo(
     frameRate: stream.r_frame_rate ?? '',
     frames: Number(stream.nb_read_frames ?? 0),
     durationSeconds: Number(parsed.format?.duration ?? 0),
+    colour: describeColour(stream),
   };
   return { status: 'probed', probe };
 }

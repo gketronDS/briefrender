@@ -35,6 +35,7 @@ export const REQUIRED_FILTERS: readonly string[] = [
   'pad',
   'setsar',
   'format',
+  'setparams',
   'perspective',
   'loop',
   'settb',

@@ -121,6 +121,7 @@ function describeMismatch(probe: VideoProbe, manifest: RenderManifest, size: { w
     [probe.pixelFormat, 'yuv420p'],
     [probe.frameRate, '30/1'],
     [`${probe.frames} frames`, `${manifest.total_frames} frames`],
+    [`the colour tags ${probe.colour}`, 'the colour tags tv bt709 bt709 bt709'],
   ];
   const mismatch = checks.find(([actual, expected]) => actual !== expected);
   if (mismatch === undefined) {

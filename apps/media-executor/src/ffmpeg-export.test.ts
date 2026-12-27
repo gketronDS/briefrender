@@ -1,6 +1,7 @@
 // Real exports of a small marker job at 720p, with and without burned-in captions, and the
 // ways an export can fail. Needs FFmpeg; says so plainly when it is absent (D21).
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { cp, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -14,7 +15,7 @@ import type { ExportOptions, ExportRequest, ExportResult } from './ffmpeg-export
 import { runNativeProgram } from './native-program.ts';
 import { writeFakeFfmpeg } from './testing/fake-ffmpeg.ts';
 import { compileMarkerJob, MARKER_PICTURE_16X9, MARKER_PICTURE_4X3, writeMarkerJob } from './testing/marker-job.ts';
-import { assertFfmpegInstalled, decodeGrayFrames, markerEdgeError } from './testing/markers.ts';
+import { assertFfmpegInstalled, decodeGrayFrames, decodeRgbFrame, markerEdgeError, writeColourPicture } from './testing/markers.ts';
 
 await assertFfmpegInstalled();
 
@@ -56,7 +57,7 @@ async function listing(folder: string): Promise<string[]> {
 }
 
 test('the exported video has the planned frames, size, rate, codec and pixel format', async () => {
-  assert.deepStrictEqual(captioned.probe, { codec: 'h264', width: 1280, height: 720, pixelFormat: 'yuv420p', frameRate: '30/1', frames: 240, durationSeconds: 8 });
+  assert.deepStrictEqual(captioned.probe, { codec: 'h264', width: 1280, height: 720, pixelFormat: 'yuv420p', frameRate: '30/1', frames: 240, durationSeconds: 8, colour: 'tv bt709 bt709 bt709' });
   // +faststart: the index (moov) comes before the media data (mdat).
   const bytes = await readFile(captioned.videoPath);
   const moovAt = bytes.indexOf('moov');
@@ -74,6 +75,56 @@ test('exported frames show the markers where frameAt says, within 2 pixels', asy
     assert.ok(measured.markersMeasured >= 1, `frame ${frameNumber}: no marker measured`);
     assert.ok(measured.maxErrorPx <= 2, `frame ${frameNumber}: edge error ${measured.maxErrorPx} px`);
   }
+});
+
+// Swaps a picture for one of a single colour, and pins the new file in the manifest.
+async function useColourPicture(folder: string, manifest: RenderManifest, path: string, colour: string): Promise<void> {
+  for (const scene of manifest.scenes) {
+    if (scene.picture.path === path) {
+      await writeColourPicture(join(folder, path), scene.picture.width_px, scene.picture.height_px, colour);
+      scene.picture.sha256 = createHash('sha256').update(await readFile(join(folder, path))).digest('hex');
+    }
+  }
+}
+
+function assertColour(rgb: Uint8Array, x: number, y: number, expected: [number, number, number], what: string): void {
+  const start = (y * SIZE.width + x) * 3;
+  const actual = [...rgb.subarray(start, start + 3)];
+  // Video keeps fewer steps than RGB and x264 rounds, so a colour can come back 3 off.
+  const isClose = expected.every((value, index) => Math.abs(value - (actual[index] ?? -100)) <= 3);
+  assert.ok(isClose, `${what}: ${actual.join(',')}, expected ${expected.join(',')}`);
+}
+
+test('slide, canvas, caption band and text come back in the colours they were given', async () => {
+  const folder = await copyOfJob();
+  const manifest = structuredClone(captionedManifest);
+  await useColourPicture(folder, manifest, MARKER_PICTURE_16X9, '0x00a050');
+  await useColourPicture(folder, manifest, MARKER_PICTURE_4X3, '0xc82832');
+  const result = await exported(await exportVideo(request(folder, manifest)));
+
+  // Frame 0: the green 16:9 slide, with the caption on its black band at 75 %.
+  const first = await decodeRgbFrame(result.videoPath, 0);
+  assertColour(first, 640, 200, [0, 160, 80], 'the green slide');
+  const caption = frameAt(manifest, 0).caption;
+  assert.ok(caption !== null);
+  const bandLeft = Math.round(caption.band.x * SIZE.width);
+  const bandMiddle = Math.round((caption.band.y + caption.band.h / 2) * SIZE.height);
+  // A quarter of the slide's brightness (that of 0,40,20). It is gray, not dark green: drawbox
+  // blends the colour of a yuv420p picture four times (README, known limits).
+  assertColour(first, bandLeft + 6, bandMiddle, [30, 30, 30], 'the band over the green slide');
+  // The brightest pixel of the caption's area is the inside of a white letter.
+  let brightest = 0;
+  const areaStart = (bandMiddle - 10) * SIZE.width * 3;
+  const areaEnd = (bandMiddle + 10) * SIZE.width * 3;
+  for (let index = areaStart; index < areaEnd; index += 3) {
+    brightest = Math.max(brightest, Math.min(first[index] ?? 0, first[index + 1] ?? 0, first[index + 2] ?? 0));
+  }
+  assert.ok(brightest >= 245, `the brightest caption pixel is ${brightest}`);
+
+  // Frame 230: the red 4:3 slide in the middle of the canvas colour (#1a1a2e).
+  const last = await decodeRgbFrame(result.videoPath, 230);
+  assertColour(last, 640, 360, [200, 40, 50], 'the red slide');
+  assertColour(last, 60, 360, [26, 26, 46], 'the canvas');
 });
 
 // One scene of 200 camera steps of 3 frames (a still, then a move to the next view), then a scene

@@ -22,12 +22,19 @@ function sceneLabel(sceneIndex: number): string {
   return `[s${sceneIndex}]`;
 }
 
-// Fit the picture onto the canvas once.
+// The HD colour rule (bt709) in the usual limited range. FFmpeg would otherwise convert the
+// picture with the SD rule, while a player reads an HD video with the HD one: green 0,160,80
+// came back as 0,137,77. `setparams` writes the rule on the frames, and x264 writes it in the file.
+const TO_VIDEO_COLOURS =
+  'scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709';
+
+// Fit the picture onto the canvas once. This is done in RGB (gbrp), so that the canvas colour is
+// converted by the same rule as the picture: `pad` has a rule of its own for video colours.
 function fitFilters(scene: SceneSteps, plan: FfmpegRunPlan): string {
   const fit = scene.fit;
   const scale = `scale=${fit.width}:${fit.height}:flags=bicubic`;
   const pad = `pad=${plan.width}:${plan.height}:${fit.x}:${fit.y}:color=${plan.canvasColor}`;
-  return `${scale},${pad},setsar=1,format=yuv420p`;
+  return `${scale},format=gbrp,${pad},setsar=1,${TO_VIDEO_COLOURS}`;
 }
 
 // A scene's steps share one `perspective` filter. Each `perspective` keeps a table of 8 bytes

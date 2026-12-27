@@ -208,7 +208,7 @@ test('the report records the encoder the export used', () => {
     videoPath: 'video.mp4',
     encoder,
     build: { version: '6.1.1', configuration: '--enable-libx264' },
-    probe: { codec: 'h264', width: 1280, height: 720, pixelFormat: 'yuv420p', frameRate: '30/1', frames: 240, durationSeconds: 8 },
+    probe: { codec: 'h264', width: 1280, height: 720, pixelFormat: 'yuv420p', frameRate: '30/1', frames: 240, durationSeconds: 8, colour: 'tv bt709 bt709 bt709' },
     fileSizeBytes: 1000,
     wallClockMs: 1500,
   };
