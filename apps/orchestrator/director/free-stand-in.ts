@@ -7,6 +7,7 @@ import { loadCaptionFontMetrics, uncoveredCharacters } from '../../../packages/r
 import type { FontMetrics } from '../../../packages/render/src/font-metrics.ts';
 import { ZERO_USAGE } from '../gateway/model-gateway.ts';
 import type { JsonRequest, ModelGateway, ModelReply, TextRequest } from '../gateway/model-gateway.ts';
+import { NARRATION_PROMPT_TEMPLATE } from './narrate.ts';
 import type { NarrationReply } from './narrate.ts';
 import type { OutlineReply } from './outline.ts';
 import { pythonSplitWhitespace } from './python-text.ts';
@@ -31,8 +32,11 @@ const UNIT_TAG = /<unit id="([A-Za-z0-9_.:-]+)"/g;
 const EVIDENCE_BLOCK = /\n<evidence>\n([\s\S]*?)\n<\/evidence>\n/;
 // One evidence line: `- [id] "text"`. The text is one line (evidenceLineText).
 const EVIDENCE_LINE = /^- \[([A-Za-z0-9_.:-]+)\] "(.*)"$/;
-// The word budget sentence of the narration prompt.
-const WORD_BUDGET = /Aim for at most (\d+) words/;
+// The words around the word budget on its line of the narration prompt. Read from the template,
+// so the stand-in still finds the budget after the prompt's words change.
+const WORD_BUDGET_FIELD = '{word_budget}';
+const WORD_BUDGET_LINE = NARRATION_PROMPT_TEMPLATE.split('\n').find((line) => line.includes(WORD_BUDGET_FIELD)) ?? '';
+const [BEFORE_WORD_BUDGET = '', AFTER_WORD_BUDGET = ''] = WORD_BUDGET_LINE.split(WORD_BUDGET_FIELD);
 
 interface EvidenceLine {
   id: string;
@@ -63,8 +67,14 @@ function evidenceLinesInPrompt(prompt: string): EvidenceLine[] {
 }
 
 function wordBudgetInPrompt(prompt: string): number {
-  const match = WORD_BUDGET.exec(prompt);
-  return match === null ? 0 : Number(match[1]);
+  const budgetLine = prompt
+    .split('\n')
+    .find((line) => line.startsWith(BEFORE_WORD_BUDGET) && line.endsWith(AFTER_WORD_BUDGET));
+  if (budgetLine === undefined) {
+    return 0;
+  }
+  const budgetText = budgetLine.slice(BEFORE_WORD_BUDGET.length, budgetLine.length - AFTER_WORD_BUDGET.length);
+  return Number(budgetText);
 }
 
 // The text without the characters the caption font cannot draw, because `render` refuses a
