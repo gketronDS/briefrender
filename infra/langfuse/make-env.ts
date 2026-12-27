@@ -10,7 +10,7 @@
 // would lock the server out of its own data. That is why a file is never overwritten.
 import { randomBytes, randomUUID } from 'node:crypto';
 import { existsSync, realpathSync } from 'node:fs';
-import { writeFile } from 'node:fs/promises';
+import { rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 
 const SERVER_FILE = '.env';
@@ -27,6 +27,22 @@ function randomSecret(): string {
 function envText(comment: string, values: Record<string, string>): string {
   const lines = Object.entries(values).map(([name, value]) => `${name}=${value}`);
   return [`# ${comment}`, ...lines, ''].join('\n');
+}
+
+async function writeNewFile(path: string, text: string): Promise<void> {
+  try {
+    // 'wx' fails if the file has appeared since makeEnvFiles looked; 0o600 lets only its
+    // owner read it (Windows ignores the mode).
+    await writeFile(path, text, { flag: 'wx', mode: 0o600 });
+  } catch (error) {
+    // Half a file, from a full disk, would stop every later run. One that somebody else
+    // made is left alone.
+    const isSomebodyElses = error instanceof Error && 'code' in error && error.code === 'EEXIST';
+    if (!isSomebodyElses) {
+      await rm(path, { force: true });
+    }
+    throw error;
+  }
 }
 
 export async function makeEnvFiles(folder: string): Promise<'written' | 'exists'> {
@@ -59,11 +75,14 @@ export async function makeEnvFiles(folder: string): Promise<'written' | 'exists'
     LANGFUSE_SECRET_KEY: secretKey,
   };
 
-  // 'wx' fails if the file has appeared since the check above; 0o600 lets only its owner
-  // read it (Windows ignores the mode).
-  const onlyNewAndPrivate = { flag: 'wx', mode: 0o600 };
-  await writeFile(serverPath, envText('Passwords of the Langfuse server. Keep this file to yourself.', serverValues), onlyNewAndPrivate);
-  await writeFile(cliPath, envText('Lets the plan command send its traces. Keep this file to yourself.', cliValues), onlyNewAndPrivate);
+  await writeNewFile(serverPath, envText('Passwords of the Langfuse server. Keep this file to yourself.', serverValues));
+  try {
+    await writeNewFile(cliPath, envText('Lets the plan command send its traces. Keep this file to yourself.', cliValues));
+  } catch (error) {
+    // Without its partner the first file is of no use, and would stop the next try.
+    await rm(serverPath);
+    throw error;
+  }
   return 'written';
 }
 

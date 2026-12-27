@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -69,6 +69,16 @@ test('a file that exists is never overwritten, and nothing is written beside it'
     assert.deepEqual(await readdir(folder), [name]);
     assert.equal(await readFile(join(folder, name), 'utf8'), 'KEEP=me\n');
   }
+});
+
+test('when the second file cannot be written the first is removed, so that the script can be run again', async (t) => {
+  const folder = await emptyFolder(t);
+  // A link that points nowhere looks like a missing file, and yet cannot be created.
+  await symlink(join(folder, 'nowhere'), join(folder, '.env.cli'));
+
+  await assert.rejects(makeEnvFiles(folder), /EEXIST/);
+
+  assert.deepEqual(await readdir(folder), ['.env.cli']);
 });
 
 test('the script says what it did without showing a secret', async (t) => {
