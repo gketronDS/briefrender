@@ -15,6 +15,7 @@ export type FolderRefusalCode =
   | PlanLockIssue['code']
   | 'link_damaged'
   | 'already_linked'
+  | 'not_linked'
   | 'folder_not_empty'
   | 'setting_missing'
   | 'setting_invalid'
