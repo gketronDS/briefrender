@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import type { RenderManifest } from '../../../contracts/src/render-manifest.ts';
 import { drawnRenderManifest } from '../../../contracts/src/testing/sample-drawing.ts';
@@ -76,6 +77,13 @@ test('the filters a drawing uses are checked for before an export', () => {
   for (const filter of ['color', 'drawbox', 'drawtext', 'overlay', 'format', 'scale']) {
     assert.ok(REQUIRED_FILTERS.includes(filter), filter);
   }
+});
+
+test('the README names every filter that FFmpeg must have', async () => {
+  const readme = await readFile(new URL('../../../../README.md', import.meta.url), 'utf8');
+  const [, list = ''] = /and the filters (.*?) \(`sudo/.exec(readme) ?? [];
+  const named = [...list.matchAll(/`(\w+)`/g)].map((match) => match[1]);
+  assert.deepEqual(named.sort(), [...REQUIRED_FILTERS].sort());
 });
 
 test('frameAt hands out the drawing in place of the picture', () => {
