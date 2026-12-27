@@ -127,12 +127,14 @@ test('slide, canvas, caption band and text come back in the colours they were gi
   assertColour(last, 60, 360, [26, 26, 46], 'the canvas');
 });
 
-// One scene of 200 camera steps of 3 frames (a still, then a move to the next view), then a scene
-// of a single frame.
+// One scene of 200 camera steps of 3 frames (a still, then a move to the next view), then four
+// scenes of a single frame, then one of two frames. If the joined frames were not numbered again
+// after `concat`, FFmpeg would drop two frames here; with only two single-frame scenes it dropped
+// none, so there are four (measured with FFmpeg 6.1.1).
 function manyStepManifest(): RenderManifest {
   const manifest = structuredClone(plainManifest);
-  const [first, second] = manifest.scenes;
-  assert.ok(first !== undefined && second !== undefined);
+  const [first, second, third] = manifest.scenes;
+  assert.ok(first !== undefined && second !== undefined && third !== undefined);
   const views = [{ zoom: 1, x: 0, y: 0 }, { zoom: 2, x: 0.3, y: 0.2 }] as const;
   first.frame_count = 600;
   first.camera.segments = Array.from({ length: 200 }, (_, index) => {
@@ -141,11 +143,14 @@ function manyStepManifest(): RenderManifest {
     const next = views[Math.floor(index / 2 + 1) % 2] ?? views[0];
     return { scene_start_frame: index * 3, scene_end_frame: index * 3 + 3, from: { ...from }, to: { ...(isStill ? from : next) } };
   });
-  second.first_frame = 600;
-  second.frame_count = 1;
-  second.camera.segments = [{ scene_start_frame: 0, scene_end_frame: 1, from: { ...views[0] }, to: { ...views[0] } }];
-  manifest.scenes = [first, second];
-  manifest.total_frames = 601;
+  const shortScene = (template: RenderManifest['scenes'][number], index: number, frames: number) => {
+    const scene = { ...structuredClone(template), id: `scn_short_${index}`, first_frame: 600 + index, frame_count: frames };
+    scene.camera.segments = [{ scene_start_frame: 0, scene_end_frame: frames, from: { ...views[0] }, to: { ...views[0] } }];
+    return scene;
+  };
+  const singleFrames = [second, third, second, third].map((template, index) => shortScene(template, index, 1));
+  manifest.scenes = [first, ...singleFrames, shortScene(second, 4, 2)];
+  manifest.total_frames = 606;
   return manifest;
 }
 
@@ -159,7 +164,9 @@ test('200 camera steps are drawn on the right frames without filling the memory'
   await withFake(recordPeak, async (options) => {
     const result = await exported(await exportVideo(request(folder, manifest), options));
     const frames = await decodeGrayFrames(result.videoPath, SIZE.width, SIZE.height, 25);
-    for (const [frameNumber, gray] of frames) {
+    const shortSceneFrames = await decodeGrayFrames(result.videoPath, SIZE.width, SIZE.height, 1, 600);
+    assert.equal(shortSceneFrames.size, 6);
+    for (const [frameNumber, gray] of [...frames, ...shortSceneFrames]) {
       const view = frameAt(manifest, frameNumber);
       const picture = { width: view.picture.width_px, height: view.picture.height_px };
       const measured = markerEdgeError(gray, SIZE.width, SIZE.height, view, picture);
