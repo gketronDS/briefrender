@@ -269,6 +269,10 @@ export async function runRenderCommand(argv: string[], io: CliIo, options: { too
   if (clips !== undefined) {
     io.stdout.write(`Voice: ${clips.size} scenes have audio\n`);
   }
+  const captionNotes = [...(voice.status === 'ready' ? voice.timingNotes : []), ...compiled.captionNotes];
+  for (const note of captionNotes) {
+    io.stderr.write(`${note}\n`);
+  }
   for (const entry of maybeDamaged) {
     io.stderr.write(`${damageWarning(entry.scene_id, entry.file)}\n`);
   }
