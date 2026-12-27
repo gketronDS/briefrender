@@ -1,0 +1,163 @@
+// Which subfolders are listed as videos, in which order, and with which words.
+import assert from 'node:assert/strict';
+import { cp, mkdir, mkdtemp, readFile, rename, rm, symlink, truncate, utimes, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, test } from 'node:test';
+import { findUnsafeCharacter } from '../../../packages/contracts/src/testing/unsafe-characters.ts';
+import { runCli } from '../../cli/src/cli.ts';
+import { writeMarkerJob } from '../../media-executor/src/testing/marker-job.ts';
+import { createJobFileList } from '../../script-editor/job-file-list.ts';
+import { readScriptView } from '../../script-editor/script-view.ts';
+import { createFolderProjects } from './folder-projects.ts';
+import { ProjectStoreProblem } from './project-store.ts';
+import { shellWord } from './shell-word.ts';
+
+const scratch = await mkdtemp(join(tmpdir(), 'briefrender-folder-projects-'));
+after(() => rm(scratch, { recursive: true, force: true }));
+const markerJob = join(scratch, 'marker');
+await writeMarkerJob(markerJob);
+
+let folderCount = 0;
+async function videosFolder(names: string[]): Promise<string> {
+  folderCount += 1;
+  const root = join(scratch, `videos-${folderCount}`);
+  await mkdir(root);
+  for (const name of names) {
+    await cp(markerJob, join(root, name), { recursive: true });
+  }
+  return root;
+}
+
+async function setChanged(folder: string, day: number): Promise<void> {
+  const time = new Date(Date.UTC(2026, 0, day));
+  for (const file of ['deck.json', 'plan.json']) {
+    await utimes(join(folder, file), time, time);
+  }
+}
+
+test('the video that changed last comes first', async () => {
+  const root = await videosFolder(['old', 'new', 'middle']);
+  await setChanged(join(root, 'old'), 1);
+  await setChanged(join(root, 'middle'), 2);
+  await setChanged(join(root, 'new'), 3);
+  const store = await createFolderProjects(root);
+  const listed = await store.list();
+  assert.deepEqual(listed.map((project) => project.title), ['new', 'middle', 'old']);
+  assert.equal(listed[0]?.changedAt, '2026-01-03T00:00:00.000Z');
+  const later = new Date(Date.UTC(2026, 0, 9));
+  await utimes(join(root, 'old', 'plan.json'), later, later);
+  assert.equal((await store.list())[0]?.title, 'old');
+});
+
+test('the length is the one that the editor shows, with and without audio', async () => {
+  const root = await videosFolder(['plain', 'voiced']);
+  const quiet = { stdout: { write: () => true }, stderr: { write: () => true } };
+  assert.equal(await runCli(['voice', join(root, 'voiced'), '--driver', 'silence'], quiet), 0);
+  const listed = await (await createFolderProjects(root)).list();
+  for (const name of ['plain', 'voiced']) {
+    const read = await readScriptView(join(root, name), createJobFileList(join(root, name), ''), { hasKey: false, freeDrivers: [] });
+    assert.ok('view' in read);
+    const project = listed.find(({ title }) => title === name);
+    assert.deepEqual([project?.sceneCount, project?.totalSeconds, project?.problem], [read.view.scenes.length, read.view.totalSeconds, null]);
+  }
+  assert.notEqual(listed[0]?.totalSeconds, listed[1]?.totalSeconds);
+});
+
+test('a folder that is no video is not listed; one that cannot be opened is, with one sentence', async () => {
+  const root = await videosFolder(['no-plan', 'no-deck', 'bad-plan', 'other-deck', 'deck-folder']);
+  await mkdir(join(root, 'empty'));
+  await writeFile(join(root, 'a-file'), '');
+  await rm(join(root, 'no-plan', 'plan.json'));
+  await rm(join(root, 'no-deck', 'deck.json'));
+  await writeFile(join(root, 'bad-plan', 'plan.json'), '{');
+  const plan = JSON.parse(await readFile(join(markerJob, 'plan.json'), 'utf8'));
+  await writeFile(join(root, 'other-deck', 'plan.json'), JSON.stringify({ ...plan, deck_id: 'another' }));
+  await rm(join(root, 'deck-folder', 'deck.json'));
+  await mkdir(join(root, 'deck-folder', 'deck.json'));
+  const store = await createFolderProjects(root);
+  const listed = await store.list();
+  const problems = Object.fromEntries(listed.map(({ title, problem }) => [title, problem]));
+  assert.equal(listed.length, 5);
+  assert.equal(problems['no-plan'], `No script yet. This command makes a free one:\nnpm run cli -- plan ${join(root, 'no-plan')} --stand-in`);
+  assert.match(problems['no-deck'] ?? '', /deck\.json is missing/);
+  assert.match(problems['bad-plan'] ?? '', /^Cannot read plan: plan\.json is not a video plan/);
+  assert.match(problems['other-deck'] ?? '', /made from deck/);
+  assert.match(problems['deck-folder'] ?? '', /deck\.json is not a readable file/);
+  for (const project of listed.filter(({ title }) => ['no-plan', 'no-deck', 'deck-folder'].includes(title))) {
+    assert.equal(await store.open(project.id), null, project.title);
+  }
+});
+
+test('any folder name is shown safely, and its id is an address', async () => {
+  const names = ['<img src=x onerror=alert(1)>', 'red\u001b[31m\nline', 'x'.repeat(255), '..  ..', "it's $(mine)"];
+  const root = await videosFolder(names);
+  const store = await createFolderProjects(root);
+  const listed = await store.list();
+  assert.equal(listed.length, names.length);
+  for (const project of listed) {
+    assert.match(project.id, /^[0-9a-f]{32}$/);
+    assert.equal(findUnsafeCharacter(project.title), null);
+  }
+  // As it is: the page shows it as text.
+  assert.ok(listed.some(({ title }) => title === '<img src=x onerror=alert(1)>'));
+  const opened = await Promise.all(listed.map(({ id }) => store.open(id)));
+  assert.deepEqual(new Set(opened.map((project) => project?.folder)), new Set(names.map((name) => join(root, name))));
+
+  // Without a script the path becomes part of a command.
+  for (const name of names) {
+    await rm(join(root, name, 'plan.json'));
+  }
+  const problems = (await store.list()).map(({ problem }) => problem ?? '');
+  assert.equal(problems.filter((problem) => /ordinary letters/.test(problem)).length, 1);
+  assert.ok(problems.some((problem) => problem.includes("it'\\''s $(mine)' --stand-in")), problems.join('\n'));
+});
+
+test('a path is one word for a shell', () => {
+  assert.equal(shellWord('/videos/first-one'), '/videos/first-one');
+  assert.equal(shellWord('/my videos/$(x)'), "'/my videos/$(x)'");
+  assert.equal(shellWord("a'b"), "'a'\\''b'");
+});
+
+test('links are not followed: neither a folder nor its files can lead out', async () => {
+  const root = await videosFolder(['inside', 'linked-deck']);
+  await symlink(markerJob, join(root, 'link-out'));
+  await symlink(join(root, 'inside'), join(root, 'link-in'));
+  await rm(join(root, 'linked-deck', 'deck.json'));
+  await symlink(join(markerJob, 'deck.json'), join(root, 'linked-deck', 'deck.json'));
+  const store = await createFolderProjects(root);
+  const listed = await store.list();
+  assert.deepEqual(listed.map(({ title }) => title).sort(), ['inside', 'linked-deck']);
+  const linkedDeck = listed.find(({ title }) => title === 'linked-deck');
+  assert.match(linkedDeck?.problem ?? '', /not a readable file inside its folder/);
+
+  // Looked up again on each open: the folder has become a link since the list.
+  const inside = listed.find(({ title }) => title === 'inside')?.id ?? '';
+  assert.deepEqual(await store.open(inside), { folder: join(root, 'inside') });
+  await rename(join(root, 'inside'), join(scratch, 'moved-away'));
+  await symlink(join(scratch, 'moved-away'), join(root, 'inside'));
+  assert.equal(await store.open(inside), null);
+  for (const id of ['', 'inside', '../marker', '0'.repeat(32)]) {
+    assert.equal(await store.open(id), null, id);
+  }
+});
+
+test('too much to read is not read: the video stays, without its length', async () => {
+  const root = await videosFolder(['huge', 'normal']);
+  await setChanged(join(root, 'normal'), 1);
+  // A file with a hole: it is long but takes no space.
+  await truncate(join(root, 'huge', 'deck.json'), 500_000_000);
+  const listed = await (await createFolderProjects(root)).list();
+  assert.deepEqual(listed.map(({ title, sceneCount, problem }) => [title, sceneCount, problem]), [['huge', null, null], ['normal', 3, null]]);
+});
+
+test('a folder that is gone, or no folder of videos, is said in a sentence', async () => {
+  const root = await videosFolder([]);
+  const store = await createFolderProjects(root);
+  assert.deepEqual(await store.list(), []);
+  await Promise.all(Array.from({ length: 2_001 }, (_, index) => writeFile(join(root, `file-${index}`), '')));
+  await assert.rejects(store.list(), (error) => error instanceof ProjectStoreProblem && /more than 2000/.test(error.message));
+  await rm(root, { recursive: true });
+  await assert.rejects(store.list(), (error) => error instanceof ProjectStoreProblem && /\(ENOENT\)/.test(error.message));
+  await assert.rejects(createFolderProjects(root), /ENOENT/);
+});
