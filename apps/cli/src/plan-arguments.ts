@@ -1,12 +1,12 @@
 // Reads the `plan` command's arguments:
 //   plan <folder> (--preview | --stand-in | --confirm-cost <digest>)
-//        [--annotate-model <id>] [--outline-model <id>] [--narration-model <id>] [--no-tracking]
+//        [--annotate-model <id>] [--outline-model <id>] [--narration-model <id>]
 import { parseArgs } from 'node:util';
 import { PRICE_TABLE } from '../../orchestrator/gateway/model-prices.ts';
 
 export const PLAN_USAGE_LINE =
   'npm run cli -- plan <folder> (--preview | --stand-in | --confirm-cost <digest>) ' +
-  '[--annotate-model <id>] [--outline-model <id>] [--narration-model <id>] [--no-tracking]';
+  '[--annotate-model <id>] [--outline-model <id>] [--narration-model <id>]';
 
 export type PlanMode = { kind: 'preview' } | { kind: 'stand-in' } | { kind: 'confirm-cost'; digest: string };
 
@@ -22,8 +22,6 @@ export interface PlanArguments {
   folder: string;
   mode: PlanMode;
   models: ModelChoices;
-  // Turns tracking off for this one run.
-  noTracking: boolean;
 }
 
 // Returns null for anything that is not exactly one folder and exactly one mode.
@@ -45,7 +43,6 @@ export function parsePlanArguments(argv: string[]): PlanArguments | null {
         'annotate-model': { type: 'string' },
         'outline-model': { type: 'string' },
         'narration-model': { type: 'string' },
-        'no-tracking': { type: 'boolean' },
       },
     });
   } catch {
@@ -75,7 +72,7 @@ export function parsePlanArguments(argv: string[]): PlanArguments | null {
     outline: parsed.values['outline-model'],
     narration: parsed.values['narration-model'],
   };
-  return { folder, mode, models, noTracking: parsed.values['no-tracking'] === true };
+  return { folder, mode, models };
 }
 
 // The first model the person named that has no price, or null when all are priced.
