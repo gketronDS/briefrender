@@ -213,8 +213,10 @@ test('a broken link in the place of the file itself is replaced', async (t) => {
 test('a failed write gives one sentence, and leaves no half-written file', { skip: process.getuid?.() === 0 && 'root may write everywhere' }, async (t) => {
   const { path } = await homeWithSettings(t, '{"tracking": "on"}');
   await chmod(dirname(path), 0o500);
-  t.after(() => chmod(dirname(path), 0o700));
-  assert.deepEqual(await storeTrackingChoice(path, 'off'), {
+  const result = await storeTrackingChoice(path, 'off');
+  // Before the checks, so that the folder can always be removed.
+  await chmod(dirname(path), 0o700);
+  assert.deepEqual(result, {
     ok: false,
     message: `Your choice was not stored: ${path} cannot be written (EACCES). Make sure that you may write in its folder and that the disk has space, then run the command again.`,
   });
