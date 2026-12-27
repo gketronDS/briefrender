@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { after, before, beforeEach, test } from 'node:test';
 import type { MutationOutcome } from '../src/db/run-mutation.ts';
 import { LOCAL_PRINCIPAL } from '../src/ports.ts';
+import type { Principal } from '../src/ports.ts';
 import { createProject } from '../src/projects/create-project.ts';
 import { openProject } from '../src/projects/open-project.ts';
 import type { PreparedVersion } from '../src/projects/prepare-version.ts';
@@ -12,10 +13,12 @@ import { saveVersion } from '../src/projects/save-version.ts';
 import type { VersionRef } from '../src/projects/version-ref.ts';
 import { sampleScene } from '../src/testing/sample-documents.ts';
 import { countRows } from '../src/testing/saved-rows.ts';
-import { createSampleProject, sampleVersion } from '../src/testing/sample-project.ts';
+import { createSampleProject, sampleVersion, writeLocalFile } from '../src/testing/sample-project.ts';
 import type { SampleProject } from '../src/testing/sample-project.ts';
 import { createTestDatabase } from '../src/testing/test-database.ts';
 import type { TestDatabase } from '../src/testing/test-database.ts';
+
+const STRANGER: Principal = { ...LOCAL_PRINCIPAL, workspaceId: randomUUID() };
 
 let testDatabase: TestDatabase;
 let sample: SampleProject;
@@ -65,6 +68,17 @@ test('a new plan becomes version 2, uploads nothing, and version 1 stays', async
   }
 });
 
+test('a new deck comes with its files, and going back to an earlier deck stores nothing twice', async () => {
+  const picture = await writeLocalFile(sample.folder, 'assets/second.png', randomUUID());
+  const second = committed(await save(first, sampleVersion(picture)));
+  const opened = await openProject(sample.services, LOCAL_PRINCIPAL, { projectId: first.projectId });
+  assert.ok(opened.status === 'opened');
+  assert.deepEqual(opened.project.files.map((file) => file.path), ['assets/second.png']);
+  const before = await rows();
+  assert.equal(committed(await save(second, sampleVersion(sample.picture))).versionNumber, 3);
+  assert.equal((await rows()).decks, before.decks);
+});
+
 test('nothing changed is refused', async () => {
   assert.deepEqual(refusalOf(await save(first, withOutline('Intro'))), { code: 'nothing_changed', message: 'Nothing has changed since version 1, so there is nothing to save.' });
 });
@@ -80,5 +94,34 @@ test('an old version is refused, with the newest version and what changed since'
     newest: { number: 3, id: third.versionId },
     changedPaths: ['/outline', '/scenes/s1/duration'],
   });
+  assert.deepEqual(await rows(), before);
+});
+
+test('a repeat is not stale, even after version 3, and even when its files are gone', async () => {
+  const picture = await writeLocalFile(sample.folder, 'assets/gone.png', randomUUID());
+  const withNewDeck = sampleVersion(picture);
+  const second = committed(await save(first, withNewDeck));
+  committed(await save(second, withOutline('Third')));
+  const gone = { ...withNewDeck, files: withNewDeck.files.map((file) => ({ ...file, sourcePath: 'gone' })) };
+  assert.deepEqual(committed(await save(first, gone), true), second);
+});
+
+test('a version of another project or another history is refused', async () => {
+  const other = committed(await createProject(sample.services, LOCAL_PRINCIPAL, { name: randomUUID(), prepared: withOutline('Other'), original: null }));
+  const before = await rows();
+  for (const versionId of [other.versionId, randomUUID(), 'not-an-id']) {
+    const refusal = refusalOf(await save({ ...first, versionId }, withOutline('Changed')));
+    assert.deepEqual(refusal, { code: 'version_not_found', message: 'Not saved: this project has no version with the id your copy started from.' });
+  }
+  assert.deepEqual(await rows(), before);
+});
+
+test('another workspace cannot save, and is told what an unknown id is told', async () => {
+  const before = await rows();
+  const input = { projectId: first.projectId, expectedVersionId: first.versionId, prepared: withOutline('Changed') };
+  const unknown = await saveVersion(sample.services, LOCAL_PRINCIPAL, { ...input, projectId: randomUUID() });
+  assert.equal(refusalOf(unknown).code, 'project_not_found');
+  assert.deepEqual(await saveVersion(sample.services, STRANGER, input), unknown);
+  assert.deepEqual(await saveVersion(sample.services, LOCAL_PRINCIPAL, { ...input, projectId: 'not-an-id' }), unknown);
   assert.deepEqual(await rows(), before);
 });
