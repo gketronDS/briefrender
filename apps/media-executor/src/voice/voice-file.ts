@@ -220,8 +220,8 @@ export async function loadVoiceTrack(jobFolder: string, plan: VideoPlan): Promis
       timingNotes.push(...timed.notes);
     }
   }
-  // The voice command writes an entry for every scene with narration, so a missing one means the
-  // plan or the file changed since. Refused, so that a video is never half-voiced by accident.
+  // The voice command writes an entry for every scene with narration. One is missing when the plan
+  // or the file changed since, or when only some scenes have been recorded so far. Refused, so that a video is never half-voiced by accident.
   const listed = new Set(read.entries.map((entry) => entry.scene_id));
   for (const scene of plan.scenes) {
     if (hasNarration(scene) && !listed.has(scene.id)) {

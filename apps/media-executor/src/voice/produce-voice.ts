@@ -173,7 +173,8 @@ export async function writeVoiceFile(realJobFolder: string, entries: VoiceEntry[
   await removeUnusedClips(realJobFolder, earlierFiles, entries.map((entry) => entry.file));
 }
 
-// voice.json is written only when every scene with narration has its audio.
+// This writes voice.json only when every scene with narration has its audio. Choosing a take
+// (choose-take.ts) changes one entry, so voice.json can also lack scenes that have none yet.
 export async function produceVoice(run: VoiceRun): Promise<VoiceRunResult> {
   const { jobFolder, plan, driver } = run;
   const narrated = plan.scenes.filter(hasNarration);

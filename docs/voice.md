@@ -25,11 +25,26 @@ The files that `say` and `silence` make have a part of their own hash in the nam
 
 ## voice.json
 
-`voice` writes `voice.json` when every scene with narration has its audio. Each entry holds `scene_id`, `file`, `sha256`, `duration_ms`, `driver`, `voice` and `narration_sha256`; an ElevenLabs entry also holds `model` and `timing_file`. Entries of different drivers can stand side by side.
+`voice` writes `voice.json` when every scene with narration has its audio. Using a take in the script editor changes the entry of that one scene, so `voice.json` can then lack scenes that have no audio yet; `render` refuses such a folder and names them. Each entry holds `scene_id`, `file`, `sha256`, `duration_ms`, `driver`, `voice` and `narration_sha256`; an ElevenLabs entry also holds `model` and `timing_file`. Entries of different drivers can stand side by side.
 
 A second run keeps a scene when its narration, driver, voice and audio file are all unchanged, and makes only the others. With `files`, a scene that has no recording keeps the ElevenLabs clip already paid for it, if there is one for the same narration. Two recordings for one scene (say `scn_01.wav` and a new take `scn_01.m4a`) are always refused, also when one of them was used before: delete the one you do not want. A changed planned length alone does not remake a `silence` clip; delete `voice.json` to start again.
 
 A recording that looks damaged is still used. `voice` and `render` print a `Warning:` line that names the scene, its entry gets `maybe_damaged`, and `render-report.json` lists the scene under `audio.maybe_damaged_scenes`. The signs are a stated length that does not match the sound, or sound that cannot be decoded. A whole file can show the first sign too, for example an MP3 with a varying bit rate and no stated length. Damage inside a WAV or AIFF cannot be seen: any bytes are valid sound there.
+
+## Takes
+
+The script editor keeps every recording made there as a take, and lets you choose the one a scene uses.
+
+- `voice/takes/<scene id>/take-<number>.wav` is the recording, as 48 kHz mono 16-bit WAV. Your browser records webm, ogg or mp4; FFmpeg converts it. A number is never used twice in a scene, and no take is ever changed or deleted by this program.
+- `takes.json` lists the takes: `{ "format": "briefrender-takes/1", "takes": [...] }`. Each has `scene_id`, `number`, `file`, `sha256`, `duration_ms`, `narration_sha256` (of the scene's words when it was recorded) and `origin`: `recorded` in the editor, or `added`.
+
+A take must last from 0.3 to 120 seconds. Saving one does not change which audio a scene uses.
+
+Using a take copies it to `voice/<scene id>.wav`, where the `files` and `elevenlabs` drivers look for your recordings, and changes the scene's entry in `voice.json`. A recording that you had put there yourself is first kept as a take with the origin `added` and its own ending; when you use it again, it goes back as, say, `voice/<scene id>.m4a`. If it cannot be kept (it is not sound of at most 120 seconds, say, or a link that leads outside the folder), nothing is changed.
+
+When a scene stops using a recording, the file in `voice/` is removed and the take stays. `voice --driver elevenlabs` then finds the audio already paid for the scene, or counts the scene as one to send.
+
+A `takes.json` that is damaged is never written over: repair it, or move it out of the folder. A folder can list 1,000 takes. A take uses about 6 MB a minute, so delete the job's `takes.json` and `voice/takes` when you no longer need them.
 
 ## What render does with it
 
