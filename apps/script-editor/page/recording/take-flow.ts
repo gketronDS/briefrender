@@ -17,6 +17,8 @@ export interface SavedTake {
   number: number;
   sceneId: string;
   sceneName: string;
+  // Where it can be heard. Null when its file is gone already.
+  url: string | null;
   end: TakeEnd;
   // False when the plan got other words for the scene while the take was made.
   isForTheseWords: boolean;

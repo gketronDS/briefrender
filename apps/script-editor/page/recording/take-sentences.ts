@@ -50,6 +50,10 @@ export function statusSentence({ microphone, take }: FlowState, phase: Phase, wh
   if (take.kind === 'using') {
     return `Take ${take.saved.number} is saved. Putting it in use…`;
   }
+  if (microphone.kind === 'on' && take.kind === 'unsaved') {
+    // What has to be done first stands below.
+    return '';
+  }
   switch (microphone.kind) {
     case 'off':
       return '';

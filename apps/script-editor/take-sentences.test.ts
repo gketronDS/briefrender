@@ -32,7 +32,7 @@ test('a refusal says what the person can do, and that the recording is still the
 });
 
 test('the sentence about a saved take says whether it is used, and why not', () => {
-  const saved: SavedTake = { number: 3, sceneId: 'scn_01', sceneName: 'Scene 1', end: 'done', isForTheseWords: true, notes: [] };
+  const saved: SavedTake = { number: 3, sceneId: 'scn_01', sceneName: 'Scene 1', url: null, end: 'done', isForTheseWords: true, notes: [] };
   const sentenceOf = (change: Partial<SavedTake>, use: 'used' | 'not_used') => takeSentence({ kind: 'saved', saved: { ...saved, ...change }, use, problem: null });
   assert.equal(sentenceOf({}, 'used'), 'Take 3 saved and used. Earlier takes are kept.');
   assert.equal(sentenceOf({ number: 1 }, 'used'), 'Take 1 saved and used.');
