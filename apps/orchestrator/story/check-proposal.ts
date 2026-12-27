@@ -64,6 +64,11 @@ export function droppedText(text: string, reason: DropReason, explanation: strin
   return { text: shortened(shown, 400) || '(empty)', reason, explanation: shortened(explanation, 500) };
 }
 
+// A statement that is fine, and goes because its point does. The person should know of it.
+export function lostWithHeading(statement: CheckedStatement): DroppedText {
+  return droppedText(statement.text, 'cannot_be_shown', 'It is supported, but the heading above it is not, so the whole point was taken out.');
+}
+
 export function checkProposal(reply: StoryProposeReply, passages: readonly Passage[]): CheckedProposal {
   const passageById = new Map(passages.map((passage) => [passage.id, passage]));
   const problems: DroppedText[] = [];
@@ -111,7 +116,7 @@ function checkPoint(
   }
   const problem = headingProblem('heading', heading, statements);
   if (problem !== null) {
-    problems.push(problem);
+    problems.push(problem, ...statements.map(lostWithHeading));
     return null;
   }
   return { heading, statements };

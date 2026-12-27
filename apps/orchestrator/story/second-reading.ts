@@ -9,7 +9,7 @@ import { neutralizePromptTags } from '../director/prompt-safety.ts';
 import { fillPromptTemplate } from '../director/python-text.ts';
 import type { StageSettings } from '../director/plan-settings.ts';
 import type { JsonRequest, ModelGateway } from '../gateway/model-gateway.ts';
-import { droppedText, numberProblem } from './check-proposal.ts';
+import { droppedText, lostWithHeading, numberProblem } from './check-proposal.ts';
 import type { CheckedPoint, CheckedProposal, CheckedStatement } from './check-proposal.ts';
 import { MAX_CLAIMS_BYTES, byteLength } from './story-limits.ts';
 import { STORY_CHECK_PROMPT_TEMPLATE, StoryCheckReplySchema } from './story-prompts.ts';
@@ -30,10 +30,13 @@ export function statementId(pointIndex: number, index: number): string {
 }
 
 function checkRequest(proposal: CheckedProposal, passages: readonly Passage[], settings: StageSettings): JsonRequest<StoryCheckReply> {
-  const withSurroundings = claimsBlock(proposal, passages);
-  // Only a story in a script with long characters gets here with too much; its quotes alone fit.
-  const isSmallEnough = byteLength(withSurroundings) <= MAX_CLAIMS_BYTES;
-  return checkRequestFor(isSmallEnough ? withSurroundings : claimsBlock(proposal, []), settings);
+  // Fewer places when the text would be too long, so that every quote keeps at least one for as
+  // long as possible. Without any, the quotes always fit.
+  let places = MAX_PLACES_SHOWN;
+  while (places > 0 && byteLength(claimsBlock(proposal, passages, places)) > MAX_CLAIMS_BYTES) {
+    places -= 1;
+  }
+  return checkRequestFor(claimsBlock(proposal, passages, places), settings);
 }
 
 // Exported for the preview, which prices the largest one.
@@ -74,12 +77,18 @@ function withoutUnsupported(proposal: CheckedProposal, reply: StoryCheckReply): 
   // A heading or title was read together with statements that may be gone now, so it has to stand
   // without them: none of those that prove it was taken out, and its numbers are still quoted.
   const removedIds = new Set<string>();
+  const statementIds = proposal.points.flatMap((point, pointIndex) => point.statements.map((_, index) => statementId(pointIndex, index)));
+  // The model may name a whole point. An id that does not exist proves nothing.
+  const stillThere = (provingId: string): boolean => {
+    const meant = statementIds.filter((known) => known === provingId || known.startsWith(`${provingId}_`));
+    return meant.length > 0 && !meant.some((known) => removedIds.has(known));
+  };
   const stillStands = (id: string, kind: 'heading' | 'title', text: string, statements: readonly CheckedStatement[]): boolean => {
     if (!isSupported(id, text)) {
       return false;
     }
     const provedBy = reply.verdicts.filter((verdict) => verdict.claim_id === id).flatMap((verdict) => verdict.proved_by);
-    const problem = provedBy.some((provingId) => removedIds.has(provingId))
+    const problem = provedBy.some((provingId) => provingId !== id && !stillThere(provingId))
       ? droppedText(text, 'not_supported', `A statement that proved this ${kind} was taken out.`)
       : numberProblem(text, statements);
     if (problem !== null) {
@@ -100,6 +109,7 @@ function withoutUnsupported(proposal: CheckedProposal, reply: StoryCheckReply): 
     if (statements.length > 0 && stillStands(pointId(pointIndex), 'heading', point.heading, statements)) {
       return [{ ...point, statements }];
     }
+    problems.push(...statements.map(lostWithHeading));
     point.statements.forEach((_, index) => removedIds.add(statementId(pointIndex, index)));
     return [];
   });
@@ -108,11 +118,11 @@ function withoutUnsupported(proposal: CheckedProposal, reply: StoryCheckReply): 
   return { title, points, problems };
 }
 
-function claimsBlock(proposal: CheckedProposal, passages: readonly Passage[]): string {
+function claimsBlock(proposal: CheckedProposal, passages: readonly Passage[], places: number): string {
   const points = proposal.points.flatMap((point, pointIndex) => [
     claimTag(pointId(pointIndex), 'heading', point.heading, ''),
     ...point.statements.map((statement, index) => {
-      return claimTag(statementId(pointIndex, index), 'statement', statement.text, quoteTags(statement, passages));
+      return claimTag(statementId(pointIndex, index), 'statement', statement.text, quoteTags(statement, passages, places));
     }),
   ]);
   return [...(proposal.title === null ? [] : [claimTag(TITLE_ID, 'title', proposal.title, '')]), ...points].join('\n');
@@ -122,22 +132,22 @@ function claimTag(id: string, kind: string, text: string, proof: string): string
   return `<claim id="${id}" kind="${kind}">\n${neutralizePromptTags(text)}\n${proof}</claim>`;
 }
 
-function quoteTags(statement: CheckedStatement, passages: readonly Passage[]): string {
+function quoteTags(statement: CheckedStatement, passages: readonly Passage[], places: number): string {
   return statement.quotes
     .map((quote) => {
       const passage = passages.find((candidate) => candidate.id === quote.passage_id);
-      const around = passage === undefined ? [] : surroundings(quote.text, passage);
+      const around = passage === undefined ? [] : surroundings(quote.text, passage, places);
       const tags = around.map((text) => `<surroundings>${neutralizePromptTags(text)}</surroundings>\n`);
       return `<quote>${neutralizePromptTags(quote.text)}</quote>\n${tags.join('')}`;
     })
     .join('');
 }
 
-// The words around each place where the passage holds the quote.
-function surroundings(quote: string, passage: Passage): string[] {
+// The words around the first `places` places where the passage holds the quote.
+function surroundings(quote: string, passage: Passage, places: number): string[] {
   const text = onOneLine(passage.text);
   return quotePlaces(quote, passage.text)
-    .slice(0, MAX_PLACES_SHOWN)
+    .slice(0, places)
     .map(({ start, end }) => {
       const before = [...text.slice(0, start)].slice(-SURROUNDING_CHARACTERS).join('');
       const after = [...text.slice(end)].slice(0, SURROUNDING_CHARACTERS).join('');

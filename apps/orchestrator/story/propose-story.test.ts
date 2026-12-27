@@ -116,7 +116,8 @@ test('a title or heading does not keep a number whose statement was taken out', 
   const story = await proposeStory(exampleMaterial(), EXAMPLE_REQUEST, gateway, SETTINGS);
   assert.equal(story.title, 'The bakery');
   assert.deepEqual(story.points.map((point) => point.heading), ['Delivery can be free']);
-  assert.deepEqual(story.dropped.map((dropped) => dropped.reason), ['not_supported', 'number_not_in_quote', 'number_not_in_quote']);
+  // The other statement of the point is listed too: it was fine and went with its heading.
+  assert.deepEqual(story.dropped.map((dropped) => dropped.reason), ['not_supported', 'number_not_in_quote', 'cannot_be_shown', 'number_not_in_quote']);
 });
 
 test('a title or heading goes when a statement that proved it was taken out', async () => {
@@ -156,4 +157,30 @@ test('the second reading sees every place of a quote, and never a part of a word
   assert.equal(prompt.match(/\[the quote\]/g)?.length, 2);
   assert.match(prompt, /\[the quote\] only if a doctor agrees\./);
   assert.doesNotMatch(prompt, /un\[the quote\]/);
+});
+
+test('a title that leans on a whole point, or on nothing that exists, goes with it', async () => {
+  for (const provedBy of ['s1', 's9_1']) {
+    const { verdicts } = verdictsFor(ALL_CLAIMS, provedBy === 's1' ? ['s1_1'] : []);
+    const withProof = verdicts.map((verdict) => (verdict.claim_id === 'title' ? { ...verdict, proved_by: [provedBy] } : verdict));
+    const gateway = repliesByStage({ 'story.propose': [exampleReply()], 'story.check': [{ verdicts: withProof }] });
+    assert.equal((await proposeStory(exampleMaterial(), EXAMPLE_REQUEST, gateway, SETTINGS)).title, 'The bakery', provedBy);
+  }
+});
+
+test('a source that repeats itself cannot hide the words around a quote', async () => {
+  const quote = 'safe to use in every kitchen of the town, as the makers say themselves on the label of each and every box';
+  const filler = 'word '.repeat(40);
+  const passages = Array.from({ length: 21 }, (_, index) => examplePassage(`p${index + 1}`, `${filler}It is ${quote} ${filler}`.repeat(6)));
+  const reply = exampleReply();
+  reply.points = Array.from({ length: 7 }, (_, point) => ({
+    heading: 'In the kitchen',
+    statements: Array.from({ length: 3 }, (_, index) => ({
+      text: 'It is safe to use.',
+      quotes: Array.from({ length: 2 }, () => ({ passage_id: `p${point * 3 + index + 1}`, quote })),
+    })),
+  }));
+  const gateway = repliesByStage({ 'story.propose': [reply], 'story.check': [verdictsFor(['title', 's1', 's1_1'])] });
+  await proposeStory(exampleMaterial(passages), EXAMPLE_REQUEST, gateway, SETTINGS);
+  assert.ok((gateway.received.at(-1)?.prompt.match(/\[the quote\]/g)?.length ?? 0) >= 42);
 });

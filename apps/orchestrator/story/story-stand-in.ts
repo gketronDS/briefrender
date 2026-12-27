@@ -59,7 +59,9 @@ function passagesIn(prompt: string): PromptPassage[] {
 // One point from each of six places spread over the source.
 function copiedStory(passages: PromptPassage[]): StoryProposeReply {
   const candidates = passages.filter((passage) => passage.kind === 'text' || passage.kind === 'list').flatMap(copiedPoint);
-  const usable = candidates.length > 0 ? candidates : passages.flatMap(copiedPoint);
+  // A slide's title is a passage too, and copied under itself it says everything twice.
+  const sentences = candidates.filter((point) => /[.!]$/.test(point.statements[0]?.quotes[0]?.quote ?? ''));
+  const usable = [sentences, candidates, passages.flatMap(copiedPoint)].find((points) => points.length > 0) ?? [];
   const step = Math.max(1, usable.length / POINT_COUNT);
   const spread = Array.from({ length: Math.min(POINT_COUNT, usable.length) }, (_, index) => usable[Math.floor(index * step)]);
   return {
