@@ -23,6 +23,10 @@ To run the same checks on your machine (install LibreOffice, poppler and FFmpeg 
 npm ci && npm run typecheck && npm run --if-present test:pipeline && npm run --if-present test:web && npm run test:demo
 ```
 
+## Run it on a server (prepared, not in use yet)
+
+[The app's Docker image](docs/app-image.md) holds the app and every program it needs. [Staging on AWS](docs/aws-staging.md) describes the Terraform files for a small server, a database, private storage and workers that exist only while they work. Nothing has been created with them yet. On your own computer you need neither.
+
 ## Replay the reviewed FAC-103 batch
 
 Use Node 22.18+ and run `npm ci`. Extract `preview.json` from [preview run 46117830674](https://github.com/gketronDS/briefrender/actions/runs/46117830674) and `results.json` from the [collected scorecard](https://github.com/gketronDS/briefrender/actions/runs/46752888175) for batch `msgbatch_01NacvSDPHcQoSYWbN2dQKPe`. The replay checks both files against their reviewed SHA-256 digests.
@@ -101,12 +105,12 @@ This turns the `deck.json` that step 1 wrote into `plan.json`: the scenes of the
 
 ```
 npm run cli -- plan <folder> (--preview | --stand-in | --confirm-cost <digest>)
-    [--annotate-model <id>] [--outline-model <id>] [--narration-model <id>] [--no-tracking]
+    [--annotate-model <id>] [--outline-model <id>] [--narration-model <id>]
 ```
 
 `<folder>` is the folder step 1 wrote. The command reads `deck.json` from it and writes `plan.json`, `plan-cost.json`, `plan-cost-history.jsonl` (real runs only) and the reply cache `model-replies/` into it, so the plan's paths to the deck's pictures stay valid. The plan id is `plan_<deck id>`.
 
-Each run is tracked (models, tokens, cost, times; not the deck's text) on a [Langfuse](https://langfuse.com) server of your own, and nowhere else. Until you set one up, nothing is recorded. Turn it off with `--no-tracking` or `BRIEFRENDER_TRACKING=off`; see [docs/tracing-with-langfuse.md](docs/tracing-with-langfuse.md).
+Each run is tracked (models, tokens, cost, times; not the deck's text) on a [Langfuse](https://langfuse.com) server of your own, and nowhere else. Until you set one up, nothing is recorded. Turn it off with `npm run cli -- tracking off`: one choice for every run that uses the same home folder (`HOME`, or `XDG_CONFIG_HOME`); see [docs/tracing-with-langfuse.md](docs/tracing-with-langfuse.md).
 
 ### The three modes
 

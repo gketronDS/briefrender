@@ -47,10 +47,11 @@ jobs:
       # LibreOffice needs at least one font to draw text (fonts-dejavu-core).
       # The video export tests run FFmpeg and ffprobe (both in the ffmpeg package);
       # the fonts they draw with are in the repository.
-      - name: Install LibreOffice, poppler, fonts and FFmpeg
+      # The database tests start their own throwaway PostgreSQL 16 (postgresql-16 holds its programs).
+      - name: Install LibreOffice, poppler, fonts, FFmpeg and PostgreSQL
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libreoffice-impress poppler-utils fonts-dejavu-core ffmpeg
+          sudo apt-get install -y --no-install-recommends libreoffice-impress poppler-utils fonts-dejavu-core ffmpeg postgresql-16
 
       # npm ci installs exactly what package-lock.json lists.
       - run: npm ci
@@ -61,6 +62,8 @@ jobs:
       # because test:pipeline and test:web only exist on some branches.
       # If the script exists and a test fails, the step fails.
       - run: npm run --if-present test:pipeline
+
+      - run: npm run --if-present test:database
 
       - run: npm run --if-present test:web
 

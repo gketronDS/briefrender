@@ -26,6 +26,7 @@ import { runPlanCommand } from './plan-command.ts';
 import type { PlanEnvironment } from './plan-command.ts';
 import { RENDER_USAGE_LINE, runRenderCommand } from './render-command.ts';
 import { SCRIPT_USAGE_LINE, runScriptCommand } from './script-command.ts';
+import { TRACKING_USAGE_LINE, runTrackingCommand } from './tracking-command.ts';
 import { VOICE_USAGE_LINE, runVoiceCommand } from './voice-command.ts';
 
 export interface CliIo {
@@ -48,6 +49,7 @@ const USAGE_LINES = [
   VOICE_USAGE_LINE,
   SCRIPT_USAGE_LINE,
   RENDER_USAGE_LINE,
+  TRACKING_USAGE_LINE,
 ];
 
 // Only the first line keeps its 'Usage: '; the others are lined up under it. (The plan
@@ -173,6 +175,8 @@ export async function runCli(argv: string[], io: CliIo, planEnvironment?: PlanEn
       return runScriptCommand(commandArguments, io, environment);
     case 'render':
       return runRenderCommand(commandArguments, io, { onInterrupt: environment.onInterrupt });
+    case 'tracking':
+      return runTrackingCommand(commandArguments, io, environment.env);
   }
 
   const args = parseDecomposeArguments(argv);
