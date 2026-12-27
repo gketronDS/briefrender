@@ -8,7 +8,7 @@ const after = (...events: FlowEvent[]): FlowState => events.reduce(nextState, FI
 const READY: FlowEvent[] = [{ kind: 'microphone_asked' }, { kind: 'microphone_opened' }];
 const RECORDING: FlowEvent[] = [...READY, { kind: 'recording_began' }];
 const STOPPED: FlowEvent[] = [...RECORDING, { kind: 'recording_stopped' }];
-const saved: SavedTake = { number: 3, sceneId: 'scn_01', sceneName: 'Scene 1', url: null, end: 'done', isForTheseWords: true, notes: [] };
+const saved: SavedTake = { number: 3, sceneId: 'scn_01', sceneName: 'Scene 1', url: null, end: 'done', isSilent: false, isForTheseWords: true, notes: [] };
 const problem = { lines: ['No.'], remedy: 'try_again' as const };
 
 test('a take goes from the microphone to the audio of the scene', () => {

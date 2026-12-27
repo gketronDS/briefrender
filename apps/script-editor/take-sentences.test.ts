@@ -1,6 +1,7 @@
 // What the teleprompter says about the microphone and about a take.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { mayUseByItself } from './page/recording/take-flow.ts';
 import type { SavedTake } from './page/recording/take-flow.ts';
 import { microphoneProblem, saveProblem, takeSentence, useProblem, whyNotRecorded } from './page/recording/take-sentences.ts';
 
@@ -41,8 +42,18 @@ test('a take that is saved but could not be used names the button that is there'
   }
 });
 
+test('only a whole take with sound and for the words of the plan is put in use by itself', () => {
+  const good = { end: 'done', isSilent: false, isForTheseWords: true } as const;
+  assert.equal(mayUseByItself(good), true);
+  for (const end of ['left', 'limit', 'lost', 'cut_short'] as const) {
+    assert.equal(mayUseByItself({ ...good, end }), false);
+  }
+  assert.equal(mayUseByItself({ ...good, isSilent: true }), false);
+  assert.equal(mayUseByItself({ ...good, isForTheseWords: false }), false);
+});
+
 test('the sentence about a saved take says whether it is used, and why not', () => {
-  const saved: SavedTake = { number: 3, sceneId: 'scn_01', sceneName: 'Scene 1', url: null, end: 'done', isForTheseWords: true, notes: [] };
+  const saved: SavedTake = { number: 3, sceneId: 'scn_01', sceneName: 'Scene 1', url: null, end: 'done', isSilent: false, isForTheseWords: true, notes: [] };
   const sentenceOf = (change: Partial<SavedTake>, use: 'used' | 'not_used') => takeSentence({ kind: 'saved', saved: { ...saved, ...change }, use, problem: null });
   assert.equal(sentenceOf({}, 'used'), 'Take 3 saved and used. Earlier takes are kept.');
   assert.equal(sentenceOf({ number: 1 }, 'used'), 'Take 1 saved and used.');
@@ -50,6 +61,8 @@ test('the sentence about a saved take says whether it is used, and why not', () 
   assert.match(sentenceOf({ end: 'limit' }, 'not_used'), /not used, because it reached the longest time/);
   assert.match(sentenceOf({ end: 'lost' }, 'not_used'), /not used, because the microphone stopped/);
   assert.match(sentenceOf({ isForTheseWords: false }, 'not_used'), /not used, because the plan has other words/);
+  assert.match(sentenceOf({ end: 'cut_short' }, 'not_used'), /not used, because.*the end may be missing/);
+  assert.match(sentenceOf({ isSilent: true, end: 'left' }, 'not_used'), /not used, because no sound, or hardly any, arrived from the microphone/);
   const failed = takeSentence({ kind: 'saved', saved, use: 'not_used', problem: { lines: ['Locked.'], remedy: 'try_again' } });
   assert.equal(failed, 'Take 3 is saved, but it could not be put in use.');
   assert.match(takeSentence({ kind: 'nothing_kept', why: 'too_short' }), /half a second.*nothing was kept/);

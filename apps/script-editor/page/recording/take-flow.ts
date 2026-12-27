@@ -11,8 +11,9 @@ export interface Problem {
 }
 
 // 'done': the person said so. 'left': they closed the teleprompter or went to another scene. 'limit':
-// the longest take there can be. 'lost': no more sound came from the microphone.
-export type TakeEnd = 'done' | 'left' | 'limit' | 'lost';
+// the longest take there can be. 'lost': no more sound came from the microphone. 'cut_short': the
+// person said so, but the browser did not hand over the end.
+export type TakeEnd = 'done' | 'left' | 'limit' | 'lost' | 'cut_short';
 
 export interface SavedTake {
   number: number;
@@ -21,6 +22,8 @@ export interface SavedTake {
   // Where it can be heard. Null when its file is gone already.
   url: string | null;
   end: TakeEnd;
+  // No sound reached the page during the whole take, as with a microphone that is switched off.
+  isSilent: boolean;
   // False when the plan got other words for the scene while the take was made.
   isForTheseWords: boolean;
   notes: string[];
@@ -78,6 +81,12 @@ export function isBusy({ take }: FlowState): boolean {
 
 export function mayRecord(state: FlowState): boolean {
   return state.microphone.kind === 'on' && !takeIsAtRisk(state) && !isBusy(state);
+}
+
+// The newest take is nearly always the wanted one, but not one that may be worse than what the scene
+// has: the person decides about that.
+export function mayUseByItself({ end, isSilent, isForTheseWords }: Pick<SavedTake, 'end' | 'isSilent' | 'isForTheseWords'>): boolean {
+  return end === 'done' && !isSilent && isForTheseWords;
 }
 
 // Whether the teleprompter may begin the next scene without being asked. Anything that the person

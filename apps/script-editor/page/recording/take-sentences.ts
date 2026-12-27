@@ -106,9 +106,13 @@ const REASONS_NOT_USED: Record<TakeEnd, string> = {
   left: 'because it was broken off',
   limit: 'because it reached the longest time a scene can have and ended by itself',
   lost: 'because the microphone stopped',
+  cut_short: 'because the browser did not finish the recording and the end may be missing',
 };
 
-function reasonNotUsed({ end, isForTheseWords }: SavedTake): string {
+function reasonNotUsed({ end, isSilent, isForTheseWords }: SavedTake): string {
+  if (isSilent) {
+    return 'because no sound, or hardly any, arrived from the microphone';
+  }
   return isForTheseWords ? REASONS_NOT_USED[end] : 'because the plan has other words for this scene now';
 }
 

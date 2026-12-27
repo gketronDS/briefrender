@@ -61,6 +61,8 @@ export function recordTakes(teleprompter: Teleprompter, host: TakeRecorderHost, 
   let recorded: RecordedTake | null = null;
   let clock = makeTakeClock();
   let clockTimer: number | undefined;
+  // The highest point of the sound wave since the recording began.
+  let highestLevel = 0;
   // Saving a take or putting it in use, while that is going on.
   let inProgress: Promise<void> | null = null;
 
@@ -119,6 +121,10 @@ export function recordTakes(teleprompter: Teleprompter, host: TakeRecorderHost, 
         return;
       }
       wasHeard ||= level >= QUIETEST_VOICE;
+      if (phase !== 'paused') {
+        // What is said during a pause is not in the recording.
+        highestLevel = Math.max(highestLevel, level);
+      }
       // A person who has been heard once may be silent until the recording begins.
       const shouldSpeak = !wasHeard || (state.take.kind === 'recording' && phase !== 'paused');
       panel.showLevel(level, isSilent(shouldSpeak ? level : 1, performance.now()));
@@ -170,7 +176,8 @@ export function recordTakes(teleprompter: Teleprompter, host: TakeRecorderHost, 
       happen({ kind: 'microphone_failed', problem: cannotStart(error) });
       return false;
     }
-    recorded = { scene, wordsSha256: planScene.wordsSha256, end: 'done', recording: null };
+    recorded = { scene, wordsSha256: planScene.wordsSha256, end: 'done', isSilent: false, recording: null };
+    highestLevel = 0;
     clock = makeTakeClock();
     clock.run(performance.now());
     clockTimer = window.setInterval(lookAtClock, LOOK_AT_CLOCK_MS);
@@ -226,13 +233,18 @@ export function recordTakes(teleprompter: Teleprompter, host: TakeRecorderHost, 
   }
 
   async function finishTake(take: RecordedTake): Promise<void> {
-    take.recording = await recorder.stop();
-    if (take.recording.sound.size === 0) {
+    const { recording, isWhole } = await recorder.stop();
+    take.recording = recording;
+    take.isSilent = highestLevel < QUIETEST_VOICE;
+    if (!isWhole && take.end === 'done') {
+      take.end = 'cut_short';
+    }
+    if (recording.sound.size === 0) {
       happen({ kind: 'nothing_recorded', why: 'empty' });
     } else if (clock.ms(performance.now()) < limits.shortestMs) {
       happen({ kind: 'nothing_recorded', why: 'too_short' });
     } else {
-      await saver.save(take, take.recording);
+      await saver.save(take, recording);
     }
   }
 

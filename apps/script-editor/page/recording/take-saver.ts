@@ -2,6 +2,7 @@
 // nothing here is ever thrown away.
 import type { Refusal, ScriptView } from '../../script-types.ts';
 import { sendTake, useTake } from '../server-calls.ts';
+import { mayUseByItself } from './take-flow.ts';
 import type { FlowEvent, Problem, SavedTake, TakeEnd } from './take-flow.ts';
 import { saveProblem, SCENE_IS_GONE, useProblem } from './take-sentences.ts';
 import type { TeleprompterScene } from './teleprompter-types.ts';
@@ -34,6 +35,8 @@ export interface RecordedTake {
   // Of the words on the screen when the recording began.
   wordsSha256: string;
   end: TakeEnd;
+  // Known when the recorder has stopped.
+  isSilent: boolean;
   // Null until the recorder has stopped.
   recording: Recording | null;
 }
@@ -49,7 +52,7 @@ export interface TakeSaver {
 const SLOW_SAVE_MS = 10_000;
 
 export function makeTakeSaver(host: TakeRecorderHost, happen: (event: FlowEvent) => void): TakeSaver {
-  async function save({ scene, wordsSha256, end }: RecordedTake, recording: Recording): Promise<void> {
+  async function save({ scene, wordsSha256, end, isSilent }: RecordedTake, recording: Recording): Promise<void> {
     if (host.sceneToRecord(scene.id) === null) {
       happen({ kind: 'save_failed', problem: SCENE_IS_GONE });
       return;
@@ -67,13 +70,13 @@ export function makeTakeSaver(host: TakeRecorderHost, happen: (event: FlowEvent)
       sceneName: scene.name,
       url: takeNow?.url ?? null,
       end,
+      isSilent,
       isForTheseWords: takeNow?.forTheseWords ?? false,
       notes: reply.notes,
     };
     happen({ kind: 'saved', saved });
     host.showView(reply.view);
-    // The newest take is nearly always the wanted one, but not one that the person did not finish.
-    if (end === 'done' && saved.isForTheseWords) {
+    if (mayUseByItself(saved)) {
       happen({ kind: 'use_began' });
       await putInUse(saved);
     }

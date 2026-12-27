@@ -19,7 +19,7 @@ export interface MicrophoneChoice {
 export type OpenResult = { ok: true } | { ok: false; error: unknown };
 
 export interface VoiceRecorder {
-  // Asks the browser for the microphone and turns it on. Null when \`close\` or another \`open\` came
+  // Asks the browser for the microphone and turns it on. Null when `close` or another `open` came
   // before the answer: then nothing is on.
   open(microphoneId: string): Promise<OpenResult | null>;
   // Turns the microphone off, so that the browser no longer shows it as used.
@@ -32,8 +32,9 @@ export interface VoiceRecorder {
   start(): void;
   pause(): void;
   resume(): void;
-  // Also after the recorder has ended by itself: whatever was recorded until then.
-  stop(): Promise<Recording>;
+  // Also after the recorder has ended by itself: whatever was recorded until then. `isWhole` is false
+  // when the browser never said that it was finished: the last second may then be missing.
+  stop(): Promise<{ recording: Recording; isWhole: boolean }>;
 }
 
 // The first one that the browser can record is taken. The server knows all three.
@@ -176,7 +177,7 @@ export function makeVoiceRecorder(onLost: () => void): VoiceRecorder {
     running = started;
   }
 
-  async function stop(): Promise<Recording> {
+  async function stop(): Promise<{ recording: Recording; isWhole: boolean }> {
     if (running === null) {
       throw new Error('nothing was recorded');
     }
@@ -185,8 +186,9 @@ export function makeVoiceRecorder(onLost: () => void): VoiceRecorder {
     if (recorder.state !== 'inactive') {
       recorder.stop();
     }
-    await Promise.race([whenStopped, new Promise((resolve) => setTimeout(resolve, LONGEST_STOP_MS))]);
-    return { sound: new Blob(pieces, { type: format.type }), ...format };
+    const tooLate = new Promise<boolean>((resolve) => setTimeout(() => resolve(false), LONGEST_STOP_MS));
+    const isWhole = await Promise.race([whenStopped.then(() => true), tooLate]);
+    return { recording: { sound: new Blob(pieces, { type: format.type }), ...format }, isWhole };
   }
 
   return {
