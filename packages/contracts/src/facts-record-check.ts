@@ -33,9 +33,10 @@ export const ComparedFactSchema = z.strictObject({
       title_difference: z.strictObject({ fact: BoundedTextSchema, record: BoundedTextSchema }).nullable(),
     })
     .nullable(),
-  // Only for a git_commit or test_run whose commit the record knows: every pull request with
-  // that head or merge commit. Without the sentences, because many can share one commit.
-  commit_pull_requests: z.array(z.strictObject({ number: PullRequestNumberSchema, assessment: DeliveryAssessmentSchema })).max(MAX_PULL_REQUESTS),
+  // For a git_commit or test_run whose commit the record knows: every pull request with that head
+  // or merge commit. For a delivery_count that the record supports: the ones it counts. Without
+  // the sentences, because there can be many.
+  related_pull_requests: z.array(z.strictObject({ number: PullRequestNumberSchema, assessment: DeliveryAssessmentSchema })).max(MAX_PULL_REQUESTS),
 });
 
 const count = z.number().int().min(0);
@@ -49,7 +50,7 @@ export const OutcomeCountsSchema = z.strictObject({
   not_compared: count,
   // The part of not_compared that cites a pull request: its commit id is too short.
   pull_request_facts_not_compared: count,
-  // Pull requests, not facts: those of a fact that agrees, and those whose commit a fact cites.
+  // Pull requests, not facts: those of a fact that agrees, and every fact's related ones.
   // "Merged" alone would say too much about them.
   merged_not_known_in_default_branch: count,
   delivered_checks_failing: count,
@@ -87,7 +88,7 @@ export function countOutcomes(facts: readonly ComparedFact[]): OutcomeCounts {
   const withOutcome = (outcome: FactOutcome) => facts.filter((fact) => fact.outcome === outcome);
   const leanedOn = [
     ...withOutcome('agrees').flatMap((fact) => fact.pull_request ?? []),
-    ...facts.flatMap((fact) => fact.commit_pull_requests),
+    ...facts.flatMap((fact) => fact.related_pull_requests),
   ];
   // Two facts can lean on the same pull request, so its number is counted once.
   const pullRequestsAssessed = (...assessments: DeliveryAssessment[]) => {

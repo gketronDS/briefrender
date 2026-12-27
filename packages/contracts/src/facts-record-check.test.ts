@@ -5,11 +5,11 @@ import type { ComparedFact } from './facts-record-check.ts';
 
 function comparedPullRequest(factId: string, number: number, assessment: string, outcome = 'agrees'): ComparedFact {
   const pullRequest = { number, assessment, sentence: 'A sentence about it.', title_difference: null };
-  return { fact_id: factId, source_kind: 'pull_request', outcome, reason: 'why', pull_request: pullRequest, commit_pull_requests: [] } as ComparedFact;
+  return { fact_id: factId, source_kind: 'pull_request', outcome, reason: 'why', pull_request: pullRequest, related_pull_requests: [] } as ComparedFact;
 }
 
 const DELIVERED = comparedPullRequest('f_one', 1, 'delivered_and_checked');
-const FROM_A_PERSON: ComparedFact = { fact_id: 'f_two', source_kind: 'statement', outcome: 'not_compared', reason: 'why', pull_request: null, commit_pull_requests: [] };
+const FROM_A_PERSON: ComparedFact = { fact_id: 'f_two', source_kind: 'statement', outcome: 'not_compared', reason: 'why', pull_request: null, related_pull_requests: [] };
 
 function checkOf(facts: ComparedFact[]) {
   return {
@@ -56,8 +56,8 @@ test('counts every outcome, and the ones that merged without being delivered and
 
 test('counts a pull request once, whether a fact cites it or one of its commits', () => {
   const aboutCommit = (factId: string, outcome: ComparedFact['outcome'], ...numbers: number[]): ComparedFact => {
-    const commit_pull_requests = numbers.map((number) => ({ number, assessment: 'merged_elsewhere' as const }));
-    return { fact_id: factId, source_kind: 'test_run', outcome, reason: 'why', pull_request: null, commit_pull_requests };
+    const related_pull_requests = numbers.map((number) => ({ number, assessment: 'merged_elsewhere' as const }));
+    return { fact_id: factId, source_kind: 'test_run', outcome, reason: 'why', pull_request: null, related_pull_requests };
   };
   const facts = [
     comparedPullRequest('f_a', 2, 'merged_elsewhere'),

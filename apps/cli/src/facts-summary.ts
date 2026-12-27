@@ -93,13 +93,13 @@ function consistentSentences(facts: readonly ComparedFact[], { consistent }: Out
   if (consistent === 0) {
     return [];
   }
-  const hasKind = (kind: ComparedFact['source_kind']) => facts.some((fact) => fact.outcome === 'consistent' && fact.source_kind === kind);
-  const totals = 'test totals';
-  const content = 'what a commit holds';
-  let unknown = hasKind('test_run') ? `${totals} are` : `${content} is`;
-  if (hasKind('test_run') && hasKind('git_commit')) {
-    unknown = `${totals} and ${content} are`;
-  }
+  const isKindConsistent = (kind: ComparedFact['source_kind']) => facts.some((fact) => fact.outcome === 'consistent' && fact.source_kind === kind);
+  const openPoints: string[] = [];
+  if (isKindConsistent('test_run')) openPoints.push('test totals');
+  if (isKindConsistent('git_commit')) openPoints.push('what a commit holds');
+  if (isKindConsistent('delivery_count')) openPoints.push('whether a count is complete');
+  const verb = openPoints.length === 1 && openPoints[0] !== 'test totals' ? 'is' : 'are';
+  const unknown = `${openPoints.join(' and ')} ${verb}`;
   return [`${consistent} ${plural(consistent, 'is', 'are')} consistent with it (${unknown} not in the record).`];
 }
 
@@ -163,7 +163,7 @@ function citedNumbers(source: FactSource): number[] {
 // not only the ones that are missing, because `collect` replaces the record in the folder.
 export function collectHint(facts: readonly Fact[], compared: readonly ComparedFact[], repository: RepositoryName, folder: string): string {
   const citedByNumber = facts.flatMap(({ source }) => citedNumbers(source));
-  const citedByCommit = compared.flatMap((fact) => fact.commit_pull_requests.map(({ number }) => number));
+  const citedByCommit = compared.flatMap((fact) => fact.related_pull_requests.map(({ number }) => number));
   const inOrder = [...new Set([...citedByNumber, ...citedByCommit])].sort((first, second) => first - second);
   const name = printableLine(`${repository.owner}/${repository.name}`, LONG_TEXT);
   return `To collect every pull request the facts lean on, run: npm run cli -- collect github ${name} --out ${shellWord(folder)} --pulls ${inOrder.join(',')}`;

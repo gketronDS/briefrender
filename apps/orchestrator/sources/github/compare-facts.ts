@@ -14,7 +14,7 @@ import type { KnownCommit } from './known-commits.ts';
 import { summarizeChecks } from './summarize-checks.ts';
 
 // What one fact's comparison found. Text from the brief inside `reason` is already escaped.
-type Comparison = Pick<ComparedFact, 'outcome' | 'reason'> & Partial<Pick<ComparedFact, 'pull_request' | 'commit_pull_requests'>>;
+type Comparison = Pick<ComparedFact, 'outcome' | 'reason'> & Partial<Pick<ComparedFact, 'pull_request' | 'related_pull_requests'>>;
 
 interface RepositoryRecord {
   evidence: RepositoryEvidence;
@@ -32,7 +32,7 @@ export function compareFactsWithRecord(facts: readonly Fact[], evidence: Reposit
     fact_id: fact.id,
     source_kind: fact.source.kind,
     pull_request: null,
-    commit_pull_requests: [],
+    related_pull_requests: [],
     ...compareSource(fact, record),
   }));
 }
@@ -57,7 +57,8 @@ function compareSource({ source, value }: Fact, record: RepositoryRecord): Compa
 }
 
 // Counts again: the same pull requests must be in one of the fact's states in this record too.
-// Anything else is a difference, also when the record covers other days than the fact's did.
+// Anything else is a difference, also when the record covers other days than the fact's did. The
+// exception is a record of chosen numbers: that it lists more of them says nothing.
 function compareDeliveryCount(source: SourceOfKind<'delivery_count'>, value: Fact['value'], { evidence, context }: RepositoryRecord): Comparison {
   const { owner, name } = evidence.repository;
   const recordName = `${owner}/${name}`;
@@ -66,19 +67,20 @@ function compareDeliveryCount(source: SourceOfKind<'delivery_count'>, value: Fac
     return { outcome: 'differs', reason: `The fact counts pull requests of ${source.repository}, and the record is of ${recordName}.` };
   }
   const counted = new Set(source.pull_requests);
-  if (typeof value === 'number' && value !== counted.size) {
-    return { outcome: 'differs', reason: `The fact's value is ${value}, and it names ${countOfPullRequests(counted.size)}.` };
+  if (value !== undefined && value !== counted.size) {
+    return { outcome: 'differs', reason: `The fact's value is ${typeof value === 'number' ? value : quoted(value)}, and it names ${countOfPullRequests(counted.size)}.` };
   }
   const states: ReadonlySet<DeliveryAssessment> = new Set(source.states);
-  const inStates = evidence.pull_requests.filter((pullRequest) => states.has(assessDelivery(pullRequest, context).assessment));
-  const recorded = new Set(inStates.map(({ number }) => number));
+  const assessed = evidence.pull_requests.map((pullRequest) => ({ number: pullRequest.number, assessment: assessDelivery(pullRequest, context).assessment }));
+  const recorded = new Set(assessed.filter(({ assessment }) => states.has(assessment)).map(({ number }) => number));
   const listed = new Set(evidence.pull_requests.map(({ number }) => number));
 
   const notCounted = [...recorded].filter((number) => !counted.has(number));
   const inAnotherState = [...counted].filter((number) => listed.has(number) && !recorded.has(number));
   const notListed = [...counted].filter((number) => !listed.has(number));
   const differences: string[] = [];
-  if (notCounted.length > 0) {
+  const isOfChosenNumbers = evidence.selection.kind === 'numbers';
+  if (notCounted.length > 0 && !isOfChosenNumbers) {
     differences.push(`The record also counts ${namedPullRequests(notCounted)}.`);
   }
   if (inAnotherState.length > 0) {
@@ -90,7 +92,12 @@ function compareDeliveryCount(source: SourceOfKind<'delivery_count'>, value: Fac
   if (notListed.length > 0) {
     return { outcome: 'not_in_record', reason: `The record does not list ${namedPullRequests(notListed)}: it covers ${describeCoverage(evidence.selection)}.` };
   }
-  return { outcome: 'agrees', reason: `The record counts the same ${countOfPullRequests(counted.size)}.` };
+  const related_pull_requests = assessed.filter(({ number }) => counted.has(number));
+  if (notCounted.length > 0) {
+    const reason = `The record gives the same state for the ${countOfPullRequests(counted.size)} that the fact counts. It lists only chosen numbers, so it cannot confirm that there were no others.`;
+    return { outcome: 'consistent', reason, related_pull_requests };
+  }
+  return { outcome: 'agrees', reason: `The record counts the same ${countOfPullRequests(counted.size)}.`, related_pull_requests };
 }
 
 function countOfPullRequests(count: number): string {
@@ -139,15 +146,15 @@ function compareAtCommit(commitId: string, { knownCommits, context }: Repository
   const { outcome, reason } = compare(known);
   // A merge that made no commit of its own has two places for one pull request.
   const pullRequests = new Set(known.places.map((place) => place.pullRequest));
-  const commit_pull_requests = [...pullRequests].map((pullRequest) => ({
+  const related_pull_requests = [...pullRequests].map((pullRequest) => ({
     number: pullRequest.number,
     assessment: assessDelivery(pullRequest, context).assessment,
   }));
-  const notes = undeliveredNotes(commit_pull_requests, context.defaultBranch);
-  return { outcome, reason: [reason, ...notes].join(' '), commit_pull_requests };
+  const notes = undeliveredNotes(related_pull_requests, context.defaultBranch);
+  return { outcome, reason: [reason, ...notes].join(' '), related_pull_requests };
 }
 
-function undeliveredNotes(pullRequests: ComparedFact['commit_pull_requests'], defaultBranch: string): string[] {
+function undeliveredNotes(pullRequests: ComparedFact['related_pull_requests'], defaultBranch: string): string[] {
   const numbersOf = (assessment: DeliveryAssessment) => pullRequests.filter((each) => each.assessment === assessment).map(({ number }) => number);
   const elsewhere = numbersOf('merged_elsewhere');
   const reachUnknown = numbersOf('merged_reach_unknown');

@@ -57,32 +57,69 @@ function closingTexts({ slides }: Brief): string[] {
   return last?.kind === 'closing' ? (last.points ?? []).map((point) => point.text) : [];
 }
 
-test('a week: what was delivered, what the checks said, what is not finished', () => {
+test('a week: what changed, what is not finished, what the checks said', () => {
   const brief = draft(merged(3, { title: 'feat: retry the call' }), open(5, { title: 'Partial refunds' }));
   assert.equal(brief.subtitle, 'Changes from 21 to 24 December 2026');
   assert.deepEqual(brief.slides, [
     { kind: 'title', kicker: 'Client update', heading: 'What changed in example-repo' },
+    { kind: 'points', kicker: 'Merged', heading: 'What changed', points: [{ text: 'Retry the call (#3)', fact_ids: ['f_pr_3'] }] },
+    { kind: 'points', kicker: 'In progress', heading: 'Not merged yet', points: [{ text: 'Partial refunds (#5)', fact_ids: ['f_pr_5'] }] },
     {
-      kind: 'chart', kicker: 'At a glance', heading: 'Where the changes stand',
-      chart: { categories: ['Delivered', 'In progress'], values: [1, 1], unit: 'Number of changes', fact_ids: ['f_count_delivered', 'f_count_open'] },
+      kind: 'points',
+      kicker: 'Checks',
+      heading: 'What the automatic checks said',
+      points: [{ text: '1 change passed the checks on the merged code', fact_ids: ['f_checks_passed'] }],
     },
-    { kind: 'points', kicker: 'Delivered', heading: 'What was delivered', points: [{ text: 'Retry the call (#3)', fact_ids: ['f_pr_3'] }] },
-    { kind: 'points', kicker: 'Checked', heading: 'What the automatic checks said', points: [{ text: '1 change passed the checks on the merged code', fact_ids: ['f_checks_passed'] }] },
-    { kind: 'points', kicker: 'Not delivered yet', heading: 'Still in progress', points: [{ text: 'Partial refunds (#5)', fact_ids: ['f_pr_5'] }] },
     {
-      kind: 'closing', heading: 'Where it stands',
-      points: [{ text: '1 change reached the main branch', fact_ids: ['f_count_delivered'] }, { text: '1 change still in progress', fact_ids: ['f_count_open'] }],
+      kind: 'closing',
+      heading: 'What this update covers',
+      points: [{ text: '1 change merged into main', fact_ids: ['f_count_merged'] }, { text: '1 change still in progress', fact_ids: ['f_count_open'] }],
     },
   ]);
-  assert.deepEqual(brief.facts.map((fact) => fact.id), ['f_count_delivered', 'f_count_open', 'f_checks_passed', 'f_pr_3', 'f_pr_5']);
-  assert.equal(brief.facts[3]?.statement, 'Pull request 3, "Retry the call": Merged on 22 December; its 1 check passed at the merged commit.');
+  assert.deepEqual(brief.facts.map(({ id, statement }) => [id, statement]), [
+    ['f_count_merged', '1 change merged into main.'],
+    ['f_count_open', '1 change still open when the record was made.'],
+    ['f_checks_passed', '1 change merged into main: the checks passed at the merged commit.'],
+    ['f_pr_3', 'Pull request 3, "Retry the call": Merged on 22 December; its 1 check passed at the merged commit.'],
+    ['f_pr_5', 'Pull request 5, "Partial refunds": Still in progress; it has not been merged.'],
+  ]);
 });
 
-test('a merge that is not known to be in the default branch is never called delivered', () => {
-  const brief = draft(merged(3, ELSEWHERE), merged(4, { ...ELSEWHERE, reached_default_branch: null }), dropped(6));
-  assert.deepEqual(pointTexts(brief.slides, 'Delivered'), []);
-  assert.equal(pointTexts(brief.slides, 'Not in the main branch').length, 2);
-  assert.deepEqual(closingTexts(brief), ['0 changes reached the main branch', '2 changes merged elsewhere, 1 change closed without merging']);
+test('a merge that is not known to be in the default branch is never counted as merged into it', () => {
+  const brief = draft(...[3, 4, 7, 8].map((number) => merged(number, { ...ELSEWHERE, reached_default_branch: number === 4 ? null : false })), dropped(9));
+  assert.deepEqual(pointTexts(brief.slides, 'Merged'), []);
+  assert.equal(pointTexts(brief.slides, 'Merged elsewhere').length, 3);
+  assert.ok(brief.slides.some((slide) => slide.heading === 'Not known to be in main'));
+  assert.deepEqual(closingTexts(brief), ['0 changes merged into main', '4 changes merged elsewhere (3 shown here), 1 change closed without merging']);
+  assert.deepEqual(brief.facts.slice(0, 3).map((fact) => fact.statement), [
+    '0 changes merged into main.',
+    '4 changes merged into another branch, and not known to be in main.',
+    '1 change closed without being merged.',
+  ]);
+});
+
+test('the default branch is called by its own name, or described when it is long', () => {
+  for (const [name, words] of [['develop', 'develop'], ['b'.repeat(30), 'b'.repeat(30)], ['b'.repeat(31), 'the default branch']] as const) {
+    const repository = { host: 'github.com' as const, owner: 'example-org', name: 'example-repo', default_branch: name };
+    const release = merged(4, { base_branch: 'main', reached_default_branch: false, title: 'Release 2.0' });
+    const brief = draftOf(sampleEvidence([merged(3, { base_branch: name }), release], { repository }));
+    assert.deepEqual(closingTexts(brief), [`1 change merged into ${words}`, '1 change merged elsewhere']);
+    assert.ok(brief.slides.some((slide) => slide.heading === `Not known to be in ${words}`));
+  }
+});
+
+test('nothing in a brief says that customers have a change', () => {
+  const brief = draft(merged(3), merged(4, ELSEWHERE), open(5), dropped(6));
+  assert.doesNotMatch(JSON.stringify(brief.slides), /deliver|releas|shipped|\blive\b/i);
+});
+
+test('a long commit id and a long statement are cut to what a brief holds', () => {
+  const head = 'e'.repeat(64);
+  const long = { ...ELSEWHERE, base_branch: 'b'.repeat(250), title: 'word '.repeat(60) };
+  const brief = draft(samplePullRequest(3, { head, merge: 'f'.repeat(64), changes: long }));
+  const fact = brief.facts.find(({ id }) => id === 'f_pr_3');
+  assert.ok(fact?.source.kind === 'pull_request' && fact.source.head_sha === 'e'.repeat(40));
+  assert.ok(fact.statement.length <= 300);
 });
 
 test('every result of the checks has its own point, and the ones with a problem name their changes', () => {
@@ -92,7 +129,7 @@ test('every result of the checks has its own point, and the ones with a problem 
   const withChecks = (number: number, atHead: 'success' | 'failure' | 'pending' | 'skipped') =>
     samplePullRequest(number, { head: commit('a', number), merge: commit('b', number), atHead: [atHead] });
   const brief = draft(merged(1), withChecks(2, 'success'), withChecks(3, 'failure'), withChecks(4, 'failure'), withChecks(5, 'failure'), withChecks(6, 'pending'), withChecks(7, 'skipped'), merged(9, { checks }));
-  assert.deepEqual(pointTexts(brief.slides, 'Checked'), [
+  assert.deepEqual(pointTexts(brief.slides, 'Checks'), [
     '1 change passed the checks on the merged code',
     '1 change passed the checks before merging only',
     '3 changes with a check that did not pass (#5, #4 and 1 more)',
@@ -106,10 +143,10 @@ test('what does not fit is counted: people before bots, then the newest', () => 
   const people = Array.from({ length: 8 }, (_, index) => merged(index + 1, { merged_at: `2026-12-22T1${index}:00:00Z`, title: `Change ${index + 1}` }));
   const bots = [9, 10, 11].map((number) => merged(number, { merged_at: '2026-12-23T10:00:00Z', author_login: 'dependabot[bot]', title: `Bump ${number}` }));
   const brief = draft(...people, ...bots, ...[12, 13, 14, 15].map((number) => open(number)));
-  const delivered = pointTexts(brief.slides, 'Delivered');
-  assert.deepEqual([delivered.length, delivered[0], delivered[7], delivered[8]], [9, 'Change 8 (#8)', 'Change 1 (#1)', 'Bump 11 (#11)']);
-  assert.deepEqual(closingTexts(brief), ['11 changes reached the main branch (9 shown here)', '4 changes still in progress (3 shown here)']);
-  assert.equal(brief.slides.filter((slide) => slide.kind === 'points' && slide.heading.startsWith('What was delivered (')).length, 3);
+  const shown = pointTexts(brief.slides, 'Merged');
+  assert.deepEqual([shown.length, shown[0], shown[7], shown[8]], [9, 'Change 8 (#8)', 'Change 1 (#1)', 'Bump 11 (#11)']);
+  assert.deepEqual(closingTexts(brief), ['11 changes merged into main (9 shown here)', '4 changes still in progress (3 shown here)']);
+  assert.equal(brief.slides.filter((slide) => slide.kind === 'points' && slide.heading.startsWith('What changed (')).length, 3);
 });
 
 test('the subtitle says what the record covers', () => {

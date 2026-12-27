@@ -10,11 +10,11 @@ type Assessment = NonNullable<ComparedFact['pull_request']>['assessment'];
 let nextNumber = 1;
 function pullRequest(outcome: Outcome, assessment: Assessment = 'delivered_and_checked', sentence = 'Merged on 22 December.'): ComparedFact {
   const number = nextNumber++;
-  return { fact_id: `f_pr${number}`, source_kind: 'pull_request', outcome, reason: 'The reason.', pull_request: { number, assessment, sentence, title_difference: null }, commit_pull_requests: [] };
+  return { fact_id: `f_pr${number}`, source_kind: 'pull_request', outcome, reason: 'The reason.', pull_request: { number, assessment, sentence, title_difference: null }, related_pull_requests: [] };
 }
 
 function other(source_kind: ComparedFact['source_kind'], outcome: Outcome = 'not_compared'): ComparedFact {
-  return { fact_id: `f_other${nextNumber++}`, source_kind, outcome, reason: 'The reason.', pull_request: null, commit_pull_requests: [] };
+  return { fact_id: `f_other${nextNumber++}`, source_kind, outcome, reason: 'The reason.', pull_request: null, related_pull_requests: [] };
 }
 
 function retitled(fact: ComparedFact, title = 'One title', record = 'Another'): ComparedFact {
@@ -133,6 +133,12 @@ for (const [facts, confirmed, line] of results) {
   });
 }
 
+test('the result says what stays open for a count that a record of chosen numbers cannot settle', () => {
+  const count: ComparedFact = { ...other('git_commit'), source_kind: 'delivery_count', outcome: 'consistent' };
+  const line = resultLine(checkOf([pullRequest('agrees'), count]));
+  assert.ok(line.includes('1 is consistent with it (whether a count is complete is not in the record).'), line);
+});
+
 test('the result says when the record is not complete', () => {
   const line = resultLine(checkOf([pullRequest('agrees')], false));
   assert.ok(line.endsWith(`${RECORD} The record is not complete: the repository has more pull requests than it lists.`), line);
@@ -161,6 +167,8 @@ test('the way out names every cited pull request once, in order, and a folder th
   const { repository } = checkOf([]).evidence;
   const command = (folder: string) => collectHint(facts, [], repository, folder).split(': ')[1];
   assert.equal(command('jobs/week-1'), 'npm run cli -- collect github example-org/example-repo --out jobs/week-1 --pulls 9,113,126');
+  const counted = { kind: 'delivery_count' as const, repository: 'example-org/example-repo', collected_at: '2026-12-24T07:12:00Z', states: ['dropped' as const], pull_requests: [9, 41] };
+  assert.match(collectHint([...facts, { id: 'f_count', statement: 'x', source: counted }], [], repository, 'job'), / --pulls 9,41,113,126$/);
   assert.equal(command('~x'), "npm run cli -- collect github example-org/example-repo --out '~x' --pulls 9,113,126");
   assert.equal(command("my job's"), "npm run cli -- collect github example-org/example-repo --out 'my job'\\''s' --pulls 9,113,126");
 });

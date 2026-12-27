@@ -24,18 +24,26 @@ npm run cli -- plan <folder> --preview
 The slides always come in this order, and one with nothing to say is left out:
 
 1. **Title.** The repository's name, and what the record covers, such as "Changes from 21 to 24 December 2026".
-2. **At a glance.** A bar for each kind of change: delivered, in progress, merged elsewhere, closed unmerged. It needs at least two kinds.
-3. **Delivered.** Up to 9 changes that reached the default branch, three to a slide.
-4. **Checked.** What the automatic checks said about all the delivered ones. Those with a problem are named by number.
-5. **Not in the main branch.** Up to 3 changes that were merged into another branch and are not known to be in the default one.
-6. **Not delivered yet.** Up to 3 open changes.
-7. **Where it stands.** The totals. When the slides do not show every change, the line says how many they do show.
+2. **What changed.** Up to 9 changes that were merged and reached the default branch, three to a slide.
+3. **Not merged yet.** Up to 3 open changes.
+4. **Not known to be in main.** Up to 3 changes that were merged into another branch. The slide names the repository's own default branch, or says "the default branch" when the name is over 30 characters.
+5. **What the automatic checks said** about all the changes in the default branch. Those with a problem are named by number.
+6. **What this update covers.** The totals. When the slides do not show every change, the line says how many they do show.
 
-People's changes come before those of a bot account, and then the newest come first. The words "delivered" and "in the main branch" follow [what each state means](collecting-from-github.md#what-each-state-means).
+People's changes come before those of a bot account, so that a weekly update of dependencies does not fill the slides, and then the newest come first. No slide shows who wrote a change or how large it was: neither says what it is worth.
 
-A title is used as its author wrote it, with small changes only: a prefix such as `feat(cli):` is removed (but not `revert:`), so are backticks and symbols that the slides cannot draw, and a long title is cut at a word and ends in "…". A title with letters that the slides cannot draw, such as Japanese, becomes "A change whose title cannot be shown here", because half a title could say something else.
+The slides say "merged", never "released" or "live", because the record does not know what customers have. The states behind the words are in [what each state means](collecting-from-github.md#what-each-state-means).
 
-The same record always gives the same brief. A pull request's fact is always called `f_pr_<number>`, and each total keeps its name too (`f_count_delivered`, `f_checks_failing` and so on), so two drafts can be compared.
+A title is used as its author wrote it, with small changes only:
+
+- A prefix for developers, such as `feat(cli):`, is removed. `fix:`, `perf:`, `test:` and `revert:` stay as a word, because the title after them often names the problem: "Fix: customers are charged twice".
+- Backticks, and emoji that the slides cannot draw, are removed.
+- A long title is cut at a word and ends in "…".
+- A title with anything else that the slides cannot draw, such as Japanese, becomes "A change whose title cannot be shown here", because half a title could say something else.
+
+The command also prints a line to look at when a merged pull request's title starts with "Revert", and when a title or label mentions security. These are only words it looks for, so it misses some, and it leaves nothing out of the brief because of them.
+
+The same record always gives the same brief. A pull request's fact is always called `f_pr_<number>`, and each total keeps its name too (`f_count_merged`, `f_checks_failing` and so on), so two drafts can be compared.
 
 ## When it refuses
 
@@ -51,6 +59,8 @@ The exit code is 0 when the brief was written, and 2 for bad usage.
 ## What it cannot know
 
 - **Whether a title is true.** The record proves that a change was merged and what its checks said, not that the change does what its title says.
+- **Whether a fix is announced as a bug.** A title without `fix:`, such as "Customers are charged twice", reads as if the bug were the news. Reword it.
+- **Whether a change is still there.** One that was merged and later reverted still counts as merged.
 - **Which changes matter to the client.** It takes the newest. Use `--pulls` with `collect` to choose them yourself.
 - **What a change means for the client.** No model has read the code or rewritten the titles.
 - **Whether a title may be shown.** A private repository's titles can hold names or details that a client should not see.

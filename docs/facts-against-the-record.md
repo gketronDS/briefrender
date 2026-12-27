@@ -45,7 +45,7 @@ By kind of source:
 - **`test_run`**: for a fact that counts at least one passed test and no failed one, `consistent` when the checks at that commit passed, and `differs` when one of them did not pass. With no checks, unfinished checks, or a commit that the record does not know or GitHub no longer has, it is `not compared`. A fact that counts a failed test, or no test at all, is always `not compared`: the line shows what both sides say, and they may be about different runs.
 - **`git_commit`**: `consistent` when it is the head or merge commit of a pull request in the record, else `not compared`.
   The line of a `test_run` or `git_commit` fact also says when the commit's pull request was merged but its merge commit is not in the default branch, or not known to be.
-- **`delivery_count`**, which [`draft`](client-update.md) writes: the command counts again. `agrees` when the record has the same pull requests in the states that the fact names. `differs` when the record has more of them, gives one another state, or is of another repository, or when the fact's value is not the number of pull requests it names. `not in the record` when only some of them are missing from it.
+- **`delivery_count`**, which [`draft`](client-update.md) writes: the command counts again. `agrees` when the record has the same pull requests in the states that the fact names. `differs` when the record has more of them, gives one another state, or is of another repository, or when the fact's value is anything but the number of pull requests it names. `consistent` when a record made with `--pulls` lists more of them, because such a record cannot say whether a count is complete. `not in the record` when only some of them are missing from it.
 - **`file`, `document`, `statement`**: always `not compared`.
 
 A commit id in a brief may be shorter than the record's, 7 digits or more. If it begins two commits in the record, nobody can tell which is meant, so the fact is `not compared` and the line asks for more digits. For a `pull_request` fact that also means that the run is not confirmed. A pull request whose state or head commit is different either way still `differs`.
@@ -67,7 +67,7 @@ It also says, whenever it is so:
 - how many facts give a pull request another title than the record does;
 - that the record is not complete.
 
-None of these changes an outcome. The first six count every pull request that a fact leans on: one that a `pull_request` fact agrees with, and one whose head or merge commit a `test_run` or `git_commit` fact cites. Each pull request is counted once, however many facts lean on it. [Collecting from GitHub](collecting-from-github.md) explains the states behind them.
+None of these changes an outcome. The first six count every pull request that a fact leans on: one that a `pull_request` fact agrees with, one whose head or merge commit a `test_run` or `git_commit` fact cites, and one that a `delivery_count` fact counts when that count agrees or is consistent. Each pull request is counted once, however many facts lean on it. [Collecting from GitHub](collecting-from-github.md) explains the states behind them.
 
 When a fact differs, or cites a pull request that the record does not list or that could not be compared, the line starts with `Facts: not confirmed.` and says how many facts there are of each. When the record does not list a pull request, the next line is the command that would collect every pull request the facts lean on:
 
@@ -76,7 +76,7 @@ Facts: not confirmed. 1 of 12 cites a pull request that the repository's record 
 To collect every pull request the facts lean on, run: npm run cli -- collect github example-org/example-repo --out path/to/job --pulls 113,125,412
 ```
 
-That command replaces the record in the folder with one that lists only those numbers. So it names the missing pull requests and keeps the ones the facts already lean on: those that `pull_request` facts cite, and those whose commits `test_run` and `git_commit` facts cite, as far as the present record knows them.
+That command replaces the record in the folder with one that lists only those numbers. So it names the missing pull requests and keeps the ones the facts already lean on: those that `pull_request` facts cite, those that `delivery_count` facts count, and those whose commits `test_run` and `git_commit` facts cite, as far as the present record knows them.
 
 The facts that differ come after all this, last on the screen.
 

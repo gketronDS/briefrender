@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Fact, FactSource } from '../../../../packages/contracts/src/brief.ts';
+import type { DeliveryAssessment } from '../../../../packages/contracts/src/delivery-assessment.ts';
+import { countOutcomes } from '../../../../packages/contracts/src/facts-record-check.ts';
 import type { ComparedFact, FactOutcome } from '../../../../packages/contracts/src/facts-record-check.ts';
 import type { RepositoryEvidence } from '../../../../packages/contracts/src/repository-evidence.ts';
 import { compareFactsWithRecord } from './compare-facts.ts';
@@ -126,7 +128,7 @@ test("pull_request: a listed one carries the record's own assessment, whatever t
   assert.deepEqual(compareOne(pullRequest(3, 'open', HEAD_3)).pull_request, delivery);
   assert.equal(compareOne(pullRequest(412, 'merged', HEAD_3)).pull_request, null);
   assert.equal(compareOne(testRun(MERGE_3)).pull_request, null);
-  assert.deepEqual(compareOne(pullRequest(3, 'merged', HEAD_3)).commit_pull_requests, []);
+  assert.deepEqual(compareOne(pullRequest(3, 'merged', HEAD_3)).related_pull_requests, []);
 });
 
 test('pull_request: another title is noted and changes no outcome', () => {
@@ -152,12 +154,12 @@ test('git_commit and test_run: a merge that is not in the default branch, or not
   for (const source of [{ kind: 'git_commit', sha: MERGE_3 }, { kind: 'git_commit', sha: HEAD_3 }, testRun(MERGE_3), testRun(HEAD_3)] as FactSource[]) {
     const compared = compareOne(source, elsewhere);
     assert.ok(compared.reason.endsWith(` ${NOT_IN_MAIN}`), compared.reason);
-    assert.deepEqual(compared.commit_pull_requests, [{ number: 3, assessment: 'merged_elsewhere' }]);
+    assert.deepEqual(compared.related_pull_requests, [{ number: 3, assessment: 'merged_elsewhere' }]);
   }
   const unknownReach = compareOne(testRun(MERGE_3), recordWith(UNKNOWN_REACH)).reason;
   assert.ok(unknownReach.endsWith(' The record says pull request 3 was merged, but whether its merge commit is in main is not known.'), unknownReach);
   const delivered = compareOne(testRun(MERGE_3));
-  assert.deepEqual(delivered.commit_pull_requests, [{ number: 3, assessment: 'delivered_and_checked' }]);
+  assert.deepEqual(delivered.related_pull_requests, [{ number: 3, assessment: 'delivered_and_checked' }]);
   assert.ok(delivered.reason.endsWith('were not compared.'), delivered.reason);
 });
 
@@ -169,7 +171,7 @@ test('git_commit: every pull request that shares the commit is named, each once'
     samplePullRequest(6, { head: HEAD_3 }),
   ]);
   const compared = compareOne({ kind: 'git_commit', sha: HEAD_3 }, shared);
-  assert.deepEqual(compared.commit_pull_requests.map(({ number }) => number), [3, 5, 6]);
+  assert.deepEqual(compared.related_pull_requests.map(({ number }) => number), [3, 5, 6]);
   assert.ok(compared.reason.endsWith(' The record says pull requests 3 and 5 were merged, but their merge commits are not in main.'), compared.reason);
 });
 
@@ -201,4 +203,25 @@ test('delivery_count: a value that is not the number of pull requests differs', 
   const [compared] = compareFactsWithRecord([{ id: 'f_one', statement: 'Nine are open.', value: 9, source: countOf([5, 6, 7, 8]) }], evidence);
   assert.equal(compared?.outcome, 'differs');
   assert.equal(compared?.reason, "The fact's value is 9, and it names 4 pull requests.");
+  const [asText] = compareFactsWithRecord([{ id: 'f_one', statement: 'Seven are open.', value: '7 changes', source: countOf([5, 6, 7, 8]) }], evidence);
+  assert.equal(asText?.outcome, 'differs');
+  assert.equal(asText?.reason, 'The fact\'s value is "7 changes", and it names 4 pull requests.');
+});
+
+test('delivery_count: a record of chosen numbers may list more, but not another state', () => {
+  const chosen = { ...evidence, selection: { kind: 'numbers' as const, numbers: [3, 5, 6, 7, 8] } };
+  const compared = compareOne(countOf([5, 6]), chosen);
+  assert.equal(compared.outcome, 'consistent');
+  assert.match(compared.reason, /^The record gives the same state for the 2 pull requests that the fact counts\. It lists only chosen numbers, /);
+  assert.equal(compareOne(countOf([5, 6, 7, 8]), chosen).outcome, 'agrees');
+  assert.equal(compareOne(countOf([3, 5]), chosen).outcome, 'differs');
+});
+
+test('delivery_count: the counted ones are related, so the totals include what their checks said', () => {
+  const failing = [21, 22, 23].map((number) => samplePullRequest(number, { head: `${number}`.padEnd(40, 'a'), merge: `${number}`.padEnd(40, 'b'), atMerge: ['failure'] }));
+  const record = sampleEvidence(failing);
+  const states: DeliveryAssessment[] = ['delivered_checks_failing'];
+  const compared = compareOne(countOf([21, 22, 23], { states }), record);
+  assert.equal(countOutcomes([compared]).delivered_checks_failing, 3);
+  assert.deepEqual(compareOne(countOf([21, 22], { states }), record).related_pull_requests, []);
 });

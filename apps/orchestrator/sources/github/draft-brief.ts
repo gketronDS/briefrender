@@ -1,12 +1,14 @@
-// A repository's record -> a first brief for a client update: what was delivered, what the
-// automatic checks said, and what is not finished. A pure function with no model: every
-// sentence comes from the record, and every point cites a fact that leads back to it.
+// A repository's record -> a first brief for a client update: what changed, what is not
+// finished, and what the automatic checks said. A pure function with no model: every
+// sentence comes from the record, and every point cites a fact that leads back to it. The words say
+// "merged", never "released" or "live": the record does not know what customers have.
 //
 // The same record always gives the same brief. A fact about the same thing keeps its id from
 // one record to the next, and the slides keep their order, so two drafts can be compared.
 // docs/client-update.md explains the choices.
 import type { Brief, BriefPoint, BriefSlide, Fact } from '../../../../packages/contracts/src/brief.ts';
 import { FactSourceSchema } from '../../../../packages/contracts/src/brief.ts';
+import { DeliveryAssessmentSchema } from '../../../../packages/contracts/src/delivery-assessment.ts';
 import { clipped } from '../../../../packages/contracts/src/printable-text.ts';
 import type { PullRequestEvidence, RepositoryEvidence } from '../../../../packages/contracts/src/repository-evidence.ts';
 import { fitsAsTitle } from '../../../../packages/render/src/slide/layout.ts';
@@ -17,7 +19,7 @@ import { plainTitle, titlePoint } from './draft-title.ts';
 
 const POINTS_PER_SLIDE = 3;
 // Enough for a video of a minute or two. The closing slide says how many there are in all.
-const MAX_DELIVERED_SHOWN = 9;
+const MAX_MERGED_SHOWN = 9;
 const MAX_OTHERS_SHOWN = 3;
 
 interface AssessedPullRequest {
@@ -35,14 +37,34 @@ interface Group {
   countFact: Fact;
 }
 
-const DELIVERED_STATES: DeliveryAssessment[] = [
-  'delivered_and_checked',
-  'delivered_checked_before_merge',
-  'delivered_checks_failing',
-  'delivered_checks_pending',
-  'delivered_checks_unavailable',
-  'delivered_unchecked',
-];
+// What makes a group: the states its members are in, and the sentence of its fact.
+interface GroupPlan {
+  id: string;
+  states: DeliveryAssessment[];
+  maxShown: number;
+  statement: (changes: string) => string;
+}
+
+type GroupName = 'merged' | 'elsewhere' | 'open' | 'dropped';
+
+// Which group each state belongs to. 'merged' is what reached the default branch, whatever the
+// checks said. The type asks for every state, so a new one cannot be left out of the brief.
+const GROUP_OF_STATE: Record<DeliveryAssessment, GroupName> = {
+  delivered_and_checked: 'merged',
+  delivered_checked_before_merge: 'merged',
+  delivered_checks_failing: 'merged',
+  delivered_checks_pending: 'merged',
+  delivered_checks_unavailable: 'merged',
+  delivered_unchecked: 'merged',
+  merged_elsewhere: 'elsewhere',
+  merged_reach_unknown: 'elsewhere',
+  in_progress: 'open',
+  dropped: 'dropped',
+};
+
+function statesOf(group: GroupName): DeliveryAssessment[] {
+  return DeliveryAssessmentSchema.options.filter((state) => GROUP_OF_STATE[state] === group);
+}
 
 // Null when the record lists no pull request, because then there is nothing to say.
 export function draftBrief(evidence: RepositoryEvidence): Brief | null {
@@ -51,39 +73,70 @@ export function draftBrief(evidence: RepositoryEvidence): Brief | null {
   }
   const context = { defaultBranch: evidence.repository.default_branch, collectedAt: evidence.collected_at };
   const assessed = evidence.pull_requests.map((pullRequest) => ({ pullRequest, ...assessDelivery(pullRequest, context) }));
-  const group = (id: string, states: DeliveryAssessment[], maxShown: number, statement: (changes: string) => string): Group => {
+  const makeGroup = ({ id, states, maxShown, statement }: GroupPlan): Group => {
     const members = assessed.filter(({ assessment }) => states.includes(assessment)).sort(comparePlaces);
-    return { members, shown: members.slice(0, maxShown), countFact: countFact(id, states, members, statement, evidence) };
+    return { members, shown: members.slice(0, maxShown), countFact: countFact(id, states, statement, members, evidence) };
   };
 
-  const delivered = group('f_count_delivered', DELIVERED_STATES, MAX_DELIVERED_SHOWN, (changes) => `${changes} reached the default branch.`);
-  const elsewhere = group('f_count_elsewhere', ['merged_elsewhere', 'merged_reach_unknown'], MAX_OTHERS_SHOWN, (changes) => `${changes} merged into another branch, and not known to be in the default branch.`);
-  const open = group('f_count_open', ['in_progress'], MAX_OTHERS_SHOWN, (changes) => `${changes} still open when the record was made.`);
-  const dropped = group('f_count_dropped', ['dropped'], 0, (changes) => `${changes} closed without being merged.`);
-  const checks = CHECK_RESULTS.map((result) => ({ ...result, ...group(result.factId, [result.state], 0, (changes) => `${changes} in the default branch: ${result.meaning}.`) }));
+  const branch = branchInWords(evidence.repository.default_branch);
+  const merged = makeGroup({
+    id: 'f_count_merged',
+    states: statesOf('merged'),
+    maxShown: MAX_MERGED_SHOWN,
+    statement: (changes) => `${changes} merged into ${branch}.`,
+  });
+  const elsewhere = makeGroup({
+    id: 'f_count_elsewhere',
+    states: statesOf('elsewhere'),
+    maxShown: MAX_OTHERS_SHOWN,
+    statement: (changes) => `${changes} merged into another branch, and not known to be in ${branch}.`,
+  });
+  const open = makeGroup({
+    id: 'f_count_open',
+    states: statesOf('open'),
+    maxShown: MAX_OTHERS_SHOWN,
+    statement: (changes) => `${changes} still open when the record was made.`,
+  });
+  const dropped = makeGroup({
+    id: 'f_count_dropped',
+    states: statesOf('dropped'),
+    maxShown: 0,
+    statement: (changes) => `${changes} closed without being merged.`,
+  });
+  const checks = CHECK_RESULTS.map((result) => ({
+    ...result,
+    ...makeGroup({ id: result.factId, states: [result.state], maxShown: 0, statement: (changes) => `${changes} merged into ${branch}: ${result.meaning}.` }),
+  }));
   const foundChecks = checks.filter(({ members }) => members.length > 0);
 
-  const groups = [delivered, elsewhere, open, dropped];
+  const groups = [merged, open, elsewhere, dropped];
   const subtitle = describeSelection(evidence);
   return {
     schema_version: 1,
     title: clipped(`${evidence.repository.name}: ${subtitle}`, 119),
     subtitle,
     facts: [
-      ...groups.filter((each) => each === delivered || each.members.length > 0).map(({ countFact }) => countFact),
+      ...groups.filter((each) => each === merged || each.members.length > 0).map(({ countFact }) => countFact),
       ...foundChecks.map(({ countFact }) => countFact),
       ...groups.flatMap(({ shown }) => shown.map(pullRequestFact)),
     ],
     slides: [
       titleSlide(evidence.repository.name),
-      ...overviewSlides(delivered, open, elsewhere, dropped),
-      ...pointSlides('Delivered', 'What was delivered', delivered.shown.map(pullRequestPoint)),
-      ...pointSlides('Checked', 'What the automatic checks said', foundChecks.map(checksPoint)),
-      ...pointSlides('Not in the main branch', 'Merged, not known to be in the main branch', elsewhere.shown.map(pullRequestPoint)),
-      ...pointSlides('Not delivered yet', 'Still in progress', open.shown.map(pullRequestPoint)),
-      { kind: 'closing', heading: 'Where it stands', points: closingPoints(delivered, open, elsewhere, dropped) },
+      ...pointSlides('Merged', 'What changed', merged.shown.map(pullRequestPoint)),
+      ...pointSlides('In progress', 'Not merged yet', open.shown.map(pullRequestPoint)),
+      ...pointSlides('Merged elsewhere', `Not known to be in ${branch}`, elsewhere.shown.map(pullRequestPoint)),
+      ...pointSlides('Checks', 'What the automatic checks said', foundChecks.map(checksPoint)),
+      { kind: 'closing', heading: 'What this update covers', points: closingPoints(branch, merged, open, elsewhere, dropped) },
     ],
   };
+}
+
+const MAX_BRANCH_LENGTH = 30;
+
+// The branch's own name, because a project's default branch need not be called main. The record
+// allows only plain letters, digits and '._/-' in it, so a slide can draw every one.
+function branchInWords(name: string): string {
+  return name.length <= MAX_BRANCH_LENGTH ? name : 'the default branch';
 }
 
 // --- which pull requests come first ---------------------------------------------------------
@@ -111,7 +164,13 @@ function changes(count: number): string {
   return count === 1 ? '1 change' : `${count} changes`;
 }
 
-function countFact(id: string, states: DeliveryAssessment[], members: AssessedPullRequest[], statement: (changes: string) => string, evidence: RepositoryEvidence): Fact {
+function countFact(
+  id: string,
+  states: DeliveryAssessment[],
+  statement: (changes: string) => string,
+  members: AssessedPullRequest[],
+  evidence: RepositoryEvidence,
+): Fact {
   const { repository, collected_at } = evidence;
   const pull_requests = members.map(({ pullRequest }) => pullRequest.number).sort((first, second) => first - second);
   return {
@@ -167,22 +226,6 @@ function describeSelection({ selection, collected_at, pull_requests }: Repositor
   }
 }
 
-// One bar for each kind of change. A single bar would show nothing, so there is no slide then.
-function overviewSlides(delivered: Group, open: Group, elsewhere: Group, dropped: Group): BriefSlide[] {
-  const bars: [category: string, group: Group][] = [['Delivered', delivered], ['In progress', open], ['Merged elsewhere', elsewhere], ['Closed unmerged', dropped]];
-  const shown = bars.filter(([, { members }]) => members.length > 0);
-  if (shown.length < 2) {
-    return [];
-  }
-  const chart = {
-    categories: shown.map(([category]) => category),
-    values: shown.map(([, { members }]) => members.length),
-    unit: 'Number of changes',
-    fact_ids: shown.map(([, group]) => group.countFact.id),
-  };
-  return [{ kind: 'chart', kicker: 'At a glance', heading: 'Where the changes stand', chart }];
-}
-
 // As many slides as the points need, numbered when there are several.
 function pointSlides(kicker: string, heading: string, points: BriefPoint[]): BriefSlide[] {
   const slideCount = Math.ceil(points.length / POINTS_PER_SLIDE);
@@ -202,7 +245,7 @@ function pullRequestPoint(assessed: AssessedPullRequest): BriefPoint {
 interface CheckResult {
   state: DeliveryAssessment;
   factId: string;
-  // Follows '3 changes in the default branch: '.
+  // Follows '3 changes merged into main: '.
   meaning: string;
   point: (count: number) => string;
   // Whether the point names the changes: a client will ask which ones have a problem.
@@ -211,12 +254,48 @@ interface CheckResult {
 
 // In the order they are shown.
 const CHECK_RESULTS: CheckResult[] = [
-  { state: 'delivered_and_checked', factId: 'f_checks_passed', meaning: 'the checks passed at the merged commit', point: (count) => `${changes(count)} passed the checks on the merged code`, namesThem: false },
-  { state: 'delivered_checked_before_merge', factId: 'f_checks_before_merge', meaning: 'the checks passed before the merge, and none settled the merged result', point: (count) => `${changes(count)} passed the checks before merging only`, namesThem: false },
-  { state: 'delivered_checks_failing', factId: 'f_checks_failing', meaning: 'at least one check did not pass', point: (count) => `${changes(count)} with a check that did not pass`, namesThem: true },
-  { state: 'delivered_checks_pending', factId: 'f_checks_pending', meaning: 'no check failed, but at least one has no final result', point: (count) => `${changes(count)} with a check that has no final result`, namesThem: true },
-  { state: 'delivered_checks_unavailable', factId: 'f_checks_unavailable', meaning: 'what the checks said is not known', point: (count) => `${changes(count)} with checks that are not known`, namesThem: true },
-  { state: 'delivered_unchecked', factId: 'f_checks_none', meaning: 'no check gave a verdict', point: (count) => `${changes(count)} that no check gave a verdict on`, namesThem: true },
+  {
+    state: 'delivered_and_checked',
+    factId: 'f_checks_passed',
+    meaning: 'the checks passed at the merged commit',
+    point: (count) => `${changes(count)} passed the checks on the merged code`,
+    namesThem: false,
+  },
+  {
+    state: 'delivered_checked_before_merge',
+    factId: 'f_checks_before_merge',
+    meaning: 'the checks passed before the merge, and none settled the merged result',
+    point: (count) => `${changes(count)} passed the checks before merging only`,
+    namesThem: false,
+  },
+  {
+    state: 'delivered_checks_failing',
+    factId: 'f_checks_failing',
+    meaning: 'at least one check did not pass',
+    point: (count) => `${changes(count)} with a check that did not pass`,
+    namesThem: true,
+  },
+  {
+    state: 'delivered_checks_pending',
+    factId: 'f_checks_pending',
+    meaning: 'no check failed, but at least one has no final result',
+    point: (count) => `${changes(count)} with a check that has no final result`,
+    namesThem: true,
+  },
+  {
+    state: 'delivered_checks_unavailable',
+    factId: 'f_checks_unavailable',
+    meaning: 'what the checks said is not known',
+    point: (count) => `${changes(count)} with checks that are not known`,
+    namesThem: true,
+  },
+  {
+    state: 'delivered_unchecked',
+    factId: 'f_checks_none',
+    meaning: 'no check gave a verdict',
+    point: (count) => `${changes(count)} that no check gave a verdict on`,
+    namesThem: true,
+  },
 ];
 
 const MAX_NAMED = 2;
@@ -231,8 +310,8 @@ function checksPoint({ members, countFact: fact, point, namesThem }: CheckResult
   return { text: `${text} (${named}${restCount > 0 ? ` and ${restCount} more` : ''})`, fact_ids: [fact.id] };
 }
 
-function closingPoints(delivered: Group, open: Group, elsewhere: Group, dropped: Group): BriefPoint[] {
-  const points: BriefPoint[] = [{ text: `${changes(delivered.members.length)} reached the main branch${shownNote(delivered)}`, fact_ids: [delivered.countFact.id] }];
+function closingPoints(branch: string, merged: Group, open: Group, elsewhere: Group, dropped: Group): BriefPoint[] {
+  const points: BriefPoint[] = [{ text: `${changes(merged.members.length)} merged into ${branch}${shownNote(merged)}`, fact_ids: [merged.countFact.id] }];
   if (open.members.length > 0) {
     points.push({ text: `${changes(open.members.length)} still in progress${shownNote(open)}`, fact_ids: [open.countFact.id] });
   }

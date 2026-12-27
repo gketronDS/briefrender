@@ -9,14 +9,23 @@ const NOT_SHOWN = 'A change whose title cannot be shown here';
 const titles: [title: string, plain: string][] = [
   ['Run the tests on every change', 'Run the tests on every change'],
   ['feat(cli): add a command.', 'Add a command'],
-  ['fix!: ask again', 'Ask again'],
-  ['  use `withRetry`\n twice ', 'Use withRetry twice'],
+  ['chore: iron out the settings', 'Iron out the settings'],
+  // Without 'fix' these would announce the bug.
+  ['fix: customers are charged twice', 'Fix: customers are charged twice'],
+  ['fix(auth)!: passwords stored in plain text', 'Fix: passwords stored in plain text'],
+  ['perf(db): slow order lookup', 'Perf: slow order lookup'],
+  ['iOS: open links in the app', 'iOS: open links in the app'],
+  ['npm 11 is supported', 'npm 11 is supported'],
+  ['Wait for it...', 'Wait for it...'],
+  ['  use `withRetry`\n twice ', 'use withRetry twice'],
   // Without its first word this would say the opposite.
   ['revert: add a command', 'Revert: add a command'],
   ['Checkout: retry the call', 'Checkout: retry the call'],
   ['🎉 Ship partial refunds', 'Ship partial refunds'],
   // What is left of these could say something else, or nothing.
   ['日本語 API', NOT_SHOWN],
+  ['Use ✓ not ✗ for paid orders', NOT_SHOWN],
+  ['It costs ₿5', NOT_SHOWN],
   ['🎉🎉', NOT_SHOWN],
   ['fix: ', NOT_SHOWN],
   [UNSAFE_TEXT, NOT_SHOWN],

@@ -34,7 +34,7 @@ test('a record becomes a brief, the brief becomes slides, and the record agrees 
   const briefPath = join(folder, 'brief.json');
   const drafted = await run('draft', folder);
   assert.deepEqual([drafted.exitCode, drafted.stderr], [0, '']);
-  assert.match(drafted.stdout, /^Brief: 6 slides, 5 facts, all from the repository's record\nWrote [^\n]+brief\.json\n[^\n]+\n$/);
+  assert.match(drafted.stdout, /^Brief: 5 slides, 5 facts, all from the repository's record\nWrote [^\n]+brief\.json\n[^\n]+\n$/);
   assert.equal((await run('brief', briefPath, '--out', folder)).exitCode, 0);
   const compared = await run('facts', folder);
   assert.match(compared.stdout, /\nFacts: 5 of 5 agree with the repository's record\. /);
@@ -49,8 +49,15 @@ test('facts notices when the record has moved on since the draft', async () => {
   await writeFile(join(folder, 'repository-evidence.json'), JSON.stringify(later));
   const { exitCode, stdout } = await run('facts', folder);
   assert.equal(exitCode, 1);
-  assert.ok(stdout.includes('f_count_delivered: differs. The fact counts 1 pull request. The record also counts pull request 5.\n'), stdout);
+  assert.ok(stdout.includes('f_count_merged: differs. The fact counts 1 pull request. The record also counts pull request 5.\n'), stdout);
   assert.ok(stdout.includes('f_count_open: differs. The fact counts 1 pull request. The record gives another state for pull request 5.\n'), stdout);
+});
+
+test('what to look at before a client sees the brief is printed', async () => {
+  const revert = samplePullRequest(3, { head: HEAD_3, merge: MERGE_3, changes: { title: 'Revert "Add the export"' } });
+  const { exitCode, stdout } = await run('draft', await jobFolder(sampleEvidence([revert])));
+  assert.equal(exitCode, 0);
+  assert.match(stdout, /\nLook at pull request 3: the title says that an earlier change was taken back\./);
 });
 
 test('a brief that was changed is kept, unless --replace is given', async () => {
@@ -81,6 +88,14 @@ test('a record that is only a part, is empty or is missing gives no brief', asyn
     assert.match(stderr, message);
     assert.ok(!(await readdir(folder).catch(() => [] as string[])).includes('brief.json'));
   }
+});
+
+test('something at brief.json that cannot be read as a file is not written over', async () => {
+  const folder = await jobFolder();
+  await mkdir(join(folder, 'brief.json'));
+  const { exitCode, stderr } = await run('draft', folder);
+  assert.equal(exitCode, 1);
+  assert.match(stderr, /is already there and is different/);
 });
 
 test('nothing is written through a link out of the folder', async () => {

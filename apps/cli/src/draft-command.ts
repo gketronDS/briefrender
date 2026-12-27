@@ -11,6 +11,7 @@ import { printableJson } from '../../../packages/contracts/src/printable-text.ts
 import { readFileSafely } from '../../media-executor/src/brief-deck/safe-file.ts';
 import { findOutsideLink, outsideLinkRefusal, writeFileAtomically } from '../../media-executor/src/job-files.ts';
 import { draftBrief } from '../../orchestrator/sources/github/draft-brief.ts';
+import { draftWarnings } from '../../orchestrator/sources/github/draft-warnings.ts';
 import type { CliIo } from './cli.ts';
 import { readEvidenceFile } from './facts-files.ts';
 import { fileSystemError } from './plan-files.ts';
@@ -86,7 +87,7 @@ export async function runDraftCommand(argv: string[], io: CliIo): Promise<number
     if (fileError === null) throw error;
     return refuse(`Cannot write output: ${fileError.path ?? briefPath} (${fileError.code})`);
   }
-  io.stdout.write(`${summaryLines(brief, briefPath).join('\n')}\n`);
+  io.stdout.write(`${[...summaryLines(brief, briefPath), ...draftWarnings(evidence.pull_requests)].join('\n')}\n`);
   return EXIT_OK;
 }
 

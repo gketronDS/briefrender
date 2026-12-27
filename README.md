@@ -51,7 +51,7 @@ This writes a repository's pull requests to `repository-evidence.json`, with the
 npm run cli -- draft <folder> [--replace]
 ```
 
-This turns the folder's `repository-evidence.json` into `brief.json`: what was delivered, what the automatic checks said, and what is not finished. Every point cites a fact from the record. It uses no model, no key and no network. The changes are named by their pull request titles, so read the brief, and change its words where a client would not understand them, before `brief` makes the slides. It does not write over a `brief.json` that you changed, unless you add `--replace`. See [A client update from a repository](docs/client-update.md).
+This turns the folder's `repository-evidence.json` into `brief.json`: what changed, what is not finished, and what the automatic checks said. Every point cites a fact from the record. It uses no model, no key and no network. The changes are named by their pull request titles, so read the brief, and change its words where a client would not understand them, before `brief` makes the slides. It does not write over a `brief.json` that you changed, unless you add `--replace`. See [A client update from a repository](docs/client-update.md).
 
 ## Compare a brief's facts with that record (optional)
 
