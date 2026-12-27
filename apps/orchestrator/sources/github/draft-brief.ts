@@ -1,7 +1,7 @@
 // A repository's record -> a first brief for a client update: what changed, what is not
 // finished, and what the automatic checks said. A pure function with no model: every
 // sentence comes from the record, and every point cites a fact that leads back to it. The words say
-// "merged", never "released" or "live": the record does not know what customers have.
+// "merged", never "released" or "live": a GitHub release in the record does not show what customers have.
 //
 // The same record always gives the same brief. A fact about the same thing keeps its id from
 // one record to the next, and the slides keep their order, so two drafts can be compared.
@@ -45,10 +45,10 @@ interface GroupPlan {
   statement: (changes: string) => string;
 }
 
-type GroupName = 'merged' | 'elsewhere' | 'open' | 'dropped';
+type GroupName = 'merged' | 'reverted' | 'elsewhere' | 'open' | 'dropped';
 
-// Which group each state belongs to. 'merged' is what reached the default branch, whatever the
-// checks said. The type asks for every state, so a new one cannot be left out of the brief.
+// Which group each state belongs to. 'merged' is what reached the default branch and was
+// not found to be reverted there, whatever the checks said. The type asks for every state, so a new one cannot be left out of the brief.
 const GROUP_OF_STATE: Record<DeliveryAssessment, GroupName> = {
   delivered_and_checked: 'merged',
   delivered_checked_before_merge: 'merged',
@@ -56,6 +56,7 @@ const GROUP_OF_STATE: Record<DeliveryAssessment, GroupName> = {
   delivered_checks_pending: 'merged',
   delivered_checks_unavailable: 'merged',
   delivered_unchecked: 'merged',
+  delivered_then_reverted: 'reverted',
   merged_elsewhere: 'elsewhere',
   merged_reach_unknown: 'elsewhere',
   in_progress: 'open',
@@ -79,11 +80,17 @@ export function draftBrief(evidence: RepositoryEvidence): Brief | null {
   };
 
   const branch = branchInWords(evidence.repository.default_branch);
+  const reverted = makeGroup({
+    id: 'f_count_reverted',
+    states: statesOf('reverted'),
+    maxShown: MAX_OTHERS_SHOWN,
+    statement: (changes) => `${changes} merged into ${branch}, then reverted.`,
+  });
   const merged = makeGroup({
     id: 'f_count_merged',
     states: statesOf('merged'),
     maxShown: MAX_MERGED_SHOWN,
-    statement: (changes) => `${changes} merged into ${branch}.`,
+    statement: (changes) => `${changes} merged into ${branch}${reverted.members.length > 0 ? ', not counting the reverted ones' : ''}.`,
   });
   const elsewhere = makeGroup({
     id: 'f_count_elsewhere',
@@ -109,7 +116,7 @@ export function draftBrief(evidence: RepositoryEvidence): Brief | null {
   }));
   const foundChecks = checks.filter(({ members }) => members.length > 0);
 
-  const groups = [merged, open, elsewhere, dropped];
+  const groups = [merged, reverted, open, elsewhere, dropped];
   const subtitle = describeSelection(evidence);
   return {
     schema_version: 1,
@@ -123,12 +130,18 @@ export function draftBrief(evidence: RepositoryEvidence): Brief | null {
     slides: [
       titleSlide(evidence.repository.name),
       ...pointSlides('Merged', 'What changed', merged.shown.map(pullRequestPoint)),
+      ...pointSlides('Reverted', revertedHeading(reverted), reverted.shown.map(pullRequestPoint)),
       ...pointSlides('In progress', 'Not merged yet', open.shown.map(pullRequestPoint)),
       ...pointSlides('Merged elsewhere', elsewhereHeading(branch), elsewhere.shown.map(pullRequestPoint)),
       ...pointSlides('Checks', 'What the automatic checks said', foundChecks.map(checksPoint)),
-      { kind: 'closing', heading: 'What this update covers', points: closingPoints(branch, merged, open, elsewhere, dropped) },
+      { kind: 'closing', heading: 'What this update covers', points: closingPoints(branch, merged, reverted, open, elsewhere, dropped) },
     ],
   };
+}
+
+// The closing line has no room to say that some are left out, so the heading does.
+function revertedHeading({ members, shown }: Group): string {
+  return shown.length === members.length ? 'Merged, then taken back' : `Merged, then taken back (${shown.length} of ${members.length})`;
 }
 
 function elsewhereHeading(branch: string): string {
@@ -314,8 +327,14 @@ function checksPoint({ members, countFact: fact, point, namesThem }: CheckResult
   return { text: `${text} (${named}${restCount > 0 ? ` and ${restCount} more` : ''})`, fact_ids: [fact.id] };
 }
 
-function closingPoints(branch: string, merged: Group, open: Group, elsewhere: Group, dropped: Group): BriefPoint[] {
-  const points: BriefPoint[] = [{ text: `${changes(merged.members.length)} merged into ${branch}${shownNote(merged)}`, fact_ids: [merged.countFact.id] }];
+function closingPoints(branch: string, merged: Group, reverted: Group, open: Group, elsewhere: Group, dropped: Group): BriefPoint[] {
+  const mergedPoint: BriefPoint = { text: `${changes(merged.members.length)} merged into ${branch}${shownNote(merged)}`, fact_ids: [merged.countFact.id] };
+  if (reverted.members.length > 0) {
+    const count = reverted.members.length;
+    mergedPoint.text = merged.members.length === 0 ? `${changes(count)} merged into ${branch}, then reverted` : `${mergedPoint.text}, ${count} more reverted`;
+    mergedPoint.fact_ids.push(reverted.countFact.id);
+  }
+  const points = [mergedPoint];
   if (open.members.length > 0) {
     points.push({ text: `${changes(open.members.length)} still in progress${shownNote(open)}`, fact_ids: [open.countFact.id] });
   }

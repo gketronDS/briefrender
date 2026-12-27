@@ -94,9 +94,24 @@ export async function takeIn(input: IntakeInput, options: TakeInOptions): Promis
       return { status: 'refused', code: error.code, message: error.message };
     }
     if (error instanceof GitHubError) {
-      return { status: 'refused', code: 'github_refused', message: error.message };
+      return { status: 'refused', code: 'github_refused', message: githubSentence(error) };
     }
     throw error;
+  }
+}
+
+// The GitHub reader's own sentences advise a token, which a person who pastes a link cannot give.
+function githubSentence(error: GitHubError): string {
+  switch (error.code) {
+    case 'repository_not_found':
+    case 'access_refused':
+      return 'GitHub does not show that to everyone, or it does not exist. Check that the link opens in a browser window where you are not signed in.';
+    case 'allowance_used_up':
+    case 'allowance_too_small':
+    case 'blocked_for_now':
+      return 'GitHub takes only so many requests an hour from us, and they are used up. Try again in an hour, or download the file and drop it here.';
+    default:
+      return error.message;
   }
 }
 

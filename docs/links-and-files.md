@@ -1,0 +1,47 @@
+# Start from a link or a file
+
+```
+npm run cli -- take <link or file> --out <new folder>
+```
+
+This is the first step of a new video when you have something to explain. It works out what you gave it, reads it, and writes what it says into a new folder. It uses no AI and costs nothing.
+
+## What you can give it
+
+| You give | You get |
+| --- | --- |
+| A link to a file in a public GitHub repository, also through nbviewer or Colab | the same as for that file |
+| A link to a folder of notebooks on GitHub | a list, to choose one from |
+| A link to a public web page | `source.json` |
+| A Word (`.docx`), Markdown, plain text or saved HTML file | `source.json` |
+| A PowerPoint deck, a PDF or a Jupyter notebook | `deck.json` and its pictures, as with `decompose` |
+
+A link to a whole repository is recognised, but the reader that explains one is not joined yet, so it is refused with a sentence that says so.
+
+`source.json` holds the source's own words in passages, each with the headings above it and the place it came from. Its format is in `packages/contracts/src/source-material.ts`. What could not be read, such as pictures or footnotes, is listed under `gaps` and printed. A limit that cuts a long document is listed there too.
+
+## What it refuses
+
+- **Anything behind a sign-in**: Google Docs, Notion, SharePoint, private repositories. Download the file and give it that instead.
+- **Spreadsheets, pictures, videos and archives.** The sentence says what to do.
+- **Pages that show their text only after running a program.** Save the page as a PDF.
+- **Damaged files, and files over 50 MB** (10 MB for text).
+
+## How a link is opened safely
+
+Our computer opens the link, not the user's browser. So a link could try to reach something that only our computer can. These rules are in `apps/orchestrator/sources/intake/safe-fetch.ts`:
+
+- Only `http` and `https` on their usual ports, and no user name in the link.
+- The site's name is looked up first. If any of its addresses belongs to this computer, a private network or a cloud provider's own services, nothing is sent.
+- The connection goes to the address that was checked, so the name cannot point elsewhere a moment later.
+- Each redirect is checked the same way, and there are at most five.
+- At most 50 MB, counted after unpacking, and at most 60 seconds for everything.
+- No cookies, keys or tokens are sent, also not to GitHub.
+
+What comes back is read as text. No script in it runs, and nothing it names is fetched. Text that a page or a Word file hides is left out, because a person who opens it would not see it.
+
+## Limits
+
+- GitHub lets one computer list 60 folders an hour without an account. Single files do not count.
+- A web page is read without menus, but a notice in the middle of the text can still come along.
+- The program connects directly and does not use a company's web proxy.

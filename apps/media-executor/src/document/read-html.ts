@@ -46,6 +46,8 @@ class PageReader {
   #skipped: { tag: string; depth: number } | null = null;
   #mainDepth = 0;
   #preDepth = 0;
+  // <code> tags that are open inside <pre>.
+  #codeDepth = 0;
   #pictures: { isInMain: boolean }[] = [];
 
   // The words since the last block ended, and what they are.
@@ -87,7 +89,9 @@ class PageReader {
   }
 
   #open(tag: string, attributes: Map<string, string>): void {
-    const isLeftOut = ALWAYS_LEFT_OUT.has(tag) || (this.#mainDepth === 0 && LEFT_OUT_AROUND.has(tag)) || isHidden(attributes);
+    // Some sites make a name in their sample code a button that explains it.
+    const isNameInCode = tag === 'button' && this.#codeDepth > 0;
+    const isLeftOut = (ALWAYS_LEFT_OUT.has(tag) && !isNameInCode) || (this.#mainDepth === 0 && LEFT_OUT_AROUND.has(tag)) || isHidden(attributes);
     if (isLeftOut && !NO_CLOSING_TAG.has(tag)) {
       if (!INLINE.has(tag)) {
         this.#endBlock();
@@ -105,6 +109,11 @@ class PageReader {
       return;
     }
     if (INLINE.has(tag)) {
+      this.#codeDepth += tag === 'code' && this.#preDepth > 0 ? 1 : 0;
+      return;
+    }
+    if (this.#preDepth > 0 && tag !== 'pre') {
+      this.#endCodeLine(tag);
       return;
     }
     // Inside a cell, a paragraph is only a space between words.
@@ -146,6 +155,11 @@ class PageReader {
       return;
     }
     if (INLINE.has(tag)) {
+      this.#codeDepth = tag === 'code' ? Math.max(0, this.#codeDepth - 1) : this.#codeDepth;
+      return;
+    }
+    if (this.#preDepth > 0 && tag !== 'pre') {
+      this.#endCodeLine(tag);
       return;
     }
     if (this.#cell !== null && !['table', 'tr', 'td', 'th'].includes(tag)) {
@@ -155,12 +169,20 @@ class PageReader {
     this.#endBlock();
     if (tag === 'pre') {
       this.#preDepth = Math.max(0, this.#preDepth - 1);
+      this.#codeDepth = 0;
     } else if (tag === 'li') {
       this.#isListItem = false;
     } else if (tag === 'main' || tag === 'article') {
       this.#mainDepth = Math.max(0, this.#mainDepth - 1);
     } else if (tag === 'table') {
       this.#endTable();
+    }
+  }
+
+  // Some sites put each line of code into a tag of its own instead of ending it.
+  #endCodeLine(tag: string): void {
+    if (tag !== 'button' && this.#words !== '' && !this.#words.endsWith('\n')) {
+      this.#words += '\n';
     }
   }
 
@@ -219,12 +241,28 @@ class PageReader {
     const main = this.#placed.filter((placed) => placed.isInMain);
     const mainCharacters = main.reduce((sum, { block }) => sum + (block.kind === 'table' || block.kind === 'heading' ? 0 : block.text.length), 0);
     const usesMain = mainCharacters >= ENOUGH_CHARACTERS;
-    const blocks = (usesMain ? main : this.#placed).map((placed) => placed.block);
+    const blocks = withoutRepeats((usesMain ? main : this.#placed).map((placed) => placed.block));
     const pictureCount = this.#pictures.filter((picture) => !usesMain || picture.isInMain).length;
     const firstHeading = blocks.find((block) => block.kind === 'heading' && block.level === 1 && block.text !== '');
     const title = tidied(this.#documentTitle) || (firstHeading?.kind === 'heading' ? firstHeading.text : '');
     return { title: title === '' ? null : title, blocks, gaps: leftOutGap(pictureCount, 'picture or video', 'pictures or videos', 'pictures_left_out') };
   }
+}
+
+// Many pages hold the same words twice, for wide and for narrow screens. Under one heading the
+// second time says nothing new.
+function withoutRepeats(blocks: Block[]): Block[] {
+  let seen = new Set<string>();
+  return blocks.filter((block) => {
+    if (block.kind === 'heading') {
+      seen = new Set();
+      return true;
+    }
+    const content = JSON.stringify(block);
+    const isRepeat = seen.has(content);
+    seen.add(content);
+    return !isRepeat;
+  });
 }
 
 function isHidden(attributes: Map<string, string>): boolean {

@@ -44,6 +44,12 @@ test('Markdown: headings become sections, and marks go', async () => {
   assert.deepEqual(material.gaps.map((gap) => gap.code), ['pictures_left_out']);
 });
 
+test('Markdown: tags over several lines, quotations, and code inside a list', async () => {
+  const lines = ['<a href="x"><img', '  src="b.png" alt="logo"></a>', 'Fast.', '', '> [!TIP]', '> Try it', '> twice.', '', '- Install:', '', '  ```sh', '  npm ci', '    --silent', '  ```', '- Run'];
+  const material = await read(lines.join('\n'), 'markdown');
+  assert.deepEqual(shape(material.passages), ['text [] Fast.\n\nTry it twice.', 'list [] • Install:', 'code [] npm ci\n  --silent', 'list [] • Run']);
+});
+
 test('plain text keeps its marks and its paragraphs, and the file name is the title', async () => {
   const material = await read('# one\r\ntwo\r\n\r\n\r\n* three', 'text');
   assert.equal(material.title, 'notes.txt');
@@ -81,6 +87,16 @@ test('a page without a marked main part is read whole, and one with no text is r
   assert.deepEqual(shape(material.passages), ['text [] One\n\nTwo\n\nthree four\n\nx']);
   const empty = '<html><body><noscript>You need to enable JavaScript.</noscript><div id="root"></div><script src="a.js"></script></body></html>';
   await assert.rejects(read(empty, 'html'), (error) => error instanceof DeckReadError && error.code === 'nothing_to_show');
+});
+
+test('words that a page repeats under one heading are kept once', async () => {
+  const material = await read('<h2>A</h2><p>Same</p><p>Other</p><p>Same</p><h2>B</h2><p>Same</p>', 'html');
+  assert.deepEqual(shape(material.passages), ['text [A] Same\n\nOther', 'text [B] Same']);
+});
+
+test('sample code stays whole, however a site marks its parts and lines', async () => {
+  const page = '<pre><button>Copy</button><code><div><span>const <button>run</button> = 1;</span></div><div>run();</div></code></pre>';
+  assert.deepEqual(shape((await read(page, 'html')).passages), ['code [] const run = 1;\nrun();']);
 });
 
 test('a page in an older encoding keeps its letters', async () => {

@@ -3,26 +3,30 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="light dark">
+  <meta name="color-scheme" content="light">
   <meta name="script-token" content="{{token}}">
+  <meta name="script-prefix" content="{{prefix}}">
   <title>Script editor</title>
   <link rel="icon" href="/page/icon.svg">
   <link rel="stylesheet" href="/page/page.css">
+  <link rel="stylesheet" href="/page/layout.css">
   <link rel="stylesheet" href="/page/player/player.css">
   <script type="module" src="/page/main.ts"></script>
 </head>
 <body>
   <header>
-    <div class="bar">
-      <h1>Script <span id="folder-name"></span></h1>
-      <div class="actions">
-        <button id="save" type="button" class="primary" disabled>Save</button>
-        <button id="check" type="button" disabled>Check</button>
-        <button id="go-to-voice" type="button" disabled>Make voice ↓</button>
-      </div>
-    </div>
+    {{back}}
+    <p class="brand">briefrender</p>
+    <h1 id="folder-name">Script editor</h1>
     <p id="status" role="status" tabindex="-1">Loading…</p>
+    <button id="check" type="button" disabled>Check</button>
+    <button id="save" type="button" class="primary" disabled>Save</button>
   </header>
+  <nav aria-label="Project">
+    <p class="small-heading">PROJECT</p>
+    {{all-videos}}
+    <p id="project-name"></p>
+  </nav>
   <main>
     <section id="messages" class="messages" role="alert" hidden></section>
     <section id="conflict" class="messages" role="alert" hidden>
@@ -40,15 +44,46 @@
       <h2 id="notes-heading">After this save</h2>
       <ul id="notes-list"></ul>
     </section>
+    <h2 id="scene-title"></h2>
+    <section id="player" aria-label="Video"></section>
+    <div id="tools" role="group" aria-label="Parts of the scene">
+      <button id="tool-visual" type="button" aria-controls="inspector">Visual</button>
+      <button id="tool-narration" type="button" aria-controls="inspector">Narration</button>
+      <button id="tool-captions" type="button" aria-controls="inspector">Captions</button>
+    </div>
+    <section id="strip" aria-labelledby="strip-heading">
+      <div class="strip-top">
+        <h2 id="strip-heading" class="small-heading">SCENES</h2>
+        <p id="total-time"></p>
+      </div>
+      <ol id="scene-cards"></ol>
+    </section>
+    <p id="hint" class="quiet">Select a scene, then the part you want to change.</p>
+    <div id="player-notes"></div>
     <section id="check-result" class="notes" aria-labelledby="check-heading" hidden>
       <h2 id="check-heading">Fact check of the saved words</h2>
       <ul id="check-lines"></ul>
       <p class="quiet">This check only matches words, so a mistake can pass unseen. It cannot tell whether the deck is true.</p>
     </section>
-    <section id="player" class="card" aria-labelledby="player-heading"></section>
-    <div id="scenes"></div>
-    <section id="voice" class="card" aria-labelledby="voice-heading" hidden>
-      <h2 id="voice-heading" tabindex="-1">Make voice</h2>
+  </main>
+  <aside id="inspector" aria-labelledby="inspector-title" hidden>
+    <div class="inspector-top">
+      <h2 id="inspector-title" tabindex="-1"></h2>
+      <button id="inspector-close" type="button" aria-label="Close">×</button>
+    </div>
+    <div id="scenes" class="not-for-voice"></div>
+    <div class="for-narration">
+      <button id="go-to-voice" type="button" disabled>Make voice</button>
+    </div>
+    <div class="for-captions">
+      <p id="no-captions" hidden></p>
+      <ol id="caption-list"></ol>
+      <p>Captions follow the narration: to change them, change its words and save.</p>
+      <ul id="caption-notes" class="quiet"></ul>
+    </div>
+    <section id="voice" class="for-voice" aria-labelledby="voice-heading" hidden>
+      <button id="voice-back" type="button">‹ Back to the narration</button>
+      <h2 id="voice-heading" tabindex="-1">Make voice for the whole video</h2>
       <p>Only scenes whose audio is missing or out of date for the chosen voice are made. The others stay as they are.</p>
       <p id="voice-file-problem" class="warning" hidden></p>
       <fieldset id="voice-choices">
@@ -97,7 +132,7 @@
         <ul id="voice-run-lines"></ul>
       </div>
     </section>
-  </main>
+  </aside>
   <noscript>The editor needs JavaScript.</noscript>
 </body>
 </html>

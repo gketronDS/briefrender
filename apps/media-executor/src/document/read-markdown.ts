@@ -5,7 +5,8 @@ import { leftOutGap } from './blocks.ts';
 import type { Block, ReadBlocks } from './blocks.ts';
 import { withoutEntities } from './html-entities.ts';
 
-const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
+// Inside a list it stands further in, as the rest of the item does.
+const FENCE = /^(\s*)(`{3,}|~{3,})(.*)$/;
 const HEADING = /^ {0,3}(#{1,6})(?:\s+(.*))?$/;
 // A line under a text that makes it a heading; on its own, '---' only draws a line.
 const UNDERLINE = /^ {0,3}(=+|-{2,})\s*$/;
@@ -28,7 +29,7 @@ export function readMarkdown(source: string): ReadBlocks {
   // The lines of the paragraph, list or table that is still open.
   let open: { kind: 'text' | 'list' | 'table' | 'code'; lines: string[] } | null = null;
   // The marks that opened a block of code; only as many of the same marks close it.
-  let fence: string | null = null;
+  let fence: { marks: string; indent: number } | null = null;
   let isInComment = false;
 
   const close = (): void => {
@@ -40,9 +41,11 @@ export function readMarkdown(source: string): ReadBlocks {
     } else if (open.kind === 'code') {
       blocks.push({ kind: 'code', text: open.lines.join('\n') });
     } else {
-      pictureCount += open.lines.reduce((count, line) => count + countPictures(line), 0);
-      const texts = open.lines.map(inlineText).filter((line) => line !== '');
-      blocks.push({ kind: open.kind, text: texts.join(open.kind === 'list' ? '\n' : ' ') });
+      // The lines of a paragraph are one text: a tag or a link can go over several of them.
+      const typed = open.kind === 'text' ? [open.lines.join(' ')] : open.lines;
+      pictureCount += typed.reduce((count, text) => count + countPictures(text), 0);
+      const texts = typed.map(inlineText).filter((text) => text !== '');
+      blocks.push({ kind: open.kind, text: texts.join('\n') });
     }
     open = null;
   };
@@ -61,14 +64,16 @@ export function readMarkdown(source: string): ReadBlocks {
     open.lines.push(line);
   };
 
-  for (const [index, line] of lines.entries()) {
-    const [, marks, afterMarks = ''] = FENCE.exec(line) ?? [];
+  for (const [index, typedLine] of lines.entries()) {
+    // The marks of a quotation go; what it says stays.
+    const line: string = fence === null ? withoutQuoteMarks(typedLine) : typedLine;
+    const [, indent = '', marks, afterMarks = ''] = FENCE.exec(line) ?? [];
     if (fence !== null) {
-      if (marks?.startsWith(fence) && afterMarks.trim() === '') {
+      if (marks?.startsWith(fence.marks) && afterMarks.trim() === '') {
         close();
         fence = null;
       } else {
-        add('code', line);
+        add('code', withoutIndent(line, fence.indent));
       }
       continue;
     }
@@ -78,7 +83,7 @@ export function readMarkdown(source: string): ReadBlocks {
     }
     if (marks !== undefined) {
       close();
-      fence = marks;
+      fence = { marks, indent: indent.length };
       continue;
     }
     const current = open as { kind: string; lines: string[] } | null;
@@ -119,6 +124,17 @@ export function readMarkdown(source: string): ReadBlocks {
   }
   close();
   return { title, blocks, gaps: leftOutGap(pictureCount, 'picture', 'pictures', 'pictures_left_out') };
+}
+
+function withoutQuoteMarks(line: string): string {
+  const words = line.replace(/^ {0,3}(?:> ?)+/, '');
+  // GitHub writes '> [!TIP]' above a coloured note.
+  return words !== line && /^\[![A-Z]{1,20}\]\s*$/.test(words) ? '' : words;
+}
+
+function withoutIndent(line: string, width: number): string {
+  const blanks = /^\s*/.exec(line)?.[0].length ?? 0;
+  return line.slice(Math.min(blanks, width));
 }
 
 // Settings between two '---' lines at the very top, which many site builders use.

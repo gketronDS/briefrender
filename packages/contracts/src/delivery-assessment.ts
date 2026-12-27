@@ -6,6 +6,8 @@ import { z } from 'zod';
 
 export const DeliveryAssessmentSchema = z.enum([
   'delivered_and_checked',
+  // It reached the default branch, and a later commit there says that it undoes it.
+  'delivered_then_reverted',
   // The checks passed on the pull request's own last commit; none settled the merged result.
   'delivered_checked_before_merge',
   'delivered_checks_failing',

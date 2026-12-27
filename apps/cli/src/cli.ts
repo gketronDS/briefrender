@@ -12,6 +12,9 @@ import type { DecomposeResult } from '../../media-executor/src/decompose-pptx.ts
 import { printableSentence } from '../../../packages/contracts/src/printable-text.ts';
 import { DeckReadError, OutputLinkError } from '../../media-executor/src/errors.ts';
 import { findOutsideLink, outsideLinkRefusal, writeFileAtomically } from '../../media-executor/src/job-files.ts';
+import type { SlideImagesResult } from '../../media-executor/src/slide-images.ts';
+import { APP_USAGE_LINE, runAppCommand } from './app-command.ts';
+import { sniffDeckFormat } from '../../media-executor/src/sniff.ts';
 import { BRIEF_USAGE_LINE, runBriefCommand } from './brief-command.ts';
 import { CHECK_USAGE_LINE, runCheckCommand } from './check-command.ts';
 import { COLLECT_USAGE_LINE, runCollectCommand } from './collect-command.ts';
@@ -25,6 +28,7 @@ import { runPlanCommand } from './plan-command.ts';
 import type { PlanEnvironment } from './plan-command.ts';
 import { RENDER_USAGE_LINE, runRenderCommand } from './render-command.ts';
 import { SCRIPT_USAGE_LINE, runScriptCommand } from './script-command.ts';
+import { TAKE_USAGE_LINE, runTakeCommand } from './take-command.ts';
 import { TRACKING_USAGE_LINE, runTrackingCommand } from './tracking-command.ts';
 import { VOICE_USAGE_LINE, runVoiceCommand } from './voice-command.ts';
 
@@ -39,6 +43,7 @@ const DECOMPOSE_USAGE_LINE = 'Usage: npm run cli -- decompose <deck.pptx | file.
 // In the order a user meets the commands.
 const USAGE_LINES = [
   DECOMPOSE_USAGE_LINE,
+  TAKE_USAGE_LINE,
   COLLECT_USAGE_LINE,
   DRAFT_USAGE_LINE,
   BRIEF_USAGE_LINE,
@@ -49,6 +54,7 @@ const USAGE_LINES = [
   CHECK_USAGE_LINE,
   VOICE_USAGE_LINE,
   SCRIPT_USAGE_LINE,
+  APP_USAGE_LINE,
   RENDER_USAGE_LINE,
   TRACKING_USAGE_LINE,
 ];
@@ -152,8 +158,12 @@ export async function runCli(argv: string[], io: CliIo, planEnvironment?: PlanEn
       });
     case 'script':
       return runScriptCommand(commandArguments, io, environment);
+    case 'app':
+      return runAppCommand(commandArguments, io, environment);
     case 'render':
       return runRenderCommand(commandArguments, io, { onInterrupt: environment.onInterrupt });
+    case 'take':
+      return runTakeCommand(commandArguments, io, { fetch: environment.fetch });
     case 'tracking':
       return runTrackingCommand(commandArguments, io, environment.env);
   }
