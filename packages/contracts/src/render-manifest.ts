@@ -1,6 +1,6 @@
 // The render manifest contract: everything a video shows, decided once, in whole frames.
 // The compiler (packages/render/src/compile-manifest.ts) writes it from deck.json and plan.json;
-// the export (and later the browser preview) only reads it.
+// the export and the script editor's player only read it.
 //
 // Unlike the Deck and VideoPlan contracts, every object here is `z.strictObject`: the manifest
 // is written and read only by this code, so an unknown key can only be a bug, never a field
