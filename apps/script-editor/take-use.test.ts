@@ -236,12 +236,28 @@ test('a recording can take the place of paid audio, which comes back after clear
   assert.equal(service.requests.length, 2);
 });
 
-test('with silence for the rest, the video has all its audio', async (t) => {
+test('a take used after silence was made replaces only the silence of its scene', async (t) => {
   const folder = await freshJob();
   const editor = await openEditor(t, folder);
   await editor.record('scn_01', webm);
   await editor.change('/api/voice/free', { base_fingerprint: (await editor.view()).fingerprint, driver: 'silence' });
   await finishRun(editor);
+  const { scenes } = replyOf(await use(editor, 'scn_01', 1)).view;
+  assert.deepEqual(scenes.map((scene: any) => scene.audio.state), ['recorded', 'silent', 'no_words']);
+  assert.equal(await trackStatus(folder), 'ready');
+});
+
+test('silence made after a take was used replaces it too, and the take is there to go back to', async (t) => {
+  const folder = await freshJob();
+  const editor = await openEditor(t, folder);
+  await editor.record('scn_01', webm);
+  await use(editor, 'scn_01', 1);
+  await editor.change('/api/voice/free', { base_fingerprint: (await editor.view()).fingerprint, driver: 'silence' });
+  await finishRun(editor);
+  const { scenes: silent } = await editor.view();
+  assert.deepEqual(silent.map((scene) => scene.audio.state), ['silent', 'silent', 'no_words']);
+  assert.deepEqual(silent[0]?.takes.map((take) => [take.number, take.inUse]), [[1, false]]);
+
   const { scenes } = replyOf(await use(editor, 'scn_01', 1)).view;
   assert.deepEqual(scenes.map((scene: any) => scene.audio.state), ['recorded', 'silent', 'no_words']);
   assert.equal(await trackStatus(folder), 'ready');
