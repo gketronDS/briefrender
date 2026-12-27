@@ -30,31 +30,36 @@ interface Place {
 }
 
 const OUTLINE = ['outline'];
-const NARRATION = ['scn_01', 'scn_01 retry'];
+// The first slide's scene and the second's.
+const SCENE_1 = ['scn_01', 'scn_01 retry'];
+const SCENE_2 = ['scn_02', 'scn_02 retry'];
 
 // Every text of the deck that reaches a prompt, by its path in deck.json. The test below
 // fails when a text that is not listed here reaches one, or a listed one no longer does.
 const DECK_TEXTS_IN_PROMPTS: Readonly<Record<string, string[]>> = {
-  'units.0.text_context': [...OUTLINE, ...NARRATION],
-  'units.0.speaker_notes': [...OUTLINE, ...NARRATION],
-  'elements.chart.native_chart.chart_type': [...OUTLINE, ...NARRATION],
-  'elements.chart.native_chart.title': ['chart', ...OUTLINE, ...NARRATION],
-  'elements.chart.native_chart.categories.0': ['chart', ...NARRATION],
-  'elements.chart.native_chart.categories.1': ['chart', ...OUTLINE, ...NARRATION],
-  'elements.chart.native_chart.series.0.name': ['chart', ...OUTLINE, ...NARRATION],
-  'elements.chart.native_chart.series.0.values.2': ['chart', ...NARRATION],
-  'elements.chart.native_chart.x_axis.label': [...OUTLINE, ...NARRATION],
-  'elements.chart.native_chart.y_axis.label': [...OUTLINE, ...NARRATION],
-  'elements.drawn.native_chart.chart_type': [...OUTLINE, ...NARRATION],
-  'elements.drawn.native_chart.categories.0': ['drawn', ...OUTLINE, ...NARRATION],
-  'elements.drawn.native_chart.y_axis.label': ['drawn', ...OUTLINE, ...NARRATION],
-  'elements.table.table.0.0': ['table', ...NARRATION],
-  'elements.table.table.0.1': ['table', ...NARRATION],
-  'elements.text.text': NARRATION,
-  'elements.code.text': NARRATION,
-  'elements.code.code_language': NARRATION,
-  'elements.image.analysis.caption': [...OUTLINE, ...NARRATION],
-  'elements.image.evidence.0.text': NARRATION,
+  'units.0.text_context': [...OUTLINE, ...SCENE_1],
+  'units.0.speaker_notes': [...OUTLINE, ...SCENE_1],
+  'elements.chart.native_chart.chart_type': [...OUTLINE, ...SCENE_1],
+  'elements.chart.native_chart.title': ['chart', ...OUTLINE, ...SCENE_1],
+  'elements.chart.native_chart.categories.0': ['chart', ...SCENE_1],
+  'elements.chart.native_chart.categories.1': ['chart', ...OUTLINE, ...SCENE_1],
+  'elements.chart.native_chart.series.0.name': ['chart', ...OUTLINE, ...SCENE_1],
+  'elements.chart.native_chart.series.0.values.2': ['chart', ...SCENE_1],
+  'elements.chart.native_chart.x_axis.label': [...OUTLINE, ...SCENE_1],
+  'elements.chart.native_chart.y_axis.label': [...OUTLINE, ...SCENE_1],
+  'elements.drawn.native_chart.chart_type': [...OUTLINE, ...SCENE_1],
+  'elements.drawn.native_chart.categories.0': ['drawn', ...OUTLINE, ...SCENE_1],
+  'elements.drawn.native_chart.y_axis.label': ['drawn', ...OUTLINE, ...SCENE_1],
+  'elements.table.table.0.0': ['table', ...SCENE_1],
+  'elements.table.table.0.1': ['table', ...SCENE_1],
+  'elements.text.text': SCENE_1,
+  'units.1.text_context': [...OUTLINE, ...SCENE_2],
+  'units.1.speaker_notes': [...OUTLINE, ...SCENE_2],
+  'elements.code.text': SCENE_2,
+  'elements.code.code_language': SCENE_2,
+  'elements.image.analysis.caption': [...OUTLINE, ...SCENE_2],
+  'elements.image.evidence.0.text': SCENE_2,
+  'elements.image.evidence.1.text': SCENE_2,
 };
 
 function deckPlace(path: string): Place {
@@ -85,12 +90,12 @@ const PLACES_BETWEEN_TAGS: Place[] = [
     plant: (text) => ({ deck: deckWithSeriesField(text), replies: ORDINARY_REPLIES }),
     reaches: ['chart'],
   },
-  replyPlace("the model's summary of a table", 'summary', [...OUTLINE, ...NARRATION]),
-  replyPlace("the model's outline", 'outline', NARRATION),
+  replyPlace("the model's summary of a table", 'summary', [...OUTLINE, ...SCENE_1]),
+  replyPlace("the model's outline", 'outline', [...SCENE_1, ...SCENE_2]),
 ];
 
 // The retry names the evidence ids that the model invented among our own words, not between tags.
-const INVENTED_ID = replyPlace('an evidence id the model invented', 'inventedEvidenceId', ['scn_01 retry']);
+const INVENTED_ID = replyPlace('an evidence id the model invented', 'inventedEvidenceId', ['scn_01 retry', 'scn_02 retry']);
 
 const ALL_PLACES = [...PLACES_BETWEEN_TAGS, INVENTED_ID];
 
@@ -101,7 +106,7 @@ async function promptsFor({ deck, replies }: PlannerInput): Promise<Map<string, 
 }
 
 function labelsWithPlantedText(prompts: Map<string, string>): string[] {
-  return [...prompts].filter(([, prompt]) => prompt.includes(PLANTED)).map(([label]) => label);
+  return [...prompts].filter(([, prompt]) => prompt.includes(PLANTED)).map(([label]) => label).sort();
 }
 
 const ordinaryPrompts = await promptsFor({ deck: fullDeck(), replies: ORDINARY_REPLIES });
@@ -110,14 +115,14 @@ const HOSTILE_TEXTS = hostileTexts(TAG_NAMES);
 
 // Plants every hostile text in the place and hands each prompt to `check`, together with the
 // prompt that the harmless twin of the text gives.
-async function forEachHostilePrompt(place: Place, check: (hostile: string, harmless: string, message: string) => void) {
+async function forEachHostilePrompt(place: Place, check: (hostile: string, harmless: string, message: string, label: string) => void) {
   for (const { name, text } of HOSTILE_TEXTS) {
     const hostilePrompts = await promptsFor(place.plant(text));
     const harmlessPrompts = await promptsFor(place.plant(harmlessTwin(text)));
     const message = `${place.name}, with text that ${name}`;
-    assert.deepEqual(labelsWithPlantedText(hostilePrompts), place.reaches, message);
+    assert.deepEqual(labelsWithPlantedText(hostilePrompts), [...place.reaches].sort(), message);
     for (const [label, hostilePrompt] of hostilePrompts) {
-      check(hostilePrompt, harmlessPrompts.get(label) ?? '', `${message}, in the prompt of ${label}`);
+      check(hostilePrompt, harmlessPrompts.get(label) ?? '', `${message}, in the prompt of ${label}`, label);
     }
   }
 }
@@ -144,7 +149,7 @@ test('every text of the deck is refused, stays out of the prompts, or is in the 
     } catch (error) {
       assert.ok(error instanceof PlanError && error.code === 'invalid_deck', `${path}: ${String(error)}`);
     }
-    assert.deepEqual(reached, DECK_TEXTS_IN_PROMPTS[path] ?? [], `${path}: update DECK_TEXTS_IN_PROMPTS`);
+    assert.deepEqual(reached, [...(DECK_TEXTS_IN_PROMPTS[path] ?? [])].sort(), `${path}: update DECK_TEXTS_IN_PROMPTS`);
   }
 });
 
@@ -159,21 +164,18 @@ for (const place of PLACES_BETWEEN_TAGS) {
 }
 
 test(`hostile text adds no tag and no line: ${INVENTED_ID.name}`, async () => {
-  const ordinaryRetry = ordinaryPrompts.get('scn_01 retry') ?? '';
-  await forEachHostilePrompt(INVENTED_ID, (hostile, harmless, message) => {
+  await forEachHostilePrompt(INVENTED_ID, (hostile, harmless, message, label) => {
     assert.deepEqual(promptStructure(hostile, TAG_NAMES).outline, promptStructure(harmless, TAG_NAMES).outline, message);
-    if (hostile.includes(PLANTED)) {
-      assert.equal(lineCount(hostile), lineCount(ordinaryRetry), message);
-    }
+    assert.equal(lineCount(hostile), lineCount(ordinaryPrompts.get(label) ?? ''), message);
   });
 });
 
-test('no control character reaches a prompt', async () => {
+test('no control character below 32 but the line feed reaches a prompt', async () => {
   // All of them but the line feed, which a prompt may have.
   const controlCharacters = Array.from({ length: 32 }, (_, code) => String.fromCharCode(code)).filter((character) => character !== '\n');
   for (const place of ALL_PLACES) {
     const prompts = await promptsFor(place.plant(`${PLANTED}${controlCharacters.join('')}`));
-    assert.deepEqual(labelsWithPlantedText(prompts), place.reaches, place.name);
+    assert.deepEqual(labelsWithPlantedText(prompts), [...place.reaches].sort(), place.name);
     for (const [label, prompt] of prompts) {
       const found = controlCharacters.filter((character) => prompt.includes(character));
       assert.deepEqual(found, [], `${place.name}, in the prompt of ${label}`);
@@ -181,19 +183,34 @@ test('no control character reaches a prompt', async () => {
   }
 });
 
+// How much of one text a planning prompt may carry. A text can be in it twice: as evidence (at
+// most 300 characters) and in the analysis of its element (at most 400).
+function longestTextAllowed(placeName: string): number {
+  if (placeName.startsWith('units.')) return 500;
+  if (/\.(table|text|code|evidence)\./.test(placeName)) return 300;
+  if (placeName === "the model's outline") return 1000;
+  if (placeName === INVENTED_ID.name) return 100;
+  return 400;
+}
+
 test('a very long text is cut, so it cannot push our words out of sight', async () => {
   // Reading deck.json already refuses a code language of more than 200 characters.
   const unlimitedPlaces = ALL_PLACES.filter((place) => place.name !== 'elements.code.code_language');
   for (const place of unlimitedPlaces) {
     const prompts = await promptsFor(place.plant(`${PLANTED}${'x'.repeat(20_000)}`));
-    assert.deepEqual(labelsWithPlantedText(prompts), place.reaches, place.name);
+    assert.deepEqual(labelsWithPlantedText(prompts), [...place.reaches].sort(), place.name);
     for (const [label, prompt] of prompts) {
-      const added = prompt.length - (ordinaryPrompts.get(label)?.length ?? 0);
-      // The largest limit is 2,000 characters, for the data of a chart or a table.
-      assert.ok(added <= 2_000, `${place.name} added ${added} characters to the prompt of ${label}`);
+      const isPlanningPrompt = label === 'outline' || label.startsWith('scn_');
+      // A chart's or table's own prompt carries at most 2,000 characters of data.
+      const allowed = isPlanningPrompt ? longestTextAllowed(place.name) : 2_000;
+      const longestText = Math.max(0, ...[...prompt.matchAll(/(?:PLANTED)?x{20,}/g)].map((match) => match[0].length));
+      assert.ok(longestText <= allowed, `${place.name}: ${longestText} characters are in the prompt of ${label}`);
     }
   }
 });
+
+// The builders cut a kind at 50 characters.
+const TEXT_LONGER_THAN_A_KIND = 'x'.repeat(51);
 
 // planDeck refuses such a kind. The prompt builders have a guard of their own for it, because
 // they can be called without that check.
@@ -209,11 +226,13 @@ test('a hostile element kind stays data even without the check of the deck', () 
   }
 
   for (const { name, text } of HOSTILE_TEXTS) {
-    const harmlessPrompts = promptsWithKind(harmlessTwin(text));
-    for (const [index, prompt] of promptsWithKind(text).entries()) {
+    const kind = `${text}${TEXT_LONGER_THAN_A_KIND}`;
+    const harmlessPrompts = promptsWithKind(harmlessTwin(kind));
+    for (const [index, prompt] of promptsWithKind(kind).entries()) {
       const harmlessPrompt = harmlessPrompts[index] ?? '';
       assert.ok(prompt.includes(PLANTED), name);
       assert.ok(!prompt.includes(CONTROL_CHARACTER), name);
+      assert.ok(!prompt.includes(TEXT_LONGER_THAN_A_KIND), name);
       // The kind is inside a tag, so the number of tags is compared, not their text.
       const tagCount = promptStructure(prompt, TAG_NAMES).outline.length;
       assert.equal(tagCount, promptStructure(harmlessPrompt, TAG_NAMES).outline.length, name);

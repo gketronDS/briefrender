@@ -4,6 +4,8 @@ import { FIXTURE_DECK_NAMES } from '../../media-executor/src/testing/fixture-dec
 import { PlanError } from './plan-errors.ts';
 import { assertPromptSafeDeck, evidenceLineText, neutralizePromptTags } from './prompt-safety.ts';
 import { parseDeck } from '../../../packages/contracts/src/deck.ts';
+import type { Deck } from '../../../packages/contracts/src/deck.ts';
+import { fullDeck, withTextAt } from './testing/planted-deck.ts';
 import { REFERENCE_SCENARIOS, readInputDeck, readReferenceRun } from './testing/reference-runs.ts';
 
 test('neutralizePromptTags escapes only the prompt tag names', () => {
@@ -128,4 +130,43 @@ test('assertPromptSafeDeck refuses a deck id that is not a safe id, without repe
       JSON.stringify(unsafeId),
     );
   }
+});
+
+// The last element gets this id everywhere the deck names it, so only its characters are wrong.
+function deckWithElementId(id: string): Deck {
+  const deck = fullDeck();
+  const { image, ...otherElements } = deck.elements;
+  assert.ok(image !== undefined);
+  const units = deck.units.map((unit) => ({
+    ...unit,
+    element_ids: unit.element_ids.map((elementId) => (elementId === 'image' ? id : elementId)),
+  }));
+  return { ...deck, units, elements: { ...otherElements, [id]: { ...image, id } } };
+}
+
+test('assertPromptSafeDeck refuses every character that could build a prompt, in every id and kind', () => {
+  const decksWith: Record<string, (text: string) => Deck> = {
+    'an element id': deckWithElementId,
+    'an element kind': (text) => withTextAt(fullDeck(), 'elements.image.kind', text),
+    'the id of a later unit': (text) => withTextAt(fullDeck(), 'units.1.id', text),
+    'the kind of a later unit': (text) => withTextAt(fullDeck(), 'units.1.kind', text),
+    'the id of later evidence': (text) => withTextAt(fullDeck(), 'elements.image.evidence.1.id', text),
+  };
+  const unsafeCharacters = ['<', '>', '[', ']', '"', "'", '=', '&', '/', '{', '}', ' ', '\n', '\r', '\u0085', '\u2028', '\u200b', '\u0001'];
+  for (const [place, deckWith] of Object.entries(decksWith)) {
+    assert.doesNotThrow(() => assertPromptSafeDeck(deckWith('safe_1')), place);
+    for (const character of unsafeCharacters) {
+      assert.throws(
+        () => assertPromptSafeDeck(deckWith(`a${character}b`)),
+        (error: unknown) => error instanceof PlanError && /id or kind uses|evidence id that uses/.test(error.message),
+        `${place} with ${JSON.stringify(character)}`,
+      );
+    }
+  }
+});
+
+test('neutralizePromptTags escapes a closing tag with spaces or invisible characters, but no comparison', () => {
+  assert.equal(neutralizePromptTags('< /unit> </ unit> <\n/\tunit>'), '&lt; /unit> &lt;/ unit> &lt;\n/\tunit>');
+  assert.equal(neutralizePromptTags('<\u200b/unit> <\u2060unit>'), '&lt;\u200b/unit> &lt;\u2060unit>');
+  assert.equal(neutralizePromptTags('tokens < context window'), 'tokens < context window');
 });

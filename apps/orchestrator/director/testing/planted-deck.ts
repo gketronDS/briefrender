@@ -39,7 +39,10 @@ export function fullDeck(): Deck {
       raster: { ...PICTURE },
       source_ref: { part: 'slide1.xml' },
       analysis: { caption: 'A van' },
-      evidence: [{ id: 'image:text:0', kind: 'text', text: 'Van 12', locator: { place: 'label' } }],
+      evidence: [
+        { id: 'image:text:0', kind: 'text', text: 'Van 12', locator: { place: 'label' } },
+        { id: 'image:text:1', kind: 'text', text: 'North depot', locator: {} },
+      ],
     }),
   ];
   return parseDeck({
@@ -51,10 +54,11 @@ export function fullDeck(): Deck {
         index: 1,
         kind: 'slide',
         background: { ...PICTURE },
-        element_ids: elements.map(({ id }) => id),
+        element_ids: ['chart', 'drawn', 'table', 'text'],
         text_context: 'Orders per month',
         speaker_notes: 'Mention the van.',
       },
+      { id: 'unit_2', index: 2, kind: 'slide', element_ids: ['code', 'image', 'small'], text_context: 'The van', speaker_notes: 'Slow down.' },
     ],
     elements: Object.fromEntries(elements.map((oneElement) => [oneElement.id, oneElement])),
   });
@@ -93,10 +97,10 @@ export function createRecordingGateway(replies: ModelReplies = ORDINARY_REPLIES)
 
     async sendJson<T>(request: JsonRequest<T>): Promise<ModelReply<T>> {
       record(request);
-      // No scenes: the planner then makes one scene that features every large element. The first
-      // narration cites evidence that does not exist, so the retry prompt is sent too.
+      // No scenes: the planner then makes one scene per slide, featuring its large elements. The
+      // first narration cites two ids that do not exist, so the retry prompt is sent too.
       const outlineReply = { outline: replies.outline, scenes: [], dropped_unit_ids: [] };
-      const cited = isRetryLabel(request.label) ? [] : [replies.inventedEvidenceId];
+      const cited = isRetryLabel(request.label) ? [] : ['none:0', replies.inventedEvidenceId];
       const narrationReply = { sentences: [{ text: 'A sentence.', evidence_refs: cited }] };
       const reply = request.stage === 'outline' ? outlineReply : narrationReply;
       return { value: request.schema.parse(reply), usage: ZERO_USAGE, fromCache: false };

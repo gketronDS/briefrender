@@ -26,10 +26,14 @@ function evidenceIdsIn(text: string): string[] {
   return lines.filter((line) => line.startsWith('- [')).map((line) => line.slice(0, line.indexOf(']') + 1));
 }
 
-// `tagNames` are the tags the prompt really uses. They count in any letter case, and also
-// without their closing '>', because a model may read them so.
+// `tagNames` are the tags the prompt really uses. A model may also read a sloppy tag as one, so
+// these count too: any letter case, no closing '>', spaces around the '/', invisible characters.
+//
+// For example, 'Sum up:\n<text>Hello</text>' gives
+//   { outline: ['<text>', '</text>'], instructions: 'Sum up:\n' }
 export function promptStructure(prompt: string, tagNames: readonly string[]): PromptStructure {
-  const anyTag = new RegExp(`<(/?)(${tagNames.join('|')})(?![a-z_0-9])[^<>]*>?`, 'gi');
+  const tagStart = '<(?:[\\s\\p{Cf}]*(/)[\\s\\p{Cf}]*|\\p{Cf}*)';
+  const anyTag = new RegExp(`${tagStart}(${tagNames.join('|')})(?![a-z_0-9])[^<>]*>?`, 'giu');
   const outline: string[] = [];
   let instructions = '';
   // The names of the open tags, the innermost last.

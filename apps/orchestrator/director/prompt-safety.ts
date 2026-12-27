@@ -27,10 +27,15 @@ export const PROMPT_TAG_NAMES: readonly string[] = [
   'table_rows',
 ];
 
-// '<', then an optional '/', then one of the tag names in any letter case, then a
-// non-word character or the end of the text. Only the '<' is matched; the lookahead
-// checks what follows without consuming it.
-const PROMPT_TAG_START = new RegExp(`<(?=/?(?:${PROMPT_TAG_NAMES.join('|')})(?:\\W|$))`, 'gi');
+// What may stand between '<' and a tag name. A model may still read '< / unit>' as a closing
+// tag, so spaces are allowed around a '/'. Without a '/' only invisible characters (\p{Cf}, such
+// as a zero-width space) are, because 'tokens < context' is an ordinary comparison.
+const BEFORE_TAG_NAME = '(?:[\\s\\p{Cf}]*/[\\s\\p{Cf}]*|\\p{Cf}*)';
+
+// '<', then the above, then one of the tag names in any letter case, then a non-word
+// character or the end of the text. Only the '<' is matched; the lookahead checks what
+// follows without consuming it.
+const PROMPT_TAG_START = new RegExp(`<(?=${BEFORE_TAG_NAME}(?:${PROMPT_TAG_NAMES.join('|')})(?:\\W|$))`, 'giu');
 
 // '<' becomes '&lt;' where it starts one of the prompt's own tags, so `</unit>` in a slide
 // reads as text. Any other '<' ('a < b', '<unitx') is left alone.
