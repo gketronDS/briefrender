@@ -9,7 +9,7 @@ import type { Deck, EvidenceSpan } from '../../../packages/contracts/src/deck.ts
 import { quoted } from '../../../packages/contracts/src/printable-text.ts';
 import { PlanError } from './plan-errors.ts';
 
-// The tag names the step 2 prompts use.
+// The tag names that the planner's prompts use, then those of the story step.
 export const PROMPT_TAG_NAMES: readonly string[] = [
   'units',
   'unit',
@@ -25,6 +25,15 @@ export const PROMPT_TAG_NAMES: readonly string[] = [
   'evidence',
   'chart_data',
   'table_rows',
+  'outcome',
+  'source_material',
+  'passage',
+  'gaps',
+  'previous_story',
+  'problems',
+  'claim',
+  'quote',
+  'surroundings',
 ];
 
 // '<', then an optional '/', then one of the tag names in any letter case, then a

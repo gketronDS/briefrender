@@ -14,4 +14,7 @@ export const RELEASED_PROMPTS: readonly ReleasedPrompt[] = [
   { id: 'annotate.table_summary', version: '1', sha256: 'd8d01df637922695cad26367aa29b6fcc861d5ce298a44350ae79b84a1d21c2f' },
   { id: 'plan.outline', version: '1.0.0', sha256: '81c4e0353b6e62552401b52cd2661a2650457eb32a4e48b00854489c32aeda39' },
   { id: 'plan.narration', version: '1.0.0', sha256: 'cd58f21f08cbf6baaddc64efc923702003088309911c3121c2bb78c9a26ee5f8' },
+  { id: 'story.select', version: '1', sha256: '370de3c4309587a49a8b999eb0d9c413c88ac5bdf17ddb350171cf7b1e900fae' },
+  { id: 'story.propose', version: '1', sha256: 'b36b3ea37bc03497b9406409444acdb107228b80db65099e2df634055bf1bdac' },
+  { id: 'story.check', version: '1', sha256: 'c57dce8874ca5ec85165354dece5e1a94fc5b18755b24c8a4f8422454c7e041e' },
 ];
