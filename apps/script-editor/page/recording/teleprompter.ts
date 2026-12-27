@@ -6,7 +6,7 @@ import { makeMovingWords } from './moving-words.ts';
 import { makeReadingOptions } from './reading-options.ts';
 import { makeReadingPace, resultSentence } from './reading-pace.ts';
 import { makeTeleprompterControls, onClick, setAvailable } from './teleprompter-controls.ts';
-import { actionOfKey, focusedControl } from './teleprompter-keys.ts';
+import { actionOfKey, focusedControl, hasWords, nearestScene } from './teleprompter-keys.ts';
 import type { KeyAction } from './teleprompter-keys.ts';
 import { makeTeleprompterNotice } from './teleprompter-notice.ts';
 import type { Phase, RunEnd, Teleprompter, TeleprompterGuard, TeleprompterListener, TeleprompterScene } from './teleprompter-types.ts';
@@ -20,10 +20,6 @@ const MAIN_BUTTON_TEXTS: Record<Phase, string> = {
   paused: 'Go on',
   ended: 'Start again',
 };
-
-function hasWords(scene: TeleprompterScene): boolean {
-  return scene.text.trim() !== '';
-}
 
 function pauseSounds(): void {
   document.querySelectorAll<HTMLMediaElement>('audio, video').forEach((player) => player.pause());
@@ -45,6 +41,8 @@ export function makeTeleprompter(readScenes: () => TeleprompterScene[]): Telepro
   let guard: TeleprompterGuard | null = null;
   // Null while the dialog is closed.
   let scene: TeleprompterScene | null = null;
+  // The ids of the plan when `scene` was last in it.
+  let sceneOrder: string[] = [];
   let opener: HTMLElement | null = null;
   let phase: Phase = 'ready';
   let wordCount = 0;
@@ -65,12 +63,8 @@ export function makeTeleprompter(readScenes: () => TeleprompterScene[]): Telepro
 
   // ── The scene ──────────────────────────────────────────────────────────────
 
-  // The nearest scene with words in this direction.
   function neighbour(step: -1 | 1): TeleprompterScene | null {
-    const scenes = readScenes();
-    const index = scenes.findIndex((candidate) => candidate.id === scene?.id);
-    const inThisDirection = step === 1 ? scenes.slice(index + 1) : scenes.slice(0, Math.max(index, 0)).reverse();
-    return inThisDirection.find(hasWords) ?? null;
+    return scene === null ? null : nearestScene(readScenes(), sceneOrder, scene.id, step);
   }
 
   function setPhase(newPhase: Phase): void {
@@ -88,6 +82,7 @@ export function makeTeleprompter(readScenes: () => TeleprompterScene[]): Telepro
 
   function showScene(newScene: TeleprompterScene): void {
     scene = newScene;
+    sceneOrder = readScenes().map(({ id }) => id);
     controls.heading.textContent = scene.name;
     wordCount = words.show(scene.text, `Words of ${scene.name.toLowerCase()}`);
     pace = makeReadingPace(wordCount, options.wordsPerMinute());
