@@ -1,4 +1,5 @@
 // The page: the `script` command of the tried version, as a process of its own.
+import { limitAwakeTime } from './awake-limit.ts';
 import { pageEnvironment } from './environment.ts';
 import { killGroup, startInOwnGroup } from './run-program.ts';
 
@@ -20,6 +21,8 @@ export interface PageOptions {
   onOutput: (chunk: Buffer) => void;
   // Called when a page that had started ends without having been asked to.
   onUnexpectedEnd: () => void;
+  // Only tests set it.
+  startLimitMs?: number;
 }
 
 export interface Page {
@@ -76,21 +79,24 @@ export async function startPage(options: PageOptions): Promise<PageStart> {
         options.say('The page is finishing work that has begun. The update follows when it is done.');
       }
     }, SAY_WAITING_AFTER_MS);
-    const tooLong = setTimeout(() => {
+    const forgetStopLimit = limitAwakeTime(STOP_LIMIT_MS, () => {
       options.say('The page did not end within 5 minutes, so it was ended by force.');
       killGroup(child.pid as number, 'SIGKILL');
-    }, STOP_LIMIT_MS);
+    });
     // Only to the page itself: it ends the programs it has started in the right order.
     child.kill('SIGTERM');
     await ended;
     clearTimeout(waiting);
-    clearTimeout(tooLong);
+    forgetStopLimit();
   }
 
   const page: Page = { isRunning: () => isRunning, end };
-  let startLimit: NodeJS.Timeout | undefined;
+  let forgetStartLimit = () => {};
   const tooSlow = new Promise<'too slow'>((resolve) => {
-    startLimit = setTimeout(() => resolve('too slow'), START_LIMIT_MS);
+    // setImmediate lets output that is already there be read first, so that a printed address
+    // wins.
+    const giveUp = () => setImmediate(() => resolve('too slow'));
+    forgetStartLimit = limitAwakeTime(options.startLimitMs ?? START_LIMIT_MS, giveUp);
   });
   let hearStop = () => {};
   const stopped = new Promise<'stopped'>((resolve) => {
@@ -99,7 +105,7 @@ export async function startPage(options: PageOptions): Promise<PageStart> {
   });
   const endedEarly = ended.then(() => 'ended' as const);
   const outcome = await Promise.race([addressPrinted, endedEarly, tooSlow, stopped]);
-  clearTimeout(startLimit);
+  forgetStartLimit();
   options.stop.removeEventListener('abort', hearStop);
 
   if (outcome === 'started') {
