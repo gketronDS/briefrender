@@ -16,8 +16,8 @@ const FOLDER_NAMED_LIKE_A_DOCUMENT = /\.json[^/]*\//;
 // Only pictures of the deck lie there. No voice source writes to it.
 const IN_PICTURE_FOLDER = /^assets\//;
 
-// Nearly anywhere in the folder: `render` uses a recording wherever voice.json says it lies. The ending
-// of a sound file is what keeps it apart from the documents.
+// Nearly anywhere in the folder: `render` uses a recording wherever voice.json says it lies. The
+// ending of a sound file is what keeps it apart from the documents.
 export function isSoundPath(path: string): boolean {
   return staysInFolder(path) && demuxerForClip(path) !== null;
 }
