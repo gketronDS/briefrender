@@ -24,8 +24,8 @@ export interface InputFileIssue {
 }
 
 export interface InputFile<T> {
-  // The file's text, the JSON in it, and the checked value read from that.
-  text: string;
+  // The file as it was read, the JSON in it, and the checked value read from that.
+  bytes: Buffer;
   raw: unknown;
   value: T;
 }
@@ -54,7 +54,7 @@ export async function readInputFile<T>(
   parse: (raw: unknown) => T,
   options: { willBeWrittenBack: boolean },
 ): Promise<InputFile<T> | { issue: InputFileIssue }> {
-  let text: string;
+  let bytes: Buffer;
   try {
     const status = await stat(path);
     if (!status.isFile()) {
@@ -64,7 +64,7 @@ export async function readInputFile<T>(
       const message = `Cannot read ${label}: ${path} is larger than ${MAX_INPUT_MEGABYTES} MB`;
       return { issue: { code: 'file_too_large', message } };
     }
-    text = await readFile(path, 'utf8');
+    bytes = await readFile(path);
   } catch (error) {
     const fileError = fileSystemError(error);
     if (fileError === null) throw error;
@@ -76,7 +76,7 @@ export async function readInputFile<T>(
   };
   let raw: unknown;
   try {
-    raw = JSON.parse(text);
+    raw = JSON.parse(bytes.toString('utf8'));
   } catch {
     return invalid('not valid JSON');
   }
@@ -92,7 +92,7 @@ export async function readInputFile<T>(
     return { issue: { code: 'file_invalid', message } };
   }
   try {
-    return { text, raw, value: parse(raw) };
+    return { bytes, raw, value: parse(raw) };
   } catch (error) {
     return invalid(safeText(firstProblem(error)));
   }
@@ -170,16 +170,16 @@ export function findRereadProblem(json: unknown, text: string): string | null {
 // failed write leaves the earlier file whole. The new file gets the permissions of the one it
 // replaces; until then only the owner can read it.
 //
-// Returns false, and replaces nothing, when the file no longer holds `expectedText`: another
+// Returns false, and replaces nothing, when the file no longer holds `expectedBytes`: another
 // program, such as a text editor, saved it meanwhile. The new file is complete before that is
 // looked at, so only a save in the instant between the look and the rename can still be lost.
-export async function replaceTextFile(path: string, expectedText: string, newText: string): Promise<boolean> {
+export async function replaceTextFile(path: string, expectedBytes: Buffer, newText: string): Promise<boolean> {
   const temporaryPath = `${path}.${randomBytes(6).toString('hex')}.tmp`;
   try {
     const permissionBits = (await stat(path)).mode & 0o777;
     await writeFile(temporaryPath, newText, { flag: 'wx', mode: 0o600 });
     await chmod(temporaryPath, permissionBits);
-    if (!(await stillHolds(path, expectedText))) {
+    if (!(await stillHolds(path, expectedBytes))) {
       return false;
     }
     await rename(temporaryPath, path);
@@ -189,11 +189,12 @@ export async function replaceTextFile(path: string, expectedText: string, newTex
   }
 }
 
-// The expected text came from a file within the size limit, so a larger one is not read.
-async function stillHolds(path: string, expectedText: string): Promise<boolean> {
+// The expected bytes came from a file within the size limit, so a larger one is not read. Bytes
+// are compared, not text: different bytes that are not valid text are read as the same character.
+async function stillHolds(path: string, expectedBytes: Buffer): Promise<boolean> {
   const status = await stat(path);
   if (!status.isFile() || status.size > MAX_INPUT_BYTES) {
     return false;
   }
-  return (await readFile(path, 'utf8')) === expectedText;
+  return (await readFile(path)).equals(expectedBytes);
 }

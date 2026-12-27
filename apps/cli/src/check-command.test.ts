@@ -377,9 +377,25 @@ test('never overwrites a plan.json that another program saved during the check',
   // A removed file is not brought back.
   await writeFile(planPath, saved);
   const removed = await check([folder], { beforeReplace: () => rm(planPath) });
-  assert.equal(removed.exitCode, 1);
-  assert.equal(removed.stdout, '');
+  const removedMessage = `${planPath} was removed by another program during this check, so the result was not written.\n`;
+  assert.deepStrictEqual(removed, { exitCode: 1, stdout: '', stderr: removedMessage });
   assert.deepStrictEqual(await readdir(folder), ['deck.json'], 'no temporary file is left');
+});
+
+test('notices a save that differs only in a byte that is not valid text', async () => {
+  const folder = await jobFolder(planJson([SUPPORTED]));
+  const planPath = join(folder, 'plan.json');
+  // Both bytes are read as the same replacement character.
+  const planWithByte = (byte: number) => {
+    const text = JSON.stringify({ ...planJson([SUPPORTED]), notes: '@' });
+    const bytes = Buffer.from(text);
+    bytes[bytes.lastIndexOf('@')] = byte;
+    return bytes;
+  };
+  await writeFile(planPath, planWithByte(0xff));
+  const run = await check([folder], { beforeReplace: () => writeFile(planPath, planWithByte(0xfe)) });
+  assert.match(run.stderr, /was changed by another program/);
+  assert.deepEqual(await readFile(planPath), planWithByte(0xfe));
 });
 
 test('refuses to write a report that long headers blow up', async () => {

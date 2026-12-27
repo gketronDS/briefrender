@@ -156,7 +156,7 @@ export async function checkFolder(folder: string, options: CheckOptions = {}): P
 
   await options.beforeReplace?.();
   try {
-    const isReplaced = await replaceTextFile(planPath, planRead.text, newText);
+    const isReplaced = await replaceTextFile(planPath, planRead.bytes, newText);
     if (!isReplaced) {
       const message = `${planPath} was changed by another program during this check, so the result was not written; run check again.`;
       return { issue: { code: 'plan_changed', message } };
@@ -164,6 +164,10 @@ export async function checkFolder(folder: string, options: CheckOptions = {}): P
   } catch (error) {
     const fileError = fileSystemError(error);
     if (fileError === null) throw error;
+    if (fileError.code === 'ENOENT') {
+      const message = `${planPath} was removed by another program during this check, so the result was not written.`;
+      return { issue: { code: 'plan_changed', message } };
+    }
     return { issue: { code: 'plan_unwritable', message: `Cannot write output: ${planPath} (${fileError.code})` } };
   }
   return { plan, report, scenes, summary };
