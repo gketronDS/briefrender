@@ -15,7 +15,7 @@ import { openPptxPackage } from '../../media-executor/src/pptx/zip.ts';
 import { fixtureDeckPath, readFixtureDeck, readReferenceDeckJson } from '../../media-executor/src/testing/fixture-decks.ts';
 
 const MAIN_TS_PATH = fileURLToPath(new URL('./main.ts', import.meta.url));
-const USAGE_LINE = 'Usage: npm run cli -- decompose <deck.pptx> --out <folder> [--skip-slide-images]';
+const USAGE_LINE = 'Usage: npm run cli -- decompose <deck.pptx> --out <folder> [--skip-slide-images] [--isolated]';
 
 interface CliRun {
   exitCode: number;
@@ -497,4 +497,16 @@ test('brief is a command of its own and is listed in the usage', async () => {
   assert.deepEqual([run.exitCode, run.stderr], [2, 'Usage: npm run cli -- brief <brief.json> --out <folder> [--brand <brand.json>]\n']);
   const general = await runCommand([], { PATH: process.env.PATH });
   assert.ok(general.stderr.includes('npm run cli -- brief <brief.json> --out <folder>'), general.stderr);
+});
+
+test('decompose --isolated without Docker stops, and does not open the deck directly instead', async () => {
+  await withTempDir(async (tempDir) => {
+    const outputDir = join(tempDir, 'out');
+    // PATH holds one empty folder, so no Docker is found.
+    const args = ['decompose', fixtureDeckPath('basic-shapes'), '--out', outputDir, '--skip-slide-images', '--isolated'];
+    const run = await runCommand(args, { PATH: tempDir });
+    assert.equal(run.exitCode, 1);
+    assert.match(run.stderr, /^Cannot read deck: Docker was not found/);
+    assert.equal(existsSync(outputDir), false);
+  });
 });

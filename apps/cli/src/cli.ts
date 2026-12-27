@@ -13,6 +13,7 @@ import { skippedShapes } from '../../../packages/contracts/src/deck.ts';
 import { printableSentence } from '../../../packages/contracts/src/printable-text.ts';
 import { DeckReadError, OutputLinkError } from '../../media-executor/src/errors.ts';
 import { findOutsideLink, outsideLinkRefusal, writeFileAtomically } from '../../media-executor/src/job-files.ts';
+import { readUntrustedFile } from '../../media-executor/src/isolation/read-untrusted-file.ts';
 import { sniffDeckFormat } from '../../media-executor/src/sniff.ts';
 import type { SlideImagesResult } from '../../media-executor/src/slide-images.ts';
 import { BRIEF_USAGE_LINE, runBriefCommand } from './brief-command.ts';
@@ -33,7 +34,7 @@ export interface CliIo {
 }
 
 const USAGE_PREFIX = 'Usage: ';
-const DECOMPOSE_USAGE_LINE = 'Usage: npm run cli -- decompose <deck.pptx> --out <folder> [--skip-slide-images]';
+const DECOMPOSE_USAGE_LINE = 'Usage: npm run cli -- decompose <deck.pptx> --out <folder> [--skip-slide-images] [--isolated]';
 
 // In the order a user meets the commands.
 const USAGE_LINES = [
@@ -75,6 +76,8 @@ interface DecomposeArguments {
   deckPath: string;
   outputDir: string;
   skipSlideImages: boolean;
+  // Open the deck only inside a container; see docs/untrusted-files.md.
+  isolated: boolean;
 }
 
 // Returns null for anything that is not `decompose <deck> --out <folder>`.
@@ -90,6 +93,7 @@ function parseDecomposeArguments(argv: string[]): DecomposeArguments | null {
       options: {
         out: { type: 'string' },
         'skip-slide-images': { type: 'boolean' },
+        isolated: { type: 'boolean' },
       },
     });
     const outputDir = parsed.values.out;
@@ -106,6 +110,7 @@ function parseDecomposeArguments(argv: string[]): DecomposeArguments | null {
       deckPath: parsed.positionals[0] as string,
       outputDir,
       skipSlideImages: parsed.values['skip-slide-images'] === true,
+      isolated: parsed.values.isolated === true,
     };
   } catch {
     // parseArgs throws on an unknown option or a missing option value.
@@ -190,7 +195,8 @@ export async function runCli(argv: string[], io: CliIo, planEnvironment?: PlanEn
   }
 
   const filename = basename(args.deckPath);
-  const format = await sniffDeckFormat(deckBytes, filename);
+  // With --isolated not even the format is looked at here; the container does that.
+  const format = args.isolated ? 'pptx' : await sniffDeckFormat(deckBytes, filename);
   if (format !== 'pptx') {
     io.stderr.write(`Only .pptx decks are supported in this step (detected: ${format ?? 'unknown'})\n`);
     return EXIT_USAGE;
@@ -205,11 +211,18 @@ export async function runCli(argv: string[], io: CliIo, planEnvironment?: PlanEn
   // The output folder is not created here: decomposePptx writes pictures only
   // after the whole deck has been read and checked, so a refused deck leaves nothing.
   let result: DecomposeResult;
+  const readOptions = { outputDir: args.outputDir, renderSlideImages: !args.skipSlideImages };
   try {
-    result = await decomposePptx(deckBytes, filename, {
-      outputDir: args.outputDir,
-      renderSlideImages: !args.skipSlideImages,
-    });
+    if (args.isolated) {
+      const read = await readUntrustedFile(deckBytes, filename, { ...readOptions, image: environment.env.BRIEFRENDER_READER_IMAGE });
+      if (read.status !== 'read') {
+        io.stderr.write(`Cannot read deck: ${printableSentence(read.message)}\n`);
+        return read.code === 'unknown_format' ? EXIT_USAGE : EXIT_FAILED;
+      }
+      result = read;
+    } else {
+      result = await decomposePptx(deckBytes, filename, readOptions);
+    }
     await mkdir(args.outputDir, { recursive: true });
     const deckJsonPath = join(args.outputDir, 'deck.json');
     await writeFileAtomically(deckJsonPath, JSON.stringify(result.deck, null, 2) + '\n');

@@ -1,0 +1,97 @@
+// Checks what the reading container answered. A hostile file may have taken that container
+// over, so its answer is treated like an upload: it can describe a wrong deck, but it cannot
+// choose where a file is written, stand in for another file, or point outside its own pictures.
+// No picture is decoded here; only hashes and names are compared.
+import { parseDeck } from '../../../../packages/contracts/src/deck.ts';
+import type { AssetRef, Deck } from '../../../../packages/contracts/src/deck.ts';
+import { assetRefFor, sha256Hex } from '../pptx/assets.ts';
+import { deckAssets } from './deck-assets.ts';
+import { decodeMessage, ReadAnswerSchema } from './read-task-format.ts';
+import type { ReadAnswer } from './read-task-format.ts';
+
+const DECK_FILE = 'deck.json';
+
+export type SlideImagesReport = Extract<ReadAnswer, { status: 'read' }>['slide_images'];
+
+export interface CheckedPicture {
+  bytes: Uint8Array;
+  mediaType: string;
+}
+
+export type CheckedAnswer =
+  | { status: 'read'; deck: Deck; pictures: CheckedPicture[]; slideImages: SlideImagesReport }
+  | { status: 'refused'; code: string; message: string };
+
+// Throws an Error with a plain reason for an answer that fails any check.
+export function checkReadAnswer(answer: Uint8Array, original: { bytes: Uint8Array; filename: string }): CheckedAnswer {
+  const { header: uncheckedHeader, body } = decodeMessage(answer);
+  const header = ReadAnswerSchema.parse(uncheckedHeader);
+  if (header.status === 'refused') {
+    return header;
+  }
+  const files = splitFiles(header.files, body);
+  const deckBytes = files.get(DECK_FILE);
+  if (deckBytes === undefined) {
+    throw new Error('the answer has no deck.json');
+  }
+  files.delete(DECK_FILE);
+  const deck = parseDeck(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(deckBytes)));
+  checkIsDeckOf(deck, original);
+  const pictures = checkPictures(deck, files);
+  if (header.slide_images.status === 'rendered' && deck.units.some((unit) => unit.background === null)) {
+    throw new Error('a slide has no picture although all were reported as made');
+  }
+  return { status: 'read', deck, pictures, slideImages: header.slide_images };
+}
+
+function splitFiles(listed: { path: string; size: number }[], body: Uint8Array): Map<string, Uint8Array> {
+  const files = new Map<string, Uint8Array>();
+  let position = 0;
+  for (const { path, size } of listed) {
+    if (files.has(path)) {
+      throw new Error('a file is listed twice');
+    }
+    files.set(path, body.subarray(position, position + size));
+    position += size;
+  }
+  // Also catches a last file that is cut short.
+  if (position !== body.length) {
+    throw new Error('the files do not add up to the bytes received');
+  }
+  return files;
+}
+
+// The id and source of a deck come from the file's own hash and name, which are known here.
+function checkIsDeckOf(deck: Deck, original: { bytes: Uint8Array; filename: string }): void {
+  const sha256 = sha256Hex(original.bytes);
+  const isSameFile = deck.source.sha256 === sha256 && deck.source.filename === original.filename;
+  if (!isSameFile || deck.id !== `deck_${sha256.slice(0, 16)}`) {
+    throw new Error('the deck does not belong to the file that was sent');
+  }
+}
+
+// Each picture must be named by the hash of its own bytes, and the deck and the files must name
+// exactly the same pictures. The name to write is worked out again from the bytes and the type.
+function checkPictures(deck: Deck, files: ReadonlyMap<string, Uint8Array>): CheckedPicture[] {
+  const pictures = new Map<string, CheckedPicture>();
+  for (const asset of deckAssets(deck)) {
+    const bytes = asset.path === null ? undefined : files.get(asset.path);
+    if (asset.path === null || bytes === undefined) {
+      throw new Error('the deck names a picture that was not sent');
+    }
+    if (!pictures.has(asset.path)) {
+      pictures.set(asset.path, { bytes, mediaType: asset.media_type });
+    }
+    if (!isSameAsset(asset, assetRefFor(bytes, asset.media_type))) {
+      throw new Error('a picture does not match its name');
+    }
+  }
+  if (pictures.size !== files.size) {
+    throw new Error('a file was sent that the deck does not name');
+  }
+  return [...pictures.values()];
+}
+
+function isSameAsset(claimed: AssetRef, expected: AssetRef): boolean {
+  return claimed.path === expected.path && claimed.sha256 === expected.sha256 && claimed.url === expected.url;
+}
