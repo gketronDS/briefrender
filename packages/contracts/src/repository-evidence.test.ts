@@ -23,9 +23,6 @@ function mergedPullRequest(number: number) {
     reached_default_branch: true as boolean | null,
     author_login: 'example-author' as string | null,
     labels: ['ci'],
-    changed_files: 2,
-    additions: 10,
-    deletions: 1,
     checks: {
       merge_commit: { commit: MERGE_COMMIT, summary: 'passed', runs: [{ name: 'test', outcome: 'success' }] },
       head_commit: { commit: HEAD_COMMIT, summary: 'none', runs: [] },
@@ -50,10 +47,9 @@ test('reads an evidence file and writes it back unchanged, unknown fields includ
   assert.deepEqual(JSON.parse(JSON.stringify(parseRepositoryEvidence(raw))), raw);
 });
 
-test('sizes, the author and the merge commit may be absent', () => {
-  const { changed_files, additions, deletions, ...withoutSizes } = mergedPullRequest(3);
-  const parsed = parseRepositoryEvidence(evidenceWith([{ ...withoutSizes, author_login: null, merge_commit: null, checks: { ...withoutSizes.checks, merge_commit: null } }]));
-  assert.equal(parsed.pull_requests[0]?.additions, undefined);
+test('the author and the merge commit may be absent', () => {
+  const complete = mergedPullRequest(3);
+  const parsed = parseRepositoryEvidence(evidenceWith([{ ...complete, author_login: null, merge_commit: null, checks: { ...complete.checks, merge_commit: null } }]));
   assert.equal(parsed.pull_requests[0]?.author_login, null);
 });
 
@@ -69,7 +65,20 @@ function headChecks(changes: object) {
 // Merged into another branch, where GitHub names no merge commit to compare.
 const elsewhereWithoutCommit = { base_branch: 'feature/part-1', merge_commit: null, checks: { ...headChecks({}), merge_commit: null }, reached_default_branch: null };
 
+const notMerged = { state: 'open', merged_at: null, closed_at: null, reached_default_branch: null, merge_commit: null, checks: { ...headChecks({}), merge_commit: null } };
+
+test('keeps the release and the revert of a merged change', () => {
+  const after = { release: { state: 'released', tag: 'v2' }, revert: { state: 'reverted', commit: MERGE_COMMIT, committed_at: '2026-03-14T10:00:00Z' } };
+  const raw = { ...evidenceWith([{ ...mergedPullRequest(3), ...after }]), releases: [{ tag: 'v2', name: null, published_at: '2026-03-20T10:00:00Z', prerelease: false }] };
+  assert.deepEqual(JSON.parse(JSON.stringify(parseRepositoryEvidence(raw))), raw);
+  assert.equal(parseRepositoryEvidence(evidenceWith([{ ...mergedPullRequest(3), ...notMerged }])).pull_requests[0]?.state, 'open');
+});
+
 const badPullRequests: [string, object][] = [
+  ['a release of one that was not merged', { ...notMerged, release: { state: 'unknown' } }],
+  ['a revert of one that was not merged', { ...notMerged, revert: { state: 'unknown' } }],
+  ['a release without its tag', { release: { state: 'released' } }],
+  ['a revert without its commit', { revert: { state: 'reverted', committed_at: '2026-03-14T10:00:00Z' } }],
   ['an id of another repository', { id: 'github:example-org/other#3' }],
   ['an address on another host', { url: 'https://example.com/example-org/example-repo/pull/3' }],
   ['an unknown state', { state: 'shipped' }],

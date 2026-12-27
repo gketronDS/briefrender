@@ -138,7 +138,7 @@ function commitNotFound(commitId: string, problem: 'unknown' | 'too_short'): Com
 }
 
 // A fact about a commit leans on the pull requests that have it, so the line says when one of
-// them was merged without its merge commit reaching the default branch.
+// them was reverted later, or was merged without its merge commit reaching the default branch.
 function compareAtCommit(commitId: string, { knownCommits, context }: RepositoryRecord, compare: (known: KnownCommit) => Comparison): Comparison {
   const known = findCommit(knownCommits, commitId);
   if (typeof known === 'string') {
@@ -157,9 +157,13 @@ function compareAtCommit(commitId: string, { knownCommits, context }: Repository
 
 function undeliveredNotes(pullRequests: ComparedFact['related_pull_requests'], defaultBranch: string): string[] {
   const numbersOf = (assessment: DeliveryAssessment) => pullRequests.filter((each) => each.assessment === assessment).map(({ number }) => number);
+  const reverted = numbersOf('delivered_then_reverted');
   const elsewhere = numbersOf('merged_elsewhere');
   const reachUnknown = numbersOf('merged_reach_unknown');
   const notes: string[] = [];
+  if (reverted.length > 0) {
+    notes.push(`${recordedAsMerged(reverted)}, then reverted in ${defaultBranch}.`);
+  }
   if (elsewhere.length > 0) {
     const commits = elsewhere.length === 1 ? 'its merge commit is' : 'their merge commits are';
     notes.push(`${recordedAsMerged(elsewhere)}, but ${commits} not in ${defaultBranch}.`);
