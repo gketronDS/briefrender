@@ -25,3 +25,12 @@ export class DeckReadError extends Error {
     this.code = code;
   }
 }
+
+// The output folder holds a link that leads somewhere else, so writing through it would put
+// files outside the folder the user named. The message is a full reason, ready to print.
+export class OutputLinkError extends Error {
+  constructor(path: string) {
+    super(`${path} is a link that leads out of the output folder`);
+    this.name = 'OutputLinkError';
+  }
+}

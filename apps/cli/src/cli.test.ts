@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -115,6 +115,24 @@ test('decompose into the same folder repairs a changed picture', async () => {
     assert.equal((await runCommand(args)).exitCode, 0);
 
     assert.deepEqual(await readFile(picturePath), originalBytes);
+  });
+});
+
+test('an assets folder that is a link out of the output folder exits 1 with one plain line', async () => {
+  await withTempDir(async (tempDir) => {
+    const outputDir = join(tempDir, 'output');
+    const outsideDir = join(tempDir, 'outside');
+    await mkdir(outputDir);
+    await mkdir(outsideDir);
+    const assetsDir = join(outputDir, 'assets');
+    await symlink(outsideDir, assetsDir);
+
+    const run = await runCommand(['decompose', fixtureDeckPath('groups-and-pictures'), '--out', outputDir, '--skip-slide-images']);
+
+    assert.equal(run.exitCode, 1);
+    assert.equal(run.stderr, `Cannot write output: ${assetsDir} is a link that leads out of the output folder\n`);
+    assert.deepEqual(await readdir(outsideDir), []);
+    assert.equal(existsSync(join(outputDir, 'deck.json')), false);
   });
 });
 

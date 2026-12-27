@@ -8,7 +8,7 @@ import { parseArgs } from 'node:util';
 import { decomposePptx } from '../../media-executor/src/decompose-pptx.ts';
 import type { DecomposeResult } from '../../media-executor/src/decompose-pptx.ts';
 import { skippedShapes } from '../../../packages/contracts/src/deck.ts';
-import { DeckReadError } from '../../media-executor/src/errors.ts';
+import { DeckReadError, OutputLinkError } from '../../media-executor/src/errors.ts';
 import { sniffDeckFormat } from '../../media-executor/src/sniff.ts';
 import { printable } from './printable.ts';
 import type { SlideImagesResult } from '../../media-executor/src/slide-images.ts';
@@ -160,6 +160,10 @@ export async function runCli(argv: string[], io: CliIo, planEnvironment?: PlanEn
     if (error instanceof DeckReadError) {
       // The message can quote the deck (a zip entry name, an attribute value).
       io.stderr.write(`Cannot read deck: ${printable(error.message)}\n`);
+      return EXIT_FAILED;
+    }
+    if (error instanceof OutputLinkError) {
+      io.stderr.write(`Cannot write output: ${printable(error.message)}\n`);
       return EXIT_FAILED;
     }
     if (isFileSystemError(error)) {

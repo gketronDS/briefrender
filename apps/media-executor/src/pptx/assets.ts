@@ -3,9 +3,10 @@
 // name comes only from its content hash and its media type, never from a part
 // name in the zip, so nothing in the deck chooses where a file is written.
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { join, sep } from 'node:path';
 import type { AssetRef } from '../../../../packages/contracts/src/deck.ts';
+import { OutputLinkError } from '../errors.ts';
 
 // The folder, inside the output folder, that holds extracted pictures.
 export const ASSETS_DIR_NAME = 'assets';
@@ -95,8 +96,23 @@ export async function storeAsset(outputDir: string, bytes: Uint8Array, mediaType
   const assetRef = assetRefFor(bytes, mediaType);
   const assetsDir = join(outputDir, ASSETS_DIR_NAME);
   await mkdir(assetsDir, { recursive: true });
+  await refuseLinkOutOf(outputDir, assetsDir);
   await writeOrReplace(join(outputDir, assetRef.path as string), bytes);
   return assetRef;
+}
+
+// `assets` can be a link that was put there before this run. Writing through one that leads
+// elsewhere would change files outside the output folder, and `render` would refuse to read
+// the pictures there anyway.
+async function refuseLinkOutOf(outputDir: string, assetsDir: string): Promise<void> {
+  // realpath follows links, so it shows where each folder truly is.
+  const realOutputDir = await realpath(outputDir);
+  const realAssetsDir = await realpath(assetsDir);
+  // join adds the separator only where it is missing, so an output folder of `/` works too.
+  const insideOutputDir = join(realOutputDir, sep);
+  if (!realAssetsDir.startsWith(insideOutputDir)) {
+    throw new OutputLinkError(assetsDir);
+  }
 }
 
 // Writes the bytes under a temporary name in the same folder first, then

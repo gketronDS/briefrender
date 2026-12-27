@@ -39,7 +39,7 @@ You need Node 22.18+ (run `npm ci` once). For the slide pictures you also need L
 npm run cli -- decompose path/to/deck.pptx --out path/to/output-folder [--skip-slide-images]
 ```
 
-The output folder holds `deck.json` and an `assets/` folder with the pictures taken out of the deck and one 1920-pixel-wide PNG per slide. Files are named by their content, so slides that look exactly alike share one picture file. A deck that cannot be read leaves no output folder behind (a folder that already existed keeps what it held, including an earlier `deck.json`). Running again into the same folder overwrites `deck.json`, writes this deck's pictures again (so a picture that was changed or emptied is repaired) and keeps the other pictures from earlier runs.
+The output folder holds `deck.json` and an `assets/` folder with the pictures taken out of the deck and one 1920-pixel-wide PNG per slide. Files are named by their content, so slides that look exactly alike share one picture file. A deck that cannot be read leaves no output folder behind (a folder that already existed keeps what it held, including an earlier `deck.json`). Running again into the same folder overwrites `deck.json`, writes this deck's pictures again (so a picture that was changed or emptied is repaired) and keeps the other pictures from earlier runs. Pictures are never written through an `assets` link that leads out of the output folder; the command exits 1 instead.
 
 The command exits with 0 when it wrote the output, 1 when the deck or the output could not be read or written, and 2 for bad usage or a file that is not recognised as a `.pptx` (for example a PDF). A damaged zip named `.pptx` exits with 1.
 

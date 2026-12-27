@@ -3,6 +3,7 @@ import { lstat, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { OutputLinkError } from '../errors.ts';
 import { extensionForMediaType, isRecognisedImage, sha256Hex, sniffMediaType, storeAsset } from './assets.ts';
 
 // Magic bytes followed by a little padding, so slices past the magic exist.
@@ -116,5 +117,33 @@ test('replaces a link that has the name of a stored file, and leaves the file it
     assert.equal((await lstat(filePath)).isFile(), true);
     assert.deepEqual(new Uint8Array(await readFile(filePath)), bytes);
     assert.equal(await readFile(outsidePath, 'utf8'), 'not ours');
+  });
+});
+
+test('writes nothing when the assets folder is a link that leads out of the output folder', async () => {
+  await withOutputFolder(async (outputDir, outsideDir) => {
+    const assetsDir = join(outputDir, 'assets');
+    await rm(assetsDir, { recursive: true });
+    await symlink(outsideDir, assetsDir);
+
+    const bytes = withPadding([0x89, 0x50, 0x4e, 0x47]);
+    await assert.rejects(storeAsset(outputDir, bytes, 'image/png'), OutputLinkError);
+
+    assert.deepEqual(await readdir(outsideDir), []);
+  });
+});
+
+test('follows an assets link that stays inside the output folder', async () => {
+  await withOutputFolder(async (outputDir) => {
+    const assetsDir = join(outputDir, 'assets');
+    const picturesDir = join(outputDir, 'pictures');
+    await rm(assetsDir, { recursive: true });
+    await mkdir(picturesDir);
+    await symlink('pictures', assetsDir);
+
+    const bytes = withPadding([0x89, 0x50, 0x4e, 0x47]);
+    await storeAsset(outputDir, bytes, 'image/png');
+
+    assert.deepEqual(await readdir(picturesDir), [`${sha256Hex(bytes)}.png`]);
   });
 });
