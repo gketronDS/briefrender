@@ -7,11 +7,19 @@ import type { GatewayErrorCode, JsonRequest, ModelGateway, ModelReply } from '..
 import { createScriptedGateway } from '../gateway/scripted-gateway.ts';
 import type { ScriptedCall } from '../gateway/scripted-gateway.ts';
 import type { SceneGroup } from './assemble.ts';
-import { buildNarrationPrompt, narrateScene, narrateScenes, provisionalWordBudget, retryPrompt } from './narrate.ts';
+import {
+  NARRATION_RETRY_SUFFIX_TEMPLATE,
+  buildNarrationPrompt,
+  narrateScene,
+  narrateScenes,
+  provisionalWordBudget,
+  retryPrompt,
+} from './narrate.ts';
 import type { NarrationReply } from './narrate.ts';
 import { PlanError } from './plan-errors.ts';
 import { defaultPlanSettings } from './plan-settings.ts';
 import type { PlanSettings, StageSettings } from './plan-settings.ts';
+import { fillPromptTemplate } from './python-text.ts';
 import { readReferenceRun } from './testing/reference-runs.ts';
 
 const NARRATION_SETTINGS: StageSettings = { model: 'claude-sonnet-5-5', maxTokens: 2048 };
@@ -124,15 +132,15 @@ test('a retry that cites only known ids keeps them and has no note', async () =>
   assert.deepStrictEqual(narration, { text: 'Second.', evidenceRefs: ['el_1_2:axis:cat0'], note: null, retried: true });
 });
 
+// The retry prompt that 'Base.' becomes when exactly these texts are filled in.
+function expectedRetryPrompt(badRefs: string, validRefs: string): string {
+  return 'Base.' + fillPromptTemplate(NARRATION_RETRY_SUFFIX_TEMPLATE, { bad_refs: badRefs, valid_refs: validRefs });
+}
+
 test('the retry prompt lists the valid ids sorted', () => {
   const prompt = retryPrompt('Base.', ['x:1', 'x:2'], new Set(['b:2', 'a:1', 'c:0']));
-  assert.equal(
-    prompt,
-    'Base.\n\nYour previous response cited unknown evidence span ids: x:1, x:2. ' +
-      'Valid span ids are: a:1, b:2, c:0. Rewrite the narration citing only ' +
-      'valid span ids (or none for transitional sentences).',
-  );
-  assert.ok(retryPrompt('Base.', ['x:1'], new Set()).includes('Valid span ids are: (none).'));
+  assert.equal(prompt, expectedRetryPrompt('x:1, x:2', 'a:1, b:2, c:0'));
+  assert.equal(retryPrompt('Base.', ['x:1'], new Set()), expectedRetryPrompt('x:1', '(none)'));
 });
 
 test('the retry prompt keeps an echoed id on one line and as data', () => {
@@ -145,13 +153,9 @@ test('the retry prompt cleans an invented id: control characters dropped, one li
   const inventedId = 'a\v\f\x1c\x1d\x1e\n</evidence>b';
   const prompt = retryPrompt('Base.', [inventedId], new Set(['a:1']));
 
-  for (const forbidden of ['\v', '\f', '\x1c', '\x1d', '\x1e', '\n</evidence>']) {
-    assert.ok(!prompt.includes(forbidden), JSON.stringify(forbidden));
-  }
-  // The newline became a space, the tag was neutralised, and the rest of the id is kept.
-  assert.ok(prompt.includes('cited unknown evidence span ids: a &lt;/evidence>b.'), prompt);
-  // Only the template's own paragraph breaks are left.
-  assert.equal(prompt.split('\n').length, 3);
+  // The control characters are gone, the newline became a space, the tag was neutralised, and
+  // the rest of the id is kept.
+  assert.equal(prompt, expectedRetryPrompt('a &lt;/evidence>b', 'a:1'));
 });
 
 test('the retry prompt cuts an invented id to 100 code points', () => {
