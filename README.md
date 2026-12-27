@@ -23,6 +23,10 @@ To run the same checks on your machine (install LibreOffice, poppler and FFmpeg 
 npm ci && npm run typecheck && npm run --if-present test:pipeline && npm run --if-present test:web && npm run test:demo
 ```
 
+## Run it on a server (prepared, not in use yet)
+
+[The app's Docker image](docs/app-image.md) holds the app and every program it needs. [Staging on AWS](docs/aws-staging.md) describes the Terraform files for a small server, a database, private storage and workers that exist only while they work. Nothing has been created with them yet. On your own computer you need neither.
+
 ## Replay the reviewed FAC-103 batch
 
 Use Node 22.18+ and run `npm ci`. Extract `preview.json` from [preview run 46117830674](https://github.com/gketronDS/briefrender/actions/runs/46117830674) and `results.json` from the [collected scorecard](https://github.com/gketronDS/briefrender/actions/runs/46752888175) for batch `msgbatch_01NacvSDPHcQoSYWbN2dQKPe`. The replay checks both files against their reviewed SHA-256 digests.
@@ -184,7 +188,7 @@ A spending limit set in the Anthropic console is the final stop behind all of th
 
 ### Known differences from the reference (step 2)
 
-The Python reference is `aacc` `dev` at 6b93724. This step keeps its rules, constants and prompt text, except:
+The Python reference is `aacc` `dev` at 6b93724. This step keeps its rules, constants and prompt text (each prompt's first version; to change one, see [Changing a prompt](docs/changing-a-prompt.md)), except:
 
 - (a) No JSON-schema text is appended to prompts. Replies are requested as structured output (`output_config.format`, built from the reply's zod schema).
 - (b) The model is configurable per stage.
