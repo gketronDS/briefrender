@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import type { SpanExporter } from '@opentelemetry/sdk-trace-node';
 import * as z from 'zod';
 import { parseDeck } from '../../../packages/contracts/src/deck.ts';
+import { readDeckFacts } from '../../../packages/contracts/src/drawn-deck.ts';
 import type { Deck } from '../../../packages/contracts/src/deck.ts';
 import { planNotes } from '../../../packages/contracts/src/video-plan.ts';
 import type { VideoPlan } from '../../../packages/contracts/src/video-plan.ts';
@@ -26,7 +27,7 @@ import { createAnthropicGateway } from '../../orchestrator/gateway/anthropic-gat
 import { withBudgetGuard } from '../../orchestrator/gateway/budget-guard.ts';
 import type { BudgetGuardCount, BudgetGuardedGateway } from '../../orchestrator/gateway/budget-guard.ts';
 import type { RunTracing } from '../../orchestrator/gateway/langfuse-run.ts';
-import { readTracingSettings, startTracing } from '../../orchestrator/gateway/langfuse-setup.ts';
+import { NOT_RECORDED_LINE, readTracingSettings, startTracing } from '../../orchestrator/gateway/langfuse-setup.ts';
 import { GatewayError } from '../../orchestrator/gateway/model-gateway.ts';
 import type { ModelGateway } from '../../orchestrator/gateway/model-gateway.ts';
 import { PRICE_TABLE } from '../../orchestrator/gateway/model-prices.ts';
@@ -42,7 +43,6 @@ import type { ModelCallRecord } from '../../orchestrator/gateway/usage-ledger.ts
 import type { CliIo } from './cli.ts';
 import { PLAN_USAGE_LINE, firstUnpricedModel, parsePlanArguments } from './plan-arguments.ts';
 import type { PlanArguments } from './plan-arguments.ts';
-import { withFactBackedElements } from './plan-facts.ts';
 import {
   REPLY_CACHE_FOLDER,
   appendJsonLine,
@@ -88,7 +88,7 @@ const EXIT_USAGE = 2;
 // interrupted run exits the same way: 130 for Ctrl-C.
 const SIGNAL_NUMBERS: Record<InterruptSignal, number> = { SIGHUP: 1, SIGINT: 2, SIGTERM: 15 };
 
-function interruptedExitCode(signal: InterruptSignal): number {
+export function interruptedExitCode(signal: InterruptSignal): number {
   return 128 + SIGNAL_NUMBERS[signal];
 }
 
@@ -242,10 +242,27 @@ async function writeOutputFile(io: CliIo, path: string, value: unknown, how: 're
   }
 }
 
+// A citation that leads nowhere makes its element an ordinary one; it is said, not hidden.
+const MAX_PRINTED_FACT_PROBLEMS = 5;
+
+function printFactProblems(deck: Deck, io: CliIo): void {
+  const { problems } = readDeckFacts(deck);
+  for (const problem of problems.slice(0, MAX_PRINTED_FACT_PROBLEMS)) {
+    io.stderr.write(`Ignored a citation: ${problem}\n`);
+  }
+  if (problems.length > MAX_PRINTED_FACT_PROBLEMS) {
+    io.stderr.write(`Ignored ${problems.length - MAX_PRINTED_FACT_PROBLEMS} more citations.\n`);
+  }
+}
+
 // ── Tracing ──────────────────────────────────────────────────────────────────
 
-// Starts tracing this run and says so, or returns null when tracing is off.
+// Starts tracing this run and says so. Returns null when tracking is turned off (nothing is
+// printed) or not set up (one line says that nothing is recorded).
 async function startRunTracing(io: CliIo, environment: PlanEnvironment): Promise<RunTracing | null> {
+  if (readTracingSettings(environment.env).kind === 'not-set-up') {
+    io.stdout.write(`${NOT_RECORDED_LINE}\n`);
+  }
   const tracing = await startTracing(environment.env, environment.traceExporter);
   if (tracing !== null) {
     io.stdout.write(`${tracing.startLine}\n`);
@@ -266,7 +283,7 @@ async function runPreviewMode(args: PlanArguments, deck: Deck, settings: PlanSet
     io.stderr.write(`${preview}\n`);
     return EXIT_FAILED;
   }
-  printLines(io.stdout, formatPreview(preview, args.folder));
+  printLines(io.stdout, formatPreview(preview, args.folder, args.noTracking ? ['--no-tracking'] : []));
   return EXIT_OK;
 }
 
@@ -457,6 +474,11 @@ export async function runPlanCommand(argv: string[], io: CliIo, environment: Pla
     return EXIT_USAGE;
   }
 
+  if (args.noTracking) {
+    // The flag means the same as the variable, for this one run.
+    environment = { ...environment, env: { ...environment.env, BRIEFRENDER_TRACKING: 'off' } };
+  }
+
   const unpricedModel = firstUnpricedModel(args.models);
   if (unpricedModel !== null) {
     io.stderr.write(
@@ -477,7 +499,8 @@ export async function runPlanCommand(argv: string[], io: CliIo, environment: Pla
     return EXIT_FAILED;
   }
   // The job id is the deck id, so the plan id is plan_<deck id>.
-  const settings = await withFactBackedElements(settingsFor(deck, args), deck, args.folder, io);
+  const settings = settingsFor(deck, args);
+  printFactProblems(deck, io);
 
   if (args.mode.kind === 'preview') {
     return runPreviewMode(args, deck, settings, io);

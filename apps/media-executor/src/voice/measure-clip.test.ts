@@ -79,6 +79,17 @@ test('a recording that cannot be decoded in the middle is marked as maybe damage
   assert.equal(await mayBeDamaged('middle.m4a'), true);
 });
 
+// The export plays such a clip from its first sound, so the wait before it is not part of the length.
+test('an M4A whose sound starts late is as long as its sound, and is not called damaged', async () => {
+  await writeRecording('on-time.m4a');
+  const onTime = `file:${join(scratch, 'on-time.m4a')}`;
+  await runTestFfmpeg(['-y', '-itsoffset', '3', '-i', onTime, '-c', 'copy', `file:${join(scratch, 'late.m4a')}`]);
+  assert.ok(Math.abs((await measured('on-time.m4a')) - 6000) < 50);
+  const lateMs = await measured('late.m4a');
+  assert.ok(Math.abs(lateMs - 6000) < 50, String(lateMs));
+  assert.equal(await mayBeDamaged('late.m4a'), false);
+});
+
 test('a clip over 120 seconds is audio_too_long', async () => {
   await writeFile(join(scratch, 'long.wav'), toneWav(0, 121_000, 8000));
   assert.equal(await issueCode('long.wav'), 'audio_too_long');

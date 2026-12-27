@@ -7,6 +7,7 @@ import type { Scene, VideoPlan } from '../../../../packages/contracts/src/video-
 import { MAX_SCENES } from '../../../../packages/render/src/render-issues.ts';
 import { movesFitAudio } from '../../../../packages/render/src/scene-timing.ts';
 import { writeFileAtomically } from '../job-files.ts';
+import { removeUnusedClips } from './generated-clips.ts';
 import { measureClip } from './measure-clip.ts';
 import type { VoiceClipResult, VoiceDriver } from './voice-driver.ts';
 import { hasNarration, inspectClip, narrationSha256, readVoiceEntries, VOICE_FILE, voiceFileText } from './voice-file.ts';
@@ -18,6 +19,8 @@ export interface VoiceRun {
   jobFolder: string;
   plan: VideoPlan;
   driver: VoiceDriver;
+  // Scenes that keep another voice than `driver`, by scene id.
+  sceneDrivers?: ReadonlyMap<string, VoiceDriver>;
   // The ffprobe program; looked up on PATH when left out.
   ffprobe?: string;
 }
@@ -30,7 +33,7 @@ export type VoiceRunResult =
 const FILE_NAME_ID = /^[A-Za-z0-9_-]{1,100}$/;
 
 // Problems of the plan as a whole, found before any audio is made.
-function checkPlan(plan: VideoPlan, narrated: Scene[]): VoiceIssue[] {
+export function checkPlan(plan: VideoPlan, narrated: Scene[]): VoiceIssue[] {
   if (plan.scenes.length > MAX_SCENES) {
     return [issues.tooManyScenes(plan.scenes.length)];
   }
@@ -52,14 +55,14 @@ function checkPlan(plan: VideoPlan, narrated: Scene[]): VoiceIssue[] {
 
 // The entries of an earlier run, by scene id. A voice.json that cannot be used counts as none:
 // this command is what replaces it.
-async function earlierEntries(jobFolder: string): Promise<Map<string, VoiceEntry>> {
+export async function earlierEntries(jobFolder: string): Promise<Map<string, VoiceEntry>> {
   const read = await readVoiceEntries(jobFolder);
   const entries = read !== null && 'entries' in read ? read.entries : [];
   return new Map(entries.map((entry) => [entry.scene_id, entry]));
 }
 
 async function isStillRight(entry: VoiceEntry, scene: Scene, driver: VoiceDriver, realJobFolder: string): Promise<boolean> {
-  const sameSource = entry.narration_sha256 === narrationSha256(scene.narration.text) && entry.driver === driver.name && entry.voice === driver.voice;
+  const sameSource = entry.narration_sha256 === narrationSha256(scene.narration.text) && entry.driver === driver.name && entry.voice === driver.voice && entry.model === driver.model;
   // render refuses such a length, so keeping it would send the user back here for ever.
   const lengthIsUsable = entry.duration_ms <= MAX_SCENE_AUDIO_MS;
   if (!sameSource || !lengthIsUsable) {
@@ -84,25 +87,48 @@ async function keptEntry(before: VoiceEntry | undefined, scene: Scene, driver: V
     if (looked.status === 'refused') {
       return { issue: looked.issue };
     }
-    if (looked.file !== before.file) {
+    if (looked.file !== before.file || looked.timingFile !== before.timing_file) {
       return null;
     }
   }
   return { entry: before };
 }
 
-async function makeEntry(scene: Scene, driver: VoiceDriver, realJobFolder: string, ffprobe: string): Promise<{ entry: VoiceEntry } | { issue: VoiceIssue }> {
+// Where one run works, and the files it has made so far.
+export interface ClipWork {
+  realJobFolder: string;
+  ffprobe: string;
+  madeFiles: string[];
+}
+
+// Says it in another way when the clip that cannot be measured was paid for.
+function explainUnusable(issue: VoiceIssue, driver: VoiceDriver, sceneId: string, file: string): VoiceIssue {
+  if (driver.name !== 'elevenlabs') {
+    return issue;
+  }
+  switch (issue.code) {
+    case 'clip_unreadable':
+      return issues.paidClipUnusable(sceneId, file, 'it cannot be read as sound');
+    case 'audio_too_long':
+      return issues.paidClipUnusable(sceneId, file, 'it is longer than the 120 seconds one scene may have');
+    default:
+      return issue;
+  }
+}
+
+async function makeEntry(scene: Scene, driver: VoiceDriver, { realJobFolder, ffprobe, madeFiles }: ClipWork): Promise<{ entry: VoiceEntry } | { issue: VoiceIssue }> {
   const produced = await askDriver(scene, driver, realJobFolder);
   if (produced.status === 'refused') {
     return { issue: produced.issue };
   }
+  madeFiles.push(produced.file);
   const inspected = await inspectClip(realJobFolder, scene.id, produced.file);
   if ('issue' in inspected) {
     return inspected;
   }
   const measured = await measureClip(inspected.path, produced.file, scene.id, ffprobe);
   if ('issue' in measured) {
-    return measured;
+    return { issue: explainUnusable(measured.issue, driver, scene.id, produced.file) };
   }
   const entry: VoiceEntry = {
     scene_id: scene.id,
@@ -111,10 +137,31 @@ async function makeEntry(scene: Scene, driver: VoiceDriver, realJobFolder: strin
     duration_ms: measured.durationMs,
     driver: driver.name,
     voice: driver.voice,
+    ...(driver.model === undefined ? {} : { model: driver.model }),
+    ...(produced.timingFile === undefined ? {} : { timing_file: produced.timingFile }),
     narration_sha256: narrationSha256(scene.narration.text),
     ...(measured.mayBeDamaged ? { maybe_damaged: true as const } : {}),
   };
   return { entry };
+}
+
+// One scene's entry: the earlier one when it is still right, or else a new one.
+export async function sceneEntry(scene: Scene, before: VoiceEntry | undefined, driver: VoiceDriver, work: ClipWork): Promise<{ entry: VoiceEntry; wasKept: boolean } | { issue: VoiceIssue }> {
+  const kept = await keptEntry(before, scene, driver, work.realJobFolder);
+  const result = kept ?? (await makeEntry(scene, driver, work));
+  if ('issue' in result) {
+    return result;
+  }
+  if (!movesFitAudio(scene, result.entry.duration_ms)) {
+    return { issue: issues.movesDoNotFit(scene.id) };
+  }
+  return { entry: result.entry, wasKept: kept !== null };
+}
+
+// `earlierFiles` are the clips of the voice.json that this one replaces.
+export async function writeVoiceFile(realJobFolder: string, entries: VoiceEntry[], earlierFiles: string[]): Promise<void> {
+  await writeFileAtomically(join(realJobFolder, VOICE_FILE), voiceFileText(entries));
+  await removeUnusedClips(realJobFolder, earlierFiles, entries.map((entry) => entry.file));
 }
 
 // voice.json is written only when every scene with narration has its audio.
@@ -130,10 +177,12 @@ export async function produceVoice(run: VoiceRun): Promise<VoiceRunResult> {
   const earlier = await earlierEntries(jobFolder);
   const entries: VoiceEntry[] = [];
   const found: VoiceIssue[] = [];
+  // Files made by this run, also for a scene that is refused afterwards.
+  const madeFiles: string[] = [];
   let keptCount = 0;
   for (const scene of narrated) {
-    const kept = await keptEntry(earlier.get(scene.id), scene, driver, realJobFolder);
-    const result = kept ?? await makeEntry(scene, driver, realJobFolder, run.ffprobe ?? 'ffprobe');
+    const sceneDriver = run.sceneDrivers?.get(scene.id) ?? driver;
+    const result = await sceneEntry(scene, earlier.get(scene.id), sceneDriver, { realJobFolder, ffprobe: run.ffprobe ?? 'ffprobe', madeFiles });
     if ('issue' in result) {
       found.push(result.issue);
       // An issue of no one scene (a missing program) would only repeat for the others.
@@ -142,18 +191,17 @@ export async function produceVoice(run: VoiceRun): Promise<VoiceRunResult> {
       }
       continue;
     }
-    if (!movesFitAudio(scene, result.entry.duration_ms)) {
-      found.push(issues.movesDoNotFit(scene.id));
-      continue;
-    }
     entries.push(result.entry);
-    if (kept !== null) {
+    if (result.wasKept) {
       keptCount += 1;
     }
   }
+  const earlierFiles = [...earlier.values()].map((entry) => entry.file);
   if (found.length > 0) {
+    // The earlier voice.json stays, so its files do too.
+    await removeUnusedClips(realJobFolder, madeFiles, earlierFiles);
     return { status: 'refused', issues: found };
   }
-  await writeFileAtomically(join(jobFolder, VOICE_FILE), voiceFileText(entries));
+  await writeVoiceFile(realJobFolder, entries, earlierFiles);
   return { status: 'written', entries, madeCount: entries.length - keptCount, keptCount };
 }

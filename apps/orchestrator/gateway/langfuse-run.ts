@@ -11,9 +11,12 @@ import { LangfuseSpanProcessor } from '@langfuse/otel';
 import { createObservationAttributes, setLangfuseTracerProvider } from '@langfuse/tracing';
 import { ROOT_CONTEXT, trace } from '@opentelemetry/api';
 import type { Context } from '@opentelemetry/api';
+import { defaultResource, resourceFromAttributes } from '@opentelemetry/resources';
 import { AlwaysOnSampler, NodeTracerProvider } from '@opentelemetry/sdk-trace-node';
 import type { ReadableSpan, Span, SpanExporter, SpanProcessor } from '@opentelemetry/sdk-trace-node';
 import { PlanError } from '../director/plan-errors.ts';
+import { CountingExporter, NotRecordedError, createLangfuseExporter } from './langfuse-exporter.ts';
+import { OPT_OUT_HINT } from './langfuse-setup.ts';
 import type { LangfuseSettings } from './langfuse-setup.ts';
 import { GatewayError } from './model-gateway.ts';
 import type { ModelGateway } from './model-gateway.ts';
@@ -21,7 +24,8 @@ import { SPAN_ATTRIBUTE, withTracing } from './tracing.ts';
 
 // What the plan command needs to trace its run.
 export interface RunTracing {
-  // Printed when the run starts: where the traces go, and whether they carry content.
+  // Printed when the run starts: where the traces go, whether they carry
+  // content, and how to turn tracking off.
   startLine: string;
   // For runDirector: shows the graph and its steps.
   callbacks: BaseCallbackHandler[];
@@ -33,8 +37,6 @@ export interface LangfuseRun extends RunTracing {
   finish(): Promise<string | null>;
 }
 
-// How long one attempt to deliver traces may take (Langfuse's own default).
-const SEND_TIMEOUT_SECONDS = 5;
 // The longest the end of a run may wait for its traces.
 export const FLUSH_LIMIT_MS = 10_000;
 
@@ -50,11 +52,6 @@ const VARIABLES_WITHOUT_AN_OPTION = [
   'OTEL_BSP_MAX_QUEUE_SIZE',
   // How long to wait for a batch; too short a time reports a delivered batch as lost.
   'OTEL_BSP_EXPORT_TIMEOUT',
-  // A batch over this size is dropped whole.
-  'LANGFUSE_OTEL_MAX_BATCH_SIZE_BYTES',
-  // Extra headers, often another service's key, that would go to the Langfuse server.
-  'OTEL_EXPORTER_OTLP_HEADERS',
-  'OTEL_EXPORTER_OTLP_TRACES_HEADERS',
 ];
 
 // Names the spans made for model requests, which tells them apart from the step spans.
@@ -68,12 +65,12 @@ export function startLangfuseRun(settings: LangfuseSettings, exporter?: SpanExpo
   configureGlobalLogger({ level: LogLevel.ERROR });
 
   const runSpans = new RunSpanProcessor();
+  const countingExporter = new CountingExporter(exporter ?? createLangfuseExporter(settings));
   const createLangfuseProcessor = () =>
     new LangfuseSpanProcessor({
       baseUrl: settings.baseUrl,
       publicKey: settings.publicKey,
       secretKey: settings.secretKey,
-      timeout: SEND_TIMEOUT_SECONDS,
       flushAt: SPANS_PER_BATCH,
       flushInterval: BATCH_INTERVAL_SECONDS,
       // Media found in a prompt would be uploaded to an address the server chooses, which
@@ -81,11 +78,13 @@ export function startLangfuseRun(settings: LangfuseSettings, exporter?: SpanExpo
       mediaUploadEnabled: false,
       // The provider below belongs to this run alone, so every span it makes is ours.
       shouldExportSpan: () => true,
-      exporter,
+      exporter: countingExporter,
     });
   const langfuseProcessor = withVariablesHidden(VARIABLES_WITHOUT_AN_OPTION, createLangfuseProcessor);
   // Order matters: runSpans writes the attributes Langfuse reads before the span is queued.
   const provider = new NodeTracerProvider({
+    // The default service name holds the path Node was started from, and so perhaps a user name.
+    resource: defaultResource().merge(resourceFromAttributes({ 'service.name': 'briefrender' })),
     // Without a sampler, OTEL_TRACES_SAMPLER decides, and could drop every span of a run that
     // has said it is traced.
     sampler: new AlwaysOnSampler(),
@@ -99,16 +98,27 @@ export function startLangfuseRun(settings: LangfuseSettings, exporter?: SpanExpo
 
   async function finish(): Promise<string | null> {
     runSpans.endUnfinished();
-    const problem = await problemSending(provider.shutdown());
+    // A failed last batch ends the shutdown early, so the batches still on their way are
+    // waited for as well. Why a batch failed is remembered by the exporter.
+    const everythingSent = provider
+      .shutdown()
+      .catch(() => {})
+      .then(() => countingExporter.forceFlush());
+    const endedInTime = await finishesInTime(everythingSent);
     setLangfuseTracerProvider(null);
-    return problem === null
-      ? null
-      : `The traces could not be sent to ${settings.baseUrl} (${problem}). The run itself is not affected.`;
+
+    const { deliveredCount, lastFailure } = countingExporter;
+    const lostCount = runSpans.endedCount - deliveredCount;
+    if (lostCount === 0) {
+      return null;
+    }
+    const reason = endedInTime || lastFailure !== undefined ? whyNotSent(lastFailure?.error) : 'no answer in time';
+    return lostSentence(lostCount, runSpans.endedCount, `${settings.baseUrl} (${reason})`);
   }
 
   const contentWords = settings.includeContent ? 'included' : 'not included';
   return {
-    startLine: `Tracing this run to ${settings.baseUrl} (prompt and reply text are ${contentWords}).`,
+    startLine: `Tracing this run to ${settings.baseUrl} (prompt and reply text are ${contentWords}). ${OPT_OUT_HINT}`,
     callbacks: [new StepHandler()],
     traceGateway: (gateway) =>
       withTracing(gateway, provider.getTracer(REQUEST_TRACER_NAME), {
@@ -137,17 +147,28 @@ function withVariablesHidden<Created>(names: readonly string[], create: () => Cr
   }
 }
 
-// Null when the spans were delivered, otherwise a few words on why not. Never rejects, and
-// gives up at FLUSH_LIMIT_MS so a silent server cannot keep the command from ending.
-async function problemSending(sending: Promise<void>): Promise<string | null> {
+// False when `sending` took longer than FLUSH_LIMIT_MS, so that a silent server cannot keep
+// the command from ending. Never rejects.
+async function finishesInTime(sending: Promise<void>): Promise<boolean> {
   let timer: NodeJS.Timeout | undefined;
-  const outOfTime = new Promise<string>((resolve) => {
-    timer = setTimeout(() => resolve('no answer in time'), FLUSH_LIMIT_MS);
+  const outOfTime = new Promise<boolean>((resolve) => {
+    timer = setTimeout(() => resolve(false), FLUSH_LIMIT_MS);
   });
-  const sent = sending.then(() => null, whyNotSent);
-  const problem = await Promise.race([sent, outOfTime]);
+  const settled = sending.then(
+    () => true,
+    () => true,
+  );
+  const inTime = await Promise.race([settled, outOfTime]);
   clearTimeout(timer);
-  return problem;
+  return inTime;
+}
+
+function lostSentence(lostCount: number, totalCount: number, serverAndReason: string): string {
+  const whatWasLost =
+    lostCount === totalCount
+      ? 'The trace of this run could not be sent to'
+      : `The trace of this run is incomplete: ${lostCount} of its ${totalCount} records could not be sent to`;
+  return `${whatWasLost} ${serverAndReason}. The run itself is not affected.`;
 }
 
 // The network error codes that mean no connection was made.
@@ -157,6 +178,9 @@ const UNREACHABLE_CODES: readonly unknown[] = ['ECONNREFUSED', 'ENOTFOUND', 'EAI
 // none (a busy server that stayed busy, a batch over the size limit). Its message is not
 // shown: it can quote the server's answer.
 function whyNotSent(error: unknown): string {
+  if (error instanceof NotRecordedError) {
+    return error.reason === 'rejected' ? 'the server rejected them' : 'the answer was not one a Langfuse server gives';
+  }
   const code = error instanceof Error && 'code' in error ? error.code : undefined;
   if (typeof code === 'number') {
     return `HTTP ${code}`;
@@ -203,6 +227,8 @@ class StepHandler extends CallbackHandler {
 class RunSpanProcessor implements SpanProcessor {
   // By span id, in the order they started.
   #openSpans = new Map<string, Span>();
+  // How many spans have ended, and so should reach the server.
+  endedCount = 0;
 
   onStart(span: Span): void {
     this.#openSpans.set(span.spanContext().spanId, span);
@@ -210,6 +236,7 @@ class RunSpanProcessor implements SpanProcessor {
 
   onEnd(span: ReadableSpan): void {
     this.#openSpans.delete(span.spanContext().spanId);
+    this.endedCount += 1;
     if (isRequestSpan(span)) {
       describeForLangfuse(span);
     }

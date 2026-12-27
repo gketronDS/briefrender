@@ -17,7 +17,7 @@ export async function assertFfmpegInstalled(): Promise<void> {
   }
 }
 
-async function runFfmpeg(args: string[]): Promise<void> {
+export async function runFfmpeg(args: string[]): Promise<void> {
   const run = await runNativeProgram('ffmpeg', ['-nostdin', '-hide_banner', '-loglevel', 'error', ...args], { timeoutMs: FFMPEG_TIMEOUT_MS });
   if (run.outcome !== 'finished') {
     throw new Error(`ffmpeg failed in a test helper: ${JSON.stringify(run)}`);
@@ -66,6 +66,24 @@ export async function decodeGrayFrames(videoPath: string, width: number, height:
       frames.set(fromFrame + index * everyNth, raw.slice(index * frameBytes, (index + 1) * frameBytes));
     }
     return frames;
+  } finally {
+    await rm(workDir, { recursive: true, force: true });
+  }
+}
+
+// A picture of one colour ('0xRRGGBB'), written as an ordinary RGB PNG.
+export async function writeColourPicture(path: string, width: number, height: number, colour: string): Promise<void> {
+  await runFfmpeg(['-y', '-f', 'lavfi', '-i', `color=${colour}:s=${width}x${height},format=rgb24`, '-frames:v', '1', `file:${path}`]);
+}
+
+// One frame as 8-bit RGB, converted with the HD rule (bt709), as a player does for a file tagged so.
+export async function decodeRgbFrame(videoPath: string, frameNumber: number): Promise<Uint8Array> {
+  const workDir = await mkdtemp(join(tmpdir(), 'briefrender-frames-'));
+  try {
+    const rawPath = join(workDir, 'frame.rgb');
+    const filters = `select='eq(n,${frameNumber})',scale=in_color_matrix=bt709:in_range=tv,format=gbrp,format=rgb24`;
+    await runFfmpeg(['-i', `file:${videoPath}`, '-vf', filters, '-frames:v', '1', '-f', 'rawvideo', `file:${rawPath}`]);
+    return new Uint8Array(await readFile(rawPath));
   } finally {
     await rm(workDir, { recursive: true, force: true });
   }

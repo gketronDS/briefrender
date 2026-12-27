@@ -78,7 +78,9 @@ export function audioChains(audio: AudioPlan, pictureCount: number): string[] {
       return `anullsrc=r=${audio.sampleRate}:cl=${layout},${trim}`;
     }
     const input = `[${pictureCount + scene.clipIndex}:a:0]`;
-    const convert = `aresample=${audio.sampleRate},aformat=sample_fmts=fltp:sample_rates=${audio.sampleRate}:channel_layouts=${layout}`;
+    // Without rematrix_maxval=1 a stereo clip comes out 3 dB louder than a mono one, and a loud
+    // one is cut off. The mix must happen in this same filter (ochl) for the limit to apply.
+    const convert = `aresample=${audio.sampleRate}:ochl=${layout}:rematrix_maxval=1,aformat=sample_fmts=fltp:sample_rates=${audio.sampleRate}:channel_layouts=${layout}`;
     // asetpts restarts the clip's clock at 0: an MP3 or M4A file may not start there.
     return `${input}${convert},asetpts=N/SR/TB,apad=whole_len=${scene.samples},${trim}`;
   });

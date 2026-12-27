@@ -1,5 +1,6 @@
 // The command line: `decompose` (step 1) reads a .pptx deck and writes deck.json, its
-// pictures and (unless skipped) one picture per slide into a folder; `plan` (step 2,
+// pictures and (unless skipped) one picture per slide into a folder; `brief` (in
+// brief-command.ts) makes such a folder from a brief, with no .pptx; `plan` (step 2,
 // in plan-command.ts) turns that folder's deck.json into plan.json; `render` (step 3a,
 // in render-command.ts) turns deck.json and plan.json into the manifest and the video.
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -10,21 +11,26 @@ import type { DecomposeResult } from '../../media-executor/src/decompose-pptx.ts
 import { skippedShapes } from '../../../packages/contracts/src/deck.ts';
 import { DeckReadError } from '../../media-executor/src/errors.ts';
 import { sniffDeckFormat } from '../../media-executor/src/sniff.ts';
+import { printable } from './printable.ts';
 import type { SlideImagesResult } from '../../media-executor/src/slide-images.ts';
+import { BRIEF_USAGE_LINE, runBriefCommand } from './brief-command.ts';
 import { PLAN_USAGE_LINE } from './plan-arguments.ts';
 import { runPlanCommand } from './plan-command.ts';
 import type { PlanEnvironment } from './plan-command.ts';
 import { RENDER_USAGE_LINE, runRenderCommand } from './render-command.ts';
+import { VOICE_USAGE_LINE, runVoiceCommand } from './voice-command.ts';
 
 export interface CliIo {
   stdout: { write(text: string): unknown };
   stderr: { write(text: string): unknown };
 }
 
-// The first line is the decompose usage; the plan and render usages are lined up under it.
+// The first line is the decompose usage; the other usages are lined up under it.
 const USAGE_LINE = 'Usage: npm run cli -- decompose <deck.pptx> --out <folder> [--skip-slide-images]';
+const BRIEF_USAGE_WITHOUT_PREFIX = BRIEF_USAGE_LINE.slice('Usage: '.length);
 const RENDER_USAGE_WITHOUT_PREFIX = RENDER_USAGE_LINE.slice('Usage: '.length);
-const USAGE_TEXT = `${USAGE_LINE}\n       ${PLAN_USAGE_LINE}\n       ${RENDER_USAGE_WITHOUT_PREFIX}\n`;
+const VOICE_USAGE_WITHOUT_PREFIX = VOICE_USAGE_LINE.slice('Usage: '.length);
+const USAGE_TEXT = `${USAGE_LINE}\n       ${BRIEF_USAGE_WITHOUT_PREFIX}\n       ${PLAN_USAGE_LINE}\n       ${VOICE_USAGE_WITHOUT_PREFIX}\n       ${RENDER_USAGE_WITHOUT_PREFIX}\n`;
 
 // Used when the caller passes no environment: no key and a fetch that refuses, so a
 // plan run started this way can preview or use the stand-in but never send anything.
@@ -83,7 +89,20 @@ function parseDecomposeArguments(argv: string[]): DecomposeArguments | null {
 
 // A Node file-system error: it has a `code` such as ENOENT and the `syscall` that failed.
 function isFileSystemError(error: unknown): error is NodeJS.ErrnoException {
-  return error instanceof Error && 'code' in error && typeof error.code === 'string' && 'syscall' in error && typeof error.syscall === 'string';
+  const hasCode = error instanceof Error && 'code' in error && typeof error.code === 'string';
+  const hasSyscall = error instanceof Error && 'syscall' in error && typeof error.syscall === 'string';
+  return hasCode && hasSyscall;
+}
+
+// Characters that show as blank space: all of Unicode's spaces, and the braille and Hangul
+// blanks, which are not counted as spaces.
+const BLANK_RUN = /[\s\u2800\u115f\u1160\u3164\uffa0]+/g;
+
+// A skip reason can quote the deck, for example a placeholder type. A deck could pad it with
+// spaces up to the terminal's width, so that the rest wraps and looks like a line of the
+// command's own; each run of spaces is therefore printed as one.
+function skipReasonLine(reason: string): string {
+  return `  ${printable(reason).replace(BLANK_RUN, ' ')}\n`;
 }
 
 function describeSlideImages(slideImages: SlideImagesResult): string {
@@ -93,15 +112,25 @@ function describeSlideImages(slideImages: SlideImagesResult): string {
   if (slideImages.status === 'skipped') {
     return 'Slide images: skipped';
   }
-  return `Slide images: unavailable (${slideImages.reason}): ${slideImages.detail}`;
+  // The detail can quote a program's stderr, which may repeat text from the deck.
+  return `Slide images: unavailable (${slideImages.reason}): ${printable(slideImages.detail)}`;
 }
 
 export async function runCli(argv: string[], io: CliIo, planEnvironment?: PlanEnvironment): Promise<number> {
   if (argv[0] === 'plan') {
     return runPlanCommand(argv, io, planEnvironment ?? NO_NETWORK_ENVIRONMENT);
   }
+  if (argv[0] === 'brief') {
+    return runBriefCommand(argv.slice(1), io);
+  }
   if (argv[0] === 'render') {
-    return runRenderCommand(argv.slice(1), io);
+    return runRenderCommand(argv.slice(1), io, { onInterrupt: planEnvironment?.onInterrupt });
+  }
+
+  if (argv[0] === 'voice') {
+    // The voice command gets its own key and nothing else of the environment.
+    const { env, fetch, onInterrupt } = planEnvironment ?? NO_NETWORK_ENVIRONMENT;
+    return runVoiceCommand(argv.slice(1), io, { environment: { elevenLabsApiKey: env.ELEVENLABS_API_KEY, fetch, onInterrupt } });
   }
 
   const args = parseDecomposeArguments(argv);
@@ -143,7 +172,8 @@ export async function runCli(argv: string[], io: CliIo, planEnvironment?: PlanEn
     await writeFile(deckJsonPath, JSON.stringify(result.deck, null, 2) + '\n');
   } catch (error) {
     if (error instanceof DeckReadError) {
-      io.stderr.write(`Cannot read deck: ${error.message}\n`);
+      // The message can quote the deck (a zip entry name, an attribute value).
+      io.stderr.write(`Cannot read deck: ${printable(error.message)}\n`);
       return EXIT_FAILED;
     }
     if (isFileSystemError(error)) {
@@ -162,7 +192,7 @@ export async function runCli(argv: string[], io: CliIo, planEnvironment?: PlanEn
     const shapeWord = leftOut.length === 1 ? 'shape' : 'shapes';
     io.stdout.write(`Skipped ${leftOut.length} ${shapeWord}:\n`);
     for (const shape of leftOut) {
-      io.stdout.write(`  ${shape.reason}\n`);
+      io.stdout.write(skipReasonLine(shape.reason));
     }
   }
   return EXIT_OK;

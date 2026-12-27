@@ -1,9 +1,11 @@
-// Reads the ops of an edit: `{ base_revision, ops: [{ op: "replace", path, value }] }`.
+// Reads the ops of an edit:
+// `{ base_revision, base_fingerprint, ops: [{ op: "replace", path, value }] }`.
 // The rules are the Python reference's (aacc dev@6b93724, `apply_ops` and `update_plan`): only
 // `replace`, only the paths listed below, and scenes named by id, never by position. A path is
 // split at every '/' and compared as it is: there are no '~0' or '~1' escapes and no '..'.
 //
-// `/scenes/<id>/element_ids` is an extension; the reference refuses it.
+// `/scenes/<id>/element_ids` and `base_fingerprint` are extensions: the reference refuses the
+// first and does not know the second.
 import { z } from 'zod';
 import { CameraMoveSchema } from '../../../packages/contracts/src/video-plan.ts';
 import type { CameraMove } from '../../../packages/contracts/src/video-plan.ts';
@@ -29,22 +31,33 @@ export interface PlanEdits {
 
 export type ReadResult<T> = { ok: true; value: T } | { ok: false; issues: PlanEditIssue[] };
 
-const EditsSchema = z.looseObject({ base_revision: z.number().int(), ops: z.array(z.unknown()) });
+const EditsSchema = z.looseObject({
+  base_revision: z.number().int(),
+  // Optional only here, so that leaving it out gets a sentence of its own; see plan-edits.ts.
+  base_fingerprint: z.string().optional(),
+  ops: z.array(z.unknown()),
+});
+
+export interface EditsEnvelope {
+  baseRevision: number;
+  baseFingerprint: string | undefined;
+  ops: unknown[];
+}
 
 // The outer shape only: the list is counted before any op is looked at.
-export function readEditsEnvelope(edits: unknown): ReadResult<{ baseRevision: number; ops: unknown[] }> {
+export function readEditsEnvelope(edits: unknown): ReadResult<EditsEnvelope> {
   const parsed = EditsSchema.safeParse(edits);
   if (!parsed.success) {
     return { ok: false, issues: [issues.editsInvalid()] };
   }
-  const { base_revision: baseRevision, ops } = parsed.data;
+  const { base_revision: baseRevision, base_fingerprint: baseFingerprint, ops } = parsed.data;
   if (ops.length === 0) {
     return { ok: false, issues: [issues.noOps()] };
   }
   if (ops.length > issues.MAX_EDIT_OPS) {
     return { ok: false, issues: [issues.tooManyOps(ops.length)] };
   }
-  return { ok: true, value: { baseRevision, ops } };
+  return { ok: true, value: { baseRevision, baseFingerprint, ops } };
 }
 
 const TextValue = z.string();

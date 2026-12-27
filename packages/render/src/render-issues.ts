@@ -1,12 +1,16 @@
 // Why a plan cannot be rendered: one typed issue per problem, each with one plain sentence
 // that says what is wrong and what to do. The compiler collects them; the command prints them.
+import { printableLine, quoted } from '../../contracts/src/printable-text.ts';
 import { MAX_SCENE_AUDIO_MS } from '../../contracts/src/render-manifest.ts';
 import { describeCharacters } from './font-metrics.ts';
+import type { DrawProblem } from './slide/draw-unit.ts';
 
 // Bounds (D20). A longer or busier video is refused before any work starts, so a mistaken
 // input cannot tie up the machine. Step 2 already caps a plan at 300 seconds.
 export const MAX_SCENES = 60;
 export const MAX_TOTAL_FRAMES = 18_000; // 600 seconds at 30 frames a second
+// Measured at 1080p on FFmpeg 6.1.1: 60 scenes with 960 segments peak at 3.0 GB, ten scenes
+// with 100 at 0.8 GB. The memory grows with the scenes, not the segments (see filter-graph.ts).
 export const MAX_CAMERA_SEGMENTS = 1_000;
 // About 40 characters of ordinary text; the watermark must stay inside its corner.
 export const MAX_WATERMARK_WIDTH_EM = 24;
@@ -25,6 +29,9 @@ export type RenderIssueCode =
   | 'missing_slide_picture'
   | 'unsafe_picture_path'
   | 'picture_unreadable'
+  | 'unsupported_font'
+  | 'logo_unreadable'
+  | 'element_not_drawable'
   | 'uncovered_characters'
   | 'narration_too_dense'
   | 'watermark_too_long';
@@ -117,6 +124,31 @@ export function pictureUnreadable(sceneId: string, unitId: string, path: string)
   return { code: 'picture_unreadable', sceneId, message };
 }
 
+export function unsupportedSlideFont(fontFamily: string): RenderIssue {
+  const message = `The brand in deck.json names the font ${quoted(fontFamily)}, which slides cannot be drawn with; run the brief step again.`;
+  return { code: 'unsupported_font', sceneId: null, message };
+}
+
+export function logoUnreadable(path: string, maxSidePx: number): RenderIssue {
+  const message = `The logo ${quoted(path)} is missing, is not a PNG file, or is more than ${maxSidePx} pixels on a side; run the brief step again.`;
+  return { code: 'logo_unreadable', sceneId: null, message };
+}
+
+export function tooManyElements(sceneId: string, elementCount: number, maxElements: number): RenderIssue {
+  const message = `Scene ${printableLine(sceneId)} shows ${elementCount} elements; at most ${maxElements} can be drawn on a slide. Remove some from deck.json.`;
+  return { code: 'element_not_drawable', sceneId, message };
+}
+
+export function undefinedElement(sceneId: string, elementId: string): RenderIssue {
+  const message = `Scene ${printableLine(sceneId)} shows the element ${quoted(elementId)}, which deck.json does not define.`;
+  return { code: 'element_not_drawable', sceneId, message };
+}
+
+export function elementNotDrawable(sceneId: string, problem: DrawProblem): RenderIssue {
+  const message = `Scene ${printableLine(sceneId)}, ${problem.name} (element ${quoted(problem.elementId)}) ${problem.problem}`;
+  return { code: 'element_not_drawable', sceneId, message };
+}
+
 // Captions are drawn by default; the flag that keeps them in the sidecar files only also
 // removes the need for the font to draw them (coordinator's ruling).
 export function narrationUncovered(sceneId: string, characters: string[]): RenderIssue {
@@ -136,6 +168,12 @@ export function narrationTooDense(sceneId: string, cueCount: number, frameCount:
     `Scene ${sceneId}: the narration needs ${cueCount} caption cues but the scene has only ${frameCount} frames; ` +
     'shorten the narration or lengthen the scene.';
   return { code: 'narration_too_dense', sceneId, message };
+}
+
+// Not a refusal: the captions are then timed by word count. Shared by the check of the word
+// times (in the media executor) and the compiler.
+export function captionsNotByWord(sceneId: string, reason: string): string {
+  return `Note: scene ${quoted(sceneId)}: its captions are timed by word count, because the word times of its audio cannot be used (${reason}).`;
 }
 
 export function watermarkTooLong(): RenderIssue {

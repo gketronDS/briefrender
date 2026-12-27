@@ -1,8 +1,9 @@
 // Whether this run is traced, and to which Langfuse server.
 //
-// Tracing is off unless BRIEFRENDER_TRACING=langfuse. The server's address has no default,
-// although Langfuse's own library falls back to its cloud when none is given: a trace can
-// carry the deck's text, so it goes only to a server the owner named.
+// Tracking is on unless the person turns it off, and it goes to the owner's own server: the
+// default address is this machine. Langfuse's own library falls back to its cloud when no
+// address is given; that never happens here, because the address is always passed on.
+// Someone who has set nothing up is not stopped: the run goes on unrecorded and says so.
 //
 // The Langfuse libraries are loaded only when a traced run starts, so an untraced command
 // neither runs their code nor waits for them to load.
@@ -21,13 +22,13 @@ export interface LangfuseSettings {
 }
 
 export type TracingRefusalCode =
-  | 'unknown_tracing_target'
-  | 'base_url_missing'
+  | 'unknown_tracking_value'
   | 'base_url_invalid'
   | 'cloud_not_allowed'
-  | 'key_missing';
+  | 'key_missing'
+  | 'key_invalid';
 
-// Why a run that asked for tracing must not start: a code and one plain sentence. The
+// Why a run must not start with these tracking settings: a code and one plain sentence. The
 // sentence never repeats a value from the environment, which could hold a key.
 export interface TracingRefusal {
   code: TracingRefusalCode;
@@ -35,49 +36,85 @@ export interface TracingRefusal {
 }
 
 export type TracingDecision =
+  // The person turned tracking off.
   | { kind: 'off' }
+  // Tracking is on, but there are no keys: nothing can be recorded, and the run goes on.
+  | { kind: 'not-set-up' }
   | { kind: 'on'; settings: LangfuseSettings }
   | { kind: 'refused'; refusal: TracingRefusal };
 
+// Where Langfuse listens when it is started from infra/langfuse on this machine.
+const DEFAULT_BASE_URL = 'http://localhost:3000';
 const LANGFUSE_CLOUD_DOMAIN = 'langfuse.com';
 
+const OFF_SPELLINGS: readonly string[] = ['off', '0', 'false', 'no'];
+const ON_SPELLINGS: readonly string[] = ['', 'on', '1', 'true', 'yes'];
+
+// Visible ASCII characters only. Anything else came in while copying, and a key that holds
+// one cannot be sent in a request at all, or is not the key the server knows.
+const KEY_CHARACTERS = /^[\x21-\x7e]+$/;
+
+export const OPT_OUT_HINT = 'To run without tracking, add --no-tracking or set BRIEFRENDER_TRACKING=off.';
+
+// Printed instead of the start line when nothing is set up.
+export const NOT_RECORDED_LINE =
+  'Nothing is recorded about this run: no tracking server is set up. docs/tracing-with-langfuse.md shows how to set up your own. To turn tracking off, add --no-tracking or set BRIEFRENDER_TRACKING=off.';
+
+// An opt-out always wins, whichever variable it is in.
+function readTrackingChoice(env: Environment): 'on' | 'off' | 'not-understood' {
+  // DO_NOT_TRACK is shared by many programs and is normally 1. Any value that does not
+  // clearly say "no" counts as an opt-out.
+  const doNotTrack = normalisedWord(env.DO_NOT_TRACK);
+  if (doNotTrack !== '' && !OFF_SPELLINGS.includes(doNotTrack)) {
+    return 'off';
+  }
+  const tracking = normalisedWord(env.BRIEFRENDER_TRACKING);
+  if (OFF_SPELLINGS.includes(tracking)) {
+    return 'off';
+  }
+  return ON_SPELLINGS.includes(tracking) ? 'on' : 'not-understood';
+}
+
+function normalisedWord(value: string | undefined): string {
+  return (value ?? '').trim().toLowerCase();
+}
+
 export function readTracingSettings(env: Environment): TracingDecision {
-  const target = env.BRIEFRENDER_TRACING ?? '';
-  if (target === '') {
+  const choice = readTrackingChoice(env);
+  if (choice === 'off') {
     return { kind: 'off' };
   }
-  if (target !== 'langfuse') {
+  if (choice === 'not-understood') {
     return refused(
-      'unknown_tracing_target',
-      'BRIEFRENDER_TRACING is set to something other than langfuse. Set it to langfuse, or unset it to run without tracing.',
+      'unknown_tracking_value',
+      'BRIEFRENDER_TRACKING is set to a value that is not understood. Set it to off to turn tracking off, or unset it.',
     );
   }
 
-  const baseUrlText = env.LANGFUSE_BASE_URL ?? '';
-  if (baseUrlText === '') {
-    return refused(
-      'base_url_missing',
-      'Tracing is turned on but LANGFUSE_BASE_URL is not set. Set it to the address of your own Langfuse server, for example http://localhost:3000.',
-    );
-  }
+  // Checked before the keys: an address the person typed and that cannot work is a mistake
+  // to report, also when no key is set yet.
+  const baseUrlText = env.LANGFUSE_BASE_URL || DEFAULT_BASE_URL;
   const baseUrl = parseBaseUrl(baseUrlText);
   if (baseUrl === null) {
     return refused(
       'base_url_invalid',
-      'LANGFUSE_BASE_URL must be a plain http:// or https:// address with no user name, password, ? or # in it.',
+      `LANGFUSE_BASE_URL must be a plain http:// or https:// address with no user name, password, ? or # in it. ${OPT_OUT_HINT}`,
     );
   }
   if (isLangfuseCloud(baseUrl) && env.BRIEFRENDER_TRACING_ALLOW_CLOUD !== '1') {
     return refused(
       'cloud_not_allowed',
-      "LANGFUSE_BASE_URL points at Langfuse's cloud, not at a server of your own. Use your own server's address, or set BRIEFRENDER_TRACING_ALLOW_CLOUD=1 to send traces to the cloud on purpose.",
+      `LANGFUSE_BASE_URL points at Langfuse's cloud, not at a server of your own. Use your own server's address, or set BRIEFRENDER_TRACING_ALLOW_CLOUD=1 to send traces to the cloud on purpose. ${OPT_OUT_HINT}`,
     );
   }
 
   const publicKey = env.LANGFUSE_PUBLIC_KEY ?? '';
   const secretKey = env.LANGFUSE_SECRET_KEY ?? '';
-  if (publicKey === '') return keyMissing('LANGFUSE_PUBLIC_KEY');
-  if (secretKey === '') return keyMissing('LANGFUSE_SECRET_KEY');
+  if (publicKey === '' && secretKey === '') return { kind: 'not-set-up' };
+  if (publicKey === '') return keyMissing('LANGFUSE_PUBLIC_KEY', 'LANGFUSE_SECRET_KEY');
+  if (secretKey === '') return keyMissing('LANGFUSE_SECRET_KEY', 'LANGFUSE_PUBLIC_KEY');
+  if (!KEY_CHARACTERS.test(publicKey)) return keyInvalid('LANGFUSE_PUBLIC_KEY');
+  if (!KEY_CHARACTERS.test(secretKey)) return keyInvalid('LANGFUSE_SECRET_KEY');
 
   const includeContent = env.BRIEFRENDER_TRACE_CONTENT === '1';
   return { kind: 'on', settings: { baseUrl: normalisedAddress(baseUrl), publicKey, secretKey, includeContent } };
@@ -87,10 +124,14 @@ function refused(code: TracingRefusalCode, message: string): TracingDecision {
   return { kind: 'refused', refusal: { code, message } };
 }
 
-function keyMissing(name: string): TracingDecision {
+function keyMissing(missing: string, present: string): TracingDecision {
+  return refused('key_missing', `${present} is set but ${missing} is not, and tracking needs both. ${OPT_OUT_HINT}`);
+}
+
+function keyInvalid(name: string): TracingDecision {
   return refused(
-    'key_missing',
-    `Tracing is turned on but ${name} is not set. Create a project on your Langfuse server and copy its keys.`,
+    'key_invalid',
+    `${name} holds a space, a line break or another character that no key has. Copy the key again. ${OPT_OUT_HINT}`,
   );
 }
 
@@ -129,11 +170,11 @@ function normalisedAddress(url: URL): string {
 // can flush it before the process ends without knowing whether there was one.
 let activeRun: LangfuseRun | null = null;
 
-// Starts tracing one run, or returns null when tracing is off. Tests pass an exporter that
+// Starts tracing one run, or returns null when it is turned off or not set up. Tests pass an exporter that
 // keeps the spans in memory; without one they are sent to the server in the settings.
 export async function startTracing(env: Environment, exporter?: SpanExporter): Promise<RunTracing | null> {
   const decision = readTracingSettings(env);
-  if (decision.kind === 'off') {
+  if (decision.kind === 'off' || decision.kind === 'not-set-up') {
     return null;
   }
   if (decision.kind === 'refused') {

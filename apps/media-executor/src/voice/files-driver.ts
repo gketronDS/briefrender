@@ -8,7 +8,9 @@ import { refused } from './voice-driver.ts';
 import type { VoiceClipResult, VoiceDriver, VoiceRequest } from './voice-driver.ts';
 import { clipNotSupplied, recordingTypeUnsupported, severalClipsSupplied } from './voice-issues.ts';
 
-// A file named like the scene's recording but with an ending that cannot be read, or null.
+// A file meant as the scene's recording but not found under its exact name, or null: its ending
+// cannot be read, or it differs in capital letters, which matter on Linux and not on a Mac. No
+// two scenes have ids that differ only in capitals (checkPlan).
 async function findUnsupportedFile(request: VoiceRequest): Promise<string | null> {
   let names: string[];
   try {
@@ -17,7 +19,8 @@ async function findUnsupportedFile(request: VoiceRequest): Promise<string | null
     // No voice folder: nothing was supplied.
     return null;
   }
-  const name = names.sort().find((candidate) => candidate.startsWith(`${request.sceneId}.`));
+  const start = `${request.sceneId}.`.toLowerCase();
+  const name = names.sort().find((candidate) => candidate.toLowerCase().startsWith(start));
   return name === undefined ? null : `voice/${name}`;
 }
 

@@ -57,3 +57,8 @@ test('skippedShapes rejects a malformed record', () => {
   const malformed = [{ slide: 1, shape_index: 'two', code: 'unsupported_content', reason: 'slide 1 shape 2: x' }];
   assert.throws(() => skippedShapes(minimalDeck({ skipped_shapes: malformed })));
 });
+
+test('skippedShapes keeps unknown keys in a record, like every other object in the contract', () => {
+  const recorded = [{ slide: 1, shape_index: 2, code: 'invalid_xml', reason: 'slide 1 shape 2: x', part: 'ppt/charts/chart1.xml' }];
+  assert.deepEqual(skippedShapes(minimalDeck({ skipped_shapes: recorded })), recorded);
+});

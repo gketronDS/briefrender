@@ -208,3 +208,30 @@ test("annotateDeck writes analysis in the reference's key order", async () => {
     }
   }
 });
+
+test('a chart of a brief is evidence as the slide shows it: unit, categories and values, no invented name', async () => {
+  const chart = elementOf('chart', {
+    role: 'chart',
+    native_chart: {
+      chart_type: 'bar',
+      title: '',
+      categories: ['July', 'August'],
+      series: [{ name: '', values: [0.0000001, 2.5] }],
+      y_axis: { label: 'orders' },
+    },
+  });
+  const gateway = {
+    ...createScriptedGateway([]),
+    async sendText() {
+      return { value: 'A sentence.', usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 }, fromCache: false };
+    },
+  };
+  const deck = await annotateDeck(deckWith(chart), gateway, ANNOTATE_SETTINGS);
+  assert.deepEqual(deck.elements.el_1_1?.evidence.map((span) => span.text), ['orders', 'July', 'August', '1e-7', '2.5']);
+});
+
+test('the language shown above the code of a brief is evidence next to the code', async () => {
+  const code = elementOf('code_output', { role: 'code', text: 'SELECT 1;', code_language: 'sql' });
+  const deck = await annotateDeck(deckWith(code), createScriptedGateway([]), ANNOTATE_SETTINGS);
+  assert.deepEqual(deck.elements.el_1_1?.evidence.map((span) => span.text), ['sql', 'SELECT 1;']);
+});

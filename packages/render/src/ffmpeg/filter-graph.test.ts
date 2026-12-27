@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { sampleRenderManifest } from '../../../contracts/src/testing/sample-render-manifest.ts';
 import type { RenderManifest } from '../../../contracts/src/render-manifest.ts';
+import { CAPTION_STYLE } from '../captions.ts';
 import { buildFfmpegInvocation, buildFilterGraph, formatNumber, graphFileOptionFor } from './filter-graph.ts';
 import type { InvocationPaths } from './filter-graph.ts';
 import { lowerManifest } from './lower.ts';
@@ -31,17 +32,20 @@ function oneStillScene(): RenderManifest {
 test('a one-scene still plan gives exactly this graph', () => {
   const plan = lowerManifest(oneStillScene(), OUTPUT_SIZES['720p']);
   const expected =
-    '[0:v]scale=1280:720:flags=bicubic,pad=1280:720:0:0:color=0x1a1a2e,setsar=1,format=yuv420p[c0_0];' +
-    '[c0_0]perspective=x0=0:y0=0:x1=1280:y1=0:x2=0:y2=720:x3=1280:y3=720:sense=source:eval=init,loop=loop=29:size=1:start=0,settb=1/30,setpts=N[w0_0];' +
-    '[w0_0]concat=n=1:v=1:a=0[video]';
+    '[0:v]scale=1280:720:flags=bicubic,format=gbrp,pad=1280:720:0:0:color=0x1a1a2e,setsar=1,' +
+    'scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709,loop=loop=1:size=1:start=0,' +
+    "perspective=x0='0':y0='0':x1='1280':y1='0':x2='0':y2='720':x3='1280':y3='720':sense=source:eval=frame," +
+    "settb=1/30,setpts='if(eq(N,1),30,N+0)',fps=30,trim=end_frame=30[s0];" +
+    '[s0]concat=n=1:v=1:a=0,settb=1/30,setpts=N[video]';
   assert.equal(buildFilterGraph(plan, '/f.otf', '/t'), expected);
 });
 
-test('a move loops before the perspective and evaluates per frame', () => {
+test('a still is drawn once and a move on every frame, by one camera filter', () => {
   const graph = buildFilterGraph(lowerManifest(sampleRenderManifest(), OUTPUT_SIZES['720p']), '/f.otf', '/t');
-  assert.ok(graph.includes("[c0_1]loop=loop=29:size=1:start=0,settb=1/30,setpts=N,perspective=x0='((0+0.25*(in-1)/30)*1280-(1-1/(1+1*(in-1)/30))/2)'"), graph);
-  assert.ok(graph.includes(':sense=source:eval=frame[w0_1]'));
-  assert.ok(graph.includes('[0:v]scale=1280:720:flags=bicubic,pad=1280:720:0:0:color=0x1a1a2e,setsar=1,format=yuv420p,split=2[c0_0][c0_1]'));
+  // Scene 1 is a still of 30 frames (drawing 0) and a move of 30 (drawings 1 to 30).
+  assert.ok(graph.includes("loop=loop=31:size=1:start=0,perspective=x0='if(lt(in-1,1),0,((0+0.25*(in-2)/30)*1280-(1-1/(1+1*(in-2)/30))/2))'"), graph);
+  // Drawing 1 is frame 30; the extra drawing 31 marks the scene's end, frame 60.
+  assert.ok(graph.includes("setpts='if(eq(N,31),60,N+if(lt(N,1),0,29))',fps=30,trim=end_frame=60[s0]"), graph);
   assert.ok(graph.includes("drawbox=x=479:y=620:w=321:h=64:color=0x000000@0.75:t=fill:enable='between(n,0,44)'"), graph);
   assert.ok(graph.includes(String.raw`drawtext=fontfile=\'/f.otf\':textfile=\'/t/cue-0001-1.txt\':expansion=none:fontsize=32:fontcolor=0xffffff@1:x=640-text_w/2:y=664:y_align=baseline:enable='between(n,0,44)'`), graph);
 });
@@ -92,6 +96,19 @@ test('text files and the graph are returned as files', () => {
     { path: '/work/text/cue-0002-2.txt', content: '"quoted" {braces}' },
     { path: '/work/graph.txt', content: invocation.filterGraph },
   ]);
+});
+
+// drawbox and drawtext turn a colour into YUV with the SD rule. Black, white and grays are the
+// same under both rules; any other colour would come out shifted.
+test('everything drawn over the video is black, white or gray', () => {
+  const manifest = sampleRenderManifest();
+  manifest.captions.style = { ...CAPTION_STYLE };
+  manifest.watermark = { text: 'Made here', width_em: 6, font_size: 1 / 45, padding_em: 0.3, text_opacity: 0.8, band_opacity: 0.4 };
+  const plan = lowerManifest(manifest, OUTPUT_SIZES['720p']);
+  assert.equal(plan.overlays.length, 7);
+  for (const overlay of plan.overlays) {
+    assert.match(overlay.color, /^0x([0-9a-f]{2})\1\1$/);
+  }
 });
 
 test('no manifest text reaches the graph or the arguments', () => {
@@ -156,6 +173,16 @@ function sixtySceneManifest(): RenderManifest {
   }));
   return manifest;
 }
+
+// Each `perspective` filter holds 17 MB at 1080p for the whole run, so its number must not grow
+// with the number of camera steps.
+test('a scene has one perspective filter, however many camera steps it has', () => {
+  const plan = lowerManifest(sixtySceneManifest(), OUTPUT_SIZES['1080p']);
+  const graph = buildFilterGraph(plan, '/f.otf', '/t');
+  const stepCount = plan.scenes.reduce((sum, scene) => sum + scene.steps.length, 0);
+  assert.equal(stepCount, 600);
+  assert.equal(graph.split('perspective=').length - 1, 60);
+});
 
 test('a 60-scene graph goes in a file, not an argument', () => {
   const plan = lowerManifest(sixtySceneManifest(), OUTPUT_SIZES['1080p']);
