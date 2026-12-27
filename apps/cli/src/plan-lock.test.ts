@@ -2,9 +2,11 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
+import fs from 'node:fs';
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { syncBuiltinESMExports } from 'node:module';
 import { after, test } from 'node:test';
 import type { TestContext } from 'node:test';
 import { parseVideoPlan } from '../../../packages/contracts/src/video-plan.ts';
@@ -41,6 +43,24 @@ test('a folder that cannot hold the lock is refused', async () => {
   const missing = join(folder, 'none');
   const locked = await withPlanLock(missing, async () => 'ran');
   assert.deepEqual(locked, { ok: false, issue: { code: 'plan_not_lockable', message: `Cannot lock plan.json: ${join(missing, 'plan.json.lock')} (ENOENT)` } });
+});
+
+// A full disk creates the file and then refuses its first byte. Left behind, the empty file
+// would block every later command although none is running.
+test('a lock that cannot be written is removed again, and the next command can run', async (t) => {
+  const diskFull = Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' });
+  const failingWrite = t.mock.method(fs, 'writeSync', () => {
+    throw diskFull;
+  });
+  // Makes the change visible to modules that import writeSync by name.
+  syncBuiltinESMExports();
+  const locked = await withPlanLock(folder, async () => 'ran');
+  failingWrite.mock.restore();
+  syncBuiltinESMExports();
+
+  assert.deepEqual(locked, { ok: false, issue: { code: 'plan_not_lockable', message: `Cannot lock plan.json: ${lockPath} (ENOSPC)` } });
+  assert.deepEqual(await readdir(folder), []);
+  assert.deepEqual(await withPlanLock(folder, async () => 'ran'), { ok: true, value: 'ran' });
 });
 
 // ── Real processes ───────────────────────────────────────────────────────────
