@@ -31,7 +31,6 @@ export function makeTeleprompter(readScenes: () => TeleprompterScene[]): Telepro
   const notice = makeTeleprompterNotice();
   const controls = makeTeleprompterControls();
   const dialog = makeElement('dialog', 'prompter');
-  dialog.setAttribute('aria-labelledby', controls.heading.id);
   const stage = makeElement('div', 'prompter-stage');
   stage.append(words.root, notice.root);
   dialog.append(stage, controls.root);
@@ -100,6 +99,7 @@ export function makeTeleprompter(readScenes: () => TeleprompterScene[]): Telepro
       sceneOrder = order;
     }
     controls.heading.textContent = scene.name;
+    dialog.setAttribute('aria-label', `Teleprompter, ${scene.name}`);
     setAvailable(controls.earlier, neighbour(-1) !== null);
     setAvailable(controls.later, neighbour(1) !== null);
   }
