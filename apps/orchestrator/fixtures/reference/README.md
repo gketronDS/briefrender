@@ -40,6 +40,8 @@ The fact check has its own three files, written by `record_fact_check_reference.
 
 Each `prompt` is exactly what the reference passed to its gateway. The reference's real gateway then appends a block of JSON-schema text to it. That block is not recorded here: the TypeScript asks for structured output instead (difference (a) in the README's "Known differences from the reference (step 2)").
 
+The recorded words are each prompt's first version. When a prompt gets a new version, `director/testing/todays-wording.ts` takes the recorded values out of these prompts and puts them into today's words before the tests compare; the files stay as they are.
+
 ## Never edit by hand
 
 All files of a script are written together by one run of it: the twelve runs and the two case files by the first, `plan-edit-cases.json` and the three fact-check files each by its own. To change one, change its script and regenerate every file of that script; a second run into another folder must produce no difference (`diff -r`).

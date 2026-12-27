@@ -369,7 +369,7 @@ test('usage errors exit 2 and print the usage line', async () => {
     assert.ok(unknownCommand.stderr.startsWith(USAGE_LINE), unknownCommand.stderr);
     // The usage text shows every command, in the order a user meets them.
     const commandNames = [...unknownCommand.stderr.matchAll(/npm run cli -- (\w+)/g)].map(([, name]) => name);
-    assert.deepEqual(commandNames, ['decompose', 'brief', 'code', 'collect', 'plan', 'edit', 'inspect', 'check', 'voice', 'script', 'render', 'tracking']);
+    assert.deepEqual(commandNames, ['decompose', 'collect', 'draft', 'code', 'brief', 'facts', 'plan', 'edit', 'inspect', 'check', 'voice', 'script', 'render', 'tracking']);
     assert.equal(unknownCommand.stderr.match(/Usage: /g)?.length, 1, unknownCommand.stderr);
 
     // An empty or blank --out (an unset shell variable, say) is bad usage too.
@@ -442,6 +442,8 @@ const COMMAND_USAGE_LINES = {
   brief: 'Usage: npm run cli -- brief <brief.json> --out <folder> [--brand <brand.json>]',
   code: 'Usage: npm run cli -- code <source folder> [--exclude <path>]... [--pick <file>:<first>-<last>]... [--out <file.json>]',
   collect: 'Usage: npm run cli -- collect github <owner>/<repo> --out <folder> [--since <date>] [--until <date>] [--pulls <n,n,...>] [--sizes]',
+  draft: 'Usage: npm run cli -- draft <folder> [--replace]',
+  facts: 'Usage: npm run cli -- facts <folder>',
   edit: 'Usage: npm run cli -- edit <folder> --ops <file.json> [--reassemble]',
   inspect: 'Usage: npm run cli -- inspect <folder> [--json]',
   check: 'Usage: npm run cli -- check <folder> [--strict]',

@@ -1,6 +1,6 @@
 # Collecting what a GitHub repository delivered
 
-A pull request's own description says what its author meant to do. It does not say whether the change was merged, or whether its checks passed. This command writes down that state, so that a later step can check a video's claims against it.
+A pull request's own description says what its author meant to do. It does not say whether the change was merged, or whether its checks passed. This command writes down that state, so that [`draft`](client-update.md) can make a brief from it and [`facts`](facts-against-the-record.md) can check a video's claims against it.
 
 ```
 npm run cli -- collect github <owner>/<repo> --out <folder> [--since <date>] [--until <date>] [--pulls <n,n,...>] [--sizes]
@@ -103,7 +103,7 @@ Before it starts on the pull requests, the command compares the least they can n
 
 ## Limits
 
-One run handles at most 300 pull requests, 10 pages of the list (if the window is not finished after the tenth, the run is refused rather than cut short), 1,000 check runs and 1,000 commit statuses at a commit, 20 seconds a request, 5 MB a reply (50 MB for a page of the list, because GitHub sends every description with it), 5 minutes in all, 4 requests at once, and 100,000 checks and 20 MB of text in the whole file. Past any of them it stops with one sentence and writes nothing, and an earlier file stays as it was. Only GitHub's own request limit leaves a partial file, as described above.
+One run handles at most 300 pull requests, 10 pages of the list (if the window is not finished after the tenth, the run is refused rather than cut short), 1,000 check runs and 1,000 commit statuses at a commit, 20 seconds a request, 5 MB a reply (50 MB for a page of the list, because GitHub sends every description with it), 5 minutes in all, 4 requests at once, 100,000 checks in the whole file, and 20 MB for the file itself as it is written. Past any of them it stops with one sentence and writes nothing, and an earlier file stays as it was. Only GitHub's own request limit leaves a partial file, as described above.
 
 It sends requests only to `https://api.github.com`, to addresses it builds itself, and follows no redirect. A repository whose default branch has a name with other characters than letters, digits, `.`, `_`, `-` and `/` is refused, because the name goes into an address. If the repository was renamed, it says so and you run it again with the new name.
 

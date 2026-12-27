@@ -1,23 +1,10 @@
 // What a pull request's recorded state allows anyone to say about it. A pure function of the
 // evidence: the pull request's own title or description never decides the answer.
+import type { DeliveryAssessment } from '../../../../packages/contracts/src/delivery-assessment.ts';
 import type { CheckOutcome, CommitChecks, PullRequestEvidence } from '../../../../packages/contracts/src/repository-evidence.ts';
 import { isFailedOutcome } from './summarize-checks.ts';
 
-export type DeliveryAssessment =
-  | 'delivered_and_checked'
-  // The checks passed on the pull request's own last commit; none settled the merged result.
-  | 'delivered_checked_before_merge'
-  | 'delivered_checks_failing'
-  // Still running, or ended with a result this version does not know.
-  | 'delivered_checks_pending'
-  // GitHub no longer has one of the commits, so its checks could not be read.
-  | 'delivered_checks_unavailable'
-  | 'delivered_unchecked'
-  // Merged into a branch that is not the default one, which does not contain the merge commit.
-  | 'merged_elsewhere'
-  | 'merged_reach_unknown'
-  | 'in_progress'
-  | 'dropped';
+export type { DeliveryAssessment } from '../../../../packages/contracts/src/delivery-assessment.ts';
 
 export interface Delivery {
   assessment: DeliveryAssessment;
@@ -33,7 +20,7 @@ export interface DeliveryContext {
   collectedAt: string;
 }
 
-const MONTHS = [
+export const MONTHS = [
   'January', 'February', 'March', 'April', 'May', 'June',
   'July', 'August', 'September', 'October', 'November', 'December',
 ];
