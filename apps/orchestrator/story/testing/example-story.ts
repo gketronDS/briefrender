@@ -43,7 +43,7 @@ export function exampleReply(): StoryProposeReply {
 }
 
 export function verdictsFor(ids: readonly string[], unsupportedIds: readonly string[] = []): StoryCheckReply {
-  return { verdicts: ids.map((id) => ({ claim_id: id, supported: !unsupportedIds.includes(id), reason: `About ${id}.` })) };
+  return { verdicts: ids.map((id) => ({ claim_id: id, supported: !unsupportedIds.includes(id), proved_by: [], reason: `About ${id}.` })) };
 }
 
 // Answers each stage with the next of its replies, and keeps what it was asked.

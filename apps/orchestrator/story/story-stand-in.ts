@@ -46,7 +46,7 @@ function replyTo(request: JsonRequest<unknown>): unknown {
     case 'story.select':
       return { passage_ids: passagesIn(request.prompt).slice(0, MAX_SELECTED_PASSAGES).map((passage) => passage.id) };
     case 'story.check':
-      return { verdicts: [...request.prompt.matchAll(CLAIM_ID)].map((match) => ({ claim_id: match[1], supported: true, reason: 'Copied from the source.' })) };
+      return { verdicts: [...request.prompt.matchAll(CLAIM_ID)].map((match) => ({ claim_id: match[1], supported: true, proved_by: [], reason: 'Copied from the source.' })) };
     default:
       return copiedStory(passagesIn(request.prompt));
   }
