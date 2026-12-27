@@ -46,7 +46,8 @@ function showButtons(): void {
   const unsavedCount = unsavedBlocks().length;
   saveButton.textContent = unsavedCount === 0 ? 'Save' : `Save ${unsavedCount} ${unsavedCount === 1 ? 'scene' : 'scenes'}`;
   // Every button that asks something of the server. The text boxes stay usable.
-  const buttons = document.querySelectorAll<HTMLButtonElement>('button');
+  // The one that spends money is turned off in voice-panel.ts, in a way that still notices a press.
+  const buttons = document.querySelectorAll<HTMLButtonElement>('button:not(#approve)');
   buttons.forEach((button) => (button.disabled = isWorking || currentView === null));
   saveButton.disabled ||= unsavedCount === 0;
   voiceButton.disabled = currentView === null;
@@ -222,6 +223,7 @@ async function check(): Promise<void> {
 const voicePanel = makeVoicePanel({
   work,
   unsavedProblem,
+  isWorking: () => isWorking,
   fingerprint: () => currentView?.fingerprint ?? '',
   loadCurrentPlan,
   showConflict: () => (conflict.hidden = false),

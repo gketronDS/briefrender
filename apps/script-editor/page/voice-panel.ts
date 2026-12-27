@@ -3,6 +3,7 @@
 // amount, sends it. The server and the voice command check the approval again.
 import type { Refusal, ScriptView, VoicePreviewReply, VoiceRunView } from '../script-types.ts';
 import { findElement, makeElement, showLines } from './make-element.ts';
+import { makePressGuard } from './press-guard.ts';
 import { makeFreeVoice, previewVoice, readVoiceRun, sendVoice } from './server-calls.ts';
 
 // What the panel needs of the rest of the page.
@@ -11,6 +12,8 @@ export interface VoicePanelHost {
   work(doing: string, task: () => Promise<string | Refusal>, showProblem: (refusal: Refusal) => void): Promise<void>;
   // Why the voice would not get everything on the page, or null when it would.
   unsavedProblem(): string | null;
+  // Whether a piece of work is going on.
+  isWorking(): boolean;
   // Of the plan on the page.
   fingerprint(): string;
   // Shows, at the top of the page, that plan.json is another plan now.
@@ -33,9 +36,9 @@ type PaidPreview = Extract<VoicePreviewReply, { kind: 'preview' }>;
 
 const POLL_EVERY_MS = 1_000;
 
-// The button that spends money does nothing for this long after it appears or is turned on, and a
-// press meanwhile starts the time again. So the second tap of a double tap, or an impatient one, can
-// never send, wherever the button is.
+// The button that spends money does nothing for this long after it appears or is turned on. A press
+// that starts meanwhile, by pointer or by key, starts the time again and never sends, however long it
+// lasts. So the second tap of a double tap, or an impatient one, cannot send, wherever the button is.
 const HOLD_APPROVAL_MS = 1_500;
 
 // The rule of the voice command (ELEVENLABS_VOICE_ID); the server checks it again.
@@ -63,7 +66,8 @@ export function makeVoicePanel(host: VoicePanelHost): VoicePanel {
   let shownPreview: { voice: string; model: string; fingerprint: string; digest: string } | null = null;
   // Set while the approve button is held back; see HOLD_APPROVAL_MS.
   let holdTimer: number | undefined;
-  let wasUnsaved = false;
+  let wasBlocked = false;
+  const pressGuard = makePressGuard();
 
   function chosenDriver(): string {
     return section.querySelector<HTMLInputElement>('input[name="driver"]:checked')?.value ?? '';
@@ -78,37 +82,56 @@ export function makeVoicePanel(host: VoicePanelHost): VoicePanel {
 
   function holdApproval(): void {
     clearTimeout(holdTimer);
+    pressGuard.turnOff();
     holdTimer = window.setTimeout(() => {
       holdTimer = undefined;
+      pressGuard.turnOn(performance.now());
       showApproveButton();
     }, HOLD_APPROVAL_MS);
     showApproveButton();
   }
 
-  // Why the button does nothing now, or null when it would send.
-  function whyApprovalIsOff(): string | null {
+  // What keeps the button off for as long as it lasts, or null.
+  function whyApprovalIsBlocked(): string | null {
     if (host.unsavedProblem() !== null) {
       return 'The button is off, because the page has text that is not saved, and it would send the earlier words. Save first, then show the cost again.';
+    }
+    return host.isWorking() ? 'The button is off until the page has finished what it is doing.' : null;
+  }
+
+  // Why the button does nothing now, or null when it would send.
+  function whyApprovalIsOff(): string | null {
+    const blocked = whyApprovalIsBlocked();
+    if (blocked !== null) {
+      return blocked;
     }
     return holdTimer === undefined ? null : 'Read what will be sent. The button turns on in a moment.';
   }
 
   function showApproveButton(): void {
-    const isUnsaved = host.unsavedProblem() !== null;
-    const hasJustBeenSettled = wasUnsaved && !isUnsaved;
-    wasUnsaved = isUnsaved;
-    if (hasJustBeenSettled) {
+    const isBlocked = whyApprovalIsBlocked() !== null;
+    const isTurnedOnAgain = wasBlocked && !isBlocked;
+    wasBlocked = isBlocked;
+    if (isTurnedOnAgain) {
       // Calls this function again.
       holdApproval();
       return;
     }
     const reason = whyApprovalIsOff();
-    // Not `disabled`: a press must still be noticed, and main.ts sets `disabled` for all buttons.
+    // Not `disabled`, which main.ts sets for the other buttons: a press must be noticed also while the
+    // button is off, or a press that began then could count when it ends.
     approveButton.setAttribute('aria-disabled', String(reason !== null));
     const note = hasKey ? (reason ?? 'This button sends the words, and ElevenLabs charges for them.') : '';
     // Only when it changed, so that a screen reader does not say it again at each letter typed.
     if (approveNote.textContent !== note) {
       approveNote.textContent = note;
+    }
+  }
+
+  function startPress(now: number): void {
+    pressGuard.start(now);
+    if (whyApprovalIsOff() !== null) {
+      holdApproval();
     }
   }
 
@@ -220,9 +243,6 @@ export function makeVoicePanel(host: VoicePanelHost): VoicePanel {
 
   async function approve(): Promise<void> {
     const approved = shownPreview;
-    if (whyApprovalIsOff() !== null) {
-      return;
-    }
     // Taken off the page before anything is sent: a second click finds nothing to approve.
     dropPreview();
     if (approved === null) {
@@ -264,13 +284,28 @@ export function makeVoicePanel(host: VoicePanelHost): VoicePanel {
     event.preventDefault();
     void preview();
   });
-  // From the first touch: a press that begins while the button is held back must not count when it ends.
-  approveButton.addEventListener('pointerdown', () => {
-    if (holdTimer !== undefined) {
+  approveButton.addEventListener('pointerdown', (event) => startPress(event.timeStamp));
+  approveButton.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' && event.key !== ' ') {
+      return;
+    }
+    if (event.repeat) {
+      // Each repeat of Enter would be a click of its own.
+      event.preventDefault();
+      return;
+    }
+    startPress(event.timeStamp);
+  });
+  approveButton.addEventListener('click', (event) => {
+    // Asked first in any case, because it also ends the press.
+    const isWholePress = pressGuard.end(event.timeStamp);
+    if (isWholePress && whyApprovalIsOff() === null) {
+      void approve();
+    } else {
+      // The note under the button then says why nothing happened.
       holdApproval();
     }
   });
-  approveButton.addEventListener('click', () => void approve());
   voiceId.addEventListener('input', () => {
     voiceIdProblem.hidden = true;
     voiceId.removeAttribute('aria-invalid');
