@@ -22,7 +22,8 @@ export interface NewProject {
   // The PowerPoint file the deck was read from, or null when it is not kept.
   original: OriginalFile | null;
   // Left out, it is derived from the content: the same content under the same name is the same
-  // project, and a second copy needs another name. The original is part of the content.
+  // project, and a second copy needs another name. The original is part of the content,
+  // but its file name is not.
   mutationId?: string;
 }
 
@@ -39,9 +40,9 @@ export async function createProject(services: ProjectServices, principal: Princi
     return originalCheck;
   }
   const original = originalCheck?.file ?? null;
-  const requestHash = requestSha256(OPERATION, [
-    name, prepared.deckSha256, prepared.planSha256, original?.sha256 ?? null, original?.fileName ?? null,
-  ]);
+  // The original counts by its content. Its file name does not: a second download of the same file
+  // is often called "review (1).pptx", and that must not make a second project.
+  const requestHash = requestSha256(OPERATION, [name, prepared.deckSha256, prepared.planSha256, original?.sha256 ?? null]);
   // Made here and not in `work`, which may run more than once.
   const version: VersionRef = { projectId: services.ids.newId(), versionNumber: 1, versionId: services.ids.newId() };
   const createdAt = services.clock.now();

@@ -67,6 +67,14 @@ test('an original whose bytes have changed on disk saves nothing', async () => {
   assert.deepEqual(await rows(), before);
 });
 
+test('the same original under another name is the same request, and keeps its first name', async () => {
+  const outcome = await create({ original });
+  assert.ok(outcome.status === 'committed');
+  const before = await rows();
+  assert.deepEqual(await create({ original: { ...original, fileName: 'review (1).pptx' } }), { ...outcome, replayed: true });
+  assert.deepEqual(await rows(), before);
+});
+
 test('one request id with and without the original is not the same request', async () => {
   const mutationId = `id-${testNumber}`;
   assert.equal((await create({ original, mutationId })).status, 'committed');
