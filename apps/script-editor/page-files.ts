@@ -12,7 +12,7 @@ import { DRAWING_FONT_FOLDER } from '../../packages/render/src/slide/drawing-fon
 import { measuredFaces } from '../../packages/render/src/slide/text-fit.ts';
 
 const PAGE_FOLDER = fileURLToPath(new URL('./page/', import.meta.url));
-const PAGE_SCRIPTS = ['inspector.ts', 'leftover-text.ts', 'main.ts', 'make-element.ts', 'plan-changes.ts', 'press-guard.ts', 'scene-block.ts', 'scene-captions.ts', 'scene-list.ts', 'scene-selection.ts', 'scene-strip.ts', 'scene-times.ts', 'server-calls.ts', 'slide-picture.ts', 'voice-panel.ts', 'workbench.ts'];
+const PAGE_SCRIPTS = ['download-panel.ts', 'download-words.ts', 'inspector.ts', 'leftover-text.ts', 'main.ts', 'make-element.ts', 'plan-changes.ts', 'press-guard.ts', 'scene-block.ts', 'scene-captions.ts', 'scene-list.ts', 'scene-selection.ts', 'scene-strip.ts', 'scene-times.ts', 'server-calls.ts', 'slide-picture.ts', 'voice-panel.ts', 'workbench.ts'];
 const PLAYER_SCRIPTS = ['frame-painter.ts', 'newest-answer.ts', 'playback.ts', 'player-clock.ts', 'player-elements.ts', 'player.ts', 'scene-media.ts', 'scene-window.ts', 'slide-canvas.ts', 'sound-start.ts', 'web-sound.ts'];
 // The code that decides what a frame of the video shows. The browser runs it too, under its path in
 // this repository, so that a page file imports it by the same relative path here and there. None of
@@ -81,7 +81,7 @@ export async function loadEditorHtml(token: string, prefix: string): Promise<Pag
 // By address: everything that is the same for every video.
 export async function loadPageFiles(): Promise<ReadonlyMap<string, PageFile>> {
   const files = new Map<string, PageFile>();
-  for (const name of ['page.css', 'layout.css', 'player/player.css']) {
+  for (const name of ['page.css', 'layout.css', 'download.css', 'player/player.css']) {
     files.set(`/page/${name}`, { contentType: 'text/css; charset=utf-8', content: await readFile(join(PAGE_FOLDER, name)) });
   }
   files.set('/page/icon.svg', { contentType: 'image/svg+xml', content: await readFile(join(PAGE_FOLDER, 'icon.svg')) });

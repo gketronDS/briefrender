@@ -1,6 +1,7 @@
 // The script editor page. The server holds nothing about the page: what is on disk comes from
 // /api/script, and what is typed lives in the text boxes until Save has succeeded.
 import type { Refusal, ScriptView, ViewReply } from '../script-types.ts';
+import { makeDownloadPanel } from './download-panel.ts';
 import { makeLeftoverText } from './leftover-text.ts';
 import { findElement, makeElement, showLines } from './make-element.ts';
 import { changesInPlan } from './plan-changes.ts';
@@ -8,11 +9,13 @@ import { makePlayer } from './player/player.ts';
 import { makeSceneList } from './scene-list.ts';
 import { checkScenes, readScript, saveScenes } from './server-calls.ts';
 import { makeVoicePanel } from './voice-panel.ts';
+import type { VoicePanelHost } from './voice-panel.ts';
 import { makeWorkbench } from './workbench.ts';
 
 const saveButton = findElement('save', HTMLButtonElement);
 const checkButton = findElement('check', HTMLButtonElement);
 const voiceButton = findElement('go-to-voice', HTMLButtonElement);
+const downloadButton = findElement('open-download', HTMLButtonElement);
 const status = findElement('status', HTMLElement);
 const messages = findElement('messages', HTMLElement);
 const notes = findElement('notes', HTMLElement);
@@ -35,7 +38,7 @@ const TEXT_WAS_MOVED = 'Some of your text is for a scene that is gone: it is at 
 // Why the plan on disk does not hold everything on the page, or null when it does.
 function unsavedProblem(): string | null {
   if (sceneList.unsavedBlocks().length > 0) {
-    return 'There is text that is not saved. The check and the voice use the saved words, so save first.';
+    return 'There is text that is not saved. The check, the voice and the video file use the saved words, so save first.';
   }
   if (leftoverText.count() > 0 || sceneList.hasUnsavedGoneText()) {
     return 'There is unsaved text for a scene that is gone. Copy it, then remove it, at the top of the page.';
@@ -45,15 +48,20 @@ function unsavedProblem(): string | null {
 
 function showButtons(): void {
   const unsavedCount = sceneList.unsavedBlocks().length;
-  saveButton.textContent = unsavedCount === 0 ? 'Save' : `Save ${unsavedCount} ${unsavedCount === 1 ? 'scene' : 'scenes'}`;
+  // A narrow window has no room for the last word; see layout.css.
+  const unit = makeElement('span', 'save-unit', unsavedCount === 1 ? '\u00a0scene' : '\u00a0scenes');
+  saveButton.replaceChildren(...(unsavedCount === 0 ? ['Save'] : [`Save ${unsavedCount}`, unit]));
   // Every button that asks something of the server. The text boxes stay usable.
   // The one that spends money is turned off in voice-panel.ts, in a way that still notices a press.
+  // Preparing the video file has its own rule in download-panel.ts, and it can be stopped at any time.
   // Those of the player and those that only show something ask nothing, and a voice run can last minutes.
-  const buttons = document.querySelectorAll<HTMLButtonElement>('button:not(#approve, #player button, #strip button, #tools button, #inspector-close, #voice-back)');
+  const buttons = document.querySelectorAll<HTMLButtonElement>('button:not(#approve, #player button, #strip button, #tools button, #inspector-close, #voice-back, #open-download, #prepare-download, #stop-download)');
   buttons.forEach((button) => (button.disabled = isWorking || currentView === null));
   saveButton.disabled ||= unsavedCount === 0;
   voiceButton.disabled = currentView === null;
+  downloadButton.disabled = currentView === null;
   voicePanel.showApproveButton();
+  downloadPanel.showButtons();
   player.showUnsavedText(unsavedProblem() !== null);
 }
 
@@ -101,6 +109,7 @@ function showView(view: ScriptView): void {
   sceneList.show(view);
   workbench.showPlan(view);
   voicePanel.update(view);
+  downloadPanel.update(view);
   player.refresh();
   showLines(findElement('check-lines', HTMLElement), view.checkLines ?? []);
   checkResult.hidden = view.checkLines === null;
@@ -211,7 +220,7 @@ async function check(): Promise<void> {
   });
 }
 
-const voicePanel = makeVoicePanel({
+const panelHost: Omit<VoicePanelHost, 'reload'> = {
   work,
   unsavedProblem,
   isWorking: () => isWorking,
@@ -220,6 +229,10 @@ const voicePanel = makeVoicePanel({
   showConflict: () => (conflict.hidden = false),
   showRefusal,
   say: (sentence) => (status.textContent = sentence),
+};
+const downloadPanel = makeDownloadPanel(panelHost);
+const voicePanel = makeVoicePanel({
+  ...panelHost,
   reload: async () => {
     const before = currentView;
     const reply = await readScript();
@@ -250,4 +263,7 @@ window.addEventListener('beforeunload', (event) => {
 });
 
 await loadCurrentPlan();
+// Only one of the two can still be going on. The voice comes last, so that what it says stays: it
+// may have cost money.
+await downloadPanel.followRun();
 await voicePanel.followRun();

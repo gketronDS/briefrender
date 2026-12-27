@@ -41,7 +41,7 @@ main { grid-area: work; display: grid; align-content: start; gap: 12px; padding:
 #scene-title { font-weight: 400; min-height: 1.4em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #tools { display: flex; gap: 8px; }
 #tools button { width: 132px; }
-#tools [aria-expanded='true'] { border-color: var(--text); box-shadow: inset 0 0 0 1px var(--text); }
+#tools [aria-expanded='true'], #open-download[aria-expanded='true'] { border-color: var(--text); box-shadow: inset 0 0 0 1px var(--text); }
 #player-notes { display: grid; gap: 12px; }
 #player-notes ul { margin-block: 4px; }
 
@@ -95,7 +95,8 @@ main { grid-area: work; display: grid; align-content: start; gap: 12px; padding:
 #inspector:not([data-part='narration']) .for-narration,
 #inspector:not([data-part='captions']) .for-captions,
 #inspector:not([data-part='voice']) .for-voice,
-#inspector[data-part='voice'] .not-for-voice { display: none; }
+#inspector:not([data-part='download']) .for-download,
+#inspector:is([data-part='voice'], [data-part='download']) .for-one-scene { display: none; }
 .for-captions { display: grid; gap: 12px; }
 
 @media (max-width: 900px) {
@@ -103,12 +104,15 @@ main { grid-area: work; display: grid; align-content: start; gap: 12px; padding:
   body { grid-template: 'header' auto 'work' 1fr / minmax(0, 1fr); }
   nav, .brand { display: none; }
   .back { display: inline-flex; }
-  header { gap: 8px; padding-inline: 12px; display: grid; grid-template: 'back name check save' auto 'back status check save' auto / auto minmax(0, 1fr) auto auto; }
+  header { gap: 6px; padding-inline: 12px; display: grid; grid-template: 'back name download check save' auto 'back status download check save' auto / auto minmax(0, 1fr) auto auto auto; }
   header { row-gap: 0; }
   .back { grid-area: back; }
   h1 { grid-area: name; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #status { grid-area: status; margin: 0; font-size: 11px; }
-  header button { min-width: 0; padding-inline: 12px; }
+  header button { min-width: 0; padding-inline: 8px; }
+  /* So that the name of the video has room. */
+  .save-unit { display: none; }
+  #open-download { grid-area: download; }
   #check { grid-area: check; }
   #save { grid-area: save; }
 
