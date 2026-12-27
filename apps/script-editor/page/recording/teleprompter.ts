@@ -299,6 +299,8 @@ export function makeTeleprompter(readScenes: () => TeleprompterScene[]): Telepro
   // ── What happens all the time while the dialog is open ─────────────────────
 
   function onFrame(): void {
+    // First, so that the words go on when a listener fails.
+    nextFrame = requestAnimationFrame(onFrame);
     const now = performance.now();
     const placeByHand = words.placeByHand(now);
     if (placeByHand !== null) {
@@ -315,7 +317,6 @@ export function makeTeleprompter(readScenes: () => TeleprompterScene[]): Telepro
       noticeLastWord(pace.isAtEnd(now));
     }
     controls.showClock(pace.spokenMs(performance.now()), scene?.plannedSeconds ?? null);
-    nextFrame = requestAnimationFrame(onFrame);
   }
 
   // ── Keys ───────────────────────────────────────────────────────────────────
