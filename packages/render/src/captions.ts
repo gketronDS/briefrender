@@ -20,6 +20,7 @@ export const CAPTION_STYLE: CaptionStyle = {
   safe_margin: 0.05,
   padding_x_em: 0.5,
   padding_y_em: 0.35,
+  // Black, white or gray only: FFmpeg draws other colours over the video slightly shifted.
   text_color: '#ffffff',
   band_color: '#000000',
   // 0.6 let a white slide's labels show through the text; 0.75 does not (measured).

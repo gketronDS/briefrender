@@ -16,12 +16,13 @@
 // it. This stage is not a sandbox: only use it on decks you trust, for now.
 import { execFile } from 'node:child_process';
 import type { ExecFileException } from 'node:child_process';
-import { access, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { access, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { homedir, tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { AssetRef } from '../../../packages/contracts/src/deck.ts';
 import { storeAsset } from './pptx/assets.ts';
+import { programSearchPath } from './program-search-path.ts';
 
 export const SLIDE_IMAGE_WIDTH_PX = 1920;
 // The reference gives LibreOffice 120 seconds (dp:33); pdftoppm gets the same.
@@ -76,16 +77,87 @@ const PDF_EXPORT_FILTER = 'pdf:impress_pdf_Export:{"ExportHiddenSlides":{"type":
 
 // LibreOffice's user settings for this run, written as
 // `user/registrymodifications.xcu` in the run's own profile folder before
-// soffice starts. BlockUntrustedRefererLinks makes LibreOffice refuse to load
-// content (such as a linked picture) from outside the document, so a deck
-// cannot pull a local file into its slide pictures through such a link. This
-// narrows what a deck can make LibreOffice do; it does not remove it (other
-// kinds of link, or other features, may still read outside the deck).
-const LIBREOFFICE_SETTINGS_XCU = `<?xml version="1.0" encoding="UTF-8"?>
-<oor:items xmlns:oor="http://openoffice.org/2001/registry" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
-<item oor:path="/org.openoffice.Office.Common/Security/Scripting"><prop oor:name="BlockUntrustedRefererLinks" oor:op="fuse"><value>true</value></prop></item>
-</oor:items>
-`;
+// soffice starts. Each item sets one option under Security/Scripting:
+// - BlockUntrustedRefererLinks makes LibreOffice refuse to load content (such
+//   as a linked picture) from outside the document, so a deck cannot pull a
+//   local file into its slide pictures through such a link.
+// - MacroSecurityLevel 3 is the highest level ("very high": only macros from
+//   trusted folders run, and this profile trusts none).
+// - DisableMacrosExecution turns macro execution off altogether, whatever the
+//   level says. Both are set so that neither LibreOffice's default nor a
+//   change to it decides whether a deck's macros run.
+// This narrows what a deck can make LibreOffice do; it does not remove it
+// (other kinds of link, or other features, may still read outside the deck).
+const SCRIPTING_SETTINGS_PATH = '/org.openoffice.Office.Common/Security/Scripting';
+const LIBREOFFICE_SETTINGS = [
+  { name: 'BlockUntrustedRefererLinks', value: 'true' },
+  { name: 'MacroSecurityLevel', value: '3' },
+  { name: 'DisableMacrosExecution', value: 'true' },
+];
+const LIBREOFFICE_SETTINGS_XCU = [
+  '<?xml version="1.0" encoding="UTF-8"?>',
+  '<oor:items xmlns:oor="http://openoffice.org/2001/registry" xmlns:xs="http://www.w3.org/2001/XMLSchema"'
+    + ' xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">',
+  ...LIBREOFFICE_SETTINGS.map(
+    (setting) => `<item oor:path="${SCRIPTING_SETTINGS_PATH}"><prop oor:name="${setting.name}" oor:op="fuse">`
+      + `<value>${setting.value}</value></prop></item>`,
+  ),
+  '</oor:items>',
+  '',
+].join('\n');
+
+// The environment a started program gets, in place of this process's own.
+// The deck is untrusted and LibreOffice can be made to read local files, so
+// it must not see anything this process holds, such as a model provider's
+// key once a later step sets one. Only three variables are passed:
+// - PATH, taken from this process (see program-search-path.ts): soffice is a
+//   launcher script that finds the real program and its helpers on PATH, and a program named without a
+//   folder ('soffice', 'pdftoppm') is looked up on it. On Linux this is the
+//   only variable LibreOffice 24.2 and pdftoppm need to run.
+// - HOME, set to the run's work folder (not taken from this process): not
+//   needed to run, but anything a program writes or reads under "home" (for
+//   example a font cache) then stays in the folder removed after the run.
+//   Links in it lead to the user's own fonts (linkUserFonts).
+// - TMPDIR, also the work folder: LibreOffice writes temporary files while it
+//   exports. Without TMPDIR they go to /tmp, and where that is read-only (a
+//   container, for example) the export fails.
+// Nothing else (no locale): the paths given to the programs are
+// all created here, and the programs fall back to their defaults.
+function programEnvironment(workDir: string): NodeJS.ProcessEnv {
+  return {
+    PATH: programSearchPath(),
+    HOME: workDir,
+    TMPDIR: workDir,
+  };
+}
+
+// The user's home folder, or null when there is none. In some containers HOME is unset and the
+// user id has no entry in /etc/passwd; homedir() then throws. Such a user has no fonts of their own.
+function homeFolder(): string | null {
+  try {
+    return homedir();
+  } catch {
+    return null;
+  }
+}
+
+// Where fontconfig looks for the fonts one user installed, and for that user's font settings,
+// under the home folder. The programs get a home folder of their own, so each of these is linked
+// into it; without the links LibreOffice draws a slide with a substitute font and says nothing.
+// A folder the user does not have gives a link to nothing, which fontconfig ignores.
+async function linkUserFonts(workDir: string): Promise<void> {
+  const home = homeFolder();
+  if (home === null) {
+    return;
+  }
+  const dataFolder = process.env.XDG_DATA_HOME || join(home, '.local', 'share');
+  const configFolder = process.env.XDG_CONFIG_HOME || join(home, '.config');
+  await mkdir(join(workDir, '.local', 'share'), { recursive: true });
+  await mkdir(join(workDir, '.config'));
+  await symlink(resolve(home, '.fonts'), join(workDir, '.fonts'));
+  await symlink(resolve(dataFolder, 'fonts'), join(workDir, '.local', 'share', 'fonts'));
+  await symlink(resolve(configFolder, 'fontconfig'), join(workDir, '.config', 'fontconfig'));
+}
 
 // How much of a failing program's stderr goes into the detail string.
 const STDERR_TAIL_CHARS = 500;
@@ -150,7 +222,9 @@ export async function renderSlideImages(
   let workDir: string | null = null;
   let checkedPages: CheckedPages | SlideImagesResult;
   try {
-    workDir = await mkdtemp(join(tmpdir(), 'briefrender-slides-'));
+    // A full path, also when TMPDIR is a relative one: LibreOffice gets this folder as its own
+    // TMPDIR, and with a relative path there it makes no PDF.
+    workDir = await mkdtemp(resolve(tmpdir(), 'briefrender-slides-'));
     checkedPages = await renderInWorkDir(input, expectedSize, resolvedTools, workDir);
   } catch (error) {
     if (!isFileSystemError(error)) {
@@ -185,7 +259,9 @@ interface CheckedPages {
 
 // A Node file-system error: it has a `code` such as ENOENT and the `syscall` that failed.
 function isFileSystemError(error: unknown): error is NodeJS.ErrnoException {
-  return error instanceof Error && 'code' in error && typeof error.code === 'string' && 'syscall' in error && typeof error.syscall === 'string';
+  const hasCode = error instanceof Error && 'code' in error && typeof error.code === 'string';
+  const hasSyscall = error instanceof Error && 'syscall' in error && typeof error.syscall === 'string';
+  return hasCode && hasSyscall;
 }
 
 async function renderInWorkDir(
@@ -202,6 +278,7 @@ async function renderInWorkDir(
   await mkdir(pdfDir);
   await mkdir(pngDir);
   await writeLibreOfficeSettings(profileDir);
+  await linkUserFonts(workDir);
 
   // 1. Deck to PDF. A profile of its own (dp:149-155) keeps this run from
   // fighting over a lock with any other LibreOffice on the machine.
@@ -215,7 +292,8 @@ async function renderInWorkDir(
     pdfDir,
     deckPath,
   ];
-  const sofficeRun = await runProgram(tools.soffice, sofficeArgs, tools.sofficeTimeoutMs);
+  const environment = programEnvironment(workDir);
+  const sofficeRun = await runProgram(tools.soffice, sofficeArgs, tools.sofficeTimeoutMs, environment);
   if (sofficeRun.outcome !== 'finished') {
     return programUnavailable('soffice', sofficeRun);
   }
@@ -236,7 +314,7 @@ async function renderInWorkDir(
     pdfPath,
     join(pngDir, PNG_PREFIX),
   ];
-  const pdftoppmRun = await runProgram(tools.pdftoppm, pdftoppmArgs, tools.pdftoppmTimeoutMs);
+  const pdftoppmRun = await runProgram(tools.pdftoppm, pdftoppmArgs, tools.pdftoppmTimeoutMs, environment);
   if (pdftoppmRun.outcome !== 'finished') {
     return programUnavailable('pdftoppm', pdftoppmRun);
   }
@@ -268,7 +346,7 @@ async function renderInWorkDir(
 }
 
 // Creates the profile folder's `user` folder with the settings file in it, so
-// LibreOffice starts with links to outside content blocked.
+// LibreOffice starts with links to outside content blocked and macros off.
 async function writeLibreOfficeSettings(profileDir: string): Promise<void> {
   const userDir = join(profileDir, 'user');
   await mkdir(userDir, { recursive: true });
@@ -301,10 +379,12 @@ type ProgramRun =
 // Runs a program with no shell. When the timeout passes, `execFile` asks the
 // program to stop (SIGTERM) and waits for it to exit; its callback runs only
 // once the program has ended. A program that ignored the signal would keep
-// this call waiting, so the timeout is not a hard upper bound.
-function runProgram(program: string, args: string[], timeoutMs: number): Promise<ProgramRun> {
+// this call waiting, so the timeout is not a hard upper bound. The program
+// gets only `environment`, never this process's own (see programEnvironment).
+function runProgram(program: string, args: string[], timeoutMs: number, environment: NodeJS.ProcessEnv): Promise<ProgramRun> {
+  const options = { timeout: timeoutMs, encoding: 'utf8' as const, env: environment };
   return new Promise((resolve) => {
-    execFile(program, args, { timeout: timeoutMs, encoding: 'utf8' }, (error, _stdout, stderr) => {
+    execFile(program, args, options, (error, _stdout, stderr) => {
       resolve(programRunFrom(error, stderr, timeoutMs));
     });
   });

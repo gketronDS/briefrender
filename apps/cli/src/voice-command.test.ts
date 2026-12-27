@@ -91,7 +91,7 @@ test('silence end to end: voice, then a video with an AAC track timed from the c
   for (const scene of manifest.scenes) {
     for (const frameNumber of [scene.first_frame - 1, scene.first_frame, scene.first_frame + 1].filter((frame) => frame >= 0)) {
       const view = frameAt(manifest, frameNumber);
-      const measured = markerEdgeError(frames.get(frameNumber) as Uint8Array, 1280, 720, view, { width: view.picture.width_px, height: view.picture.height_px });
+      const measured = markerEdgeError(frames.get(frameNumber) as Uint8Array, 1280, 720, view, { width: view.picture!.width_px, height: view.picture!.height_px });
       assert.ok(measured.markersMeasured >= 1 && measured.maxErrorPx <= 2, `frame ${frameNumber}: ${JSON.stringify(measured)}`);
     }
   }

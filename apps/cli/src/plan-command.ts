@@ -10,6 +10,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import * as z from 'zod';
 import { parseDeck } from '../../../packages/contracts/src/deck.ts';
+import { readDeckFacts } from '../../../packages/contracts/src/drawn-deck.ts';
 import type { Deck } from '../../../packages/contracts/src/deck.ts';
 import { planNotes } from '../../../packages/contracts/src/video-plan.ts';
 import type { VideoPlan } from '../../../packages/contracts/src/video-plan.ts';
@@ -38,7 +39,6 @@ import type { ModelCallRecord } from '../../orchestrator/gateway/usage-ledger.ts
 import type { CliIo } from './cli.ts';
 import { PLAN_USAGE_LINE, firstUnpricedModel, parsePlanArguments } from './plan-arguments.ts';
 import type { PlanArguments } from './plan-arguments.ts';
-import { withFactBackedElements } from './plan-facts.ts';
 import {
   REPLY_CACHE_FOLDER,
   appendJsonLine,
@@ -81,7 +81,7 @@ const EXIT_USAGE = 2;
 // interrupted run exits the same way: 130 for Ctrl-C.
 const SIGNAL_NUMBERS: Record<InterruptSignal, number> = { SIGHUP: 1, SIGINT: 2, SIGTERM: 15 };
 
-function interruptedExitCode(signal: InterruptSignal): number {
+export function interruptedExitCode(signal: InterruptSignal): number {
   return 128 + SIGNAL_NUMBERS[signal];
 }
 
@@ -228,6 +228,19 @@ async function writeOutputFile(io: CliIo, path: string, value: unknown, how: 're
     if (fileError === null) throw error;
     io.stderr.write(`Cannot write output: ${fileError.path ?? path} (${fileError.code})\n`);
     return false;
+  }
+}
+
+// A citation that leads nowhere makes its element an ordinary one; it is said, not hidden.
+const MAX_PRINTED_FACT_PROBLEMS = 5;
+
+function printFactProblems(deck: Deck, io: CliIo): void {
+  const { problems } = readDeckFacts(deck);
+  for (const problem of problems.slice(0, MAX_PRINTED_FACT_PROBLEMS)) {
+    io.stderr.write(`Ignored a citation: ${problem}\n`);
+  }
+  if (problems.length > MAX_PRINTED_FACT_PROBLEMS) {
+    io.stderr.write(`Ignored ${problems.length - MAX_PRINTED_FACT_PROBLEMS} more citations.\n`);
   }
 }
 
@@ -441,7 +454,8 @@ export async function runPlanCommand(argv: string[], io: CliIo, environment: Pla
     return EXIT_FAILED;
   }
   // The job id is the deck id, so the plan id is plan_<deck id>.
-  const settings = await withFactBackedElements(settingsFor(deck, args), deck, args.folder, io);
+  const settings = settingsFor(deck, args);
+  printFactProblems(deck, io);
 
   if (args.mode.kind === 'preview') {
     return runPreviewMode(args, deck, settings, io);

@@ -33,3 +33,24 @@ the safe side, and each line is centred by FFmpeg on its drawn width.
 
 The font and the metrics file are replaced together or not at all: a test checks that the
 metrics' `font_sha256` is the font file's sha256.
+
+# The slide fonts
+
+The slides of a brief are drawn with these fonts: Liberation Sans (regular and bold), Carlito
+(regular and bold), Inter (regular and bold) and, for code, Liberation Mono. They are committed
+so that a slide looks the same on every machine, whatever fonts it has installed.
+
+- Where they come from: the Debian packages `fonts-liberation 2.1.5-3`, `fonts-crosextra-carlito
+  20230309-2` and `fonts-inter 4.0+ds-1`, copied byte for byte.
+- Licence: SIL Open Font License 1.1 for all of them, with the copyright notices of the packages:
+  `OFL-Liberation.txt`, `OFL-Carlito.txt`, and `OFL.txt` for Inter.
+- Their measurements: `deck-font-metrics.json` holds advance widths and line heights in font
+  units, and the name and sha256 of the file each was read from. A test compares those hashes
+  with the files here. The code reads the measurements to break text into lines and to refuse
+  text that would not fit its box.
+
+The measurements were made once by `make_deck_font_metrics.py`, a script kept outside this
+repository. They cover Latin, Greek and Cyrillic letters, punctuation, currency signs, arrows,
+mathematical signs and box drawing. Combining marks, invisible characters, emoji and every other
+script are left out on purpose, and text that uses them is refused. To add a font, add it to the
+script's list, run the script again, replace the whole file and add the font file and its licence.

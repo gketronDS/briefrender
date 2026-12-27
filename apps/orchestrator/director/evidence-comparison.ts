@@ -17,7 +17,8 @@ import { PlanError } from './plan-errors.ts';
 import { isPlainObject, PYTHON_WHITESPACE } from './python-text.ts';
 
 export interface EvidenceComparison {
-  // Elements of the plan that the deck does not have, or whose content or evidence differs.
+  // Elements of the plan that the deck does not have, or whose content or evidence differs, and
+  // elements that a scene features and the plan holds no copy of.
   differingElementIds: string[];
   // Elements whose evidence cannot be judged either way. Always empty today: the plan step
   // gives evidence only from what deck.json holds, so any other evidence differs.
@@ -82,7 +83,15 @@ export async function compareEvidenceWithDeck(plan: VideoPlan, deck: Deck): Prom
       comparison.differingElementIds.push(elementId);
     }
   }
-  return comparison;
+  const differingElementIds = [...comparison.differingElementIds, ...featuredIdsWithoutCopy(plan)];
+  return { ...comparison, differingElementIds };
+}
+
+// The plan step copies every element that a scene features. The questions about a table come
+// from that copy, so without it the check would ask nothing about the table and could pass.
+function featuredIdsWithoutCopy(plan: VideoPlan): string[] {
+  const featuredIds = new Set(plan.scenes.flatMap((scene) => scene.element_ids));
+  return [...featuredIds].filter((elementId) => !Object.hasOwn(plan.elements, elementId));
 }
 
 // The fields evidence is made from. The plan step copies them unchanged.

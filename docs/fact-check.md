@@ -13,10 +13,12 @@ The evidence is the text that the plan step took from the deck: table cells, cha
 Every other key and value in `plan.json` is kept, also keys this version does not know, and `revision` stays the same. The file is written anew, not edited in place, so its text can differ:
 
 - Spacing and line breaks are laid out again.
-- A number can be spelled another way: `5.0` becomes `5` and `1E2` becomes `100`. A decimal keeps about 17 digits. A whole number too large to be kept exactly is refused, and the file is left as it was.
+- A number can be spelled another way: `5.0` becomes `5` and `1E2` becomes `100`. A decimal keeps about 17 digits. A whole number past 9,007,199,254,740,991 is refused, and the file is left as it was: some of those cannot be held exactly, and the command cannot tell which ones were rounded.
 - Keys that are whole numbers move to the front of their object. Of a key that appears twice, only the last value is kept.
 - If `plan.json` is a symbolic link, the link is replaced by a regular file. The file it pointed to keeps the old plan.
 - Bytes that are not valid UTF-8 become the replacement character `\ufffd`.
+
+If another program saves `plan.json` while `check` runs, that save is kept: the result is not written, the command says so and exits with 1. Run it again.
 
 ## What it checks
 
@@ -29,7 +31,7 @@ At least 70% of the questions must be answered.
 
 **2. Does narration without evidence make claims?** When a scene cites no evidence that exists in the plan, each of its sentences of three words or more is a claim. A claim is supported when it contains a piece of evidence, is contained in one, or shares at least 70% of its different words with one. Any evidence in the plan counts, not only the scene's own.
 
-**3. Is the evidence the deck's?** The copy in `plan.json` must be what the plan step takes from `deck.json`: the same text, table, chart values and content hash for each element, and the same evidence. Evidence on an element that the plan step takes none from, such as a picture, counts as a difference too. If any element differs, the check does not pass.
+**3. Is the evidence the deck's?** The copy in `plan.json` must be what the plan step takes from `deck.json`: the same text, table, chart values and content hash for each element, and the same evidence. Evidence on an element that the plan step takes none from, such as a picture, counts as a difference too. So does an element that a scene features and `plan.json` holds no copy of. If any element differs, the check does not pass.
 
 The check passes when there is no unsupported claim, enough questions are answered, the evidence is the deck's, and at least one thing was compared.
 
@@ -104,4 +106,4 @@ In the other direction, "Fewer customers left" is not recognised as the evidence
 
 ## Limits
 
-`check` refuses a file over 8 MB or with more than 300,000 values, more than 60 scenes, a narration over 10,000 characters, more than 20,000 pieces or 2,000,000 characters of evidence, one piece of evidence over 100,000 characters, a table header over 10,000 characters, featured elements whose text, tables and charts in `deck.json` make more than 20,000 pieces of evidence, and combinations that would take too long to compare: ordinary text takes 2 seconds at most, and text made to be slow about 12. A refused plan is left as it was.
+`check` refuses a file over 8 MB or with more than 300,000 values, more than 60 scenes, a narration over 10,000 characters, more than 20,000 pieces or 2,000,000 characters of evidence, one piece of evidence over 100,000 characters, a table header over 10,000 characters, featured elements whose text, tables and charts in `deck.json` make more than 20,000 pieces of evidence, and combinations that would take too long to compare: ordinary text takes 2 seconds at most, and text made to be slow about 12. It also refuses when the plan with the result in it would be over one of the first two limits, because no later `check` could read that file. A refused plan is left as it was.

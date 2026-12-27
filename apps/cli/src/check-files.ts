@@ -24,7 +24,8 @@ export interface InputFileIssue {
 }
 
 export interface InputFile<T> {
-  // The JSON as it was in the file, and the checked value read from it.
+  // The file as it was read, the JSON in it, and the checked value read from that.
+  bytes: Buffer;
   raw: unknown;
   value: T;
 }
@@ -53,7 +54,7 @@ export async function readInputFile<T>(
   parse: (raw: unknown) => T,
   options: { willBeWrittenBack: boolean },
 ): Promise<InputFile<T> | { issue: InputFileIssue }> {
-  let text: string;
+  let bytes: Buffer;
   try {
     const status = await stat(path);
     if (!status.isFile()) {
@@ -63,7 +64,7 @@ export async function readInputFile<T>(
       const message = `Cannot read ${label}: ${path} is larger than ${MAX_INPUT_MEGABYTES} MB`;
       return { issue: { code: 'file_too_large', message } };
     }
-    text = await readFile(path, 'utf8');
+    bytes = await readFile(path);
   } catch (error) {
     const fileError = fileSystemError(error);
     if (fileError === null) throw error;
@@ -75,7 +76,7 @@ export async function readInputFile<T>(
   };
   let raw: unknown;
   try {
-    raw = JSON.parse(text);
+    raw = JSON.parse(bytes.toString('utf8'));
   } catch {
     return invalid('not valid JSON');
   }
@@ -83,12 +84,15 @@ export async function readInputFile<T>(
   if (valueProblem !== null) {
     return invalid(valueProblem);
   }
-  const inexactInteger = options.willBeWrittenBack ? findInexactInteger(raw) : null;
-  if (inexactInteger !== null) {
-    return invalid(`it holds the whole number ${inexactInteger}, which is too large to be kept exactly`);
+  const unsafeInteger = options.willBeWrittenBack ? findUnsafeInteger(raw) : null;
+  if (unsafeInteger !== null) {
+    const message =
+      `Cannot read ${label}: ${path} holds the whole number ${unsafeInteger}; past ${Number.MAX_SAFE_INTEGER}, ` +
+      'check cannot tell whether a whole number was read exactly, and writing it back could change its digits';
+    return { issue: { code: 'file_invalid', message } };
   }
   try {
-    return { raw, value: parse(raw) };
+    return { bytes, raw, value: parse(raw) };
   } catch (error) {
     return invalid(safeText(firstProblem(error)));
   }
@@ -123,10 +127,11 @@ function findUnusableValue(raw: unknown): string | null {
   return null;
 }
 
-// The first whole number beyond 9,007,199,254,740,991, or null. JSON.parse rounds such a
-// number to the nearest one it can hold, so writing it back could change its last digits.
+// The first whole number beyond 9,007,199,254,740,991, or null. Some of these can be held
+// exactly (1e22, for one) and the others are rounded by JSON.parse, which does not say so. All
+// are refused, because writing a rounded one back would change its last digits.
 // Call it after findUnusableValue, which has bounded the nesting.
-function findInexactInteger(value: unknown): number | null {
+function findUnsafeInteger(value: unknown): number | null {
   if (typeof value === 'number') {
     return Number.isInteger(value) && !Number.isSafeInteger(value) ? value : null;
   }
@@ -134,7 +139,7 @@ function findInexactInteger(value: unknown): number | null {
     return null;
   }
   for (const member of Object.values(value)) {
-    const found = findInexactInteger(member);
+    const found = findUnsafeInteger(member);
     if (found !== null) {
       return found;
     }
@@ -152,17 +157,44 @@ function firstProblem(error: unknown): string {
   return error instanceof Error ? error.message : 'unreadable';
 }
 
+// Why readInputFile would refuse a file with this JSON, written as `text`, or null when it
+// would read it. For a file that is about to be written.
+export function findRereadProblem(json: unknown, text: string): string | null {
+  if (Buffer.byteLength(text) > MAX_INPUT_BYTES) {
+    return `it is larger than ${MAX_INPUT_MEGABYTES} MB`;
+  }
+  return findUnusableValue(json);
+}
+
 // Written under a temporary name and renamed, so a reader never sees half a file and a
 // failed write leaves the earlier file whole. The new file gets the permissions of the one it
 // replaces; until then only the owner can read it.
-export async function replaceJsonFile(path: string, value: unknown): Promise<void> {
+//
+// Returns false, and replaces nothing, when the file no longer holds `expectedBytes`: another
+// program, such as a text editor, saved it meanwhile. The new file is complete before that is
+// looked at, so only a save in the instant between the look and the rename can still be lost.
+export async function replaceTextFile(path: string, expectedBytes: Buffer, newText: string): Promise<boolean> {
   const temporaryPath = `${path}.${randomBytes(6).toString('hex')}.tmp`;
   try {
     const permissionBits = (await stat(path)).mode & 0o777;
-    await writeFile(temporaryPath, JSON.stringify(value, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
+    await writeFile(temporaryPath, newText, { flag: 'wx', mode: 0o600 });
     await chmod(temporaryPath, permissionBits);
+    if (!(await stillHolds(path, expectedBytes))) {
+      return false;
+    }
     await rename(temporaryPath, path);
+    return true;
   } finally {
     await rm(temporaryPath, { force: true });
   }
+}
+
+// The expected bytes came from a file within the size limit, so a larger one is not read. Bytes
+// are compared, not text: different bytes that are not valid text are read as the same character.
+async function stillHolds(path: string, expectedBytes: Buffer): Promise<boolean> {
+  const status = await stat(path);
+  if (!status.isFile() || status.size > MAX_INPUT_BYTES) {
+    return false;
+  }
+  return (await readFile(path)).equals(expectedBytes);
 }

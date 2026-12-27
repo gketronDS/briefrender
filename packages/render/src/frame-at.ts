@@ -2,7 +2,7 @@
 // caption band, its lines and the watermark go; the FFmpeg lowering converts these fractions
 // to pixels and decides nothing, and the browser preview will draw from the same function.
 // All positions are fractions: x and widths of the frame width, y and heights of its height.
-import type { Cue, Rect, RenderManifest, ScenePicture, Viewport } from '../../contracts/src/render-manifest.ts';
+import type { Cue, Rect, RenderManifest, ScenePicture, SlideDrawing, Viewport } from '../../contracts/src/render-manifest.ts';
 import { shownRect, viewportAt } from './camera.ts';
 
 export interface CaptionLineView {
@@ -35,7 +35,9 @@ export interface FrameView {
   sceneIndex: number;
   sceneId: string;
   sceneFrame: number;
-  picture: ScenePicture;
+  // One of the two is null, never both.
+  picture: ScenePicture | null;
+  drawing: SlideDrawing | null;
   pictureRect: Rect;
   viewport: Viewport;
   shownRect: Rect;
@@ -130,7 +132,8 @@ export function frameAt(manifest: RenderManifest, frame: number): FrameView {
     sceneIndex,
     sceneId: scene.id,
     sceneFrame,
-    picture: scene.picture,
+    picture: scene.picture ?? null,
+    drawing: scene.drawing ?? null,
     pictureRect: scene.picture_rect,
     viewport,
     shownRect: shownRect(viewport),

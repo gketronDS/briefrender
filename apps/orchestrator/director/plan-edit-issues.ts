@@ -1,6 +1,6 @@
 // Why an edit is refused: one typed issue per problem, each with one plain sentence, in the
 // style of packages/render/src/render-issues.ts. Text from a file goes through `quoted`.
-import { quoted } from './printable-text.ts';
+import { quoted } from '../../../packages/contracts/src/printable-text.ts';
 
 export const MAX_EDIT_OPS = 500;
 // The most entries one evidence_refs, element_ids or focus_order may have.
@@ -14,6 +14,8 @@ export type PlanEditIssueCode =
   | 'no_ops'
   | 'too_many_ops'
   | 'stale_revision'
+  | 'fingerprint_missing'
+  | 'other_plan'
   | 'op_invalid'
   | 'path_not_editable'
   | 'unknown_scene'
@@ -51,7 +53,7 @@ export function unknownUnit(sceneId: string, unitId: string): PlanEditIssue {
 }
 
 export function editsInvalid(): PlanEditIssue {
-  const message = 'The ops must be an object with "base_revision" (a whole number) and "ops" (a list).';
+  const message = 'The ops must be an object with "base_revision" (a whole number), "base_fingerprint" (text) and "ops" (a list).';
   return { code: 'edits_invalid', sceneId: null, message };
 }
 
@@ -67,6 +69,20 @@ export function tooManyOps(opCount: number): PlanEditIssue {
 export function staleRevision(baseRevision: number, currentRevision: number): PlanEditIssue {
   const message = `The ops were made for revision ${baseRevision}, but plan.json is at revision ${currentRevision}; read the plan again and redo the edit.`;
   return { code: 'stale_revision', sceneId: null, message };
+}
+
+// The current fingerprint is not part of the message: pasting it in would skip the question
+// whether the ops fit this plan.
+export function fingerprintMissing(): PlanEditIssue {
+  const message =
+    'The ops have no "base_fingerprint", so they may have been made for another plan; ' +
+    'run inspect, check that the ops fit this plan, and add the value it prints.';
+  return { code: 'fingerprint_missing', sceneId: null, message };
+}
+
+export function otherPlan(revision: number): PlanEditIssue {
+  const message = `The ops were made for a plan with other content, although its revision was also ${revision}; read the plan again and redo the edit.`;
+  return { code: 'other_plan', sceneId: null, message };
 }
 
 // `opNumber` counts from 1, as a person counts the entries of the list.

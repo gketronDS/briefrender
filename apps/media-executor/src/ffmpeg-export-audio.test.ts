@@ -77,7 +77,7 @@ test('the markers are where frameAt says, within 2 pixels, on both sides of ever
   const everyTenth = Array.from({ length: 18 }, (_, index) => index * 10);
   for (const frameNumber of new Set([...nearStarts, ...everyTenth])) {
     const view = frameAt(threeClips, frameNumber);
-    const picture = { width: view.picture.width_px, height: view.picture.height_px };
+    const picture = { width: view.picture!.width_px, height: view.picture!.height_px };
     const measured = markerEdgeError(frames.get(frameNumber) as Uint8Array, SIZE.width, SIZE.height, view, picture);
     assert.ok(measured.markersMeasured >= 1, `frame ${frameNumber}: no marker measured`);
     assert.ok(measured.maxErrorPx <= 2, `frame ${frameNumber}: edge error ${measured.maxErrorPx} px`);
@@ -172,7 +172,7 @@ test('an FFmpeg without the AAC encoder is refused only for a video with audio',
   const fake = await writeFakeFfmpeg('exit 99', checks);
   const tools = { ffmpeg: fake, ffprobe: 'ffprobe' };
   const withoutAudio = await checkFfmpeg(tools, 'libx264');
-  const withAudio = await checkFfmpeg(tools, 'libx264', true);
+  const withAudio = await checkFfmpeg(tools, 'libx264', { withAudio: true });
   await rm(dirname(fake), { recursive: true, force: true });
   assert.equal(withoutAudio.status, 'ready');
   assert.ok(withAudio.status === 'failed' && withAudio.code === 'encoder_missing' && withAudio.message.includes('no aac encoder'), JSON.stringify(withAudio));

@@ -3,6 +3,7 @@
 // stay snake_case because they are the on-disk format; every object is "loose" so
 // unknown keys from a newer writer survive a read and write (the reference's extra="allow").
 import { z } from 'zod';
+import { shownTexts } from './drawn-deck.ts';
 
 export const CURRENT_SCHEMA_VERSION = 1;
 
@@ -34,6 +35,7 @@ export const VisualElementSchema = z.looseObject({
   bbox: BBoxSchema,
   z_order: z.number().int().default(0),
   source_ref: z.record(z.string(), z.unknown()).default({}),
+  // Of the content as it was first written. An edit of deck.json does not update it.
   content_hash: z.string(),
   raster: AssetRefSchema.nullable().default(null),
   text: z.string().nullable().default(null),
@@ -42,6 +44,13 @@ export const VisualElementSchema = z.looseObject({
   analysis: ElementAnalysisSchema.nullable().default(null),
   evidence: z.array(EvidenceSpanSchema).default([]),
   featurability: z.number().nullable().default(null),
+  // The next three are written for a brief's slides, which have no picture and are drawn from
+  // their elements. `role` says what the element is on its slide ('heading', 'point', 'chart').
+  role: z.string().max(40).optional(),
+  // The facts behind what the element shows: ids from the deck's `source.facts`.
+  fact_ids: z.array(z.string().max(40)).max(20).optional(),
+  // The small label above a code block.
+  code_language: z.string().max(200).optional(),
 });
 
 export const SourceUnitSchema = z.looseObject({
@@ -54,6 +63,17 @@ export const SourceUnitSchema = z.looseObject({
   speaker_notes: z.string().default(''),
 });
 
+// It goes into the drawing instructions, so nothing but a colour is accepted.
+const hexColor = z.string().regex(/^#[0-9a-fA-F]{6}$/, 'must be a colour written as #RRGGBB');
+
+// How a brief's slides look. Stored once, for the whole deck.
+export const DeckBrandSchema = z.looseObject({
+  name: z.string().max(80),
+  colors: z.looseObject({ background: hexColor, text: hexColor, accent: hexColor, muted: hexColor }),
+  font_family: z.string().max(80),
+  logo: AssetRefSchema.nullable().default(null),
+});
+
 export const DeckSchema = z.looseObject({
   schema_version: z.number().int().default(CURRENT_SCHEMA_VERSION),
   revision: z.number().int().default(0),
@@ -61,6 +81,8 @@ export const DeckSchema = z.looseObject({
   source: z.record(z.string(), z.unknown()),
   units: z.array(SourceUnitSchema),
   elements: z.record(z.string(), VisualElementSchema),
+  // Absent for an uploaded deck, whose slides have pictures.
+  brand: DeckBrandSchema.optional(),
 });
 
 export type BBox = z.output<typeof BBoxSchema>;
@@ -68,6 +90,7 @@ export type AssetRef = z.output<typeof AssetRefSchema>;
 export type EvidenceSpan = z.output<typeof EvidenceSpanSchema>;
 export type VisualElement = z.output<typeof VisualElementSchema>;
 export type SourceUnit = z.output<typeof SourceUnitSchema>;
+export type DeckBrand = z.output<typeof DeckBrandSchema>;
 export type Deck = z.output<typeof DeckSchema>;
 
 // Reads a Deck from parsed JSON. A missing schema_version means 1. A version above
@@ -75,7 +98,23 @@ export type Deck = z.output<typeof DeckSchema>;
 // to migrate (and at version 1 there are no migrations at all).
 export function parseDeck(raw: unknown): Deck {
   checkSchemaVersion(raw);
-  return DeckSchema.parse(raw);
+  return withDerivedTextContext(DeckSchema.parse(raw));
+}
+
+// A drawn slide's text context is worked out from its elements on every read, never stored, so
+// after an edit of an element's text the planner cannot be told the old one.
+function withDerivedTextContext(deck: Deck): Deck {
+  if (deck.brand === undefined) {
+    return deck;
+  }
+  const units = deck.units.map((unit) => {
+    if (unit.background !== null) {
+      return unit;
+    }
+    const elements = unit.element_ids.flatMap((id) => (Object.hasOwn(deck.elements, id) ? [deck.elements[id] as VisualElement] : []));
+    return { ...unit, text_context: elements.flatMap(shownTexts).join('\n') };
+  });
+  return { ...deck, units };
 }
 
 // Throws if the document declares a schema_version that is not an integer >= 1.
@@ -91,8 +130,9 @@ export function checkSchemaVersion(raw: unknown): void {
   }
 }
 
-// A shape the reader could not understand and left out of the deck.
-export const SkippedShapeSchema = z.object({
+// A shape the reader could not understand and left out of the deck. Loose like
+// every other object here, so a field added by a later writer is kept.
+export const SkippedShapeSchema = z.looseObject({
   // 1-based slide number.
   slide: z.number().int(),
   // 1-based; counts every top-level shape on the slide, kept or not.
