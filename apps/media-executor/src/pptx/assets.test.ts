@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -65,4 +65,56 @@ test('stores each asset once under assets/<sha256><ext> with a path relative to 
   } finally {
     await rm(outputDir, { recursive: true, force: true });
   }
+});
+
+// Gives the test an output folder with an empty assets folder in it, and a folder next to it
+// that stands for the rest of the disk.
+async function withOutputFolder(run: (outputDir: string, outsideDir: string) => Promise<void>): Promise<void> {
+  const tempDir = await mkdtemp(join(tmpdir(), 'assets-test-'));
+  const outputDir = join(tempDir, 'output');
+  const outsideDir = join(tempDir, 'outside');
+  try {
+    await mkdir(join(outputDir, 'assets'), { recursive: true });
+    await mkdir(outsideDir);
+    await run(outputDir, outsideDir);
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+}
+
+test('replaces a stored file whose bytes are no longer the ones its name promises', async () => {
+  const bytes = withPadding([0x89, 0x50, 0x4e, 0x47]);
+  const oneByteLonger = new Uint8Array([...bytes, 1]);
+  const damagedContents: [string, Uint8Array][] = [
+    ['one byte longer', oneByteLonger],
+    ['emptied', new Uint8Array()],
+  ];
+  for (const [label, damaged] of damagedContents) {
+    await withOutputFolder(async (outputDir) => {
+      const fileName = `${sha256Hex(bytes)}.png`;
+      const filePath = join(outputDir, 'assets', fileName);
+      await writeFile(filePath, damaged);
+
+      await storeAsset(outputDir, bytes, 'image/png');
+
+      assert.deepEqual(new Uint8Array(await readFile(filePath)), bytes, label);
+      assert.deepEqual(await readdir(join(outputDir, 'assets')), [fileName], label);
+    });
+  }
+});
+
+test('replaces a link that has the name of a stored file, and leaves the file it leads to alone', async () => {
+  await withOutputFolder(async (outputDir, outsideDir) => {
+    const bytes = withPadding([0x89, 0x50, 0x4e, 0x47]);
+    const filePath = join(outputDir, 'assets', `${sha256Hex(bytes)}.png`);
+    const outsidePath = join(outsideDir, 'other.txt');
+    await writeFile(outsidePath, 'not ours');
+    await symlink(outsidePath, filePath);
+
+    await storeAsset(outputDir, bytes, 'image/png');
+
+    assert.equal((await lstat(filePath)).isFile(), true);
+    assert.deepEqual(new Uint8Array(await readFile(filePath)), bytes);
+    assert.equal(await readFile(outsidePath, 'utf8'), 'not ours');
+  });
 });

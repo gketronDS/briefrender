@@ -83,7 +83,7 @@ function parseDecomposeArguments(argv: string[]): DecomposeArguments | null {
 }
 
 // A Node file-system error: it has a `code` such as ENOENT and the `syscall` that failed.
-function isFileSystemError(error: unknown): error is NodeJS.ErrnoException {
+function isFileSystemError(error: unknown): error is NodeJS.ErrnoException & { dest?: string } {
   const hasCode = error instanceof Error && 'code' in error && typeof error.code === 'string';
   const hasSyscall = error instanceof Error && 'syscall' in error && typeof error.syscall === 'string';
   return hasCode && hasSyscall;
@@ -163,7 +163,9 @@ export async function runCli(argv: string[], io: CliIo, planEnvironment?: PlanEn
       return EXIT_FAILED;
     }
     if (isFileSystemError(error)) {
-      io.stderr.write(`Cannot write output: ${error.path ?? args.outputDir} (${error.code})\n`);
+      // For a rename, `dest` is the file the user knows; `path` is a temporary name.
+      const failedPath = error.dest ?? error.path ?? args.outputDir;
+      io.stderr.write(`Cannot write output: ${failedPath} (${error.code})\n`);
       return EXIT_FAILED;
     }
     throw error;
