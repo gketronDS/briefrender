@@ -1,6 +1,7 @@
 // One command at a time may change plan.json. A command that reads the plan, works, and then
 // replaces it runs inside `withPlanLock`; a second one is refused, so neither can overwrite
 // the other's result. The lock is a file next to plan.json that only one process can create.
+// story.json is protected in the same way, by a lock of its own.
 import { closeSync, lstatSync, openSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
@@ -18,8 +19,10 @@ const ENDING_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
 const EMPTY_LOCK_WAIT_MS = 2_000;
 const EMPTY_LOCK_LOOK_EVERY_MS = 20;
 
-export function planLockPath(folder: string): string {
-  return join(folder, 'plan.json.lock');
+type LockedFile = 'plan.json' | 'story.json';
+
+export function planLockPath(folder: string, file: LockedFile = 'plan.json'): string {
+  return join(folder, `${file}.lock`);
 }
 
 // The flag 'wx' creates the file or fails when it exists, in one step of the file system. The
@@ -54,7 +57,7 @@ function lookAtLock(path: string): 'written' | 'empty' | 'gone' | 'other' {
   }
 }
 
-async function lockedIssue(path: string): Promise<PlanLockIssue> {
+async function lockedIssue(path: string, file: LockedFile): Promise<PlanLockIssue> {
   let found = lookAtLock(path);
   // Another command may be just between creating the file and writing into it. Advice to delete
   // the file would then be wrong.
@@ -66,12 +69,12 @@ async function lockedIssue(path: string): Promise<PlanLockIssue> {
 
   const isLeftover = found === 'empty' || found === 'other';
   const message = isLeftover
-    ? `Cannot lock plan.json: ${path} exists but is not a complete lock file, perhaps from a command that ran on a full disk; delete it if no command is running, then run again.`
-    : `Another command is changing plan.json (${path} exists); wait for it to end, or delete that file if no command is running.`;
+    ? `Cannot lock ${file}: ${path} exists but is not a complete lock file, perhaps from a command that ran on a full disk; delete it if no command is running, then run again.`
+    : `Another command is changing ${file} (${path} exists); wait for it to end, or delete that file if no command is running.`;
   return { code: 'plan_locked', message };
 }
 
-async function createLockFile(path: string): Promise<PlanLockIssue | null> {
+async function createLockFile(path: string, file: LockedFile): Promise<PlanLockIssue | null> {
   try {
     writeLockFile(path);
     return null;
@@ -79,18 +82,18 @@ async function createLockFile(path: string): Promise<PlanLockIssue | null> {
     const fileError = fileSystemError(error);
     if (fileError === null) throw error;
     if (fileError.code === 'EEXIST') {
-      return await lockedIssue(path);
+      return await lockedIssue(path, file);
     }
-    return { code: 'plan_not_lockable', message: `Cannot lock plan.json: ${path} (${fileError.code})` };
+    return { code: 'plan_not_lockable', message: `Cannot lock ${file}: ${path} (${fileError.code})` };
   }
 }
 
 // Runs `work` while holding the lock, and removes the lock however the work ends: a result, an
 // error, process.exit, or a signal such as Ctrl-C. Only a kill -9, a crash of Node itself or a
 // power loss leaves it behind; the refusal then says which file to delete.
-export async function withPlanLock<T>(folder: string, work: () => Promise<T>): Promise<PlanLockResult<T>> {
-  const path = planLockPath(folder);
-  const issue = await createLockFile(path);
+export async function withPlanLock<T>(folder: string, work: () => Promise<T>, file: LockedFile = 'plan.json'): Promise<PlanLockResult<T>> {
+  const path = planLockPath(folder, file);
+  const issue = await createLockFile(path, file);
   if (issue !== null) {
     return { ok: false, issue };
   }
