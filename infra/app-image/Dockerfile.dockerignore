@@ -1,0 +1,19 @@
+# Nothing gets into the image unless it is named here, so a key, a video or a new folder in the
+# repository cannot end up in it by accident.
+*
+!package.json
+!package-lock.json
+!apps
+!packages
+
+# Not needed to run the app.
+**/*.test.ts
+**/fixtures
+**/testing
+**/database-tests
+**/.env*
+**/node_modules
+apps/settings-demo
+apps/web/demo
+packages/breifrender-core
+packages/briefrender-sdk

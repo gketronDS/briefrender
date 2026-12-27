@@ -7,13 +7,12 @@ import { NEWEST_COUNT } from '../../orchestrator/sources/github/collect-evidence
 import type { EvidenceRequest } from '../../orchestrator/sources/github/collect-evidence.ts';
 
 export const COLLECT_USAGE_LINE =
-  'Usage: npm run cli -- collect github <owner>/<repo> --out <folder> [--since <date>] [--until <date>] [--pulls <n,n,...>] [--sizes]';
+  'Usage: npm run cli -- collect github <owner>/<repo> --out <folder> [--since <date>] [--until <date>] [--pulls <n,n,...>]';
 
 export interface CollectArguments {
   repository: RepositoryName;
   folder: string;
   selection: EvidenceRequest['selection'];
-  sizes: boolean;
 }
 
 export type CollectArgumentCode =
@@ -45,7 +44,6 @@ function splitWords(argv: string[]) {
         since: { type: 'string' },
         until: { type: 'string' },
         pulls: { type: 'string' },
-        sizes: { type: 'boolean' },
       },
     });
   } catch {
@@ -141,5 +139,5 @@ export function parseCollectArguments(argv: string[]): { args: CollectArguments 
   if ('refusal' in parsed) {
     return parsed;
   }
-  return { args: { repository, folder, selection: parsed.selection, sizes: words.values.sizes === true } };
+  return { args: { repository, folder, selection: parsed.selection } };
 }
