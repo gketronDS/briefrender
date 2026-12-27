@@ -49,8 +49,9 @@ export function openFaceVideo(url: string, size: PixelSize, events: FaceVideoEve
     }
   }, { signal });
   element.addEventListener('error', async () => {
-    const canPlay = await isThere(url, signal);
-    events.onFailure(!canPlay);
+    const wasCutOff = element.error?.code === MediaError.MEDIA_ERR_NETWORK;
+    const canTryAgain = wasCutOff || !(await isThere(url, signal));
+    events.onFailure(canTryAgain);
   }, { signal });
 
   function waitForPicture(): void {
