@@ -10,8 +10,10 @@ import { parseArgs } from 'node:util';
 import type { BBox, Deck, SourceUnit } from '../../../packages/contracts/src/deck.ts';
 import type { Scene, VideoPlan } from '../../../packages/contracts/src/video-plan.ts';
 import { elementEvidence, findDeckElement } from '../../orchestrator/director/deck-evidence.ts';
+import { planFingerprint } from '../../orchestrator/director/plan-fingerprint.ts';
 import { clipped, printableJson, printableLine } from '../../orchestrator/director/printable-text.ts';
 import type { CliIo } from './cli.ts';
+import { nextEditLine } from './edit-base.ts';
 import { readDeckFile, readPlanFile } from './edit-files.ts';
 import { writeUnlessReaderGone } from './output-drain.ts';
 
@@ -60,8 +62,9 @@ interface SceneReport {
 
 interface PlanReport {
   id: string;
-  // What an edit gives as its base_revision.
+  // What an edit gives as its base_revision and its base_fingerprint.
   revision: number;
+  fingerprint: string;
   made_from_this_deck: boolean;
   deck_id: string;
   total_duration: number;
@@ -157,6 +160,7 @@ function planReport(plan: VideoPlan, deck: Deck): PlanReport {
   return {
     id: plan.id,
     revision: plan.revision,
+    fingerprint: planFingerprint(plan),
     made_from_this_deck: plan.deck_id === deck.id,
     deck_id: plan.deck_id,
     total_duration: plan.total_duration,
@@ -232,7 +236,10 @@ function planLines(plan: PlanReport | null): string[] {
   if (plan === null) {
     return ['No plan.json yet.'];
   }
-  const lines = [`Plan ${printableLine(plan.id)}: revision ${plan.revision}, ${plan.scenes.length} scenes, ${plan.total_duration.toFixed(1)} s`];
+  const lines = [
+    `Plan ${printableLine(plan.id)}: revision ${plan.revision}, ${plan.scenes.length} scenes, ${plan.total_duration.toFixed(1)} s`,
+    nextEditLine(plan.revision, plan.fingerprint),
+  ];
   if (!plan.made_from_this_deck) {
     lines.push(`This plan was made from another deck (${printableLine(plan.deck_id)}); run the plan step again.`);
   }

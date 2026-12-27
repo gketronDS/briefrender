@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import type { Deck } from '../../../packages/contracts/src/deck.ts';
 import { parseVideoPlan } from '../../../packages/contracts/src/video-plan.ts';
+import { planFingerprint } from '../../orchestrator/director/plan-fingerprint.ts';
 import { readInputDeck, readReferenceRun } from '../../orchestrator/director/testing/reference-runs.ts';
 import type { CliIo } from './cli.ts';
 import { INSPECT_USAGE_LINE, runInspectCommand } from './inspect-command.ts';
@@ -66,10 +67,13 @@ test('a deck with no plan lists its slides, elements and evidence', async () => 
   assert.deepEqual(await readdir(folder), ['deck.json'], 'inspect writes nothing');
 });
 
-test('a plan adds its revision and one block per scene', async () => {
-  const run = await inspect([await jobFolder(deck, { ...plan, revision: 4 })]);
+test('a plan adds what an edit must name, and one block per scene', async () => {
+  const fourthPlan = { ...plan, revision: 4 };
+  const run = await inspect([await jobFolder(deck, fourthPlan)]);
   const lines = run.stdout.split('\n');
-  assert.ok(lines.includes(`Plan ${plan.id}: revision 4, 3 scenes, 27.7 s`));
+  const planStart = lines.indexOf(`Plan ${plan.id}: revision 4, 3 scenes, 27.7 s`);
+  assert.ok(planStart > 0);
+  assert.equal(lines[planStart + 1], `For the next edit: "base_revision": 4, "base_fingerprint": "${planFingerprint(fourthPlan)}"`);
   const sceneStart = lines.indexOf('scn_02: shows unit_2, 13.85 s, features el_2_3');
   assert.ok(sceneStart > 0);
   assert.equal(lines[sceneStart + 1], `  narration "${plan.scenes[1]?.narration.text}"`);
@@ -92,6 +96,7 @@ test('--json holds the same as JSON', async () => {
   assert.equal(report.units[1].picture, 'slide-two.png');
   assert.equal(report.units[0].picture, null);
   assert.equal(report.plan.revision, 0);
+  assert.equal(report.plan.fingerprint, planFingerprint(plan));
   assert.equal(report.plan.made_from_this_deck, true);
   assert.deepEqual(report.plan.scenes[1], {
     id: 'scn_02',
