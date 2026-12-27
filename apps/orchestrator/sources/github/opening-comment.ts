@@ -20,8 +20,12 @@ function endOfDelimited(lines: string[], start: number, opening: string, closing
   if (afterOpening.includes(closing)) {
     return start + 1;
   }
-  const end = lines.findIndex((line, index) => index > start && line.includes(closing));
-  return end === -1 ? lines.length : end + 1;
+  let end = start + 1;
+  while (end < lines.length && !lines[end]?.includes(closing)) {
+    end += 1;
+  }
+  // A comment that is never closed runs to the end of the file, where a last line can be empty.
+  return end < lines.length ? end + 1 : lines.findLastIndex((line) => line.trim() !== '') + 1;
 }
 
 // The line after the comment that starts at `start`, or null when no comment starts there.

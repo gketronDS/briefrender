@@ -8,6 +8,20 @@ function lineSpan(lines: string[], first: number, end: number): LineSpan {
   return { text: lines.slice(first, end).join('\n'), firstLine: first + 1, lastLine: end };
 }
 
+// The same key can stand deeper in the file, and other settings can share its line. Only a line
+// that holds this description and nothing else is copied.
+function holdsOnlyDescription(line: string, description: string): boolean {
+  if (!line.trimStart().startsWith('"description"')) {
+    return false;
+  }
+  try {
+    const setting = JSON.parse(`{${line.trim().replace(/,$/, '')}}`) as Record<string, unknown>;
+    return Object.keys(setting).length === 1 && setting.description === description;
+  } catch {
+    return false;
+  }
+}
+
 function describeJsonManifest(text: string): LineSpan | null {
   let description: unknown;
   try {
@@ -20,11 +34,13 @@ function describeJsonManifest(text: string): LineSpan | null {
     return null;
   }
   const lines = splitLines(text);
-  // The same key can stand deeper in the file, so the line has to hold the same words too.
-  const written = JSON.stringify(description);
-  const index = lines.findIndex((line) => /^\s*"description"\s*:/.test(line) && line.includes(written));
+  const index = lines.findIndex((line) => holdsOnlyDescription(line, description));
   return index === -1 ? null : lineSpan(lines, index, index + 1);
 }
+
+// One string in quotes and nothing after it. No part of it can match the same text in two ways,
+// so that a line made for it cannot make it slow.
+const TOML_DESCRIPTION = /^[ \t]*description[ \t]*=[ \t]*(?:"((?:[^"\\]|\\.)*)"|'([^']*)')$/;
 
 const TOML_PROJECT_TABLES = new Set(['[project]', '[package]', '[tool.poetry]']);
 
@@ -35,8 +51,9 @@ function describeTomlManifest(text: string): LineSpan | null {
     if (line.trimStart().startsWith('[')) {
       table = line.trim();
     }
-    const hasDescription = /^\s*description\s*=\s*(["']).*\S.*\1\s*(?:#.*)?$/.test(line.slice(0, 1_000));
-    if (hasDescription && TOML_PROJECT_TABLES.has(table)) {
+    const found = TOML_PROJECT_TABLES.has(table) ? TOML_DESCRIPTION.exec(line.trimEnd()) : null;
+    const description = found?.[1] ?? found?.[2] ?? '';
+    if (description.trim() !== '') {
       return lineSpan(lines, index, index + 1);
     }
   }
@@ -46,6 +63,10 @@ function describeTomlManifest(text: string): LineSpan | null {
 export function readManifestDescription(path: string, text: string): LineSpan | null {
   return path.toLowerCase().endsWith('.json') ? describeJsonManifest(text) : describeTomlManifest(text);
 }
+
+// A plain image name or folder. Anything else, such as a build with arguments or an address with
+// a user name in it, can hold a password and is not copied.
+const PLAIN_IMAGE_OR_BUILD = /^\s*(?:image:\s*["']?[\w./:$\{}-]+(?:@sha256:[0-9a-f]+)?["']?|build:\s*["']?[\w./-]+["']?)\s*$/;
 
 // The programs that run together, each with the lines that name it and its image or build.
 export function readComposeServices(text: string): LineSpan[] {
@@ -68,7 +89,7 @@ export function readComposeServices(text: string): LineSpan[] {
     serviceIndent ??= indent;
     if (indent === serviceIndent && /^\s*[\w.-]+:\s*(?:#.*)?$/.test(line)) {
       // Only when it is the very next line, so that no other setting is copied with it.
-      const isNamedNext = /^\s*(?:image|build):\s*\S/.test(lines[index + 1] ?? '');
+      const isNamedNext = PLAIN_IMAGE_OR_BUILD.test(lines[index + 1] ?? '') && !lines[index + 1]?.includes('//');
       services.push(lineSpan(lines, index, isNamedNext ? index + 2 : index + 1));
     }
   }

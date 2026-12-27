@@ -29,7 +29,6 @@ export interface ChosenFiles {
 
 export const MOST_PARTS = 16;
 const MOST_GUIDES = 6;
-const MOST_LICENCES = 20;
 
 const README_NAMES = ['readme.md', 'readme.markdown', 'readme.mdx', 'readme'];
 // Files written for coding agents often are the only ones that describe a part.
@@ -38,7 +37,7 @@ const MANIFEST_NAMES = ['package.json', 'pyproject.toml', 'cargo.toml'];
 const OTHER_PROJECT_FILES = ['go.mod', 'pom.xml', 'build.gradle', 'build.gradle.kts', 'composer.json', 'gemspec', 'dockerfile'];
 const COMPOSE_NAMES = ['docker-compose.yml', 'docker-compose.yaml', 'compose.yml', 'compose.yaml'];
 const ENTRY_FILE = /^(?:src\/)?(?:index|main|mod|lib|app|server|cli|__init__)\.(?:ts|tsx|js|mjs|jsx|py|go|rs)$/;
-const LICENCE_NAME = /^(?:licen[cs]e|copying|unlicense)(?:[.-][a-z0-9.-]+)?$/i;
+const LICENCE_NAME = /^(?:licen[cs]es?|copying|unlicense)(?:[.-](?:mit|bsd|apache|gpl|lgpl|agpl|mpl)|-[a-z0-9+-]+(?:\.\d+)*)?(?:\.(?:md|txt|rst))?$/i;
 
 const ROOT_GUIDE = /^(?:architecture|overview|contributing|agents|claude)\.mdx?$/i;
 const DOCUMENT_GUIDE = /^(?:docs?|documentation)\/(?:[^/]+\/)?[^/]*(?:architecture|overview|introduction|getting[-_ ]?started|quick[-_ ]?start|installation|usage|concepts|how[-_ ]it[-_ ]works|index)[^/]*\.mdx?$/i;
@@ -133,6 +132,6 @@ export function chooseFiles(files: readonly ListedFile[]): ChosenFiles {
     compose: firstNamed(rootFiles, COMPOSE_NAMES),
     parts: parts.slice(0, MOST_PARTS),
     partsLeftOut: parts.slice(MOST_PARTS).map((part) => part.folder),
-    licences: files.filter((file) => isLicenceFile(file.path)).slice(0, MOST_LICENCES),
+    licences: files.filter((file) => isLicenceFile(file.path)),
   };
 }

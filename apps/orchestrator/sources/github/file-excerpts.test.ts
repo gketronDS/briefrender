@@ -36,3 +36,26 @@ test('a service gives its name and image, and never its passwords', () => {
   ]);
   assert.ok(!JSON.stringify(services).includes('not-a-real-one'));
 });
+
+test('a setting that shares the line, a build with arguments and an address with a name are not copied', () => {
+  const secret = 'not-a-real-one';
+  assert.equal(readManifestDescription('package.json', `{\n"description": "Kiln", "config": {"password": "${secret}"}\n}`), null);
+  for (const setting of [`build: { args: { TOKEN: ${secret} } }`, `build: https://bob:${secret}@example.com/x.git`, `image: bob:${secret}@example.com/x`, `image: https://${secret}/x`]) {
+    assert.equal(readComposeServices(`services:\n  api:\n    ${setting}`)[0]?.text, '  api:', setting);
+  }
+  assert.equal(readComposeServices('services:\n  web:\n    image: example/web:${TAG:-4}')[0]?.lastLine, 3);
+});
+
+test('settings and programs made to be slow are read in a moment', () => {
+  const started = performance.now();
+  const line = `description="${'#"'.repeat(490)}\u2028x\n`;
+  readManifestDescription('pyproject.toml', `[project]\n${line.repeat(300)}`);
+  readManifestDescription('pyproject.toml', `[project]\ndescription = "${'\\\\'.repeat(150_000)}`);
+  readOpeningComment('/* a */\n'.repeat(37_000));
+  assert.ok(performance.now() - started < 2_000);
+});
+
+test('an unfinished description is not one, and a comment that is never closed ends with the text', () => {
+  assert.equal(readManifestDescription('pyproject.toml', '[project]\ndescription = """\nFires pots'), null);
+  assert.equal(readOpeningComment('/* Fires the pots one after another.\nSlowly.\n')?.lastLine, 2);
+});

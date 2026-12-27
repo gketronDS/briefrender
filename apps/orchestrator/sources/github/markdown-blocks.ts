@@ -24,7 +24,7 @@ interface OpenHeading {
 
 const HEADING = /^ {0,3}(#{1,6})[ \t]+(.*)$/;
 const UNDERLINE = /^ {0,3}(=+|-+)[ \t]*$/;
-const FENCE = /^[ \t]*(`{3,}|~{3,})/;
+const FENCE = /^[ \t]*(`{3,}|~{3,})(.*)$/;
 const LIST_ITEM = /^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+/;
 const TABLE_ROW = /^[ \t]*\|/;
 const HTML_START = /^[ \t]*<[/!a-zA-Z]/;
@@ -37,7 +37,13 @@ const LOOKED_AT = 4_000;
 const LONGEST_HEADING = 300;
 
 export function splitLines(text: string): string[] {
-  return text.replace(/^\uFEFF/, '').split(/\r\n|\n|\r/);
+  return text.replace(/^\uFEFF/, '').split(/\r?\n/);
+}
+
+// '```npm test```' on one line is a piece of a sentence and opens nothing.
+function opensFence(line: string): boolean {
+  const fence = FENCE.exec(line);
+  return fence !== null && !(fence[1]?.startsWith('`') && fence[2]?.includes('`'));
 }
 
 function isBlank(line: string): boolean {
@@ -63,7 +69,6 @@ function countWords(text: string): number {
 // What a reader would see of the lines when pictures, badges, comments and tags are gone.
 function visibleText(text: string): string {
   return text
-    .replace(/<!--[\s\S]*?(?:-->|$)/g, '')
     .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
     .replace(/!\[[^\]]*\]\[[^\]]*\]/g, '')
     .replace(/<[^<>]*>/g, '')
@@ -105,9 +110,38 @@ function endOfFence(lines: string[], start: number): number {
   return lines.length;
 }
 
-function endOfComment(lines: string[], start: number): number {
-  const end = lines.findIndex((line, index) => index >= start && line.includes('-->'));
-  return end === -1 ? lines.length : end + 1;
+// The lines without their HTML comments. Nobody who reads the page sees a comment, so its words
+// are not the project's explanation, and somebody could hide orders for a program in one. The
+// number of lines stays the same. Code is left alone, and so is a comment mark in `quotes`.
+function hideComments(lines: string[]): string[] {
+  const visible = [...lines];
+  let isInComment = false;
+  let index = 0;
+  while (index < lines.length) {
+    const line = lines[index] ?? '';
+    if (!isInComment && opensFence(line)) {
+      index = endOfFence(lines, index);
+      continue;
+    }
+    let kept = '';
+    let position = 0;
+    while (position < line.length) {
+      const mark = isInComment ? '-->' : '<!--';
+      const found = line.indexOf(mark, position);
+      const isQuoted = !isInComment && found > 0 && line[found - 1] === '`';
+      const end = found === -1 ? line.length : found;
+      if (!isInComment) {
+        kept += line.slice(position, isQuoted ? end + mark.length : end);
+      }
+      position = found === -1 ? line.length : end + mark.length;
+      if (found !== -1 && !isQuoted) {
+        isInComment = !isInComment;
+      }
+    }
+    visible[index] = kept;
+    index += 1;
+  }
+  return visible;
 }
 
 // A list goes on over blank lines as long as the next line is another item or is indented.
@@ -120,7 +154,7 @@ function endOfList(lines: string[], start: number): number {
     }
     const followsBlankLine = isBlank(lines[index - 1] ?? '');
     const isIndented = /^(?: {2,}|\t)/.test(line);
-    const continuesParagraph = !followsBlankLine && !HEADING.test(line) && !FENCE.test(line);
+    const continuesParagraph = !followsBlankLine && !HEADING.test(line) && !opensFence(line);
     if (!LIST_ITEM.test(line) && !isIndented && !continuesParagraph) {
       break;
     }
@@ -149,7 +183,7 @@ function endOfParagraph(lines: string[], start: number): number {
   let end = start + 1;
   while (end < lines.length) {
     const line = lines[end] ?? '';
-    if (isBlank(line) || HEADING.test(line) || FENCE.test(line) || LIST_ITEM.test(line) || TABLE_ROW.test(line)) {
+    if (isBlank(line) || HEADING.test(line) || opensFence(line) || LIST_ITEM.test(line) || TABLE_ROW.test(line)) {
       break;
     }
     end += 1;
@@ -166,15 +200,30 @@ function endOfFrontMatter(lines: string[]): number {
   return end === -1 ? 0 : end + 1;
 }
 
-export function readMarkdownBlocks(text: string): MarkdownBlock[] {
-  const lines = splitLines(text);
+export interface MarkdownDocument {
+  // The document's first main heading, or null.
+  title: string | null;
+  blocks: MarkdownBlock[];
+}
+
+export function readMarkdown(text: string): MarkdownDocument {
+  const lines = hideComments(splitLines(text));
+  let title: string | null = null;
   const blocks: MarkdownBlock[] = [];
   let openHeadings: OpenHeading[] = [];
 
   const openHeading = (level: number, raw: string) => {
-    openHeadings = [...openHeadings.filter((heading) => heading.level < level), { level, text: headingText(raw) }];
+    const heading = { level, text: headingText(raw) };
+    openHeadings = [...openHeadings.filter((open) => open.level < level), heading];
+    if (level === 1 && heading.text !== '') {
+      title ??= heading.text;
+    }
   };
-  const addBlock = (kind: BlockKind, start: number, end: number) => {
+  const addBlock = (kind: BlockKind, start: number, endWithBlankLines: number) => {
+    let end = endWithBlankLines;
+    while (end > start + 1 && isBlank(lines[end - 1] ?? '')) {
+      end -= 1;
+    }
     const blockText = lines.slice(start, end).join('\n');
     if (saysSomething(kind, blockText) && !isBareLeadIn(kind, blockText)) {
       const headings = openHeadings.map((heading) => heading.text).filter((heading) => heading !== '');
@@ -191,12 +240,10 @@ export function readMarkdownBlocks(text: string): MarkdownBlock[] {
     } else if (heading !== null) {
       openHeading(heading[1]?.length ?? 1, heading[2] ?? '');
       index += 1;
-    } else if (FENCE.test(line)) {
+    } else if (opensFence(line)) {
       const end = endOfFence(lines, index);
       addBlock('code', index, end);
       index = end;
-    } else if (line.trimStart().startsWith('<!--')) {
-      index = endOfComment(lines, index);
     } else if (LIST_ITEM.test(line)) {
       const end = endOfList(lines, index);
       addBlock('list', index, end);
@@ -222,5 +269,5 @@ export function readMarkdownBlocks(text: string): MarkdownBlock[] {
       index = blockEnd;
     }
   }
-  return blocks;
+  return { title, blocks };
 }

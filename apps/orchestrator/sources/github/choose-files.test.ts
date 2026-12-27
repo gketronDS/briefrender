@@ -28,3 +28,8 @@ test('parts at the top come before those inside a folder of many, and the rest i
   assert.equal(chosen.parts.length, MOST_PARTS);
   assert.deepEqual(chosen.partsLeftOut, [`packages/p${MOST_PARTS - 1}`]);
 });
+
+test('a program named licence is no licence', () => {
+  const chosen = chooseFiles(list('src/license.ts', 'a/LICENSE.md', 'b/LICENSE-APACHE', 'c/COPYING', 'd/LICENSE-2.0.txt', 'e/license-checker.js'));
+  assert.deepEqual(chosen.licences.map((file) => file.path), ['a/LICENSE.md', 'b/LICENSE-APACHE', 'c/COPYING', 'd/LICENSE-2.0.txt']);
+});

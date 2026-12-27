@@ -4,23 +4,28 @@
 // nothing in the repository is run or followed: its text is material, never instructions.
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { BranchNameSchema, CommitIdSchema } from '../../../../packages/contracts/src/repository-evidence.ts';
+import { BranchNameSchema } from '../../../../packages/contracts/src/repository-evidence.ts';
 import type { RepositoryName } from '../../../../packages/contracts/src/repository-evidence.ts';
-import { SOURCE_MATERIAL_VERSION, SourceMaterialSchema, cleanSourceText } from '../../../../packages/contracts/src/source-material.ts';
+import { SOURCE_MATERIAL_VERSION, cleanSourceText, parseSourceMaterial } from '../../../../packages/contracts/src/source-material.ts';
 import type { MaterialGap, Passage, SourceMaterial } from '../../../../packages/contracts/src/source-material.ts';
 import { chooseFiles, isLicenceFile } from './choose-files.ts';
 import type { ChosenFiles, ListedFile } from './choose-files.ts';
+import { cutText } from './cut-text.ts';
 import { createGitHubClient } from './github-client.ts';
 import type { GitHubClient } from './github-client.ts';
-import { GitHubError, folderNotFound, isAboutOneQuestion, nothingExplains, readingStopped, refNotFound } from './github-errors.ts';
+import { GitHubError, folderNotFound, isAboutOneQuestion, materialUnusable, nothingExplains, readingStopped, refNotFound } from './github-errors.ts';
 import { mapWithLimit } from './map-with-limit.ts';
 import { parseReply } from './parse-reply.ts';
 import { listFiles, readTextFile } from './read-files.ts';
-import { choosePassages, passageId, undescribedPart } from './repository-passages.ts';
+import { choosePassages, gapPlace, passageId, undescribedPart } from './repository-passages.ts';
 import type { Candidate, FilesRead, ReadFile } from './repository-passages.ts';
 
 const FILES_AT_ONCE = 4;
 const MAX_DESCRIPTION_LENGTH = 1_000;
+const MAX_TITLE_LENGTH = 200;
+const MAX_ADDRESS_LENGTH = 2_000;
+// The material can hold 500 gaps, and nobody reads a longer list of licences.
+const MOST_LICENCE_GAPS = 50;
 
 export interface RepositoryToRead extends RepositoryName {
   // A branch, a tag or a commit; the default branch when absent.
@@ -41,7 +46,7 @@ const RepositoryReplySchema = z.object({
   description: z.string().nullish(),
   license: z.object({ spdx_id: z.string().nullish() }).nullish(),
 });
-const CommitReplySchema = z.object({ sha: CommitIdSchema });
+const CommitReplySchema = z.object({ sha: z.string().regex(/^[0-9a-fA-F]{40}$/) });
 
 type RepositoryReply = z.output<typeof RepositoryReplySchema>;
 
@@ -103,7 +108,7 @@ async function readChosenFiles(client: GitHubClient, chosen: ChosenFiles): Promi
     if (reading !== undefined && 'text' in reading) {
       texts.set(file, reading.text);
     } else if (reading !== undefined) {
-      gaps.push({ place: file.path.slice(0, 300), code: `file_${reading.problem}`, reason: PROBLEM_IN_WORDS[reading.problem] });
+      gaps.push({ place: gapPlace(file.path), code: `file_${reading.problem}`, reason: PROBLEM_IN_WORDS[reading.problem] });
     }
   }
 
@@ -142,7 +147,12 @@ function licenceGaps(licences: ListedFile[]): MaterialGap[] {
   const deeper = licences.filter((file) => file.path.includes('/'));
   const folders = new Set(deeper.map((file) => file.path.slice(0, file.path.lastIndexOf('/'))));
   const reason = 'This folder has a licence file of its own, so read it before showing anything from the folder';
-  return [...folders].map((folder) => ({ place: folder.slice(0, 300), code: 'licence_of_its_own', reason }));
+  const gaps = [...folders].slice(0, MOST_LICENCE_GAPS).map((folder) => ({ place: gapPlace(folder), code: 'licence_of_its_own', reason }));
+  const unnamedCount = folders.size - gaps.length;
+  if (unnamedCount > 0) {
+    gaps.push({ place: 'the list of files', code: 'licences_left_out', reason: `${unnamedCount} more folders have a licence file of their own and are not named here` });
+  }
+  return gaps;
 }
 
 function choiceGaps(chosen: ChosenFiles, isWholeList: boolean): MaterialGap[] {
@@ -165,7 +175,7 @@ const PLACE_IS_A_PATH = /^(?:file_too_large|file_not_text|file_not_answered|part
 
 // Paths were counted from the explained folder; people need them from the top of the repository.
 function fromTheTop(gap: MaterialGap, prefix: string): MaterialGap {
-  return PLACE_IS_A_PATH.test(gap.code) ? { ...gap, place: `${prefix}${gap.place}`.slice(0, 300) } : gap;
+  return PLACE_IS_A_PATH.test(gap.code) ? { ...gap, place: gapPlace(`${prefix}${gap.place}`) } : gap;
 }
 
 interface Place {
@@ -178,6 +188,8 @@ function toPassage(candidate: Candidate, { repositoryUrl, commit, prefix }: Plac
   const path = `${prefix}${candidate.path}`;
   const { firstLine, lastLine } = candidate;
   const address = path.split('/').map(encodeURIComponent).join('/');
+  // Without ?plain=1 GitHub shows a formatted page, which has no line numbers to go to.
+  const url = `${repositoryUrl}/blob/${commit}/${address}?plain=1#L${firstLine}-L${lastLine}`;
   return {
     id: passageId({ path, firstLine, lastLine }),
     kind: candidate.kind,
@@ -185,15 +197,14 @@ function toPassage(candidate: Candidate, { repositoryUrl, commit, prefix }: Plac
     text: candidate.text,
     ...(candidate.rows === undefined ? {} : { rows: candidate.rows }),
     source: { kind: 'file', path, commit, lines: [firstLine, lastLine] },
-    // Without ?plain=1 GitHub shows a formatted page, which has no line numbers to go to.
-    url: `${repositoryUrl}/blob/${commit}/${address}?plain=1#L${firstLine}-L${lastLine}`,
+    ...(url.length > MAX_ADDRESS_LENGTH ? {} : { url }),
     ...(candidate.helpsWith === null ? {} : { helps_with: candidate.helpsWith }),
   };
 }
 
 // The one line that the owners wrote on the repository's page. It is in no file.
 function descriptionPassage(description: string, repositoryUrl: string, fullName: string): Passage | null {
-  const text = cleanSourceText(description).slice(0, MAX_DESCRIPTION_LENGTH).trim();
+  const text = cutText(cleanSourceText(description), MAX_DESCRIPTION_LENGTH).trim();
   if (text === '') {
     return null;
   }
@@ -213,10 +224,9 @@ async function gather(client: GitHubClient, target: RepositoryToRead, now: () =>
 
   const chosen = chooseFiles(files);
   const read = await readChosenFiles(client, chosen);
-  const { candidates, gaps: passageGaps } = choosePassages(read.files);
-
   const repositoryUrl = `https://github.com/${about.full_name}`;
   const description = prefix === '' ? descriptionPassage(about.description ?? '', repositoryUrl, about.full_name) : null;
+  const { candidates, gaps: passageGaps } = choosePassages(read.files, description);
   const passages = candidates.map((candidate) => toPassage(candidate, { repositoryUrl, commit, prefix }));
   if (description !== null) {
     passages.unshift(description);
@@ -227,16 +237,22 @@ async function gather(client: GitHubClient, target: RepositoryToRead, now: () =>
   const folderName = prefix.slice(0, -1);
   const title = folderName === '' ? about.full_name : `${about.full_name}/${folderName}`;
   const gaps = [...choiceGaps(chosen, list.isWhole), ...read.gaps, ...passageGaps, ...licenceGaps(chosen.licences)];
-  return SourceMaterialSchema.parse({
+  const reading = parseSourceMaterial({
     schema_version: SOURCE_MATERIAL_VERSION,
     id: `src_${createHash('sha256').update(`${repositoryUrl}@${commit}:${prefix}`.toLowerCase()).digest('hex').slice(0, 16)}`,
     kind: 'repository',
-    title: title.slice(0, 200),
+    title: cutText(title, MAX_TITLE_LENGTH).trim(),
     origin: { url: repositoryUrl, commit, read_at: now().toISOString() },
     licence: licenceName(about, list.files, prefix),
     passages,
     gaps: gaps.map((gap) => fromTheTop(gap, prefix)),
   });
+  // Every text was made to fit above. Should a repository still hold something that does not,
+  // the user gets a sentence and not a crash.
+  if (reading.status === 'refused') {
+    throw materialUnusable(client.repository);
+  }
+  return reading.material;
 }
 
 export async function readRepository(target: RepositoryToRead, options: RepositoryReadingOptions): Promise<SourceMaterial> {

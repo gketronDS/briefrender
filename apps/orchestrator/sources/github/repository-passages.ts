@@ -4,8 +4,9 @@ import { createHash } from 'node:crypto';
 import { MAX_PASSAGE_CHARACTERS, cleanSourceText, splitIntoPassageTexts, tableText } from '../../../../packages/contracts/src/source-material.ts';
 import type { MaterialGap, Passage } from '../../../../packages/contracts/src/source-material.ts';
 import type { ListedFile } from './choose-files.ts';
+import { cutText } from './cut-text.ts';
 import { readComposeServices, readManifestDescription } from './manifest-lines.ts';
-import { headingText, readMarkdownBlocks, splitLines } from './markdown-blocks.ts';
+import { readMarkdown, splitLines } from './markdown-blocks.ts';
 import type { MarkdownBlock } from './markdown-blocks.ts';
 import { readOpeningComment } from './opening-comment.ts';
 import type { LineSpan } from './opening-comment.ts';
@@ -24,6 +25,8 @@ export interface Candidate {
   helpsWith: RepositoryQuestion | null;
   // The top heading it stands under, without the document's title.
   chapter: string;
+  // True when the rest of its paragraph, list or table was left out.
+  isCut: boolean;
 }
 
 export interface ReadFile {
@@ -53,6 +56,8 @@ const MOST_OF_A_CHAPTER = 8;
 const MAX_SECTION_LENGTH = 200;
 const MAX_CELL_LENGTH = 300;
 const MAX_CELLS = 30;
+const MAX_ROWS = 200;
+const MAX_PLACE_LENGTH = 300;
 
 // --- blocks to candidates ----------------------------------------------------------------
 
@@ -93,7 +98,7 @@ function splitLinesOf(span: LineSpan, longest: number): LineSpan[] {
 }
 
 function sectionOf(headings: readonly string[]): string[] {
-  const names = headings.map((heading) => cleanSourceText(heading).slice(0, MAX_SECTION_LENGTH).trim());
+  const names = headings.map((heading) => cutText(cleanSourceText(heading), MAX_SECTION_LENGTH).trim());
   return names.filter((name) => name !== '');
 }
 
@@ -108,30 +113,29 @@ function toCandidates(kind: Passage['kind'], span: LineSpan, origin: Origin): Ca
   const longest = kind === 'code' ? MAX_PASSAGE_CHARACTERS : PIECE_CHARACTERS;
   const base = { path: origin.path, kind, section: sectionOf(origin.headings), helpsWith: origin.helpsWith, chapter: origin.chapter };
   const mostPieces = kind === 'table' ? MOST_PIECES_OF_A_TABLE : MOST_PIECES_OF_A_BLOCK;
-  const pieces = splitLinesOf(span, longest).slice(0, mostPieces);
-  return pieces.flatMap((piece): Candidate[] => {
+  const allPieces = splitLinesOf(span, longest);
+  const pieces = allPieces.slice(0, mostPieces);
+  return pieces.flatMap((piece, index): Candidate[] => {
     const lines = { firstLine: piece.firstLine, lastLine: piece.lastLine };
+    const isLastOfCutBlock = allPieces.length > pieces.length && index === pieces.length - 1;
     if (kind === 'table') {
       const cells = cleanSourceText(piece.text).split('\n').map(readCells);
-      const rows = cells.filter((row) => !isTableRule(row)).map((row) => row.slice(0, MAX_CELLS).map((cell) => cell.slice(0, MAX_CELL_LENGTH)));
-      const text = tableText(rows).slice(0, MAX_PASSAGE_CHARACTERS);
+      const allRows = cells.filter((row) => !isTableRule(row));
+      const rows = allRows.slice(0, MAX_ROWS).map((row) => row.slice(0, MAX_CELLS).map((cell) => cutText(cell, MAX_CELL_LENGTH)));
+      const text = cutText(tableText(rows), MAX_PASSAGE_CHARACTERS);
+      const isCut = isLastOfCutBlock || text !== tableText(allRows);
       const hasRows = rows.length >= 2;
-      return text.trim() === '' ? [] : [{ ...base, ...lines, text, ...(hasRows ? { rows } : {}) }];
+      return text.trim() === '' ? [] : [{ ...base, ...lines, text, isCut, ...(hasRows ? { rows } : {}) }];
     }
-    const text = splitIntoPassageTexts(cleanSourceText(piece.text))[0];
-    return text === undefined ? [] : [{ ...base, ...lines, text }];
+    const texts = splitIntoPassageTexts(cleanSourceText(piece.text));
+    const text = texts[0];
+    return text === undefined ? [] : [{ ...base, ...lines, text, isCut: isLastOfCutBlock || texts.length > 1 }];
   });
 }
 
 // --- files to candidates -----------------------------------------------------------------
 
 // The first heading of a document names the document, so it says little about its sections.
-function titleOf(blocks: readonly MarkdownBlock[], text: string): string | null {
-  const firstHeadingLine = splitLines(text).find((line) => /^ {0,3}#[ \t]+/.test(line));
-  const title = firstHeadingLine === undefined ? null : headingText(firstHeadingLine.replace(/^ {0,3}#/, ''));
-  return blocks.some((block) => block.headings[0] === title) ? title : null;
-}
-
 function withoutTitle(headings: readonly string[], title: string | null): string[] {
   return title !== null && headings[0] === title ? headings.slice(1) : [...headings];
 }
@@ -143,8 +147,7 @@ function isBoxAboutTheProject(block: MarkdownBlock): boolean {
 }
 
 function readmeCandidates({ file, text }: ReadFile): Candidate[] {
-  const blocks = readMarkdownBlocks(text);
-  const title = titleOf(blocks, text);
+  const { title, blocks } = readMarkdown(text);
   const nameOfSection = (block: MarkdownBlock) => JSON.stringify(block.headings);
   const sectionsWithCode = new Set(blocks.filter((block) => block.kind === 'code').map(nameOfSection));
 
@@ -165,8 +168,7 @@ function readmeCandidates({ file, text }: ReadFile): Candidate[] {
 const ONLY_STRUCTURE = /(?:^|\/)(?:contributing|agents|claude)\.mdx?$/i;
 
 function guideCandidates({ file, text }: ReadFile): Candidate[] {
-  const blocks = readMarkdownBlocks(text);
-  const title = titleOf(blocks, text);
+  const { title, blocks } = readMarkdown(text);
   const fileName = (file.path.split('/').at(-1) ?? '').replace(/\.mdx?$/i, '').replaceAll(/[-_]/g, ' ');
   const ofWholeFile = questionOfHeadings([fileName, title ?? '']);
   return blocks.flatMap((block) => {
@@ -190,9 +192,8 @@ const IS_MANIFEST = /\.(?:json|toml)$/i;
 function partCandidate(folder: string, { file, text }: ReadFile): Candidate | null {
   const origin = { path: file.path, chapter: folder, headings: [folder], helpsWith: 'main_parts' as const };
   if (IS_MARKDOWN.test(file.path)) {
-    const blocks = readMarkdownBlocks(text).filter((block) => block.kind === 'text' || block.kind === 'list');
-    const title = titleOf(blocks, text);
-    const useful = blocks.filter((block) => !isAboutTheProject(withoutTitle(block.headings, title)));
+    const { title, blocks } = readMarkdown(text);
+    const useful = blocks.filter((block) => (block.kind === 'text' || block.kind === 'list') && !isAboutTheProject(withoutTitle(block.headings, title)));
     const opening = useful[0];
     return opening === undefined ? null : (toCandidates(opening.kind, opening, { ...origin, headings: [folder, ...opening.headings] })[0] ?? null);
   }
@@ -219,7 +220,7 @@ function markForWhom(candidates: Candidate[]): Candidate[] {
   const opening = candidates.find((candidate) => candidate.helpsWith === 'what_it_does');
   return candidates.map((candidate) => {
     const isFree = candidate.helpsWith === 'what_it_does' || candidate.helpsWith === null;
-    return candidate !== opening && isFree && saysForWhom({ kind: candidate.kind === 'code' ? 'code' : 'text', text: candidate.text })
+    return candidate !== opening && isFree && namesItsUsers(candidate)
       ? { ...candidate, helpsWith: 'who_it_is_for' as const }
       : candidate;
   });
@@ -256,7 +257,13 @@ export interface ChosenPassages {
   gaps: MaterialGap[];
 }
 
-export function choosePassages(files: FilesRead): ChosenPassages {
+function namesItsUsers({ kind, text }: Pick<Candidate, 'kind' | 'text'>): boolean {
+  return saysForWhom({ kind: kind === 'code' ? 'code' : 'text', text });
+}
+
+// `description` is the passage from GitHub's page, or null. It is no candidate, because it is in
+// no file, but it takes a place and it can answer a question.
+export function choosePassages(files: FilesRead, description: Passage | null): ChosenPassages {
   const gaps: MaterialGap[] = [];
   const parts: Candidate[] = [];
   for (const { folder, read } of files.parts) {
@@ -276,9 +283,10 @@ export function choosePassages(files: FilesRead): ChosenPassages {
   ]);
 
   const chosen: Candidate[] = [];
-  let characters = 0;
+  let characters = description?.text.length ?? 0;
+  const mostCandidates = MOST_PASSAGES - (description === null ? 0 : 1);
   for (const candidate of inOrderOfUse(all)) {
-    const fits = chosen.length < MOST_PASSAGES && characters + candidate.text.length <= MOST_CHARACTERS;
+    const fits = chosen.length < mostCandidates && characters + candidate.text.length <= MOST_CHARACTERS;
     if (fits) {
       chosen.push(candidate);
       characters += candidate.text.length;
@@ -289,8 +297,14 @@ export function choosePassages(files: FilesRead): ChosenPassages {
     const reason = `${leftOutCount} more passages were found in the files that were read, and left out to keep the material short`;
     gaps.push({ place: 'the repository', code: 'passages_left_out', reason });
   }
+  const cutCount = chosen.filter((candidate) => candidate.isCut).length;
+  if (cutCount > 0) {
+    const reason = `${cutCount} long passages hold only the beginning of their list, table or text; the file has the rest`;
+    gaps.push({ place: 'the repository', code: 'passages_cut_short', reason });
+  }
+  const answers = [...chosen, ...(description === null ? [] : [{ helpsWith: description.helps_with, kind: description.kind, text: description.text }])];
   for (const question of REPOSITORY_QUESTIONS) {
-    const isAnswered = chosen.some(({ helpsWith, kind, text }) => helpsWith === question || (question === 'who_it_is_for' && saysForWhom({ kind: kind === 'code' ? 'code' : 'text', text })));
+    const isAnswered = answers.some((answer) => answer.helpsWith === question || (question === 'who_it_is_for' && namesItsUsers(answer)));
     if (!isAnswered) {
       gaps.push({ place: 'the repository', code: `no_passage_${question}`, reason: `Nothing in the files that were read seems to say ${QUESTION_IN_WORDS[question]}` });
     }
@@ -298,8 +312,13 @@ export function choosePassages(files: FilesRead): ChosenPassages {
   return { candidates: chosen, gaps };
 }
 
+// A path as the place of a gap.
+export function gapPlace(path: string): string {
+  return cutText(path, MAX_PLACE_LENGTH);
+}
+
 export function undescribedPart(folder: string): MaterialGap {
-  return { place: folder.slice(0, 300), code: 'part_not_described', reason: 'No file that was read says what this folder is for' };
+  return { place: gapPlace(folder), code: 'part_not_described', reason: 'No file that was read says what this folder is for' };
 }
 
 // The same for the same lines, whenever the commit is read again.

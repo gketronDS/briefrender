@@ -24,7 +24,8 @@ const REGULAR_FILE_MODES = new Set(['100644', '100755']);
 function isUsablePath(path: string): boolean {
   const names = path.split('/');
   const hasOddCharacter = path.includes('\\') || UNSUPPORTED_CHARACTER.test(path) || /^[A-Za-z]:/.test(path);
-  return path.length <= MAX_PATH_LENGTH && !hasOddCharacter && !names.includes('..') && !names.includes('');
+  const hasOddName = names.some((name) => name.trim() === '' || name === '..');
+  return path.length <= MAX_PATH_LENGTH && !hasOddCharacter && !hasOddName;
 }
 
 export interface FileList {
@@ -37,15 +38,15 @@ export interface FileList {
 export async function listFiles(client: GitHubClient, commit: string): Promise<FileList> {
   const raw = await client.get(`/git/trees/${commit}?recursive=1`, undefined, MAX_LIST_BYTES);
   const reply = parseReply(TreeReplySchema, raw, 'the list of files');
-  const files: ListedFile[] = [];
+  const files = new Map<string, ListedFile>();
   for (const entry of reply.tree) {
     const isFile = entry.type === 'blob' && REGULAR_FILE_MODES.has(entry.mode);
     // The id goes into a request path, so it has to be one.
     if (isFile && isUsablePath(entry.path) && CommitIdSchema.safeParse(entry.sha).success) {
-      files.push({ path: entry.path, blobId: entry.sha, bytes: entry.size ?? 0 });
+      files.set(entry.path, { path: entry.path, blobId: entry.sha, bytes: entry.size ?? 0 });
     }
   }
-  return { files, isWhole: !reply.truncated };
+  return { files: [...files.values()], isWhole: !reply.truncated };
 }
 
 export type FileReading = { text: string } | { problem: 'too_large' | 'not_text' };
@@ -59,6 +60,10 @@ export async function readTextFile(client: GitHubClient, file: ListedFile): Prom
   }
   const reply = parseReply(BlobReplySchema, await client.get(`/git/blobs/${file.blobId}`), 'a file');
   const bytes = Buffer.from(reply.content, 'base64');
+  // The list may have given no size, or a wrong one.
+  if (bytes.length > MAX_FILE_BYTES) {
+    return { problem: 'too_large' };
+  }
   let text: string;
   try {
     text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);

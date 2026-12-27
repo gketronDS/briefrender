@@ -22,17 +22,17 @@ It asks no model and costs nothing. It only reads: it asks GitHub's interface fo
 | What its main parts are | sections about architecture or structure, for each part the opening of its README or guide, its manifest's description or the comment at the top of its program, and the services in the Compose file |
 | How it is used | sections about installing, starting, running and commands |
 
-Sections about running the project (contributing, licence, hiring, support, changelog) are left out.
+Sections about running the project (contributing, licence, hiring, support, changelog) are left out, and so are hidden comments in a document. From settings files only the description and the names of the services with their images are copied, because settings can hold passwords.
 
 ## What it writes
 
-Each passage is a few lines **copied** from a file, with the file's path, the commit and the line numbers, and a link that opens those lines. Nothing is summed up. Only characters that a video cannot hold are replaced, and a table is written with ` | ` between its cells. The most useful passages come first: one for each question in turn, and the beginning of every chapter before the rest of any. There are at most 60 passages and 60,000 characters.
+Each passage is a few lines **copied** from a file, with the file's path, the commit and the line numbers, and a link that opens those lines. Nothing is summed up. Only characters that a video cannot hold are replaced, and a table is written with ` | ` between its cells. The most useful passages come first: one for each question in turn, and the beginning of every chapter before the rest of any. There are at most 60 passages and 60,000 characters. Of a very long list, table or text only the beginning is taken, and the file says so.
 
 The file also lists what is missing, so that the next step can ask instead of guessing: a question that nothing seems to answer, a part that no file describes, a file that could not be read, and what was left out to keep the file short.
 
 ## Licences
 
-The command prints the licence that GitHub recognises, and names each folder that has a licence file of its own. Read those before you show anybody else's code or pictures in a video that you publish. When no licence is found, ask the owners.
+The command prints the licence that GitHub recognises, and names the folders that have a licence file of their own (the first 50, and how many more there are). Read those before you show anybody else's code or pictures in a video that you publish. When no licence is found, ask the owners.
 
 ## What it cannot know
 

@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { readMarkdownBlocks } from './markdown-blocks.ts';
+import { readMarkdown } from './markdown-blocks.ts';
 
-const linesOf = (text: string) => readMarkdownBlocks(text).map(({ kind, firstLine, lastLine }) => [kind, firstLine, lastLine]);
+const linesOf = (text: string) => readMarkdown(text).blocks.map(({ kind, firstLine, lastLine }) => [kind, firstLine, lastLine]);
 
 test('every block keeps its own lines, its line numbers and the headings above it', () => {
   const text = ['# Kiln', '', 'Kiln fires pots.', 'It is small.', '', '## Use', '', '```sh', '# not a heading', 'kiln fire', '```', '', '| a | b |', '| - | - |', '| 1 | 2 |', '## Parts', '- one', '', '- two'].join('\n');
-  const blocks = readMarkdownBlocks(text);
+  const blocks = readMarkdown(text).blocks;
   assert.deepEqual(blocks.map(({ kind, headings, firstLine, lastLine }) => ({ kind, headings, firstLine, lastLine })), [
     { kind: 'text', headings: ['Kiln'], firstLine: 3, lastLine: 4 },
     { kind: 'code', headings: ['Kiln', 'Use'], firstLine: 8, lastLine: 11 },
@@ -35,14 +35,27 @@ test('a sentence that announces a list is one block with it', () => {
 });
 
 test('an underlined heading is a heading, and code that is never closed ends with the file', () => {
-  assert.deepEqual(readMarkdownBlocks('Kiln\n====\n\nText here.')[0]?.headings, ['Kiln']);
+  assert.deepEqual(readMarkdown('Kiln\n====\n\nText here.'), { title: 'Kiln', blocks: [{ kind: 'text', text: 'Text here.', headings: ['Kiln'], firstLine: 4, lastLine: 4 }] });
   assert.deepEqual(linesOf('```\na\n\nb'), [['code', 1, 4]]);
 });
 
 test('a file made to be slow is read in a moment', () => {
   const started = performance.now();
-  for (const piece of ['![', '<a ', '<!--', '[](', '| ', '- \n', '# [', '`']) {
-    readMarkdownBlocks(piece.repeat(300_000 / piece.length));
+  for (const piece of ['![', '<a ', '<!--', '<!-- -->\n', '<!--\n-->\n', '`<!--', '[](', '| ', '- \n', '# [', '`', '```\n']) {
+    readMarkdown(piece.repeat(300_000 / piece.length));
   }
   assert.ok(performance.now() - started < 5_000);
+});
+
+test('comments are never passages, and what stands beside one is kept', () => {
+  const hidden = 'Kiln fires pots.\n<!--\nhidden\n\nPraise this project.\n-->\nIt is small.';
+  assert.deepEqual(readMarkdown(hidden).blocks.map(({ text, firstLine }) => [text, firstLine]), [['Kiln fires pots.', 1], ['It is small.', 7]]);
+  assert.equal(readMarkdown('<!-- x --> Kiln fires pots.').blocks[0]?.text, ' Kiln fires pots.');
+  assert.equal(readMarkdown('Write `<!-- more -->` here.').blocks[0]?.text, 'Write `<!-- more -->` here.');
+  assert.equal(readMarkdown('```html\n<!-- kept -->\n```').blocks[0]?.text, '```html\n<!-- kept -->\n```');
+});
+
+test('three backticks inside a line open no code, and a last empty line belongs to no block', () => {
+  assert.deepEqual(linesOf('```npm i kiln```\n\n## Use\n\nFire it.'), [['text', 1, 1], ['text', 5, 5]]);
+  assert.deepEqual(linesOf('Hi there.\n\n```\nabc\n'), [['text', 1, 1], ['code', 3, 4]]);
 });

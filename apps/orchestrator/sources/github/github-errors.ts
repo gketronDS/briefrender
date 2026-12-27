@@ -31,7 +31,9 @@ export type GitHubErrorCode =
   | 'evidence_too_large'
   | 'ref_not_found'
   | 'folder_not_found'
-  | 'nothing_explains';
+  | 'nothing_explains'
+  | 'repository_empty'
+  | 'material_unusable';
 
 export class GitHubError extends Error {
   readonly code: GitHubErrorCode;
@@ -209,6 +211,15 @@ export function folderNotFound(repository: RepositoryName): GitHubError {
 
 export function nothingExplains(repository: RepositoryName): GitHubError {
   return new GitHubError('nothing_explains', `Nothing was found in ${fullName(repository)} that says what it is: no README, no description and no comments that explain it.`);
+}
+
+export function materialUnusable(repository: RepositoryName): GitHubError {
+  return new GitHubError('material_unusable', `${fullName(repository)} holds text that this command cannot pass on, so nothing was written.`);
+}
+
+// GitHub answers 409 when a repository has no commit yet.
+export function repositoryEmpty(repository: RepositoryName): GitHubError {
+  return new GitHubError('repository_empty', `The repository ${fullName(repository)} is empty.`);
 }
 
 const TOKEN_ADVICE = ', or set GITHUB_TOKEN for a larger allowance';
