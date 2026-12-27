@@ -13,7 +13,7 @@ import { readVoiceEntries, VOICE_FILE } from '../../media-executor/src/voice/voi
 import { readVideoLength } from '../../script-editor/script-view.ts';
 import { sentenceWithoutFolder } from './problem-sentence.ts';
 import { ProjectStoreProblem } from './project-store.ts';
-import type { ProjectStore, ProjectSummary } from './project-store.ts';
+import type { Principal, ProjectStore, ProjectSummary } from './project-store.ts';
 import { shellWord } from './shell-word.ts';
 
 // Far more than anyone's videos, but few enough for someone who names a wrong folder.
@@ -193,8 +193,9 @@ export async function createFolderProjects(videosFolder: string): Promise<Projec
     return summaries;
   }
 
-  // No path comes from the id: it only picks one of the folders that are there now.
-  async function open(id: string): Promise<{ folder: string } | null> {
+  // No path comes from the id: it only picks one of the folders that are there now. For whom it is
+  // makes no difference here: whoever runs the app may read the folder.
+  async function open(_principal: Principal, id: string): Promise<{ folder: string } | null> {
     const name = (await subfolderNames(root)).find((candidate) => idOf(candidate) === id);
     const video = name === undefined ? null : await lookAt(root, name);
     const canOpen = video !== null && video.hasPlan && video.problem === null;

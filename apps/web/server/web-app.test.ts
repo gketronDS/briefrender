@@ -17,6 +17,7 @@ import type { EditorClient } from '../../script-editor/testing/editor-client.ts'
 import { createFolderProjects } from './folder-projects.ts';
 import { loadListPageFiles } from './list-page-files.ts';
 import type { ProjectListReply } from './list-types.ts';
+import type { ProjectStore } from './project-store.ts';
 import { startWebApp } from './web-app.ts';
 
 const scratch = await mkdtemp(join(tmpdir(), 'briefrender-web-app-'));
@@ -218,6 +219,21 @@ test('a video that could not be opened opens once it is repaired', async (t) => 
   assert.equal((await app.get(`${prefix}/`)).status, 404);
   await writeFile(path, plan);
   assert.equal((await app.get(`${prefix}/`)).status, 200);
+});
+
+test('the store is asked for the one local person each time', async (t) => {
+  const asked: unknown[][] = [];
+  const store: ProjectStore = {
+    list: async (...given) => (asked.push(['list', ...given]), []),
+    open: async (...given) => (asked.push(['open', ...given]), { folder: markerJob }),
+  };
+  const started = await startWebApp({ store, firstVideo: { sentence: '', commands: [] }, port: 0, voice: { elevenLabsApiKey: undefined, fetch: NO_NETWORK }, terminal: quiet, hasSay: false });
+  assert.ok(started.status === 'listening');
+  t.after(() => started.server.close('SIGTERM'));
+  await fetch(new URL('/api/projects', started.server.address));
+  assert.equal((await fetch(new URL('/projects/a%20b/api/script', started.server.address))).status, 200);
+  const principal = { workspaceId: 'local', actor: 'local' };
+  assert.deepEqual(asked, [['list', principal], ['open', principal, 'a b']]);
 });
 
 // ── Ending ───────────────────────────────────────────────────────────────────

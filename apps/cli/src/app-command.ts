@@ -10,7 +10,7 @@ import type { FirstVideoAdvice } from '../../web/server/list-types.ts';
 import { ProjectStoreProblem } from '../../web/server/project-store.ts';
 import type { ProjectStore } from '../../web/server/project-store.ts';
 import { shellWord } from '../../web/server/shell-word.ts';
-import { startWebApp } from '../../web/server/web-app.ts';
+import { LOCAL_PRINCIPAL, startWebApp } from '../../web/server/web-app.ts';
 import type { CliIo } from './cli.ts';
 import type { PlanEnvironment } from './plan-command.ts';
 import { fileSystemError } from './plan-files.ts';
@@ -60,7 +60,7 @@ async function openVideosFolder(videosFolder: string): Promise<ProjectStore | { 
   try {
     const store = await createFolderProjects(videosFolder);
     // Listed once before the page is offered, so that a folder it cannot show is refused here.
-    await store.list();
+    await store.list(LOCAL_PRINCIPAL);
     return store;
   } catch (error) {
     if (fileSystemError(error)?.code === 'ENOENT') {

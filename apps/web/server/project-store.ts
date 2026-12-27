@@ -21,11 +21,18 @@ export interface OpenProject {
   folder: string;
 }
 
+// For whom the store is asked. A store with several people's videos answers by it.
+export interface Principal {
+  workspaceId: string;
+  // Who does it, for a store that writes that down.
+  actor: string;
+}
+
 export interface ProjectStore {
   // In the order in which they are shown. Throws a ProjectStoreProblem when nothing can be listed.
-  list(): Promise<ProjectSummary[]>;
+  list(principal: Principal): Promise<ProjectSummary[]>;
   // Null when there is no such video, or none that can be opened.
-  open(id: string): Promise<OpenProject | null>;
+  open(principal: Principal, id: string): Promise<OpenProject | null>;
 }
 
 // Something a person can put right. The message is a sentence for the page.

@@ -9,7 +9,7 @@ import type { Answer, FolderEditorOptions, FolderEditorStart, ScriptServerStart 
 import { loadListPageFiles, loadNotOpenedPage } from './list-page-files.ts';
 import type { FirstVideoAdvice, ProjectListReply } from './list-types.ts';
 import { ProjectStoreProblem } from './project-store.ts';
-import type { OpenProject, ProjectStore } from './project-store.ts';
+import type { OpenProject, Principal, ProjectStore } from './project-store.ts';
 
 export interface WebAppOptions extends Omit<FolderEditorOptions, 'folder' | 'prefix' | 'save'> {
   store: ProjectStore;
@@ -17,6 +17,10 @@ export interface WebAppOptions extends Omit<FolderEditorOptions, 'folder' | 'pre
   // 0 takes any free port.
   port: number;
 }
+
+// The app has no sign-in: whoever sits at this computer is the only person there is. Everything that
+// asks the store passes this value, so there is one place to change when that is no longer so.
+export const LOCAL_PRINCIPAL: Principal = { workspaceId: 'local', actor: 'local' };
 
 const PROJECT_PATH = /^\/projects\/([^/]+)(\/.*)$/;
 const NOTHING_HERE = 'There is nothing at this address.';
@@ -44,7 +48,7 @@ export async function startWebApp(options: WebAppOptions): Promise<ScriptServerS
   // When the store itself cannot be read, the list says why; here it only means "not opened".
   async function findProject(id: string): Promise<OpenProject | null> {
     try {
-      return await store.open(id);
+      return await store.open(LOCAL_PRINCIPAL, id);
     } catch (error) {
       if (!(error instanceof ProjectStoreProblem)) throw error;
       return null;
@@ -80,7 +84,7 @@ export async function startWebApp(options: WebAppOptions): Promise<ScriptServerS
 
   async function answerList(response: ServerResponse): Promise<void> {
     try {
-      const reply: ProjectListReply = { ok: true, projects: await store.list(), firstVideo };
+      const reply: ProjectListReply = { ok: true, projects: await store.list(LOCAL_PRINCIPAL), firstVideo };
       sendJson(response, 200, reply);
     } catch (error) {
       if (!(error instanceof ProjectStoreProblem)) throw error;
