@@ -4,9 +4,9 @@ import { createGitHubClient } from './github-client.ts';
 import { findRelease, readReleases } from './read-releases.ts';
 import { createFakeGitHub } from './testing/fake-github.ts';
 import type { FakeAnswer } from './testing/fake-github.ts';
-import { MERGE_COMMIT } from './testing/sample-replies.ts';
+import { HEAD_COMMIT, MERGE_COMMIT } from './testing/sample-replies.ts';
 
-const merged = { merged_at: '2026-03-12T10:00:00Z', merge_commit: MERGE_COMMIT };
+const merged = { merged_at: '2026-03-12T10:00:00Z', merge_commit: MERGE_COMMIT, head_commit: HEAD_COMMIT };
 const release = (tag: string, day: string, prerelease = false) => ({ tag, name: null, published_at: `2026-03-${day}T10:00:00Z`, prerelease });
 
 function clientFor(answer: FakeAnswer) {
@@ -16,7 +16,7 @@ function clientFor(answer: FakeAnswer) {
 }
 
 // Finds the release of the merged change when only the tags in `containing` hold its commit.
-async function find(releases: ReturnType<typeof release>[] | null, containing: string[] = [], facts: { merged_at: string; merge_commit: string | null } = merged, complete = true) {
+async function find(releases: ReturnType<typeof release>[] | null, containing: string[] = [], facts: Parameters<typeof findRelease>[1] = merged, complete = true) {
   const { client, paths } = clientFor((path) => {
     const tag = decodeURIComponent(path.split('...')[1]?.split('?')[0] ?? '').replace('refs/tags/', '');
     return { json: { status: containing.includes(tag) ? 'ahead' : 'diverged' } };
@@ -27,7 +27,7 @@ async function find(releases: ReturnType<typeof release>[] | null, containing: s
 
 test('keeps the published releases and drops drafts and the notes', async () => {
   const reply = { tag_name: 'v1.0', name: 'One', draft: false, prerelease: false, published_at: '2026-03-13T10:00:00Z', body: 'Long notes' };
-  const { client, paths } = clientFor(() => ({ json: [{ ...reply, tag_name: 'v1.1', draft: true, published_at: null }, reply] }));
+  const { client, paths } = clientFor(() => ({ json: [{ ...reply, tag_name: 'v1.1', draft: true, published_at: null }, { ...reply, tag_name: 'v1.2', draft: true }, reply] }));
   const kept = { tag: 'v1.0', name: 'One', published_at: '2026-03-13T10:00:00Z', prerelease: false };
   assert.deepEqual(await readReleases(client), { releases: [kept], complete: true });
   assert.deepEqual(paths(), ['/releases?per_page=100']);
@@ -53,6 +53,12 @@ test('a tag with a slash or an at sign cannot change the address', async () => {
 test('is not released when every release is older, or none contains the change', async () => {
   assert.deepEqual(await find([release('v1', '10')]), { found: { state: 'not_released' }, paths: [] });
   assert.deepEqual((await find([release('v2', '15')])).found, { state: 'not_released' });
+});
+
+test('a change that reached the branch before its pull request closed may be in an older release', async () => {
+  const pushed = { ...merged, head_commit: MERGE_COMMIT };
+  assert.deepEqual((await find([release('v1', '10')], ['v1'], pushed)).found, { state: 'unknown' });
+  assert.deepEqual((await find([release('v2', '15')], ['v2'], pushed)).found, { state: 'released', tag: 'v2' });
 });
 
 test('a prerelease does not count as a release', async () => {

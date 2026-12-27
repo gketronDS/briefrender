@@ -29,9 +29,16 @@ async function unlessRefused<Result>(reading: Promise<Result>): Promise<Result |
   }
 }
 
-function firstMergeTime(merged: CollectedFacts[]): string | null {
+// The commit of a merge is a little older than the merge time GitHub reports.
+const TIME_BEFORE_MERGE_MS = 60 * 60 * 1000;
+
+function startOfHistory(merged: CollectedFacts[]): string | null {
   const times = merged.map((facts) => facts.merged_at).filter((time) => time !== null);
-  return times.toSorted((first, second) => Date.parse(first) - Date.parse(second))[0] ?? null;
+  if (times.length === 0) {
+    return null;
+  }
+  const first = times.reduce((earliest, time) => Math.min(earliest, Date.parse(time)), Infinity);
+  return new Date(first - TIME_BEFORE_MERGE_MS).toISOString();
 }
 
 // Adds both answers to each merged pull request; the others stay as they are.
@@ -41,7 +48,7 @@ export async function addAfterMerge<Facts extends CollectedFacts>(
   defaultBranch: string,
   requestsAtOnce: number,
 ): Promise<WithAfterMerge<Facts>> {
-  const since = firstMergeTime(pullRequests);
+  const since = startOfHistory(pullRequests);
   if (since === null) {
     return { pullRequests, releases: null };
   }

@@ -192,7 +192,7 @@ test('when the limit comes before the first pull request is read, the collection
   await assert.rejects(run.evidence, { code: 'allowance_used_up' });
 });
 
-const HISTORY_PATH = '/commits?sha=main&since=2026-03-12T10%3A00%3A00Z&per_page=100&page=1';
+const HISTORY_PATH = '/commits?sha=main&since=2026-03-12T09%3A00%3A00.000Z&per_page=100&page=1';
 const RELEASE = { tag_name: 'v2', name: 'Two', draft: false, prerelease: false, published_at: '2026-03-20T10:00:00Z' };
 const REVERT_COMMIT = { sha: 'c'.repeat(40), commit: { message: 'Undo\n\nReverts #3', committer: { date: '2026-03-14T10:00:00Z' } }, parents: [] };
 const NOT_KNOWN = { state: 'unknown' };
@@ -227,6 +227,14 @@ test('an allowance that runs out after the last pull request leaves the list com
   assert.deepEqual([evidence.complete, evidence.incomplete_reason], [true, null]);
   assert.deepEqual([evidence.pull_requests[0]?.release, evidence.pull_requests[0]?.revert], [NOT_KNOWN, NOT_KNOWN]);
   assert.equal(run.paths().length, 8);
+});
+
+test('an allowance that runs out while looking for a release keeps the pull requests', async () => {
+  const run = collect([pullRequestReply(3)], {}, { '/releases?per_page=100': { json: [RELEASE] } }, 9);
+  const evidence = await run.evidence;
+  assert.ok(run.paths().at(-1)?.startsWith('/compare/'));
+  assert.deepEqual([evidence.complete, evidence.releases?.length, evidence.pull_requests.length], [true, 1, 1]);
+  assert.deepEqual([evidence.pull_requests[0]?.release, evidence.pull_requests[0]?.revert], [NOT_KNOWN, { state: 'not_found' }]);
 });
 
 test('looks through the commits since the first of the merges', async () => {

@@ -51,7 +51,7 @@ function publishedTime(release: Release): number {
 // `page` is null when the releases could not be read.
 export async function findRelease(
   client: GitHubClient,
-  facts: Pick<PullRequestFacts, 'merged_at' | 'merge_commit'>,
+  facts: Pick<PullRequestFacts, 'merged_at' | 'merge_commit' | 'head_commit'>,
   page: ReleasePage | null,
 ): Promise<ChangeRelease> {
   const releases = page?.releases ?? [];
@@ -66,7 +66,10 @@ export async function findRelease(
 
   // GitHub lists the newest first, so one from before the merge shows that the page reaches back to it.
   const reachesMerge = page?.complete === true || releases.some((release) => publishedTime(release) < mergedTime);
-  let allAnswered = reachesMerge && publishedLater.length <= MAX_RELEASES_ASKED;
+  // A pull request whose own commit was pushed to the branch is closed afterwards, so a release from
+  // before its merge time can hold it.
+  const wasPushedBefore = facts.merge_commit === facts.head_commit;
+  let allAnswered = reachesMerge && !wasPushedBefore && publishedLater.length <= MAX_RELEASES_ASKED;
   for (const { tag } of publishedLater.slice(0, MAX_RELEASES_ASKED)) {
     // With its full name a tag is not mistaken for a branch, and encoded it cannot change the address.
     const isInRelease = await containsCommit(client, encodeURIComponent(`refs/tags/${tag}`), facts.merge_commit);

@@ -108,12 +108,12 @@ function numberList(numbers: number[]): string {
 // What became of the merged pull requests: undone since, and in a release or not.
 function afterMergeLines(merged: PullRequestEvidence[]): string[] {
   const lines: string[] = [];
-  const withRevert = (state: 'reverted' | 'unknown') => merged.filter((each) => each.revert?.state === state).map((each) => each.number);
-  const reverted = withRevert('reverted');
+  const reverted = merged.filter((each) => each.revert?.state === 'reverted').map((each) => each.number);
   if (reverted.length > 0) {
     lines.push(`Reverted after merging: ${numberList(reverted)}`);
   }
-  const revertUnknown = withRevert('unknown');
+  // One that did not reach the default branch cannot have been reverted there.
+  const revertUnknown = merged.filter((each) => each.revert?.state === 'unknown' && each.reached_default_branch !== false).map((each) => each.number);
   if (revertUnknown.length > 0) {
     lines.push(`Not known whether reverted: ${numberList(revertUnknown)}`);
   }

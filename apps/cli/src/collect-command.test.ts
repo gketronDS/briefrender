@@ -102,7 +102,7 @@ test('names the changes that were reverted, and counts those in a release', asyn
   const undo = { sha: commit('9'), commit: { message: `Undo\n\nThis reverts commit ${commit('2')}.`, committer: { date: '2026-03-14T10:00:00Z' } }, parents: [] };
   const run = await collect(['github', REPOSITORY, '--out', join(scratch, 'after')], {}, (path) => {
     if (path.startsWith('/releases?')) return { json: [release] };
-    if (path.startsWith('/commits?')) return { json: [undo] };
+    if (path.startsWith('/commits?')) return { json: [undo, { ...undo, sha: commit('2'), commit: { ...undo.commit, message: 'Change (#2)' } }] };
     if (path.startsWith('/compare/')) return path.includes(commit('4')) ? { status: 502 } : { json: { status: path.includes(commit('3')) ? 'diverged' : 'ahead' } };
     return answer(path);
   });

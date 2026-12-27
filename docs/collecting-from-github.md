@@ -54,17 +54,19 @@ For a merged pull request it also records what became of the change. The file ha
 | --- | --- |
 | `released` | a published GitHub release contains the merge commit; `tag` names the first one found |
 | `not_released` | the repository publishes releases, and none published since the merge contains the merge commit |
-| `unknown` | the repository publishes no releases, GitHub could not answer, none of the first 3 releases after the merge has it and there are more, or the 100 newest releases do not reach back to the merge |
+| `unknown` | the repository publishes no releases, GitHub could not answer, none of the first 3 releases after the merge has it and there are more, the pull request's own commit was pushed to the branch, so that an older release may have it, or the 100 newest releases do not reach back to the merge |
 
 A prerelease, such as a beta, does not count as a release. The newest 100 published releases are listed under `releases`. GitHub's deployment records are not read, because a workflow job can make one without anything reaching a customer.
 
 | `revert.state` | Meaning |
 | --- | --- |
-| `reverted` | a later commit in the default branch says that it reverts the change, and nothing suggests that the change was put back; `commit` and `committed_at` tell which |
-| `not_found` | no commit message in the default branch since the first merge in the file says so |
-| `unknown` | the change was reverted and may have been put back, there were 500 commits or more to look through, GitHub could not answer, or the change is not known to be in the default branch |
+| `reverted` | a later commit in the default branch says that it reverts the whole change, and no message after it names the change or the revert; `commit` and `committed_at` tell which |
+| `not_found` | no commit message read from the default branch speaks of reverting it |
+| `unknown` | a message speaks of reverting the change, but perhaps only a part of it was undone or it was put back; the newest 500 commits do not reach back to the merge; GitHub could not answer; or the change is not known to be in the default branch |
 
-A message counts when a line starts with `This reverts commit <the merge commit>`, as Git writes, or is `Reverts <owner>/<repo>#<number>` or `Reverts #<number>` and nothing more. The commit may be shortened to 7 characters. If a message also names the revert, its pull request or the merge that brought it in, the change may be back: a person has to look, so the answer is `unknown`. The messages are not stored.
+A message shows a revert when a line is `This reverts commit <the merge commit>` with the ending Git writes, or is `Reverts <owner>/<repo>#<number>` or `Reverts #<number>` and nothing more. A commit may be shortened to 7 characters. A pull request that may have been merged by rebasing has more commits than the merge commit, so a revert that names only that commit gives `unknown`.
+
+After a revert, any later message that names the change, the revert, its pull request or the merge that brought it in gives `unknown`: the change may be back, and a person has to look. So does a later revert of a newer pull request that no commit names. The messages are not stored.
 
 These two are read last. If GitHub refuses or its request limit is reached there, the answers are `unknown` and the run still succeeds. A file from before they were collected does not have the fields: nobody looked.
 
@@ -94,7 +96,8 @@ A branch name in a sentence is shown as GitHub gave it. Escape it before printin
 
 ## What it cannot know
 
-- A revert is found only by its commit message. A change that was undone by hand, in part, or with another message still shows as delivered. If a pull request was merged by rebasing, only a revert of its last commit is found.
+- A revert is found only by its commit message. A change that was undone by hand, in part, or with another message still shows as delivered. If a pull request was merged by rebasing, a revert of one of its earlier commits is not found.
+- When `revert.state` is `unknown`, the assessment does not say so: the change is described as merged. Look at the field, or at the line `Not known whether reverted` that the command prints.
 - A revert's own pull request is a merged pull request too, and shows as delivered.
 - "In a release" does not mean that customers use it. A repository that ships several products can put a change in a release of another one, and a project that ships without GitHub releases shows `unknown`. A release can also hold a change together with its revert.
 - `not_released` is about the merge commit. A change that was copied into a release (a cherry-pick), or a release whose tag was moved after it was published, is not noticed.
@@ -121,7 +124,7 @@ GitHub allows 60 requests an hour without a token. A run makes:
 - 1 more for one merged into a branch other than the default one, so at most 7 each;
 - 1 more for each pull request named with `--pulls`, so at most 8 each;
 - 1 more for every further 100 checks of one kind at a commit;
-- when a merged pull request was read: 1 for the releases, 1 for each 100 commits in the default branch since the first merge (at most 5), and at most 3 for each merged pull request to look for its release. These come last and are left out when the allowance is used up.
+- when a merged pull request was read: 1 for the releases, 1 for each 100 commits in the default branch since an hour before the first merge, and 1 more when they fill the last page exactly (at most 5), and at most 3 for each merged pull request to look for its release. These come last and are left out when the allowance is used up.
 
 Before it starts on the pull requests, the command compares the least they can need with what GitHub says is left, and stops with one sentence if even that does not fit. It is not stopped for requests it may not need. With a full allowance, up to 7 numbers with `--pulls` fit without a token, unless a commit has more than 100 checks of one kind. The newest 30 need a token.
 
