@@ -39,9 +39,20 @@ export interface FolderEditorOptions {
   tools?: VoiceTools;
   // Whether this computer has the `say` program of macOS.
   hasSay: boolean;
+  // Saves the changed words. Left out, they go into the folder's plan.json.
+  save?: SaveWords;
 }
 
-export interface ScriptServerOptions extends Omit<FolderEditorOptions, 'prefix'> {
+export interface SavedWords {
+  notes: string[];
+  // Anything else goes to the page as it is, beside the new view. `ok`, `view` and `notes` are taken.
+  [extra: string]: unknown;
+}
+
+// `body` is what the page sent, not checked yet; see SaveRequest in script-types.ts.
+export type SaveWords = (body: unknown) => Promise<SavedWords | Refusal>;
+
+export interface ScriptServerOptions extends Omit<FolderEditorOptions, 'prefix' | 'save'> {
   // 0 takes any free port.
   port: number;
 }
@@ -116,6 +127,10 @@ function sendReply(response: ServerResponse, reply: { ok: true } | Refusal): voi
 
 const BUSY = refusal('busy', ['The editor is still working on something else. Wait for it to end, then try again. Nothing was done.']);
 
+function isRefusal(done: SavedWords | Refusal): done is Refusal {
+  return done.ok === false;
+}
+
 function reportCrash(terminal: CliIo, error: unknown): void {
   const detail = error instanceof Error ? (error.stack ?? error.message) : String(error);
   terminal.stderr.write(`${detail.split('\n').map(printableSentence).join('\n')}\n`);
@@ -132,6 +147,8 @@ export async function openFolderEditor(options: FolderEditorOptions): Promise<Fo
   const jobFiles = createJobFileList(folder, options.prefix);
   const html = await loadEditorHtml(token, options.prefix);
   const voiceSetup: VoiceSetup = { hasKey: (options.voice.elevenLabsApiKey ?? '') !== '', freeDrivers: options.hasSay ? ['say', 'silence'] : ['silence'] };
+
+  const save: SaveWords = options.save ?? ((body) => saveNarration(folder, body));
 
   // Why the editor is ending, once it is. The program's own signal handler belongs to whoever
   // started the server, so the voice command hears of a signal through these two. A run that starts
@@ -181,9 +198,14 @@ export async function openFolderEditor(options: FolderEditorOptions): Promise<Fo
     return { ok: true, view: read.view, notes: notes.map(forPage) };
   }
 
-  async function changePlan(change: () => Promise<{ notes: string[] } | Refusal>): Promise<ViewReply> {
+  async function changePlan(change: () => Promise<SavedWords | Refusal>): Promise<ViewReply> {
     const done = await change();
-    return 'ok' in done ? { ...done, messages: done.messages.map(forPage) } : currentView(done.notes);
+    if (isRefusal(done)) {
+      return { ...done, messages: done.messages.map(forPage) };
+    }
+    const { notes, ...extra } = done;
+    const reply = await currentView(notes);
+    return reply.ok ? { ...extra, ...reply } : reply;
   }
 
   // Starts the run and answers at once: it can last minutes, and a browser gives up on a request
@@ -216,7 +238,7 @@ export async function openFolderEditor(options: FolderEditorOptions): Promise<Fo
 
   type ChangeReply = { ok: true } | Refusal;
   const changes: ReadonlyMap<string, (body: unknown) => Promise<ChangeReply>> = new Map([
-    ['/api/save', (body: unknown) => changePlan(() => saveNarration(folder, body))],
+    ['/api/save', (body: unknown) => changePlan(() => save(body))],
     ['/api/check', (body: unknown) => changePlan(() => checkNarration(folder, body))],
     ['/api/voice/preview', (body: unknown) => previewPaidVoice(voiceContext, body)],
     ['/api/voice/send', (body: unknown) => startVoiceRun(() => preparePaidVoice(voiceContext, body))],

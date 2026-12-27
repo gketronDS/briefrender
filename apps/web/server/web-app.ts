@@ -11,7 +11,7 @@ import type { FirstVideoAdvice, ProjectListReply } from './list-types.ts';
 import { ProjectStoreProblem } from './project-store.ts';
 import type { OpenProject, ProjectStore } from './project-store.ts';
 
-export interface WebAppOptions extends Omit<FolderEditorOptions, 'folder' | 'prefix'> {
+export interface WebAppOptions extends Omit<FolderEditorOptions, 'folder' | 'prefix' | 'save'> {
   store: ProjectStore;
   firstVideo: FirstVideoAdvice;
   // 0 takes any free port.
