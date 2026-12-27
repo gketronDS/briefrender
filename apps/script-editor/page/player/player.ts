@@ -1,0 +1,155 @@
+// The section "Video": plays what `render` would make now, from the manifest and the job's own
+// pictures and clips, without making a video file. playback.ts decides what is shown and heard;
+// this file joins it to the page.
+import type { RenderManifest } from '../../../../packages/contracts/src/render-manifest.ts';
+import type { PlayerReply, PlayerVideo } from '../../script-types.ts';
+import { makeElement, showLines } from '../make-element.ts';
+import { readPlayer } from '../server-calls.ts';
+import { paintFrame } from './frame-painter.ts';
+import { askForNewest } from './newest-answer.ts';
+import type { PlaybackState } from './playback-parts.ts';
+import { makePlayback } from './playback.ts';
+import { placeText, sceneIndexAt } from './player-clock.ts';
+import { makePlayerElements } from './player-elements.ts';
+import { loadSceneMedia } from './scene-media.ts';
+import { makeWebSound } from './web-sound.ts';
+
+export interface Player {
+  // Asks for the video again. Called whenever the plan or the audio may have changed.
+  refresh(): void;
+  showUnsavedText(hasUnsavedText: boolean): void;
+}
+
+const MAX_SHOWN_REASONS = 5;
+// A hidden tab draws no pictures, but the sound of the next scenes must still be started.
+const HIDDEN_TICK_MS = 500;
+
+// Only when it changed, so that a screen reader does not say the same again.
+function setText(element: HTMLElement, text: string): void {
+  if (element.textContent !== text) {
+    element.textContent = text;
+  }
+}
+
+function firstReasons(reasons: string[]): string[] {
+  const left = reasons.length - MAX_SHOWN_REASONS;
+  return left > 0 ? [...reasons.slice(0, MAX_SHOWN_REASONS), `and ${left} more`] : reasons;
+}
+
+export function makePlayer(): Player {
+  const parts = makePlayerElements();
+  const { canvas, slider } = parts;
+  const context = canvas.getContext('2d', { alpha: false });
+  if (context === null) {
+    throw new Error('this browser gives no canvas to draw on');
+  }
+  const playback = makePlayback({
+    sound: makeWebSound(),
+    loadScene: loadSceneMedia,
+    drawFrame: (manifest, frame, slide: HTMLCanvasElement) => paintFrame(context, manifest, frame, slide),
+    clearFrame: () => context.clearRect(0, 0, canvas.width, canvas.height),
+    onChange: () => showState(playback.state()),
+  });
+  let isFollowing = false;
+
+  // Follows the clock for as long as it plays.
+  function follow(): void {
+    if (isFollowing) {
+      return;
+    }
+    isFollowing = true;
+    const hiddenTicks = setInterval(playback.tick, HIDDEN_TICK_MS);
+    const onPicture = () => {
+      playback.tick();
+      if (playback.state().isPlaying) {
+        requestAnimationFrame(onPicture);
+      } else {
+        isFollowing = false;
+        clearInterval(hiddenTicks);
+      }
+    };
+    requestAnimationFrame(onPicture);
+  }
+
+  function showState(state: PlaybackState): void {
+    parts.stage.hidden = state.video === null;
+    if (state.video === null) {
+      return;
+    }
+    const { manifest } = state.video;
+    const text = placeText(manifest, state.frame);
+    slider.max = String(manifest.total_frames - 1);
+    slider.value = String(state.frame);
+    if (slider.getAttribute('aria-valuetext') !== text) {
+      slider.setAttribute('aria-valuetext', text);
+    }
+    setText(parts.place, text);
+    setText(parts.playButton, state.isPlaying ? 'Pause' : 'Play');
+    // Not `disabled`: the button would lose the focus of a person who uses the keyboard.
+    const isLastScene = sceneIndexAt(manifest, state.frame) === manifest.scenes.length - 1;
+    parts.nextButton.setAttribute('aria-disabled', String(isLastScene));
+    parts.previousButton.setAttribute('aria-disabled', String(state.frame === 0));
+    setText(parts.status, state.problem ?? (state.isLoading ? 'Loading…' : (state.soundProblem ?? '')));
+    if (state.isPlaying) {
+      follow();
+    }
+  }
+
+  function showNotice(sentence: string, reasons: string[], ending: string): void {
+    const list = makeElement('ul');
+    showLines(list, firstReasons(reasons));
+    list.hidden = reasons.length === 0;
+    const last = makeElement('p', '', ending);
+    last.hidden = ending === '';
+    parts.notice.replaceChildren(makeElement('p', '', sentence), list, last);
+    parts.notice.hidden = false;
+  }
+
+  function showSoundNotice(video: PlayerVideo): void {
+    if (video.silentBecause !== null) {
+      showNotice(
+        'This plays without sound and with the planned lengths, because the audio cannot be used:',
+        video.silentBecause,
+        'The render command refuses to make the video until the voice is made again, or until it is told --no-voice.',
+      );
+    } else if (video.manifest.audio_track === undefined) {
+      showNotice('There is no audio yet, so this plays without sound and with the planned lengths. So does the video.', [], '');
+    } else {
+      parts.notice.hidden = true;
+    }
+  }
+
+  const refresh = askForNewest<PlayerReply>(readPlayer, (reply) => {
+    playback.setVideo(reply.ok ? reply.video : null);
+    showLines(parts.captionNotes, reply.ok ? reply.video.captionNotes : []);
+    parts.captionNotes.hidden = parts.captionNotes.childElementCount === 0;
+    if (reply.ok) {
+      showSoundNotice(reply.video);
+    } else {
+      showNotice('There is no video to show, because the render command would refuse to make it:', reply.messages, '');
+    }
+  });
+
+  function sceneStart(manifest: RenderManifest, step: -1 | 1): number | null {
+    const sceneIndex = sceneIndexAt(manifest, playback.state().frame) + step;
+    return manifest.scenes[Math.max(sceneIndex, 0)]?.first_frame ?? null;
+  }
+
+  function goToScene(step: -1 | 1): void {
+    const { video } = playback.state();
+    const frame = video === null ? null : sceneStart(video.manifest, step);
+    if (frame !== null) {
+      playback.seek(frame);
+    }
+  }
+
+  parts.playButton.addEventListener('click', () => (playback.state().isPlaying ? playback.pause() : playback.play()));
+  parts.previousButton.addEventListener('click', () => goToScene(-1));
+  parts.nextButton.addEventListener('click', () => goToScene(1));
+  slider.addEventListener('input', () => playback.seek(Number(slider.value)));
+
+  return {
+    refresh: () => void refresh(),
+    showUnsavedText: (hasUnsavedText) => (parts.unsavedNote.hidden = !hasUnsavedText),
+  };
+}
