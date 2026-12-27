@@ -9,6 +9,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { printableSentence } from '../../packages/contracts/src/printable-text.ts';
 import type { CliIo } from '../cli/src/cli.ts';
+import type { OutcomeTracking } from '../cli/src/outcome-recording.ts';
 import type { InterruptSignal } from '../cli/src/plan-command.ts';
 import { fileSystemError } from '../cli/src/plan-files.ts';
 import type { VoiceTools } from '../cli/src/voice-command.ts';
@@ -31,6 +32,8 @@ export interface ScriptServerOptions {
   port: number;
   voice: Omit<VoiceEnvironment, 'onInterrupt' | 'onPreview'>;
   terminal: CliIo;
+  // Left out, nothing is recorded.
+  tracking?: OutcomeTracking;
   // The programs a test replaces.
   tools?: VoiceTools;
   // Whether this computer has the `say` program of macOS.
@@ -117,7 +120,7 @@ export async function startScriptServer(options: ScriptServerOptions): Promise<S
   }
   // For the scenes the page was last told about.
   let forPage = sentencesForPage([]);
-  const voiceContext: VoiceContext = { folder, environment: { ...options.voice, onInterrupt }, tools: options.tools, terminal: options.terminal, forPage: (line) => forPage(line), latestPreview: null };
+  const voiceContext: VoiceContext = { folder, environment: { ...options.voice, onInterrupt }, tools: options.tools, tracking: options.tracking, terminal: options.terminal, forPage: (line) => forPage(line), latestPreview: null };
 
   // The work that is going on, or null. It is set before anything is awaited, so of two requests
   // that arrive together only one gets to work: a double click cannot send twice.
@@ -125,6 +128,8 @@ export async function startScriptServer(options: ScriptServerOptions): Promise<S
   let latestVoiceRun: VoiceRunView = { state: 'none' };
   // Of the voice run that is going on, for close().
   let runningExitCode: Promise<number> | null = null;
+  // Ends when the traces of all voice runs so far were sent. close() waits for it; the page does not.
+  let tracesSent: Promise<unknown> = Promise.resolve();
 
   async function alone<Result>(work: () => Promise<Result>): Promise<Result | Refusal> {
     if (currentWork !== null || endedBy !== null) {
@@ -165,8 +170,9 @@ export async function startScriptServer(options: ScriptServerOptions): Promise<S
     }
     latestVoiceRun = { state: 'running' };
     const finished = prepared.run().then(
-      ({ exitCode, view }) => {
+      ({ exitCode, view, traceSent }) => {
         latestVoiceRun = view;
+        tracesSent = Promise.all([tracesSent, traceSent]);
         return exitCode;
       },
       (error: unknown) => {
@@ -294,6 +300,7 @@ export async function startScriptServer(options: ScriptServerOptions): Promise<S
       await new Promise((resolve) => setImmediate(resolve));
     }
     httpServer.closeAllConnections();
+    await tracesSent;
     return exitCode;
   }
   return { status: 'listening', server: { address: `http://127.0.0.1:${port}/`, close } };

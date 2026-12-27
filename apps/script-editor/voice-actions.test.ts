@@ -9,6 +9,7 @@ import { runCli } from '../cli/src/cli.ts';
 import { FAKE_KEY, fakeElevenLabs, neverAnswers, speechReply, toneMp3 } from '../media-executor/src/testing/fake-elevenlabs.ts';
 import type { RecordedRequest } from '../media-executor/src/testing/fake-elevenlabs.ts';
 import { writeMarkerJob } from '../media-executor/src/testing/marker-job.ts';
+import { MemoryTraceExporter } from '../orchestrator/gateway/testing/memory-trace-exporter.ts';
 import type { ScriptView, VoiceRunView } from './script-types.ts';
 import { openEditor, saveBody } from './testing/editor-client.ts';
 import type { EditorClient } from './testing/editor-client.ts';
@@ -253,4 +254,95 @@ test('a broken voice.json is said, and does not hide the page', async (t) => {
   assert.match(view.voiceFileProblem ?? '', /not valid JSON/);
   assert.equal(view.scenes[0]?.audio.state, 'none');
   assert.equal(await runCli(['voice', folder, '--driver', 'silence'], { stdout: { write: () => true }, stderr: { write: () => true } }), 0);
+});
+
+// ── What a paid run adds to the trace ────────────────────────────────────────
+
+const TRACKED = { HOME: scratch, LANGFUSE_PUBLIC_KEY: 'public-not-real', LANGFUSE_SECRET_KEY: 'secret-not-real' };
+
+async function sendPaid(editor: EditorClient): Promise<Extract<VoiceRunView, { state: 'finished' }>> {
+  const { choice, reply } = await preview(editor);
+  assert.equal((await editor.change('/api/voice/send', { ...choice, digest: reply.digest })).status, 200);
+  return finishedRun(editor);
+}
+
+// Keeps every batch waiting until the test lets it go, like a slow tracking server.
+class HeldExporter extends MemoryTraceExporter {
+  #waiting: (() => void)[] = [];
+
+  override export(...[spans, done]: Parameters<MemoryTraceExporter['export']>): void {
+    this.#waiting.push(() => super.export(spans, done));
+  }
+
+  get heldCount(): number {
+    return this.#waiting.length;
+  }
+
+  release(): void {
+    this.#waiting.splice(0).forEach((exportNow) => exportNow());
+  }
+}
+
+test('each paid run is sent when it finishes, without holding up the page or the next run', async (t) => {
+  const traceExporter = new HeldExporter();
+  let requestCount = 0;
+  const service = fakeElevenLabs((request) => {
+    requestCount += 1;
+    return requestCount === 2 ? new Response('', { status: 500 }) : goodReply(request);
+  });
+  const editor = await openEditor(t, await freshJob(), { voice: { elevenLabsApiKey: FAKE_KEY, fetch: service.fetch }, tracking: { env: TRACKED, traceExporter } });
+  // The first run fails halfway; the second sends the rest while the first is still being delivered.
+  assert.equal((await sendPaid(editor)).succeeded, false);
+  assert.equal((await sendPaid(editor)).succeeded, true);
+  while (traceExporter.heldCount < 2) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+
+  // Ending the editor waits for both.
+  let hasClosed = false;
+  const closing = editor.server.close('SIGINT').then((exitCode) => {
+    hasClosed = true;
+    return exitCode;
+  });
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(hasClosed, false);
+  traceExporter.release();
+  assert.equal(await closing, 0);
+
+  const spans = traceExporter.getFinishedSpans();
+  const runs = spans.filter((span) => span.name === 'briefrender.voice');
+  const requestCounts = runs.map((run) => spans.filter((span) => span.parentSpanContext?.spanId === run.spanContext().spanId).length);
+  assert.deepEqual([runs.length, requestCounts, spans.length], [2, [2, 1], 5]);
+  assert.doesNotMatch(editor.terminal(), /could not be/);
+});
+
+test('a run that Ctrl-C ends together with the editor is still recorded', async (t) => {
+  const traceExporter = new MemoryTraceExporter();
+  let ending: Promise<number> | undefined;
+  let editor: EditorClient;
+  const service = fakeElevenLabs((request) => {
+    ending = editor.server.close('SIGINT');
+    return goodReply(request);
+  });
+  editor = await openEditor(t, await freshJob(), { voice: { elevenLabsApiKey: FAKE_KEY, fetch: service.fetch }, tracking: { env: TRACKED, traceExporter } });
+  const { choice, reply } = await preview(editor);
+  await editor.change('/api/voice/send', { ...choice, digest: reply.digest });
+  while (ending === undefined) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.equal(await ending, 130);
+  assert.deepEqual(traceExporter.getFinishedSpans().map((span) => span.name).sort(), ['briefrender.voice', 'briefrender.voice_request']);
+});
+
+test('a preview, a free voice, a check and a save are not recorded', async (t) => {
+  const traceExporter = new MemoryTraceExporter();
+  const editor = await openEditor(t, await freshJob(), { voice: { elevenLabsApiKey: FAKE_KEY }, tracking: { env: TRACKED, traceExporter } });
+  const { choice } = await preview(editor);
+  await editor.change('/api/voice/free', { base_fingerprint: choice.base_fingerprint, driver: 'silence' });
+  await finishedRun(editor);
+  const view = await editor.view();
+  await editor.change('/api/check', { base_revision: view.revision, base_fingerprint: view.fingerprint });
+  assert.equal((await editor.change('/api/save', saveBody(await editor.view(), { scn_01: 'Other words.' }))).status, 200);
+  await editor.server.close('SIGINT');
+  assert.equal(traceExporter.getFinishedSpans().length, 0);
 });

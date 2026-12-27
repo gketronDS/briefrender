@@ -2,8 +2,10 @@
 // run stays in force: the folder's lock, an approval that works once, recordings that are kept.
 // Nothing about sending or approving is decided here.
 import { z } from 'zod';
+import { flushTracing } from '../orchestrator/gateway/langfuse-setup.ts';
 import { dollarsRoundedUp } from '../orchestrator/gateway/usage-ledger.ts';
 import type { CliIo } from '../cli/src/cli.ts';
+import type { OutcomeTracking } from '../cli/src/outcome-recording.ts';
 import { ELEVENLABS_VOICE_ID, runVoiceCommand } from '../cli/src/voice-command.ts';
 import type { VoiceTools } from '../cli/src/voice-command.ts';
 import type { ShownPreview, VoiceEnvironment } from '../cli/src/voice-elevenlabs.ts';
@@ -21,6 +23,8 @@ export interface VoiceContext {
   folder: string;
   environment: VoiceEnvironment;
   tools: VoiceTools | undefined;
+  // For what a paid run cost. Nothing else about the page is recorded.
+  tracking: OutcomeTracking | undefined;
   // Where the command's own lines also go while it makes audio, so they are not lost with the page.
   terminal: CliIo;
   // Puts a line of the command in the page's words.
@@ -32,6 +36,8 @@ export interface VoiceContext {
 export interface FinishedRun {
   exitCode: number;
   view: VoiceRunView;
+  // Ends when what the run recorded was sent, or could not be. Never rejects.
+  traceSent: Promise<void>;
 }
 
 // A voice run that may start: every check that can be made at once has passed.
@@ -54,8 +60,8 @@ async function runCommand(context: VoiceContext, options: string[], io: { repeat
       }
     },
   });
-  const { terminal, tools, folder } = context;
-  const exitCode = await runVoiceCommand([folder, ...options], { stdout: collect(terminal.stdout), stderr: collect(terminal.stderr) }, { environment, tools });
+  const { terminal, tools, folder, tracking } = context;
+  const exitCode = await runVoiceCommand([folder, ...options], { stdout: collect(terminal.stdout), stderr: collect(terminal.stderr) }, { environment, tools, tracking });
   const lines = printed.split('\n').filter((line) => line !== '');
   return { exitCode, lines: lines.map(context.forPage) };
 }
@@ -94,9 +100,20 @@ function readyRun(context: VoiceContext, options: string[]): ReadyRun {
   return {
     run: async () => {
       const { exitCode, lines } = await runCommand(context, options, { repeatOnTerminal: true });
-      return { exitCode, view: { state: 'finished', succeeded: exitCode === 0, lines } };
+      // Not waited for: a tracking server that does not answer must not hold up the page. A later
+      // run starts a trace of its own, so the two do not mix.
+      const traceSent = sendTrace(context.terminal);
+      return { exitCode, view: { state: 'finished', succeeded: exitCode === 0, lines }, traceSent };
     },
   };
+}
+
+// The command line does this at its end, but the editor may stay open for days.
+async function sendTrace(terminal: CliIo): Promise<void> {
+  const problem = await flushTracing();
+  if (problem !== null) {
+    terminal.stderr.write(`${problem}\n`);
+  }
 }
 
 export async function preparePaidVoice(context: VoiceContext, body: unknown): Promise<ReadyRun | Refusal> {

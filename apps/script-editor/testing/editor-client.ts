@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { request as httpRequest } from 'node:http';
 import type { TestContext } from 'node:test';
+import type { OutcomeTracking } from '../../cli/src/outcome-recording.ts';
 import type { VoiceTools } from '../../cli/src/voice-command.ts';
 import type { VoiceEnvironment } from '../../cli/src/voice-elevenlabs.ts';
 import type { ScriptView, ViewReply } from '../script-types.ts';
@@ -35,6 +36,7 @@ export interface EditorOptions {
   voice?: Partial<VoiceEnvironment>;
   tools?: VoiceTools;
   hasSay?: boolean;
+  tracking?: OutcomeTracking;
 }
 
 export async function openEditor(t: TestContext, folder: string, options: EditorOptions = {}): Promise<EditorClient> {
@@ -45,6 +47,7 @@ export async function openEditor(t: TestContext, folder: string, options: Editor
     port: 0,
     voice: { elevenLabsApiKey: undefined, fetch: NO_NETWORK, ...options.voice },
     tools: options.tools,
+    tracking: options.tracking,
     hasSay: options.hasSay ?? false,
     terminal: { stdout: stream, stderr: stream },
   });
