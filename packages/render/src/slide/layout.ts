@@ -8,6 +8,7 @@
 // Nothing here reaches below 80 % of the slide's height: the video draws captions there.
 import type { BriefPoint, BriefSlide } from '../../../contracts/src/brief.ts';
 import type { DrawnChart } from '../../../contracts/src/drawn-deck.ts';
+import type { TextRoom } from './document-text.ts';
 import { breakLines, CODE_FONT_FAMILY, findFace } from './text-fit.ts';
 import type { FontFace, FontStyle } from './text-fit.ts';
 
@@ -41,6 +42,8 @@ export const TEXT_STYLES = {
   heading: { ...BOLD, sizePt: 36, color: 'text' },
   subtitle: { ...REGULAR, sizePt: 24, color: 'muted' },
   point: { ...REGULAR, sizePt: 28, color: 'text' },
+  // Running text of a document, such as a notebook's. A brief has none.
+  body: { ...REGULAR, sizePt: 20, color: 'text' },
 } as const satisfies Record<string, TextStyle>;
 
 export type TextRole = keyof typeof TEXT_STYLES;
@@ -120,8 +123,23 @@ function headingElements(heading: string, kicker: string | undefined): PlacedEle
   return [{ role: 'kicker', box: KICKER_BOX, text: kicker, factIds: [] }, headingElement];
 }
 
+// Not a brief's: a heading with running text below it, for a document.
+export function layOutText(heading: string, text: string): PlacedElement[] {
+  return [...headingElements(heading, undefined), { role: 'body', box: FIGURE_BOX, text, factIds: [] }];
+}
+
 const TITLE_TOP = 142;
 const TITLE_MAX_LINES = 3;
+
+// How much text fits, for a text that has to be cut or spread before it is laid out.
+export function roomFor(role: 'title' | 'heading' | 'body', fontFamily: string): TextRoom {
+  const style = TEXT_STYLES[role];
+  const face = faceOf(style, fontFamily);
+  const lineHeight = face.lineHeightEm * style.sizePt;
+  const box = role === 'heading' ? HEADING_BOX : FIGURE_BOX;
+  const maxLines = role === 'title' ? TITLE_MAX_LINES : Math.floor(box.height / lineHeight);
+  return { measure: { face, sizePt: style.sizePt, widthPt: box.width }, maxLines };
+}
 
 // The title's box is as tall as its lines, so the subtitle follows it closely.
 function titleElements(title: string, kicker: string | undefined, subtitle: string | undefined, fontFamily: string): PlacedElement[] {

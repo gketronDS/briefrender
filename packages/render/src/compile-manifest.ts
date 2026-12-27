@@ -12,6 +12,7 @@ import type { SceneCue } from './captions.ts';
 import { manifestFontPin, textWidthEm, uncoveredCharacters } from './font-metrics.ts';
 import type { FontMetrics } from './font-metrics.ts';
 import { fitPictureRect, slideBoxToFrame } from './picture-fit.ts';
+import { CONTENT_BOTTOM, SLIDE_HEIGHT_PT } from './slide/layout.ts';
 import * as issues from './render-issues.ts';
 import type { RenderIssue } from './render-issues.ts';
 import { drawingFonts, drawScene, isDrawnUnit, usableBrand } from './scene-drawing.ts';
@@ -158,6 +159,12 @@ function checkSceneIds(plan: VideoPlan): RenderIssue[] {
   return [...repeatedIds].map((sceneId) => issues.duplicateSceneId(sceneId));
 }
 
+// A notebook's chart has its axis at the bottom edge, where the captions are drawn, so it is
+// fitted above them. Slides and pages keep the whole frame.
+function pictureHeightShare(unit: SourceUnit): number {
+  return unit.kind === 'cell' ? CONTENT_BOTTOM / SLIDE_HEIGHT_PT : 1;
+}
+
 // Stage 3a: the scene's picture, from its deck unit's background (D6: no stand-in).
 function resolvePicture(scene: Scene, unit: SourceUnit, input: CompileInput, found: RenderIssue[]): Visual | null {
   const background = unit.background;
@@ -179,7 +186,7 @@ function resolvePicture(scene: Scene, unit: SourceUnit, input: CompileInput, fou
     return null;
   }
   const picture = { path, sha256: background.sha256, width_px: size.width, height_px: size.height };
-  return { shown: { picture }, pictureRect: fitPictureRect(size.width, size.height), faces: new Set() };
+  return { shown: { picture }, pictureRect: fitPictureRect(size.width, size.height, pictureHeightShare(unit)), faces: new Set() };
 }
 
 const WHOLE_FRAME: Rect = { x: 0, y: 0, w: 1, h: 1 };

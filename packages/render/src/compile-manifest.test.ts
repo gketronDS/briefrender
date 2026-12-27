@@ -131,6 +131,16 @@ test('a 4:3 slide is fitted and its boxes are mapped before the viewport', () =>
   assert.ok(Math.abs(target.y - 0.5) < 1e-12);
 });
 
+test('the picture of a notebook cell stays above the captions', () => {
+  const deck = structuredClone(charts.deck);
+  deck.units = deck.units.map((unit, index) => (index === 0 ? { ...unit, kind: 'cell' } : unit));
+  const manifest = readyManifest(compile({ ...charts, deck }));
+  const [cell, slide] = manifest.scenes;
+  assert.ok(cell !== undefined && slide !== undefined);
+  assert.ok(cell.picture_rect.y + cell.picture_rect.h <= 0.8);
+  assert.deepStrictEqual(slide.picture_rect, { x: 0, y: 0, w: 1, h: 1 });
+});
+
 test('a scene with no usable duration is refused', () => {
   for (const duration of [0, -1]) {
     const issue = onlyIssue(compile({ ...charts, plan: planWithScene(charts.plan, 0, { duration }) }));
