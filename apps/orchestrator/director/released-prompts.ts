@@ -17,4 +17,7 @@ export const RELEASED_PROMPTS: readonly ReleasedPrompt[] = [
   { id: 'story.select', version: '1', sha256: '370de3c4309587a49a8b999eb0d9c413c88ac5bdf17ddb350171cf7b1e900fae' },
   { id: 'story.propose', version: '1', sha256: 'b36b3ea37bc03497b9406409444acdb107228b80db65099e2df634055bf1bdac' },
   { id: 'story.check', version: '1', sha256: '4b3b71b70f98dea8c4ab89c32bfb52fd9b3ac691d6608e3b5cd5a5ca7aaea3fb' },
+  // With words for the viewer, sent only when the deck names one.
+  { id: 'plan.outline', version: '1.1.0', sha256: '30cf9801ce71522eeed95e2e168f284a1290ee129ca01ac884b2b55f776621cf' },
+  { id: 'plan.narration', version: '1.1.0', sha256: 'c8c26104c606f9dcf1137392436ccd716d41486c2b3f9d4855ded6d4b3934ad4' },
 ];

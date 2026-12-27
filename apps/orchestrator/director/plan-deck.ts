@@ -2,12 +2,14 @@
 // order (aacc dev@6b93724: annotate_deck, then plan_deck), each a plain function that takes
 // the gateway as an argument.
 import type { Deck } from '../../../packages/contracts/src/deck.ts';
+import { readDeckViewer } from '../../../packages/contracts/src/drawn-deck.ts';
 import type { VideoPlan } from '../../../packages/contracts/src/video-plan.ts';
 import type { ModelGateway } from '../gateway/model-gateway.ts';
 import { annotateDeck } from './annotate.ts';
 import { assembleVideoPlan } from './assemble.ts';
 import { checkNarrationConcurrency, narrateScenes } from './narrate.ts';
 import { normalizeSceneGroups, requestOutline } from './outline.ts';
+import { PlanError } from './plan-errors.ts';
 import type { PlanSettings } from './plan-settings.ts';
 import { assertPromptSafeDeck } from './prompt-safety.ts';
 
@@ -16,6 +18,9 @@ import { assertPromptSafeDeck } from './prompt-safety.ts';
 export function checkPlanInputs(deck: Deck, settings: PlanSettings): void {
   checkNarrationConcurrency(settings.narrationConcurrency);
   assertPromptSafeDeck(deck);
+  if (readDeckViewer(deck).isUnreadable) {
+    throw new PlanError('invalid_deck', 'The viewer in deck.json cannot be read: it needs an audience (client, public or executive) and an outcome of at most 200 characters.');
+  }
 }
 
 export async function planDeck(deck: Deck, gateway: ModelGateway, settings: PlanSettings): Promise<VideoPlan> {
