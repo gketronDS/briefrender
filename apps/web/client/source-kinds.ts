@@ -26,6 +26,10 @@ export function allKinds(): string {
   return SOURCE_KINDS.map(({ label, extension }) => `${label} (${extension})`).join(' or ');
 }
 
+export function allKindsWithSizes(): string {
+  return SOURCE_KINDS.map(({ label, extension, maxBytes }) => `${label} (${extension}, up to ${megabytes(maxBytes)})`).join(' or ');
+}
+
 export function tooLargeSentence(kind: SourceKind): string {
   return `This file is too large: ${kind.label} may have up to ${megabytes(kind.maxBytes)}.`;
 }
