@@ -49,7 +49,7 @@ function makeTake(scene: SceneView, take: TakeView, actions: TakeActions): HTMLE
   });
   const buttons = makeElement('div', 'take-buttons');
   buttons.append(...useChoices(scene, take).map((choice) => makeUseButton(scene, take, choice, actions)));
-  item.append(description, ...player.elements, buttons);
+  item.append(description, player.root, buttons);
   return item;
 }
 

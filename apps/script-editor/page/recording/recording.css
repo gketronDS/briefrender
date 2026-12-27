@@ -191,8 +191,10 @@
 }
 
 /* A take with a face, played. It is no mirror: this is how others see it. */
-.take-picture { display: block; width: 9rem; height: 9rem; object-fit: cover; margin-bottom: 0.3rem; border-radius: 0.3rem; background: var(--neutral-back); }
-.recorder-result .take-picture { margin-inline: auto; }
+/* The sound stands beside the picture, or below it where there is no room. */
+.take-player { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 0.6rem; margin-bottom: 0.3rem; }
+.take-player audio { flex: 1 1 13rem; width: auto; min-width: 0; margin: 0; }
+.take-picture { width: 7rem; height: 7rem; object-fit: cover; border-radius: 0.3rem; background: var(--neutral-back); }
 .take-buttons { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 .recorder progress { width: 10rem; accent-color: var(--accent); }
 

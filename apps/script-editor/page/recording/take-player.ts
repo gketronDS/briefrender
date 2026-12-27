@@ -10,8 +10,7 @@ export interface PlayableTake {
 }
 
 export interface TakePlayer {
-  // The parts in the order in which they are shown.
-  elements: HTMLElement[];
+  root: HTMLElement;
   sound: HTMLAudioElement;
 }
 
@@ -68,5 +67,10 @@ export function makeTakePlayer({ number, url, videoUrl }: PlayableTake): TakePla
   sound.preload = 'none';
   sound.setAttribute('aria-label', `Take ${number}`);
   sound.src = url;
-  return { elements: videoUrl === null ? [sound] : [makePicture(sound, videoUrl), sound], sound };
+  const root = makeElement('div', 'take-player');
+  if (videoUrl !== null) {
+    root.append(makePicture(sound, videoUrl));
+  }
+  root.append(sound);
+  return { root, sound };
 }

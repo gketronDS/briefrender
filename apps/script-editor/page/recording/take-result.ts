@@ -110,8 +110,7 @@ export function makeTakeResult(actions: TakeResultActions): TakeResult {
       return;
     }
     if (saved.url !== null) {
-      const { elements } = makeTakePlayer({ number: saved.number, url: saved.url, videoUrl: saved.videoUrl });
-      rest.append(...elements);
+      rest.append(makeTakePlayer({ number: saved.number, url: saved.url, videoUrl: saved.videoUrl }).root);
     }
     const useIt = makeActionButton('Use this take', actions.useSaved);
     useIt.hidden = use === 'used' || !saved.isForTheseWords;
