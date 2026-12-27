@@ -10,13 +10,12 @@ This is the first step of a new video when you have something to explain. It wor
 
 | You give | You get |
 | --- | --- |
+| A link to a public GitHub repository, or to a folder in one | `source.json`, as with [`read`](reading-a-repository.md) |
 | A link to a file in a public GitHub repository, also through nbviewer or Colab | the same as for that file |
 | A link to a folder of notebooks on GitHub | a list, to choose one from |
 | A link to a public web page | `source.json` |
 | A Word (`.docx`), Markdown, plain text or saved HTML file | `source.json` |
 | A PowerPoint deck, a PDF or a Jupyter notebook | `deck.json` and its pictures, as with `decompose` |
-
-A link to a whole repository is recognised, but the reader that explains one is not joined yet, so it is refused with a sentence that says so.
 
 `source.json` holds the source's own words in passages, each with the headings above it and the place it came from. Its format is in `packages/contracts/src/source-material.ts`. What could not be read, such as pictures or footnotes, is listed under `gaps` and printed. A limit that cuts a long document is listed there too.
 
@@ -42,7 +41,7 @@ What comes back is read as text. No script in it runs, and nothing it names is f
 
 ## Limits
 
-- GitHub lets one computer list 60 folders an hour without an account. Single files do not count.
+- GitHub answers one computer 60 times an hour without an account. Listing a folder takes one of these; explaining a repository takes many, so only a few repositories an hour can be read. Links to single files do not count.
 - Raised signs are written on the line: 10⁶ becomes `10^6`, so that it is never taken for 106. Footnote marks are dropped.
 - The numbers of steps are kept from web pages and Markdown. Word computes them when it shows a file, so from Word each step has a bullet.
 - When a page holds the same long words twice, one of them is left out and listed under `gaps`.

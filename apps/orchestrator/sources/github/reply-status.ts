@@ -8,6 +8,7 @@ import {
   blockedForNow,
   githubUnavailable,
   notProcessed,
+  repositoryEmpty,
   repositoryMoved,
   tokenRejected,
   unexpectedStatus,
@@ -51,6 +52,7 @@ export function refusalForStatus(response: Response, context: RequestContext): G
   if (status >= 300 && status < 400) return repositoryMoved(context.repository);
   if (status === 401) return tokenRejected();
   if (status === 404) return context.notFound;
+  if (status === 409) return repositoryEmpty(context.repository);
   if (status === 422) return notProcessed();
   if (status === 403 || status === 429) return limitRefusal(response, context);
   if (status >= 500) return githubUnavailable(status);

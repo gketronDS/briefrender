@@ -20,6 +20,7 @@ import { writeFileAtomically } from '../../media-executor/src/job-files.ts';
 import { sniffDeckFormat } from '../../media-executor/src/sniff.ts';
 import type { DeckFormat } from '../../media-executor/src/sniff.ts';
 import { GitHubError } from '../../orchestrator/sources/github/github-errors.ts';
+import { readRepository } from '../../orchestrator/sources/github/read-repository.ts';
 import { IntakeError } from '../../orchestrator/sources/intake/intake-error.ts';
 import type { IntakeErrorCode } from '../../orchestrator/sources/intake/intake-error.ts';
 import { openLink } from '../../orchestrator/sources/intake/open-link.ts';
@@ -45,14 +46,8 @@ export interface TakeInOptions {
   now?: () => Date;
   // For tests, which reach no network.
   safeFetch?: SafeFetch;
-  readRepository?: ReadRepository;
+  readRepository?: typeof readRepository;
 }
-
-// Gathers the passages that explain a repository.
-export type ReadRepository = (
-  repository: Omit<RepositoryToRead, 'kind'>,
-  options: { fetch: typeof fetch; token: null; now: () => Date },
-) => Promise<SourceMaterial>;
 
 export interface TakenIn {
   status: 'ready';
@@ -90,6 +85,9 @@ export async function takeIn(input: IntakeInput, options: TakeInOptions): Promis
         return await readFileGiven(opened, options);
     }
   } catch (error) {
+    if (options.signal?.aborted) {
+      return { status: 'refused', code: 'stopped', message: 'Opening the link was stopped.' };
+    }
     if (error instanceof IntakeError) {
       return { status: 'refused', code: error.code, message: error.message };
     }
@@ -100,14 +98,20 @@ export async function takeIn(input: IntakeInput, options: TakeInOptions): Promis
   }
 }
 
-async function readRepositoryGiven(repository: RepositoryToRead, options: TakeInOptions): Promise<IntakeResult> {
-  if (options.readRepository === undefined) {
-    throw new IntakeError('link_not_supported', 'A whole repository cannot be explained yet. Use the link of one file in it, such as its README.');
+// The repository reader takes no signal, so each of its requests ends with the user's instead.
+function stoppable({ fetch: send, signal: stop }: TakeInOptions): typeof fetch {
+  if (stop === undefined) {
+    return send;
   }
+  return (address, init) => send(address, { ...init, signal: init?.signal ? AbortSignal.any([init.signal, stop]) : stop });
+}
+
+async function readRepositoryGiven(repository: RepositoryToRead, options: TakeInOptions): Promise<IntakeResult> {
   options.onProgress?.('Reading the repository');
   const { kind: _kind, ...name } = repository;
+  const read = options.readRepository ?? readRepository;
   // No token, so that a link can never reach a private repository.
-  const material = await options.readRepository(name, { fetch: options.fetch, token: null, now: options.now ?? (() => new Date()) });
+  const material = await read(name, { fetch: stoppable(options), token: null, now: options.now ?? (() => new Date()) });
   return writeMaterial(material, options);
 }
 

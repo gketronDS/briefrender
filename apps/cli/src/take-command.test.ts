@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 import { readSourceMaterial } from '../../../packages/contracts/src/source-material.ts';
 import { makeDocx, paragraph } from '../../media-executor/src/testing/docx.ts';
+import { GitHubError } from '../../orchestrator/sources/github/github-errors.ts';
 import { IntakeError } from '../../orchestrator/sources/intake/intake-error.ts';
 import type { SafeFetch } from '../../orchestrator/sources/intake/safe-fetch.ts';
 import { runTakeCommand } from './take-command.ts';
@@ -94,11 +95,12 @@ test('never advises a token, and says when GitHub takes no more requests', async
   }
 });
 
-test('a repository goes to its reader without a token, or is refused plainly while there is none', async (t) => {
+test('a repository goes to its reader without a token, and one that explains nothing is refused plainly', async (t) => {
   const folder = join(await temporaryFolder(t), 'new');
-  const withoutReader = await run(['https://github.com/a/b', '--out', folder]);
-  assert.equal(withoutReader.code, 1);
-  assert.match(withoutReader.stderr, /A whole repository cannot be explained yet/);
+  const nothing: TakeEnvironment['readRepository'] = async () => {
+    throw new GitHubError('nothing_explains', 'x');
+  };
+  assert.match((await run(['https://github.com/a/b', '--out', folder], { readRepository: nothing })).stderr, /Nothing in that repository says what it is/);
 
   const asked: unknown[] = [];
   const readRepository: TakeEnvironment['readRepository'] = async (repository, options) => {
@@ -107,6 +109,20 @@ test('a repository goes to its reader without a token, or is refused plainly whi
   };
   await run(['https://github.com/a/b', '--out', folder], { readRepository });
   assert.deepEqual(asked, [{ owner: 'a', name: 'b' }, null]);
+});
+
+test('a user who goes away stops the reading of a repository', async (t) => {
+  const folder = join(await temporaryFolder(t), 'new');
+  const user = new AbortController();
+  const github: typeof fetch = async (_address, init) => {
+    user.abort();
+    assert.ok(init?.signal?.aborted);
+    throw init.signal.reason;
+  };
+  const result = await takeIn({ link: 'https://github.com/a/b' }, { outputDir: folder, fetch: github, signal: user.signal });
+  assert.ok(result.status === 'refused');
+  assert.equal(result.code, 'stopped');
+  await assert.rejects(readdir(folder));
 });
 
 test('files that cannot be read are refused with what to do, and leave nothing behind', async (t) => {

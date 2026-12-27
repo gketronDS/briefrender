@@ -74,6 +74,14 @@ export function githubSentence(error: GitHubError): string {
     case 'allowance_used_up':
     case 'allowance_too_small':
       return 'GitHub takes only so many requests an hour from us, and they are used up. Try again in an hour, or download the file and drop it here.';
+    case 'ref_not_found':
+      return 'That repository has no branch, tag or commit with the name in the link. If the name of a branch holds a "/", use the link of the repository itself.';
+    case 'folder_not_found':
+      return 'That repository has no such folder, or the folder holds no files.';
+    case 'repository_empty':
+      return 'That repository is empty.';
+    case 'nothing_explains':
+      return 'Nothing in that repository says what it is: it has no README, no description and no comments that explain it. Use the link of a file or page that does.';
     case 'repository_moved':
       return 'That repository was renamed or moved. Open the link in a browser and copy the new address.';
     case 'commit_not_found':

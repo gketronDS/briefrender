@@ -49,6 +49,14 @@ npm run cli -- brief <brief.json> --out <folder> [--brand <brand.json>]
 
 If you have no deck, write a brief instead: a JSON file of facts, each with its source, and the slides that use them. This command turns it into a job folder that `plan` and `render` read, in the place of `decompose`. No `.pptx` is made at any point: the slides are drawn when the video is rendered, and the narration can cite the facts. It needs no key and no network. See [From a brief to a video](docs/brief-to-deck.md).
 
+## Gather what explains a repository (optional)
+
+```
+npm run cli -- read github <owner>/<repo> --out <folder> [--ref <branch, tag or commit>] [--path <folder in the repository>]
+```
+
+This copies the passages that say what a project does, for whom, what its main parts are and how it is used into `source.json`, each with its file, commit and lines. It also says what it could not find. It only reads from GitHub, uses no model and never runs anything it reads. See [Reading a repository](docs/reading-a-repository.md).
+
 ## Collect what a GitHub repository delivered (optional)
 
 ```
