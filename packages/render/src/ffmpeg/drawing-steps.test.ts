@@ -5,10 +5,11 @@ import type { RenderManifest } from '../../../contracts/src/render-manifest.ts';
 import { drawnRenderManifest } from '../../../contracts/src/testing/sample-drawing.ts';
 import { frameAt } from '../frame-at.ts';
 import { DRAWING_FONT_FOLDER } from '../slide/drawing-fonts.ts';
+import { AUDIO_ENCODER, REQUIRED_AUDIO_FILTERS } from './audio-steps.ts';
 import { escapeFilterPath } from './escape.ts';
 import { buildFfmpegInvocation, buildFilterGraph } from './filter-graph.ts';
 import { inputPictures, lowerManifest } from './lower.ts';
-import { OUTPUT_SIZES, REQUIRED_FILTERS } from './run-plan.ts';
+import { DEFAULT_ENCODER_SETTINGS, OUTPUT_SIZES, REQUIRED_FILTERS } from './run-plan.ts';
 
 const SIZE = OUTPUT_SIZES['720p'];
 const LOGO = { picture: { path: 'assets/logo.png', sha256: 'd'.repeat(64), width_px: 300, height_px: 90 }, rect: { x: 0.8, y: 0.05, w: 0.1, h: 0.05 } };
@@ -97,11 +98,18 @@ test('the filters a drawing uses are checked for before an export', () => {
   }
 });
 
-test('the README names every filter that FFmpeg must have', async () => {
+function namesInBackticks(text: string | undefined): (string | undefined)[] {
+  return [...(text ?? '').matchAll(/`(\w+)`/g)].map((match) => match[1]).sort();
+}
+
+test('the README names every encoder and filter that FFmpeg must have', async () => {
   const readme = await readFile(new URL('../../../../README.md', import.meta.url), 'utf8');
-  const [, list = ''] = /and the filters (.*?) \(`sudo/.exec(readme) ?? [];
-  const named = [...list.matchAll(/`(\w+)`/g)].map((match) => match[1]);
-  assert.deepEqual(named.sort(), [...REQUIRED_FILTERS].sort());
+  const forEveryVideo = /built with (`\w+`) and the filters (.*?) \(`sudo/.exec(readme);
+  assert.deepEqual(namesInBackticks(forEveryVideo?.[1]), [DEFAULT_ENCODER_SETTINGS.encoder]);
+  assert.deepEqual(namesInBackticks(forEveryVideo?.[2]), [...REQUIRED_FILTERS].sort());
+  const forSound = /A video with sound also needs the (`\w+`) encoder and the filters (.*?)\. /.exec(readme);
+  assert.deepEqual(namesInBackticks(forSound?.[1]), [AUDIO_ENCODER]);
+  assert.deepEqual(namesInBackticks(forSound?.[2]), [...REQUIRED_AUDIO_FILTERS].sort());
 });
 
 test('frameAt hands out the drawing in place of the picture', () => {
