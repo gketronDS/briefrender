@@ -30,6 +30,9 @@ export interface PreparedVersion {
   files: LocalFile[];
 }
 
+type PreparedPlan = Pick<PreparedVersion, 'planText' | 'planSha256' | 'planRevision'>;
+const NO_PLAN: PreparedPlan = { planText: null, planSha256: null, planRevision: null };
+
 export interface VersionInput {
   deckJson: unknown;
   planJson: unknown | null;
@@ -50,8 +53,19 @@ class Refused extends Error {
 }
 
 export function prepareVersion(input: VersionInput): PrepareResult {
+  return refusingWith(() => prepare(input));
+}
+
+// A saved version with another plan. Its deck was checked when it was saved, and its files are
+// stored, so neither is asked for again.
+export function prepareNextPlan(saved: Pick<PreparedVersion, 'deckText' | 'deckSha256' | 'deckId'>, planJson: unknown): PrepareResult {
+  const { deckText, deckSha256, deckId } = saved;
+  return refusingWith(() => ({ deckText, deckSha256, deckId, ...preparePlan(planJson, deckId), files: [] }));
+}
+
+function refusingWith(work: () => PreparedVersion): PrepareResult {
   try {
-    return { status: 'ready', prepared: prepare(input) };
+    return { status: 'ready', prepared: work() };
   } catch (error) {
     if (error instanceof Refused) {
       return { status: 'refused', refusal: error.refusal };
@@ -62,24 +76,19 @@ export function prepareVersion(input: VersionInput): PrepareResult {
 
 function prepare({ deckJson, planJson, files }: VersionInput): PreparedVersion {
   const deck = readDocument('deck.json', deckJson, parseDeck);
-  const plan = planJson === null ? null : readDocument('plan.json', planJson, parseVideoPlan);
   refuseNul('deck.json', [deck.id]);
-  if (plan !== null) {
-    checkPlan(plan, deck);
-  }
+  const plan = planJson === null ? NO_PLAN : preparePlan(planJson, deck.id);
   const deckFiles = chooseDeckFiles(deck, files);
   const deckText = boundedText('deck.json', deckJson);
+  return { deckText, deckSha256: sha256Hex(deckText), deckId: deck.id, ...plan, files: deckFiles };
+}
+
+function preparePlan(planJson: unknown, deckId: string): PreparedPlan {
+  const plan = readDocument('plan.json', planJson, parseVideoPlan);
+  checkPlan(plan, deckId);
   // The fact check is kept as a record of its own, so the saved plan holds null in its place.
-  const planText = planJson === null ? null : boundedText('plan.json', withoutFactCheck(planJson));
-  return {
-    deckText,
-    deckSha256: sha256Hex(deckText),
-    deckId: deck.id,
-    planText,
-    planSha256: planText === null ? null : sha256Hex(planText),
-    planRevision: plan === null ? null : plan.revision,
-    files: deckFiles,
-  };
+  const planText = boundedText('plan.json', withoutFactCheck(planJson));
+  return { planText, planSha256: sha256Hex(planText), planRevision: plan.revision };
 }
 
 function readDocument<T>(fileName: string, json: unknown, parse: (raw: unknown) => T): T {
@@ -102,9 +111,9 @@ function isObject(json: unknown): boolean {
   return typeof json === 'object' && json !== null && !Array.isArray(json);
 }
 
-function checkPlan(plan: VideoPlan, deck: Deck): void {
-  if (plan.deck_id !== deck.id) {
-    throw new Refused('plan_for_other_deck', `plan.json was made from deck ${printable(plan.deck_id)}, but deck.json is deck ${printable(deck.id)}.`);
+function checkPlan(plan: VideoPlan, deckId: string): void {
+  if (plan.deck_id !== deckId) {
+    throw new Refused('plan_for_other_deck', `plan.json was made from deck ${printable(plan.deck_id)}, but deck.json is deck ${printable(deckId)}.`);
   }
   refuseNul('plan.json', plan.scenes.map((scene) => scene.id));
   if (plan.revision < 0 || plan.revision > MAX_PLAN_REVISION) {
