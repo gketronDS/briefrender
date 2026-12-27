@@ -89,6 +89,8 @@ npm run test:pipeline
 
 The tests need both `soffice` and `pdftoppm` installed: the slide-picture tests run the real programs and are not allowed to skip.
 
+`npm run evaluate -- plan-first-ten --stand-in` plans ten made-up briefs for free and checks each plan against what the case expects. See [Test datasets](docs/test-datasets.md).
+
 [The fixture decks README](apps/media-executor/fixtures/decks/README.md) has three lists: the quirks of the earlier Python version that this step copies instead of fixing, the places where it differs from that version, and its known limits.
 
 If you have no deck yet, write a brief instead: a JSON file of facts and slides. The `brief` command makes `deck.json` from it, with no PowerPoint file. See [From a brief to a video](docs/brief-to-deck.md).
@@ -104,7 +106,7 @@ npm run cli -- plan <folder> (--preview | --stand-in | --confirm-cost <digest>)
 
 `<folder>` is the folder step 1 wrote. The command reads `deck.json` from it and writes `plan.json`, `plan-cost.json`, `plan-cost-history.jsonl` (real runs only) and the reply cache `model-replies/` into it, so the plan's paths to the deck's pictures stay valid. The plan id is `plan_<deck id>`.
 
-Each run is tracked (models, tokens, cost, times; not the deck's text) on a [Langfuse](https://langfuse.com) server of your own, and nowhere else. Until you set one up, nothing is recorded. Turn it off with `npm run cli -- tracking off`: one choice for every run that uses the same home folder (`HOME`, or `XDG_CONFIG_HOME`); see [docs/tracing-with-langfuse.md](docs/tracing-with-langfuse.md).
+Each run is tracked (models, tokens, cost, times; not the deck's text) on a [Langfuse](https://langfuse.com) server of your own, or saved in a storage you name, and goes nowhere else. Until you set one up, nothing is recorded. Turn it off with `npm run cli -- tracking off`: one choice for every run that uses the same home folder (`HOME`, or `XDG_CONFIG_HOME`); see [docs/tracing-with-langfuse.md](docs/tracing-with-langfuse.md).
 
 ### The three modes
 
@@ -255,7 +257,7 @@ npm run cli -- render path/to/job
 
 It writes into the same folder, and never changes `deck.json`, `plan.json` or `voice.json`:
 
-- `manifest.json`: everything the video shows, decided once in whole frames at 30 frames a second: each scene's first frame and frame count, its slide picture and where it sits in the frame, its camera segments (a start and an end view, in a straight line), and the caption cues with their exact line breaks and frames. The export reads only this file; the browser preview will read the same file through the same frame function.
+- `manifest.json`: everything the video shows, decided once in whole frames at 30 frames a second: each scene's first frame and frame count, its slide picture and where it sits in the frame, its camera segments (a start and an end view, in a straight line), and the caption cues with their exact line breaks and frames. The export reads only this file; the script editor's player shows the same manifest through the same frame function.
 - `captions.vtt` and `captions.srt`: the same cues as sidecar files.
 - `video.mp4`: H.264, `yuv420p`, bt709 colours in limited range (and tagged so), 30 frames a second, 1920x1080 (or 1280x720 with `--size 720p`), index at the front for web playback, with an AAC audio track when the folder has a `voice.json` (`--no-voice` leaves it out) and none otherwise. Made by exactly one FFmpeg run, then checked with ffprobe (frame count, size, rate, codec, pixel format, colour tags) before it is kept.
 - `render-report.json`: the FFmpeg version and build configuration, the encoder and its settings, frames, length, wall-clock time and file size.

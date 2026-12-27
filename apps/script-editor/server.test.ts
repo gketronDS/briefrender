@@ -115,11 +115,11 @@ test('the page code is served without its types, and loads only files of its own
     assert.equal(answer.status, 200, path);
     assert.equal(answer.headers['content-type'], 'text/javascript; charset=utf-8');
     assert.doesNotMatch(answer.text, /import type|innerHTML|insertAdjacentHTML|\beval\(/);
-    for (const [, imported] of answer.text.matchAll(/from '(\.\/[^']+)'/g)) {
+    for (const [, imported] of answer.text.matchAll(/from '(\.{1,2}\/[^']+)'/g)) {
       pending.push(new URL(imported as string, `${editor.origin}${path}`).pathname);
     }
   }
-  assert.equal(seen.size, 10);
+  assert.equal(seen.size, 26);
 });
 
 // ── Files ────────────────────────────────────────────────────────────────────

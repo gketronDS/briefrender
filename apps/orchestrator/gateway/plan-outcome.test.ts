@@ -23,7 +23,7 @@ const PLAN: PlanTrace = {
 test('a plan run knows its trace, its root span and each prompt it used once', async () => {
   const deck = await readInputDeck('charts');
   const exporter = new MemoryTraceExporter();
-  const tracing = await startTracing(DECISION, exporter, RUN_FACTS);
+  const tracing = await startTracing(DECISION, exporter, async () => RUN_FACTS);
   assert.ok(tracing !== null);
   assert.equal(tracing.planTrace(), null);
   await runDirector(deck, tracing.traceGateway(createFreeStandInGateway()), defaultPlanSettings(deck), undefined, tracing);
@@ -42,7 +42,7 @@ test('a plan run knows its trace, its root span and each prompt it used once', a
 
 test('an outcome joins the trace of the plan run, under its root, with its session, environment and prompt versions', async () => {
   const exporter = new MemoryTraceExporter();
-  const tracing = await startTracing(DECISION, exporter, PLAN);
+  const tracing = await startTracing(DECISION, exporter, async () => PLAN);
   const facts = { scenes: 3, checker_unmatched_claims: 0, secret: 'a sentence', checker_failures: Number.NaN };
   tracing?.recordOutcome(PLAN, 'briefrender.check', facts);
   assert.equal(await flushTracing(), null);

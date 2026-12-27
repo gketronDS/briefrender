@@ -29,7 +29,7 @@ import { createAnthropicGateway } from '../../orchestrator/gateway/anthropic-gat
 import { withBudgetGuard } from '../../orchestrator/gateway/budget-guard.ts';
 import type { BudgetGuardCount, BudgetGuardedGateway } from '../../orchestrator/gateway/budget-guard.ts';
 import type { RunFacts, RunTracing } from '../../orchestrator/gateway/langfuse-run.ts';
-import { NOT_RECORDED_LINE, readTracingSettings, startTracing } from '../../orchestrator/gateway/langfuse-setup.ts';
+import { NOT_RECORDED_LINE, findStoreRefusal, readTracingSettings, startTracing } from '../../orchestrator/gateway/langfuse-setup.ts';
 import type { TracingDecision } from '../../orchestrator/gateway/langfuse-setup.ts';
 import { GatewayError } from '../../orchestrator/gateway/model-gateway.ts';
 import type { ModelGateway } from '../../orchestrator/gateway/model-gateway.ts';
@@ -265,12 +265,13 @@ async function startRunTracing(
   if (decision.kind === 'not-set-up') {
     io.stdout.write(`${NOT_RECORDED_LINE}\n`);
   }
-  if (decision.kind !== 'on') {
+  if (decision.kind !== 'on' && decision.kind !== 'save') {
     return null;
   }
-  // Only here, because it may write a file into the folder.
-  const runFacts: RunFacts = { environment: runKind, sessionId: await traceSessionId(folder) };
-  const tracing = await startTracing(decision, exporter, runFacts);
+  // A function, because it may write a file into the folder: startTracing calls it only when the
+  // tracing libraries could be loaded.
+  const readRunFacts = async (): Promise<RunFacts> => ({ environment: runKind, sessionId: await traceSessionId(folder) });
+  const tracing = await startTracing(decision, exporter, readRunFacts);
   if (tracing !== null) {
     io.stdout.write(`${tracing.startLine}\n`);
   }
@@ -516,6 +517,11 @@ export async function runPlanCommand(argv: string[], io: CliIo, environment: Pla
   const refusal = environmentRefusal(args, environment.env, tracingDecision);
   if (refusal !== null) {
     io.stderr.write(`${refusal}\n`);
+    return EXIT_FAILED;
+  }
+  const storeRefusal = args.mode.kind === 'preview' ? null : await findStoreRefusal(tracingDecision);
+  if (storeRefusal !== null) {
+    io.stderr.write(`${printableSentence(storeRefusal.message)}\n`);
     return EXIT_FAILED;
   }
 

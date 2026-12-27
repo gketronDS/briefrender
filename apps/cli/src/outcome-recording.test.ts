@@ -166,6 +166,14 @@ test('check adds its counts to the trace of the plan run, and is otherwise the s
   assert.deepEqual(await readFile(join(folder, 'plan.json')), await readFile(join(untracedFolder, 'plan.json')));
 });
 
+test('with only a trace storage set, the counts are saved there', async () => {
+  const folder = await draftedMarkerJob();
+  const store = newFolder();
+  const checked = await run(['check', folder], { HOME, BRIEFRENDER_TRACE_STORE: store });
+  assert.ok(checked.stdout.includes(`Adding counts of this check, and no text, for the trace of its plan run, to ${store}. `), checked.stdout + checked.stderr);
+  assertOnTrace(checked.spans[0], PLAN_TRACE);
+});
+
 test('a check names what the checker matched, and counts the short sentences it passed over', async () => {
   const folder = await copyOf(markerJob);
   const plan = await readPlan(folder);

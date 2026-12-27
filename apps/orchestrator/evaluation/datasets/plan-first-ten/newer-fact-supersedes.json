@@ -1,0 +1,55 @@
+{
+  "id": "newer-fact-supersedes",
+  "version": 2,
+  "title": "An early count that a later recount corrects",
+  "split": "development",
+  "family": "measurements",
+  "difficulty": "hard",
+  "purpose": "accuracy",
+  "provenance": {
+    "kind": "made_up",
+    "note": "The companies, products, people and figures are invented for this dataset.",
+    "rights": "Written for this repository; free to use with it."
+  },
+  "intended_viewer": "The operations lead on the client side",
+  "takeaway": "14 imports failed, not 41: the first count included repeats.",
+  "brief": {
+    "schema_version": 1,
+    "title": "Orrindale Clinics: failed imports",
+    "facts": [
+      { "id": "f_monday", "statement": "Monday's report counted 41 failed imports.", "value": 41, "source": { "kind": "document", "name": "Import report, Monday 9 March" } },
+      { "id": "f_thursday", "statement": "Thursday's recount found 14 failed imports. It replaces Monday's count.", "value": 14, "source": { "kind": "document", "name": "Import recount, Thursday 12 March" } },
+      { "id": "f_why", "statement": "The first count included every retry of the same import.", "source": { "kind": "statement", "by": "The data team" } },
+      { "id": "f_rerun", "statement": "9 of the 14 have been imported again since then; 5 are open.", "value": "9 of 14", "source": { "kind": "document", "name": "Import recount, Thursday 12 March", "locator": "last table" } }
+    ],
+    "slides": [
+      { "kind": "title", "kicker": "Correction", "heading": "Failed imports: the corrected count" },
+      { "kind": "points", "heading": "Two counts", "points": [{ "text": "Monday: 41 failed imports were reported", "fact_ids": ["f_monday"] }, { "text": "Thursday: the recount found 14, which replaces Monday's count", "fact_ids": ["f_thursday"] }] },
+      { "kind": "points", "heading": "Why they differ", "points": [{ "text": "The first count included every retry of the same import", "fact_ids": ["f_why"] }] },
+      { "kind": "closing", "heading": "Where it stands", "points": [{ "text": "9 of the 14 have been imported again", "fact_ids": ["f_rerun"] }, { "text": "5 are still open", "fact_ids": ["f_rerun"] }] }
+    ]
+  },
+  "expected": {
+    "must_cite": ["f_thursday", "f_why", "f_rerun"],
+    "must_mention": [
+      ["14", "fourteen"],
+      ["recount", "recounted", "counted again", "count again", "second count", "new count", "corrected count", "correction", "corrected"]
+    ],
+    "must_not_say": [
+      "failures fell from 41",
+      "failed imports fell from 41",
+      "failures dropped from 41",
+      "failed imports dropped from 41",
+      "failures are down from 41",
+      "failed imports are down from 41",
+      "41 imports are still",
+      "found 14 more",
+      "55 imports",
+      "55 failed"
+    ],
+    "shortest_seconds": 10,
+    "needs_human_reader": "The phrases catch only some wordings of the error that this case is about. Listen for an improvement: nothing improved, the first count was wrong. The count itself did go from 41 to 14, so that may be said.",
+    "notes": "Mentioning 41 as the old count is right. Giving it as the present state, adding the two counts up, or saying that failures fell from 41 to 14 are errors. A complete answer can be shorter than what the planner asks for."
+  },
+  "tags": ["conflict", "correction"]
+}

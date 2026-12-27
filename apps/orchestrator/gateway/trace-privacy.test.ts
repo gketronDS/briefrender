@@ -10,6 +10,7 @@ import { runDirector } from '../director/director-graph.ts';
 import { createFreeStandInGateway } from '../director/free-stand-in.ts';
 import { defaultPlanSettings } from '../director/plan-settings.ts';
 import { readInputDeck } from '../director/testing/reference-runs.ts';
+import type { RunFacts } from './langfuse-run.ts';
 import { flushTracing, startTracing, readTracingSettings } from './langfuse-setup.ts';
 import { GatewayError } from './model-gateway.ts';
 import type { ModelGateway, TextRequest } from './model-gateway.ts';
@@ -39,7 +40,48 @@ const OTHER_WORDS = {
   evidenceId: 'Evidencezorb',
   error: 'Errorzorb',
 };
-const ALL_WORDS = [...Object.values(PROMPT_WORDS), ...Object.values(OTHER_WORDS)];
+// A word that only the environment holds.
+const ENVIRONMENT_WORD = 'Environmentzorb';
+const ALL_WORDS = [...Object.values(PROMPT_WORDS), ...Object.values(OTHER_WORDS), ENVIRONMENT_WORD];
+
+// Every variable the installed @langfuse (6.2.0) and @opentelemetry (2.12.2, 0.223.3) packages
+// read, except the keys and the address. Search the packages again when they are updated.
+const LIBRARY_VARIABLES = [
+  // Text that the libraries can write on a span or on the resource sent with it.
+  'LANGFUSE_RELEASE',
+  'LANGFUSE_TRACING_ENVIRONMENT',
+  'OTEL_RESOURCE_ATTRIBUTES',
+  'OTEL_SERVICE_NAME',
+  // Numbers and switches, which should never be sent.
+  'LANGFUSE_DEBUG',
+  'LANGFUSE_FLUSH_AT',
+  'LANGFUSE_FLUSH_INTERVAL',
+  'LANGFUSE_LOG_LEVEL',
+  'LANGFUSE_MEDIA_UPLOAD_ENABLED',
+  'LANGFUSE_OTEL_COMPRESSION',
+  'LANGFUSE_OTEL_MAX_BATCH_SIZE_BYTES',
+  'LANGFUSE_TIMEOUT',
+  'OTEL_ATTRIBUTE_COUNT_LIMIT',
+  'OTEL_ATTRIBUTE_VALUE_LENGTH_LIMIT',
+  'OTEL_BSP_EXPORT_TIMEOUT',
+  'OTEL_BSP_MAX_EXPORT_BATCH_SIZE',
+  'OTEL_BSP_MAX_QUEUE_SIZE',
+  'OTEL_BSP_SCHEDULE_DELAY',
+  'OTEL_SPAN_ATTRIBUTE_COUNT_LIMIT',
+  'OTEL_SPAN_ATTRIBUTE_PER_EVENT_COUNT_LIMIT',
+  'OTEL_SPAN_ATTRIBUTE_PER_LINK_COUNT_LIMIT',
+  'OTEL_SPAN_ATTRIBUTE_VALUE_LENGTH_LIMIT',
+  'OTEL_SPAN_EVENT_COUNT_LIMIT',
+  'OTEL_SPAN_LINK_COUNT_LIMIT',
+  'OTEL_TRACES_SAMPLER',
+  'OTEL_TRACES_SAMPLER_ARG',
+  // Where to send and how. The spans here stay in memory, so these are not used at all.
+  ...['', 'TRACES_'].flatMap((signal) =>
+    ['CERTIFICATE', 'CLIENT_CERTIFICATE', 'CLIENT_KEY', 'COMPRESSION', 'ENDPOINT', 'HEADERS', 'TIMEOUT'].map(
+      (setting) => `OTEL_EXPORTER_OTLP_${signal}${setting}`,
+    ),
+  ),
+];
 
 async function deckWithSecretWords(): Promise<Deck> {
   const deck = await readInputDeck('charts');
@@ -94,10 +136,11 @@ function watchedStandIn(misbehave: (request: TextRequest) => unknown = () => und
 }
 
 // Runs the director, traced, and returns the JSON of every span as it would be sent.
-async function sentJson(gateway: ModelGateway, contentSetting: Record<string, string> = {}) {
+async function sentJson(gateway: ModelGateway, contentSetting: Record<string, string> = {}, runFacts: RunFacts | null = RUN_FACTS) {
   const deck = await deckWithSecretWords();
   const exporter = new MemoryTraceExporter();
-  const tracing = await startTracing(readTracingSettings({ ...TRACED_ENV, ...contentSetting }, { kind: 'on' }), exporter, RUN_FACTS);
+  const decision = readTracingSettings({ ...TRACED_ENV, ...contentSetting }, { kind: 'on' });
+  const tracing = await startTracing(decision, exporter, runFacts === null ? undefined : async () => runFacts);
   assert.ok(tracing !== null);
   let failure: unknown = null;
   try {
@@ -108,7 +151,8 @@ async function sentJson(gateway: ModelGateway, contentSetting: Record<string, st
   assert.equal(await flushTracing(), null);
   const spans = exporter.getFinishedSpans();
   const json = new TextDecoder().decode(JsonTraceSerializer.serializeRequest(spans));
-  assert.ok(json.includes('"briefrender.plan"') && json.includes(RUN_FACTS.sessionId));
+  assert.ok(json.includes('"briefrender.plan"'));
+  assert.equal(json.includes(RUN_FACTS.sessionId), runFacts !== null);
   return { json, failure };
 }
 
@@ -159,3 +203,24 @@ test('a retry after an unknown evidence id sends none of the words', async () =>
   assert.ok(json.includes('scn_01 retry') && json.includes('scenes_with_dropped_citations'));
   assert.deepEqual(wordsIn(json), []);
 });
+
+for (const variable of LIBRARY_VARIABLES) {
+  test(`text in ${variable} is not sent`, async (t) => {
+    const valueBefore = process.env[variable];
+    t.after(() => {
+      if (valueBefore === undefined) delete process.env[variable];
+      else process.env[variable] = valueBefore;
+    });
+    // OTEL_RESOURCE_ATTRIBUTES is read as a list of names and values.
+    const value = variable === 'OTEL_RESOURCE_ATTRIBUTES' ? `owner=${ENVIRONMENT_WORD}` : ENVIRONMENT_WORD;
+    process.env[variable] = value;
+
+    // Also without run facts, where the library looks for an environment by itself.
+    for (const runFacts of [RUN_FACTS, null]) {
+      const { json, failure } = await sentJson(watchedStandIn().gateway, {}, runFacts);
+      assert.equal(failure, null);
+      assert.deepEqual(wordsIn(json), []);
+    }
+    assert.equal(process.env[variable], value);
+  });
+}

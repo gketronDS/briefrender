@@ -9,6 +9,9 @@ redis-data/
 .ruff_cache/
 .ty_cache/
 node_modules/
+evaluation-results/
 apps/web/demo/media/
 
 .scene-batches.sqlite*
+# Folders that the evaluation tests make and delete.
+apps/orchestrator/evaluation/datasets/.test-*

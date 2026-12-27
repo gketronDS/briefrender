@@ -1,6 +1,6 @@
 // Time in whole frames. Every rounding of seconds to frames in the render code happens here,
 // with Python's `round` (half to even), so the frame numbers match the reference exactly.
-import { RENDER_FPS } from '../../contracts/src/render-manifest.ts';
+import { RENDER_FPS } from '../../contracts/src/render-fps.ts';
 
 export const FPS = RENDER_FPS;
 

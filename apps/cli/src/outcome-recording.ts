@@ -5,10 +5,11 @@
 // stop the command, change its exit code or its files. So nothing in this file throws, and a
 // setting that would stop a plan run costs one line. main.ts sends what was recorded.
 import type { SpanExporter } from '@opentelemetry/sdk-trace-node';
+import { printableSentence } from '../../../packages/contracts/src/printable-text.ts';
 import type { VideoPlan } from '../../../packages/contracts/src/video-plan.ts';
 import { compareWithDraft } from '../../orchestrator/director/draft-comparison.ts';
 import { splitSentences } from '../../orchestrator/director/python-text.ts';
-import { OPT_OUT_HINT, readTracingSettings, startTracing } from '../../orchestrator/gateway/langfuse-setup.ts';
+import { OPT_OUT_HINT, isRecorded, readTracingSettings, startTracing } from '../../orchestrator/gateway/langfuse-setup.ts';
 import type { TracingDecision } from '../../orchestrator/gateway/langfuse-setup.ts';
 import type { OutcomeFacts, OutcomeName } from '../../orchestrator/gateway/outcome-facts.ts';
 import type { CheckedPlan } from './check-command.ts';
@@ -135,7 +136,7 @@ async function recordOutcome<Name extends OutcomeName>(
     io.stderr.write(`This ${command} is not recorded. ${decision.refusal.message}\n`);
     return;
   }
-  if (decision.kind !== 'on') {
+  if (!isRecorded(decision)) {
     return;
   }
   // The command's own work is done, so a signal ends only this extra work, and the command keeps its
@@ -146,13 +147,14 @@ async function recordOutcome<Name extends OutcomeName>(
   });
   try {
     const facts = await countFacts();
-    const run = await Promise.race([startTracing(decision, exporter, draft.planTrace), interrupted]);
+    const run = await Promise.race([startTracing(decision, exporter, async () => draft.planTrace), interrupted]);
     if (run === 'interrupted') {
       io.stderr.write(`This ${command} is not recorded: it was interrupted after its own work was done.\n`);
       return;
     }
     run?.recordOutcome(draft.planTrace, name, facts);
-    io.stdout.write(`Adding counts of this ${command}, and no text, to the trace of its plan run at ${decision.settings.baseUrl}. ${OPT_OUT_HINT}\n`);
+    const place = decision.kind === 'on' ? `to the trace of its plan run at ${decision.settings.baseUrl}` : `for the trace of its plan run, to ${decision.store.address}`;
+    io.stdout.write(`${printableSentence(`Adding counts of this ${command}, and no text, ${place}. ${OPT_OUT_HINT}`)}\n`);
   } catch {
     io.stderr.write(`This ${command} is not recorded: tracing could not be started.\n`);
   } finally {

@@ -40,9 +40,11 @@ function onInterrupt(listener: (signal: InterruptSignal) => void): () => void {
 }
 
 // The only place the real environment and the real fetch enter the program: the plan
-// command reads ANTHROPIC_API_KEY from `env`, the plan, check and render commands read the tracing
-// variables, those three and the tracking command find the user's configuration folder in it
-// (tracking-choice.ts), the voice and script commands use ELEVENLABS_API_KEY alone, and the collect command reads GITHUB_TOKEN or GH_TOKEN.
+// command reads ANTHROPIC_API_KEY from `env`; the plan, check and render commands read the tracing
+// variables, and `tracking collect` reads those and the ones of the trace storage; all four and
+// the other tracking commands find the user's configuration folder in it (tracking-choice.ts);
+// the voice and script commands use ELEVENLABS_API_KEY alone, and the collect command reads
+// GITHUB_TOKEN or GH_TOKEN.
 const io = { stdout: process.stdout, stderr: process.stderr };
 const planEnvironment: PlanEnvironment = { env: process.env, fetch: globalThis.fetch, onInterrupt };
 const exitCode = await runCli(process.argv.slice(2), io, planEnvironment);

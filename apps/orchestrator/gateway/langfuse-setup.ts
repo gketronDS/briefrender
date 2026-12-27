@@ -3,12 +3,17 @@
 // Tracking is on unless the person turns it off, and it goes to the owner's own server: the
 // default address is this machine. Langfuse's own library falls back to its cloud when no
 // address is given; that never happens here, because the address is always passed on.
+// A run on a machine that cannot reach that server may save its records in a trace storage
+// instead (BRIEFRENDER_TRACE_STORE), from which `tracking collect` loads them.
 // Someone who has set nothing up is not stopped: the run goes on unrecorded and says so.
 //
 // The Langfuse libraries are loaded only when a traced run starts, so an untraced command
 // neither runs their code nor waits for them to load.
 import type { SpanExporter } from '@opentelemetry/sdk-trace-node';
-import type { LangfuseRun, RunFacts, RunTracing } from './langfuse-run.ts';
+import { openTraceStore } from '../trace-store/store-location.ts';
+import { TraceStoreError } from '../trace-store/trace-store.ts';
+import type { TraceStore } from '../trace-store/trace-store.ts';
+import type { EvaluationFacts, EvaluationTracing, LangfuseRun, RunFacts, RunTracing } from './langfuse-run.ts';
 
 type Environment = Readonly<Record<string, string | undefined>>;
 
@@ -36,7 +41,8 @@ export type TracingRefusalCode =
   | 'base_url_invalid'
   | 'cloud_not_allowed'
   | 'key_missing'
-  | 'key_invalid';
+  | 'key_invalid'
+  | 'store_invalid';
 
 // Why a run must not start with these tracking settings: a code and one plain sentence. The
 // sentence never repeats a value from the environment, which could hold a key.
@@ -45,12 +51,24 @@ export interface TracingRefusal {
   message: string;
 }
 
+// Where the records of a run go.
+export type Recording =
+  // Sent to the Langfuse server.
+  | { kind: 'on'; settings: LangfuseSettings }
+  // Saved as files, for a collector to load. No server and no keys are known here.
+  | { kind: 'save'; store: TraceStore; includeContent: boolean };
+
+export function isRecorded(decision: TracingDecision): decision is Recording {
+  return decision.kind === 'on' || decision.kind === 'save';
+}
+
 export type TracingDecision =
   // The person turned tracking off.
   | { kind: 'off' }
-  // Tracking is on, but there are no keys: nothing can be recorded, and the run goes on.
+  // Tracking is on, but there are neither keys nor a storage: nothing can be recorded, and the
+  // run goes on.
   | { kind: 'not-set-up' }
-  | { kind: 'on'; settings: LangfuseSettings }
+  | Recording
   | { kind: 'refused'; refusal: TracingRefusal };
 
 // Where Langfuse listens when it is started from infra/langfuse on this machine.
@@ -108,16 +126,49 @@ export function readTracingSettings(env: Environment, choice: TrackingChoice): T
 
   const publicKey = env.LANGFUSE_PUBLIC_KEY ?? '';
   const secretKey = env.LANGFUSE_SECRET_KEY ?? '';
-  if (publicKey === '' && secretKey === '') return { kind: 'not-set-up' };
-  // Only now: without keys nothing is recorded, so a computer with no home folder may go on.
+  const storePlace = env.BRIEFRENDER_TRACE_STORE ?? '';
+  const hasKeys = publicKey !== '' || secretKey !== '';
+  if (!hasKeys && storePlace === '') return { kind: 'not-set-up' };
+  // Only now: without keys or a storage nothing is recorded, so a computer with no home folder may go on.
   if (choice.kind === 'no-home') return refused('choice_not_known', choice.message);
+
+  const includeContent = env.BRIEFRENDER_TRACE_CONTENT === '1';
+  if (!hasKeys) return savingDecision(storePlace, env, includeContent);
   if (publicKey === '') return keyMissing('LANGFUSE_PUBLIC_KEY', 'LANGFUSE_SECRET_KEY');
   if (secretKey === '') return keyMissing('LANGFUSE_SECRET_KEY', 'LANGFUSE_PUBLIC_KEY');
   if (!KEY_CHARACTERS.test(publicKey)) return keyInvalid('LANGFUSE_PUBLIC_KEY');
   if (!KEY_CHARACTERS.test(secretKey)) return keyInvalid('LANGFUSE_SECRET_KEY');
 
-  const includeContent = env.BRIEFRENDER_TRACE_CONTENT === '1';
   return { kind: 'on', settings: { baseUrl: normalisedAddress(baseUrl), publicKey, secretKey, includeContent } };
+}
+
+// Opens nothing and connects to nothing yet.
+function savingDecision(place: string, env: Environment, includeContent: boolean): TracingDecision {
+  try {
+    return { kind: 'save', store: openTraceStore(place, env), includeContent };
+  } catch (error) {
+    if (!(error instanceof TraceStoreError)) throw error;
+    return storeRefused(error);
+  }
+}
+
+function storeRefused(error: TraceStoreError): TracingDecision & { kind: 'refused' } {
+  return { kind: 'refused', refusal: { code: 'store_invalid', message: `${error.message} ${OPT_OUT_HINT}` } };
+}
+
+// Why this run's storage can never take its records, or null. Looked at before anything is planned
+// or paid for. A storage that is only out of reach now is no reason to stop a run.
+export async function findStoreRefusal(decision: TracingDecision): Promise<TracingRefusal | null> {
+  if (decision.kind !== 'save') {
+    return null;
+  }
+  try {
+    await decision.store.checkSetup();
+    return null;
+  } catch (error) {
+    if (!(error instanceof TraceStoreError)) throw error;
+    return storeRefused(error).refusal;
+  }
 }
 
 function refused(code: TracingRefusalCode, message: string): TracingDecision {
@@ -172,12 +223,40 @@ let activeRun: LangfuseRun | null = null;
 
 // Starts tracing one run as readTracingSettings decided, or returns null when tracking is turned
 // off or not set up. Tests pass an exporter that keeps the spans in memory; without one they are
-// sent to the server in the settings.
+// sent to the server or saved in the storage that was decided on. `readRunFacts` is called only
+// once the libraries are loaded, because the plan command writes a file in it, and only a run
+// that is traced may leave one.
 export async function startTracing(
   decision: TracingDecision,
   exporter?: SpanExporter,
-  runFacts?: RunFacts,
+  readRunFacts?: () => Promise<RunFacts>,
 ): Promise<RunTracing | null> {
+  return startRun(decision, exporter, readRunFacts);
+}
+
+// The same for an evaluation, whose cases are traced one by one. `sessionId` groups them. The
+// setting that records the text of plan runs is left behind here: each case decides for itself.
+export async function startEvaluationTracing(
+  decision: TracingDecision,
+  sessionId: string,
+  exporter?: SpanExporter,
+): Promise<EvaluationTracing | null> {
+  const readFacts = async (): Promise<EvaluationFacts> => ({ environment: 'evaluation', sessionId });
+  return startRun(withoutContent(decision), exporter, readFacts);
+}
+
+function withoutContent(decision: TracingDecision): TracingDecision {
+  if (decision.kind === 'on') {
+    return { kind: 'on', settings: { ...decision.settings, includeContent: false } };
+  }
+  return decision.kind === 'save' ? { ...decision, includeContent: false } : decision;
+}
+
+async function startRun(
+  decision: TracingDecision,
+  exporter?: SpanExporter,
+  readRunFacts?: () => Promise<RunFacts | EvaluationFacts>,
+): Promise<LangfuseRun | null> {
   if (decision.kind === 'off' || decision.kind === 'not-set-up') {
     return null;
   }
@@ -187,7 +266,8 @@ export async function startTracing(
   }
   await flushTracing();
   const { startLangfuseRun } = await import('./langfuse-run.ts');
-  activeRun = startLangfuseRun(decision.settings, exporter, runFacts);
+  const runFacts = await readRunFacts?.();
+  activeRun = startLangfuseRun(decision, exporter, runFacts);
   return activeRun;
 }
 
