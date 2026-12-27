@@ -268,7 +268,7 @@ test('the store is asked for the one local person each time', async (t) => {
   const asked: unknown[][] = [];
   const store: ProjectStore = {
     list: async (...given) => (asked.push(['list', ...given]), []),
-    open: async (...given) => (asked.push(['open', ...given]), { folder: markerJob, state: 'video' as const }),
+    open: async (...given) => (asked.push(['open', ...given]), { folder: markerJob, title: 'a', state: 'video' as const }),
     create: async () => assert.fail('nothing is made here'),
     change: async () => assert.fail('nothing is changed here'),
   };
