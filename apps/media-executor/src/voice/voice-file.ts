@@ -159,7 +159,9 @@ export async function inspectClip(realJobFolder: string, sceneId: string, file: 
   }
 }
 
-async function checkEntry(entry: VoiceEntry, realJobFolder: string, narrations: ReadonlyMap<string, string>): Promise<{ clip: SceneClip } | { issue: VoiceIssue }> {
+// One entry's clip, checked against the narrations as they are now (by scene id), or why it
+// cannot be used.
+export async function checkEntry(entry: VoiceEntry, realJobFolder: string, narrations: ReadonlyMap<string, string>): Promise<{ clip: SceneClip } | { issue: VoiceIssue }> {
   const sceneId = entry.scene_id;
   const narration = narrations.get(sceneId);
   if (narration === undefined) {

@@ -63,7 +63,8 @@ export interface DeckFacts {
   problems: string[];
 }
 
-const FactListSchema = z.array(FactSchema).max(200);
+// What a brief's deck keeps in `source.facts`.
+export const FactListSchema = z.array(FactSchema).max(200);
 
 // Which facts back which element. The facts, with their sources, are in `source.facts`.
 export function readDeckFacts(deck: Deck): DeckFacts {

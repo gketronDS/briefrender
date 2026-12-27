@@ -116,7 +116,7 @@ function unitsById(deck: Deck): Map<string, SourceUnit> {
 
 // What `render` requires of any plan: it was made from this deck, names each scene once, and
 // shows only slides the deck has. Checked first, because an edit addresses scenes by id.
-function checkPlanFitsDeck(plan: VideoPlan, deck: Deck): PlanEditIssue[] {
+export function checkPlanFitsDeck(plan: VideoPlan, deck: Deck): PlanEditIssue[] {
   if (plan.deck_id !== deck.id) {
     return [issues.deckMismatch(plan.deck_id, deck.id)];
   }
