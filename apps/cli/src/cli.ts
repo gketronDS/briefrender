@@ -2,8 +2,8 @@
 // file: it reads a .pptx deck and writes deck.json, its pictures and (unless skipped) one
 // picture per slide into a folder. Every other command has a file of its own,
 // <name>-command.ts: `brief` makes such a folder from a brief, with no .pptx, `plan`
-// (step 2) turns the folder's deck.json into plan.json, and `render` (step 3a) turns both into
-// the manifest and the video.
+// (step 2) turns the folder's deck.json into plan.json, `render` (step 3a) turns both into
+// the manifest and the video, and `project` saves the folder in a database.
 import { mkdir, readFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -26,6 +26,7 @@ import { INSPECT_USAGE_LINE, runInspectCommand } from './inspect-command.ts';
 import { PLAN_USAGE_LINE } from './plan-arguments.ts';
 import { runPlanCommand } from './plan-command.ts';
 import type { PlanEnvironment } from './plan-command.ts';
+import { PROJECT_USAGE_LINES } from './project-arguments.ts';
 import { RENDER_USAGE_LINE, runRenderCommand } from './render-command.ts';
 import { SCRIPT_USAGE_LINE, runScriptCommand } from './script-command.ts';
 import { TRACKING_USAGE_LINE, runTrackingCommand } from './tracking-command.ts';
@@ -55,6 +56,7 @@ const USAGE_LINES = [
   APP_USAGE_LINE,
   RENDER_USAGE_LINE,
   TRACKING_USAGE_LINE,
+  ...PROJECT_USAGE_LINES,
 ];
 
 // Only the first line keeps its 'Usage: '; the others are lined up under it. (The plan
@@ -184,6 +186,11 @@ export async function runCli(argv: string[], io: CliIo, planEnvironment?: PlanEn
       return runRenderCommand(commandArguments, io, { onInterrupt: environment.onInterrupt });
     case 'tracking':
       return runTrackingCommand(commandArguments, io, environment.env);
+    case 'project': {
+      // Loaded only here: it brings the database driver, which no other command needs.
+      const { runProjectCommand } = await import('./project-command.ts');
+      return runProjectCommand(commandArguments, io, environment.env);
+    }
   }
 
   const args = parseDecomposeArguments(argv);
