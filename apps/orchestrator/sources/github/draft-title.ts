@@ -4,42 +4,46 @@
 import { fitsAsPoint, undrawableInAPoint } from '../../../../packages/render/src/slide/layout.ts';
 
 // 'feat(cli): ', 'chore: ', 'docs!: '. Words for developers, which are left out.
-const DROPPED_KIND = /^(?:feat|docs|chore|refactor|build|ci|style)(?:\([^)]*\))?!?:\s*/i;
+const DROPPED_KIND = /^(?:(?:feat|docs|chore|refactor|build|ci|style)(?:\([^)]*\))?!?:\s*)+/i;
 
 // After these the title often names the problem: without its first word, 'fix: customers are
 // charged twice' would announce the bug. Only the part in brackets is left out.
 const KEPT_KIND = /^(fix|perf|tests?|revert)(?:\([^)]*\))?!?:\s*/i;
 
-// Decoration, with the invisible characters that join emoji. Any other character that a slide
-// cannot draw may carry meaning, as in 'use ✓ not ✗'.
-const DECORATION = /[\p{Extended_Pictographic}\p{Emoji_Modifier}\p{Cf}\uFE0F]/u;
+// The invisible characters that join emoji or change their look.
+const JOINERS = /[\p{Cf}\uFE0F\u20E3]/gu;
+
+// Emoji at the start or the end are decoration. In the middle they may carry meaning, as in
+// 'use ✅ not ❌'.
+const EMOJI = '[\\p{Extended_Pictographic}\\p{Emoji_Modifier}\\p{Regional_Indicator}]';
+const OUTER_EMOJI = new RegExp(`^(?:${EMOJI}| )+|(?:${EMOJI}| )+$`, 'gu');
 
 const NO_USABLE_TITLE = 'A change whose title cannot be shown here';
 
 // A brief's own limit for a point.
 const MAX_POINT_LENGTH = 90;
 
-// The title on one line, without the emoji that no slide can draw. A title that would
-// lose anything else is not used at all: what is left could say something else.
+// The title on one line, without the emoji around it. A title with anything else that no slide can
+// draw is not used at all: what is left without it could say something else.
 export function plainTitle(title: string): string {
-  const oneLine = title.normalize('NFC').replaceAll('`', '').replace(/[\p{Z}\p{Cc}]+/gu, ' ');
-  const undrawable = undrawableInAPoint(oneLine);
-  if (undrawable.some((character) => !DECORATION.test(character))) {
-    return NO_USABLE_TITLE;
-  }
-  const dropped = new Set(undrawable);
-  const drawable = [...oneLine].filter((character) => !dropped.has(character)).join('');
-  const whole = drawable.replace(/ +/g, ' ').trim().replace(/(?<!\.)\.$/, '');
-  const keptKind = KEPT_KIND.exec(whole)?.[1];
-  const words = whole.replace(DROPPED_KIND, '').replace(KEPT_KIND, '');
-  if (!/[\p{L}\p{N}]/u.test(words)) {
+  const oneLine = title.normalize('NFC').replaceAll('`', '').replace(/[\p{Z}\p{Cc}]+/gu, ' ').replace(JOINERS, '');
+  const whole = withoutOuterEmoji(oneLine).replace(/(?<!\.)\.$/, '');
+  const afterDropped = whole.replace(DROPPED_KIND, '');
+  const keptKind = KEPT_KIND.exec(afterDropped)?.[1];
+  // Many people write 'feat: ' and then an emoji.
+  const words = withoutOuterEmoji(afterDropped.replace(KEPT_KIND, ''));
+  if (!/[\p{L}\p{N}]/u.test(words) || undrawableInAPoint(words).length > 0) {
     return NO_USABLE_TITLE;
   }
   if (keptKind !== undefined) {
     return `${withCapital(keptKind.toLowerCase())}: ${words}`;
   }
   // A title without such a prefix starts as its author wrote it, so 'iOS' and 'npm' stay.
-  return words === whole ? whole : withCapital(words);
+  return afterDropped === whole ? words : withCapital(words);
+}
+
+function withoutOuterEmoji(text: string): string {
+  return text.replace(OUTER_EMOJI, '');
 }
 
 function withCapital(text: string): string {

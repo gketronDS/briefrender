@@ -11,7 +11,7 @@ import { FactSourceSchema } from '../../../../packages/contracts/src/brief.ts';
 import { DeliveryAssessmentSchema } from '../../../../packages/contracts/src/delivery-assessment.ts';
 import { clipped } from '../../../../packages/contracts/src/printable-text.ts';
 import type { PullRequestEvidence, RepositoryEvidence } from '../../../../packages/contracts/src/repository-evidence.ts';
-import { fitsAsTitle } from '../../../../packages/render/src/slide/layout.ts';
+import { fitsAsHeading, fitsAsTitle } from '../../../../packages/render/src/slide/layout.ts';
 import { assessDelivery } from './assess-delivery.ts';
 import type { DeliveryAssessment } from './assess-delivery.ts';
 import { describeWindow, fullDay } from './describe-record.ts';
@@ -124,11 +124,15 @@ export function draftBrief(evidence: RepositoryEvidence): Brief | null {
       titleSlide(evidence.repository.name),
       ...pointSlides('Merged', 'What changed', merged.shown.map(pullRequestPoint)),
       ...pointSlides('In progress', 'Not merged yet', open.shown.map(pullRequestPoint)),
-      ...pointSlides('Merged elsewhere', `Not known to be in ${branch}`, elsewhere.shown.map(pullRequestPoint)),
+      ...pointSlides('Merged elsewhere', elsewhereHeading(branch), elsewhere.shown.map(pullRequestPoint)),
       ...pointSlides('Checks', 'What the automatic checks said', foundChecks.map(checksPoint)),
       { kind: 'closing', heading: 'What this update covers', points: closingPoints(branch, merged, open, elsewhere, dropped) },
     ],
   };
+}
+
+function elsewhereHeading(branch: string): string {
+  return `Not known to be in ${branch}`;
 }
 
 const MAX_BRANCH_LENGTH = 30;
@@ -136,7 +140,7 @@ const MAX_BRANCH_LENGTH = 30;
 // The branch's own name, because a project's default branch need not be called main. The record
 // allows only plain letters, digits and '._/-' in it, so a slide can draw every one.
 function branchInWords(name: string): string {
-  return name.length <= MAX_BRANCH_LENGTH ? name : 'the default branch';
+  return name.length <= MAX_BRANCH_LENGTH && fitsAsHeading(elsewhereHeading(name)) ? name : 'the default branch';
 }
 
 // --- which pull requests come first ---------------------------------------------------------

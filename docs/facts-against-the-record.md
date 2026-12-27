@@ -25,7 +25,7 @@ Each fact gets one line and one outcome. What is compared depends on the kind of
 | `agrees` | a pull request is in the record with the same state and the same head commit, or a count names the same pull requests as the record |
 | `differs` | the record says something else: another state, another head commit, another count, or failed checks at a commit where the fact says no test failed |
 | `not in the record` | the record does not list that pull request, or one that a count names |
-| `consistent` | the record knows the commit, and what it says there fits the fact, but it does not hold all that the fact says |
+| `consistent` | the record knows the commit, and what it says there fits the fact, but it does not hold all that the fact says; or a record of chosen numbers gives the counted pull requests the same state |
 | `not compared` | the record has nothing to compare the fact with |
 
 An example of each:
@@ -84,7 +84,7 @@ The facts that differ come after all this, last on the screen.
 
 | Code | When |
 | --- | --- |
-| 0 | at least one fact agrees or is consistent, none differs, and every `pull_request` and `delivery_count` fact agrees |
+| 0 | at least one fact agrees or is consistent, none differs, every `pull_request` fact agrees, and every `delivery_count` fact agrees or is consistent |
 | 1 | a fact differs, a cited or counted pull request is not in the record or could not be compared, nothing was compared, a file is missing or cannot be used, or the result cannot be written |
 | 2 | bad usage |
 

@@ -78,6 +78,7 @@ const CONTENT_TOP = 162;
 export const CONTENT_BOTTOM = 432;
 
 const KICKER_BOX: Box = { x: MARGIN, y: 36, width: HEADING_WIDTH, height: 24 };
+const HEADING_MAX_LINES = 2;
 const HEADING_BOX: Box = { x: MARGIN, y: 62, width: HEADING_WIDTH, height: 90 };
 // A chart or a code block, with the label above it.
 const FIGURE_BOX: Box = { x: MARGIN, y: CONTENT_TOP, width: CONTENT_WIDTH, height: CONTENT_BOTTOM - CONTENT_TOP };
@@ -146,14 +147,18 @@ function titleHeight(title: string, fontFamily: string): number {
   return Math.ceil(Math.min(lineCount, TITLE_MAX_LINES) * face.lineHeightEm * sizePt);
 }
 
-// For code that writes a brief: whether a text can be drawn as a point, or as the heading of a
-// title slide, in every font a brand may name.
+// For code that writes a brief: whether a text can be drawn as a point, as the heading of a
+// title slide or as the heading of another slide, in every font a brand may name.
 export function fitsAsPoint(text: string): boolean {
   return fitsInEveryFont(text, TEXT_STYLES.point, CONTENT_WIDTH - POINT_INDENT, POINT_MAX_LINES);
 }
 
 export function fitsAsTitle(text: string): boolean {
   return fitsInEveryFont(text, TEXT_STYLES.title, CONTENT_WIDTH, TITLE_MAX_LINES);
+}
+
+export function fitsAsHeading(text: string): boolean {
+  return fitsInEveryFont(text, TEXT_STYLES.heading, HEADING_WIDTH, HEADING_MAX_LINES);
 }
 
 function fitsInEveryFont(text: string, style: TextStyle, widthPt: number, maxLines: number): boolean {

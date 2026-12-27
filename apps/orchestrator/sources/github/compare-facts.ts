@@ -94,7 +94,8 @@ function compareDeliveryCount(source: SourceOfKind<'delivery_count'>, value: Fac
   }
   const related_pull_requests = assessed.filter(({ number }) => counted.has(number));
   if (notCounted.length > 0) {
-    const reason = `The record gives the same state for the ${countOfPullRequests(counted.size)} that the fact counts. It lists only chosen numbers, so it cannot confirm that there were no others.`;
+    const same = counted.size === 0 ? 'The fact counts no pull request.' : `The record gives the same state for the ${countOfPullRequests(counted.size)} that the fact counts.`;
+    const reason = `${same} The record lists only chosen numbers, so it cannot confirm that there were no others.`;
     return { outcome: 'consistent', reason, related_pull_requests };
   }
   return { outcome: 'agrees', reason: `The record counts the same ${countOfPullRequests(counted.size)}.`, related_pull_requests };

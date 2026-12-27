@@ -2,10 +2,9 @@
 // signs are words in titles and labels, so some are missed and some are false: nothing is left
 // out of the brief because of them.
 import type { PullRequestEvidence } from '../../../../packages/contracts/src/repository-evidence.ts';
-import { listNumbers } from './describe-record.ts';
 
-// 'Revert "Add the export"', 'revert(cli): add a command'
-const REVERT = /^revert(?:s|ed)?\b/i;
+// 'Revert "Add the export"', 'revert(cli): add a command', 'chore: revert the export'
+const REVERT = /^(?:\w+(?:\([^)]*\))?!?:\s*)*revert(?:s|ed)?\b/i;
 
 const SECURITY_WORDS = /\b(?:security|vulnerabilit(?:y|ies)|vulnerable|exploits?|CVE-\d+|GHSA-\w+|XSS|CSRF|SSRF|RCE|injection)\b/i;
 
@@ -25,5 +24,6 @@ export function draftWarnings(pullRequests: readonly PullRequestEvidence[]): str
 
 function named(pullRequests: readonly PullRequestEvidence[]): string {
   const noun = pullRequests.length === 1 ? 'pull request' : 'pull requests';
-  return `${noun} ${listNumbers(pullRequests.map(({ number }) => number))}`;
+  // Every number, however many: each is there to be looked at.
+  return `${noun} ${pullRequests.map(({ number }) => number).join(', ')}`;
 }

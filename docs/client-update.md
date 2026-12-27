@@ -26,7 +26,7 @@ The slides always come in this order, and one with nothing to say is left out:
 1. **Title.** The repository's name, and what the record covers, such as "Changes from 21 to 24 December 2026".
 2. **What changed.** Up to 9 changes that were merged and reached the default branch, three to a slide.
 3. **Not merged yet.** Up to 3 open changes.
-4. **Not known to be in main.** Up to 3 changes that were merged into another branch. The slide names the repository's own default branch, or says "the default branch" when the name is over 30 characters.
+4. **Not known to be in main.** Up to 3 changes that were merged into another branch. The slide names the repository's own default branch, or says "the default branch" when the name is over 30 characters or too wide.
 5. **What the automatic checks said** about all the changes in the default branch. Those with a problem are named by number.
 6. **What this update covers.** The totals. When the slides do not show every change, the line says how many they do show.
 
@@ -37,9 +37,9 @@ The slides say "merged", never "released" or "live", because the record does not
 A title is used as its author wrote it, with small changes only:
 
 - A prefix for developers, such as `feat(cli):`, is removed. `fix:`, `perf:`, `test:` and `revert:` stay as a word, because the title after them often names the problem: "Fix: customers are charged twice".
-- Backticks, and emoji that the slides cannot draw, are removed.
+- Backticks are removed, and so are emoji at the start or the end.
 - A long title is cut at a word and ends in "…".
-- A title with anything else that the slides cannot draw, such as Japanese, becomes "A change whose title cannot be shown here", because half a title could say something else.
+- A title with anything else that the slides cannot draw, such as Japanese or an emoji in the middle, becomes "A change whose title cannot be shown here", because half a title could say something else.
 
 The command also prints a line to look at when a merged pull request's title starts with "Revert", and when a title or label mentions security. These are only words it looks for, so it misses some, and it leaves nothing out of the brief because of them.
 
@@ -70,4 +70,5 @@ The exit code is 0 when the brief was written, and 2 for bad usage.
 
 - `apps/orchestrator/sources/github/draft-brief.ts` makes the brief. `draftBrief` takes the evidence and returns a brief; it opens no file.
 - `apps/orchestrator/sources/github/draft-title.ts` turns a title into a point.
+- `apps/orchestrator/sources/github/draft-warnings.ts` finds the reverts and the words about security.
 - `apps/cli/src/draft-command.ts` reads, refuses, writes and prints.

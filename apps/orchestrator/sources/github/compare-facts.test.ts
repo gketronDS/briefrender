@@ -212,7 +212,11 @@ test('delivery_count: a record of chosen numbers may list more, but not another 
   const chosen = { ...evidence, selection: { kind: 'numbers' as const, numbers: [3, 5, 6, 7, 8] } };
   const compared = compareOne(countOf([5, 6]), chosen);
   assert.equal(compared.outcome, 'consistent');
-  assert.match(compared.reason, /^The record gives the same state for the 2 pull requests that the fact counts\. It lists only chosen numbers, /);
+  assert.match(compared.reason, /^The record gives the same state for the 2 pull requests that the fact counts\. The record lists only chosen numbers, /);
+  assert.deepEqual(compared.related_pull_requests.map(({ number }) => number), [5, 6]);
+  assert.match(compareOne(countOf([]), chosen).reason, /^The fact counts no pull request\. /);
+  const newest = { ...evidence, selection: { kind: 'newest' as const, count: 30 } };
+  assert.equal(compareOne(countOf([5, 6]), newest).outcome, 'differs');
   assert.equal(compareOne(countOf([5, 6, 7, 8]), chosen).outcome, 'agrees');
   assert.equal(compareOne(countOf([3, 5]), chosen).outcome, 'differs');
 });

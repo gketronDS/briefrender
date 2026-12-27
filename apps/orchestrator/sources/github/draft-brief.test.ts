@@ -99,7 +99,7 @@ test('a merge that is not known to be in the default branch is never counted as 
 });
 
 test('the default branch is called by its own name, or described when it is long', () => {
-  for (const [name, words] of [['develop', 'develop'], ['b'.repeat(30), 'b'.repeat(30)], ['b'.repeat(31), 'the default branch']] as const) {
+  for (const [name, words] of [['develop', 'develop'], ['b'.repeat(30), 'b'.repeat(30)], ['b'.repeat(31), 'the default branch'], ['W'.repeat(30), 'the default branch']] as const) {
     const repository = { host: 'github.com' as const, owner: 'example-org', name: 'example-repo', default_branch: name };
     const release = merged(4, { base_branch: 'main', reached_default_branch: false, title: 'Release 2.0' });
     const brief = draftOf(sampleEvidence([merged(3, { base_branch: name }), release], { repository }));
@@ -136,6 +136,14 @@ test('every result of the checks has its own point, and the ones with a problem 
     '1 change with a check that has no final result (#6)',
     '1 change with checks that are not known (#9)',
     '1 change that no check gave a verdict on (#7)',
+  ]);
+  assert.deepEqual(brief.facts.filter(({ id }) => id.startsWith('f_checks_')).map((fact) => fact.statement), [
+    '1 change merged into main: the checks passed at the merged commit.',
+    '1 change merged into main: the checks passed before the merge, and none settled the merged result.',
+    '3 changes merged into main: at least one check did not pass.',
+    '1 change merged into main: no check failed, but at least one has no final result.',
+    '1 change merged into main: what the checks said is not known.',
+    '1 change merged into main: no check gave a verdict.',
   ]);
 });
 
