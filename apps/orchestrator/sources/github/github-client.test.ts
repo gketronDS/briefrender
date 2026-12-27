@@ -64,6 +64,15 @@ test('a refused status, a page of HTML and an empty body are each one typed refu
   }
 });
 
+test('a short block that only the message tells is not taken for a missing permission', async () => {
+  const saying = (message: unknown) => refusal({ status: 403, headers: { 'x-ratelimit-remaining': '4000' }, json: { message } });
+  assert.equal((await saying('You have exceeded a secondary rate limit. Please wait a few minutes before you try again.')).code, 'blocked_for_now');
+  assert.equal((await saying('You have triggered an abuse detection mechanism.')).code, 'blocked_for_now');
+  assert.equal((await saying('Resource not accessible by personal access token')).code, 'access_refused');
+  assert.equal((await saying(7)).code, 'access_refused');
+  assert.equal((await refusal({ status: 403, body: 'secondary rate limit '.repeat(10_000) })).code, 'access_refused');
+});
+
 test('a 404 can be given its own meaning', async () => {
   const { client } = clientFor({ status: 404 });
   await assert.rejects(client.get('/commits/x', commitNotFound(REPOSITORY, 'x')), { code: 'commit_not_found' });

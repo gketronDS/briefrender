@@ -13,6 +13,8 @@ import type { RequestAllowance } from './reply-status.ts';
 
 const API_BASE = 'https://api.github.com';
 const MAX_REPLY_BYTES = 5_000_000;
+// Far more than GitHub's one-sentence refusals.
+const MAX_REFUSAL_BYTES = 20_000;
 
 export interface GitHubTimeLimits {
   requestTimeoutMs: number;
@@ -40,6 +42,20 @@ export interface GitHubClient {
   checkAllowance(requestsNeeded: number): void;
   // Ends the requests in flight and refuses later ones: used once a collection has failed.
   stop(): void;
+}
+
+// Only a 403 needs its text to be understood; any other body is not read. A text that is too
+// long or breaks off counts as none, because the status alone is already a refusal.
+async function readRefusalText(response: Response): Promise<string> {
+  if (response.status !== 403) {
+    response.body?.cancel().catch(() => {});
+    return '';
+  }
+  try {
+    return await readBoundedText(response, MAX_REFUSAL_BYTES);
+  } catch {
+    return '';
+  }
 }
 
 export function createGitHubClient(options: GitHubClientOptions): GitHubClient {
@@ -70,8 +86,8 @@ export function createGitHubClient(options: GitHubClientOptions): GitHubClient {
     const response = await sendRequest(url, { method: 'GET', headers, redirect: 'manual', signal });
     allowance = readAllowance(response.headers) ?? allowance;
     if (response.status !== 200) {
-      response.body?.cancel().catch(() => {});
-      throw refusalForStatus(response, { repository, hasToken, notFound });
+      const bodyText = await readRefusalText(response);
+      throw refusalForStatus(response, { repository, hasToken, notFound, bodyText });
     }
     return readBoundedText(response, MAX_REPLY_BYTES);
   }
