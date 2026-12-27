@@ -1,20 +1,27 @@
-# From a brief to a deck
+# From a brief to a video
 
-A brief is a JSON file: facts, each with its source, and the slides that use them. The `deck` command turns it into a branded PowerPoint file (`.pptx`), and the rest of the pipeline reads that file like any other deck. Nobody has to open PowerPoint. Every point, chart and code block names the facts behind it, so it can be traced to its sources. Headings, kickers and the subtitle name none and cannot be traced.
+A brief is a JSON file: facts, each with its source, and the slides that use them. The `brief` command turns it into `deck.json`, the same kind of file that `decompose` makes from a PowerPoint deck, and `render` draws the slides itself. No PowerPoint file is made on the way. Every point, chart and code block names the facts behind it, so it can be traced to its sources. Headings, kickers and the subtitle name none and cannot be traced.
 
 ```
-npm run cli -- deck <brief.json> --out <deck.pptx> [--brand <brand.json>]
-npm run cli -- decompose <deck.pptx> --out <folder>
+npm run cli -- brief <brief.json> --out <folder> [--brand <brand.json>]
 npm run cli -- plan <folder> --preview
+npm run cli -- render <folder>
 ```
 
-`deck` needs no network, no key and no other program. It writes two files: the deck, and `deck-facts.json` beside it. Write the deck into the folder you give to `decompose` (`--out <folder>/deck.pptx`), so that `plan` finds the record. The folder must exist; earlier files with the same names are replaced. Use one folder per deck, because the second file always has the same name.
+The preview is free and prints how to start the run that costs money; `plan <folder> --stand-in` makes a free plan with stand-in words, to see the whole way. [The README](../README.md) describes `plan` and `render`.
 
-The exit code is 0 when both files were written, 1 when the brief, the brand or the output cannot be used, and 2 for bad usage. A refused brief writes nothing, and each problem is printed as one sentence with a code.
+`brief` needs no network, no key and no other program. It creates the folder if it is missing and writes `deck.json` into it, and the brand's logo as `assets/<sha256>.png`. Use one folder per video.
+
+The exit code is 0 when the files were written, 1 when the brief, the brand or the output cannot be used, and 2 for bad usage. A refused brief writes nothing, and each problem is printed as one sentence with a code.
+
+What `brief` replaces:
+
+- It never replaces a file it reads: the brief, the brand file or the logo. The files are compared, not their names, so a link to the brief's folder is noticed too.
+- A `deck.json` already in the folder is replaced, **with any edits made to it**. The one exception: when a `plan.json` is there too and that `deck.json` is not from this same brief, nothing is written, because the plan belongs to the other deck. Changing only the brand keeps the plan usable.
 
 ## The brief
 
-`title`, an optional `subtitle`, 1 to 200 `facts` and 1 to 20 `slides`. The subtitle is shown on the first title slide; a brief with a subtitle and no title slide is refused. The title is stored in the file's properties and is not shown on a slide.
+`title`, an optional `subtitle`, 1 to 200 `facts` and 1 to 20 `slides`. The subtitle is shown on the first title slide; a brief with a subtitle and no title slide is refused. The title is kept in `deck.json` and is not shown on a slide.
 
 A fact has an `id` (`f` and then 1 to 32 lower-case letters, digits or `_`), a `statement` (up to 300 characters), an optional `value` and a `source`:
 
@@ -149,28 +156,38 @@ Without `--brand` a plain blue-on-white look is used. A brand file:
 ```
 
 - `colors` are written as `#RRGGBB`. `text`, `accent` and `muted` each need a contrast of at least 3 to 1 with `background` (the WCAG 2 minimum for large text), because all three are used for text.
-- `font_family` is one of Liberation Sans (the default), Arial, Carlito, Calibri or Inter. Only these are measured, so only for these can the command tell whether a text fits. The font must be installed where the slide pictures are made.
+- `font_family` is one of Liberation Sans (the default), Arial, Carlito, Calibri or Inter. Only these are measured, so only for these can the command tell whether a text fits. The font files are in `packages/render/fonts`, so nothing has to be installed. Arial is drawn as Liberation Sans and Calibri as Carlito, which have the same letter widths.
 - `logo` is a PNG of at most 1 MB and 4000 pixels a side, inside the brand file's folder and not a symbolic link. It is drawn at the top right of every slide.
 
-## Which fact backs which thing on a slide
+## What is in deck.json
 
-`deck-facts.json` holds the sha256 of the brief and of the deck, the facts, and one entry per text on a slide: `slide_index`, `shape_id`, `role`, `text` and `fact_ids`. After `decompose`, `linkFactsToDeck(deck, deckFacts)` in `apps/media-executor/src/deck-writer/deck-facts.ts` returns the fact ids of every element in `deck.json`.
+One unit per slide, with no picture, and one element per thing on it:
 
-It matches on the shape id stored in the file, which `decompose` reports as `source_ref.shape_id`. It never guesses from the text. If the deck was edited or saved again after it was written, the link is refused with the reasons: change the brief and run `deck` again instead of editing the deck. A record that cites a fact it does not define, or defines one twice, is refused too.
+| `role` | What it holds |
+| --- | --- |
+| `title`, `heading`, `kicker`, `subtitle`, `point` | its words in `text` |
+| `chart` | `native_chart`: `categories`, one series of `values`, and the unit as the label of `y_axis` |
+| `code` | the code in `text`, and the language in `code_language` |
 
-When the folder of `deck.json` holds a record that matches it, `plan` offers the texts that cite a fact to the narration as evidence, however small they are: each point, chart unit, value and category, code block and code language. `evidence_refs` in `plan.json` then lead back to the facts.
+Each element also has its box (`bbox`, as fractions of the slide) and, for a point, chart or code block, its `fact_ids`. The facts with their sources are in `source.facts`, and the look is stored once, in `brand`.
 
-A chart's texts and a code block's language are evidence, not camera stops: the camera shows the whole slide while the narration speaks about a chart, and stops once at a code block. When `plan` sets a scene's word limit and the length of the video, a chart counts as one element with all its texts, and so does a code block with its language. When the record does not match, `plan` prints one sentence saying that it was ignored and why, and plans as it does for any other deck.
+The elements are the only place these things are stored. Change a text, a chart value or a box in `deck.json`, and `render` draws the change. Run `plan` again after changing a text: the narration of an earlier plan was written for the old one. A text that no longer fits its box is refused with a sentence that names the scene and the element; it is never shrunk or cut. The contrast of colours is checked in a brand file, but not again when `brand` is edited in `deck.json`.
+
+## How a slide is drawn
+
+`render` turns each slide into drawing instructions in `manifest.json`: a background colour, rectangles, lines of text that are already broken and placed, and the logo. A scene has either such a `drawing` or a `picture`, never both. FFmpeg draws the instructions in the same run that makes the video. No picture of a slide is written to disk.
+
+Lines are broken by the measured widths of the committed fonts, with a reserve of 3 %, so a line may end a word earlier than another program would end it.
+
+## Which facts the narration can cite
+
+`plan` offers every element that cites a fact to the narration as evidence, however small it is. A chart brings its unit, all its categories and all its values; a code block brings its code and its language. Only what the slide shows can be cited, never the wording of a fact that is on no slide. `evidence_refs` in `plan.json` lead to elements in `deck.json`, and those to the facts.
+
+A real `plan` run asks the model for one sentence about each chart, as it does for a chart in a PowerPoint deck. The preview counts it.
 
 What does not work yet:
 
 - Headings, kickers and the subtitle carry no fact ids. A title slide therefore shows no fact. Its heading can still be cited when it runs to about three lines, because `plan` offers any text that large as evidence; that evidence leads to no fact.
-- `plan` makes facts citable; it does not make the narration cite all of them, and it does not check the facts themselves.
+- `plan` makes facts citable; it does not make the narration cite all of them, and it does not check the facts themselves. It also cannot notice that a fact's wording was changed inside `deck.json`; for that, compare `source.sha256` with the sha256 of the brief.
 - `plan.json` holds evidence ids, not fact ids. No command prints the whole chain from a sentence to its sources yet.
-
-The link cannot notice that somebody changed a fact's wording, or removed a citation, inside `deck-facts.json` itself. For that, compare its `brief_sha256` with the sha256 of the brief.
-
-## Limits
-
-- The files were read with LibreOffice 24.2 only. They have not been opened in PowerPoint or Keynote.
-- The same brief and brand give a byte-identical deck on the same Node version. Another version's zlib may compress differently.
+- The camera does not move closer on a slide made from a brief, because its texts, charts and code blocks are nearly as wide as the slide.
