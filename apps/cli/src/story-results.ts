@@ -18,7 +18,9 @@ export type StoryRefusalCode =
   // The story was changed since the caller read it: read it again.
   | 'stale_revision'
   | 'cannot_change'
-  // Going on would overwrite a person's work; `replace` allows it.
+  // The folder holds another source than the one the story was made from: propose a new story.
+  | 'source_changed'
+  // Going on would overwrite a person's work, or a story they approved; `replace` allows it.
   | 'would_replace_changes'
   | 'would_replace_brief'
   // The price that was approved is not the price of this run: show a new preview.

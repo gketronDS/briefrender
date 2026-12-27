@@ -8,6 +8,7 @@ import type { Story } from '../../../packages/contracts/src/story.ts';
 import { readFileSafely } from '../../media-executor/src/brief-deck/safe-file.ts';
 import type { FileReading } from '../../media-executor/src/brief-deck/safe-file.ts';
 import { materialFromDeck } from '../../orchestrator/story/material-from-deck.ts';
+import { materialSha256 } from '../../orchestrator/story/preview-story.ts';
 import { firstProblem } from './input-problem.ts';
 import type { StoryRefusal, StoryRefusalCode } from './story-results.ts';
 
@@ -19,13 +20,18 @@ export function refusal(code: StoryRefusalCode, message: string): StoryRefusal {
   return { status: 'refused', code, message, cost: null };
 }
 
-// The source in this folder. A deck.json made from a file comes first: it is newer than a
-// source.json that an earlier proposal kept of another file. One made from a brief is
-// Briefrender's own work and no source.
+// The source in this folder. A deck.json made from a file comes first: it is newer than the
+// source.json that an earlier proposal kept. One made from a brief is Briefrender's own work and
+// no source. A source.json that no proposal wrote and that is about another file is refused beside
+// a deck: nobody can tell which of the two is meant, and a proposal would overwrite it.
 export async function readFolderSource(folder: string): Promise<{ material: SourceMaterial } | StoryRefusal> {
   const fromDeck = await readDeckSource(join(folder, DECK_FILE));
   if (fromDeck !== null) {
-    return resultOf(fromDeck);
+    const source = resultOf(fromDeck);
+    if ('material' in source && !(await mayIgnoreSourceFile(folder, source.material))) {
+      return refusal('source_unusable', `This folder holds two sources, ${DECK_FILE} and ${SOURCE_MATERIAL_FILE}. Remove the one that the story is not about.`);
+    }
+    return source;
   }
   const reading = await readFileSafely(join(folder, SOURCE_MATERIAL_FILE), { maxBytes: MAX_SOURCE_BYTES });
   if (isMissing(reading)) {
@@ -35,6 +41,22 @@ export async function readFolderSource(folder: string): Promise<{ material: Sour
     return refusal('source_unusable', `The source cannot be read: ${SOURCE_MATERIAL_FILE} is too large, or is no file that can be opened.`);
   }
   return resultOf(readSourceMaterial(reading.bytes));
+}
+
+async function mayIgnoreSourceFile(folder: string, fromDeck: SourceMaterial): Promise<boolean> {
+  const reading = await readFileSafely(join(folder, SOURCE_MATERIAL_FILE), { maxBytes: MAX_SOURCE_BYTES });
+  if (reading.status === 'failed') {
+    return isMissing(reading);
+  }
+  const kept = readSourceMaterial(reading.bytes);
+  if (kept.status === 'refused') {
+    return false;
+  }
+  if (kept.material.id === fromDeck.id) {
+    return true;
+  }
+  const earlier = await readFolderStory(folder);
+  return 'story' in earlier && earlier.story.source.material_sha256 === materialSha256(kept.material);
 }
 
 function resultOf(reading: SourceMaterialReading): { material: SourceMaterial } | StoryRefusal {

@@ -257,7 +257,7 @@ function section(title: string, lines: string[]): string[] {
 }
 
 function warningLines(warnings: readonly StoryWarning[]): string[] {
-  return section('Check these, they are your own words:', warnings.map(({ id, message }) => `  ${id}: ${message}`));
+  return section('Check these against the source:', warnings.map(({ id, message }) => `  ${id}: ${message}`));
 }
 
 function ownWordsMark(isOwnWords: boolean): string {

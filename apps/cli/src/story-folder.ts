@@ -72,7 +72,7 @@ export interface StoryEnvironment {
 }
 
 export interface ProposeOptions {
-  // Allows a new proposal to take the place of a story that a person has changed.
+  // Allows a new proposal to take the place of a story that a person has changed or approved.
   replace?: boolean;
 }
 
@@ -152,9 +152,9 @@ export async function proposeStory(
     }
     const earlier = await readFolderStory(folder);
     // A story.json that cannot be read may still hold a person's work.
-    const holdsWork = 'story' in earlier ? earlier.story.changed_by_person : earlier.status === 'refused';
+    const holdsWork = 'story' in earlier ? earlier.story.changed_by_person || earlier.story.approved : earlier.status === 'refused';
     if (holdsWork && options.replace !== true) {
-      return refusal('would_replace_changes', 'The story in this folder was changed by a person, or cannot be read. A new proposal would replace it.');
+      return refusal('would_replace_changes', 'The story in this folder was changed or approved by a person, or cannot be read. A new proposal would replace it.');
     }
     return propose(folder, request, source.material, 'story' in earlier ? earlier.story : null, mode, environment);
   });
@@ -317,6 +317,11 @@ export async function changeStory(folder: string, revision: number, rawChanges: 
 // Writes brief.json, which `brief` turns into slides.
 export async function approveStory(folder: string, revision: number, options: ApproveOptions = {}): Promise<ApproveStoryResult> {
   return withCurrentStory(folder, revision, async (story): Promise<ApproveStoryResult> => {
+    const source = await readFolderSource(folder);
+    // Without a source left, the quotes in the story are all there is, and they are enough.
+    if ('status' in source ? source.code !== 'no_source' : source.material.id !== story.source.id) {
+      return refusal('source_changed', 'This story was made from another source than the one now in the folder. Propose a new story, or put the earlier source back.');
+    }
     const brief = storyToBrief(story);
     const briefText = `${printableJson(brief, 2)}\n`;
     const briefBytes = Buffer.from(briefText);

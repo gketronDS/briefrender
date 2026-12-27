@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { readBrief } from '../../../packages/contracts/src/brief.ts';
+import { FIXTURE_DECKS_DIR } from '../../media-executor/src/testing/fixture-decks.ts';
 import { createFakeAnthropicFetch } from '../../orchestrator/gateway/testing/fake-anthropic.ts';
 import type { FakeAnswer } from '../../orchestrator/gateway/testing/fake-anthropic.ts';
 import type { MessagesRequestBody } from '../../orchestrator/gateway/model-gateway.ts';
@@ -173,4 +174,42 @@ test('a folder without a source, and a link out of the folder, are refused', asy
   const folder = await sourceFolder();
   await symlink(join(empty, 'elsewhere.json'), join(folder, 'story.json'));
   assert.equal(codeOf(await proposeStory(folder, EXAMPLE_REQUEST, { kind: 'stand_in' }, FREE)), 'cannot_write');
+});
+
+function otherSource() {
+  return { ...exampleMaterial(), id: 'src_ffffffffffffffff', title: 'Cars' };
+}
+
+async function pptxDeck(): Promise<string> {
+  return readFile(join(FIXTURE_DECKS_DIR, 'basic-shapes.deck.json'), 'utf8');
+}
+
+test('a source.json beside a deck of another file is not overwritten', async () => {
+  const folder = await sourceFolder();
+  await writeFile(join(folder, 'deck.json'), await pptxDeck());
+  const refused = await proposeStory(folder, EXAMPLE_REQUEST, { kind: 'stand_in' }, FREE);
+  assert.match(refused.status === 'refused' ? refused.message : '', /two sources, deck\.json and source\.json/);
+  assert.deepEqual(JSON.parse(await readFile(join(folder, 'source.json'), 'utf8')), exampleMaterial());
+});
+
+test('a new deck takes the place of the source that an earlier proposal kept', async () => {
+  const folder = await sourceFolder();
+  await proposed(folder);
+  await writeFile(join(folder, 'deck.json'), await pptxDeck());
+  assert.notEqual((await proposed(folder)).story.source.id, exampleMaterial().id);
+});
+
+test('a story about another source is not approved', async () => {
+  const folder = await sourceFolder();
+  await proposed(folder);
+  await writeFile(join(folder, 'source.json'), JSON.stringify(otherSource()));
+  assert.equal(codeOf(await approveStory(folder, 1)), 'source_changed');
+  assert.ok(!(await readdir(folder)).includes('brief.json'));
+});
+
+test('an approved story is replaced only when asked', async () => {
+  const folder = await sourceFolder();
+  await proposed(folder);
+  await approveStory(folder, 1);
+  assert.equal(codeOf(await proposeStory(folder, EXAMPLE_REQUEST, { kind: 'stand_in' }, FREE)), 'would_replace_changes');
 });
