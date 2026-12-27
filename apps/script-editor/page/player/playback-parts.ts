@@ -30,6 +30,8 @@ export interface SceneFace<Picture> {
   follow(wish: FaceWish): void;
   // The camera picture that can be drawn now, and its number. Null when there is none.
   shown(): { index: number; picture: Picture } | null;
+  // Why the face cannot be shown, and whether another Play may help.
+  problem(): { sentence: string; canTryAgain: boolean } | null;
 }
 
 // One scene, ready to be shown and heard.

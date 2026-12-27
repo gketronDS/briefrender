@@ -10,13 +10,14 @@ export function makeFakeFace(lastPicture: number) {
   const page = { isHidden: false };
   // The number of every picture asked for by a jump.
   const jumps: number[] = [];
-  // The number of each picture that was shown.
+  // The number of each picture that was shown, or the sentence that says why there is none.
   const seen: (number | string)[] = [];
   let time = 0;
   let timers: { at: number; action: () => void }[] = [];
   let events: FaceVideoEvents | null = null;
 
   const face = makeFaceFollower<string>({
+    sceneNumber: 2,
     lastPicture,
     openVideo: (given) => {
       events = given;
@@ -39,7 +40,7 @@ export function makeFakeFace(lastPicture: number) {
       timers.push(timer);
       return () => (timers = timers.filter((one) => one !== timer));
     },
-    onChange: () => seen.push(face.shown()?.index ?? 'nothing'),
+    onChange: () => seen.push(face.shown()?.index ?? face.problem()?.sentence ?? 'nothing'),
   });
   if (events === null) {
     throw new Error('the face opened no video');

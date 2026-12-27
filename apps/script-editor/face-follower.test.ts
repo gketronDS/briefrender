@@ -1,4 +1,4 @@
-// The speaker's face beside the sound: which camera picture is shown when.
+// The speaker's face beside the sound: which camera picture is shown when, and when it gives up.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { makeFakeFace } from './testing/fake-face.ts';
@@ -110,4 +110,50 @@ test('in a hidden tab the video rests, and it catches up afterwards', () => {
   fake.page.isHidden = false;
   fake.playing(60);
   assert.deepEqual([fake.video.isPlaying, fake.jumps], [true, [0, 60]]);
+});
+
+// ── Trouble ──────────────────────────────────────────────────────────────────
+
+const NOT_LOADED = "The camera video of scene 2 could not be loaded, so the speaker's face is missing here. Pause and press Play to try again.";
+
+test('a file that fails gives up the face, says why, and closes the video', () => {
+  for (const [canTryAgain, sentence] of [[true, NOT_LOADED], [false, "This browser cannot play the camera video of scene 2, so the speaker's face is missing here. The video has it."]] as const) {
+    const fake = openFace();
+    fake.browser.onFailure(canTryAgain);
+    assert.deepEqual([fake.face.shown(), fake.face.problem(), fake.seen, fake.video.isClosed], [null, { sentence, canTryAgain }, [0, sentence], true]);
+  }
+});
+
+test('a file that never answers is given up after 5 seconds, at the start, on a jump and while it plays', () => {
+  const never = makeFakeFace(100);
+  never.wait(5);
+  const jumping = openFace();
+  jumping.still(10);
+  jumping.wait(5);
+  const stalled = openFace();
+  stalled.playing(1);
+  stalled.wait(60);
+  assert.deepEqual(stalled.seen, [0], 'nothing was waited for');
+  stalled.playing(5);
+  stalled.wait(5);
+  assert.deepEqual([never.seen, jumping.seen, stalled.seen], [[NOT_LOADED], [0, NOT_LOADED], [0, NOT_LOADED]]);
+});
+
+test('nobody waits in a hidden tab, nor for a face that was closed', () => {
+  const hidden = makeFakeFace(100);
+  hidden.page.isHidden = true;
+  hidden.wait(5);
+  assert.deepEqual(hidden.seen, []);
+  hidden.page.isHidden = false;
+  hidden.wait(5);
+  assert.deepEqual(hidden.seen, [NOT_LOADED]);
+
+  const closed = openFace();
+  closed.still(10);
+  closed.face.close();
+  closed.wait(60);
+  closed.browser.onFailure(true);
+  closed.present(10);
+  closed.still(20);
+  assert.deepEqual([closed.seen, closed.jumps], [[0], [0, 10]]);
 });
