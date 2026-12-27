@@ -11,8 +11,10 @@ const NAMED_SCENE_FIELDS = Object.keys(SceneSchema.shape);
 // scenes are compared one by one.
 const FIELDS_COMPARED_ELSEWHERE = ['revision', 'scenes'];
 
+type ComparedTexts = Pick<PreparedVersion, 'deckSha256' | 'planText'>;
+
 // Sorted, each place once. Version 1 has nothing before it, so its list is empty.
-export function changedPaths(before: PreparedVersion | null, after: PreparedVersion): string[] {
+export function changedPaths(before: ComparedTexts | null, after: ComparedTexts): string[] {
   if (before === null) {
     return [];
   }

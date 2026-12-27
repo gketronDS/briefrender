@@ -9,3 +9,10 @@ export const VersionRefSchema = z.object({
 });
 
 export type VersionRef = z.output<typeof VersionRefSchema>;
+
+export const NextVersionRefSchema = VersionRefSchema.extend({
+  // The plan's own counter, which edits raise; null when the version has no plan.
+  planRevision: z.number().int().nullable(),
+});
+
+export type NextVersionRef = z.output<typeof NextVersionRefSchema>;
