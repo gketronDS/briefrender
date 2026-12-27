@@ -14,7 +14,7 @@ It costs nothing to open, edit, save and check. Only one button spends money, an
 
 - **The slide.** For a deck, its picture. For a [brief](brief-to-deck.md), a drawing made of the same instructions and fonts as the video. It is the whole slide: without camera moves, captions or watermark.
 - **The words**, in a text box, with the number of words and about how long they take to speak. Below that is the scene's length in the video, which the audio sets when there is audio that fits.
-- **Audio.** "Matches the words", "Out of date" (it speaks earlier words), "No audio", or "Cannot be used" with the reason. When there is a file, you can play it.
+- **Audio.** "Matches the words" (a voice was given these words), "Silent" (silence, timed for these words), "Your recording" (the editor cannot hear what it says), "Out of date" (made for earlier words), "No audio", or "Cannot be used" with the reason. When there is a file, you can play it.
 - **Sources.** The evidence the words cite, and for a brief the facts behind it with their sources. An address is a link only when it starts with `http://` or `https://`.
 - **Fact check.** What the check found for this scene, and what it did not compare.
 
@@ -26,18 +26,18 @@ The words keep their citations. The editor cannot tell whether a citation still 
 
 If `plan.json` was changed after the page read it, nothing is saved and your text stays on the page. "Load the current plan and keep my text" shows the new plan. Where the plan has other words for a scene you were changing, you see both; the next save replaces the plan's words with yours.
 
-Text that is not saved exists only on the page. The browser asks before you leave with unsaved text.
+Text that is not saved exists only on the page. The browser asks before you leave with unsaved text. If the plan no longer has the scene you wrote for, your text stands at the top of the page. It cannot be saved: copy it, then remove it. Until then it counts as unsaved.
 
 ## Check
 
-Check runs the `check` command on the saved words and writes the result into `plan.json`. It matches words and calls no model. **It does not verify numbers.** For a scene that cites evidence it does not compare the sentences at all; it only asks whether the facts of a table or chart are stated. Such a scene says "Not compared", also when the check as a whole passes. See [the fact check](fact-check.md).
+Check runs the `check` command on the saved words and writes the result into `plan.json`. Like Save, it is refused when `plan.json` is not the plan on the page, or while another command changes it. It matches words and calls no model. **It does not verify numbers.** For a scene that cites evidence it does not compare the sentences at all; it only asks whether the facts of a table or chart are stated. Such a scene says "Not compared", also when the check as a whole passes. See [the fact check](fact-check.md).
 
-## Remake voice
+## Make or remake voice
 
 For ElevenLabs, give the voice id and the model.
 
 1. "Show scenes and cost" sends nothing. It shows each scene that would be sent, its characters, the highest cost, and a warning for a scene that may have been billed before.
-2. "Send … to ElevenLabs for at most $…" sends exactly that. Another voice, another model or a saved change takes the button away, and you start again at 1.
+2. "Send … to ElevenLabs for at most $…" sends exactly that. It does nothing for the first 1.5 seconds, so a double tap cannot send, and it is off while the page has text that is not saved. Another voice, another model or a saved change takes the button away, and you start again at 1.
 
 Only scenes without audio for these words, voice and model are sent. This runs the `voice` command, so its rules hold: an approval works once, one run at a time, every recording is kept, and `voice-cost.json` records what was sent. See [Give the video a voice](voice.md).
 
@@ -57,11 +57,11 @@ It does not protect against other people who are logged in to the same computer:
 
 - At most 60 scenes, and 10,000 characters for each scene.
 - Words only. Slides, the order of scenes, citations and camera moves are changed with `edit`.
-- Text for a scene that the plan no longer has is shown at the end of the page to copy. It cannot be saved.
+- A scene whose id has a `/` in it is shown but cannot be edited here.
 - The slide's letters can differ from the video's by a fraction of a pixel, because the browser smooths them in its own way.
 
 ## For maintainers
 
-The code is in `apps/script-editor`: `server.ts` joins the parts, `request-guard.ts` decides which requests are answered, `plan-actions.ts` and `voice-actions.ts` call the code of the `edit`, `check` and `voice` commands, and `page/` is what the browser runs. There is no build step. Node removes the types from `page/*.ts` when the server starts, with `stripTypeScriptTypes`, which Node still calls experimental; `page-files.ts` is the only place that uses it.
+The code is in `apps/script-editor`: `server.ts` joins the parts, `request-guard.ts` decides which requests are answered, `plan-actions.ts` and `voice-actions.ts` call the code of the `edit`, `check` and `voice` commands, `page-sentences.ts` puts the sentences of those commands in the words of the page, and `page/` is what the browser runs. There is no build step. Node removes the types from `page/*.ts` when the server starts, with `stripTypeScriptTypes`, which Node still calls experimental; `page-files.ts` is the only place that uses it.
 
-`npm run test:pipeline` tests the server. The page itself has no automatic test: after a change in `page/`, open it and try saving, a conflict, a check and a voice preview.
+`npm run test:pipeline` tests the server. The page itself has no automatic test: after a change in `page/`, open it and try saving, a conflict, a check and a voice preview, also with a double tap at phone width.
