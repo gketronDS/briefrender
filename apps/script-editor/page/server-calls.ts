@@ -7,9 +7,10 @@ let token = document.querySelector<HTMLMetaElement>('meta[name="script-token"]')
 // page is open, so nothing typed or recorded here can reach another folder.
 let pageJobId: string | null = null;
 
-// Longer than the server takes at most to receive and convert a recording, without and with a picture.
-const LONGEST_SAVE_MS = 240_000;
-const LONGEST_PICTURE_SAVE_MS = 600_000;
+// Longer than all time limits of the server together, to receive and convert a recording without and
+// with a picture. If the page gave up earlier, a new try would only hear that the editor is busy.
+const LONGEST_SAVE_MS = 300_000;
+const LONGEST_PICTURE_SAVE_MS = 660_000;
 const LONGEST_USE_MS = 30_000;
 const LONGEST_READ_MS = 20_000;
 

@@ -91,9 +91,10 @@ test('a take that gets no answer is given up after a time', async (t) => {
     assert.ok(!reply.ok);
     assert.equal(reply.reason, 'no_answer');
   }
-  // Longer than the server may take for a recording: 120 s to receive it, and 70 s to convert it.
-  assert.ok(Number(timeout.mock.calls[0]?.arguments[0]) > 190_000);
+  // Longer than the server may take for a recording: 120 s to receive it, 60 s to convert it, 60 s to
+  // measure the WAV, and 10 s to ask a program that failed for its version.
+  assert.ok(Number(timeout.mock.calls[0]?.arguments[0]) > 250_000);
   // With a picture it may take 240 s more for that, and three times 30 s to look at the files.
   await sendTake({ ...upload, hasPicture: true });
-  assert.ok(Number(timeout.mock.calls.at(-1)?.arguments[0]) > 520_000);
+  assert.ok(Number(timeout.mock.calls.at(-1)?.arguments[0]) > 580_000);
 });
