@@ -1,12 +1,30 @@
 // Where the speaker's face goes: which part of the camera picture is shown, and where in the
 // frame. Decided once, when the manifest is compiled. Everything is in fractions.
 import { largestCaptionBandTop } from '../../contracts/src/render-manifest.ts';
-import type { CaptionStyle, Rect } from '../../contracts/src/render-manifest.ts';
+import type { CaptionStyle, Rect, ScenePresenter } from '../../contracts/src/render-manifest.ts';
 
 export const PRESENTER_CORNERS = ['bottom_right', 'bottom_left', 'top_right', 'top_left'] as const;
 export const PRESENTER_SIZES = ['small', 'medium', 'large'] as const;
 export type PresenterCorner = (typeof PRESENTER_CORNERS)[number];
 export type PresenterSize = (typeof PRESENTER_SIZES)[number];
+
+// One scene's camera file, checked by the caller. The path is relative to the job folder.
+export interface PresenterFace {
+  path: string;
+  sha256: string;
+  durationMs: number;
+  widthPx: number;
+  heightPx: number;
+  // Of the sound recorded with it. With any other audio the lips would not match.
+  audioSha256: string;
+}
+
+// Which faces the video shows, by scene id, and where.
+export interface PresenterChoice {
+  corner: PresenterCorner;
+  size: PresenterSize;
+  faces: ReadonlyMap<string, PresenterFace>;
+}
 
 // The side of the square, as a fraction of the frame height.
 const SIDE_BY_SIZE: Readonly<Record<PresenterSize, number>> = { small: 0.22, medium: 0.3, large: 0.38 };
@@ -36,4 +54,16 @@ export function presenterRect(corner: PresenterCorner, size: PresenterSize, styl
   const x = isLeft ? margin : 1 - margin - w;
   const y = isTop ? margin : largestCaptionBandTop(style) - CAPTION_GAP - h;
   return { x, y, w, h };
+}
+
+export function scenePresenter(face: PresenterFace, choice: PresenterChoice, style: CaptionStyle): ScenePresenter {
+  return {
+    path: face.path,
+    sha256: face.sha256,
+    duration_ms: face.durationMs,
+    width_px: face.widthPx,
+    height_px: face.heightPx,
+    crop: presenterCrop(face.widthPx, face.heightPx),
+    rect: presenterRect(choice.corner, choice.size, style),
+  };
 }
