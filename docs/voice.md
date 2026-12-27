@@ -36,9 +36,12 @@ A recording that looks damaged is still used. `voice` and `render` print a `Warn
 The script editor keeps every recording made there as a take, and lets you choose the one a scene uses.
 
 - `voice/takes/<scene id>/take-<number>.wav` is the recording, as 48 kHz mono 16-bit WAV. Your browser records webm, ogg or mp4; FFmpeg converts it. A number is never used twice in a scene, and no take is ever changed or deleted by this program.
-- `takes.json` lists the takes: `{ "format": "briefrender-takes/1", "takes": [...] }`. Each has `scene_id`, `number`, `file`, `sha256`, `duration_ms`, `narration_sha256` (of the scene's words when it was recorded) and `origin`: `recorded` in the editor, or `added`. A take that seemed to lose sound when it was saved also has `maybe_damaged`, and so has its entry in `voice.json` when you use it.
+- `voice/takes/<scene id>/take-<number>.mp4` lies beside it when the take was recorded with a camera: the picture without sound, as H.264 in `yuv420p` with 30 pictures a second, at most 1280x720 and never enlarged, upright, with BT.709 colours and the tags that say so.
+- `takes.json` lists the takes: `{ "format": "briefrender-takes/1", "takes": [...] }`. Each has `scene_id`, `number`, `file`, `sha256`, `duration_ms`, `narration_sha256` (of the scene's words when it was recorded) and `origin`: `recorded` in the editor, or `added`. A take that seemed to lose sound when it was saved also has `maybe_damaged`, and so has its entry in `voice.json` when you use it. A camera take has `video`: `{ "file", "sha256", "width_px", "height_px", "picture_count" }`.
 
 A take must last from 0.3 to 120 seconds. Saving one does not change which audio a scene uses.
+
+A camera recording is one file from the browser (webm or mp4, at most 300 MB), and its sound and picture have one clock. FFmpeg makes the WAV and the MP4 from it so that they start together and stay in step: silence fills a gap in the sound or a late start of it, a late first picture is held back to the start, and the last picture is held until the sound ends. The MP4 is as long as the WAV to within one picture. Two minutes of a noisy 1280x720 picture took 27 seconds on 4 cores. If the recording holds no picture that can be used, its sound is kept as an ordinary take and the editor says so; without sound, nothing is saved. Nothing is saved either when FFmpeg itself fails, because the recording may be fine.
 
 Using a take copies it to `voice/<scene id>.wav`, where the `files` and `elevenlabs` drivers look for your recordings, and changes the scene's entry in `voice.json`. A recording that you had put there yourself is first kept as a take with the origin `added` and its own ending; when you use it again, it goes back as, say, `voice/<scene id>.m4a`. If it cannot be kept (it is not sound of at most 120 seconds, say, or a link that leads outside the folder), nothing is changed.
 
@@ -46,7 +49,7 @@ When the words of a scene change after its take was recorded, `voice --driver fi
 
 When a scene stops using a recording, the file in `voice/` is removed and the take stays. `voice --driver elevenlabs` then finds the audio already paid for the scene, or counts the scene as one to send. When no scene has audio any more, `voice.json` is removed, and `render` makes a silent video again.
 
-A `takes.json` that is damaged is never written over: repair it, or move it out of the folder. While a take is added, the file `takes.lock` keeps a second editor from changing the list; if a killed program left it behind, the editor says so, and you can delete it. A folder can list 1,000 takes. A take uses about 6 MB a minute, so delete the job's `takes.json` and `voice/takes` when you no longer need them.
+A `takes.json` that is damaged is never written over: repair it, or move it out of the folder. While a take is added, the file `takes.lock` keeps a second editor from changing the list; if a killed program left it behind, the editor says so, and you can delete it. A folder can list 1,000 takes. A take uses about 6 MB a minute, and with a picture up to 40 MB more, so delete the job's `takes.json` and `voice/takes` when you no longer need them.
 
 ## What render does with it
 
@@ -62,7 +65,7 @@ Limits: one scene's audio lasts at most 120 seconds and its file is at most 100 
 
 ## The speaker's face
 
-When a scene was recorded with a camera, `render` can show the speaker in a corner of the video. `presenter.json` in the job folder says which scenes and where:
+When a scene was recorded with a camera, `render` can show the speaker in a corner of the video. `presenter.json` in the job folder says which scenes and where. The script editor writes it when you use a camera take, unless you ask for its sound only:
 
 ```json
 {
@@ -89,6 +92,8 @@ When a scene was recorded with a camera, `render` can show the speaker in a corn
 - Frame 0 of the scene shows picture 0 of the camera file, frame 1 picture 1, and so on. The last picture is held to the end of the scene. The file's own sound, if any, is not used.
 - The file is an MP4 of H.264 video in `yuv420p` at 30 pictures a second, at most 1280x720, with even sizes, and at most 100 MB. Its colours are read by the tags in the file, so it must have them: FFmpeg reads a file without tags by the SD rule, and the colours then come out a little wrong.
 - `render-report.json` lists the scenes under `presenter.shown_scenes` and `presenter.left_out_scenes`.
+
+When you use a take without a picture, or stop using a recording, the editor removes the scene's entry. It removes the file when no entry is left, unless you chose another corner or size than `bottom_right` and `medium`. It never writes over a `presenter.json` that it cannot read: it shows the problem, and using a take then changes only the sound. The editor writes `voice.json` first, so if it is stopped in between, a scene may lack its face, but no face is shown with other sound.
 
 `render` refuses a `presenter.json` that is broken or names a scene that is not in the plan, and a camera file that is missing, changed, or outside the folder. Choose the take again, or delete `presenter.json` to show no faces. With no `presenter.json`, the video is exactly what it was.
 
