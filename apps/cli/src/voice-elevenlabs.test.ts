@@ -1,5 +1,7 @@
 // The paid voice, against a fake fetch. Nothing here can reach a network, and the key is not real.
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { cp, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -233,6 +235,86 @@ test('the first problem stops the run, the paid clip is kept, and only the rest 
   }
 });
 
+test('an approval works once, also after a timeout; the next preview names what may have been billed', async () => {
+  const folder = await freshJob();
+  const digest = await digestFor(folder);
+  const service = fakeElevenLabs((request, index) => (index === 0 ? neverAnswers(request) : goodReply(request)));
+  assert.equal((await voice(folder, service, ['--confirm-cost', digest], { requestTimeoutMs: 50 })).exitCode, 1);
+  const again = await voice(folder, service, ['--confirm-cost', digest]);
+  assert.equal(again.exitCode, 1);
+  assert.match(again.stderr, /^The cost confirmation does not match what this run would send\. Nothing was sent\. An approval works only once/);
+  assert.equal(service.requests.length, 1);
+
+  const preview = await voice(folder, service);
+  const warning = 'Warning: scene "scn_01" was sent before without its audio being saved, so it may already have been billed. Sending it again could cost up to $0.0040 a second time.\n';
+  assert.ok(preview.stdout.includes(`"scn_02"  39 characters\n${warning}Total: 2 request(s)`), preview.stdout);
+  const paid = await confirmed(folder, service);
+  assert.equal(paid.exitCode, 0, paid.stderr);
+  assert.ok(paid.stdout.includes('Not counted here: earlier requests for "scn_01", which may have been billed too; see voice-cost-history.jsonl.\n'), paid.stdout);
+
+  // Its audio is saved now, so a later change of its words is an ordinary request.
+  await editPlan(folder, (plan) => (plan.scenes[0].narration.text = 'Other words.'));
+  assert.ok(!(await voice(folder, service)).stdout.includes('Warning'));
+});
+
+test('a doubt about an earlier request outlives a later run that was refused', async () => {
+  const folder = await freshJob();
+  await confirmed(folder, fakeElevenLabs(() => new Response('', { status: 500 })));
+  await confirmed(folder, fakeElevenLabs(() => new Response('', { status: 401 })));
+  assert.match((await voice(folder, fakeElevenLabs(goodReply))).stdout, /Warning: scene "scn_01" was sent before/);
+});
+
+test('an approval is used up even when the paid clips are deleted', async () => {
+  const folder = await freshJob();
+  const digest = await digestFor(folder);
+  const service = fakeElevenLabs(goodReply);
+  assert.equal((await voice(folder, service, ['--confirm-cost', digest])).exitCode, 0);
+  await rm(join(folder, 'voice'), { recursive: true });
+  assert.equal((await voice(folder, service, ['--confirm-cost', digest])).exitCode, 1);
+  // One of the two cost files is enough to know that it was used.
+  await rm(join(folder, 'voice-cost.json'));
+  assert.equal((await voice(folder, service, ['--confirm-cost', digest])).exitCode, 1);
+  assert.equal(service.requests.length, 2);
+});
+
+test('an approval used by a run that was killed cannot be used again', { timeout: 60_000 }, async (t) => {
+  const folder = await freshJob();
+  const digest = await digestFor(folder);
+  // A process of its own, whose fake fetch says "sent" and never answers.
+  const child = spawn(process.execPath, ['--input-type=module', '--eval', `
+    import { runVoiceCommand } from ${JSON.stringify(new URL('./voice-command.ts', import.meta.url).href)};
+    const fetch = () => new Promise(() => process.stdout.write('sent'));
+    const io = { stdout: process.stderr, stderr: process.stderr };
+    await runVoiceCommand(${JSON.stringify([folder, '--driver', 'elevenlabs', '--voice', 'voice123', '--confirm-cost', digest])}, io, { environment: { elevenLabsApiKey: ${JSON.stringify(FAKE_KEY)}, fetch } });
+  `], { stdio: ['ignore', 'pipe', 'inherit'] });
+  t.after(() => child.kill('SIGKILL'));
+  await once(child.stdout, 'data');
+  child.kill('SIGKILL');
+  await once(child, 'exit');
+
+  const service = fakeElevenLabs(goodReply);
+  assert.match((await voice(folder, service, ['--confirm-cost', digest])).stderr, /^An earlier voice command \(process \d+, no longer running on this computer\)/);
+  await rm(join(folder, 'voice.lock'));
+  assert.match((await voice(folder, service, ['--confirm-cost', digest])).stderr, /An approval works only once/);
+  assert.match((await voice(folder, service)).stdout, /Warning: scene "scn_01" was sent before/);
+  assert.equal(service.requests.length, 0);
+});
+
+test('a cost record that cannot be read is never taken for an empty one', async () => {
+  const service = fakeElevenLabs(goodReply);
+  for (const [name, content] of [['voice-cost.json', '{"outcome":'], ['voice-cost-history.jsonl', '{}\n{"requests":[{"scene_id":5}]}\n']] as const) {
+    const folder = await freshJob();
+    const digest = await digestFor(folder);
+    await writeFile(join(folder, name), content);
+    assert.ok((await voice(folder, service)).stdout.includes(`Warning: part of ${name} cannot be read, so scenes that may already have been billed can be missing here. Check your ElevenLabs usage.\n`));
+    assert.equal((await voice(folder, service, ['--confirm-cost', digest])).exitCode, 1);
+    await rm(join(folder, name));
+    await mkdir(join(folder, name));
+    assert.ok((await voice(folder, service)).stderr.startsWith(`${name} is not a plain file of at most 20 MB, so what was sent before is not known. Nothing was sent.`));
+  }
+  assert.equal(service.requests.length, 0);
+});
+
 function interrupts() {
   let listener: ((signal: InterruptSignal) => void) | null = null;
   return {
@@ -319,7 +401,7 @@ test('what would be paid for and lost is refused before anything is sent', async
   assert.match((await voice(linked, service, ['--confirm-cost', digest])).stderr, /The voice folder leads outside the job folder.*Nothing was sent\.\n$/);
   await rm(join(linked, 'voice'));
   await symlink(join(outside, 'history'), join(linked, 'voice-cost-history.jsonl'));
-  assert.match((await voice(linked, service, ['--confirm-cost', digest])).stderr, /is a link/);
+  assert.match((await voice(linked, service, ['--confirm-cost', digest])).stderr, /^voice-cost-history\.jsonl is not a plain file/);
   assert.deepStrictEqual(await readdir(outside), []);
   assert.match((await voice(linked, service, ['--model', 'constructor'])).stderr, /^No price is known for the ElevenLabs model "constructor"/);
   assert.equal(service.requests.length, 0);

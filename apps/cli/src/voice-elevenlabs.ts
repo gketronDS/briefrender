@@ -10,7 +10,7 @@ import { sendApprovedScenes } from '../../media-executor/src/voice/elevenlabs/pa
 import type { PaidRunResult, SpeechCallRecord } from '../../media-executor/src/voice/elevenlabs/paid-run.ts';
 import { previewSpeech } from '../../media-executor/src/voice/elevenlabs/preview.ts';
 import type { VoicePreview } from '../../media-executor/src/voice/elevenlabs/preview.ts';
-import { SPEECH_PRICES, speechCostUsd, speechModel } from '../../media-executor/src/voice/elevenlabs/prices.ts';
+import { SPEECH_PRICES, speechModel } from '../../media-executor/src/voice/elevenlabs/prices.ts';
 import type { SpeechModel } from '../../media-executor/src/voice/elevenlabs/prices.ts';
 import { prepareClipFolder } from '../../media-executor/src/voice/elevenlabs/saved-clips.ts';
 import { createSpeechGuard } from '../../media-executor/src/voice/elevenlabs/spending-guard.ts';
@@ -22,8 +22,10 @@ import { dollarsRoundedUp } from '../../orchestrator/gateway/usage-ledger.ts';
 import type { CliIo } from './cli.ts';
 import type { InterruptSignal, PlanEnvironment } from './plan-command.ts';
 import { fileSystemError } from './plan-files.ts';
-import { charactersWithOutcome, costHistoryIsLink, keepRecordOfKilledRun, VOICE_COST_FILE, writeVoiceCost } from './voice-cost.ts';
+import { charactersWithOutcome, keepRecordOfKilledRun, VOICE_COST_FILE, VOICE_COST_HISTORY_FILE, writeVoiceCost } from './voice-cost.ts';
 import type { VoiceRunOutcome } from './voice-cost.ts';
+import { readVoiceCostState } from './voice-cost-state.ts';
+import type { VoiceCostState } from './voice-cost-state.ts';
 import { withVoiceLock } from './voice-lock.ts';
 import { printVoiceRefusal, printVoiceTrack } from './voice-output.ts';
 
@@ -60,7 +62,29 @@ function ownRecordingLines(survey: VoiceSurvey): string[] {
   return recorded.map((entry) => `Scene ${quoted(entry.scene_id)} uses your own recording ${quoted(entry.file)}; it is not sent.`);
 }
 
-function previewLines(preview: VoicePreview, survey: VoiceSurvey): string[] {
+function dollarsFor(characters: number, preview: VoicePreview): string {
+  return dollarsRoundedUp((characters * preview.usdPer1000Characters) / 1000);
+}
+
+type PreviewedScene = VoicePreview['scenes'][number];
+
+function scenesBilledBefore(preview: VoicePreview, costState: VoiceCostState): PreviewedScene[] {
+  return preview.scenes.filter((scene) => costState.possiblyBilled.has(scene.sceneId));
+}
+
+// What a person must know before paying again: an earlier request may have been billed too.
+function billedBeforeLines(preview: VoicePreview, costState: VoiceCostState): string[] {
+  return [
+    ...scenesBilledBefore(preview, costState).map(
+      (scene) =>
+        `Warning: scene ${quoted(scene.sceneId)} was sent before without its audio being saved, so it may already have been billed. ` +
+        `Sending it again could cost up to ${dollarsFor(scene.characters, preview)} a second time.`,
+    ),
+    ...costState.unreadableFiles.map((file) => `Warning: part of ${file} cannot be read, so scenes that may already have been billed can be missing here. Check your ElevenLabs usage.`),
+  ];
+}
+
+function previewLines(preview: VoicePreview, survey: VoiceSurvey, costState: VoiceCostState): string[] {
   const paidBefore = [...survey.entries.values()].filter((entry) => entry.driver === 'elevenlabs').length;
   return [
     `Voice preview for ElevenLabs: voice ${quoted(preview.voice)}, model ${preview.model}. Nothing has been sent.`,
@@ -68,6 +92,7 @@ function previewLines(preview: VoicePreview, survey: VoiceSurvey): string[] {
     ...(paidBefore === 0 ? [] : [`Already saved, so not sent again: ${paidBefore} scene(s).`]),
     'Would be sent, as the text of the narration:',
     ...preview.scenes.map((scene) => `  ${quoted(scene.sceneId)}  ${scene.characters} characters`),
+    ...billedBeforeLines(preview, costState),
     `Total: ${preview.requests} request(s), ${preview.characters} characters, at most ${dollarsRoundedUp(preview.maxCostUsd)}`,
     `Price: $${preview.usdPer1000Characters.toFixed(2)} per 1,000 characters (${SPEECH_PRICES.source}, read ${SPEECH_PRICES.readOn}).`,
     `To send exactly this, repeat the command with: --confirm-cost ${preview.digest}`,
@@ -87,10 +112,7 @@ async function refusalBeforeSending(args: ElevenLabsArguments, preview: VoicePre
   }
   if (args.confirmedDigest !== preview.digest) {
     // The expected digest is not printed: it must come from a preview the owner read.
-    return 'The cost confirmation does not match what this run would send. Nothing was sent. Run without --confirm-cost and confirm the digest it prints.';
-  }
-  if (await costHistoryIsLink(realJobFolder)) {
-    return 'voice-cost-history.jsonl is a link, so the cost would be recorded somewhere else. Nothing was sent. Remove that link.';
+    return 'The cost confirmation does not match what this run would send. Nothing was sent. An approval works only once, and not after a change. Run without --confirm-cost and confirm the digest it prints.';
   }
   if ((await prepareClipFolder(realJobFolder)) === 'outside') {
     return `${voiceFolderOutside().message} Nothing was sent.`;
@@ -98,14 +120,18 @@ async function refusalBeforeSending(args: ElevenLabsArguments, preview: VoicePre
   return null;
 }
 
-function costLines(preview: VoicePreview, records: readonly SpeechCallRecord[]): string[] {
-  const dollarsFor = (characters: number): string => dollarsRoundedUp(speechCostUsd(characters, { usdPer1000Characters: preview.usdPer1000Characters, maxCharacters: characters }));
+function costLines(preview: VoicePreview, records: readonly SpeechCallRecord[], costState: VoiceCostState): string[] {
   const savedCharacters = charactersWithOutcome(records, ['saved']);
   const uncertain = records.filter((record) => record.outcome === 'uncertain');
-  const lines = [`Cost at the listed price: ${dollarsFor(savedCharacters)} (approved at most ${dollarsRoundedUp(preview.maxCostUsd)})`];
+  const lines = [`Cost at the listed price: ${dollarsFor(savedCharacters, preview)} (approved at most ${dollarsRoundedUp(preview.maxCostUsd)})`];
   if (uncertain.length > 0) {
     const scenes = uncertain.map((record) => quoted(record.sceneId)).join(', ');
-    lines.push(`Scene ${scenes} may have cost up to ${dollarsFor(charactersWithOutcome(records, ['uncertain']))} more; that is not known.`);
+    lines.push(`Scene ${scenes} may have cost up to ${dollarsFor(charactersWithOutcome(records, ['uncertain']), preview)} more; that is not known.`);
+  }
+  const billedBefore = scenesBilledBefore(preview, costState);
+  if (billedBefore.length > 0) {
+    const scenes = billedBefore.map((scene) => quoted(scene.sceneId)).join(', ');
+    lines.push(`Not counted here: earlier requests for ${scenes}, which may have been billed too; see ${VOICE_COST_HISTORY_FILE}.`);
   }
   return [...lines, `The cost is recorded in ${VOICE_COST_FILE}.`];
 }
@@ -175,7 +201,7 @@ async function finishTrack(args: ElevenLabsArguments, survey: VoiceSurvey, io: C
   return EXIT_OK;
 }
 
-async function runPaid(args: ElevenLabsArguments, survey: VoiceSurvey, preview: VoicePreview, environment: VoiceEnvironment, io: CliIo): Promise<number> {
+async function runPaid(args: ElevenLabsArguments, survey: VoiceSurvey, preview: VoicePreview, costState: VoiceCostState, environment: VoiceEnvironment, io: CliIo): Promise<number> {
   const refusal = await refusalBeforeSending(args, preview, survey.work.realJobFolder, environment.elevenLabsApiKey);
   if (refusal !== null) {
     io.stderr.write(`${refusal}\n`);
@@ -185,7 +211,7 @@ async function runPaid(args: ElevenLabsArguments, survey: VoiceSurvey, preview: 
   const { result, signal, records } = await sendWithRecord(args, survey, preview, environment.elevenLabsApiKey ?? '', environment, io);
   if (result.status === 'finished' && signal === null) {
     const exitCode = await finishTrack(args, survey, io);
-    printLines(io.stdout, costLines(preview, records));
+    printLines(io.stdout, costLines(preview, records, costState));
     return exitCode;
   }
 
@@ -193,7 +219,7 @@ async function runPaid(args: ElevenLabsArguments, survey: VoiceSurvey, preview: 
     io.stderr.write(`${result.issue.message}\n`);
   }
   io.stderr.write('The voice track is not finished, and voice.json was not changed. Clips already saved are kept: run the command again without --confirm-cost to see what is left.\n');
-  printLines(io.stdout, costLines(preview, records));
+  printLines(io.stdout, costLines(preview, records, costState));
   return signal === null ? EXIT_FAILED : INTERRUPTED_EXIT_CODES[signal];
 }
 
@@ -211,13 +237,19 @@ async function surveyAndRun(args: ElevenLabsArguments, plan: VideoPlan, price: S
     return finishTrack(args, survey, io);
   }
 
-  const preview = previewSpeech({ planId: plan.id, voice: args.voice, model: args.model, price }, survey.toSend);
+  const costRead = await readVoiceCostState(realJobFolder);
+  if ('problem' in costRead) {
+    io.stderr.write(`${costRead.problem}\n`);
+    return EXIT_FAILED;
+  }
+  const costState = costRead.state;
+  const preview = previewSpeech({ planId: plan.id, voice: args.voice, model: args.model, price, costRecordDigest: costState.digest }, survey.toSend);
   if (args.confirmedDigest === null) {
-    printLines(io.stdout, previewLines(preview, survey));
+    printLines(io.stdout, previewLines(preview, survey, costState));
     return EXIT_OK;
   }
   try {
-    return await runPaid(args, survey, preview, environment, io);
+    return await runPaid(args, survey, preview, costState, environment, io);
   } catch (error) {
     // The disk failed. Whatever was paid for before that is in voice-cost.json and in the clips.
     const problem = fileSystemError(error);

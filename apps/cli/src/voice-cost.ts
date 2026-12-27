@@ -1,15 +1,15 @@
 // The cost record of a paid voice run, beside plan-cost.json: voice-cost.json describes the
 // latest run, and voice-cost-history.jsonl keeps one line for every run.
-import { lstat, readFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { writeFileAtomically } from '../../media-executor/src/job-files.ts';
 import type { SpeechCallRecord } from '../../media-executor/src/voice/elevenlabs/paid-run.ts';
 import type { VoicePreview } from '../../media-executor/src/voice/elevenlabs/preview.ts';
 import { SPEECH_PRICES } from '../../media-executor/src/voice/elevenlabs/prices.ts';
-import { appendJsonLine, fileSystemError } from './plan-files.ts';
+import { appendJsonLine } from './plan-files.ts';
 
 export const VOICE_COST_FILE = 'voice-cost.json';
-const VOICE_COST_HISTORY_FILE = 'voice-cost-history.jsonl';
+export const VOICE_COST_HISTORY_FILE = 'voice-cost-history.jsonl';
 
 // 'in_progress' is left standing only when the program was killed.
 export type VoiceRunOutcome = 'in_progress' | 'ok' | 'failed' | 'interrupted';
@@ -56,17 +56,5 @@ export async function keepRecordOfKilledRun(folder: string): Promise<void> {
   const wasKilled = typeof earlier === 'object' && earlier !== null && 'outcome' in earlier && earlier.outcome === 'in_progress';
   if (wasKilled) {
     await appendJsonLine(join(folder, VOICE_COST_HISTORY_FILE), earlier);
-  }
-}
-
-// True when the history is a link: adding a line would then write somewhere else.
-export async function costHistoryIsLink(folder: string): Promise<boolean> {
-  try {
-    return (await lstat(join(folder, VOICE_COST_HISTORY_FILE))).isSymbolicLink();
-  } catch (error) {
-    if (fileSystemError(error)?.code === 'ENOENT') {
-      return false;
-    }
-    throw error;
   }
 }

@@ -6,7 +6,7 @@ import type { SpeechModel } from './prices.ts';
 import { speechHttpRequest } from './client.ts';
 import type { SceneToSend } from './survey.ts';
 
-const PREVIEW_FORMAT = 'briefrender-voice-preview/1';
+const PREVIEW_FORMAT = 'briefrender-voice-preview/2';
 
 export interface VoicePreview {
   voice: string;
@@ -25,16 +25,20 @@ export interface VoiceChoice {
   voice: string;
   model: string;
   price: SpeechModel;
+  // Of everything earlier paid runs of this folder recorded.
+  costRecordDigest: string;
 }
 
 export function previewSpeech(choice: VoiceChoice, toSend: SceneToSend[]): VoicePreview {
   const characters = toSend.reduce((sum, scene) => sum + scene.characters, 0);
   const maxCostUsd = speechCostUsd(characters, choice.price);
   // Everything that changes what is sent or its price: the whole of each HTTP request but the
-  // key, which scene it is for, and the price. Any change gives another digest.
+  // key, which scene it is for, and the price. Any change gives another digest. So does the cost
+  // record, which a paid run changes before it sends anything: no approval can be used twice.
   const approvedContent = {
     format: PREVIEW_FORMAT,
     plan_id: choice.planId,
+    cost_record_sha256: choice.costRecordDigest,
     requests: toSend.map((scene) => ({
       scene_id: scene.scene.id,
       characters: scene.characters,
