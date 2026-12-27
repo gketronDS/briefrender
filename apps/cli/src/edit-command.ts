@@ -6,7 +6,9 @@ import type { Scene, VideoPlan } from '../../../packages/contracts/src/video-pla
 import { applyPlanEdits } from '../../orchestrator/director/plan-edits.ts';
 import type { PlanEditResult } from '../../orchestrator/director/plan-edits.ts';
 import { printableLine } from '../../../packages/contracts/src/printable-text.ts';
+import { planFingerprint } from '../../orchestrator/director/plan-fingerprint.ts';
 import type { CliIo } from './cli.ts';
+import { nextEditLine } from './edit-base.ts';
 import { planFileText, readDeckFile, readOpsFile, readPlanFile, replacePlanFile } from './edit-files.ts';
 import { editNotes } from './edit-notes.ts';
 import { planJsonPath } from './plan-files.ts';
@@ -53,7 +55,7 @@ function reassembledText(before: Scene, after: Scene): string {
   return `; reassembled: duration ${seconds}, ${after.focus_order.length} camera moves`;
 }
 
-// One line per edited scene, one per edited plan field, then the new revision.
+// One line per edited scene, one per edited plan field, then the new revision and fingerprint.
 function summaryLines(before: VideoPlan, result: Extract<PlanEditResult, { status: 'edited' }>): string[] {
   const { plan, changedPaths } = result;
   const reassembledIds = new Set(result.reassembledSceneIds);
@@ -71,6 +73,7 @@ function summaryLines(before: VideoPlan, result: Extract<PlanEditResult, { statu
     }
   }
   lines.push(`Plan ${printableLine(plan.id)}: revision ${plan.revision}, ${plan.total_duration.toFixed(1)} s`);
+  lines.push(nextEditLine(plan.revision, planFingerprint(plan)));
   return lines;
 }
 
