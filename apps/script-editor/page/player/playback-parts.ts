@@ -17,6 +17,21 @@ export interface Sound<Clip> {
   stopAll(): void;
 }
 
+// Which camera picture a scene's face should show now, and where the sound is.
+export interface FaceWish {
+  pictureIndex: number;
+  // In seconds from the start of the scene; below 0 while the scene is still to come. Null while
+  // nothing plays.
+  soundAt: number | null;
+}
+
+// The speaker's face of one scene. It loads, plays and moves by itself to do as it was last told.
+export interface SceneFace<Picture> {
+  follow(wish: FaceWish): void;
+  // The camera picture that can be drawn now, and its number. Null when there is none.
+  shown(): { index: number; picture: Picture } | null;
+}
+
 // One scene, ready to be shown and heard.
 export interface SceneMedia<Slide, Clip> {
   slide: Slide;
