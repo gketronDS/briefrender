@@ -43,7 +43,15 @@ If you have no deck, write a brief instead: a JSON file of facts, each with its 
 npm run cli -- collect github <owner>/<repo> --out <folder> [--since <date>] [--until <date>] [--pulls <n,n,...>] [--sizes]
 ```
 
-This writes a repository's pull requests to `repository-evidence.json`, with the state of each: merged or not, and whether its checks passed. It only reads from GitHub. `facts` compares a brief's facts with it (see the next section). A public repository needs no token, but without one GitHub allows few requests. See [Collecting from GitHub](docs/collecting-from-github.md).
+This writes a repository's pull requests to `repository-evidence.json`, with the state of each: merged or not, and whether its checks passed. It only reads from GitHub. The next two sections use it: `draft` makes a brief from it, and `facts` compares a brief with it. A public repository needs no token, but without one GitHub allows few requests. See [Collecting from GitHub](docs/collecting-from-github.md).
+
+## Draft a client update from that record (optional)
+
+```
+npm run cli -- draft <folder> [--replace]
+```
+
+This turns the folder's `repository-evidence.json` into `brief.json`: what was delivered, what the automatic checks said, and what is not finished. Every point cites a fact from the record. It uses no model, no key and no network. The changes are named by their pull request titles, so read the brief, and change its words where a client would not understand them, before `brief` makes the slides. It does not write over a `brief.json` that you changed, unless you add `--replace`. See [A client update from a repository](docs/client-update.md).
 
 ## Compare a brief's facts with that record (optional)
 

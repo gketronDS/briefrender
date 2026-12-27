@@ -1,6 +1,6 @@
 # Collecting what a GitHub repository delivered
 
-A pull request's own description says what its author meant to do. It does not say whether the change was merged, or whether its checks passed. This command writes down that state, so that a later step can check a video's claims against it.
+A pull request's own description says what its author meant to do. It does not say whether the change was merged, or whether its checks passed. This command writes down that state, so that [`draft`](client-update.md) can make a brief from it and [`facts`](facts-against-the-record.md) can check a video's claims against it.
 
 ```
 npm run cli -- collect github <owner>/<repo> --out <folder> [--since <date>] [--until <date>] [--pulls <n,n,...>] [--sizes]

@@ -1,6 +1,6 @@
 # Facts against the record
 
-A brief gives every fact a source, and a person or an agent typed that source by hand. This command compares the sources with what `collect` read from GitHub, so that a wrong state or commit id is noticed before it is in a video.
+A brief gives every fact a source, and a person or an agent may have typed that source by hand. This command compares the sources with what `collect` read from GitHub, so that a wrong state or commit id is noticed before it is in a video.
 
 ```
 npm run cli -- facts <folder>
@@ -22,9 +22,9 @@ Each fact gets one line and one outcome. What is compared depends on the kind of
 
 | Outcome | Meaning |
 | --- | --- |
-| `agrees` | a pull request is in the record with the same state and the same head commit |
-| `differs` | the record says something else: another state, another head commit, or failed checks at a commit where the fact says no test failed |
-| `not in the record` | the record does not list that pull request |
+| `agrees` | a pull request is in the record with the same state and the same head commit, or a count names the same pull requests as the record |
+| `differs` | the record says something else: another state, another head commit, another count, or failed checks at a commit where the fact says no test failed |
+| `not in the record` | the record does not list that pull request, or one that a count names |
 | `consistent` | the record knows the commit, and what it says there fits the fact, but it does not hold all that the fact says |
 | `not compared` | the record has nothing to compare the fact with |
 
@@ -45,6 +45,7 @@ By kind of source:
 - **`test_run`**: for a fact that counts at least one passed test and no failed one, `consistent` when the checks at that commit passed, and `differs` when one of them did not pass. With no checks, unfinished checks, or a commit that the record does not know or GitHub no longer has, it is `not compared`. A fact that counts a failed test, or no test at all, is always `not compared`: the line shows what both sides say, and they may be about different runs.
 - **`git_commit`**: `consistent` when it is the head or merge commit of a pull request in the record, else `not compared`.
   The line of a `test_run` or `git_commit` fact also says when the commit's pull request was merged but its merge commit is not in the default branch, or not known to be.
+- **`delivery_count`**, which [`draft`](client-update.md) writes: the command counts again. `agrees` when the record has the same pull requests in the states that the fact names. `differs` when the record has more of them, gives one another state, or is of another repository, or when the fact's value is not the number of pull requests it names. `not in the record` when only some of them are missing from it.
 - **`file`, `document`, `statement`**: always `not compared`.
 
 A commit id in a brief may be shorter than the record's, 7 digits or more. If it begins two commits in the record, nobody can tell which is meant, so the fact is `not compared` and the line asks for more digits. For a `pull_request` fact that also means that the run is not confirmed. A pull request whose state or head commit is different either way still `differs`.
@@ -83,18 +84,18 @@ The facts that differ come after all this, last on the screen.
 
 | Code | When |
 | --- | --- |
-| 0 | at least one fact agrees or is consistent, none differs, and every `pull_request` fact agrees |
-| 1 | a fact differs, a cited pull request is not in the record or could not be compared, nothing was compared, a file is missing or cannot be used, or the result cannot be written |
+| 0 | at least one fact agrees or is consistent, none differs, and every `pull_request` and `delivery_count` fact agrees |
+| 1 | a fact differs, a cited or counted pull request is not in the record or could not be compared, nothing was compared, a file is missing or cannot be used, or the result cannot be written |
 | 2 | bad usage |
 
-Exit code 0 does not mean that every fact was confirmed. A fact of any other kind than `pull_request` that is `not compared` does not fail the run: one about a file, a document or a person, a commit that the record does not know, or a test run that counts failures. Read the counts. A `deck.json` over 5 MB, one that was not made from a brief, or a `repository-evidence.json` over 20 MB is refused before it is parsed. After any refusal nothing is written, and an earlier `facts-check.json` stays as it was.
+Exit code 0 does not mean that every fact was confirmed. A fact of any other kind than those two that is `not compared` does not fail the run: one about a file, a document or a person, a commit that the record does not know, or a test run that counts failures. Read the counts. A `deck.json` over 5 MB, one that was not made from a brief, or a `repository-evidence.json` over 20 MB is refused before it is parsed. After any refusal nothing is written, and an earlier `facts-check.json` stays as it was.
 
 ## What it cannot know
 
 - **It trusts the record.** Nothing in `repository-evidence.json` is signed, so somebody who edits the file changes the answer.
 - **It does not read the wording of a fact.** A fact whose statement says "all customers use it" and whose source is a merged pull request agrees, because only the source is compared.
 - **Test totals, files, documents and what people said are not in the record.** A fact that says 116 tests passed is `consistent` when the checks at that commit passed, whatever the number is.
-- **It does not know which repository the brief means.** A brief names no repository. A record of another one shows up as facts that differ or are not in the record.
+- **It does not know which repository the brief means.** Only a `delivery_count` names its repository. For the other kinds, a record of another repository shows up as facts that differ or are not in the record.
 - **A record goes stale.** It describes one moment, which the result names. Run `collect` again for a newer one.
 
 ## Where the code is
