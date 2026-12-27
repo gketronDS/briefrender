@@ -183,6 +183,74 @@ test('a planned deck is replaced only by a deck from the same brief', async () =
   }
 });
 
+test('a deck.json with other content is kept as deck.previous.json, and one line says so', async () => {
+  const folder = await freshFolder();
+  const [deckPath, previousPath] = [join(folder, 'deck.json'), join(folder, 'deck.previous.json')];
+  assert.equal((await brief(SAMPLE_BRIEF, '--out', folder)).exitCode, 0);
+  const untouched = await readFile(deckPath, 'utf8');
+
+  // The same deck again: nothing is lost, so nothing is kept and nothing is said.
+  const again = await brief(SAMPLE_BRIEF, '--out', folder);
+  assert.doesNotMatch(again.stdout, /Kept/);
+  assert.deepEqual(await readdir(folder), ['deck.json']);
+
+  // Hand edits, the second as long as the text it replaces, beside a plan. The later one
+  // replaces the earlier backup.
+  await writeFile(join(folder, 'plan.json'), '{}');
+  for (const words of ['My hand edit', 'Five pull requests']) {
+    const edited = untouched.replace('Four pull requests', words);
+    await writeFile(deckPath, edited);
+    const run = await brief(SAMPLE_BRIEF, '--out', folder);
+    assert.equal(run.exitCode, 0, run.stderr);
+    const keptLines = run.stdout.split('\n').filter((line) => line.startsWith('Kept'));
+    assert.deepEqual(keptLines, [`Kept the deck.json that was there, which was different, as ${previousPath}`]);
+    assert.equal(await readFile(previousPath, 'utf8'), edited);
+    assert.equal(await readFile(deckPath, 'utf8'), untouched);
+  }
+
+  // A run that changes nothing leaves the backup alone.
+  const backup = await readFile(previousPath, 'utf8');
+  await brief(SAMPLE_BRIEF, '--out', folder);
+  assert.equal(await readFile(previousPath, 'utf8'), backup);
+  assert.deepEqual((await readdir(folder)).sort(), ['deck.json', 'deck.previous.json', 'plan.json']);
+});
+
+test('the backup never replaces an input', async () => {
+  const folder = await freshFolder();
+  const briefPath = join(folder, 'deck.previous.json');
+  await copyFile(SAMPLE_BRIEF, briefPath);
+  await writeFile(join(folder, 'deck.json'), '{}');
+  const run = await brief(briefPath, '--out', folder);
+  assert.equal(run.exitCode, 1);
+  assert.match(run.stderr, /deck\.previous\.json would replace an input file; choose another folder\. Nothing was written\.\n$/);
+  assert.deepEqual(await readFile(briefPath), await readFile(SAMPLE_BRIEF));
+  assert.equal(await readFile(join(folder, 'deck.json'), 'utf8'), '{}');
+});
+
+test('when the old deck cannot be kept, nothing is replaced', async () => {
+  const folder = await freshFolder();
+  await writeFile(join(folder, 'deck.json'), '{}');
+  await mkdir(join(folder, 'deck.previous.json'));
+  const run = await brief(SAMPLE_BRIEF, '--out', folder, '--brand', await writeLogoBrand(await freshFolder()));
+  assert.equal(run.exitCode, 1);
+  assert.match(run.stderr, /^Cannot write output: .*\([A-Z]+\)\n$/);
+  assert.equal(await readFile(join(folder, 'deck.json'), 'utf8'), '{}');
+  assert.deepEqual((await readdir(folder)).sort(), ['deck.json', 'deck.previous.json']);
+});
+
+test('a deck.json that is a folder or a pipe is refused before the logo is written', async () => {
+  const brandPath = await writeLogoBrand(await freshFolder());
+  const [withFolder, withPipe] = [await freshFolder(), await freshFolder()];
+  await mkdir(join(withFolder, 'deck.json'));
+  execFileSync('mkfifo', [join(withPipe, 'deck.json')]);
+  for (const folder of [withFolder, withPipe]) {
+    const run = await brief(SAMPLE_BRIEF, '--out', folder, '--brand', brandPath);
+    assert.equal(run.exitCode, 1);
+    assert.match(run.stderr, /deck\.json is not an ordinary file\. Nothing was written\.\n$/);
+    assert.deepEqual(await readdir(folder), ['deck.json']);
+  }
+});
+
 test('the logo is not written through an assets link that leads out of the folder', async () => {
   const folder = await freshFolder();
   const [job, outside] = [join(folder, 'job'), join(folder, 'outside')];

@@ -3,7 +3,7 @@
 // like one that `decompose` made. Everything is read, checked and built in memory first; a
 // refusal writes nothing.
 import { randomBytes } from 'node:crypto';
-import { lstat, mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { copyFile, lstat, mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import type { BigIntStats } from 'node:fs';
 import { basename, dirname, join, sep } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -84,13 +84,13 @@ async function fileAt(path: string): Promise<BigIntStats | null> {
 
 // Two paths can be spelled differently and still be one file: the output folder may be a link
 // to the brief's own folder. So the files themselves are compared (device and file number).
-async function outputThatIsAnInput(outputs: OutputFile[], inputPaths: string[]): Promise<string | null> {
+async function outputThatIsAnInput(outputPaths: string[], inputPaths: string[]): Promise<string | null> {
   const inputs = await Promise.all(inputPaths.map(fileAt));
-  for (const output of outputs) {
-    const existing = await fileAt(output.path);
+  for (const outputPath of outputPaths) {
+    const existing = await fileAt(outputPath);
     const isInput = existing !== null && inputs.some((input) => input !== null && input.dev === existing.dev && input.ino === existing.ino);
     if (isInput) {
-      return output.path;
+      return outputPath;
     }
   }
   return null;
@@ -113,7 +113,8 @@ async function assetsLeadOutside(folder: string): Promise<boolean> {
 }
 
 // The rule: a plan.json in the folder belongs to the deck.json beside it. If that deck is not
-// from this same brief, it is not replaced. (Without a plan, deck.json is always replaced.)
+// from this same brief, it is not replaced. (Without a plan, deck.json is always replaced, and
+// a different one is kept as deck.previous.json.)
 async function holdsAnotherPlannedDeck(folder: string, deckId: string): Promise<boolean> {
   const deckPath = join(folder, 'deck.json');
   if ((await fileAt(join(folder, 'plan.json'))) === null || (await fileAt(deckPath)) === null) {
@@ -128,17 +129,34 @@ async function holdsAnotherPlannedDeck(folder: string, deckId: string): Promise<
   }
 }
 
+// Whether writing `deckText` would lose a deck.json with other content, such as hand edits.
+async function replacesAnotherDeck(deckPath: string, deckText: string): Promise<boolean> {
+  const existing = await fileAt(deckPath);
+  if (existing === null) {
+    return false;
+  }
+  const newBytes = Buffer.from(deckText);
+  // The size is compared first, so a file of another size, however large, is never read.
+  return existing.size !== BigInt(newBytes.length) || !newBytes.equals(await readFile(deckPath));
+}
+
 // Why nothing may be written, or null.
-async function outputProblem(folder: string, outputs: OutputFile[], inputPaths: string[], deckId: string): Promise<string | null> {
+async function outputProblem(folder: string, outputPaths: string[], inputPaths: string[], deckId: string): Promise<string | null> {
   const existingFolder = await fileAt(folder);
   if (existingFolder !== null && !existingFolder.isDirectory()) {
     return `${folder} is not a folder`;
   }
-  const replacedInput = await outputThatIsAnInput(outputs, inputPaths);
+  const replacedInput = await outputThatIsAnInput(outputPaths, inputPaths);
   if (replacedInput !== null) {
     return `${replacedInput} would replace an input file; choose another folder`;
   }
-  if (outputs.length > 1 && (await assetsLeadOutside(folder))) {
+  // Checked before anything reads deck.json: reading a named pipe would wait for a writer.
+  const deckPath = join(folder, 'deck.json');
+  const existingDeck = await fileAt(deckPath);
+  if (existingDeck !== null && !existingDeck.isFile()) {
+    return `${deckPath} is not an ordinary file`;
+  }
+  if (outputPaths.length > 1 && (await assetsLeadOutside(folder))) {
     return `${join(folder, 'assets')} is a link that leads out of the folder`;
   }
   if (await holdsAnotherPlannedDeck(folder, deckId)) {
@@ -147,16 +165,20 @@ async function outputProblem(folder: string, outputs: OutputFile[], inputPaths: 
   return null;
 }
 
-// Written under a temporary name and renamed, so a reader never sees half a file.
-async function writeAtomically(file: OutputFile): Promise<void> {
-  const temporaryPath = `${file.path}.${randomBytes(6).toString('hex')}.tmp`;
+// Fills a temporary file and renames it to `path`, so a reader never sees half a file.
+async function replaceAtomically(path: string, fill: (temporaryPath: string) => Promise<void>): Promise<void> {
+  const temporaryPath = `${path}.${randomBytes(6).toString('hex')}.tmp`;
   try {
-    await mkdir(dirname(file.path), { recursive: true });
-    await writeFile(temporaryPath, file.content, { flag: 'wx' });
-    await rename(temporaryPath, file.path);
+    await fill(temporaryPath);
+    await rename(temporaryPath, path);
   } finally {
     await rm(temporaryPath, { force: true });
   }
+}
+
+async function writeAtomically(file: OutputFile): Promise<void> {
+  await mkdir(dirname(file.path), { recursive: true });
+  await replaceAtomically(file.path, (temporaryPath) => writeFile(temporaryPath, file.content, { flag: 'wx' }));
 }
 
 // --- the command ---------------------------------------------------------------------------
@@ -208,11 +230,23 @@ export async function runBriefCommand(argv: string[], io: CliIo): Promise<number
   if (made.logoFile !== null) {
     outputs.push({ path: join(args.folder, made.logoFile.path), content: made.logoFile.png });
   }
-  outputs.push({ path: join(args.folder, 'deck.json'), content: deckJsonText(made.deck) });
+  const deckPath = join(args.folder, 'deck.json');
+  const previousDeckPath = join(args.folder, 'deck.previous.json');
+  const deckText = deckJsonText(made.deck);
+  outputs.push({ path: deckPath, content: deckText });
+  let keepsPreviousDeck = false;
   try {
-    const problem = await outputProblem(args.folder, outputs, inputPaths, made.deck.id);
+    const problem = await outputProblem(args.folder, outputs.map((output) => output.path), inputPaths, made.deck.id);
     if (problem !== null) {
       return printWriteFailure(io, `${problem}. Nothing was written.`);
+    }
+    keepsPreviousDeck = await replacesAnotherDeck(deckPath, deckText);
+    if (keepsPreviousDeck && (await outputThatIsAnInput([previousDeckPath], inputPaths)) !== null) {
+      return printWriteFailure(io, `${previousDeckPath} would replace an input file; choose another folder. Nothing was written.`);
+    }
+    // The backup comes before every other file: when it fails, nothing has been replaced.
+    if (keepsPreviousDeck) {
+      await replaceAtomically(previousDeckPath, (temporaryPath) => copyFile(deckPath, temporaryPath));
     }
     for (const output of outputs) {
       await writeAtomically(output);
@@ -223,6 +257,9 @@ export async function runBriefCommand(argv: string[], io: CliIo): Promise<number
     return printWriteFailure(io, `${args.folder} (${code})`);
   }
   io.stdout.write(`Deck ${made.deck.id}: ${brief.slides.length} slides, ${brief.facts.length} facts\n`);
+  if (keepsPreviousDeck) {
+    io.stdout.write(`Kept the deck.json that was there, which was different, as ${previousDeckPath}\n`);
+  }
   io.stdout.write(outputs.map((output) => `Wrote ${output.path}\n`).join(''));
   return EXIT_OK;
 }
