@@ -27,6 +27,7 @@ import type { ModelGateway } from '../../orchestrator/gateway/model-gateway.ts';
 import { withReplyCache } from '../../orchestrator/gateway/reply-cache.ts';
 import { createUsageLedger, withUsageLedger } from '../../orchestrator/gateway/usage-ledger.ts';
 import { changeStory as withChanges, storyWarnings } from '../../orchestrator/story/change-story.ts';
+import { findQuote } from '../../orchestrator/story/find-quote.ts';
 import { materialSha256, previewStory as priceStory } from '../../orchestrator/story/preview-story.ts';
 import { proposeStory as proposeFrom } from '../../orchestrator/story/propose-story.ts';
 import type { ProposedStory } from '../../orchestrator/story/propose-story.ts';
@@ -319,8 +320,11 @@ export async function approveStory(folder: string, revision: number, options: Ap
   return withCurrentStory(folder, revision, async (story): Promise<ApproveStoryResult> => {
     const source = await readFolderSource(folder);
     // Without a source left, the quotes in the story are all there is, and they are enough.
-    if ('status' in source ? source.code !== 'no_source' : source.material.id !== story.source.id) {
-      return refusal('source_changed', 'This story was made from another source than the one now in the folder. Propose a new story, or put the earlier source back.');
+    if ('status' in source && source.code !== 'no_source') {
+      return source;
+    }
+    if ('material' in source && !isStillAbout(story, source.material)) {
+      return refusal('source_changed', 'The source in this folder is another one now, or its words have changed since this story was made. Propose a new story, or put the earlier source back.');
     }
     const brief = storyToBrief(story);
     const briefText = `${printableJson(brief, 2)}\n`;
@@ -339,6 +343,16 @@ export async function approveStory(folder: string, revision: number, options: Ap
     const problem = (await writeProblem(() => writeFileAtomically(briefPath, briefText), BRIEF_FILE)) ?? (await writeStory(folder, approvedStory));
     return problem === null ? { ...stateOf(approvedStory), briefPath } : refusal('cannot_write', problem);
   });
+}
+
+// The same file may be read again, by a better reader; then its quotes still have to be there.
+function isStillAbout(story: Story, material: SourceMaterial): boolean {
+  if (story.source.id !== material.id) {
+    return false;
+  }
+  const quotes = story.points.flatMap((point) => point.statements.flatMap((statement) => statement.quotes));
+  const isStillThere = (quote: string) => material.passages.some((passage) => findQuote(quote, passage.text) !== null);
+  return story.source.material_sha256 === materialSha256(material) || quotes.every((quote) => isStillThere(quote.text));
 }
 
 async function mayReplaceBrief(path: string, newBytes: Uint8Array, lastApprovedSha256: string | undefined): Promise<boolean> {

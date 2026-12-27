@@ -213,3 +213,15 @@ test('an approved story is replaced only when asked', async () => {
   await approveStory(folder, 1);
   assert.equal(codeOf(await proposeStory(folder, EXAMPLE_REQUEST, { kind: 'stand_in' }, FREE)), 'would_replace_changes');
 });
+
+test('a source whose words changed under the same id cannot be approved, and one read anew can', async () => {
+  const folder = await sourceFolder();
+  await proposed(folder);
+  const material = exampleMaterial();
+  const readAnew = { ...material, passages: material.passages.map((passage, index) => ({ ...passage, id: `p${index + 7}` })) };
+  const changed = { ...material, passages: material.passages.map((passage) => ({ ...passage, text: passage.text.replace('two days', 'nine days') })) };
+  await writeFile(join(folder, 'source.json'), JSON.stringify(changed));
+  assert.equal(codeOf(await approveStory(folder, 1)), 'source_changed');
+  await writeFile(join(folder, 'source.json'), JSON.stringify(readAnew));
+  assert.equal(codeOf(await approveStory(folder, 1)), 'approved');
+});

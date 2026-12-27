@@ -30,14 +30,14 @@ s1  Less flour is thrown away
 
 Name a point by its id (`s1`), a statement by its id (`s1_1`), and the title by `title`. `--reword` and `--remove` can be given several times in one command; either all the changes are made or none. A text that you change is marked as your own words. The quotes below it stay as they are, and a warning names every number in your words that is not in them.
 
-Changing an approved story takes the approval back. A story you changed or approved, or a `brief.json` that `story` did not write, is replaced only with `--replace`. If the folder now holds another source than the one the story was made from, the story cannot be approved.
+Changing an approved story takes the approval back. A story you changed or approved, or a `brief.json` that `story` did not write, is replaced only with `--replace`. If the folder now holds another source, or a quote is no longer in it, the story cannot be approved.
 
 ## How a claim is checked
 
 The model's answer is not trusted. Before you see a statement:
 
 1. **The quote has to be in the source**, in the place it names. Spaces and the shape of quotation marks and dashes may differ, words and numbers may not.
-2. **Every number written in digits has to be in the quotes**, with the same sign and unit: "5%" is not "-5%", and "$5 million" is not "$5 billion". This covers the statement, the point's heading and the title. Numbers in words, such as "three times", are left to the second reading.
+2. **Every number written in digits has to be in the quotes**, with the same sign and unit: "5%" is not "-5%" (unless the text says that something fell), and "$5 million" is not "$5 billion". This covers the statement, the point's heading and the title. Numbers in words, such as "three times", are left to the second reading.
 3. **A second reading** by a model gets each claim and its quotes, without the first model's reasons. Without a clear yes the claim is taken out, and so is a heading or title that needed it.
 
 If the first two checks find a problem, the writer gets one more try with the list of problems. What still fails is taken out and listed at the end of the story with the reason. When nothing is left, the command refuses.
