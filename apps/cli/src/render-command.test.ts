@@ -1,12 +1,12 @@
 // Runs the render command in-process on a marker job folder, always at 720p to stay quick.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { parseRenderManifest } from '../../../packages/contracts/src/render-manifest.ts';
-import { writeMarkerJob } from '../../media-executor/src/testing/marker-job.ts';
+import { MARKER_PICTURE_4X3, writeMarkerJob } from '../../media-executor/src/testing/marker-job.ts';
 import { assertFfmpegInstalled } from '../../media-executor/src/testing/markers.ts';
 import { parseRenderArguments, RENDER_USAGE_LINE, reportJson, runRenderCommand } from './render-command.ts';
 import { sampleRenderManifest } from '../../../packages/contracts/src/testing/sample-render-manifest.ts';
@@ -106,6 +106,21 @@ test('render refuses two scenes with the same id in one plain line and writes no
   const expected = `Cannot render: 1 problem(s) found. Nothing was written.\n  Scene ${JSON.stringify(first.id)} appears more than once in plan.json; run the plan step again.\n`;
   assert.equal(run.stderr, expected);
   assert.equal(run.stdout, '');
+  assert.deepStrictEqual((await readdir(folder)).sort(), before);
+});
+
+// The file outside is not a picture, so the old answer, "is not a PNG file", showed it was read.
+test('a picture that links out of the job folder is refused without being read', async () => {
+  const folder = await freshJob();
+  const outside = join(scratch, 'outside.txt');
+  await writeFile(outside, 'not a picture');
+  await rm(join(folder, MARKER_PICTURE_4X3));
+  await symlink(outside, join(folder, MARKER_PICTURE_4X3));
+  const before = (await readdir(folder)).sort();
+  const run = await render([folder, '--size', '720p']);
+  assert.equal(run.exitCode, 1);
+  const expected = `Cannot render: 1 problem(s) found. Nothing was written.\n  The picture ${MARKER_PICTURE_4X3} leads outside the job folder; refusing to read it.\n`;
+  assert.equal(run.stderr, expected);
   assert.deepStrictEqual((await readdir(folder)).sort(), before);
 });
 

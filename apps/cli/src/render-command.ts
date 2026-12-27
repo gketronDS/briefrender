@@ -4,7 +4,7 @@
 // files, exports the video with one FFmpeg run, and records how the video was made.
 // It never changes deck.json or plan.json, and it makes no network call.
 import { createHash, randomBytes } from 'node:crypto';
-import { readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { open, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { z } from 'zod';
@@ -22,8 +22,10 @@ import { toSrt, toWebVtt } from '../../../packages/render/src/sidecars.ts';
 import { exportVideo } from '../../media-executor/src/ffmpeg-export.ts';
 import type { ExportResult } from '../../media-executor/src/ffmpeg-export.ts';
 import type { FfmpegTools } from '../../media-executor/src/ffmpeg-tools.ts';
+import { findJobPicture } from '../../media-executor/src/job-picture.ts';
 import { readPngSize } from '../../media-executor/src/slide-images.ts';
 import type { CliIo } from './cli.ts';
+import { printable } from './printable.ts';
 
 export const RENDER_USAGE_LINE = 'Usage: npm run cli -- render <folder> [--size 1080p|720p] [--no-burned-captions] [--watermark <text>]';
 
@@ -115,13 +117,31 @@ async function readInput<T>(path: string, label: 'deck' | 'plan', kind: string, 
   }
 }
 
-// Each picture the plan's scenes show, measured from its PNG header. A picture that cannot be
-// read or is not a PNG is left out; the compiler then reports it as picture_unreadable.
-async function measurePictures(folder: string, deck: Deck, plan: VideoPlan): Promise<Map<string, PictureSize>> {
+// A PNG gives its size in its first 24 bytes, so no more than that is read.
+async function readPictureSize(path: string): Promise<PictureSize | null> {
+  const file = await open(path, 'r');
+  try {
+    const header = Buffer.alloc(24);
+    const { bytesRead } = await file.read(header, 0, header.length, 0);
+    return readPngSize(new Uint8Array(header.subarray(0, bytesRead)));
+  } finally {
+    await file.close();
+  }
+}
+
+// Each picture the plan's scenes show, measured from its PNG header. A picture that leads out of
+// the job folder is not opened; its path goes in `outside`. A picture that cannot be read or is
+// not a PNG is left out of `sizes`; the compiler then reports it as picture_unreadable.
+async function measurePictures(folder: string, deck: Deck, plan: VideoPlan): Promise<{ sizes: Map<string, PictureSize>; outside: string[] }> {
   const sizes = new Map<string, PictureSize>();
+  const outside: string[] = [];
   for (const path of scenePicturePaths(deck, plan)) {
     try {
-      const size = readPngSize(new Uint8Array(await readFile(join(folder, path))));
+      const picture = await findJobPicture(folder, path);
+      if (picture.status === 'outside') {
+        outside.push(path);
+      }
+      const size = picture.status === 'found' ? await readPictureSize(picture.realPath) : null;
       if (size !== null) {
         sizes.set(path, size);
       }
@@ -129,7 +149,7 @@ async function measurePictures(folder: string, deck: Deck, plan: VideoPlan): Pro
       // Left out on purpose; see above.
     }
   }
-  return sizes;
+  return { sizes, outside };
 }
 
 function temporaryPathFor(path: string): string {
@@ -213,6 +233,13 @@ function manifestLines(manifest: RenderManifest, folder: string): string[] {
   ];
 }
 
+function writeRefusal(io: CliIo, problems: string[]): void {
+  io.stderr.write(`Cannot render: ${problems.length} problem(s) found. Nothing was written.\n`);
+  for (const problem of problems) {
+    io.stderr.write(`  ${problem}\n`);
+  }
+}
+
 export async function runRenderCommand(argv: string[], io: CliIo, options: { tools?: Partial<FfmpegTools> } = {}): Promise<number> {
   const args = parseRenderArguments(argv);
   if (args === null) {
@@ -234,14 +261,15 @@ export async function runRenderCommand(argv: string[], io: CliIo, options: { too
   const deck = deckRead.value;
   const plan = planRead.value;
 
-  const pictureSizes = await measurePictures(folder, deck, plan);
+  const pictures = await measurePictures(folder, deck, plan);
+  if (pictures.outside.length > 0) {
+    writeRefusal(io, pictures.outside.map((path) => `The picture ${printable(path)} leads outside the job folder; refusing to read it.`));
+    return EXIT_FAILED;
+  }
   const metrics = await loadCaptionFontMetrics();
-  const compiled = compileManifest({ deck, plan, pictureSizes, metrics, options: { burnedCaptions: args.burnedCaptions, watermarkText: args.watermarkText } });
+  const compiled = compileManifest({ deck, plan, pictureSizes: pictures.sizes, metrics, options: { burnedCaptions: args.burnedCaptions, watermarkText: args.watermarkText } });
   if (compiled.status === 'refused') {
-    io.stderr.write(`Cannot render: ${compiled.issues.length} problem(s) found. Nothing was written.\n`);
-    for (const issue of compiled.issues) {
-      io.stderr.write(`  ${issue.message}\n`);
-    }
+    writeRefusal(io, compiled.issues.map((issue) => issue.message));
     return EXIT_FAILED;
   }
   const manifest = compiled.manifest;
