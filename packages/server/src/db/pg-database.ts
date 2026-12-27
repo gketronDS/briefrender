@@ -11,47 +11,57 @@ const ANSWER_LIMIT_MS = 35_000; // The driver stops waiting: the server no longe
 // transaction. PostgreSQL has no limit of its own, so a frozen program could block a project.
 const LOCK_LIMIT_MS = 10_000;
 const IDLE_IN_TRANSACTION_LIMIT_MS = 60_000;
-const MAX_RUNS = 3;
 // Two writers that blocked each other would do it again if the loser came back at once: it could
 // lock its first row before the winner has woken up. The pause is random so that two losers do
 // not come back together.
 const SHORTEST_PAUSE_MS = 20;
 const LONGEST_PAUSE_MS = 70;
+// How a write is kept apart from others, and how often it may run. With the project lock, writers
+// wait for each other and conflicts are rare. At SERIALIZABLE the one that waited always fails
+// and starts again, so it needs more tries.
+const WRITE_SETTINGS = {
+  project_lock: { begin: 'BEGIN ISOLATION LEVEL READ COMMITTED', maxRuns: 3 },
+  serializable: { begin: 'BEGIN ISOLATION LEVEL SERIALIZABLE', maxRuns: 20 },
+};
 const CONFLICT_CODES = ['40001', '40P01']; // serialization failure, deadlock
 
 type Work<T> = (sql: SqlRunner) => Promise<T>;
 
-export interface WaitLimits {
+export interface DatabaseOptions {
   lockMs?: number;
   idleInTransactionMs?: number;
+  // The operations rely on the project lock, and are correct with it alone. The other setting is
+  // there to compare the two; nothing may come to depend on it.
+  isolation?: keyof typeof WRITE_SETTINGS;
 }
 
-export function openPgDatabase(url: string, limits: WaitLimits = {}): Database {
+export function openPgDatabase(url: string, options: DatabaseOptions = {}): Database {
+  const writeSettings = WRITE_SETTINGS[options.isolation ?? 'project_lock'];
   const pool = new pg.Pool({
     connectionString: url,
     connectionTimeoutMillis: CONNECT_LIMIT_MS,
     statement_timeout: STATEMENT_LIMIT_MS,
     query_timeout: ANSWER_LIMIT_MS,
-    lock_timeout: limits.lockMs ?? LOCK_LIMIT_MS,
-    idle_in_transaction_session_timeout: limits.idleInTransactionMs ?? IDLE_IN_TRANSACTION_LIMIT_MS,
+    lock_timeout: options.lockMs ?? LOCK_LIMIT_MS,
+    idle_in_transaction_session_timeout: options.idleInTransactionMs ?? IDLE_IN_TRANSACTION_LIMIT_MS,
   });
   // A waiting connection can be closed by the server. The pool replaces it, but without a
   // listener Node would end the program.
   pool.on('error', () => {});
   return {
-    write: (work) => writeWithRetries(pool, work),
+    write: (work) => writeWithRetries(pool, writeSettings, work),
     readSnapshot: (work) => runTransaction(pool, 'BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY', work),
     close: () => pool.end(),
   };
 }
 
-async function writeWithRetries<T>(pool: pg.Pool, work: Work<T>): Promise<T> {
+async function writeWithRetries<T>(pool: pg.Pool, settings: { begin: string; maxRuns: number }, work: Work<T>): Promise<T> {
   for (let run = 1; ; run += 1) {
     try {
-      return await runTransaction(pool, 'BEGIN ISOLATION LEVEL READ COMMITTED', work);
+      return await runTransaction(pool, settings.begin, work);
     } catch (error) {
       const isConflict = CONFLICT_CODES.includes(errorCode(error) ?? '');
-      if (!isConflict || run === MAX_RUNS) {
+      if (!isConflict || run === settings.maxRuns) {
         throw error;
       }
     }
