@@ -9,6 +9,7 @@ import type { FakeReply } from './testing/fake-github.ts';
 import { HEAD_COMMIT, MERGE_COMMIT, OPEN, pullRequestReply } from './testing/sample-replies.ts';
 
 const NEWEST: EvidenceRequest['selection'] = { kind: 'newest', count: 30 };
+// GitHub reports these for a pull request read by its number. They are not kept.
 const SIZES = { changed_files: 2, additions: 10, deletions: 1 };
 
 // Answers for a repository with the given pull requests, each with one passed check run.
@@ -30,11 +31,12 @@ function collect(pullRequests: Record<string, unknown>[], request: Partial<Evide
     if (byNumber !== undefined) return { json: { ...byNumber, ...SIZES } };
     if (path.includes('/check-runs')) return { json: { total_count: 1, check_runs: [{ id: 1, name: 'test', status: 'completed', conclusion: 'success' }] } };
     if (path.startsWith('/compare/')) return { json: { status: 'diverged' } };
+    if (path.startsWith('/releases?') || path.startsWith('/commits?')) return { json: [] };
     if (path.includes('/status')) return { json: { state: 'pending', total_count: 0, statuses: [] } };
     return { status: 404 };
   };
   const client = createGitHubClient({ repository: { owner: 'example-org', name: 'example-repo' }, fetch: github.fetch, token: null });
-  const evidence = collectRepositoryEvidence(client, { selection: NEWEST, sizes: false, now: () => new Date('2026-04-01T08:00:00Z'), ...request });
+  const evidence = collectRepositoryEvidence(client, { selection: NEWEST, now: () => new Date('2026-04-01T08:00:00Z'), ...request });
   return { evidence, github, paths: () => github.requests.map((sent) => sent.path) };
 }
 
@@ -52,7 +54,6 @@ test('collects the pull requests sorted by number, each with its checks', async 
     merge_commit: { commit: MERGE_COMMIT, summary: 'passed', runs: [{ name: 'test', outcome: 'success' }] },
     head_commit: { commit: HEAD_COMMIT, summary: 'passed', runs: [{ name: 'test', outcome: 'success' }] },
   });
-  assert.ok(!('additions' in (evidence.pull_requests[1] ?? {})));
   assert.ok(run.paths().every((path) => !/^\/pulls\/\d/.test(path)));
 });
 
@@ -62,17 +63,11 @@ test('the file says when it holds only the newest pull requests', async () => {
   assert.deepEqual([evidence.selection, evidence.complete, evidence.incomplete_reason], [selection, false, 'newest_limit']);
 });
 
-test('sizes come from one more request for each pull request', async () => {
-  const run = collect([pullRequestReply(3)], { sizes: true });
-  const { changed_files, additions, deletions } = (await run.evidence).pull_requests[0] ?? {};
-  assert.deepEqual({ changed_files, additions, deletions }, SIZES);
-  assert.equal(run.paths().filter((path) => path === '/pulls/3').length, 1);
-});
-
-test('named pull requests are read one by one, without the list, and with their sizes', async () => {
+test('named pull requests are read one by one, without the list', async () => {
   const run = collect([pullRequestReply(12), pullRequestReply(3)], { selection: { kind: 'numbers', numbers: [12, 3] } });
   const evidence = await run.evidence;
-  assert.deepEqual(evidence.pull_requests.map((pullRequest) => [pullRequest.number, pullRequest.additions]), [[3, 10], [12, 10]]);
+  assert.deepEqual(evidence.pull_requests.map((pullRequest) => pullRequest.number), [3, 12]);
+  assert.ok(evidence.pull_requests.every((pullRequest) => !('additions' in pullRequest)));
   assert.deepEqual([evidence.selection, evidence.complete], [{ kind: 'numbers', numbers: [3, 12] }, true]);
   assert.ok(run.paths().every((path) => !path.startsWith('/pulls?')));
 });
@@ -161,7 +156,7 @@ test('a run is not refused for requests it may turn out not to need', async () =
 
 test('the newest that are read without a token fit in its allowance', async () => {
   const pullRequests = Array.from({ length: 20 }, (_, index) => pullRequestReply(index + 1, { base: { ref: 'part-1' } }));
-  const selection = { kind: 'newest', count: newestCountWithoutToken(false) } as const;
+  const selection = { kind: 'newest', count: newestCountWithoutToken() } as const;
   const run = collectWithRepeats(pullRequests, 60, { selection });
   assert.equal((await run.evidence).pull_requests.length, 8);
   assert.ok(run.paths().length <= 60);
@@ -170,7 +165,7 @@ test('the newest that are read without a token fit in its allowance', async () =
 test('when the allowance runs out, what was read is kept and marked as a part', async () => {
   const pullRequests = Array.from({ length: 5 }, (_, index) => pullRequestReply(index + 1));
   const selection = { kind: 'numbers', numbers: [1, 2, 3, 4, 5] } as const;
-  // 26 requests are needed, so the run gets into the last pull request and no further.
+  // 26 requests are needed for the pull requests, so the run gets into the last pull request and no further.
   const run = collect(pullRequests, { selection: { ...selection, numbers: [...selection.numbers] } }, {}, 23);
   const evidence = await run.evidence;
   assert.deepEqual([evidence.complete, evidence.incomplete_reason], [false, 'request_limit']);
@@ -182,7 +177,7 @@ test('when the allowance runs out, what was read is kept and marked as a part', 
 test('a short block also keeps what was read, and nothing is sent after it', async () => {
   const pullRequests = Array.from({ length: 30 }, (_, index) => pullRequestReply(index + 1));
   const blocked = { status: 403, headers: { 'retry-after': '60' } };
-  const run = collect(pullRequests, { sizes: true }, { '/pulls/6': blocked });
+  const run = collect(pullRequests, { selection: { kind: 'numbers', numbers: pullRequests.map((_, index) => index + 1) } }, { '/pulls/6': blocked });
   const evidence = await run.evidence;
   assert.deepEqual([evidence.complete, evidence.incomplete_reason], [false, 'request_limit']);
   assert.equal(evidence.pull_requests.length + (evidence.not_read?.length ?? 0), 30);
@@ -195,4 +190,56 @@ test('a short block also keeps what was read, and nothing is sent after it', asy
 test('when the limit comes before the first pull request is read, the collection is refused', async () => {
   const run = collect([pullRequestReply(1)], {}, {}, 5);
   await assert.rejects(run.evidence, { code: 'allowance_used_up' });
+});
+
+const HISTORY_PATH = '/commits?sha=main&since=2026-03-12T09%3A00%3A00.000Z&per_page=100&page=1';
+const RELEASE = { tag_name: 'v2', name: 'Two', draft: false, prerelease: false, published_at: '2026-03-20T10:00:00Z' };
+const REVERT_COMMIT = { sha: 'c'.repeat(40), commit: { message: 'Undo\n\nReverts #3', committer: { date: '2026-03-14T10:00:00Z' } }, parents: [] };
+const NOT_KNOWN = { state: 'unknown' };
+
+test('records the release and the revert of each merged change, and nothing for the others', async () => {
+  const comparison = `/compare/${MERGE_COMMIT}...refs%2Ftags%2Fv2?per_page=1`;
+  const overrides = { '/releases?per_page=100': { json: [RELEASE] }, [comparison]: { json: { status: 'ahead' } }, [HISTORY_PATH]: { json: [REVERT_COMMIT] } };
+  const evidence = await collect([pullRequestReply(3), pullRequestReply(4), pullRequestReply(5, OPEN)], {}, overrides).evidence;
+  const reverted = { state: 'reverted', commit: REVERT_COMMIT.sha, committed_at: '2026-03-14T10:00:00Z' };
+  const released = { state: 'released', tag: 'v2' };
+  assert.deepEqual(evidence.pull_requests.map(({ release, revert }) => [release, revert]), [[released, reverted], [released, { state: 'not_found' }], [undefined, undefined]]);
+  assert.deepEqual(evidence.releases, [{ tag: 'v2', name: 'Two', published_at: '2026-03-20T10:00:00Z', prerelease: false }]);
+});
+
+test('without a merged change, asks for neither releases nor commits', async () => {
+  const run = collect([pullRequestReply(5, OPEN)]);
+  assert.equal((await run.evidence).releases, undefined);
+  assert.ok(run.paths().every((path) => !path.startsWith('/releases') && !path.startsWith('/commits?')));
+});
+
+test('a failure to read releases or commits leaves them not known and keeps the rest', async () => {
+  const failing = { '/releases?per_page=100': { status: 502 }, [HISTORY_PATH]: { status: 403 } };
+  const evidence = await collect([pullRequestReply(3)], {}, failing).evidence;
+  assert.deepEqual([evidence.complete, evidence.releases], [true, undefined]);
+  assert.deepEqual([evidence.pull_requests[0]?.release, evidence.pull_requests[0]?.revert], [NOT_KNOWN, NOT_KNOWN]);
+});
+
+test('an allowance that runs out after the last pull request leaves the list complete', async () => {
+  // 1 for the repository, 2 pages of the list and 4 for the pull request.
+  const run = collect([pullRequestReply(3)], {}, {}, 7);
+  const evidence = await run.evidence;
+  assert.deepEqual([evidence.complete, evidence.incomplete_reason], [true, null]);
+  assert.deepEqual([evidence.pull_requests[0]?.release, evidence.pull_requests[0]?.revert], [NOT_KNOWN, NOT_KNOWN]);
+  assert.equal(run.paths().length, 8);
+});
+
+test('an allowance that runs out while looking for a release keeps the pull requests', async () => {
+  const run = collect([pullRequestReply(3)], {}, { '/releases?per_page=100': { json: [RELEASE] } }, 9);
+  const evidence = await run.evidence;
+  assert.ok(run.paths().at(-1)?.startsWith('/compare/'));
+  assert.deepEqual([evidence.complete, evidence.releases?.length, evidence.pull_requests.length], [true, 1, 1]);
+  assert.deepEqual([evidence.pull_requests[0]?.release, evidence.pull_requests[0]?.revert], [NOT_KNOWN, { state: 'not_found' }]);
+});
+
+test('looks through the commits since the first of the merges', async () => {
+  const later = pullRequestReply(4, { merged_at: '2026-03-15T10:00:00Z', updated_at: '2026-03-15T10:00:00Z', closed_at: '2026-03-15T10:00:00Z' });
+  const run = collect([later, pullRequestReply(3)]);
+  await run.evidence;
+  assert.deepEqual(run.paths().filter((path) => path.startsWith('/commits?')), [HISTORY_PATH]);
 });

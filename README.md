@@ -44,10 +44,10 @@ If you have no deck, write a brief instead: a JSON file of facts, each with its 
 ## Collect what a GitHub repository delivered (optional)
 
 ```
-npm run cli -- collect github <owner>/<repo> --out <folder> [--since <date>] [--until <date>] [--pulls <n,n,...>] [--sizes]
+npm run cli -- collect github <owner>/<repo> --out <folder> [--since <date>] [--until <date>] [--pulls <n,n,...>]
 ```
 
-This writes a repository's pull requests to `repository-evidence.json`, with the state of each: merged or not, and whether its checks passed. It only reads from GitHub. The next two sections use it: `draft` makes a brief from it, and `facts` compares a brief with it. A public repository needs no token, but without one GitHub allows few requests. See [Collecting from GitHub](docs/collecting-from-github.md).
+This writes a repository's pull requests to `repository-evidence.json`, with the state of each: merged or not, whether its checks passed, and for a merged one whether it was released or reverted since. It only reads from GitHub. The next two sections use it: `draft` makes a brief from it, and `facts` compares a brief with it. A public repository needs no token, but without one GitHub allows few requests. See [Collecting from GitHub](docs/collecting-from-github.md).
 
 ## Draft a client update from that record (optional)
 
