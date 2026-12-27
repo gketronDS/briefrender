@@ -50,6 +50,23 @@ function runTraced(deck: Deck, tracing: RunTracing, gateway: ModelGateway = crea
   return runDirector(deck, tracing.traceGateway(gateway), defaultPlanSettings(deck), undefined, tracing.callbacks);
 }
 
+async function sendOneRequest(tracing: RunTracing): Promise<void> {
+  await tracing.traceGateway(createFreeStandInGateway()).sendText({
+    stage: 'annotate',
+    label: 'el_1_2',
+    model: 'claude-sonnet-5-5',
+    maxTokens: 10,
+    prompt: 'x',
+  });
+}
+
+function incompleteTrace(lost: number, total: number, reason: string): string {
+  if (lost === total) {
+    return `The trace of this run could not be sent to http://localhost:3000 (${reason}). The run itself is not affected.`;
+  }
+  return `The trace of this run is incomplete: ${lost} of its ${total} records could not be sent to http://localhost:3000 (${reason}). The run itself is not affected.`;
+}
+
 function spanNamed(spans: ReadableSpan[], name: string): ReadableSpan {
   const matches = spans.filter((span) => span.name === name);
   assert.equal(matches.length, 1, `${name} in ${spans.map((span) => span.name).join(', ')}`);
@@ -240,40 +257,52 @@ test('flushTracing does nothing when nothing was traced, or a second time', asyn
 });
 
 test('traces that cannot be sent give one plain sentence, not an error', async () => {
-  const deck = await readInputDeck('charts');
   const refusal = Object.assign(new Error(`Unauthorized ${SECRET_KEY}`), { code: 401 });
   const refusingExporter: SpanExporter = {
     export: (_spans, done) => done({ code: 1, error: refusal }),
     shutdown: async () => {},
   };
   const tracing = await start(refusingExporter);
-  await runTraced(deck, tracing);
+  await sendOneRequest(tracing);
 
-  assert.equal(
-    await flushTracing(),
-    'The traces could not be sent to http://localhost:3000 (HTTP 401). The run itself is not affected.',
-  );
+  assert.equal(await flushTracing(), incompleteTrace(1, 1, 'HTTP 401'));
 });
 
 test('a server that never answers holds up the end of the run for a limited time only', async (t) => {
   const silentExporter: SpanExporter = { export: () => {}, shutdown: async () => {} };
   const tracing = await start(silentExporter);
-  await tracing.traceGateway(createFreeStandInGateway()).sendText({
-    stage: 'annotate',
-    label: 'el_1_2',
-    model: 'claude-sonnet-5-5',
-    maxTokens: 10,
-    prompt: 'x',
-  });
+  await sendOneRequest(tracing);
   t.mock.timers.enable({ apis: ['setTimeout'] });
 
   const flushing = flushTracing();
   t.mock.timers.tick(10_000);
 
-  assert.equal(
-    await flushing,
-    'The traces could not be sent to http://localhost:3000 (no answer in time). The run itself is not affected.',
-  );
+  assert.equal(await flushing, incompleteTrace(1, 1, 'no answer in time'));
+});
+
+test('a batch lost in the middle of a run is reported at the end, with how much was lost', async (t) => {
+  const answers = [{ code: 1, error: Object.assign(new Error('busy'), { code: 503 }) }, { code: 0 }];
+  const batchSizes: number[] = [];
+  const exporter: SpanExporter = {
+    export(spans, done) {
+      batchSizes.push(spans.length);
+      done(answers.shift()!);
+    },
+    shutdown: async () => {},
+  };
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const tracing = await start(exporter);
+
+  await sendOneRequest(tracing);
+  await sendOneRequest(tracing);
+  await new Promise(setImmediate);
+  // The time after which waiting spans are sent while the run goes on.
+  t.mock.timers.tick(5_000);
+  await new Promise(setImmediate);
+  await sendOneRequest(tracing);
+
+  assert.equal(await flushTracing(), incompleteTrace(2, 3, 'HTTP 503'));
+  assert.deepEqual(batchSizes, [2, 1]);
 });
 
 const TRACED_RUN_SCRIPT = fileURLToPath(new URL('./testing/traced-stand-in-run.ts', import.meta.url));
@@ -376,13 +405,7 @@ function fakeHttp(t: TestContext, server: FakeServer): Record<string, string>[] 
 async function flushOneRequest(env: Record<string, string> = TRACED_ENV): Promise<string | null> {
   const tracing = await startTracing(env);
   assert.ok(tracing !== null);
-  await tracing.traceGateway(createFreeStandInGateway()).sendText({
-    stage: 'annotate',
-    label: 'el_1_2',
-    model: 'claude-sonnet-5-5',
-    maxTokens: 10,
-    prompt: 'x',
-  });
+  await sendOneRequest(tracing);
   return flushTracing();
 }
 
@@ -407,8 +430,10 @@ test("another collector's settings neither drop the traces nor add headers to th
   }
 
   assert.equal(headersSeen.length, 1);
-  const headerNames = Object.keys(headersSeen[0]!);
-  assert.ok(headerNames.includes('Authorization'));
+  const headers = headersSeen[0]!;
+  const headerNames = Object.keys(headers);
+  assert.equal(headers.Authorization, `Basic ${Buffer.from(`${PUBLIC_KEY}:${SECRET_KEY}`).toString('base64')}`);
+  assert.equal(headers['x-langfuse-ingestion-version'], '4');
   assert.deepEqual(headerNames.filter((name) => name.startsWith('x-other')), []);
 });
 
@@ -420,10 +445,7 @@ for (const { server, reason } of [
 ]) {
   test(`a delivery that ends in ${JSON.stringify(server)} is reported as: ${reason}`, async (t) => {
     fakeHttp(t, server);
-    assert.equal(
-      await flushOneRequest(),
-      `The traces could not be sent to http://localhost:3000 (${reason}). The run itself is not affected.`,
-    );
+    assert.equal(await flushOneRequest(), incompleteTrace(1, 1, reason));
   });
 }
 
