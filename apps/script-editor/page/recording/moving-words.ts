@@ -6,14 +6,21 @@ import { lineStartAt, offsetAt, positionAt, stopsOfWords } from './reading-lines
 import type { ReadingStop, WordBox } from './reading-lines.ts';
 import { wordsOf } from './reading-pace.ts';
 
+// Where the person has put the words.
+export interface HandPlace {
+  position: number;
+  // False while a hand only rests on the words.
+  hasMoved: boolean;
+}
+
 export interface MovingWords {
   root: HTMLElement;
   // Shows another text from its first word. Gives the number of its words.
   show(text: string, label: string): number;
   moveTo(position: number): void;
-  // Where the person has put the words, or null when they were not touched since the last call. As
-  // long as a hand is on them it is their place, so that they do not slip away under it.
-  positionByHand(now: number): number | null;
+  // Null when nobody has touched the words since the last call. As long as a hand is on them it is
+  // their place, so that they do not slip away under it.
+  placeByHand(now: number): HandPlace | null;
   // After a change of the text size: the same words stay at the reading line.
   measureAgain(): void;
 }
@@ -92,19 +99,19 @@ export function makeMovingWords(): MovingWords {
     moveTo(shownPosition);
   }
 
-  function positionByHand(now: number): number | null {
+  function placeByHand(now: number): HandPlace | null {
     // Another window size breaks the lines elsewhere, and can move the scroll position by itself.
     if (scroller.clientWidth !== measuredWidth || scroller.clientHeight !== measuredHeight) {
       measureAgain();
       return null;
     }
-    const wasMoved = Math.abs(scroller.scrollTop - ownScrollTop) >= SMALLEST_MOVE_PX;
-    if (wasMoved) {
+    const hasMoved = Math.abs(scroller.scrollTop - ownScrollTop) >= SMALLEST_MOVE_PX;
+    if (hasMoved) {
       ownScrollTop = scroller.scrollTop;
       handUntil = now + HAND_PAUSE_MS;
       shownPosition = positionAt(stops, readingLineOffset());
     }
-    return isHeld || now < handUntil ? shownPosition : null;
+    return isHeld || now < handUntil ? { position: shownPosition, hasMoved } : null;
   }
 
   function listenToHand(): void {
@@ -149,7 +156,7 @@ export function makeMovingWords(): MovingWords {
       return wordsOf(text).length;
     },
     moveTo,
-    positionByHand,
+    placeByHand,
     measureAgain,
   };
 }

@@ -1,4 +1,4 @@
-// Which key does what in the teleprompter. A control that has the focus keeps the keys it uses
+// Which key does what in the teleprompter, and which scene the arrows go to. A control that has the focus keeps the keys it uses
 // itself: Space presses a button, and the arrows move a slider.
 export type KeyAction = 'main' | 'faster' | 'slower' | 'earlier' | 'later';
 
@@ -58,4 +58,33 @@ export function focusedControl(target: EventTarget | null): FocusedControl {
   }
   const isOtherField = target instanceof HTMLSelectElement || target instanceof HTMLTextAreaElement || target instanceof HTMLMediaElement;
   return isOtherField ? 'field' : 'none';
+}
+
+export function hasWords(scene: { text: string }): boolean {
+  return scene.text.trim() !== '';
+}
+
+// The nearest scene with words before (-1) or after (1) the current one. The current scene may have
+// left the plan. Then `earlierOrder`, the ids from when it was still there, tells its place.
+export function nearestScene<Scene extends { id: string; text: string }>(
+  scenes: Scene[],
+  earlierOrder: string[],
+  currentId: string,
+  step: -1 | 1,
+): Scene | null {
+  const order = scenes.map((scene) => scene.id);
+  const isInPlan = order.includes(currentId);
+  const knownOrder = isInPlan ? order : earlierOrder;
+  const index = knownOrder.indexOf(currentId);
+  if (index === -1) {
+    return null;
+  }
+  const idsInThisDirection = step === 1 ? knownOrder.slice(index + 1) : knownOrder.slice(0, index).reverse();
+  for (const id of idsInThisDirection) {
+    const candidate = scenes.find((scene) => scene.id === id);
+    if (candidate !== undefined && hasWords(candidate)) {
+      return candidate;
+    }
+  }
+  return null;
 }

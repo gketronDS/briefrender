@@ -302,6 +302,7 @@ export function recordTakes(teleprompter: Teleprompter, host: TakeRecorderHost, 
       phase = newPhase;
       show();
     },
+    planChanged: show,
     paused: () => {
       recorder.pause();
       clock.pause(performance.now());

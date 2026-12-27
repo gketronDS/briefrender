@@ -304,7 +304,7 @@ export function makeSceneBlock(
     root,
     typedText: () => box.value,
     hasUnsavedText,
-    toPractise: () => ({ id: first.id, name: `Scene ${sceneNumber}`, text: box.value, isSaved: !hasUnsavedText(), plannedSeconds: shownScene.plannedSeconds, wordsPerSecond }),
+    toPractise: () => ({ id: first.id, name: `Scene ${sceneNumber}`, text: box.value, savedText, plannedSeconds: shownScene.plannedSeconds, wordsPerSecond }),
     toRecord: () => ({ isSaved: !hasUnsavedText(), canRecord: shownScene.canRecord, wordsSha256: shownScene.wordsSha256 }),
     markSaved: (text) => {
       savedText = text;

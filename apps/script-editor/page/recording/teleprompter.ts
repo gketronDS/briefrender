@@ -6,7 +6,7 @@ import { makeMovingWords } from './moving-words.ts';
 import { makeReadingOptions } from './reading-options.ts';
 import { makeReadingPace, resultSentence } from './reading-pace.ts';
 import { makeTeleprompterControls, onClick, setAvailable } from './teleprompter-controls.ts';
-import { actionOfKey, focusedControl } from './teleprompter-keys.ts';
+import { actionOfKey, focusedControl, hasWords, nearestScene } from './teleprompter-keys.ts';
 import type { KeyAction } from './teleprompter-keys.ts';
 import { makeTeleprompterNotice } from './teleprompter-notice.ts';
 import type { Phase, RunEnd, Teleprompter, TeleprompterGuard, TeleprompterListener, TeleprompterScene } from './teleprompter-types.ts';
@@ -21,10 +21,6 @@ const MAIN_BUTTON_TEXTS: Record<Phase, string> = {
   ended: 'Start again',
 };
 
-function hasWords(scene: TeleprompterScene): boolean {
-  return scene.text.trim() !== '';
-}
-
 function pauseSounds(): void {
   document.querySelectorAll<HTMLMediaElement>('audio, video').forEach((player) => player.pause());
 }
@@ -35,7 +31,6 @@ export function makeTeleprompter(readScenes: () => TeleprompterScene[]): Telepro
   const notice = makeTeleprompterNotice();
   const controls = makeTeleprompterControls();
   const dialog = makeElement('dialog', 'prompter');
-  dialog.setAttribute('aria-labelledby', controls.heading.id);
   const stage = makeElement('div', 'prompter-stage');
   stage.append(words.root, notice.root);
   dialog.append(stage, controls.root);
@@ -45,12 +40,14 @@ export function makeTeleprompter(readScenes: () => TeleprompterScene[]): Telepro
   let guard: TeleprompterGuard | null = null;
   // Null while the dialog is closed.
   let scene: TeleprompterScene | null = null;
+  // The ids of the plan when `scene` was last in it.
+  let sceneOrder: string[] = [];
   let opener: HTMLElement | null = null;
   let phase: Phase = 'ready';
   let wordCount = 0;
   let pace = makeReadingPace(0, 0);
   let countdownEndsAt = 0;
-  // Of the scene before, when the teleprompter went on by itself.
+  // Of the scene before, when the teleprompter goes on by itself. Empty from the end of the countdown.
   let earlierResult = '';
   // Counts what was asked for while the guard is still thinking: only the latest wish is followed.
   let lastWish = 0;
@@ -65,12 +62,8 @@ export function makeTeleprompter(readScenes: () => TeleprompterScene[]): Telepro
 
   // ── The scene ──────────────────────────────────────────────────────────────
 
-  // The nearest scene with words in this direction.
   function neighbour(step: -1 | 1): TeleprompterScene | null {
-    const scenes = readScenes();
-    const index = scenes.findIndex((candidate) => candidate.id === scene?.id);
-    const inThisDirection = step === 1 ? scenes.slice(index + 1) : scenes.slice(0, Math.max(index, 0)).reverse();
-    return inThisDirection.find(hasWords) ?? null;
+    return scene === null ? null : nearestScene(readScenes(), sceneOrder, scene.id, step);
   }
 
   function setPhase(newPhase: Phase): void {
@@ -88,14 +81,27 @@ export function makeTeleprompter(readScenes: () => TeleprompterScene[]): Telepro
 
   function showScene(newScene: TeleprompterScene): void {
     scene = newScene;
-    controls.heading.textContent = scene.name;
+    showPlace();
     wordCount = words.show(scene.text, `Words of ${scene.name.toLowerCase()}`);
     pace = makeReadingPace(wordCount, options.wordsPerMinute());
-    setAvailable(controls.earlier, neighbour(-1) !== null);
-    setAvailable(controls.later, neighbour(1) !== null);
     notice.hide();
     setPhase('ready');
     tell((listener) => listener.shown?.(newScene));
+  }
+
+  // The name of the scene and what lies before and after it.
+  function showPlace(): void {
+    if (scene === null) {
+      return;
+    }
+    const order = readScenes().map(({ id }) => id);
+    if (order.includes(scene.id)) {
+      sceneOrder = order;
+    }
+    controls.heading.textContent = scene.name;
+    dialog.setAttribute('aria-label', `Teleprompter, ${scene.name}`);
+    setAvailable(controls.earlier, neighbour(-1) !== null);
+    setAvailable(controls.later, neighbour(1) !== null);
   }
 
   // The plan can change while the dialog is open, and with it the words of the scene.
@@ -109,6 +115,23 @@ export function makeTeleprompter(readScenes: () => TeleprompterScene[]): Telepro
     } else {
       showScene(current);
     }
+  }
+
+  // A save or a voice run can end while the dialog is open, and with it the length of the scene and
+  // its saved words can change. The words that are being read, or were read just now, stay.
+  function planChanged(): void {
+    if (scene === null) {
+      return;
+    }
+    if (phase === 'ready' || phase === 'countdown') {
+      readSceneAgain();
+    } else {
+      const current = readScenes().find((candidate) => candidate.id === scene?.id);
+      // A scene that is gone keeps what was known of it.
+      scene = current === undefined ? scene : { ...current, text: scene.text };
+    }
+    showPlace();
+    tell((listener) => listener.planChanged?.());
   }
 
   // Does `next` when the guard lets the teleprompter leave the scene: at once, or a little later.
@@ -173,9 +196,10 @@ export function makeTeleprompter(readScenes: () => TeleprompterScene[]): Telepro
       return;
     }
     if (scene === null || guard?.begin(scene) === false) {
-      backToReady();
+      cancelCountdown();
       return;
     }
+    earlierResult = '';
     notice.hide();
     pace.run(now);
     setPhase('running');
@@ -185,6 +209,14 @@ export function makeTeleprompter(readScenes: () => TeleprompterScene[]): Telepro
   function backToReady(): void {
     notice.hide();
     setPhase('ready');
+  }
+
+  function cancelCountdown(): void {
+    backToReady();
+    if (earlierResult !== '') {
+      // It has been on the screen for three seconds at most.
+      notice.showResult('', earlierResult);
+    }
   }
 
   function pause(): void {
@@ -215,7 +247,7 @@ export function makeTeleprompter(readScenes: () => TeleprompterScene[]): Telepro
       notice.hide();
       return;
     }
-    const result = resultSentence(spokenMs, endedScene.plannedSeconds, endedScene.isSaved);
+    const result = resultSentence(spokenMs, endedScene.plannedSeconds, endedScene.text === endedScene.savedText);
     notice.showResult(endedScene.name, result);
     const goesOn = () => controls.goesOnByItself.checked && neighbour(1) !== null;
     if (end !== 'stopped' && goesOn()) {
@@ -251,7 +283,7 @@ export function makeTeleprompter(readScenes: () => TeleprompterScene[]): Telepro
   function pressMain(): void {
     const actions: Record<Phase, () => void> = {
       ready: startCountdown,
-      countdown: backToReady,
+      countdown: cancelCountdown,
       running: pause,
       after_words: () => endRun('done'),
       paused: goOn,
@@ -267,23 +299,24 @@ export function makeTeleprompter(readScenes: () => TeleprompterScene[]): Telepro
   // ── What happens all the time while the dialog is open ─────────────────────
 
   function onFrame(): void {
+    // First, so that the words go on when a listener fails.
+    nextFrame = requestAnimationFrame(onFrame);
     const now = performance.now();
-    const positionByHand = words.positionByHand(now);
-    if (positionByHand !== null) {
-      pace.jumpTo(positionByHand, now);
-      if (phase === 'ended') {
+    const placeByHand = words.placeByHand(now);
+    if (placeByHand !== null) {
+      pace.jumpTo(placeByHand.position, now);
+      if (phase === 'ended' && placeByHand.hasMoved) {
         // The next run starts where the person has put the words.
         backToReady();
       }
     }
     if (phase === 'countdown') {
       showCountdown(now);
-    } else if ((phase === 'running' || phase === 'after_words') && positionByHand === null) {
+    } else if ((phase === 'running' || phase === 'after_words') && placeByHand === null) {
       words.moveTo(pace.position(now));
       noticeLastWord(pace.isAtEnd(now));
     }
     controls.showClock(pace.spokenMs(performance.now()), scene?.plannedSeconds ?? null);
-    nextFrame = requestAnimationFrame(onFrame);
   }
 
   // ── Keys ───────────────────────────────────────────────────────────────────
@@ -297,6 +330,9 @@ export function makeTeleprompter(readScenes: () => TeleprompterScene[]): Telepro
   };
 
   function onKey(event: KeyboardEvent): void {
+    if (!dialog.open) {
+      return;
+    }
     if (event.key === 'Escape') {
       // Left to the browser, it would close the dialog without asking.
       event.preventDefault();
@@ -312,6 +348,18 @@ export function makeTeleprompter(readScenes: () => TeleprompterScene[]): Telepro
     event.preventDefault();
     if (action !== 'ignore') {
       KEY_ACTIONS[action]();
+    }
+  }
+
+  // After a click on "+", a speaker expects Space to pause, not to press "+" again. So a mouse or a
+  // finger leaves the focus on the main button, which deletes nothing: also when the button that was
+  // clicked, such as "Throw it away", had put it somewhere else.
+  function giveFocusToMain(event: MouseEvent): void {
+    // A key that presses a button makes a click too, with no count.
+    const isByPointer = event.detail > 0;
+    const isOnButton = event.target instanceof Element && event.target.closest('button') !== null;
+    if (isByPointer && isOnButton && dialog.open) {
+      controls.main.focus();
     }
   }
 
@@ -362,7 +410,10 @@ export function makeTeleprompter(readScenes: () => TeleprompterScene[]): Telepro
   onClick(controls.earlier, KEY_ACTIONS.earlier);
   onClick(controls.later, KEY_ACTIONS.later);
   onClick(controls.close, askToClose);
-  dialog.addEventListener('keydown', onKey);
+  // After what the button itself does, because its own listener comes first.
+  dialog.addEventListener('click', giveFocusToMain);
+  // Not on the dialog: a browser that gives a clicked button no focus leaves it on the body.
+  document.addEventListener('keydown', onKey);
   dialog.addEventListener('cancel', (event) => {
     event.preventDefault();
     askToClose();
@@ -373,12 +424,13 @@ export function makeTeleprompter(readScenes: () => TeleprompterScene[]): Telepro
     if (document.hidden && (phase === 'running' || phase === 'after_words')) {
       pause();
     } else if (document.hidden && phase === 'countdown') {
-      backToReady();
+      cancelCountdown();
     }
   });
 
   return {
     open,
+    planChanged,
     slot: controls.slot,
     listen: (listener) => void listeners.push(listener),
     setGuard: (newGuard) => (guard = newGuard),

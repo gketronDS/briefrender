@@ -93,6 +93,9 @@ export function makeTeleprompterControls(): TeleprompterControls {
   slider.step = String(PACE_STEP);
   const speedLabel = makeElement('label');
   speedLabel.htmlFor = slider.id;
+  const speedText = makeElement('span');
+  speedText.setAttribute('role', 'status');
+  speedLabel.append(speedText);
   const slower = makeButton('−', 'Slower');
   const faster = makeButton('+', 'Faster');
 
@@ -129,7 +132,9 @@ export function makeTeleprompterControls(): TeleprompterControls {
     showSpeed: (wordsPerMinute) => {
       slider.value = String(wordsPerMinute);
       slider.setAttribute('aria-valuetext', `${wordsPerMinute} words a minute`);
-      speedLabel.textContent = `Speed: ${wordsPerMinute} words a minute`;
+      // A screen reader reads the slider itself when it is moved, so the text need not be read too.
+      speedText.setAttribute('aria-live', document.activeElement === slider ? 'off' : 'polite');
+      speedText.textContent = `Speed: ${wordsPerMinute} words a minute`;
       setAvailable(slower, wordsPerMinute > SLOWEST_PACE);
       setAvailable(faster, wordsPerMinute < FASTEST_PACE);
     },
