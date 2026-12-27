@@ -1,8 +1,8 @@
 // Lists what could be picked from a source folder, without opening any file in it.
-import { lstat, opendir } from 'node:fs/promises';
-import { join } from 'node:path';
+import { lstat, opendir, realpath } from 'node:fs/promises';
+import { join, sep } from 'node:path';
 import { isPlainRelativePath } from '../../../../packages/contracts/src/brief.ts';
-import { reasonToLeaveOut } from './left-out.ts';
+import { namesSecretFolder, reasonToLeaveOut } from './left-out.ts';
 import type { LeftOutReason } from './left-out.ts';
 
 export interface SourceListing {
@@ -11,6 +11,11 @@ export interface SourceListing {
   leftOut: { path: string; reason: LeftOutReason }[];
   // True when the folder holds more than the limit, so the lists are not complete.
   isCutShort: boolean;
+}
+
+// True for '~/.ssh' and whatever is below it, also when a link leads there.
+export async function isInSecretFolder(folder: string): Promise<boolean> {
+  return namesSecretFolder((await realpath(folder)).split(sep));
 }
 
 // Files, folders and links together.

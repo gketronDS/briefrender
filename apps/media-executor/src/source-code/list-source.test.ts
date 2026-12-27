@@ -13,15 +13,18 @@ test('files that often hold secrets are left out by name, in any case and at any
   const secret = [
     '.env', '.env.local', 'deploy/production.env', '.ENV', '.npmrc', 'certs/server.pem', 'server.key', 'id_rsa', 'id_ed25519.pub',
     '.ssh/config', '.aws/credentials', 'secrets/note.txt', 'infra/prod.tfvars', 'terraform.tfstate.backup', 'client_secret_1.json', 'service-account.yaml',
+    'credentials', 'credentials.csv', '.vault-token', 'auth.json', 'passwords.txt', 'token.txt', 'kubeconfig', 'env.production', 'prod.env.bak', '.npmrc.bak', '.npmrc~',
+    '.s3cfg', 'rclone.conf', 'shop-firebase-adminsdk-1.json', '.bash_history', 'cert.crt',
   ];
   for (const path of secret) {
     assert.equal(reasonToLeaveOut(path, []), 'may hold secrets', path);
   }
-  for (const path of ['src/environment.ts', 'src/secrets.ts', 'src/keys.ts', 'README.md', 'src/output.ts']) {
+  for (const path of ['src/environment.ts', 'src/secrets.ts', 'src/keys.ts', 'src/token.ts', 'src/env.ts', 'README.md', 'src/output.ts']) {
     assert.equal(reasonToLeaveOut(path, []), null, path);
   }
   assert.equal(reasonToLeaveOut('node_modules/a/index.js', []), 'made by a tool');
   assert.equal(reasonToLeaveOut('src/old/a.ts', ['src/old']), 'excluded by you');
+  assert.equal(reasonToLeaveOut('src/old/a.ts', ['SRC/Old']), 'excluded by you');
   assert.equal(reasonToLeaveOut('src/older/a.ts', ['src/old']), null);
 });
 

@@ -7,7 +7,7 @@ import { parseArgs } from 'node:util';
 import { isPlainRelativePath, MAX_SIDE_CODE_COLUMNS, MAX_SIDE_CODE_LINES } from '../../../packages/contracts/src/brief.ts';
 import { LONG_TEXT, printableLine, quoted } from '../../../packages/contracts/src/printable-text.ts';
 import { fileErrorCode } from '../../media-executor/src/brief-deck/safe-file.ts';
-import { listSourceFolder } from '../../media-executor/src/source-code/list-source.ts';
+import { isInSecretFolder, listSourceFolder } from '../../media-executor/src/source-code/list-source.ts';
 import type { SourceListing } from '../../media-executor/src/source-code/list-source.ts';
 import { pickCode } from '../../media-executor/src/source-code/pick-code.ts';
 import type { PickedCode, PickRequest } from '../../media-executor/src/source-code/pick-code.ts';
@@ -74,9 +74,9 @@ export async function runCodeCommand(argv: string[], io: CliIo): Promise<number>
   }
   const { folder, excludedPaths, picks, outputPath } = args;
   try {
-    const excludeProblem = await findExcludeProblem(folder, excludedPaths);
-    if (excludeProblem !== null) {
-      io.stderr.write(`${excludeProblem}\n`);
+    const problem = (await isInSecretFolder(folder)) ? 'The source folder is, or lies in, a folder that may hold secrets; choose another.' : await findExcludeProblem(folder, excludedPaths);
+    if (problem !== null) {
+      io.stderr.write(`${problem}\n`);
       return EXIT_FAILED;
     }
     if (picks.length === 0) {
@@ -87,7 +87,7 @@ export async function runCodeCommand(argv: string[], io: CliIo): Promise<number>
   } catch (error) {
     const code = fileErrorCode(error);
     if (code === null) throw error;
-    io.stderr.write(`Cannot read the source folder: ${folder} (${code})\n`);
+    io.stderr.write(`Cannot read the source folder: ${printableLine(folder, LONG_TEXT)} (${code})\n`);
     return EXIT_FAILED;
   }
 }
@@ -161,7 +161,7 @@ async function pickAll(io: CliIo, folder: string, excludedPaths: string[], picks
     const code = fileErrorCode(error);
     if (code === null) throw error;
     const reason = code === 'EEXIST' ? 'is already there; choose another name' : `(${code})`;
-    io.stderr.write(`Cannot write output: ${outputPath} ${reason}\n`);
+    io.stderr.write(`Cannot write output: ${printableLine(outputPath, LONG_TEXT)} ${reason}\n`);
     return EXIT_FAILED;
   }
   // One picked item for each request, in the same order.
@@ -173,6 +173,6 @@ async function pickAll(io: CliIo, folder: string, excludedPaths: string[], picks
       io.stdout.write(`  Not beside a picture: only ${MAX_SIDE_CODE_LINES} lines of ${MAX_SIDE_CODE_COLUMNS} characters fit there. Pick fewer or shorter lines.\n`);
     }
   }
-  io.stdout.write(`Wrote ${outputPath}\n`);
+  io.stdout.write(`Wrote ${printableLine(outputPath, LONG_TEXT)}\n`);
   return EXIT_OK;
 }
