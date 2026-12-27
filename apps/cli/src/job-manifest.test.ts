@@ -186,3 +186,14 @@ test('a camera file with the wrong content is refused before the earlier video i
   // The editor's player reads the manifest for every view, and does not look into the files.
   await readReady(folder);
 });
+
+test('without the voice a camera file is not needed, so a missing one does not stop the render', async () => {
+  const folder = await jobWithFaces('lost-face');
+  await rm(join(folder, 'voice/takes/scn_01/take-1.mp4'));
+  const spoken = await readJobManifest(folder, RENDER_DEFAULTS);
+  assert.ok(spoken.status === 'refused');
+  assert.match(spoken.problems.join(), /^Scene "scn_01": its camera video .* is missing/);
+  const silent = await readJobManifest(folder, { ...RENDER_DEFAULTS, noVoice: true });
+  assert.ok(silent.status === 'ready', JSON.stringify(silent));
+  assert.deepEqual(silent.facelessSceneIds, ['scn_01', 'scn_02']);
+});

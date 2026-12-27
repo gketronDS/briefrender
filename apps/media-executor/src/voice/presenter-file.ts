@@ -191,8 +191,9 @@ function faceOf(entry: PresenterEntry): PresenterFace {
 }
 
 // Every face by scene id, or every reason one cannot be used. Whether a face is shown depends on
-// the scene's audio, which the compiler compares.
-export async function loadPresenterTrack(jobFolder: string, plan: VideoPlan): Promise<PresenterTrack> {
+// the scene's audio, which the compiler compares. With `skipFiles` the camera files are not looked
+// at, for a video that shows no face; presenter.json itself is still checked.
+export async function loadPresenterTrack(jobFolder: string, plan: VideoPlan, { skipFiles = false } = {}): Promise<PresenterTrack> {
   const read = await readPresenterFile(jobFolder);
   if (read === null) {
     return { status: 'absent' };
@@ -205,8 +206,12 @@ export async function loadPresenterTrack(jobFolder: string, plan: VideoPlan): Pr
   const faces = new Map<string, PresenterFace>();
   const problems: string[] = [];
   for (const entry of read.file.scenes) {
-    const isInPlan = planSceneIds.has(entry.scene_id);
-    const problem = isInPlan ? await findCameraFileProblem(entry, realJobFolder) : 'presenter.json has a camera video for it, but plan.json has no such scene';
+    let problem: string | null = null;
+    if (!planSceneIds.has(entry.scene_id)) {
+      problem = 'presenter.json has a camera video for it, but plan.json has no such scene';
+    } else if (!skipFiles) {
+      problem = await findCameraFileProblem(entry, realJobFolder);
+    }
     if (problem === null) {
       faces.set(entry.scene_id, faceOf(entry));
     } else {

@@ -123,8 +123,9 @@ export async function readJobManifest(folder: string, options: Readonly<JobManif
   }
   const clips = voice.status === 'absent' ? undefined : voice.clips;
 
-  // Read also without a voice, when no face can be shown: the notes then name the scenes.
-  const presenter = await loadPresenterTrack(folder, plan);
+  // Read also without a voice: the notes then name the scenes that lose their face. No face can
+  // be shown then, so the camera files are not needed.
+  const presenter = await loadPresenterTrack(folder, plan, { skipFiles: options.noVoice });
   if (presenter.status === 'refused') {
     return { status: 'refused', problems: presenter.problems };
   }
