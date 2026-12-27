@@ -33,6 +33,10 @@ Saving the trace of this run to s3://my-bucket/traces/ at AWS (prompt and reply 
 The trace of this run could not be saved. The sign-in for the trace storage s3://my-bucket/traces/ at AWS is missing or has expired; sign in again. The run itself is not affected.
 ```
 
+### Evaluation runs
+
+`npm run evaluate -- <dataset> --stand-in` ([Test datasets](test-datasets.md)) saves its records in the same storage under the same rules. **Its files hold the full prompts and replies of the made-up and public cases in the repository's own datasets folder, without `BRIEFRENDER_TRACE_CONTENT`.** They hold no text of `anonymised` cases, nor of any case in a folder of your own, and that setting does not change it. The command prints how many cases have their text saved, and where. See [Evaluation runs](tracing-with-langfuse.md#evaluation-runs).
+
 ## Load what is there
 
 Set the same three `LANGFUSE_…` variables as for a run (see [tracing-with-langfuse.md](tracing-with-langfuse.md)), or read them from the file that the Langfuse setup made:
@@ -57,7 +61,7 @@ Always write a plain folder the same way: a path through a link counts as anothe
 
 | Variable | Meaning |
 | --- | --- |
-| `BRIEFRENDER_TRACE_STORE` | For `plan`: where to save, when no Langfuse keys are set. For `tracking collect`: the storage to load from, when the command does not name it. |
+| `BRIEFRENDER_TRACE_STORE` | For `plan` and `npm run evaluate`: where to save, when no Langfuse keys are set. For `tracking collect`: the storage to load from, when the command does not name it. |
 | `BRIEFRENDER_TRACE_STORE_REGION` | The bucket's region. Unset means the one in your AWS settings. Cloudflare R2 uses `auto`. |
 | `BRIEFRENDER_TRACE_STORE_ENDPOINT` | The address of a provider other than AWS. Unset means AWS itself. This is the only setting that names another server: `AWS_ENDPOINT_URL`, `AWS_ENDPOINT_URL_S3` and `endpoint_url` in an AWS profile are not used. Use an `https://` address: over `http://` the traces travel unencrypted. |
 | `BRIEFRENDER_TRACE_STORE_PATH_STYLE` | `1` puts the bucket's name into the path of the address, which MinIO usually needs. |
@@ -131,4 +135,4 @@ Neither the server nor the collector ever deletes a file. Give the storage a rul
 
 Most providers call this a lifecycle rule or an expiry rule and have a page for it. In a bucket that keeps old versions, the rule must also delete those. A plain folder has no such rule, so clean it up yourself. A laptop that is asleep for longer than this time misses the files that expired.
 
-With `BRIEFRENDER_TRACE_CONTENT=1` the files hold the full prompts and replies, and so the deck's text. Everyone who can read the storage can then read the deck. A folder that Briefrender makes is open to its owner only; in a folder that was already there, the files get the usual permissions, so close that folder to others yourself.
+With `BRIEFRENDER_TRACE_CONTENT=1` the files of a plan run hold the full prompts and replies, and so the deck's text. Everyone who can read the storage can then read the deck. The files of an evaluation hold the text of made-up and public cases even without it (see [Evaluation runs](#evaluation-runs)). A folder that Briefrender makes is open to its owner only; in a folder that was already there, the files get the usual permissions, so close that folder to others yourself.
