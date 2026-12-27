@@ -11,6 +11,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
+import { parseVideoPlan } from '../../../packages/contracts/src/video-plan.ts';
+import { planFingerprint } from '../../orchestrator/director/plan-fingerprint.ts';
 import { readInputDeck, readReferenceRun } from '../../orchestrator/director/testing/reference-runs.ts';
 import { runCheckCommand } from './check-command.ts';
 import type { CliIo } from './cli.ts';
@@ -31,7 +33,7 @@ async function writeJob(t: TestContext): Promise<{ folder: string; opsPath: stri
   await writeFile(join(folder, 'plan.json'), startPlanText);
   const opsPath = join(folder, 'ops.json');
   const ops = [{ op: 'replace', path: '/outline', value: 'edited' }];
-  await writeFile(opsPath, JSON.stringify({ base_revision: startPlan.revision ?? 0, ops }));
+  await writeFile(opsPath, JSON.stringify({ base_revision: startPlan.revision ?? 0, base_fingerprint: planFingerprint(parseVideoPlan(startPlan)), ops }));
   return { folder, opsPath };
 }
 

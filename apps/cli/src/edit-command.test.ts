@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { parseVideoPlan } from '../../../packages/contracts/src/video-plan.ts';
 import type { VideoPlan } from '../../../packages/contracts/src/video-plan.ts';
+import { planFingerprint } from '../../orchestrator/director/plan-fingerprint.ts';
 import { readInputDeck, readReferenceRun } from '../../orchestrator/director/testing/reference-runs.ts';
 import type { CliIo } from './cli.ts';
 import { EDIT_USAGE_LINE, parseEditArguments, runEditCommand } from './edit-command.ts';
@@ -15,6 +16,8 @@ after(() => rm(scratch, { recursive: true, force: true }));
 const deckText = JSON.stringify(await readInputDeck('basic-shapes'));
 const startPlan = parseVideoPlan((await readReferenceRun('basic-shapes', 'standard')).video_plan);
 const startPlanText = JSON.stringify(startPlan);
+// Ties an ops file to startPlan.
+const BASE = { base_revision: 0, base_fingerprint: planFingerprint(startPlan) };
 
 let folderCount = 0;
 // A job folder with deck.json, plan.json and ops.json. `ops` is written as given when it is text.
@@ -78,20 +81,21 @@ test('bad usage prints the usage line and exits with 2', async () => {
 });
 
 test('an edit writes the new plan and prints one line per edited scene', async () => {
-  const folder = await jobFolder({ base_revision: 0, ops: [NEW_TEXT, replace('/outline', 'Sales.'), replace('/scenes/scn_01/duration', 5)] });
+  const folder = await jobFolder({ ...BASE, ops: [NEW_TEXT, replace('/outline', 'Sales.'), replace('/scenes/scn_01/duration', 5)] });
   const run = await editFolder(folder);
   assert.equal(run.exitCode, 0, run.stderr);
+  const plan = await readPlan(folder);
   assert.deepEqual(run.stdout.split('\n'), [
     'Edited scn_01: duration',
     'Edited scn_02: narration/text',
     'Edited outline',
     `Plan ${startPlan.id}: revision 1, 25.8 s`,
+    `For the next edit: "base_revision": 1, "base_fingerprint": "${planFingerprint(plan)}"`,
     `Wrote ${join(folder, 'plan.json')}`,
     'Scene "scn_02": duration and camera moves still fit the earlier plan, because --reassemble was not used; set them in another edit.',
     'Scene "scn_01": camera moves still fit the earlier duration; set them in another edit.',
     '',
   ]);
-  const plan = await readPlan(folder);
   assert.equal(plan.revision, 1);
   assert.equal(plan.outline, 'Sales.');
   assert.equal(plan.scenes[1]?.narration.text, NEW_TEXT.value);
@@ -99,7 +103,7 @@ test('an edit writes the new plan and prints one line per edited scene', async (
 });
 
 test('--reassemble times the changed scene again and says so', async () => {
-  const folder = await jobFolder({ base_revision: 0, ops: [NEW_TEXT] });
+  const folder = await jobFolder({ ...BASE, ops: [NEW_TEXT] });
   const run = await editFolder(folder, '--reassemble');
   assert.equal(run.exitCode, 0, run.stderr);
   assert.match(run.stdout, /^Edited scn_02: narration\/text; reassembled: duration 13\.85 s to 2\.00 s, 4 camera moves\n/);
@@ -107,31 +111,38 @@ test('--reassemble times the changed scene again and says so', async () => {
 });
 
 test('the same ops file cannot be applied twice', async () => {
-  const folder = await jobFolder({ base_revision: 0, ops: [NEW_TEXT] });
+  const folder = await jobFolder({ ...BASE, ops: [NEW_TEXT] });
   assert.equal((await editFolder(folder)).exitCode, 0);
   const planText = await readFile(join(folder, 'plan.json'), 'utf8');
   const sentence = 'The ops were made for revision 0, but plan.json is at revision 1; read the plan again and redo the edit.';
   await assertRefused(folder, `Cannot edit: 1 problem(s) found. Nothing was changed.\n  ${sentence}\n`, planText);
 });
 
+test('ops written for an earlier plan are refused by the next plan, also at revision 0', async () => {
+  const newPlanText = JSON.stringify({ ...startPlan, outline: 'Another plan of the same deck.' });
+  const folder = await jobFolder({ ...BASE, ops: [NEW_TEXT] }, { plan: newPlanText });
+  const sentence = 'The ops were made for a plan with other content, although its revision was also 0; read the plan again and redo the edit.';
+  await assertRefused(folder, `Cannot edit: 1 problem(s) found. Nothing was changed.\n  ${sentence}\n`, newPlanText);
+});
+
 test('one bad op refuses the whole edit', async () => {
-  const folder = await jobFolder({ base_revision: 0, ops: [NEW_TEXT, replace('/scenes/scn_9/duration', 4)] });
+  const folder = await jobFolder({ ...BASE, ops: [NEW_TEXT, replace('/scenes/scn_9/duration', 4)] });
   await assertRefused(folder, 'Cannot edit: 1 problem(s) found. Nothing was changed.\n  Op 2: the plan has no scene "scn_9".\n');
 });
 
 test('at most 20 problems are listed', async () => {
-  const folder = await jobFolder({ base_revision: 0, ops: Array(30).fill(replace('/id', 'x')) });
+  const folder = await jobFolder({ ...BASE, ops: Array(30).fill(replace('/id', 'x')) });
   await assertRefused(folder, /^Cannot edit: 30 problem\(s\) found[^]*\n {2}Op 20: [^\n]*\n {2}and 10 more\n$/);
 });
 
 test('a plan made for another deck is refused', async () => {
   const planText = JSON.stringify({ ...startPlan, deck_id: 'deck_\u001b[2J' });
-  const folder = await jobFolder({ base_revision: 0, ops: [NEW_TEXT] }, { plan: planText });
+  const folder = await jobFolder({ ...BASE, ops: [NEW_TEXT] }, { plan: planText });
   await assertRefused(folder, /plan\.json was made from deck "deck_\\u001b\[2J", but deck\.json is deck "deck_7a11d20a815b8274"/, planText);
 });
 
 test('an ops file that cannot be used is refused in one sentence', async () => {
-  const ops = { base_revision: 0, ops: [NEW_TEXT] };
+  const ops = { ...BASE, ops: [NEW_TEXT] };
   await assertRefused(await jobFolder('{"base_revision": 0,'), /^Cannot read ops: .*ops\.json is not a list of edits \(not valid JSON\)\n$/);
   await assertRefused(await jobFolder('{"base_revision": 0, "ops": [NaN]}'), /not valid JSON/);
   await assertRefused(await jobFolder(JSON.stringify(ops).padEnd(1_000_001)), /^Cannot read ops: .*ops\.json is larger than 1 MB\n$/);
@@ -148,7 +159,7 @@ test('an ops file that is missing or a folder is refused', async () => {
 });
 
 test('a deck or plan that cannot be used is refused, with keys from the file escaped', async () => {
-  const ops = { base_revision: 0, ops: [NEW_TEXT] };
+  const ops = { ...BASE, ops: [NEW_TEXT] };
   const hostileDeck = JSON.stringify({ id: 'd', source: {}, units: [], elements: { '\u001b[2J': {} } });
   await assertRefused(await jobFolder(ops, { deck: hostileDeck }), /^Cannot read deck: .* is not a deck \(elements\.\\u001b\[2J\.id: [^\n]*\)\n$/);
   await assertRefused(await jobFolder(ops, { plan: '[]' }), /^Cannot read plan: .* is not a video plan \([^\n]*\)\n$/, '[]');
@@ -159,12 +170,12 @@ test('a deck or plan that cannot be used is refused, with keys from the file esc
 
 test('a value nested too deeply to write is refused', async () => {
   const deep = `${'['.repeat(200_000)}${']'.repeat(200_000)}`;
-  const folder = await jobFolder(`{"base_revision":0,"ops":[{"op":"replace","path":"/scenes/scn_02/focus_order","value":[{"kind":"hold","start":0,"duration":1,"extra":${deep}}]}]}`);
+  const folder = await jobFolder(`{"base_revision":0,"base_fingerprint":"${BASE.base_fingerprint}","ops":[{"op":"replace","path":"/scenes/scn_02/focus_order","value":[{"kind":"hold","start":0,"duration":1,"extra":${deep}}]}]}`);
   await assertRefused(folder, 'Cannot edit: the plan or an op holds lists nested too deeply to write. Nothing was changed.\n');
 });
 
 test('a plan.json that changes during the edit is not overwritten', async () => {
-  const folder = await jobFolder({ base_revision: 0, ops: [NEW_TEXT] });
+  const folder = await jobFolder({ ...BASE, ops: [NEW_TEXT] });
   const planPath = join(folder, 'plan.json');
   const argv = [folder, '--ops', join(folder, 'ops.json')];
   const run = await edit(argv, { beforeReplace: () => writeFile(planPath, 'changed') });

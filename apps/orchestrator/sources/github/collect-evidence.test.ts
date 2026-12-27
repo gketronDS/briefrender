@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { collectRepositoryEvidence } from './collect-evidence.ts';
 import type { EvidenceRequest } from './collect-evidence.ts';
 import { createGitHubClient } from './github-client.ts';
+import { newestCountWithoutToken } from './request-cost.ts';
 import { createFakeGitHub } from './testing/fake-github.ts';
 import type { FakeReply } from './testing/fake-github.ts';
 import { HEAD_COMMIT, MERGE_COMMIT, OPEN, pullRequestReply } from './testing/sample-replies.ts';
@@ -11,8 +12,16 @@ const NEWEST: EvidenceRequest['selection'] = { kind: 'newest', count: 30 };
 const SIZES = { changed_files: 2, additions: 10, deletions: 1 };
 
 // Answers for a repository with the given pull requests, each with one passed check run.
-function collect(pullRequests: Record<string, unknown>[], request: Partial<EvidenceRequest> = {}, overrides: Record<string, FakeReply> = {}) {
+// `allowed` is how many requests GitHub answers before its allowance is used up.
+function collect(pullRequests: Record<string, unknown>[], request: Partial<EvidenceRequest> = {}, overrides: Record<string, FakeReply> = {}, allowed = Infinity) {
+  let remaining = allowed;
   const github = createFakeGitHub((path): FakeReply => {
+    if (remaining === 0) return { status: 403, headers: { 'x-ratelimit-remaining': '0' } };
+    remaining -= 1;
+    const reply = answer(path);
+    return allowed === Infinity ? reply : { ...reply, headers: { 'x-ratelimit-remaining': String(remaining) } };
+  });
+  const answer = (path: string): FakeReply => {
     const override = overrides[path];
     if (override !== undefined) return override;
     if (path === '') return { json: { full_name: 'example-org/example-repo', default_branch: 'main', private: false } };
@@ -23,7 +32,7 @@ function collect(pullRequests: Record<string, unknown>[], request: Partial<Evide
     if (path.startsWith('/compare/')) return { json: { status: 'diverged' } };
     if (path.includes('/status')) return { json: { state: 'pending', total_count: 0, statuses: [] } };
     return { status: 404 };
-  });
+  };
   const client = createGitHubClient({ repository: { owner: 'example-org', name: 'example-repo' }, fetch: github.fetch, token: null });
   const evidence = collectRepositoryEvidence(client, { selection: NEWEST, sizes: false, now: () => new Date('2026-04-01T08:00:00Z'), ...request });
   return { evidence, github, paths: () => github.requests.map((sent) => sent.path) };
@@ -106,18 +115,84 @@ test('one failure ends the collection and nothing more is sent', async () => {
   assert.ok(sentAtFailure < 20, `${sentAtFailure} requests were sent`);
 });
 
-test('does not start reading checks when the allowance cannot cover them', async () => {
+test('does not start reading checks when the allowance certainly cannot cover them', async () => {
   const replies = Array.from({ length: 30 }, (_, index) => pullRequestReply(index + 1));
   const lastPage = { '/pulls?state=all&sort=updated&direction=desc&per_page=100&page=1': { json: replies, headers: { 'x-ratelimit-remaining': '58' } } };
   const run = collect(replies, {}, lastPage);
-  await assert.rejects(run.evidence, { code: 'allowance_too_small', message: /up to 120 requests/ });
+  await assert.rejects(run.evidence, { code: 'allowance_too_small', message: /at least 60 more requests/ });
   assert.equal(run.paths().length, 3);
+});
+
+test('reads a page of the list whose descriptions are very long', async () => {
+  // GitHub allows 65,536 characters each; together these are over the 5 MB of other replies.
+  const replies = Array.from({ length: 30 }, (_, index) => pullRequestReply(index + 1, { body: '\u{1F600}'.repeat(50_000) }));
+  const evidence = await collect(replies).evidence;
+  assert.equal(evidence.pull_requests.length, 30);
+  assert.ok(!JSON.stringify(evidence).includes('\u{1F600}'));
 });
 
 test('checks the allowance for named pull requests before reading the first', async () => {
   const repository = { json: { full_name: 'example-org/example-repo', default_branch: 'main' }, headers: { 'x-ratelimit-remaining': '59' } };
-  const numbers = Array.from({ length: 10 }, (_, index) => index + 1);
+  const numbers = Array.from({ length: 30 }, (_, index) => index + 1);
   const run = collect([], { selection: { kind: 'numbers', numbers } }, { '': repository });
-  await assert.rejects(run.evidence, { code: 'allowance_too_small', message: /up to 60 requests, but GitHub allows only 59 more/ });
+  await assert.rejects(run.evidence, { code: 'allowance_too_small', message: /at least 60 more requests, but GitHub allows only 59/ });
   assert.equal(run.paths().length, 1);
+});
+
+// A repository without a token: every check ran twice, so each commit takes a further request.
+function collectWithRepeats(pullRequests: Record<string, unknown>[], allowed: number, request: Partial<EvidenceRequest> = {}) {
+  const run = (id: number) => ({ id, name: 'test', status: 'completed', conclusion: 'success', app: { id: 7, slug: 'github-actions' }, check_suite: { id } });
+  const twice = { json: { total_count: 2, check_runs: [run(1), run(2)] } };
+  const overrides: Record<string, FakeReply> = {};
+  for (const commit of [HEAD_COMMIT, MERGE_COMMIT]) {
+    overrides[`/commits/${commit}/check-runs?per_page=100`] = twice;
+    overrides[`/actions/runs?head_sha=${commit}&per_page=100`] = { json: { workflow_runs: [] } };
+  }
+  return collect(pullRequests, request, overrides, allowed);
+}
+
+test('a run is not refused for requests it may turn out not to need', async () => {
+  // At most 1 + 9 * 8 requests; really 1 + 9 * 4, because every pull request is open.
+  const pullRequests = Array.from({ length: 9 }, (_, index) => pullRequestReply(index + 1, OPEN));
+  const run = collectWithRepeats(pullRequests, 60, { selection: { kind: 'numbers', numbers: pullRequests.map((_, index) => index + 1) } });
+  assert.equal((await run.evidence).pull_requests.length, 9);
+  assert.equal(run.paths().length, 37);
+});
+
+test('the newest that are read without a token fit in its allowance', async () => {
+  const pullRequests = Array.from({ length: 20 }, (_, index) => pullRequestReply(index + 1, { base: { ref: 'part-1' } }));
+  const selection = { kind: 'newest', count: newestCountWithoutToken(false) } as const;
+  const run = collectWithRepeats(pullRequests, 60, { selection });
+  assert.equal((await run.evidence).pull_requests.length, 8);
+  assert.ok(run.paths().length <= 60);
+});
+
+test('when the allowance runs out, what was read is kept and marked as a part', async () => {
+  const pullRequests = Array.from({ length: 5 }, (_, index) => pullRequestReply(index + 1));
+  const selection = { kind: 'numbers', numbers: [1, 2, 3, 4, 5] } as const;
+  // 26 requests are needed, so the run gets into the last pull request and no further.
+  const run = collect(pullRequests, { selection: { ...selection, numbers: [...selection.numbers] } }, {}, 23);
+  const evidence = await run.evidence;
+  assert.deepEqual([evidence.complete, evidence.incomplete_reason], [false, 'request_limit']);
+  assert.deepEqual(evidence.pull_requests.map((pullRequest) => pullRequest.number), [1, 2, 3, 4]);
+  assert.deepEqual([evidence.not_read, evidence.selection], [[5], selection]);
+  assert.equal(run.paths().length, 24);
+});
+
+test('a short block also keeps what was read, and nothing is sent after it', async () => {
+  const pullRequests = Array.from({ length: 30 }, (_, index) => pullRequestReply(index + 1));
+  const blocked = { status: 403, headers: { 'retry-after': '60' } };
+  const run = collect(pullRequests, { sizes: true }, { '/pulls/6': blocked });
+  const evidence = await run.evidence;
+  assert.deepEqual([evidence.complete, evidence.incomplete_reason], [false, 'request_limit']);
+  assert.equal(evidence.pull_requests.length + (evidence.not_read?.length ?? 0), 30);
+  assert.ok(evidence.not_read?.includes(6));
+  const paths = run.paths();
+  // Only the requests of the three other pull requests in flight can come after it.
+  assert.ok(paths.length - paths.indexOf('/pulls/6') <= 4, paths.join(' '));
+});
+
+test('when the limit comes before the first pull request is read, the collection is refused', async () => {
+  const run = collect([pullRequestReply(1)], {}, {}, 5);
+  await assert.rejects(run.evidence, { code: 'allowance_used_up' });
 });

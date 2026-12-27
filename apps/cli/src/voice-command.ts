@@ -1,24 +1,29 @@
 // The `voice` command: plan.json in a job folder -> one audio file per scene with narration, and
-// voice.json, which records them for the render command. It never changes plan.json, makes no
-// network call and costs nothing (where a paid voice would go is marked in voice-driver.ts).
+// voice.json, which records them for the render command. It never changes plan.json.
+// Only the elevenlabs driver uses the network and costs money, and only with --confirm-cost
+// (voice-elevenlabs.ts).
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { parseVideoPlan } from '../../../packages/contracts/src/video-plan.ts';
 import type { VideoPlan } from '../../../packages/contracts/src/video-plan.ts';
+import { DEFAULT_SPEECH_MODEL } from '../../media-executor/src/voice/elevenlabs/prices.ts';
+import { driversForPaidScenes } from '../../media-executor/src/voice/elevenlabs/survey.ts';
 import { filesDriver } from '../../media-executor/src/voice/files-driver.ts';
 import { produceVoice } from '../../media-executor/src/voice/produce-voice.ts';
 import type { VoiceRunResult } from '../../media-executor/src/voice/produce-voice.ts';
 import { sayDriver } from '../../media-executor/src/voice/say-driver.ts';
 import { silenceDriver } from '../../media-executor/src/voice/silence-driver.ts';
 import type { VoiceDriver, VoiceDriverName } from '../../media-executor/src/voice/voice-driver.ts';
-import { VOICE_FILE } from '../../media-executor/src/voice/voice-file.ts';
-import { damageWarning } from '../../media-executor/src/voice/voice-issues.ts';
 import type { VoiceIssue } from '../../media-executor/src/voice/voice-issues.ts';
 import type { CliIo } from './cli.ts';
 import { fileSystemError } from './plan-files.ts';
 import { readInput } from './render-command.ts';
+import { runElevenLabsVoice } from './voice-elevenlabs.ts';
+import type { VoiceEnvironment } from './voice-elevenlabs.ts';
+import { printVoiceRefusal, printVoiceTrack } from './voice-output.ts';
 
-export const VOICE_USAGE_LINE = 'Usage: npm run cli -- voice <folder> --driver say|files|silence [--voice <name>]';
+export const VOICE_USAGE_LINE = 
+  'Usage: npm run cli -- voice <folder> (--driver say|files|silence [--voice <name>] | --driver elevenlabs --voice <voice id> [--model <id>] [--confirm-cost <digest>])';
 
 const EXIT_OK = 0;
 const EXIT_FAILED = 1;
@@ -34,18 +39,25 @@ interface VoiceArguments {
   folder: string;
   driver: VoiceDriverName;
   voice: string | null;
+  // Only for elevenlabs.
+  model: string;
+  confirmedDigest: string | null;
 }
 
+// A voice id goes into the address of the request.
+const ELEVENLABS_VOICE_ID = /^[A-Za-z0-9_-]{1,64}$/;
+
 function isDriverName(value: string | undefined): value is VoiceDriverName {
-  return value === 'say' || value === 'files' || value === 'silence';
+  return value === 'say' || value === 'files' || value === 'silence' || value === 'elevenlabs';
 }
 
 // argv is what follows 'voice'. Null is bad usage: no folder, no known driver, an unknown
-// option, or --voice with a driver that has no voices.
+// option, --voice with a driver that has no voices, an elevenlabs run with no voice id, or one of
+// its options with another driver.
 function parseVoiceArguments(argv: string[]): VoiceArguments | null {
   let parsed;
   try {
-    parsed = parseArgs({ args: argv, allowPositionals: true, options: { driver: { type: 'string' }, voice: { type: 'string' } } });
+    parsed = parseArgs({ args: argv, allowPositionals: true, options: { driver: { type: 'string' }, voice: { type: 'string' }, model: { type: 'string' }, 'confirm-cost': { type: 'string' } } });
   } catch {
     return null;
   }
@@ -55,14 +67,23 @@ function parseVoiceArguments(argv: string[]): VoiceArguments | null {
   }
   const driver = parsed.values.driver;
   const voice = parsed.values.voice ?? null;
-  if (!isDriverName(driver) || (voice !== null && driver !== 'say')) {
+  const { model, 'confirm-cost': confirmedDigest } = parsed.values;
+  if (!isDriverName(driver)) {
     return null;
   }
-  return { folder, driver, voice };
+  if (driver === 'elevenlabs') {
+    const hasVoiceId = voice !== null && ELEVENLABS_VOICE_ID.test(voice);
+    return hasVoiceId ? { folder, driver, voice, model: model ?? DEFAULT_SPEECH_MODEL, confirmedDigest: confirmedDigest ?? null } : null;
+  }
+  const hasPaidOption = model !== undefined || confirmedDigest !== undefined;
+  if (hasPaidOption || (voice !== null && driver !== 'say')) {
+    return null;
+  }
+  return { folder, driver, voice, model: '', confirmedDigest: null };
 }
 
-function chooseDriver(args: VoiceArguments, plan: VideoPlan, tools: VoiceTools): { driver: VoiceDriver } | { issue: VoiceIssue } {
-  switch (args.driver) {
+function chooseFreeDriver(args: VoiceArguments, driver: Exclude<VoiceDriverName, 'elevenlabs'>, plan: VideoPlan, tools: VoiceTools): { driver: VoiceDriver } | { issue: VoiceIssue } {
+  switch (driver) {
     case 'say':
       // As the reference: the plan's voice is used unless this run names one.
       return sayDriver(args.voice ?? plan.voice_id, tools.say);
@@ -73,14 +94,22 @@ function chooseDriver(args: VoiceArguments, plan: VideoPlan, tools: VoiceTools):
   }
 }
 
-function printRefusal(io: CliIo, issues: VoiceIssue[]): void {
-  io.stderr.write(`Cannot make the voice track: ${issues.length} problem(s) found. ${VOICE_FILE} was not written.\n`);
-  for (const issue of issues) {
-    io.stderr.write(`  ${issue.message}\n`);
-  }
+// Used when the caller passes no environment: no key, and a fetch that refuses.
+const NO_NETWORK: VoiceEnvironment = {
+  elevenLabsApiKey: undefined,
+  fetch: async () => {
+    throw new Error('No network access was given to this command.');
+  },
+};
+
+function cannotWrite(io: CliIo, folder: string, error: unknown): number {
+  const problem = fileSystemError(error);
+  if (problem === null) throw error;
+  io.stderr.write(`Cannot write output: ${problem.path ?? folder} (${problem.code})\n`);
+  return EXIT_FAILED;
 }
 
-export async function runVoiceCommand(argv: string[], io: CliIo, options: { tools?: VoiceTools } = {}): Promise<number> {
+export async function runVoiceCommand(argv: string[], io: CliIo, options: { tools?: VoiceTools; environment?: VoiceEnvironment } = {}): Promise<number> {
   const args = parseVoiceArguments(argv);
   if (args === null) {
     io.stderr.write(`${VOICE_USAGE_LINE}\n`);
@@ -93,32 +122,33 @@ export async function runVoiceCommand(argv: string[], io: CliIo, options: { tool
   }
   const plan = planRead.value;
   const tools = options.tools ?? {};
-  const chosen = chooseDriver(args, plan, tools);
+  if (args.driver === 'elevenlabs') {
+    const speech = { folder: args.folder, voice: args.voice ?? '', model: args.model, confirmedDigest: args.confirmedDigest };
+    try {
+      return await runElevenLabsVoice(speech, plan, options.environment ?? NO_NETWORK, io, tools.ffprobe);
+    } catch (error) {
+      return cannotWrite(io, args.folder, error);
+    }
+  }
+  const chosen = chooseFreeDriver(args, args.driver, plan, tools);
   if ('issue' in chosen) {
-    printRefusal(io, [chosen.issue]);
+    printVoiceRefusal(io, [chosen.issue]);
     return EXIT_FAILED;
   }
 
   let result: VoiceRunResult;
   try {
-    result = await produceVoice({ jobFolder: args.folder, plan, driver: chosen.driver, ffprobe: tools.ffprobe });
+    // A scene without a recording keeps the clip already paid for it.
+    const sceneDrivers = args.driver === 'files' ? await driversForPaidScenes(args.folder, plan) : undefined;
+    result = await produceVoice({ jobFolder: args.folder, plan, driver: chosen.driver, sceneDrivers, ffprobe: tools.ffprobe });
   } catch (error) {
-    const problem = fileSystemError(error);
-    if (problem === null) throw error;
-    io.stderr.write(`Cannot write output: ${problem.path ?? args.folder} (${problem.code})\n`);
-    return EXIT_FAILED;
+    return cannotWrite(io, args.folder, error);
   }
   if (result.status === 'refused') {
-    printRefusal(io, result.issues);
+    printVoiceRefusal(io, result.issues);
     return EXIT_FAILED;
   }
 
-  for (const entry of result.entries.filter((candidate) => candidate.maybe_damaged === true)) {
-    io.stderr.write(`${damageWarning(entry.scene_id, entry.file)}\n`);
-  }
-  const totalMs = result.entries.reduce((sum, entry) => sum + entry.duration_ms, 0);
-  const counts = `${result.entries.length} scenes with narration, ${result.madeCount} made, ${result.keptCount} unchanged`;
-  io.stdout.write(`Voice (${args.driver}): ${counts}, ${(totalMs / 1000).toFixed(2)} s of audio\n`);
-  io.stdout.write(`Wrote ${join(args.folder, VOICE_FILE)}\n`);
+  printVoiceTrack(io, args.folder, args.driver, result);
   return EXIT_OK;
 }

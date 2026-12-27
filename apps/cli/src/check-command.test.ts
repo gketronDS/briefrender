@@ -7,6 +7,7 @@ import { after, test } from 'node:test';
 import { StoredFactCheckSchema } from '../../../packages/contracts/src/fact-check.ts';
 import { readInputDeck, readReferenceRun } from '../../orchestrator/director/testing/reference-runs.ts';
 import { CHECK_USAGE_LINE, checkFolder, parseCheckArguments, runCheckCommand } from './check-command.ts';
+import type { CheckOptions } from './check-command.ts';
 import { MAX_INPUT_BYTES } from './check-files.ts';
 import type { CliIo } from './cli.ts';
 
@@ -41,7 +42,9 @@ function chartElement(categories: string[]): Record<string, unknown> {
   return { id: 'e', kind: 'chart', bbox: box, content_hash: 'h', native_chart: { categories, series: [] }, evidence };
 }
 
+// Each scene features every element of the plan.
 function planJson(scenes: SceneParts[], extra: Record<string, unknown> = {}): Record<string, unknown> {
+  const elementIds = Object.keys((extra.elements as object | undefined) ?? planElements());
   return {
     revision: 4,
     id: 'plan_1',
@@ -49,7 +52,7 @@ function planJson(scenes: SceneParts[], extra: Record<string, unknown> = {}): Re
     deck_id: 'deck_1',
     total_duration: 5,
     scenes: scenes.map(({ text, refs = [], id }, index) => ({
-      id: id ?? `scn_0${index + 1}`, source_unit_id: 'u', element_ids: ['e', 'n'], narration: { text, evidence_refs: refs }, duration: 5, mood: 'calm',
+      id: id ?? `scn_0${index + 1}`, source_unit_id: 'u', element_ids: elementIds, narration: { text, evidence_refs: refs }, duration: 5, mood: 'calm',
     })),
     elements: planElements(),
     notes: ['kept'],
@@ -81,11 +84,11 @@ async function jobFolder(plan: unknown, deck: unknown = deckOf(plan)): Promise<s
   return folder;
 }
 
-async function check(argv: string[]): Promise<{ exitCode: number; stdout: string; stderr: string }> {
+async function check(argv: string[], options: CheckOptions = {}): Promise<{ exitCode: number; stdout: string; stderr: string }> {
   let stdout = '';
   let stderr = '';
   const io: CliIo = { stdout: { write: (text: string) => (stdout += text) }, stderr: { write: (text: string) => (stderr += text) } };
-  const exitCode = await runCheckCommand(argv, io);
+  const exitCode = await runCheckCommand(argv, io, options);
   return { exitCode, stdout, stderr };
 }
 
@@ -221,13 +224,26 @@ test('does not pass on evidence that the deck does not contain', async () => {
   assert.equal(run.exitCode, 1);
   const expected = [
     'Fact check: not passed',
-    'Evidence differs from deck.json: 2 elements (e, n). The check ran on evidence the deck does not contain; run the plan step again on this folder.',
+    'Evidence differs from deck.json: 2 elements (e, n). The check did not run on the evidence the deck holds; run the plan step again on this folder.',
   ];
   assert.ok(run.stdout.includes(`${expected.join('\n')}\n`), run.stdout);
   const stored = await storedFactCheck(folder);
   assert.equal(stored.passed, true);
   assert.deepStrictEqual(stored.summary.failures, ['evidence_differs']);
   assert.deepStrictEqual(stored.summary.elements_differing, ['e', 'n']);
+});
+
+// Without its copy the table asks no questions, so nothing else would show that it is gone.
+test('does not pass when a featured table is missing from the plan', async () => {
+  const complete = planJson([SUPPORTED]);
+  const missing = structuredClone(complete);
+  delete (missing.elements as Record<string, unknown>).e;
+  missing.scenes = [{ ...(missing.scenes as object[])[0], narration: { text: 'Churn fell below two percent.' } }];
+  const folder = await jobFolder(missing, deckOf(complete));
+  const run = await check([folder]);
+  assert.equal(run.exitCode, 1, run.stdout);
+  assert.ok(run.stdout.includes('Evidence differs from deck.json: 1 element (e). The check did not run on the evidence the deck holds; '), run.stdout);
+  assert.deepStrictEqual((await storedFactCheck(folder)).summary.failures, ['evidence_differs']);
 });
 
 test('lists at most twenty differing elements', async () => {
@@ -344,6 +360,44 @@ test('writes a new file and renames it into place, never over the old one', asyn
   assert.notEqual(await readFile(join(folder, 'plan.json'), 'utf8'), before);
 });
 
+// A text editor does not know about this command, so it can save at any moment.
+test('never overwrites a plan.json that another program saved during the check', async () => {
+  const folder = await jobFolder(planJson([SUPPORTED]));
+  const planPath = join(folder, 'plan.json');
+  const saved = JSON.stringify(planJson([UNSUPPORTED]));
+  const message = `${planPath} was changed by another program during this check, so the result was not written; run check again.\n`;
+  const run = await check([folder], { beforeReplace: () => writeFile(planPath, saved) });
+  assert.deepStrictEqual(run, { exitCode: 1, stdout: '', stderr: message });
+  assert.equal(await readFile(planPath, 'utf8'), saved);
+
+  // A save too large to be the text that was read is not read at all.
+  const large = await check([folder], { beforeReplace: () => writeFile(planPath, ' '.repeat(MAX_INPUT_BYTES + 1)) });
+  assert.equal(large.stderr, message);
+
+  // A removed file is not brought back.
+  await writeFile(planPath, saved);
+  const removed = await check([folder], { beforeReplace: () => rm(planPath) });
+  const removedMessage = `${planPath} was removed by another program during this check, so the result was not written.\n`;
+  assert.deepStrictEqual(removed, { exitCode: 1, stdout: '', stderr: removedMessage });
+  assert.deepStrictEqual(await readdir(folder), ['deck.json'], 'no temporary file is left');
+});
+
+test('notices a save that differs only in a byte that is not valid text', async () => {
+  const folder = await jobFolder(planJson([SUPPORTED]));
+  const planPath = join(folder, 'plan.json');
+  // Both bytes are read as the same replacement character.
+  const planWithByte = (byte: number) => {
+    const text = JSON.stringify({ ...planJson([SUPPORTED]), notes: '@' });
+    const bytes = Buffer.from(text);
+    bytes[bytes.lastIndexOf('@')] = byte;
+    return bytes;
+  };
+  await writeFile(planPath, planWithByte(0xff));
+  const run = await check([folder], { beforeReplace: () => writeFile(planPath, planWithByte(0xfe)) });
+  assert.match(run.stderr, /was changed by another program/);
+  assert.deepEqual(await readFile(planPath), planWithByte(0xfe));
+});
+
 test('refuses to write a report that long headers blow up', async () => {
   const plan = planJson([SUPPORTED]);
   const element = (plan.elements as { e: Record<string, unknown> }).e;
@@ -355,6 +409,28 @@ test('refuses to write a report that long headers blow up', async () => {
   assert.ok('issue' in checked);
   assert.equal(checked.issue.code, 'report_too_large');
   assert.equal(await readFile(join(folder, 'plan.json'), 'utf8'), before);
+});
+
+// The result is written into the plan, which makes the file longer.
+test('never writes a plan.json that it would refuse to read', async () => {
+  const almostTooLong = planJson([SUPPORTED]);
+  almostTooLong.notes = 'x'.repeat(MAX_INPUT_BYTES - JSON.stringify(almostTooLong).length);
+  // About 700 values are added for its 100 questions.
+  const almostTooMany = planWithFacts(Array(100).fill('10'), 'It was 10.');
+  almostTooMany.notes = Array(299_000).fill(1);
+
+  const cases: [Record<string, unknown>, RegExp][] = [
+    [almostTooLong, /^With the result of the check, plan\.json could not be read again \(it is larger than 8 MB\), so nothing was written; split the deck into smaller decks\.$/],
+    [almostTooMany, /could not be read again \(it holds more than 300000 values\), so nothing was written/],
+  ];
+  for (const [plan, message] of cases) {
+    const folder = await jobFolder(plan);
+    const checked = await checkFolder(folder);
+    assert.ok('issue' in checked);
+    assert.equal(checked.issue.code, 'report_too_large');
+    assert.match(checked.issue.message, message);
+    assert.equal(await readFile(join(folder, 'plan.json'), 'utf8'), JSON.stringify(plan));
+  }
 });
 
 test('gives the same report when it is run again', async () => {
@@ -389,8 +465,8 @@ const REFUSALS: { name: string; plan: unknown; deck?: unknown; code: string; mes
   { name: 'text that is not JSON', plan: '{"id": \u001b[31m', code: 'file_invalid', message: /is not a video plan \(not valid JSON\)$/ },
   { name: 'NaN', plan: withNumber('NaN'), code: 'file_invalid', message: /\(not valid JSON\)$/ },
   { name: 'an infinite number', plan: withNumber('1e999'), code: 'file_invalid', message: /\(it holds a number that is too large\)$/ },
-  { name: 'a whole number too large to keep', plan: withNumber('12345678901234567890123'), code: 'file_invalid', message: /\(it holds the whole number 1\.2345678901234568e\+22, which is too large to be kept exactly\)$/ },
-  { name: 'a whole number just past the safe range', plan: withNumber('-9007199254740992'), code: 'file_invalid', message: /too large to be kept exactly\)$/ },
+  { name: 'a whole number too large to keep', plan: withNumber('12345678901234567890123'), code: 'file_invalid', message: /^Cannot read plan: .*plan\.json holds the whole number 1\.2345678901234568e\+22; past 9007199254740991, check cannot tell whether a whole number was read exactly, and writing it back could change its digits$/ },
+  { name: 'a whole number just past the safe range', plan: withNumber('-9007199254740992'), code: 'file_invalid', message: /holds the whole number -9007199254740992; past 9007199254740991, / },
   { name: 'extreme nesting', plan: `{"id":${DEEP_JSON}}`, code: 'file_invalid', message: /\(nested more than 100 levels deep\)$/ },
   // Without the limit, the schema would describe what is wrong with each of them.
   { name: 'more values than any real plan', plan: `{"scenes":[${'{},'.repeat(400_000)}{}]}`, code: 'file_invalid', message: /\(it holds more than 300000 values\)$/ },

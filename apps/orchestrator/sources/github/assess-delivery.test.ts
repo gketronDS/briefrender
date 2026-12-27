@@ -131,6 +131,20 @@ test('with no merge commit to look at, the sentence does not say that nothing ra
   });
 });
 
+test('checks that cannot be read are never a pass, and a known failure still counts', () => {
+  const gone = (commit: string) => ({ commit, summary: 'unavailable' as const, unavailable_reason: 'commit_not_found' as const, runs: [] });
+  const goneAtMerge = (atHead: CheckOutcome[]) => pullRequest([], { checks: { merge_commit: gone(MERGE_COMMIT), head_commit: checksAt(HEAD_COMMIT, atHead) } });
+  assert.deepEqual(assessDelivery(goneAtMerge(['success']), CONTEXT), {
+    assessment: 'delivered_checks_unavailable',
+    sentence: 'Merged on 12 March, but GitHub no longer has the merged commit, so what its checks said is not known.',
+  });
+  assert.equal(assessDelivery(goneAtMerge(['failure']), CONTEXT).assessment, 'delivered_checks_failing');
+  const goneAtHead = pullRequest([], { checks: { merge_commit: checksAt(MERGE_COMMIT, ['success']), head_commit: gone(HEAD_COMMIT) } });
+  assert.match(assessDelivery(goneAtHead, CONTEXT).sentence, /no longer has the last commit before merging, so/);
+  const bothGone = pullRequest([], { checks: { merge_commit: gone(MERGE_COMMIT), head_commit: gone(HEAD_COMMIT) } });
+  assert.match(assessDelivery(bothGone, CONTEXT).sentence, /no longer has the merged commit or the last commit before merging, so/);
+});
+
 test('the day is the UTC day', () => {
   const lateInTheDay = pullRequest([], { merged_at: '2026-12-31T23:59:59Z' });
   assert.equal(assessDelivery(lateInTheDay, CONTEXT).sentence, 'Merged on 31 December; no checks were found for it.');

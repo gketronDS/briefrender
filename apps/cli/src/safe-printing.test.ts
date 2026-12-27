@@ -104,11 +104,11 @@ test('render: the plan id it prints when it goes on is printed safely', async ()
   assertSafe(printed());
 });
 
-test('deck: a key of the brief is printed safely', async () => {
+test('brief: a key of the brief is printed safely', async () => {
   const briefPath = join(scratch, 'brief.json');
   await writeFile(briefPath, JSON.stringify({ schema_version: 1, title: 'T', facts: [], slides: [], [UNSAFE_TEXT]: 1 }));
   const { io, printed } = captureIo();
-  assert.equal(await runCli(['deck', briefPath, '--out', join(scratch, 'x.pptx')], io), 1);
+  assert.equal(await runCli(['brief', briefPath, '--out', join(scratch, 'from-brief')], io), 1);
   assertSafe(printed());
 });
 

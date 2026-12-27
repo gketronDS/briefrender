@@ -93,8 +93,101 @@ test('refuses when GitHub lists fewer checks than it counts, or more than the li
   await assert.rejects(read({ [runsPath(HEAD_COMMIT)]: many }, notMerged), { code: 'too_many_checks' });
 });
 
-test('refuses a commit GitHub does not have, and a check with no usable name', async () => {
-  await assert.rejects(read({ [runsPath(HEAD_COMMIT)]: { status: 404 } }, notMerged), { code: 'commit_not_found' });
+test('a commit GitHub no longer has is marked, and the other commit is still read', async () => {
+  // 422 is what GitHub really answers here for a commit it does not have.
+  const { checks } = await read({ [runsPath(MERGE_COMMIT)]: { status: 422 }, [runsPath(HEAD_COMMIT)]: { json: { total_count: 1, check_runs: [passedRun] } } }, merged);
+  assert.deepEqual(checks.merge_commit, { commit: MERGE_COMMIT, summary: 'unavailable', unavailable_reason: 'commit_not_found', runs: [] });
+  assert.equal(checks.head_commit.summary, 'passed');
+});
+
+test('checks that GitHub does not show are not taken for a missing commit', async () => {
+  for (const path of [runsPath(MERGE_COMMIT), statusPath(MERGE_COMMIT)]) {
+    await assert.rejects(read({ [path]: { status: 404 } }, merged), { code: 'checks_not_visible', message: /does not show the checks of commit b{40} .*\(HTTP 404\)/ });
+  }
+});
+
+test('a missing permission or a used-up allowance is not taken for a missing commit', async () => {
+  await assert.rejects(read({ [runsPath(MERGE_COMMIT)]: { status: 403 } }, merged), { code: 'access_refused' });
+  const usedUp = { status: 403, headers: { 'x-ratelimit-remaining': '0' } };
+  await assert.rejects(read({ [runsPath(MERGE_COMMIT)]: usedUp }, merged), { code: 'allowance_used_up' });
+});
+
+test('refuses a check with no usable name', async () => {
   const nameless = { json: { total_count: 1, check_runs: [{ ...passedRun, name: 7 }] } };
   await assert.rejects(read({ [runsPath(HEAD_COMMIT)]: nameless }, notMerged), { code: 'unexpected_reply', message: /check_runs\.0\.name/ });
+});
+
+// The next tests use the shape of real replies: GitHub's filter=latest drops an earlier
+// attempt inside one check suite, but lists the runs of every other suite of the commit.
+const ACTIONS = { id: 15_368, slug: 'github-actions' };
+const OTHER_APP = { id: 77, slug: 'example-ci' };
+const runOf = (id: number, conclusion: string | null, suite: number, app: object | null = ACTIONS, name = 'test') => ({
+  id, name, status: conclusion === null ? 'in_progress' : 'completed', conclusion, app, check_suite: { id: suite },
+});
+const workflowsPath = `/actions/runs?head_sha=${HEAD_COMMIT}&per_page=100`;
+const workflowRun = (suite: number, workflow_id = 5, event = 'pull_request', head_branch: string | null = 'feature') => ({ check_suite_id: suite, workflow_id, event, head_branch });
+
+async function outcomesAtHead(check_runs: object[], workflows: FakeReply = { json: { workflow_runs: [] } }) {
+  const listed = { json: { total_count: check_runs.length, check_runs } };
+  const { checks, paths } = await read({ [runsPath(HEAD_COMMIT)]: listed, [workflowsPath]: workflows }, notMerged);
+  return { outcomes: checks.head_commit.runs.map((run) => run.outcome), summary: checks.head_commit.summary, paths };
+}
+
+test('only the latest run of the same workflow counts, in whatever order they are listed', async () => {
+  const workflows = { json: { workflow_runs: [workflowRun(20), workflowRun(10)] } };
+  const failedThenPassed = [runOf(2, 'success', 20), runOf(1, 'failure', 10)];
+  for (const listed of [failedThenPassed, failedThenPassed.toReversed()]) {
+    const { outcomes, summary } = await outcomesAtHead(listed, workflows);
+    assert.deepEqual([outcomes, summary], [['success'], 'passed']);
+  }
+  assert.deepEqual((await outcomesAtHead([runOf(2, 'failure', 20), runOf(1, 'success', 10)], workflows)).summary, 'failed');
+  assert.deepEqual((await outcomesAtHead([runOf(2, null, 20), runOf(1, 'success', 10)], workflows)).summary, 'pending');
+});
+
+test('a later run that was skipped does not hide the result of an earlier one', async () => {
+  const workflows = { json: { workflow_runs: [workflowRun(20), workflowRun(10)] } };
+  assert.deepEqual((await outcomesAtHead([runOf(2, 'skipped', 20), runOf(1, 'failure', 10)], workflows)).outcomes, ['failure']);
+  assert.deepEqual((await outcomesAtHead([runOf(2, 'skipped', 20), runOf(1, 'skipped', 10)], workflows)).outcomes, ['skipped']);
+});
+
+test('a later run without a clear result, or with fewer jobs of the name, does not hide a failure', async () => {
+  const workflows = { json: { workflow_runs: [workflowRun(20), workflowRun(10)] } };
+  const failed = runOf(1, 'failure', 10);
+  const twoJobs = [failed, runOf(2, 'success', 10)];
+  const cases: [string, object[]][] = [
+    ['one of two jobs was skipped', [...twoJobs, runOf(3, 'skipped', 20), runOf(4, 'success', 20)]],
+    ['only one of two jobs ran', [...twoJobs, runOf(3, 'success', 20)]],
+    ...['skipped', 'neutral', 'stale', 'cancelled'].map((conclusion): [string, object[]] => [conclusion, [failed, runOf(3, conclusion, 20), runOf(4, 'success', 20, ACTIONS, 'lint')]]),
+  ];
+  for (const [what, listed] of cases) {
+    const { outcomes, summary } = await outcomesAtHead(listed, workflows);
+    assert.deepEqual([outcomes.includes('failure'), summary], [true, 'failed'], what);
+  }
+  const bothPassedLater = [...twoJobs, runOf(3, 'success', 20), runOf(4, 'success', 20)];
+  assert.equal((await outcomesAtHead(bothPassedLater, workflows)).summary, 'passed');
+  assert.equal((await outcomesAtHead([runOf(1, 'cancelled', 10), runOf(2, 'success', 20)], workflows)).summary, 'passed');
+});
+
+test('checks with the same name from another workflow, event, branch, app or job stay separate', async () => {
+  const listed = [runOf(2, 'success', 20), runOf(1, 'failure', 10)];
+  // The last one is a run whose branch GitHub does not name.
+  for (const other of [workflowRun(10, 6), workflowRun(10, 5, 'push'), workflowRun(10, 5, 'pull_request', 'v1.0'), workflowRun(10, 5, 'pull_request', null)]) {
+    assert.deepEqual((await outcomesAtHead(listed, { json: { workflow_runs: [workflowRun(20), other] } })).summary, 'failed');
+  }
+  const otherApp = await outcomesAtHead([runOf(2, 'success', 20), runOf(1, 'failure', 10, OTHER_APP)]);
+  assert.deepEqual([otherApp.summary, otherApp.paths.includes(workflowsPath)], ['failed', false]);
+  // Inside one suite GitHub has already dropped the earlier attempts, so these are two jobs.
+  assert.equal((await outcomesAtHead([runOf(2, 'success', 10), runOf(1, 'failure', 10)])).summary, 'failed');
+  assert.equal((await outcomesAtHead([runOf(2, 'success', 20, null), runOf(1, 'failure', 10, null)])).summary, 'failed');
+});
+
+test('another app has no workflows, so its latest suite counts without a further request', async () => {
+  const { summary, paths } = await outcomesAtHead([runOf(2, 'success', 20, OTHER_APP), runOf(1, 'failure', 10, OTHER_APP)]);
+  assert.deepEqual([summary, paths.includes(workflowsPath)], ['passed', false]);
+});
+
+test('when the workflows cannot be read every run counts, but a used-up allowance still stops', async () => {
+  const listed = [runOf(2, 'success', 20), runOf(1, 'failure', 10)];
+  assert.equal((await outcomesAtHead(listed, { status: 403 })).summary, 'failed');
+  await assert.rejects(outcomesAtHead(listed, { status: 403, headers: { 'x-ratelimit-remaining': '0' } }), { code: 'allowance_used_up' });
 });

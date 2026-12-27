@@ -1,8 +1,9 @@
 // The command line: runCli picks the command by its name. `decompose` (step 1) is in this
 // file: it reads a .pptx deck and writes deck.json, its pictures and (unless skipped) one
 // picture per slide into a folder. Every other command has a file of its own,
-// <name>-command.ts: `plan` (step 2) turns that folder's deck.json into plan.json, and
-// `render` (step 3a) turns both into the manifest and the video.
+// <name>-command.ts: `brief` makes such a folder from a brief, with no .pptx, `plan`
+// (step 2) turns the folder's deck.json into plan.json, and `render` (step 3a) turns both into
+// the manifest and the video.
 import { mkdir, readFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -14,9 +15,9 @@ import { DeckReadError } from '../../media-executor/src/errors.ts';
 import { findOutsideLink, outsideLinkRefusal, writeFileAtomically } from '../../media-executor/src/job-files.ts';
 import { sniffDeckFormat } from '../../media-executor/src/sniff.ts';
 import type { SlideImagesResult } from '../../media-executor/src/slide-images.ts';
+import { BRIEF_USAGE_LINE, runBriefCommand } from './brief-command.ts';
 import { CHECK_USAGE_LINE, runCheckCommand } from './check-command.ts';
 import { COLLECT_USAGE_LINE, runCollectCommand } from './collect-command.ts';
-import { DECK_USAGE_LINE, runDeckCommand } from './deck-command.ts';
 import { EDIT_USAGE_LINE, runEditCommand } from './edit-command.ts';
 import { INSPECT_USAGE_LINE, runInspectCommand } from './inspect-command.ts';
 import { PLAN_USAGE_LINE } from './plan-arguments.ts';
@@ -36,7 +37,7 @@ const DECOMPOSE_USAGE_LINE = 'Usage: npm run cli -- decompose <deck.pptx> --out 
 // In the order a user meets the commands.
 const USAGE_LINES = [
   DECOMPOSE_USAGE_LINE,
-  DECK_USAGE_LINE,
+  BRIEF_USAGE_LINE,
   COLLECT_USAGE_LINE,
   PLAN_USAGE_LINE,
   EDIT_USAGE_LINE,
@@ -117,6 +118,17 @@ function isFileSystemError(error: unknown): error is NodeJS.ErrnoException {
   return hasCode && hasSyscall;
 }
 
+// Characters that show as blank space: all of Unicode's spaces, and the braille and Hangul
+// blanks, which are not counted as spaces.
+const BLANK_RUN = /[\s\u2800\u115f\u1160\u3164\uffa0]+/g;
+
+// A skip reason can quote the deck, for example a placeholder type. A deck could pad it with
+// spaces up to the terminal's width, so that the rest wraps and looks like a line of the
+// command's own; each run of spaces is therefore printed as one.
+function skipReasonLine(reason: string): string {
+  return `  ${printableSentence(reason).replace(BLANK_RUN, ' ')}\n`;
+}
+
 function describeSlideImages(slideImages: SlideImagesResult): string {
   if (slideImages.status === 'rendered') {
     return `Slide images: rendered ${slideImages.images.length} at ${slideImages.widthPx}x${slideImages.heightPx}`;
@@ -132,8 +144,8 @@ export async function runCli(argv: string[], io: CliIo, planEnvironment?: PlanEn
   const environment = planEnvironment ?? NO_NETWORK_ENVIRONMENT;
   const commandArguments = argv.slice(1);
   switch (argv[0]) {
-    case 'deck':
-      return runDeckCommand(commandArguments, io);
+    case 'brief':
+      return runBriefCommand(commandArguments, io);
     case 'collect':
       return runCollectCommand(commandArguments, io, environment);
     case 'plan':
@@ -146,9 +158,12 @@ export async function runCli(argv: string[], io: CliIo, planEnvironment?: PlanEn
     case 'check':
       return runCheckCommand(commandArguments, io);
     case 'voice':
-      return runVoiceCommand(commandArguments, io);
+      // The voice command gets its own key and nothing else of the environment.
+      return runVoiceCommand(commandArguments, io, {
+        environment: { elevenLabsApiKey: environment.env.ELEVENLABS_API_KEY, fetch: environment.fetch, onInterrupt: environment.onInterrupt },
+      });
     case 'render':
-      return runRenderCommand(commandArguments, io);
+      return runRenderCommand(commandArguments, io, { onInterrupt: environment.onInterrupt });
   }
 
   const args = parseDecomposeArguments(argv);
@@ -216,8 +231,7 @@ export async function runCli(argv: string[], io: CliIo, planEnvironment?: PlanEn
     const shapeWord = leftOut.length === 1 ? 'shape' : 'shapes';
     io.stdout.write(`Skipped ${leftOut.length} ${shapeWord}:\n`);
     for (const shape of leftOut) {
-      // A skip reason can quote the deck, for example a placeholder type.
-      io.stdout.write(`  ${printableSentence(shape.reason)}\n`);
+      io.stdout.write(skipReasonLine(shape.reason));
     }
   }
   return EXIT_OK;

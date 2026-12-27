@@ -463,7 +463,8 @@ test('a deck whose id holds terminal control codes is refused before anything is
     const modeArguments = [['--preview'], ['--stand-in'], ['--confirm-cost', aValidLookingDigest]];
     for (const modeArgs of modeArguments) {
       const captured = captureIo();
-      const exitCode = await runPlanCommand(['plan', folder, ...modeArgs], captured.io, environment(KEY_ENV, refusingFetch));
+      // Without tracking, whose own first line would be printed before the deck is checked.
+      const exitCode = await runPlanCommand(['plan', folder, ...modeArgs, '--no-tracking'], captured.io, environment(KEY_ENV, refusingFetch));
 
       const everythingPrinted = captured.stdout() + captured.stderr();
       assert.equal(exitCode, 1, modeArgs[0]);
@@ -741,18 +742,18 @@ test('a second signal while the cost files are written is caught, and both files
 });
 
 const TRACING_ENV = {
-  BRIEFRENDER_TRACING: 'langfuse',
   LANGFUSE_BASE_URL: 'http://localhost:3000',
   LANGFUSE_PUBLIC_KEY: 'public-not-real',
   LANGFUSE_SECRET_KEY: 'secret-not-real',
 };
-const TRACING_LINE = 'Tracing this run to http://localhost:3000 (prompt and reply text are not included).\n';
+const TRACING_LINE =
+  'Tracing this run to http://localhost:3000 (prompt and reply text are not included). To run without tracking, add --no-tracking or set BRIEFRENDER_TRACKING=off.\n';
 
 test('a traced stand-in run says where its traces go and writes the same files as an untraced one', async () => {
   await withDeckFolder(async (folder) => {
     const readOutputs = async () => [await readFile(join(folder, 'plan.json')), await readFile(join(folder, 'plan-cost.json'))];
     const untraced = captureIo();
-    assert.equal(await runPlanCommand(['plan', folder, '--stand-in'], untraced.io, environment({}, refusingFetch)), 0);
+    assert.equal(await runPlanCommand(['plan', folder, '--stand-in', '--no-tracking'], untraced.io, environment({}, refusingFetch)), 0);
     const untracedOutputs = await readOutputs();
     const traceExporter = new MemoryTraceExporter();
     const traced = captureIo();
@@ -824,6 +825,16 @@ test('LangSmith tracing is still refused when Langfuse tracing is on', async () 
 
     assert.equal(exitCode, 1);
     assert.match(captured.stderr(), /^LangSmith tracing is turned on/);
+  });
+});
+
+test('--preview --no-tracking keeps the flag in the run command it prints, with the same digest', async () => {
+  await withDeckFolder(async (folder) => {
+    const captured = captureIo();
+    const exitCode = await runPlanCommand(['plan', folder, '--preview', '--no-tracking'], captured.io, environment({}, refusingFetch));
+    assert.equal(exitCode, 0, captured.stderr());
+    const digest = await previewDigest(folder);
+    assert.match(captured.stdout(), new RegExp(`^To run it: .* --confirm-cost ${digest} --no-tracking$`, 'm'));
   });
 });
 

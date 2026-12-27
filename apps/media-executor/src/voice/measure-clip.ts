@@ -19,27 +19,34 @@ interface ProbeAnswer {
   format?: { duration?: string };
 }
 
-function lastPacketEnd(answer: ProbeAnswer): number {
+// From the first packet's start to the last packet's end. An M4A can say that its sound starts
+// late; the export plays every clip from its first sound (asetpts in audio-steps.ts), so the
+// wait before it does not count.
+function packetSpan(answer: ProbeAnswer): number {
+  let start = Infinity;
   let end = 0;
   for (const packet of answer.packets ?? []) {
-    const packetEnd = Number(packet.pts_time) + Number(packet.duration_time);
+    const packetStart = Number(packet.pts_time);
+    const packetEnd = packetStart + Number(packet.duration_time);
     // A packet with no time gives NaN, and is passed over.
     if (packetEnd > end) {
+      // An AAC file starts with a packet before 0 that is decoded but never heard.
+      start = Math.min(start, Math.max(0, packetStart));
       end = packetEnd;
     }
   }
-  return end;
+  return end === 0 ? 0 : end - start;
 }
 
 function headerIsRight(answer: ProbeAnswer): boolean {
-  return Math.abs(Number(answer.format?.duration) - lastPacketEnd(answer)) <= HEADER_TOLERANCE_SECONDS;
+  return Math.abs(Number(answer.format?.duration) - packetSpan(answer)) <= HEADER_TOLERANCE_SECONDS;
 }
 
 // The reference takes the length in the header. For an MP3 with a varying bit rate and no
 // length header that is a guess (15.2 s for 10 s of sound, measured), so when it disagrees with
 // the packets, the packets decide.
 function lengthInSeconds(answer: ProbeAnswer): number {
-  return headerIsRight(answer) ? Number(answer.format?.duration) : lastPacketEnd(answer);
+  return headerIsRight(answer) ? Number(answer.format?.duration) : packetSpan(answer);
 }
 
 // Signs that some sound was lost. None is proof (the MP3 above is whole), so the clip is still
@@ -79,7 +86,7 @@ export async function measureClip(clipPath: string, file: string, sceneId: strin
   const durationMs = Math.round(lengthInSeconds(answer) * 1000);
   if (durationMs > MAX_SCENE_AUDIO_MS) {
     // Packets up to the end of the listing mean that the clip goes on past it.
-    const listingWasCut = lastPacketEnd(answer) >= LISTED_SECONDS - 1;
+    const listingWasCut = packetSpan(answer) >= LISTED_SECONDS - 1;
     return { issue: clipTooLong(sceneId, listingWasCut ? null : durationMs) };
   }
   return durationMs >= 1 ? { durationMs, mayBeDamaged: looksDamaged(answer, run.stderr) } : unreadable;

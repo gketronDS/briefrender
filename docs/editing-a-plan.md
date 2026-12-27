@@ -2,7 +2,7 @@
 
 `plan.json` holds the scenes of the video. You can change it with two commands that call no model, need no key and cost nothing:
 
-- `inspect` lists what is in the folder: slides, elements, evidence, scenes and the plan's revision.
+- `inspect` lists what is in the folder: slides, elements, evidence, scenes, and the plan's revision and fingerprint.
 - `edit` applies a list of changes to `plan.json`, all of them or none.
 
 ```
@@ -14,7 +14,7 @@ npm run cli -- edit <folder> --ops <file.json> [--reassemble]
 
 ## Example
 
-**1. Inspect.** Read the revision, the scene to change, and the ids you may use.
+**1. Inspect.** Read the values for the next edit, the scene to change, and the ids you may use.
 
 ```
 npm run cli -- inspect my-job
@@ -33,17 +33,19 @@ unit_2: picture 8304042e….png, title "Quarterly results"
     evidence el_2_3:table_cell:1.1 "42"
     ...
 Plan plan_deck_7a11d20a815b8274: revision 0, 3 scenes, 9.0 s
+For the next edit: "base_revision": 0, "base_fingerprint": "4c20e8911638e8a6bcef2a9f237f9c3f393042ad1e51eb025ca055ce5a3f092f"
 ...
 scn_02: shows unit_2, 5.00 s, features el_2_3
   narration "The slide shows Region. The slide shows Sales Q1–Q2. The slide shows ."
   cites el_2_3:table_cell:0.0, el_2_3:table_cell:0.1, el_2_3:table_cell:0.2
 ```
 
-**2. Write the ops** in a file, here `ops.json`. `base_revision` is the revision `inspect` printed.
+**2. Write the ops** in a file, here `ops.json`. Copy `base_revision` and `base_fingerprint` from the line that `inspect` printed; they say which plan the ops are for.
 
 ```json
 {
   "base_revision": 0,
+  "base_fingerprint": "4c20e8911638e8a6bcef2a9f237f9c3f393042ad1e51eb025ca055ce5a3f092f",
   "ops": [
     { "op": "replace", "path": "/scenes/scn_02/element_ids", "value": ["el_2_1", "el_2_3"] },
     { "op": "replace", "path": "/scenes/scn_02/narration/text", "value": "These are the quarterly results. EMEA sold forty-two units and APAC sold thirty-one." },
@@ -61,12 +63,22 @@ npm run cli -- edit my-job --ops ops.json --reassemble
 ```
 Edited scn_02: element_ids, narration/text, narration/evidence_refs; reassembled: duration 5.00 s to 5.00 s, 6 camera moves
 Plan plan_deck_7a11d20a815b8274: revision 1, 9.0 s
+For the next edit: "base_revision": 1, "base_fingerprint": "29aef35ec0555e207c7d45f2241626a294d42c65199555febb04560b3325a279"
 Wrote my-job/plan.json
 ```
 
 **4. Render** the edited plan: `npm run cli -- render my-job`.
 
 The next edit starts from revision 1. Applying the same file again is refused, because it was written for revision 0.
+
+## Which plan the ops are for
+
+An ops file fits exactly one plan. The revision alone cannot say which one, because every new plan starts at revision 0 and names its scenes `scn_01`, `scn_02` and so on. So the file also carries `base_fingerprint`, the SHA-256 of the plan's content. An edit is refused, and nothing is changed, when:
+
+- the revision or the fingerprint is not that of `plan.json`. Run `inspect` again and redo the edit for the plan that is there now;
+- the file has no `base_fingerprint`, as files written before this field existed. Run `inspect`, check that the ops fit the plan, and add the value.
+
+`inspect` prints both values (with `--json` they are `plan.revision` and `plan.fingerprint`), and `edit` prints the ones for the edit after it. The layout of the file, the order of its keys and `fact_check` do not count, so an ops file still fits after `check`. Any other change does, also one made by hand in a text editor.
 
 ## What can be edited
 
@@ -97,7 +109,6 @@ If you change `element_ids`, check `evidence_refs` too: citations of an element 
 For each scene whose narration text or `element_ids` really changed, it recomputes `duration` and `focus_order` with the planner's own functions. The plan's `total_duration` is kept equal to the sum of the scenes, with or without this flag.
 
 - A scene whose ops set `duration` or `focus_order` is left exactly as those ops made it, so set both if you set one.
-- For a deck written from a brief, it reads `deck-facts.json` in the folder as `plan` does, so the camera stays on a whole chart instead of visiting each of its labels.
 - A scene lasts as long as its narration takes to speak (2.6 words a second), from 2 to 45 seconds. Your text is never cut, so more than about 117 words will not fit the longest scene at that speed.
 
 Without `--reassemble`, the other fields of a scene stay as they were.
@@ -146,6 +157,7 @@ The edit rules come from the earlier Python version (`update_plan`), checked aga
 
 - **Extension:** `/scenes/<id>/element_ids` can be edited.
 - **Extension:** `--reassemble`.
+- **Extension:** an edit must carry `base_fingerprint`. The reference compares only the revision.
 - An edit that changes narration text, `evidence_refs` or `element_ids` clears `fact_check`. The reference keeps the old result.
 - `total_duration` always equals the sum of the scenes' durations, the length `render` produces. The reference leaves the old total.
 - A camera move that names an element but has no box gets the element's box, or is refused if there is none. The reference stores it as it came, and it does nothing.

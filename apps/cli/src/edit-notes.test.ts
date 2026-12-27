@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { parseVideoPlan } from '../../../packages/contracts/src/video-plan.ts';
 import type { VideoPlan } from '../../../packages/contracts/src/video-plan.ts';
+import { planFingerprint } from '../../orchestrator/director/plan-fingerprint.ts';
 import { readInputDeck, readReferenceRun } from '../../orchestrator/director/testing/reference-runs.ts';
 import { runEditCommand } from './edit-command.ts';
 
@@ -27,7 +28,7 @@ async function notesAfter(ops: [path: string, value: unknown][], { plan = startP
   folderCount += 1;
   const folder = join(scratch, `job-${folderCount}`);
   await mkdir(folder);
-  const edits = { base_revision: plan.revision, ops: ops.map(([path, value]) => ({ op: 'replace', path, value })) };
+  const edits = { base_revision: plan.revision, base_fingerprint: planFingerprint(plan), ops: ops.map(([path, value]) => ({ op: 'replace', path, value })) };
   const allFiles: Record<string, string> = { 'deck.json': JSON.stringify(deck), 'ops.json': JSON.stringify(edits), ...files };
   for (const [name, content] of Object.entries({ ...allFiles, 'plan.json': JSON.stringify(plan) })) {
     await writeFile(join(folder, name), content);

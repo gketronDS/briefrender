@@ -3,6 +3,7 @@
 import { join } from 'node:path';
 import { MAX_SCENE_AUDIO_MS } from '../../../../packages/contracts/src/render-manifest.ts';
 import { makeJobSubfolder, writeFileAtomically } from '../job-files.ts';
+import { generatedClipName } from './generated-clips.ts';
 import { refused } from './voice-driver.ts';
 import type { VoiceClipResult, VoiceDriver, VoiceRequest } from './voice-driver.ts';
 import { plannedLengthUnusable, voiceFolderOutside } from './voice-issues.ts';
@@ -20,8 +21,9 @@ async function writeSilence(request: VoiceRequest): Promise<VoiceClipResult> {
   if (folder === 'outside') {
     return refused(voiceFolderOutside());
   }
-  const fileName = `${request.sceneId}.wav`;
-  await writeFileAtomically(join(folder.path, fileName), silentWav(seconds));
+  const wav = silentWav(seconds);
+  const fileName = generatedClipName(request.sceneId, wav, '.wav');
+  await writeFileAtomically(join(folder.path, fileName), wav);
   return { status: 'ready', file: `voice/silence/${fileName}` };
 }
 

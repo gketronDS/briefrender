@@ -3,19 +3,22 @@
 // against the manifest. The video is written under a temporary name and renamed into place
 // only when it passed; whatever happens, no partial file and no temporary folder are left.
 import { createHash, randomBytes } from 'node:crypto';
+import { createReadStream } from 'node:fs';
 import { mkdtemp, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { performance } from 'node:perf_hooks';
-import { LONG_TEXT, quoted } from '../../../packages/contracts/src/printable-text.ts';
+import { LONG_TEXT, printableLine, quoted } from '../../../packages/contracts/src/printable-text.ts';
 import type { AudioTrack, RenderManifest } from '../../../packages/contracts/src/render-manifest.ts';
 import { buildFfmpegInvocation, graphFileOptionFor } from '../../../packages/render/src/ffmpeg/filter-graph.ts';
 import type { GraphFileOption } from '../../../packages/render/src/ffmpeg/filter-graph.ts';
-import { lowerManifest } from '../../../packages/render/src/ffmpeg/lower.ts';
+import { inputPictures, lowerManifest } from '../../../packages/render/src/ffmpeg/lower.ts';
 import type { EncoderSettings } from '../../../packages/render/src/ffmpeg/run-plan.ts';
+import { DRAWING_FONT_FOLDER } from '../../../packages/render/src/slide/drawing-fonts.ts';
 import { checkFfmpeg, DEFAULT_FFMPEG_TOOLS, exportFailure, ffmpegRunFailure, probeAudio, probeVideo } from './ffmpeg-tools.ts';
 import type { AudioProbe, ExportFailure, FfmpegBuild, FfmpegTools, VideoProbe } from './ffmpeg-tools.ts';
 import { resolveJobFile } from './job-files.ts';
+import { findJobPicture } from './job-picture.ts';
 import { runNativeProgram } from './native-program.ts';
 
 export interface ExportRequest {
@@ -31,6 +34,8 @@ export interface ExportRequest {
 export interface ExportOptions {
   tools?: Partial<FfmpegTools>;
   timeoutMs?: number;
+  // Aborting this stops FFmpeg; the export then cleans up and fails with 'interrupted'.
+  signal?: AbortSignal | undefined;
 }
 
 export type ExportResult =
@@ -72,37 +77,73 @@ function chooseGraphOption(build: FfmpegBuild): { option: GraphFileOption } | Ex
   return exportFailure('ffmpeg_version_unreadable', sentence);
 }
 
-async function checkFont(fontPath: string, manifest: RenderManifest): Promise<ExportFailure | null> {
+// The caption font, then the fonts that slides are drawn with.
+async function checkFonts(captionFontPath: string, manifest: RenderManifest): Promise<ExportFailure | null> {
+  const captionProblem = await checkFont('caption', captionFontPath, manifest.font);
+  if (captionProblem !== null) {
+    return captionProblem;
+  }
+  for (const font of manifest.drawing_fonts ?? []) {
+    const problem = await checkFont('slide', join(DRAWING_FONT_FOLDER, font.file_name), font);
+    if (problem !== null) {
+      return problem;
+    }
+  }
+  return null;
+}
+
+async function checkFont(use: 'caption' | 'slide', fontPath: string, pinned: { file_name: string; sha256: string }): Promise<ExportFailure | null> {
   let actualSha256 = '';
   try {
     actualSha256 = createHash('sha256').update(await readFile(fontPath)).digest('hex');
   } catch {
     // An unreadable font is reported the same way as a different one.
   }
-  if (actualSha256 === manifest.font.sha256) {
+  if (actualSha256 === pinned.sha256) {
     return null;
   }
   const sentence =
-    `The caption font file ${fontPath} is not the one the manifest pins (sha256 ${manifest.font.sha256.slice(0, 12)}...); ` +
-    'restore packages/render/fonts/Inter-SemiBold.otf.';
+    `The ${use} font file ${fontPath} is not the one the manifest pins (sha256 ${pinned.sha256.slice(0, 12)}...); ` +
+    `restore packages/render/fonts/${pinned.file_name}.`;
   return exportFailure('font_mismatch', sentence);
 }
 
-// Each scene's picture by its real path, which must stay inside the job folder.
-async function resolvePictures(jobFolder: string, manifest: RenderManifest): Promise<{ paths: string[] } | ExportFailure> {
-  const realJobFolder = await realpath(jobFolder);
+// A file's sha256, read in pieces so that a huge file does not fill the memory.
+async function sha256OfFile(path: string): Promise<string> {
+  const hash = createHash('sha256');
+  for await (const chunk of createReadStream(path)) {
+    hash.update(chunk as Buffer);
+  }
+  return hash.digest('hex');
+}
+
+interface PictureProblem {
+  code: 'picture_missing' | 'picture_outside_job_folder' | 'picture_changed';
+  sentence: string;
+}
+
+// Each picture and logo by its real path, which must be a file inside the job folder and hold
+// exactly the bytes the manifest pins. FFmpeg is then given the real paths checked here.
+async function resolvePictures(jobFolder: string, manifest: RenderManifest): Promise<{ paths: string[] } | { problem: PictureProblem }> {
   const paths: string[] = [];
-  for (const scene of manifest.scenes) {
-    const picturePath = scene.picture.path;
-    const resolved = await resolveJobFile(realJobFolder, picturePath);
-    if (resolved === 'missing') {
-      return exportFailure('picture_missing', `The picture ${picturePath} for scene ${scene.id} is missing from the job folder.`);
+  // Scenes often share a picture; each file is read once.
+  const sha256ByPath = new Map<string, string>();
+  for (const picture of inputPictures(manifest)) {
+    const named = `The picture ${printableLine(picture.path, LONG_TEXT)} for ${picture.place}`;
+    const found = await findJobPicture(jobFolder, picture.path);
+    if (found.status === 'missing') {
+      return { problem: { code: 'picture_missing', sentence: `${named} is missing from the job folder.` } };
     }
-    if (resolved === 'outside') {
-      const sentence = `The picture ${picturePath} for scene ${scene.id} leads outside the job folder; refusing to read it.`;
-      return exportFailure('picture_outside_job_folder', sentence);
+    if (found.status === 'outside') {
+      return { problem: { code: 'picture_outside_job_folder', sentence: `${named} leads outside the job folder; refusing to read it.` } };
     }
-    paths.push(resolved.path);
+    const sha256 = sha256ByPath.get(found.realPath) ?? (await sha256OfFile(found.realPath));
+    sha256ByPath.set(found.realPath, sha256);
+    if (sha256 !== picture.sha256) {
+      const sentence = `${named} is not the one deck.json names (its sha256 is different); run ${picture.madeBy} again.`;
+      return { problem: { code: 'picture_changed', sentence } };
+    }
+    paths.push(found.realPath);
   }
   return { paths };
 }
@@ -128,6 +169,22 @@ async function resolveClips(jobFolder: string, manifest: RenderManifest): Promis
   return { paths };
 }
 
+// The sentence that says which picture cannot be used, or null when all can. The render command
+// asks this before it removes an earlier video. The export checks again, because a picture can
+// change between the two.
+export async function findPictureProblem(jobFolder: string, manifest: RenderManifest): Promise<string | null> {
+  try {
+    const pictures = await resolvePictures(jobFolder, manifest);
+    return 'problem' in pictures ? pictures.problem.sentence : null;
+  } catch (error) {
+    const problem = asFileSystemError(error);
+    if (problem === null) {
+      throw error;
+    }
+    return `The pictures in the job folder could not be read (${problem.code}).`;
+  }
+}
+
 // The first way the file differs from what the manifest asks for, or null when it matches.
 function describeMismatch(probe: VideoProbe, manifest: RenderManifest, size: { width: number; height: number }): string | null {
   const checks: [actual: string, expected: string][] = [
@@ -136,6 +193,7 @@ function describeMismatch(probe: VideoProbe, manifest: RenderManifest, size: { w
     [probe.pixelFormat, 'yuv420p'],
     [probe.frameRate, '30/1'],
     [`${probe.frames} frames`, `${manifest.total_frames} frames`],
+    [`the colour tags ${probe.colour}`, 'the colour tags tv bt709 bt709 bt709'],
   ];
   const mismatch = checks.find(([actual, expected]) => actual !== expected);
   if (mismatch === undefined) {
@@ -172,6 +230,7 @@ interface RunContext {
   workDir: string;
   partialPath: string;
   timeoutMs: number;
+  signal: AbortSignal | undefined;
 }
 
 // Writes the text and graph files, runs FFmpeg once, probes the result and renames it into place.
@@ -191,12 +250,12 @@ async function runAndKeep(context: RunContext, startedAt: number): Promise<Expor
     await writeFile(file.path, file.content);
   }
 
-  const run = await runNativeProgram(tools.ffmpeg, invocation.args, { timeoutMs: context.timeoutMs });
+  const run = await runNativeProgram(tools.ffmpeg, invocation.args, { timeoutMs: context.timeoutMs, signal: context.signal });
   if (run.outcome !== 'finished') {
     return ffmpegRunFailure(run);
   }
 
-  const probed = await probeVideo(partialPath, tools, probeTimeoutMs(request.manifest.total_frames));
+  const probed = await probeVideo(partialPath, tools, probeTimeoutMs(request.manifest.total_frames), context.signal);
   if (probed.status === 'failed') {
     return { status: 'failed', code: 'output_check_failed', message: `The exported video could not be checked (${probed.message}), so it was not kept.` };
   }
@@ -208,7 +267,7 @@ async function runAndKeep(context: RunContext, startedAt: number): Promise<Expor
   const audioTrack = request.manifest.audio_track;
   let audioProbe: AudioProbe | undefined;
   if (audioTrack !== undefined) {
-    const audioProbed = await probeAudio(partialPath, tools, probeTimeoutMs(request.manifest.total_frames));
+    const audioProbed = await probeAudio(partialPath, tools, probeTimeoutMs(request.manifest.total_frames), context.signal);
     if (audioProbed.status === 'failed') {
       return { status: 'failed', code: 'output_check_failed', message: `The exported video could not be checked (${audioProbed.message}), so it was not kept.` };
     }
@@ -261,7 +320,12 @@ export async function exportVideo(request: ExportRequest, options: ExportOptions
   // The steps clean up after themselves (their finally block runs first); a file-system error
   // that escapes them becomes one plain sentence instead of a stack trace.
   try {
-    return await checkAndExport(request, options);
+    const result = await checkAndExport(request, options);
+    // Whichever step the interruption stopped, it is the reason to report.
+    if (result.status === 'failed' && options.signal?.aborted === true) {
+      return exportFailure('interrupted', 'The export was interrupted.');
+    }
+    return result;
   } catch (error) {
     const problem = asFileSystemError(error);
     if (problem === null) {
@@ -287,8 +351,8 @@ function isPartialFileName(name: string, outputFileName: string): boolean {
   return /^[0-9a-f]{12}$/.test(randomPart);
 }
 
-// A render stopped with Ctrl-C ends before its cleanup runs, so its partial video can stay in
-// the job folder. Such files are ours by name, and the next export removes them first. (Two
+// A render that is killed outright (kill -9, a crash) ends before its cleanup runs, so its
+// partial video can stay in the job folder. Such files are ours by name, and the next export removes them first. (Two
 // renders of one folder at the same time are not supported: the later one would remove the
 // earlier one's partial file.) Only plain files are removed.
 async function removeLeftoverPartialFiles(jobFolder: string, outputFileName: string): Promise<void> {
@@ -305,7 +369,7 @@ async function checkAndExport(request: ExportRequest, options: ExportOptions): P
   const startedAt = performance.now();
   const tools: FfmpegTools = { ...DEFAULT_FFMPEG_TOOLS, ...options.tools };
 
-  const checked = await checkFfmpeg(tools, request.encoder.encoder, request.manifest.audio_track !== undefined);
+  const checked = await checkFfmpeg(tools, request.encoder.encoder, { withAudio: request.manifest.audio_track !== undefined, signal: options.signal });
   if (checked.status === 'failed') {
     return checked;
   }
@@ -313,13 +377,13 @@ async function checkAndExport(request: ExportRequest, options: ExportOptions): P
   if ('status' in graphOption) {
     return graphOption;
   }
-  const fontProblem = await checkFont(request.fontPath, request.manifest);
+  const fontProblem = await checkFonts(request.fontPath, request.manifest);
   if (fontProblem !== null) {
     return fontProblem;
   }
   const pictures = await resolvePictures(request.jobFolder, request.manifest);
-  if ('status' in pictures) {
-    return pictures;
+  if ('problem' in pictures) {
+    return exportFailure(pictures.problem.code, pictures.problem.sentence);
   }
   const clips = await resolveClips(request.jobFolder, request.manifest);
   if ('status' in clips) {
@@ -344,6 +408,7 @@ async function checkAndExport(request: ExportRequest, options: ExportOptions): P
       workDir,
       partialPath,
       timeoutMs: options.timeoutMs ?? exportTimeoutMs(request.manifest.total_frames),
+      signal: options.signal,
     };
     return await runAndKeep(context, startedAt);
   } finally {

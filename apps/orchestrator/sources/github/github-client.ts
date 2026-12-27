@@ -6,13 +6,15 @@
 // address found in a reply or a header is never requested, and no redirect is followed.
 import { OwnerNameSchema, RepositoryNameSchema } from '../../../../packages/contracts/src/repository-evidence.ts';
 import type { RepositoryName } from '../../../../packages/contracts/src/repository-evidence.ts';
-import { GitHubError, allowanceTooSmall, networkError, repositoryNotFound, requestTimedOut, tookTooLong, unexpectedReply } from './github-errors.ts';
+import { GitHubError, allowanceTooSmall, isRequestLimit, networkError, repositoryNotFound, requestTimedOut, tookTooLong, unexpectedReply } from './github-errors.ts';
 import { readBoundedText } from './read-body.ts';
 import { readAllowance, refusalForStatus } from './reply-status.ts';
 import type { RequestAllowance } from './reply-status.ts';
 
 const API_BASE = 'https://api.github.com';
 const MAX_REPLY_BYTES = 5_000_000;
+// Far more than GitHub's one-sentence refusals.
+const MAX_REFUSAL_BYTES = 20_000;
 
 export interface GitHubTimeLimits {
   requestTimeoutMs: number;
@@ -33,13 +35,31 @@ export interface GitHubClientOptions {
 export interface GitHubClient {
   repository: RepositoryName;
   // `path` follows /repos/<owner>/<name>. `notFound` is what a 404 means there; by default
-  // that the repository does not exist.
-  get(path: string, notFound?: GitHubError): Promise<unknown>;
+  // that the repository does not exist. A longer reply than `maxBytes` is refused.
+  get(path: string, notFound?: GitHubError, maxBytes?: number): Promise<unknown>;
   requestCount(): number;
-  // Throws when GitHub's last reply said fewer requests are left than are needed.
-  checkAllowance(requestsNeeded: number): void;
+  // Throws when GitHub's last reply said that fewer than `count` requests are left. Use it only
+  // for requests that will certainly be needed.
+  requireAllowance(count: number): void;
+  // The refusal by which GitHub said that its limit is reached, or null. After it no request is
+  // sent: every later one fails with the same refusal.
+  limitReached(): GitHubError | null;
   // Ends the requests in flight and refuses later ones: used once a collection has failed.
   stop(): void;
+}
+
+// Only a 403 needs its text to be understood; any other body is not read. A text that is too
+// long or breaks off counts as none, because the status alone is already a refusal.
+async function readRefusalText(response: Response): Promise<string> {
+  if (response.status !== 403) {
+    response.body?.cancel().catch(() => {});
+    return '';
+  }
+  try {
+    return await readBoundedText(response, MAX_REFUSAL_BYTES);
+  } catch {
+    return '';
+  }
 }
 
 export function createGitHubClient(options: GitHubClientOptions): GitHubClient {
@@ -65,20 +85,25 @@ export function createGitHubClient(options: GitHubClientOptions): GitHubClient {
   let requestCount = 0;
   // What GitHub's latest reply said is left; null until a reply has said so.
   let allowance: RequestAllowance | null = null;
+  let limitRefusal: GitHubError | null = null;
 
-  async function fetchText(url: string, signal: AbortSignal, notFound: GitHubError): Promise<string> {
+  async function fetchText(url: string, signal: AbortSignal, notFound: GitHubError, maxBytes: number): Promise<string> {
     const response = await sendRequest(url, { method: 'GET', headers, redirect: 'manual', signal });
     allowance = readAllowance(response.headers) ?? allowance;
     if (response.status !== 200) {
-      response.body?.cancel().catch(() => {});
-      throw refusalForStatus(response, { repository, hasToken, notFound });
+      const bodyText = await readRefusalText(response);
+      const refusal = refusalForStatus(response, { repository, hasToken, notFound, bodyText });
+      if (isRequestLimit(refusal)) {
+        limitRefusal ??= refusal;
+      }
+      throw refusal;
     }
-    return readBoundedText(response, MAX_REPLY_BYTES);
+    return readBoundedText(response, maxBytes);
   }
 
   // Runs one request under its time limit. The race makes the limit hold even while waiting
   // for something that ignores the abort signal.
-  async function fetchTextInTime(url: string, notFound: GitHubError): Promise<string> {
+  async function fetchTextInTime(url: string, notFound: GitHubError, maxBytes: number): Promise<string> {
     const timeLeftMs = deadline - performance.now();
     if (timeLeftMs <= 0) {
       throw tookTooLong(limits.totalTimeMs);
@@ -94,7 +119,7 @@ export function createGitHubClient(options: GitHubClientOptions): GitHubClient {
     inFlight.add(controller);
     requestCount += 1;
     try {
-      return await Promise.race([fetchText(url, controller.signal, notFound), aborted]);
+      return await Promise.race([fetchText(url, controller.signal, notFound, maxBytes), aborted]);
     } catch (error) {
       if (controller.signal.aborted) throw controller.signal.reason;
       if (error instanceof GitHubError) throw error;
@@ -109,11 +134,14 @@ export function createGitHubClient(options: GitHubClientOptions): GitHubClient {
   return {
     repository,
 
-    async get(path, notFound = repositoryNotFound(repository, hasToken)) {
+    async get(path, notFound = repositoryNotFound(repository, hasToken), maxBytes = MAX_REPLY_BYTES) {
       if (stopped) {
         throw networkError();
       }
-      const text = await fetchTextInTime(`${API_BASE}/repos/${owner}/${name}${path}`, notFound);
+      if (limitRefusal !== null) {
+        throw limitRefusal;
+      }
+      const text = await fetchTextInTime(`${API_BASE}/repos/${owner}/${name}${path}`, notFound, maxBytes);
       try {
         return JSON.parse(text) as unknown;
       } catch {
@@ -122,10 +150,11 @@ export function createGitHubClient(options: GitHubClientOptions): GitHubClient {
     },
 
     requestCount: () => requestCount,
+    limitReached: () => limitRefusal,
 
-    checkAllowance(requestsNeeded) {
-      if (allowance !== null && allowance.remaining < requestsNeeded) {
-        throw allowanceTooSmall(requestsNeeded, allowance.remaining, allowance.resetAt, hasToken);
+    requireAllowance(count) {
+      if (allowance !== null && allowance.remaining < count) {
+        throw allowanceTooSmall(count, allowance.remaining, allowance.resetAt, hasToken);
       }
     },
 

@@ -64,7 +64,7 @@ test('writes the evidence and a summary of what was delivered in what state', as
   // 1 for the repository, 2 pages, 4 for each merged pull request and 2 for each of the others.
   assert.equal(
     run.stdout,
-    'No token: reading the newest 11\n' +
+    'No token: reading the newest 8\n' +
       `Collected 6 pull requests from ${REPOSITORY}: 4 merged, 1 open, 1 closed without merging\n` +
       'Checks of the 4 merged ones that reached main: 1 passed, 0 passed only before merging, 1 failing, 1 pending, 1 with no checks\n' +
       'Made 23 requests to GitHub\n' +
@@ -94,6 +94,36 @@ test('counts merges that did not reach the default branch apart, and names their
   assert.ok(run.stdout.includes('\nMerged elsewhere, not known whether the merge commit is in main: 1, into "old"\n'), run.stdout);
 });
 
+test('goes on past a merge commit GitHub no longer has, and names the pull request', async () => {
+  const folder = join(scratch, 'gone');
+  const isGone = (path: string) => path.startsWith(`/commits/${commit('1')}/check-runs`);
+  const run = await collect(['github', REPOSITORY, '--out', folder], {}, (path) => (isGone(path) ? { status: 422 } : answer(path)));
+  assert.equal(run.exitCode, 0, run.stderr);
+  assert.match(run.stdout, /reached main: 0 passed, .* 1 with no checks, 1 not known\n/);
+  assert.ok(run.stdout.includes('\nChecks not known, because GitHub no longer has a commit of pull request 1\n'), run.stdout);
+  const evidence = parseRepositoryEvidence(JSON.parse(await readFile(join(folder, 'repository-evidence.json'), 'utf8')));
+  assert.deepEqual(evidence.pull_requests.map((each) => each.checks.merge_commit?.summary), ['unavailable', 'failed', 'pending', 'none', undefined, undefined]);
+});
+
+test('a run the request limit stops writes a part under another name and fails', async () => {
+  const folder = join(scratch, 'part');
+  await mkdir(folder);
+  await writeFile(join(folder, 'repository-evidence.json'), 'earlier');
+  let sentCount = 0;
+  const run = await collect(['github', REPOSITORY, '--out', folder], { GITHUB_TOKEN: TOKEN }, (path) => {
+    sentCount += 1;
+    return sentCount <= 21 ? answer(path) : { status: 403, headers: { 'x-ratelimit-remaining': '0' } };
+  });
+  const partPath = join(folder, 'repository-evidence.partial.json');
+  assert.equal(run.exitCode, 1);
+  assert.match(run.stdout, /^Collected 4 pull requests .*\nThis is only a part: 2 more pull requests could not be read; the file names them under not_read\n/);
+  assert.ok(run.stdout.endsWith(`Wrote ${partPath}\n`), run.stdout);
+  assert.match(run.stderr, /^GitHub's hourly request allowance is used up\. [^\n]+\n$/);
+  const evidence = parseRepositoryEvidence(JSON.parse(await readFile(partPath, 'utf8')));
+  assert.deepEqual([evidence.complete, evidence.incomplete_reason, evidence.not_read], [false, 'request_limit', [5, 6]]);
+  assert.equal(await readFile(join(folder, 'repository-evidence.json'), 'utf8'), 'earlier');
+});
+
 test('says so when only the newest were read: 30 with a token, and without one as many as always fit', async () => {
   const many = Array.from({ length: 31 }, (_, index) => pullRequestReply(index + 1));
   const run = await collect(['github', REPOSITORY, '--out', join(scratch, 'newest')], { GITHUB_TOKEN: TOKEN }, (path) => (path.startsWith('/pulls?') ? { json: many } : answer(path)));
@@ -103,7 +133,7 @@ test('says so when only the newest were read: 30 with a token, and without one a
     const argv = ['github', REPOSITORY, '--out', join(scratch, 'newest'), ...options];
     return (await collect(argv, {}, (path) => (path.startsWith('/pulls?') ? { json: many } : answer(path)))).stdout;
   };
-  assert.match(await withoutToken(), /^No token: reading the newest 11\nCollected 11 pull requests /);
+  assert.match(await withoutToken(), /^No token: reading the newest 8\nCollected 8 pull requests /);
   assert.ok(!(await withoutToken('--since', '2026-04-01')).includes('No token'));
 });
 

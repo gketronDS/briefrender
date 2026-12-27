@@ -16,6 +16,7 @@ const statusCases: [string, { status: number; headers?: Record<string, string> }
   ['403 with no allowance left', { status: 403, headers: usedUp }, 'allowance_used_up', /returns at 2026-04-01 14:05 UTC; ask for fewer/],
   ['429 with no allowance left', { status: 429, headers: { ...usedUp, 'x-ratelimit-reset': 'soon' } }, 'allowance_used_up', /within the hour/],
   ['403 with retry-after', { status: 403, headers: { 'retry-after': '60' } }, 'blocked_for_now', /in 60 seconds/],
+  ['403 with retry-after and nothing left', { status: 403, headers: { ...usedUp, 'retry-after': '60' } }, 'blocked_for_now', /in 60 seconds/],
   ['429 with an odd retry-after', { status: 429, headers: { 'retry-after': 'later' } }, 'blocked_for_now', /in a few minutes/],
   ['403', { status: 403 }, 'access_refused', /lack permission/],
   ['404', { status: 404 }, 'repository_not_found', /no repository example-org\/example-repo/],
@@ -23,6 +24,7 @@ const statusCases: [string, { status: number; headers?: Record<string, string> }
   ['302', { status: 302 }, 'repository_moved', /renamed or moved/],
   ['307', { status: 307 }, 'repository_moved', /renamed or moved/],
   ['502', { status: 502 }, 'github_unavailable', /HTTP 502/],
+  ['422', { status: 422 }, 'not_processed', /HTTP 422/],
   ['418', { status: 418 }, 'unexpected_status', /HTTP 418/],
 ];
 for (const [name, reply, code, sentence] of statusCases) {

@@ -8,6 +8,7 @@ import { parseVideoPlan } from '../../../packages/contracts/src/video-plan.ts';
 import type { CameraMove, VideoPlan } from '../../../packages/contracts/src/video-plan.ts';
 import { paddedBbox } from './assemble.ts';
 import { applyPlanEdits } from './plan-edits.ts';
+import { planFingerprint } from './plan-fingerprint.ts';
 import { pythonSum } from './python-text.ts';
 import { readInputDeck } from './testing/reference-runs.ts';
 
@@ -44,6 +45,14 @@ const fixtureUrl = new URL('../fixtures/reference/plan-edit-cases.json', import.
 const fixture = JSON.parse(await readFile(fixtureUrl, 'utf8')) as { plans: Record<string, unknown>; cases: EditCase[] };
 const deck = await readInputDeck('basic-shapes');
 
+// The reference has no `base_fingerprint`, so its recorded edits have none, and here an edit
+// without one is refused. Each case names the plan it was recorded on, so the replay adds that
+// plan's fingerprint and leaves the recorded file as it is.
+function applyRecordedEdit(plan: VideoPlan, { base_revision, ops }: RecordedEdit) {
+  const edits = { base_revision, base_fingerprint: planFingerprint(plan), ops };
+  return applyPlanEdits(plan, deck, edits, { reassemble: false });
+}
+
 // The recorded case holds only what changed, so the expected plan is the start plus that.
 // Three things differ from the reference on purpose, whatever the case:
 // - the reference leaves total_duration as it was when a scene's duration changes; here it is
@@ -70,12 +79,12 @@ for (const oneCase of fixture.cases) {
   test(`reference edit: ${oneCase.name}`, async () => {
     let start = parseVideoPlan(fixture.plans[oneCase.plan]);
     for (const earlier of oneCase.earlier_edits) {
-      const result = await applyPlanEdits(start, deck, earlier, { reassemble: false });
+      const result = await applyRecordedEdit(start, earlier);
       assert.equal(result.status, 'edited');
       start = result.plan;
     }
     const startCopy = structuredClone(start);
-    const result = await applyPlanEdits(start, deck, { base_revision: oneCase.base_revision, ops: oneCase.ops }, { reassemble: false });
+    const result = await applyRecordedEdit(start, oneCase);
     assert.deepEqual(start, startCopy, 'the input plan is not changed');
 
     const ownCode = INTENDED_DIFFERENCES.get(oneCase.name);
@@ -103,7 +112,7 @@ test('the reference leaves total_duration behind when a duration changes; this p
   assert.ok(oneCase?.outcome.status === 'edited');
   assert.ok(!('total_duration' in oneCase.outcome.changed_fields));
   const start = parseVideoPlan(fixture.plans[oneCase.plan]);
-  const result = await applyPlanEdits(start, deck, oneCase, { reassemble: false });
+  const result = await applyRecordedEdit(start, oneCase);
   assert.ok(result.status === 'edited');
   assert.notEqual(result.plan.total_duration, start.total_duration);
   assert.equal(result.plan.total_duration, pythonSum(result.plan.scenes.map((scene) => scene.duration)));

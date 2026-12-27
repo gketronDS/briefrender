@@ -105,7 +105,7 @@ function evidenceLines(summary: CheckSummary): string[] {
   const lines: string[] = [];
   if (differing.length > 0) {
     const elements = `${countOf(differing.length, 'element')} (${idList(differing)})`;
-    lines.push(`Evidence differs from deck.json: ${elements}. The check ran on evidence the deck does not contain; run the plan step again on this folder.`);
+    lines.push(`Evidence differs from deck.json: ${elements}. The check did not run on the evidence the deck holds; run the plan step again on this folder.`);
   }
   if (notCompared.length > 0) {
     const pronoun = notCompared.length === 1 ? 'it' : 'them';

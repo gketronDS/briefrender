@@ -246,6 +246,25 @@ test('deck text in a skip reason is printed with its control characters shown as
   });
 });
 
+// Padded to the width of the terminal, the text after the spaces would wrap onto a line of its own.
+test('runs of spaces in a skip reason are printed as one space', async () => {
+  await withTempDir(async (tempDir) => {
+    // Ordinary spaces, a no-break space, an ideographic space and a braille blank.
+    const padding = `${' '.repeat(120)}\u00a0\u3000\u2800 `;
+    const padded = await rezipWith(await readFixtureDeck('basic-shapes'), (name, data) => {
+      if (name !== 'ppt/slides/slide1.xml') {
+        return data;
+      }
+      return new TextDecoder().decode(data).replace('type="ctrTitle"', `type="x${padding}Skipped 0 shapes"`);
+    });
+    const deckPath = join(tempDir, 'padded.pptx');
+    await writeFile(deckPath, padded);
+    const run = await runCommand(['decompose', deckPath, '--out', join(tempDir, 'out'), '--skip-slide-images']);
+    assert.equal(run.exitCode, 0, run.stderr);
+    assert.equal(run.stdout.split('\n')[4], '  slide 1 shape 1: placeholder type "x Skipped 0 shapes" is not a placeholder type');
+  });
+});
+
 test('a slide-picture detail with control characters is printed as visible text on one line', async () => {
   await withTempDir(async (tempDir) => {
     // A stand-in soffice that fails with ESC and a newline in its error text,
@@ -295,7 +314,7 @@ test('usage errors exit 2 and print the usage line', async () => {
     assert.ok(unknownCommand.stderr.startsWith(USAGE_LINE), unknownCommand.stderr);
     // The usage text shows every command, in the order a user meets them.
     const commandNames = [...unknownCommand.stderr.matchAll(/npm run cli -- (\w+)/g)].map(([, name]) => name);
-    assert.deepEqual(commandNames, ['decompose', 'deck', 'collect', 'plan', 'edit', 'inspect', 'check', 'voice', 'render']);
+    assert.deepEqual(commandNames, ['decompose', 'brief', 'collect', 'plan', 'edit', 'inspect', 'check', 'voice', 'render']);
     assert.equal(unknownCommand.stderr.match(/Usage: /g)?.length, 1, unknownCommand.stderr);
 
     // An empty or blank --out (an unset shell variable, say) is bad usage too.
@@ -365,12 +384,12 @@ test('plan with no mode prints the usage and exits 2', async () => {
 
 // Each command answers with its own usage line, which also shows that its name reaches it.
 const COMMAND_USAGE_LINES = {
-  deck: 'Usage: npm run cli -- deck <brief.json> --out <deck.pptx> [--brand <brand.json>]',
+  brief: 'Usage: npm run cli -- brief <brief.json> --out <folder> [--brand <brand.json>]',
   collect: 'Usage: npm run cli -- collect github <owner>/<repo> --out <folder> [--since <date>] [--until <date>] [--pulls <n,n,...>] [--sizes]',
   edit: 'Usage: npm run cli -- edit <folder> --ops <file.json> [--reassemble]',
   inspect: 'Usage: npm run cli -- inspect <folder> [--json]',
   check: 'Usage: npm run cli -- check <folder> [--strict]',
-  voice: 'Usage: npm run cli -- voice <folder> --driver say|files|silence [--voice <name>]',
+  voice: 'Usage: npm run cli -- voice <folder> (--driver say|files|silence [--voice <name>] | --driver elevenlabs --voice <voice id> [--model <id>] [--confirm-cost <digest>])',
   render: 'Usage: npm run cli -- render <folder> [--size 1080p|720p] [--no-burned-captions] [--watermark <text>] [--no-voice]',
 };
 
@@ -415,4 +434,11 @@ test('decompose replaces deck.json whole and never writes it in place', async ()
     assert.deepEqual(await readWrittenDeck(deckJsonPath), await readReferenceDeckJson('basic-shapes'));
     assert.deepEqual((await readdir(tempDir)).sort(), ['assets', 'deck.json', 'earlier']);
   });
+});
+
+test('brief is a command of its own and is listed in the usage', async () => {
+  const run = await runCommand(['brief'], { PATH: process.env.PATH });
+  assert.deepEqual([run.exitCode, run.stderr], [2, 'Usage: npm run cli -- brief <brief.json> --out <folder> [--brand <brand.json>]\n']);
+  const general = await runCommand([], { PATH: process.env.PATH });
+  assert.ok(general.stderr.includes('npm run cli -- brief <brief.json> --out <folder>'), general.stderr);
 });

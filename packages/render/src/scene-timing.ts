@@ -18,12 +18,20 @@ export const AUDIO_TRACK: AudioTrack = {
   tail_frames: AUDIO_TAIL_FRAMES,
 };
 
+// When one word of the narration is spoken, in milliseconds from the start of the clip.
+export interface SpokenWord {
+  startMs: number;
+  endMs: number;
+}
+
 // One scene's narration clip, measured by the caller. The path is relative to the job folder.
 export interface SceneClip {
   path: string;
   sha256: string;
   // A whole number of milliseconds.
   durationMs: number;
+  // One for each word of the narration, when the voice reported them; captions follow them.
+  words?: readonly SpokenWord[];
 }
 
 export interface SceneTiming {

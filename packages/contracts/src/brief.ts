@@ -1,8 +1,8 @@
 // The Brief contract: facts with their sources, and the slides that use them.
-// An agent or a person writes it; the deck writer (apps/media-executor/src/deck-writer)
-// turns it into a .pptx. A brief may be hostile, so every object is strict, and every
+// An agent or a person writes it; the `brief` command turns it into a deck
+// (apps/media-executor/src/brief-deck). A brief may be hostile, so every object is strict, and every
 // string and list has a limit. Limits on what fits on a slide depend on the brand's font
-// and are checked by the deck writer, before anything is written.
+// and are checked when the deck is made, before anything is written.
 import { z } from 'zod';
 import { findInexactNumbers } from './exact-numbers.ts';
 import { codePointName, printableLine, quoted } from './printable-text.ts';
@@ -50,7 +50,7 @@ function text(maxLength: number, allowLineBreaks = false) {
     .string()
     .max(maxLength, `at most ${maxLength} characters are allowed`)
     .superRefine((value, context) => {
-      // The deck reader drops a shape whose text is only whitespace.
+      // A blank text would be an element with nothing to draw.
       if (value.trim() === '') {
         context.addIssue({ code: 'custom', message: 'must not be blank' });
       }

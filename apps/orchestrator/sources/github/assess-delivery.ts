@@ -10,6 +10,8 @@ export type DeliveryAssessment =
   | 'delivered_checks_failing'
   // Still running, or ended with a result this version does not know.
   | 'delivered_checks_pending'
+  // GitHub no longer has one of the commits, so its checks could not be read.
+  | 'delivered_checks_unavailable'
   | 'delivered_unchecked'
   // Merged into a branch that is not the default one, which does not contain the merge commit.
   | 'merged_elsewhere'
@@ -67,7 +69,7 @@ function assessMergedElsewhere(pullRequest: PullRequestEvidence, { defaultBranch
 
 interface CheckedCommit {
   checks: CommitChecks;
-  where: string;
+  where: typeof AT_MERGE | typeof BEFORE_MERGE;
 }
 
 // The commits whose checks count. A merge that made no commit of its own has the same checks
@@ -106,6 +108,13 @@ function describePassed(checks: CommitChecks, where: string): string {
     : `${passedCount} of its ${all} passed ${where} and the rest were skipped or gave no verdict`;
 }
 
+// 'the merged commit', for each commit whose checks could not be read, or null when all were.
+function describeUnavailable(commits: CheckedCommit[]): string | null {
+  const unavailable = commits.filter(({ checks }) => checks.summary === 'unavailable');
+  const names = unavailable.map(({ where }) => (where === AT_MERGE ? 'the merged commit' : 'the last commit before merging'));
+  return names.length === 0 ? null : names.join(' or ');
+}
+
 // Why a pass before the merge says nothing certain about the merged result.
 function describeNothingAtMerge(atMerge: CommitChecks | null): string {
   if (atMerge === null) {
@@ -116,7 +125,8 @@ function describeNothingAtMerge(atMerge: CommitChecks | null): string {
 }
 
 // For a change that reached the default branch. The order matters: a failure at either commit
-// outweighs everything, then an unfinished check, and only then does a pass count.
+// outweighs everything, then an unfinished check, then checks that could not be read, and only
+// then does a pass count.
 function assessDelivered(pullRequest: PullRequestEvidence, { collectedAt }: DeliveryContext): Delivery {
   const { merge_commit: atMerge, head_commit: atHead } = pullRequest.checks;
   const merged = `Merged${onDay(pullRequest.merged_at, collectedAt)}`;
@@ -132,6 +142,11 @@ function assessDelivered(pullRequest: PullRequestEvidence, { collectedAt }: Deli
   const unsettled = [unfinished, unrecognised].filter((part) => part !== null);
   if (unsettled.length > 0) {
     return { assessment: 'delivered_checks_pending', sentence: `${merged}, but ${unsettled.join(' and ')}.` };
+  }
+  const unavailable = describeUnavailable(commits);
+  if (unavailable !== null) {
+    const sentence = `${merged}, but GitHub no longer has ${unavailable}, so what its checks said is not known.`;
+    return { assessment: 'delivered_checks_unavailable', sentence };
   }
   if (atMerge?.summary === 'passed') {
     return { assessment: 'delivered_and_checked', sentence: `${merged}; ${describePassed(atMerge, AT_MERGE)}.` };

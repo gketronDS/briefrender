@@ -108,6 +108,15 @@ test('rejects pull requests that are repeated, out of order or too many', () => 
   rejected(Array.from({ length: MAX_PULL_REQUESTS + 1 }, (_, index) => index + 1));
 });
 
+test('checks that could not be read say why, and hold no runs', () => {
+  const unavailable = { summary: 'unavailable', unavailable_reason: 'commit_not_found' };
+  const withHead = (changes: object) => evidenceWith([{ ...mergedPullRequest(3), checks: headChecks(changes) }]);
+  assert.equal(parseRepositoryEvidence(withHead(unavailable)).pull_requests[0]?.checks.head_commit.unavailable_reason, 'commit_not_found');
+  for (const wrong of [{ summary: 'unavailable' }, { unavailable_reason: 'commit_not_found' }, { ...unavailable, runs: [{ name: 'a', outcome: 'success' }] }]) {
+    assert.throws(() => parseRepositoryEvidence(withHead(wrong)), /checks/);
+  }
+});
+
 test('rejects more checks in all than one file may hold', () => {
   const runs = Array.from({ length: 2_000 }, () => ({ name: 'test', outcome: 'success' }));
   const full = (number: number) => {
@@ -190,5 +199,27 @@ test('accepts ordinary branch names and rejects one that could change a request 
   }
   for (const name of ['', '/main', 'main/', 'a//b', 'a..b', '../x', 'a/./b', '.main', 'a?b', 'a#b', 'a%2fb', 'a b', 'main\n', 'x'.repeat(256)]) {
     assert.ok(!BranchNameSchema.safeParse(name).success, name);
+  }
+});
+
+test('a part names the pull requests that could not be read', () => {
+  const read = (changes: object) => parseRepositoryEvidence({ ...evidenceWith([mergedPullRequest(3)]), ...changes });
+  const part = { complete: false, incomplete_reason: 'request_limit', not_read: [5, 9] };
+  assert.deepEqual(read(part).not_read, [5, 9]);
+  assert.deepEqual(read({ ...part, selection: { kind: 'numbers', numbers: [3, 5, 9] } }).not_read, [5, 9]);
+  read({ ...part, selection: { kind: 'newest', count: 3 } });
+
+  const refused = [
+    { ...part, not_read: undefined },
+    { ...part, not_read: [] },
+    { ...part, not_read: [3] },
+    { ...part, not_read: [9, 5] },
+    { ...part, complete: true },
+    { ...part, complete: true, incomplete_reason: null },
+    { ...part, selection: { kind: 'numbers', numbers: [3, 5] } },
+    { ...part, selection: { kind: 'newest', count: 2 } },
+  ];
+  for (const changes of refused) {
+    assert.throws(() => read(changes), RepositoryEvidenceError, JSON.stringify(changes));
   }
 });

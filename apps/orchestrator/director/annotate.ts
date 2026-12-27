@@ -177,12 +177,22 @@ function annotateText(element: VisualElement): VisualElement {
 }
 
 // The whole output, verbatim, as one span with an empty locator (the pydantic default).
+// Not in the reference: the language that a brief's slide shows above its code gets a span too.
 function annotateCodeOutput(element: VisualElement): VisualElement {
   if (element.text === null) {
     return element;
   }
   const span: EvidenceSpan = { id: spanId(element.id, 'code_output', '0'), kind: 'code_output', text: element.text, locator: {} };
-  return { ...element, evidence: [span] };
+  if (element.code_language === undefined) {
+    return { ...element, evidence: [span] };
+  }
+  const languageSpan: EvidenceSpan = {
+    id: spanId(element.id, 'code_output', 'language'),
+    kind: 'code_output',
+    text: element.code_language,
+    locator: { part: 'language' },
+  };
+  return { ...element, evidence: [languageSpan, span] };
 }
 
 // ── Featurability ────────────────────────────────────────────────────────────

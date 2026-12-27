@@ -29,13 +29,13 @@ Use Node 22.18+ and run `npm ci`. Extract `preview.json` from [preview run 46117
 
 Run `npm run demo:scene -- /path/to/preview.json /path/to/results.json` and open <http://localhost:4173/scene#batch-replay>. Choose the proposal, the evidence request or the deliberate mismatch. Expand the details to inspect the stored request and trial IDs. Replay uses the downloaded replies and needs no API key.
 
-## Write a deck from a brief (optional first step)
+## Start from a brief (no deck needed)
 
 ```
-npm run cli -- deck <brief.json> --out <deck.pptx> [--brand <brand.json>]
+npm run cli -- brief <brief.json> --out <folder> [--brand <brand.json>]
 ```
 
-If you have no deck yet, write a brief instead: a JSON file of facts, each with its source, and the slides that use them. This command turns it into a branded `.pptx` for step 1, and writes `deck-facts.json` beside it. When that file is in the job folder, `plan` lets the narration cite the facts. It needs no key and no network. See [From a brief to a deck](docs/brief-to-deck.md).
+If you have no deck, write a brief instead: a JSON file of facts, each with its source, and the slides that use them. This command turns it into a job folder that `plan` and `render` read, in the place of `decompose`. No `.pptx` is made at any point: the slides are drawn when the video is rendered, and the narration can cite the facts. It needs no key and no network. See [From a brief to a video](docs/brief-to-deck.md).
 
 ## Collect what a GitHub repository delivered (optional)
 
@@ -49,7 +49,7 @@ This writes a repository's pull requests to `repository-evidence.json`, with the
 
 This turns a PowerPoint deck (`.pptx`) into a `deck.json` file that lists its slides and the pictures, charts, tables and text on them. Only `.pptx` files work for now.
 
-You need Node 22.18+ (run `npm ci` once). For the slide pictures you also need LibreOffice (the `soffice` program) and poppler (the `pdftoppm` program; the package is `poppler-utils` on Debian and Ubuntu, `poppler` on Homebrew). Without them the deck is still read, only the slide pictures are missing. This step was tested with LibreOffice 24.2 and pdftoppm 24.02.
+You need Node 22.18+ (run `npm ci` once). For the slide pictures you also need LibreOffice (the `soffice` program) and poppler (the `pdftoppm` program; the package is `poppler-utils` on Debian and Ubuntu, `poppler` on Homebrew). Without them the deck is still read, only the slide pictures are missing. This step was tested with LibreOffice 24.2 and pdftoppm 24.02. Temporary files go to the folder that `TMPDIR` names, so `/tmp` may be read-only; LibreOffice still needs `/tmp` or `/var/tmp` to be writable for a socket it makes at start. Fonts installed for one user are used too (on Linux: `~/.fonts`, `~/.local/share/fonts` and the settings in `~/.config/fontconfig`; a folder that those settings name with `~` is not found, because `~` is then the home folder made for the run).
 
 ```
 npm run cli -- decompose path/to/deck.pptx --out path/to/output-folder [--skip-slide-images]
@@ -78,7 +78,7 @@ The other shapes keep their ids (`el_<slide>_<shape number>`) and their order. T
 
 ### Only use it on decks you trust, for now
 
-Nothing named inside the deck reaches a command line, but LibreOffice opens the deck as it is. A deck's own content, such as a picture linked to a file instead of embedded, can make LibreOffice read local files from this machine into the slide pictures, and possibly reach the network. LibreOffice is started with links to outside content blocked and macros turned off, which narrows this but does not remove it. LibreOffice and pdftoppm get only `PATH` and a home folder of their own, not the environment the command was started with, so a key in that environment does not reach them. Text from the deck that the command prints (skip reasons, refusal messages) has its control characters shown as `\uXXXX`, so a deck cannot colour the terminal or add lines of its own. This step is not a sandbox; putting one around LibreOffice belongs to a later step.
+Nothing named inside the deck reaches a command line, but LibreOffice opens the deck as it is. A deck's own content, such as a picture linked to a file instead of embedded, can make LibreOffice read local files from this machine into the slide pictures, and possibly reach the network. LibreOffice is started with links to outside content blocked and macros turned off, which narrows this but does not remove it. LibreOffice and pdftoppm are started with only `PATH`, `TMPDIR` and a home folder of their own, not with the environment the command was started with, so a key in that environment is not handed to them. It is still not out of reach: they run as the same user, and on Linux such a program can normally read the environment of the command that started it from `/proc`. Do not have a key set when you run `decompose` on a deck you do not trust. Text from the deck that the command prints (skip reasons, refusal messages) has its control characters shown as `\uXXXX`, so a deck cannot colour the terminal or add lines of its own. A run of spaces in a skip reason is printed as one space, so that padding cannot push the rest onto a new line of the terminal. This step is not a sandbox; putting one around LibreOffice belongs to a later step.
 
 ### Checks
 
@@ -91,16 +91,20 @@ The tests need both `soffice` and `pdftoppm` installed: the slide-picture tests 
 
 [The fixture decks README](apps/media-executor/fixtures/decks/README.md) has three lists: the quirks of the earlier Python version that this step copies instead of fixing, the places where it differs from that version, and its known limits.
 
+If you have no deck yet, write a brief instead: a JSON file of facts and slides. The `brief` command makes `deck.json` from it, with no PowerPoint file. See [From a brief to a video](docs/brief-to-deck.md).
+
 ## Plan a video (pipeline step 2)
 
 This turns the `deck.json` that step 1 wrote into `plan.json`: the scenes of the video, each with its narration, duration and camera move. It asks Claude models for the outline and the narration, so a real run costs money. There is a free stand-in to try everything first, and every paid run must be previewed and then confirmed.
 
 ```
 npm run cli -- plan <folder> (--preview | --stand-in | --confirm-cost <digest>)
-    [--annotate-model <id>] [--outline-model <id>] [--narration-model <id>]
+    [--annotate-model <id>] [--outline-model <id>] [--narration-model <id>] [--no-tracking]
 ```
 
 `<folder>` is the folder step 1 wrote. The command reads `deck.json` from it and writes `plan.json`, `plan-cost.json`, `plan-cost-history.jsonl` (real runs only) and the reply cache `model-replies/` into it, so the plan's paths to the deck's pictures stay valid. The plan id is `plan_<deck id>`.
+
+Each run is tracked (models, tokens, cost, times; not the deck's text) on a [Langfuse](https://langfuse.com) server of your own, and nowhere else. Until you set one up, nothing is recorded. Turn it off with `--no-tracking` or `BRIEFRENDER_TRACKING=off`; see [docs/tracing-with-langfuse.md](docs/tracing-with-langfuse.md).
 
 ### The three modes
 
@@ -124,7 +128,6 @@ npm run cli -- plan path/to/output-folder --confirm-cost <digest from the previe
 
 A real run prints a line as each step finishes, the plan's scene count and length, where it wrote `plan.json`, and a cost table per stage with the total spent and the most that was approved.
 
-To trace planning runs to a Langfuse server you host yourself, see [Trace planning runs](docs/tracing-with-langfuse.md). Tracing is off by default.
 
 ### Which model each stage uses
 
@@ -221,9 +224,10 @@ It is a word-matching check ported from the older pipeline, and it does not comp
 
 ```
 npm run cli -- voice <folder> --driver say|files|silence [--voice <name>]
+npm run cli -- voice <folder> --driver elevenlabs --voice <voice id> [--model <id>] [--confirm-cost <digest>]
 ```
 
-This makes one audio file per scene with the `say` program of macOS, takes your own recordings (`files`), or writes silence to try the audio path. It records them in `voice.json`, and `render` then times the scenes from the audio and adds it to the video. It makes no network call and costs nothing. See [A voice for the video](docs/voice.md).
+This makes one audio file per scene with the `say` program of macOS, takes your own recordings (`files`), or writes silence to try the audio path. It records them in `voice.json`, and `render` then times the scenes from the audio and adds it to the video. Those three make no network call and cost nothing. `elevenlabs` makes the voice with ElevenLabs, which costs money: without `--confirm-cost` it only shows what would be sent and what it would cost, and the captions follow the words as they are spoken. See [A voice for the video](docs/voice.md).
 
 ## Render a video (pipeline step 3a)
 
@@ -245,22 +249,24 @@ It writes into the same folder, and never changes `deck.json`, `plan.json` or `v
 
 - `manifest.json`: everything the video shows, decided once in whole frames at 30 frames a second: each scene's first frame and frame count, its slide picture and where it sits in the frame, its camera segments (a start and an end view, in a straight line), and the caption cues with their exact line breaks and frames. The export reads only this file; the browser preview will read the same file through the same frame function.
 - `captions.vtt` and `captions.srt`: the same cues as sidecar files.
-- `video.mp4`: H.264, `yuv420p`, 30 frames a second, 1920x1080 (or 1280x720 with `--size 720p`), index at the front for web playback, with an AAC audio track when the folder has a `voice.json` (`--no-voice` leaves it out) and none otherwise. Made by exactly one FFmpeg run, then checked with ffprobe (frame count, size, rate, codec, pixel format) before it is kept.
+- `video.mp4`: H.264, `yuv420p`, bt709 colours in limited range (and tagged so), 30 frames a second, 1920x1080 (or 1280x720 with `--size 720p`), index at the front for web playback, with an AAC audio track when the folder has a `voice.json` (`--no-voice` leaves it out) and none otherwise. Made by exactly one FFmpeg run, then checked with ffprobe (frame count, size, rate, codec, pixel format, colour tags) before it is kept.
 - `render-report.json`: the FFmpeg version and build configuration, the encoder and its settings, frames, length, wall-clock time and file size.
 
 Captions are cut from each scene's narration: at most 2 lines a cue, at most 42 characters and 35 em (measured with the font) a line, breaks between words, and a line that ends a sentence ends its cue. A word too long for one line is cut at the line's limit and continues on the next line, with no hyphen. Cues share the scene's frames by word count and fill it exactly; a scene with no narration has no captions. Captions are burned into the picture by default, because a video may have no sound; `--no-burned-captions` keeps them in the sidecar files only. `--watermark <text>` draws the text in the bottom-right corner, in the bottom margin below the caption band, so the watermark never covers a caption.
 
+A slide made from a brief has no picture. FFmpeg draws it from the instructions in `manifest.json`, with the committed fonts.
+
 Captions and the watermark use one committed font, Inter SemiBold (SIL Open Font License; see `packages/render/fonts/README.md`). There is no fallback font: drawn text with a character Inter lacks (an emoji, CJK) is refused, naming the characters (the first 10, then how many more). With `--no-burned-captions` the narration is not drawn, so it is not checked.
 
-You need FFmpeg 6.1 or later (`ffmpeg` and `ffprobe` on PATH) built with `libx264` and the filters `scale`, `pad`, `setsar`, `format`, `split`, `perspective`, `loop`, `settb`, `setpts`, `concat`, `drawbox` and `drawtext` (`sudo apt-get install ffmpeg`, or `brew install ffmpeg`). Nothing else is used in its place: a missing tool, encoder or filter is reported by name. The tests that export video need FFmpeg too, and fail with a plain sentence when it is absent.
+You need FFmpeg 6.1 or later (`ffmpeg` and `ffprobe` on PATH) built with `libx264` and the filters `scale`, `pad`, `setsar`, `format`, `setparams`, `perspective`, `loop`, `settb`, `setpts`, `fps`, `trim`, `concat`, `drawbox`, `drawtext`, `color` and `overlay` (`sudo apt-get install ffmpeg`, or `brew install ffmpeg`). Nothing else is used in its place: a missing tool, encoder or filter, or an FFmpeg older than 6.1, is reported by name. The tests that export video need FFmpeg too, and fail with a plain sentence when it is absent.
 
-FFmpeg and ffprobe are started with `PATH` as their only environment variable, so a provider key set for the `plan` step never reaches a program that reads the slide pictures.
+FFmpeg and ffprobe are started with `PATH` as their only environment variable, so a provider key set for the `plan` step is not handed to a program that reads the slide pictures. On Linux a program run by the same user can still normally read it from `/proc` while the command runs, so this lowers the risk and does not remove it.
 
 ### Exit codes and refusals
 
-0 when the video was written, 1 when an input could not be read, the plan was refused, or the export failed, and 2 for bad usage.
+0 when the video was written, 1 when an input could not be read, the plan was refused, or the export failed, and 2 for bad usage. Ctrl-C (SIGINT), SIGTERM or a closed terminal (SIGHUP) stops FFmpeg, removes the temporary files and exits with 130, 143 or 129; the new manifest and caption files stay.
 
-A refused plan prints `Cannot render: <n> problem(s) found. Nothing was written.` and one line per problem: a scene with no usable duration, a slide with no picture (run `decompose` with LibreOffice installed), a picture path that is not inside the folder, a picture that is missing, not a PNG, or 0 pixels wide or high, a plan made from another deck, two scenes with the same id, characters the font cannot draw, a narration with more cues than its scene has frames, a watermark wider than its corner, or a video over the limits (60 scenes, 600 seconds, 1,000 camera segments). A failed export prints `Export failed: <reason>`, ending `No video was written.` (or `so it was not kept.` when the ffprobe check rejects the file); the new manifest and caption files stay, as they are correct without a video. A `video.mp4` and `render-report.json` from an earlier render are removed before the export starts, so after a failed export neither is left beside a manifest it does not match. A refused plan removes nothing.
+A refused plan prints `Cannot render: <n> problem(s) found. Nothing was written.` and one line per problem (the first 20, then how many more): a scene with no usable duration, a slide with no picture (run `decompose` with LibreOffice installed), a picture path that is not inside the folder or is a link out of it (the file is not read), a picture that is missing, not a PNG, 0 pixels wide or high, or changed since `decompose` (its sha256 is not the one in the deck; the brand's logo is checked the same way), a plan made from another deck, two scenes with the same id, characters the font cannot draw, a narration with more cues than its scene has frames, a watermark wider than its corner, or a video over the limits (60 scenes, 600 seconds, 1,000 camera segments). A failed export prints `Export failed: <reason>`, ending `No video was written.` (or `so it was not kept.` when the ffprobe check rejects the file); the new manifest and caption files stay, as they are correct without a video. A `video.mp4` and `render-report.json` from an earlier render are removed before the new manifest is put in place, so whatever fails, neither is left beside a manifest it does not match. A refused plan removes nothing.
 
 ### Known differences from the reference (step 3)
 
@@ -284,5 +290,7 @@ The Python reference is `aacc` `dev` at 6b93724.
 - libx264 is GPL, and codec patents are a separate open question. Which FFmpeg build and codec the hosted service uses is the owner's decision before deploy.
 - FFmpeg kerns when it draws but lines are broken by unkerned widths, so a drawn line is up to 3.4 % narrower than measured (on the safe side).
 - The camera relies on `perspective` counting frames from 1. The marker export test pins this, so a new FFmpeg version must pass that test before it is used. On FFmpeg 7 and later the filter graph file is passed with `-/filter_complex`; this was tested only on FFmpeg 6.1.1. Builds from git (`n7.1.1`, `N-…`, or a version with `git` in it) count as 7 or later, and an FFmpeg whose version cannot be read is refused by name rather than guessed.
+- Memory grows with the number of scenes, not with the camera steps: at 1080p FFmpeg peaks at 0.8 GB for a 3-minute video of 10 scenes and 100 camera steps, and at 3.0 GB for the most scenes allowed (60, with 960 steps), before captions.
 - Every drawn caption line is a filter, so long videos with many cues are slower: a 300 s video with 542 drawn lines took 94 s at 720p on 2 cores.
-- A render stopped with Ctrl-C can leave a `.video.mp4.<hex>.partial` file in the job folder, which the next render removes, and a temporary folder holding the filter graph and the narration text files in the system's temporary directory.
+- The picture seen through the caption band has the right brightness but almost no colour: FFmpeg 6.1's `drawbox` applies the band's opacity four times to the colour part of a `yuv420p` picture (measured: green 0,160,80 under the 75 % black band shows as gray 28,30,27 instead of 0,40,20).
+- A render that is killed outright (`kill -9`, a crash) can leave FFmpeg running, a `.video.mp4.<hex>.partial` file or files such as `manifest.json.<hex>.tmp` in the job folder, which the next render removes, and a temporary folder holding the filter graph and the narration text files in the system's temporary directory.

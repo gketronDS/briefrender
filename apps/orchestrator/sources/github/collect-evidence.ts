@@ -13,7 +13,7 @@ import type { Checks, RepositoryEvidence, RepositoryName } from '../../../../pac
 import { createEvidenceBudget } from './evidence-budget.ts';
 import type { EvidenceBudget } from './evidence-budget.ts';
 import type { GitHubClient } from './github-client.ts';
-import { defaultBranchUnusable, unexpectedReply } from './github-errors.ts';
+import { defaultBranchUnusable, isRequestLimit, unexpectedReply } from './github-errors.ts';
 import { listPullRequests } from './list-pull-requests.ts';
 import type { ListSelection } from './list-pull-requests.ts';
 import { mapWithLimit } from './map-with-limit.ts';
@@ -22,7 +22,7 @@ import { readChecks } from './read-checks.ts';
 import { readPullRequest } from './read-pull-request.ts';
 import type { PullRequestFacts } from './read-pull-request.ts';
 import { readReachedDefaultBranch } from './read-reach.ts';
-import { mostRequestsForNumbers, mostRequestsForPullRequest } from './request-cost.ts';
+import { leastRequestsForNumbers, leastRequestsForPullRequest } from './request-cost.ts';
 
 // Each pull request is read with one request at a time, so this is also the number of
 // requests in flight.
@@ -67,18 +67,50 @@ async function readState(client: GitHubClient, facts: PullRequestFacts, defaultB
   return collected;
 }
 
-interface Collected {
+interface PullRequestsRead {
   pullRequests: CollectedPullRequest[];
-  complete: boolean;
+  // The numbers of those the request limit kept from being read.
+  notRead: number[];
+}
+
+interface Collected extends PullRequestsRead {
+  // False when the repository has more than the newest that were asked for.
+  listComplete: boolean;
+}
+
+// Reads several pull requests at once. When GitHub's request limit is reached, those already
+// read whole are kept, and the others are named. Any other failure ends the collection.
+async function readEach<Item extends { number: number }>(
+  client: GitHubClient,
+  items: Item[],
+  readOne: (item: Item) => Promise<CollectedPullRequest>,
+): Promise<PullRequestsRead> {
+  const notRead: number[] = [];
+  const results = await mapWithLimit(items, PULL_REQUESTS_AT_ONCE, async (item) => {
+    try {
+      return await readOne(item);
+    } catch (error) {
+      if (!isRequestLimit(error)) throw error;
+      notRead.push(item.number);
+      return null;
+    }
+  });
+  const pullRequests = results.filter((result) => result !== null);
+  const limit = client.limitReached();
+  if (limit !== null && pullRequests.length === 0) {
+    // Nothing was read, so there is nothing to keep.
+    throw limit;
+  }
+  return { pullRequests, notRead: notRead.toSorted((first, second) => first - second) };
 }
 
 async function collectListed(client: GitHubClient, defaultBranch: string, selection: ListSelection, withSizes: boolean): Promise<Collected> {
   const { pullRequests: listed, complete } = await listPullRequests(client, selection);
-  const requestsNeeded = listed.reduce((sum, facts) => sum + mostRequestsForPullRequest(facts, defaultBranch, withSizes), 0);
-  client.checkAllowance(requestsNeeded);
+  const leastNeeded = listed.reduce((sum, facts) => sum + leastRequestsForPullRequest(facts, defaultBranch, withSizes), 0);
+  client.requireAllowance(leastNeeded);
 
   const budget = createEvidenceBudget();
-  const pullRequests = await mapWithLimit(listed, PULL_REQUESTS_AT_ONCE, async (facts) => {
+  const read = await readEach(client, listed, async (facts) => {
     const collected = await readState(client, facts, defaultBranch, budget);
     if (!withSizes) {
       return collected;
@@ -86,17 +118,26 @@ async function collectListed(client: GitHubClient, defaultBranch: string, select
     const { changed_files, additions, deletions } = await readPullRequest(client, facts.number);
     return { ...collected, changed_files, additions, deletions };
   });
-  return { pullRequests, complete };
+  return { ...read, listComplete: complete };
 }
 
 async function collectNumbers(client: GitHubClient, defaultBranch: string, numbers: number[]): Promise<Collected> {
-  client.checkAllowance(mostRequestsForNumbers(numbers.length));
+  client.requireAllowance(leastRequestsForNumbers(numbers.length));
   const budget = createEvidenceBudget();
-  const pullRequests = await mapWithLimit(numbers, PULL_REQUESTS_AT_ONCE, async (number) => {
+  const named = numbers.map((number) => ({ number }));
+  const read = await readEach(client, named, async ({ number }) => {
     const facts = await readPullRequest(client, number);
     return readState(client, facts, defaultBranch, budget);
   });
-  return { pullRequests, complete: true };
+  return { ...read, listComplete: true };
+}
+
+// The request limit comes first: then even the pull requests that were chosen are not all there.
+function whyIncomplete({ notRead, listComplete }: Collected): RepositoryEvidence['incomplete_reason'] {
+  if (notRead.length > 0) {
+    return 'request_limit';
+  }
+  return listComplete ? null : 'newest_limit';
 }
 
 export async function collectRepositoryEvidence(client: GitHubClient, request: EvidenceRequest): Promise<RepositoryEvidence> {
@@ -110,14 +151,16 @@ export async function collectRepositoryEvidence(client: GitHubClient, request: E
         ? await collectNumbers(client, default_branch, selection.numbers)
         : await collectListed(client, default_branch, selection, request.sizes);
 
+    const incompleteReason = whyIncomplete(collected);
     const byNumber = collected.pullRequests.toSorted((first, second) => first.number - second.number);
     const evidence = {
       schema_version: REPOSITORY_EVIDENCE_SCHEMA_VERSION,
       repository: { host: 'github.com', owner, name, default_branch },
       collected_at: collectedAt,
-      selection: selection.kind === 'numbers' ? { kind: 'numbers', numbers: byNumber.map((pullRequest) => pullRequest.number) } : selection,
-      complete: collected.complete,
-      incomplete_reason: collected.complete ? null : 'newest_limit',
+      selection: selection.kind === 'numbers' ? { kind: 'numbers', numbers: selection.numbers.toSorted((first, second) => first - second) } : selection,
+      complete: incompleteReason === null,
+      incomplete_reason: incompleteReason,
+      ...(collected.notRead.length > 0 ? { not_read: collected.notRead } : {}),
       pull_requests: byNumber.map((pullRequest) => ({
         // Built, not copied: the address in GitHub's reply could lead anywhere.
         id: pullRequestId({ owner, name }, pullRequest.number),

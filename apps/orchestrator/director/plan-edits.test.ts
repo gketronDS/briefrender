@@ -12,6 +12,7 @@ import { buildFocusOrder, paddedBbox } from './assemble.ts';
 import { elementEvidence, findDeckElement } from './deck-evidence.ts';
 import { applyPlanEdits } from './plan-edits.ts';
 import type { PlanEditResult } from './plan-edits.ts';
+import { planFingerprint } from './plan-fingerprint.ts';
 import { pythonSum } from './python-text.ts';
 import { REFERENCE_SCENARIOS, readInputDeck, readReferenceRun } from './testing/reference-runs.ts';
 
@@ -24,9 +25,14 @@ function replace(path: string, value: unknown) {
   return { op: 'replace', path, value };
 }
 
+// The two values that tie an edit to one plan.
+function baseOf(somePlan: VideoPlan) {
+  return { base_revision: somePlan.revision, base_fingerprint: planFingerprint(somePlan) };
+}
+
 async function edit(ops: unknown[], options: { reassemble?: boolean; plan?: VideoPlan; deck?: Deck } = {}): Promise<PlanEditResult> {
   const startPlan = options.plan ?? plan;
-  const edits = { base_revision: startPlan.revision, ops };
+  const edits = { ...baseOf(startPlan), ops };
   return applyPlanEdits(startPlan, options.deck ?? deck, edits, { reassemble: options.reassemble ?? false });
 }
 
@@ -144,7 +150,7 @@ test('the evidence worked out with no model is the evidence the reference record
       }
       // So every citation in a recorded plan is accepted as it stands.
       const sameRefs = recordedPlan.scenes.map((scene) => replace(`/scenes/${scene.id}/narration/evidence_refs`, scene.narration.evidence_refs));
-      const result = await applyPlanEdits(recordedPlan, inputDeck, { base_revision: 0, ops: sameRefs }, { reassemble: false });
+      const result = await applyPlanEdits(recordedPlan, inputDeck, { ...baseOf(recordedPlan), ops: sameRefs }, { reassemble: false });
       assert.deepEqual(editedPlan(result), { ...recordedPlan, revision: 1 });
     }
   }
@@ -264,12 +270,52 @@ test('a plan that does not fit the deck is refused before any op is read', async
 });
 
 test('ops of the wrong outer shape are refused', async () => {
-  for (const edits of [null, [], 'x', {}, { ops: [OUTLINE_OP] }, { base_revision: 0.5, ops: [OUTLINE_OP] }, { base_revision: 0, ops: {} }]) {
+  for (const edits of [null, [], 'x', {}, { ops: [OUTLINE_OP] }, { base_revision: 0.5, ops: [OUTLINE_OP] }, { base_revision: 0, ops: {} }, { ...baseOf(plan), base_fingerprint: 5, ops: [OUTLINE_OP] }]) {
     assert.deepEqual(issueCodes(await applyPlanEdits(plan, deck, edits, { reassemble: false })), ['edits_invalid'], JSON.stringify(edits));
   }
   for (const op of [null, 'x', []]) {
     assert.deepEqual(issueCodes(await edit([op])), ['op_invalid']);
   }
+});
+
+// Two plans made one after the other are both at revision 0 and share their scene ids.
+test('an edit made for another plan with the same revision is refused', async () => {
+  const [firstScene, ...otherScenes] = plan.scenes;
+  assert.ok(firstScene);
+  const newPlan = { ...plan, scenes: [{ ...firstScene, narration: { ...firstScene.narration, text: 'New words.' } }, ...otherScenes] };
+  const oldEdits = { ...baseOf(plan), ops: [OUTLINE_OP] };
+  const result = await applyPlanEdits(newPlan, deck, oldEdits, { reassemble: false });
+  assert.deepEqual(result, {
+    status: 'refused',
+    issues: [{
+      code: 'other_plan',
+      sceneId: null,
+      message: 'The ops were made for a plan with other content, although its revision was also 0; read the plan again and redo the edit.',
+    }],
+  });
+  assert.equal((await applyPlanEdits(plan, deck, oldEdits, { reassemble: false })).status, 'edited');
+});
+
+test('an edit that does not say which plan it was made for is refused', async () => {
+  const result = await applyPlanEdits(plan, deck, { base_revision: 0, ops: [OUTLINE_OP] }, { reassemble: false });
+  assert.deepEqual(result, {
+    status: 'refused',
+    issues: [{
+      code: 'fingerprint_missing',
+      sceneId: null,
+      message: 'The ops have no "base_fingerprint", so they may have been made for another plan; run inspect, check that the ops fit this plan, and add the value it prints.',
+    }],
+  });
+});
+
+test('an edit still fits after a check, and each edit names the plan the last one made', async () => {
+  const checkedPlan = { ...plan, fact_check: { passed: true, unsupported_claims: [], questions: [] } };
+  const first = editedPlan(await applyPlanEdits(checkedPlan, deck, { ...baseOf(plan), ops: [OUTLINE_OP] }, { reassemble: false }));
+  // What the command prints for the next edit is the fingerprint of the plan read back.
+  const readBack = parseVideoPlan(JSON.parse(JSON.stringify(first)));
+  assert.equal(planFingerprint(readBack), planFingerprint(first));
+  const old = await applyPlanEdits(readBack, deck, { ...baseOf(plan), ops: [OUTLINE_OP] }, { reassemble: false });
+  assert.deepEqual(issueCodes(old), ['stale_revision']);
 });
 
 test('500 ops are applied and 501 or 10,000 are refused', async () => {

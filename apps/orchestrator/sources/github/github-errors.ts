@@ -13,6 +13,8 @@ export type GitHubErrorCode =
   | 'repository_not_found'
   | 'pull_request_not_found'
   | 'commit_not_found'
+  | 'checks_not_visible'
+  | 'not_processed'
   | 'default_branch_unusable'
   | 'repository_moved'
   | 'github_unavailable'
@@ -36,6 +38,30 @@ export class GitHubError extends Error {
     this.name = 'GitHubError';
     this.code = code;
   }
+}
+
+// Failures of one question whose answer can be left open, after which it is "not known". A
+// comparison also lists changed files, so it can be too large or too slow for GitHub. Any
+// other failure (no allowance left, a rejected token, no network) would end the next request
+// too, so it ends the collection.
+const ABOUT_ONE_QUESTION: ReadonlySet<GitHubErrorCode> = new Set<GitHubErrorCode>([
+  'reply_too_large',
+  'request_timed_out',
+  'access_refused',
+  'commit_not_found',
+  'not_processed',
+  'github_unavailable',
+  'unexpected_status',
+  'unexpected_reply',
+]);
+
+export function isAboutOneQuestion(error: unknown): boolean {
+  return error instanceof GitHubError && ABOUT_ONE_QUESTION.has(error.code);
+}
+
+// GitHub answers no more requests for a while. What was read before is still good.
+export function isRequestLimit(error: unknown): error is GitHubError {
+  return error instanceof GitHubError && (error.code === 'allowance_used_up' || error.code === 'blocked_for_now');
 }
 
 function fullName(repository: RepositoryName): string {
@@ -76,7 +102,7 @@ export function allowanceUsedUp(resetAt: Date | null, hasToken: boolean): GitHub
 
 export function allowanceTooSmall(needed: number, remaining: number, resetAt: Date | null, hasToken: boolean): GitHubError {
   const until = resetAt === null ? 'this hour' : `until ${minuteInUtc(resetAt)}`;
-  const message = `The rest of this collection can need up to ${needed} requests, but GitHub allows only ${remaining} more ${until}; ${allowanceAdvice(hasToken)}.`;
+  const message = `This collection needs at least ${needed} more requests, but GitHub allows only ${remaining} ${until}; ${allowanceAdvice(hasToken)}.`;
   return new GitHubError('allowance_too_small', message);
 }
 
@@ -96,6 +122,17 @@ export function pullRequestNotFound(repository: RepositoryName, number: number):
 
 export function commitNotFound(repository: RepositoryName, commit: string): GitHubError {
   return new GitHubError('commit_not_found', `GitHub cannot find commit ${commit} of ${fullName(repository)}, so its state cannot be told.`);
+}
+
+// GitHub answers 404 for what a caller may not see, so this says nothing about the commit.
+export function checksNotVisible(repository: RepositoryName, commit: string): GitHubError {
+  const reason = 'this can mean that reading them needs a token with more permissions';
+  return new GitHubError('checks_not_visible', `GitHub does not show the checks of commit ${commit} of ${fullName(repository)} (HTTP 404); ${reason}.`);
+}
+
+// GitHub understood the request but cannot answer it, for example about a commit it does not have.
+export function notProcessed(): GitHubError {
+  return new GitHubError('not_processed', 'GitHub could not process the request (HTTP 422).');
 }
 
 export function repositoryMoved(repository: RepositoryName): GitHubError {

@@ -15,6 +15,7 @@ import type { TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { parseVideoPlan } from '../../../packages/contracts/src/video-plan.ts';
 import type { Scene, VideoPlan } from '../../../packages/contracts/src/video-plan.ts';
+import { planFingerprint } from '../../orchestrator/director/plan-fingerprint.ts';
 import { readInputDeck, readReferenceRun } from '../../orchestrator/director/testing/reference-runs.ts';
 import { readReferenceDeckJson } from '../../media-executor/src/testing/fixture-decks.ts';
 
@@ -69,7 +70,7 @@ test('a server that never answers costs one line and a short wait, not the run',
   const run = await runTracedPlan(t, (request) => request.resume());
 
   assert.equal(run.exitCode, 0, run.stderr);
-  assert.ok(run.stderr.startsWith(`The traces could not be sent to ${run.address} (`), run.stderr);
+  assert.ok(run.stderr.startsWith(`The trace of this run could not be sent to ${run.address} (`), run.stderr);
   assert.ok(run.stderr.endsWith('). The run itself is not affected.\n'), run.stderr);
   assert.equal(run.stderr.split('\n').length, 2, run.stderr);
   assert.match(run.stdout, /Wrote .*plan\.json/);
@@ -121,7 +122,7 @@ test('edit ends quietly with its own exit code when its reader closes early, and
   const { folder, plan } = await writeLongJob(t);
   const ops = plan.scenes.map((scene) => ({ op: 'replace', path: `/scenes/${scene.id}/duration`, value: 2 }));
   const opsPath = join(folder, 'ops.json');
-  await writeFile(opsPath, JSON.stringify({ base_revision: plan.revision, ops }));
+  await writeFile(opsPath, JSON.stringify({ base_revision: plan.revision, base_fingerprint: planFingerprint(plan), ops }));
   const run = await runIntoHead(t, ['edit', folder, '--ops', opsPath]);
 
   assert.match(run.stdout, /^Edited scn_0\\u200b.*: duration\n$/);
