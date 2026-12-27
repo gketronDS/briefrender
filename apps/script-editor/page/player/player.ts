@@ -17,6 +17,8 @@ import { makeWebSound } from './web-sound.ts';
 export interface Player {
   // Asks for the video again. Called whenever the plan or the audio may have changed.
   refresh(): void;
+  // Also when Play was pressed and nothing is heard yet.
+  pause(): void;
   showUnsavedText(hasUnsavedText: boolean): void;
 }
 
@@ -184,6 +186,7 @@ export function makePlayer(): Player {
 
   return {
     refresh: () => void refresh(),
+    pause: playback.pause,
     showUnsavedText: (hasUnsavedText) => void parts.unsavedNote.classList.toggle('is-shown', hasUnsavedText),
   };
 }

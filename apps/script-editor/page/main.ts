@@ -22,7 +22,7 @@ const conflict = findElement('conflict', HTMLElement);
 const leftoverText = makeLeftoverText(showButtons);
 const player = makePlayer();
 const teleprompter = makeTeleprompter(() => sceneList.toPractise());
-const sceneList = makeSceneList(showButtons, keepTextOfGoneScene, { openTeleprompter: teleprompter.open, useTake: putTakeInUse, stopUsingRecording });
+const sceneList = makeSceneList(showButtons, keepTextOfGoneScene, { openTeleprompter, useTake: putTakeInUse, stopUsingRecording });
 
 // The plan this page was loaded with or last saved. Its revision and fingerprint go back with a
 // save, so a plan that someone else changed is never written over unseen.
@@ -36,6 +36,13 @@ let isWorking = false;
 const BUTTONS_LEFT_ALONE = '#approve, #player button, dialog button, .open-prompter';
 
 const TEXT_WAS_MOVED = 'Some of your text is for a scene that is gone: it is at the top of the page.';
+
+// The teleprompter stops the page's audio elements itself, but the player's sound has no element. A
+// microphone would record it.
+function openTeleprompter(sceneId: string, opener: HTMLElement): void {
+  player.pause();
+  teleprompter.open(sceneId, opener);
+}
 
 // ── What the page shows ──────────────────────────────────────────────────────
 
