@@ -51,4 +51,8 @@ test('the place in words', () => {
   assert.equal(placeText(manifest, 0), 'Scene 1 of 2, 0:00 of 1:03');
   assert.equal(placeText(manifest, 375), 'Scene 2 of 2, 0:12 of 1:03');
   assert.equal(placeText(manifest, 1_899), 'Scene 2 of 2, 1:03 of 1:03');
+  // 5.97 seconds, which the rest of the page calls 6.0 s.
+  const almostSix = manifestOf({ a: 179 });
+  assert.equal(placeText(almostSix, 177), 'Scene 1 of 1, 0:05 of 0:06');
+  assert.equal(placeText(almostSix, 178), 'Scene 1 of 1, 0:06 of 0:06');
 });

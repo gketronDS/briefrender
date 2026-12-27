@@ -53,13 +53,14 @@ export function frameOfPlace(manifest: RenderManifest, place: Place): number {
   return scene.first_frame + Math.min(place.sceneFrame, scene.frame_count - 1);
 }
 
-function timeText(frames: number): string {
-  const seconds = Math.floor(frames / FPS);
+function timeText(seconds: number): string {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 }
 
-// 'Scene 2 of 7, 0:12 of 1:03'. The frame itself counts, so the last one is at the full length.
+// 'Scene 2 of 7, 0:12 of 1:03'. The last frame is at the full length.
 export function placeText(manifest: RenderManifest, frame: number): string {
   const scene = `Scene ${sceneIndexAt(manifest, frame) + 1} of ${manifest.scenes.length}`;
-  return `${scene}, ${timeText(frame + 1)} of ${timeText(manifest.total_frames)}`;
+  const totalSeconds = Math.round(manifest.total_frames / FPS);
+  const isLastFrame = frame === manifest.total_frames - 1;
+  return `${scene}, ${timeText(isLastFrame ? totalSeconds : Math.floor(frame / FPS))} of ${timeText(totalSeconds)}`;
 }
