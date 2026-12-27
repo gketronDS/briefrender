@@ -13,7 +13,7 @@ The evidence is the text that the plan step took from the deck: table cells, cha
 Every other key and value in `plan.json` is kept, also keys this version does not know, and `revision` stays the same. The file is written anew, not edited in place, so its text can differ:
 
 - Spacing and line breaks are laid out again.
-- A number can be spelled another way: `5.0` becomes `5` and `1E2` becomes `100`. A decimal keeps about 17 digits. A whole number too large to be kept exactly is refused, and the file is left as it was.
+- A number can be spelled another way: `5.0` becomes `5` and `1E2` becomes `100`. A decimal keeps about 17 digits. A whole number past 9,007,199,254,740,991 is refused, and the file is left as it was: some of those cannot be held exactly, and the command cannot tell which ones were rounded.
 - Keys that are whole numbers move to the front of their object. Of a key that appears twice, only the last value is kept.
 - If `plan.json` is a symbolic link, the link is replaced by a regular file. The file it pointed to keeps the old plan.
 - Bytes that are not valid UTF-8 become the replacement character `\ufffd`.

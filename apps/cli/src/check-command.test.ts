@@ -434,8 +434,8 @@ const REFUSALS: { name: string; plan: unknown; deck?: unknown; code: string; mes
   { name: 'text that is not JSON', plan: '{"id": \u001b[31m', code: 'file_invalid', message: /is not a video plan \(not valid JSON\)$/ },
   { name: 'NaN', plan: withNumber('NaN'), code: 'file_invalid', message: /\(not valid JSON\)$/ },
   { name: 'an infinite number', plan: withNumber('1e999'), code: 'file_invalid', message: /\(it holds a number that is too large\)$/ },
-  { name: 'a whole number too large to keep', plan: withNumber('12345678901234567890123'), code: 'file_invalid', message: /\(it holds the whole number 1\.2345678901234568e\+22, which is too large to be kept exactly\)$/ },
-  { name: 'a whole number just past the safe range', plan: withNumber('-9007199254740992'), code: 'file_invalid', message: /too large to be kept exactly\)$/ },
+  { name: 'a whole number too large to keep', plan: withNumber('12345678901234567890123'), code: 'file_invalid', message: /^Cannot read plan: .*plan\.json holds the whole number 1\.2345678901234568e\+22; past 9007199254740991, check cannot tell whether a whole number was read exactly, and writing it back could change its digits$/ },
+  { name: 'a whole number just past the safe range', plan: withNumber('-9007199254740992'), code: 'file_invalid', message: /holds the whole number -9007199254740992; past 9007199254740991, / },
   { name: 'extreme nesting', plan: `{"id":${DEEP_JSON}}`, code: 'file_invalid', message: /\(nested more than 100 levels deep\)$/ },
   // Without the limit, the schema would describe what is wrong with each of them.
   { name: 'more values than any real plan', plan: `{"scenes":[${'{},'.repeat(400_000)}{}]}`, code: 'file_invalid', message: /\(it holds more than 300000 values\)$/ },

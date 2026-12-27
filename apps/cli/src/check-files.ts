@@ -84,9 +84,12 @@ export async function readInputFile<T>(
   if (valueProblem !== null) {
     return invalid(valueProblem);
   }
-  const inexactInteger = options.willBeWrittenBack ? findInexactInteger(raw) : null;
-  if (inexactInteger !== null) {
-    return invalid(`it holds the whole number ${inexactInteger}, which is too large to be kept exactly`);
+  const unsafeInteger = options.willBeWrittenBack ? findUnsafeInteger(raw) : null;
+  if (unsafeInteger !== null) {
+    const message =
+      `Cannot read ${label}: ${path} holds the whole number ${unsafeInteger}; past ${Number.MAX_SAFE_INTEGER}, ` +
+      'check cannot tell whether a whole number was read exactly, and writing it back could change its digits';
+    return { issue: { code: 'file_invalid', message } };
   }
   try {
     return { text, raw, value: parse(raw) };
@@ -124,10 +127,11 @@ function findUnusableValue(raw: unknown): string | null {
   return null;
 }
 
-// The first whole number beyond 9,007,199,254,740,991, or null. JSON.parse rounds such a
-// number to the nearest one it can hold, so writing it back could change its last digits.
+// The first whole number beyond 9,007,199,254,740,991, or null. Some of these can be held
+// exactly (1e22, for one) and the others are rounded by JSON.parse, which does not say so. All
+// are refused, because writing a rounded one back would change its last digits.
 // Call it after findUnusableValue, which has bounded the nesting.
-function findInexactInteger(value: unknown): number | null {
+function findUnsafeInteger(value: unknown): number | null {
   if (typeof value === 'number') {
     return Number.isInteger(value) && !Number.isSafeInteger(value) ? value : null;
   }
@@ -135,7 +139,7 @@ function findInexactInteger(value: unknown): number | null {
     return null;
   }
   for (const member of Object.values(value)) {
-    const found = findInexactInteger(member);
+    const found = findUnsafeInteger(member);
     if (found !== null) {
       return found;
     }
