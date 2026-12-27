@@ -7,18 +7,16 @@ import { after, test } from 'node:test';
 import { createFreeStandInGateway } from '../director/free-stand-in.ts';
 import { startLangfuseRun } from '../gateway/langfuse-run.ts';
 import { createFolderStore } from './folder-store.ts';
-import { createSavingExporter } from './saving-exporter.ts';
+import { openTraceStore } from './store-location.ts';
+import { startFakeS3 } from './testing/fake-s3.ts';
 import { isTraceFileName } from './trace-store.ts';
 import type { TraceStore } from './trace-store.ts';
 
 const scratch = await mkdtemp(join(tmpdir(), 'briefrender-saving-exporter-test-'));
 after(() => rm(scratch, { recursive: true, force: true }));
 
-// As the plan command will do it: the store's address stands where the server's would, and
-// there are no keys, because nothing is sent to Langfuse from here.
 async function traceOneRequest(store: TraceStore): Promise<string | null> {
-  const settings = { baseUrl: store.address, publicKey: '', secretKey: '', includeContent: false };
-  const run = startLangfuseRun(settings, createSavingExporter(store));
+  const run = startLangfuseRun({ kind: 'save', store, includeContent: false });
   await run.traceGateway(createFreeStandInGateway()).sendText({ stage: 'annotate', label: 'el_1_2', model: 'claude-sonnet-5-5', maxTokens: 10, prompt: 'x' });
   return run.finish();
 }
@@ -39,11 +37,33 @@ test('a run is saved as OTLP JSON with its own times, and no server or key is ne
   assert.ok(before <= start && start <= end && end <= later);
 });
 
-test('a save that fails is reported by the line about lost records', async () => {
+test('a save that fails is reported with its reason in the line about lost records', async () => {
   const notAFolder = join(scratch, 'file');
   await writeFile(notAFolder, '');
   assert.equal(
     await traceOneRequest(createFolderStore(notAFolder)),
-    `The trace of this run could not be sent to ${notAFolder} (the batch could not be delivered). The run itself is not affected.`,
+    `The trace of this run could not be saved. Cannot write to the trace folder ${notAFolder} (EEXIST). The run itself is not affected.`,
+  );
+});
+
+test('an expired sign-in and a storage that is not there are told apart, without a key', async (t) => {
+  const credentialsFile = join(scratch, 'credentials');
+  await writeFile(credentialsFile, '[default]\naws_access_key_id = old-key\naws_secret_access_key = not-real\n');
+  for (const name of Object.keys(process.env).filter((variable) => variable.startsWith('AWS_'))) {
+    delete process.env[name];
+  }
+  Object.assign(process.env, { AWS_SHARED_CREDENTIALS_FILE: credentialsFile, AWS_CONFIG_FILE: join(scratch, 'config'), AWS_EC2_METADATA_DISABLED: 'true' });
+  const fake = await startFakeS3(t);
+  fake.expiredKeyIds.add('old-key');
+  const storeAt = (endpoint: string) =>
+    openTraceStore('s3://trace-bucket/traces', { BRIEFRENDER_TRACE_STORE_ENDPOINT: endpoint, BRIEFRENDER_TRACE_STORE_REGION: 'auto', BRIEFRENDER_TRACE_STORE_PATH_STYLE: '1' });
+
+  assert.equal(
+    await traceOneRequest(storeAt(fake.endpoint)),
+    `The trace of this run could not be saved. The sign-in for the trace storage s3://trace-bucket/traces/ at ${fake.endpoint} is missing or has expired; sign in again. The run itself is not affected.`,
+  );
+  assert.equal(
+    await traceOneRequest(storeAt('http://127.0.0.1:1')),
+    'The trace of this run could not be saved. The trace storage s3://trace-bucket/traces/ at http://127.0.0.1:1 could not be reached. The run itself is not affected.',
   );
 });

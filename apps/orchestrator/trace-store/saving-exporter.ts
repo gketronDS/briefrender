@@ -3,7 +3,7 @@
 // the start and end times in it are those of the run, however late it is loaded.
 import { JsonTraceSerializer } from '@opentelemetry/otlp-transformer';
 import type { ReadableSpan, SpanExporter } from '@opentelemetry/sdk-trace-node';
-import { MAX_TRACE_FILE_BYTES, newTraceFileName } from './trace-store.ts';
+import { MAX_TRACE_FILE_BYTES, TraceStoreError, newTraceFileName } from './trace-store.ts';
 import type { TraceStore } from './trace-store.ts';
 
 type ExportDone = Parameters<SpanExporter['export']>[1];
@@ -11,10 +11,10 @@ type ExportDone = Parameters<SpanExporter['export']>[1];
 async function saveBatch(store: TraceStore, spans: ReadableSpan[]): Promise<void> {
   const bytes = JsonTraceSerializer.serializeRequest(spans);
   if (bytes === undefined) {
-    throw new Error('The batch could not be written as JSON.');
+    throw new TraceStoreError('unavailable', 'Some records could not be written as JSON.');
   }
   if (bytes.byteLength > MAX_TRACE_FILE_BYTES) {
-    throw new Error('The batch is larger than the collector reads.');
+    throw new TraceStoreError('unavailable', 'Some records together are larger than the collector reads.');
   }
   await store.put(newTraceFileName(new Date()), bytes);
 }

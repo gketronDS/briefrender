@@ -58,6 +58,8 @@ async function readLangfuseSettings(env: TrackingCollectEnvironment['env']): Pro
     case 'off':
       return { refusal: 'Tracking is turned off, so no traces are collected.' };
     case 'not-set-up':
+    // The storage alone is enough for a run that saves its records, but not for loading them.
+    case 'save':
       return { refusal: 'No keys for Langfuse are set; set LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY to those of your project.' };
     case 'refused':
       // The hint is about a single plan run and means nothing here.
