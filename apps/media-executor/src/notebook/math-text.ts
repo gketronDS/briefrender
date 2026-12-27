@@ -36,6 +36,8 @@ const FRAME = /\\(?:begin|end)\{(?:equation|align|aligned|gather|gathered|split|
 const LINE_BREAK = /\\\\|\\newline(?![A-Za-z])/g;
 const SPACING = /\\[,;:!> ]|\\q?quad(?![A-Za-z])|\\hspace\*?\{[^{}]*\}|\\(?:tag|label)\*?\{[^{}]*\}|\\color\{[^{}]*\}|[&~]/g;
 const INDEPENDENT = /\\perp\s*\\perp(?![A-Za-z])/g;
+// LaTeX allows spaces around the sign: 'z _ {a}' is 'z_{a}'.
+const SPACED_SCRIPT = /(?<!\s)\s*([_^])\s*/g;
 // '10^65' means 10 to the power of 6, then a 5: without braces, one sign is raised.
 const SCRIPT_OF_ONE_SIGN = /([_^])([A-Za-z0-9])(?=[A-Za-z0-9])/g;
 const SCRIPT_OF_ONE_COMMAND = /([_^])(\\[A-Za-z]{1,30})(?=\\)/g;
@@ -62,6 +64,7 @@ export function plainMath(formula: string): string | null {
   // '\{' shows a brace, while '{' only groups; a sign that no text has holds its place.
   let text = formula.replace(/\\\{/g, '\ue002').replace(/\\\}/g, '\ue003');
   text = text.replace(LINE_BREAK, '; ').replace(FRAME, ' ').replace(SPACING, ' ').replace(SIZE_COMMAND, '').replace(INDEPENDENT, ' is independent of ');
+  text = text.replace(SPACED_SCRIPT, '$1');
   text = text.replace(SCRIPT_OF_ONE_SIGN, '$1$2 ').replace(SCRIPT_OF_ONE_COMMAND, '$1$2 ').replace(/\\([%$#_])/g, '$1');
   text = text.replace(/\\([A-Za-z]+)/g, (command, name: string) => asWord(SIGNS.get(name) ?? command));
 
@@ -100,7 +103,15 @@ function asWord(sign: string): string {
 }
 
 function asFraction(_match: string, above: string, below: string): string {
-  return ` ${inBrackets(above)}/${inBrackets(below)} `;
+  return ` ${inBrackets(above)}/${asDivisor(below)} `;
+}
+
+// One number, or one name with its index or its brackets. '1/2n' could be read as half of n.
+const PLAIN_DIVISOR = /^(?:\d[\d.]*|[\p{L}√]+(?:\([^()]*\))?)(?:[_^][\p{L}\d]+|[²³])*$/u;
+
+function asDivisor(below: string): string {
+  const text = tidied(below);
+  return PLAIN_DIVISOR.test(text) ? text : `(${text})`;
 }
 
 const CLOSING = '),.;:²³_^';
@@ -118,14 +129,16 @@ function tidied(text: string): string {
   return result.replace(/^[; ]+|[; ]+$/g, '');
 }
 
-// An index such as '2x' needs brackets too: 'e^2x' reads as e squared, times x.
+// Only an index that is one number, one word or one sign goes without brackets: 'e^2x' reads as e
+// squared, times x.
+const PLAIN_INDEX = /^(?:\d*|\p{L}+|.|\([^()]*\))$/u;
+
 export function asIndex(inner: string): string {
-  const text = inBrackets(inner);
-  const isOneNumberOrName = /^\d+$/.test(text) || !/\d/.test(text);
-  return isOneNumberOrName || text.startsWith('(') ? text : `(${text})`;
+  const text = tidied(inner);
+  return PLAIN_INDEX.test(text) ? text : `(${text})`;
 }
 
-// What a fraction or an index holds needs brackets once it is more than one name or number.
+// What a fraction holds needs brackets once it is more than one name or number.
 function inBrackets(inner: string): string {
   const text = tidied(inner);
   return /[\s+\-−*/=,]/.test(text) ? `(${text})` : text;
