@@ -49,6 +49,24 @@ test('the inputs are the scene pictures, then the logo once, however many scenes
   assert.ok(graph.includes('[d2];[1:v]scale=128:36:flags=bicubic,format=rgba[l2];[d2][l2]overlay='), graph);
 });
 
+test('the audio clips come after the scene pictures and the logo', () => {
+  const manifest = threeScenes();
+  const [drawn, pictured] = manifest.scenes;
+  assert.ok(drawn !== undefined && pictured !== undefined);
+  drawn.audio = { path: 'voice/scn_01.wav', sha256: 'e'.repeat(64), duration_ms: 800 };
+  pictured.audio = { path: 'voice/scn_02.mp3', sha256: 'f'.repeat(64), duration_ms: 800 };
+  manifest.audio_track = { codec: 'aac', sample_rate_hz: 48_000, channels: 1, bitrate_kbps: 192, tail_frames: 6 };
+  const plan = lowerManifest(manifest, SIZE);
+  const clipPaths = (plan.audio?.clips ?? []).map((clip) => clip.path);
+  const paths = { picturePaths: plan.picturePaths, clipPaths, fontPath: '/f.otf', textDir: '/t', graphPath: '/g', outputPath: '/o' };
+  const { args, filterGraph } = buildFfmpegInvocation(plan, paths);
+  const inputs = args.filter((_, index) => args[index - 1] === '-i');
+  assert.deepEqual(inputs, ['file:assets/b.png', 'file:assets/logo.png', 'file:voice/scn_01.wav', 'file:voice/scn_02.mp3']);
+  // Per scene: a clip's input, or silence for the third.
+  const audioSources = [...filterGraph.matchAll(/;(\[\d+:a:0\]|anullsrc)[^;]*(\[a\d+\])/g)].map((match) => [match[1], match[2]]);
+  assert.deepEqual(audioSources, [['[2:a:0]', '[a0]'], ['[3:a:0]', '[a1]'], ['anullsrc', '[a2]']]);
+});
+
 test('texts go to files, never into the graph', () => {
   const plan = lowerManifest(drawnRenderManifest(), SIZE);
   const paths = { picturePaths: [], fontPath: '/f.otf', textDir: '/t', graphPath: '/g', outputPath: '/o' };
