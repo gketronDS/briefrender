@@ -785,6 +785,7 @@ test('a traced real run writes the same plan, and its cached rerun is traced too
       assert.equal(untracedExit, 0);
 
       const cachedReplies: unknown[][] = [];
+      const runsSeen = new Set<string>();
       for (let attempt = 0; attempt < 2; attempt += 1) {
         const traceExporter = new MemoryTraceExporter();
         const captured = captureIo();
@@ -794,10 +795,15 @@ test('a traced real run writes the same plan, and its cached rerun is traced too
         assert.ok(captured.stdout().startsWith(TRACING_LINE), captured.stdout());
         assert.equal(await flushTracing(), null);
         const requests = traceExporter.getFinishedSpans().filter((span) => 'briefrender.stage' in span.attributes);
+        for (const { attributes } of traceExporter.getFinishedSpans()) {
+          runsSeen.add(`${attributes['langfuse.environment']} ${attributes['session.id']}`);
+        }
         cachedReplies.push(requests.map((span) => span.attributes['briefrender.from_cache']));
         assert.ok(!JSON.stringify(requests.map((span) => span.attributes)).includes(TEST_KEY));
       }
 
+      const { session_id: sessionId } = JSON.parse(await readFile(join(folder, 'trace-session.json'), 'utf8')) as { session_id: string };
+      assert.deepEqual([...runsSeen], [`paid ${sessionId}`]);
       assert.deepEqual(cachedReplies, [Array(11).fill(false), Array(11).fill(true)]);
       assert.deepEqual(await readFile(join(folder, 'plan.json')), await readFile(join(untracedFolder, 'plan.json')));
     });
@@ -860,6 +866,7 @@ test('--preview is not traced', async () => {
     assert.ok(!captured.stdout().includes('Tracing'), captured.stdout());
     await flushTracing();
     assert.deepEqual(traceExporter.getFinishedSpans(), []);
+    assert.ok(!existsSync(join(folder, 'trace-session.json')));
   });
 });
 

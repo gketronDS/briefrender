@@ -8,7 +8,7 @@
 // The Langfuse libraries are loaded only when a traced run starts, so an untraced command
 // neither runs their code nor waits for them to load.
 import type { SpanExporter } from '@opentelemetry/sdk-trace-node';
-import type { LangfuseRun, RunTracing } from './langfuse-run.ts';
+import type { LangfuseRun, RunFacts, RunTracing } from './langfuse-run.ts';
 
 type Environment = Readonly<Record<string, string | undefined>>;
 
@@ -173,7 +173,11 @@ let activeRun: LangfuseRun | null = null;
 // Starts tracing one run as readTracingSettings decided, or returns null when tracking is turned
 // off or not set up. Tests pass an exporter that keeps the spans in memory; without one they are
 // sent to the server in the settings.
-export async function startTracing(decision: TracingDecision, exporter?: SpanExporter): Promise<RunTracing | null> {
+export async function startTracing(
+  decision: TracingDecision,
+  exporter?: SpanExporter,
+  runFacts?: RunFacts,
+): Promise<RunTracing | null> {
   if (decision.kind === 'off' || decision.kind === 'not-set-up') {
     return null;
   }
@@ -183,7 +187,7 @@ export async function startTracing(decision: TracingDecision, exporter?: SpanExp
   }
   await flushTracing();
   const { startLangfuseRun } = await import('./langfuse-run.ts');
-  activeRun = startLangfuseRun(decision.settings, exporter);
+  activeRun = startLangfuseRun(decision.settings, exporter, runFacts);
   return activeRun;
 }
 

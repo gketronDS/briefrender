@@ -1,0 +1,37 @@
+// The id that groups the traces of one output folder's runs, kept in a small file in that
+// folder. It is random, so it says nothing about the deck, the folder or the person.
+import { randomUUID } from 'node:crypto';
+import { join } from 'node:path';
+import * as z from 'zod';
+import { writeFileAtomically } from '../../media-executor/src/job-files.ts';
+import { readFileSafely } from '../../media-executor/src/brief-deck/safe-file.ts';
+
+export const TRACE_SESSION_FILE = 'trace-session.json';
+
+// The file this program writes has about 60 bytes.
+const MAX_SESSION_FILE_BYTES = 1_000;
+
+// Version 4 is the random kind. Whatever else the file says is never sent.
+const TraceSessionSchema = z.object({ session_id: z.uuidv4() });
+
+// The folder's session id, made on first use. Call it only for a run that is really traced,
+// and while holding the plan lock, so that two runs cannot each make one. It never fails: a
+// file that cannot be used is left as it is, and this run gets an id of its own.
+export async function traceSessionId(folder: string): Promise<string> {
+  const path = join(folder, TRACE_SESSION_FILE);
+  const freshId = randomUUID();
+  try {
+    const reading = await readFileSafely(path, { maxBytes: MAX_SESSION_FILE_BYTES, refuseSymlink: true });
+    if (reading.status === 'read') {
+      const content: unknown = JSON.parse(new TextDecoder().decode(reading.bytes));
+      return TraceSessionSchema.parse(content).session_id;
+    }
+    const isMissing = typeof reading.reason === 'object' && reading.reason.errorCode === 'ENOENT';
+    if (isMissing) {
+      await writeFileAtomically(path, `${JSON.stringify({ session_id: freshId })}\n`);
+    }
+  } catch {
+    // Damaged or not writable. A trace that is not grouped is no reason to stop the run.
+  }
+  return freshId;
+}
