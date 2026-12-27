@@ -99,3 +99,102 @@ test('the old wording in a scene that is not reached is listed, not changed', ()
   assert.deepEqual(affected.map((scene) => scene.sceneId), ['scn_02']);
   assert.deepEqual(stale, [{ name: 'The narration of scn_04', text: 'As the 318 tests show, a retry helps.', reason: 'it still says "318"' }]);
 });
+
+// ── Old values must not stay without a word ──────────────────────────────────
+
+test('a slide that changes other words but keeps the old value is an issue; one that shows both values is not', () => {
+  const withPoint = (text: string) => changedBrief((brief) => {
+    setFirstPoint(brief, text);
+    Object.assign(brief.facts[0] ?? {}, { value: 324 });
+  });
+  assert.deepEqual(assess(withPoint('All 318 payment tests pass')).outdated.map((issue) => issue.code), ['slide_out_of_date']);
+  assert.deepEqual(assess(withPoint('324 tests pass, up from 318')).outdated, []);
+});
+
+test('a fact that got a new id is still compared with the slide', () => {
+  const renamed = changedBrief((brief) => {
+    Object.assign(brief.facts[0] ?? {}, { id: 'f_tests_v2', value: 324 });
+    const slide = brief.slides[1];
+    if (slide?.kind === 'points') Object.assign(slide.points[0] ?? {}, { fact_ids: ['f_tests_v2'] });
+  });
+  assert.deepEqual(assess(renamed).outdated.map((issue) => issue.code), ['slide_out_of_date']);
+});
+
+test('other facts behind the same words put the words at risk', () => {
+  const recited = changedBrief((brief) => {
+    const slide = brief.slides[1];
+    if (slide?.kind === 'points') Object.assign(slide.points[0] ?? {}, { fact_ids: ['f_review'] });
+  });
+  const { affected, stale } = assess(recited);
+  assert.deepEqual(affected, [{ sceneId: 'scn_02', wordsAtRisk: true, proposedText: null }]);
+  assert.equal(stale[0]?.reason, 'it has other facts behind it now, but its words did not change');
+});
+
+test('the old value is found in any scene, however the slide was reworded or the number is written', () => {
+  const reworded = changedBrief((brief) => {
+    setFirstPoint(brief, 'On main, 324 checks now succeed');
+    Object.assign(brief.facts[0] ?? {}, { value: 324 });
+  });
+  assert.deepEqual(assess(reworded, planWith('scn_01', 'This week 318 tests pass.')).stale.map((entry) => entry.name), ['The narration of scn_01']);
+  assert.deepEqual(assess(newChart, planWith('scn_01', 'Lookup now takes 95ms.')).stale.map((entry) => entry.name), ['The narration of scn_01']);
+});
+
+test('a scene that cites the changed point of another slide is reached', () => {
+  const { affected } = assess(newCount, planWith('scn_01', 'Hundreds of tests pass.', ['el_2_2:text:0']));
+  assert.deepEqual(affected.map(({ sceneId, wordsAtRisk }) => [sceneId, wordsAtRisk]), [['scn_01', true], ['scn_02', true]]);
+});
+
+test('there is no proposal when the old number would stay in another sentence', () => {
+  const reworded = changedBrief((brief) => setFirstPoint(brief, 'All 324 checkout tests now pass'));
+  const plan = planWith('scn_02', 'All 318 checkout tests pass. Those 318 took a week.');
+  assert.equal(assess(reworded, plan).affected[0]?.proposedText, null);
+});
+
+// Slide 2, point 1 and its fact, changed together.
+function reviewBrief(statement: string, text: string, value?: string | number): (brief: Brief) => void {
+  return (brief) => {
+    setFirstPoint(brief, text);
+    Object.assign(brief.facts[0] ?? {}, { statement, value });
+  };
+}
+
+function staleScene1(change: { before: (brief: Brief) => void; after: (brief: Brief) => void }, narration: string): string[] {
+  const [briefBefore, briefAfter] = [changedBrief(change.before), changedBrief(change.after)];
+  const update = updateDeck(deckOf(briefBefore), deckOf(briefAfter));
+  assert.ok(update.status === 'updated');
+  const facts = { factsBefore: briefBefore.facts, factsAfter: briefAfter.facts };
+  const touched = findTouchedElements({ deckBefore: deckOf(briefBefore), deckAfter: update.deck, ...facts });
+  const plan = planWith('scn_01', narration, []);
+  const stale = findPossiblyStale({ plan, deck: update.deck, touched, ...facts, rewrittenIds: new Set(['scn_02']) });
+  return stale.filter((entry) => entry.name.includes('scn_01')).map((entry) => entry.reason);
+}
+
+test('old wording is found in another scene also when it is short, reworded or still said elsewhere', () => {
+  const short = { before: reviewBrief('Refunds launch.', 'Refunds launch in May', 'May'), after: reviewBrief('Refunds launch.', 'Refunds launch in June', 'June') };
+  assert.deepEqual(staleScene1(short, 'We launch refunds in May.'), ['it still says "May"']);
+  const reworded = { before: reviewBrief('Review is on Tuesday.', 'Review: Tuesday'), after: reviewBrief('Review is on Friday.', 'Friday is the day') };
+  assert.deepEqual(staleScene1(reworded, 'Refunds get reviewed on Tuesday.'), ['it still says "Tuesday"']);
+  const upFrom = { before: reviewBrief('318 pass.', '318 pass', 318), after: reviewBrief('324 pass, up from 318.', '324 pass, up from 318', 324) };
+  assert.deepEqual(staleScene1(upFrom, 'This week 318 tests pass.'), ['it still says "318"']);
+});
+
+test('a number that stands only in the source is searched too', () => {
+  const withPassed = (passed: number) => (brief: Brief) => {
+    Object.assign(brief.facts[0] ?? {}, { value: undefined, source: { kind: 'test_run', command: 'npm test', passed, failed: 0, commit: 'abcdef1' } });
+  };
+  assert.deepEqual(staleScene1({ before: withPassed(318), after: withPassed(324) }, 'This week 318 tests pass.'), ['it still says "318"']);
+});
+
+test('when two facts exchange their values, the corrected slides are not listed', () => {
+  const values = (first: number, second: number) => changedBrief((brief) => {
+    Object.assign(brief.facts[0] ?? {}, { value: first });
+    Object.assign(brief.facts[2] ?? {}, { value: second });
+    brief.slides[1] = { kind: 'points', heading: 'Counts', points: [{ text: `${first} tests`, fact_ids: ['f_tests'] }, { text: `${second} refunds`, fact_ids: ['f_review'] }] };
+  });
+  const [old, corrected] = [values(10, 20), values(20, 10)];
+  const update = updateDeck(deckOf(old), deckOf(corrected));
+  assert.ok(update.status === 'updated');
+  const facts = { factsBefore: old.facts, factsAfter: corrected.facts };
+  const touched = findTouchedElements({ deckBefore: deckOf(old), deckAfter: update.deck, ...facts });
+  assert.deepEqual(findPossiblyStale({ plan: planBefore, deck: update.deck, touched, ...facts, rewrittenIds: new Set(['scn_02']) }), []);
+});
