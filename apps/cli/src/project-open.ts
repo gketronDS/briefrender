@@ -1,0 +1,137 @@
+// Writes a saved project into a new folder that every other command can work on. The folder is
+// filled under another name first and renamed when it is complete, so nobody finds half of it.
+import { randomBytes } from 'node:crypto';
+import { chmod, mkdir, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { dirname, join, resolve } from 'node:path';
+import { quoted } from '../../../packages/contracts/src/printable-text.ts';
+import { isSafeRelativePath } from '../../../packages/contracts/src/safe-path.ts';
+import { ObjectStoreError } from '../../../packages/server/src/ports.ts';
+import type { ObjectStore, Principal } from '../../../packages/server/src/ports.ts';
+import { openProject } from '../../../packages/server/src/projects/open-project.ts';
+import type { OpenedProject } from '../../../packages/server/src/projects/open-project.ts';
+import type { ProjectServices } from '../../../packages/server/src/projects/project-services.ts';
+import type { VersionRef } from '../../../packages/server/src/projects/version-ref.ts';
+import { fileSystemError } from './plan-files.ts';
+import { writeProjectLink } from './project-link.ts';
+import { refusalForError, refused } from './project-refusal.ts';
+import type { Refused } from './project-refusal.ts';
+import { originalState } from './unstored-files.ts';
+import type { OriginalState } from './unstored-files.ts';
+
+export interface OpenedFolder {
+  status: 'opened';
+  name: string;
+  version: VersionRef;
+  headVersion: number;
+  original: OriginalState;
+}
+
+// Takes no plan lock: the folder is new, and the rename at the end fails when anything has
+// appeared in its place.
+export async function openIntoFolder(
+  services: ProjectServices, principal: Principal, input: { projectId: string; versionNumber?: number; folder: string },
+): Promise<OpenedFolder | Refused> {
+  const { projectId, versionNumber, folder } = input;
+  try {
+    const place = await reportingFileErrors(folder, () => findPlace(folder));
+    if ('status' in place) {
+      return place;
+    }
+    const opened = await openProject(services, principal, { projectId, versionNumber });
+    if (opened.status === 'refused') {
+      return opened;
+    }
+    const { project } = opened;
+    const refusal = await reportingFileErrors(folder, () => fillPlace(services.objects, project, place));
+    if (refusal !== null) {
+      return refusal;
+    }
+    const original = originalState(JSON.parse(project.deckText), project.hasOriginal);
+    return { status: 'opened', name: project.name, version: project.version, headVersion: project.headVersion, original };
+  } catch (error) {
+    return refusalForError(error);
+  }
+}
+
+async function reportingFileErrors<T>(folder: string, work: () => Promise<T>): Promise<T | Refused> {
+  try {
+    return await work();
+  } catch (error) {
+    const fileError = fileSystemError(error);
+    if (fileError === null) throw error;
+    // What a rename answers when the place is not empty any more.
+    const isTaken = ['ENOTEMPTY', 'EEXIST', 'ENOTDIR'].includes(fileError.code);
+    return isTaken ? notEmpty(folder) : refused('file_unwritable', `Cannot write output: ${folder} (${fileError.code})`);
+  }
+}
+
+interface Place {
+  path: string;
+  // Of the empty folder that is there already; null when there is none.
+  permissions: number | null;
+}
+
+async function findPlace(folder: string): Promise<Place | Refused> {
+  let path: string;
+  try {
+    path = await realpath(folder);
+  } catch (error) {
+    if (fileSystemError(error)?.code !== 'ENOENT') throw error;
+    return { path: resolve(folder), permissions: null };
+  }
+  const status = await stat(path);
+  if (!status.isDirectory() || (await readdir(path)).length > 0) {
+    return notEmpty(folder);
+  }
+  if (path === process.cwd()) {
+    // It would be replaced, and the terminal would be left in a folder that is gone.
+    return refused('folder_not_empty', 'Cannot open into the folder you are in. Name a new folder.');
+  }
+  return { path, permissions: status.mode & 0o777 };
+}
+
+function notEmpty(folder: string): Refused {
+  return refused('folder_not_empty', `Cannot open into ${folder}: it already holds files. Name a new folder.`);
+}
+
+async function fillPlace(objects: ObjectStore, project: OpenedProject, place: Place): Promise<Refused | null> {
+  await mkdir(dirname(place.path), { recursive: true });
+  const partialFolder = `${place.path}.partial-${randomBytes(6).toString('hex')}`;
+  try {
+    await mkdir(partialFolder);
+    const refusal = await writeProject(objects, project, partialFolder);
+    if (refusal !== null) {
+      return refusal;
+    }
+    if (place.permissions !== null) {
+      await chmod(partialFolder, place.permissions);
+    }
+    await rename(partialFolder, place.path);
+    return null;
+  } finally {
+    await rm(partialFolder, { recursive: true, force: true });
+  }
+}
+
+async function writeProject(objects: ObjectStore, project: OpenedProject, folder: string): Promise<Refused | null> {
+  for (const { path, object } of project.files) {
+    // Checked on the way in too, but a database can be changed by other hands.
+    if (!isSafeRelativePath(path) || !path.startsWith('assets/')) {
+      return refused('unsafe_file_path', `Cannot open the project: it names the file ${quoted(path)}, which is not a path inside the assets folder.`);
+    }
+    try {
+      await objects.getFile(object, join(folder, path));
+    } catch (error) {
+      if (!(error instanceof ObjectStoreError)) throw error;
+      return refused(error.code, `Cannot open the project, because of ${quoted(path)}: ${error.message}`);
+    }
+  }
+  // Exactly the texts that were saved.
+  await writeFile(join(folder, 'deck.json'), project.deckText);
+  if (project.planText !== null) {
+    await writeFile(join(folder, 'plan.json'), project.planText);
+  }
+  const { projectId, versionNumber, versionId } = project.version;
+  await writeProjectLink(folder, { projectId, versionNumber, versionId, pending: null });
+  return null;
+}
