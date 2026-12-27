@@ -140,6 +140,17 @@ test('a stand-in run is one trace: the graph, its four steps, and each request u
   assert.equal(spans.length, 1 + STEP_NAMES.length + requestCount);
 });
 
+test('the traces name the program, not the path Node was started from', async () => {
+  const exporter = new MemoryTraceExporter();
+  const tracing = await start(exporter);
+  await sendOneRequest(tracing);
+  await flushTracing();
+
+  const { attributes } = exporter.getFinishedSpans()[0]!.resource;
+  assert.equal(attributes['service.name'], 'briefrender');
+  assert.ok(!JSON.stringify(attributes).includes(process.execPath));
+});
+
 test('each request is described the way Langfuse shows a generation', async () => {
   const deck = await readInputDeck('charts');
   const exporter = new MemoryTraceExporter();
