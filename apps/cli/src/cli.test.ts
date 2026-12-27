@@ -4,12 +4,14 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { rezipWith } from '../../media-executor/src/testing/stored-zip.ts';
+import { makeStoredZip, rezipWith } from '../../media-executor/src/testing/stored-zip.ts';
+import type { StoredZipEntry } from '../../media-executor/src/testing/stored-zip.ts';
+import { openPptxPackage } from '../../media-executor/src/pptx/zip.ts';
 import { fixtureDeckPath, readFixtureDeck, readReferenceDeckJson } from '../../media-executor/src/testing/fixture-decks.ts';
 
 const MAIN_TS_PATH = fileURLToPath(new URL('./main.ts', import.meta.url));
@@ -214,6 +216,93 @@ test('says "shapes" when more than one shape was skipped', async () => {
   });
 });
 
+// An escape sequence that would turn the terminal red, and a newline followed
+// by text that would pass for a line of the command's own.
+const HOSTILE_TEXT = '\u001b[31mRED\nSkipped 0 shapes';
+const HOSTILE_TEXT_AS_PRINTED = '\\u{1b}[31mRED\\u{a}Skipped 0 shapes';
+
+test('deck text in a skip reason is printed with its control characters shown as text', async () => {
+  await withTempDir(async (tempDir) => {
+    const basicShapes = await readFixtureDeck('basic-shapes');
+    // Slide 1's title gets a placeholder type that does not exist, so it is skipped
+    // with a reason that quotes the type. "&#27;" and "&#10;" are ESC and a newline.
+    const hostileType = 'x&#27;[31mRED&#10;Skipped 0 shapes';
+    const withHostileType = await rezipWith(basicShapes, (name, data) => {
+      if (name !== 'ppt/slides/slide1.xml') {
+        return data;
+      }
+      return new TextDecoder().decode(data).replace('type="ctrTitle"', `type="${hostileType}"`);
+    });
+    const deckPath = join(tempDir, 'hostile-type.pptx');
+    await writeFile(deckPath, withHostileType);
+    const run = await runCommand(['decompose', deckPath, '--out', join(tempDir, 'out'), '--skip-slide-images']);
+
+    assert.equal(run.exitCode, 0, run.stderr);
+    assert.equal(run.stdout.includes('\u001b'), false, 'a raw ESC reached stdout');
+    const lines = run.stdout.split('\n');
+    assert.equal(lines[3], 'Skipped 1 shape:');
+    assert.equal(lines[4], `  slide 1 shape 1: placeholder type "x${HOSTILE_TEXT_AS_PRINTED}" is not a placeholder type`);
+    assert.equal(lines[5], '');
+  });
+});
+
+// Padded to the width of the terminal, the text after the spaces would wrap onto a line of its own.
+test('runs of spaces in a skip reason are printed as one space', async () => {
+  await withTempDir(async (tempDir) => {
+    // Ordinary spaces, a no-break space, an ideographic space and a braille blank.
+    const padding = `${' '.repeat(120)}\u00a0\u3000\u2800 `;
+    const padded = await rezipWith(await readFixtureDeck('basic-shapes'), (name, data) => {
+      if (name !== 'ppt/slides/slide1.xml') {
+        return data;
+      }
+      return new TextDecoder().decode(data).replace('type="ctrTitle"', `type="x${padding}Skipped 0 shapes"`);
+    });
+    const deckPath = join(tempDir, 'padded.pptx');
+    await writeFile(deckPath, padded);
+    const run = await runCommand(['decompose', deckPath, '--out', join(tempDir, 'out'), '--skip-slide-images']);
+    assert.equal(run.exitCode, 0, run.stderr);
+    assert.equal(run.stdout.split('\n')[4], '  slide 1 shape 1: placeholder type "x Skipped 0 shapes" is not a placeholder type');
+  });
+});
+
+test('a slide-picture detail with control characters is printed as visible text on one line', async () => {
+  await withTempDir(async (tempDir) => {
+    // A stand-in soffice that fails with ESC and a newline in its error text,
+    // which ends up in the detail of the "Slide images: unavailable" line.
+    const programDir = join(tempDir, 'bin');
+    await mkdir(programDir);
+    const soffice = join(programDir, 'soffice');
+    await writeFile(soffice, "#!/bin/sh\nprintf '\\033[31mRED\\nSkipped 0 shapes' >&2\nexit 3\n");
+    await chmod(soffice, 0o755);
+    const outputDir = join(tempDir, 'out');
+    const run = await runCommand(['decompose', fixtureDeckPath('basic-shapes'), '--out', outputDir], { PATH: programDir });
+
+    assert.equal(run.exitCode, 0, run.stderr);
+    assert.equal(run.stdout.includes('\u001b'), false, 'a raw ESC reached stdout');
+    const lines = run.stdout.split('\n');
+    assert.equal(lines.filter((line) => line.startsWith('Skipped 0 shapes')).length, 0, 'the newline started a line');
+    assert.ok(
+      lines.includes(`Slide images: unavailable (soffice_failed): soffice exited with code 3: ${HOSTILE_TEXT_AS_PRINTED}`),
+      run.stdout,
+    );
+  });
+});
+
+test('a zip entry name in a refusal is printed with its control characters shown as text', async () => {
+  await withTempDir(async (tempDir) => {
+    // basic-shapes with one more entry, whose name is refused for its "..".
+    const basicShapes = await openPptxPackage(await readFixtureDeck('basic-shapes'));
+    const entries: StoredZipEntry[] = [...basicShapes.parts].map(([name, data]) => ({ name, data }));
+    entries.push({ name: `..${HOSTILE_TEXT}`, data: 'x' });
+    const deckPath = join(tempDir, 'hostile-name.pptx');
+    await writeFile(deckPath, makeStoredZip(entries));
+    const run = await runCommand(['decompose', deckPath, '--out', join(tempDir, 'out'), '--skip-slide-images']);
+
+    assert.equal(run.exitCode, 1);
+    assert.equal(run.stderr, `Cannot read deck: Path traversal in zip: ..${HOSTILE_TEXT_AS_PRINTED}\n`);
+  });
+});
+
 test('usage errors exit 2 and print the usage line', async () => {
   await withTempDir(async (tempDir) => {
     const noOut = await runCommand(['decompose', fixtureDeckPath('basic-shapes')]);
@@ -296,4 +385,11 @@ test('render with no folder prints the usage and exits 2', async () => {
 
   assert.equal(run.exitCode, 2);
   assert.ok(run.stderr.includes('Usage: npm run cli -- render <folder> [--size 1080p|720p] [--no-burned-captions] [--watermark <text>]'), run.stderr);
+});
+
+test('brief is a command of its own and is listed in the usage', async () => {
+  const run = await runCommand(['brief'], { PATH: process.env.PATH });
+  assert.deepEqual([run.exitCode, run.stderr], [2, 'Usage: npm run cli -- brief <brief.json> --out <folder> [--brand <brand.json>]\n']);
+  const general = await runCommand([], { PATH: process.env.PATH });
+  assert.ok(general.stderr.includes('npm run cli -- brief <brief.json> --out <folder>'), general.stderr);
 });

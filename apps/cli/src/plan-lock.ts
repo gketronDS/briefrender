@@ -1,7 +1,7 @@
 // One command at a time may change plan.json. A command that reads the plan, works, and then
 // replaces it runs inside `withPlanLock`; a second one is refused, so neither can overwrite
 // the other's result. The lock is a file next to plan.json that only one process can create.
-import { rmSync, writeFileSync } from 'node:fs';
+import { closeSync, openSync, rmSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileSystemError } from './plan-files.ts';
 
@@ -17,11 +17,11 @@ export function planLockPath(folder: string): string {
   return join(folder, 'plan.json.lock');
 }
 
-// The flag 'wx' creates the file or fails when it exists, in one step of the file system. The
-// process id inside is only for a person who finds the file.
+// The flag 'wx' creates the file or fails when it exists, in one step of the file system.
 function createLockFile(path: string): PlanLockIssue | null {
   try {
-    writeFileSync(path, `${process.pid}\n`, { flag: 'wx' });
+    const file = openSync(path, 'wx');
+    writeProcessId(path, file);
     return null;
   } catch (error) {
     const fileError = fileSystemError(error);
@@ -31,6 +31,22 @@ function createLockFile(path: string): PlanLockIssue | null {
       return { code: 'plan_locked', message };
     }
     return { code: 'plan_not_lockable', message: `Cannot lock plan.json: ${path} (${fileError.code})` };
+  }
+}
+
+// The process id is only for a person who finds the file. On a full disk the file can be created
+// but not written. It is this command's own file, so it is removed: left behind, it would block
+// every later command.
+function writeProcessId(path: string, file: number): void {
+  let isWritten = false;
+  try {
+    writeSync(file, `${process.pid}\n`);
+    isWritten = true;
+  } finally {
+    closeSync(file);
+    if (!isWritten) {
+      rmSync(path, { force: true });
+    }
   }
 }
 

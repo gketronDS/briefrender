@@ -3,7 +3,7 @@
 // Every time is turned into whole frames here, once (D5); nothing downstream rounds again.
 import type { Deck, SourceUnit } from '../../contracts/src/deck.ts';
 import { MAX_SCENE_AUDIO_MS, parseRenderManifest, RENDER_MANIFEST_FORMAT } from '../../contracts/src/render-manifest.ts';
-import type { CameraSegment, Cue, Rect, RenderManifest, ScenePicture, Watermark } from '../../contracts/src/render-manifest.ts';
+import type { CameraSegment, Cue, Rect, RenderManifest, ScenePicture, SlideDrawing, Watermark } from '../../contracts/src/render-manifest.ts';
 import type { Scene, VideoPlan } from '../../contracts/src/video-plan.ts';
 import { cameraTimeline } from './camera.ts';
 import type { TimedMove } from './camera.ts';
@@ -14,6 +14,9 @@ import type { FontMetrics } from './font-metrics.ts';
 import { fitPictureRect, slideBoxToFrame } from './picture-fit.ts';
 import * as issues from './render-issues.ts';
 import type { RenderIssue } from './render-issues.ts';
+import { drawingFonts, drawScene, isDrawnUnit, usableBrand } from './scene-drawing.ts';
+import type { UsableBrand } from './scene-drawing.ts';
+import type { FontFace } from './slide/text-fit.ts';
 import { AUDIO_TRACK, movesFitAudio, sceneTiming } from './scene-timing.ts';
 import type { SceneClip, SceneTiming } from './scene-timing.ts';
 
@@ -41,17 +44,25 @@ export interface CompileInput {
   clips?: ReadonlyMap<string, SceneClip>;
 }
 
-export type CompileResult = { status: 'ready'; manifest: RenderManifest } | { status: 'refused'; issues: RenderIssue[] };
+// `captionNotes`: one sentence for each scene whose captions could not follow the spoken words.
+export type CompileResult = { status: 'ready'; manifest: RenderManifest; captionNotes: string[] } | { status: 'refused'; issues: RenderIssue[] };
+
+// What a scene shows, and where in the frame: a picture from the deck, or a drawing.
+interface Visual {
+  shown: { picture: ScenePicture } | { drawing: SlideDrawing };
+  pictureRect: Rect;
+  // The fonts of a drawing; empty for a picture.
+  faces: Set<FontFace>;
+}
 
 // One scene with everything decided, before it gets its place in the whole video.
-interface ResolvedScene {
+interface ResolvedScene extends Visual {
   scene: Scene;
   timing: SceneTiming;
   clip: SceneClip | undefined;
-  picture: ScenePicture;
-  pictureRect: Rect;
   segments: CameraSegment[];
   cues: SceneCue[];
+  wordTimingProblem?: string;
 }
 
 // True only for a relative POSIX path: not empty, no leading '/', no '\', no NUL, no ':'
@@ -69,8 +80,15 @@ function unitPicturePath(unit: SourceUnit | undefined): string | null {
   return unit?.background?.path ?? null;
 }
 
+function hasDrawnScene(deck: Deck, plan: VideoPlan, unitsById: ReadonlyMap<string, SourceUnit>): boolean {
+  return plan.scenes.some((scene) => {
+    const unit = unitsById.get(scene.source_unit_id);
+    return unit !== undefined && isDrawnUnit(deck, unit);
+  });
+}
+
 // The safe picture paths of the units the plan's scenes show, unique, in scene order:
-// what the command must measure before compiling.
+// what the command must measure before compiling. The logo comes last, when a slide is drawn.
 export function scenePicturePaths(deck: Deck, plan: VideoPlan): string[] {
   const unitsById = new Map(deck.units.map((unit) => [unit.id, unit]));
   const paths: string[] = [];
@@ -79,6 +97,10 @@ export function scenePicturePaths(deck: Deck, plan: VideoPlan): string[] {
     if (path !== null && isSafeRelativePath(path) && !paths.includes(path)) {
       paths.push(path);
     }
+  }
+  const logoPath = deck.brand?.logo?.path ?? null;
+  if (hasDrawnScene(deck, plan, unitsById) && logoPath !== null && isSafeRelativePath(logoPath) && !paths.includes(logoPath)) {
+    paths.push(logoPath);
   }
   return paths;
 }
@@ -137,7 +159,7 @@ function checkSceneIds(plan: VideoPlan): RenderIssue[] {
 }
 
 // Stage 3a: the scene's picture, from its deck unit's background (D6: no stand-in).
-function resolvePicture(scene: Scene, unit: SourceUnit, input: CompileInput, found: RenderIssue[]): { picture: ScenePicture; pictureRect: Rect } | null {
+function resolvePicture(scene: Scene, unit: SourceUnit, input: CompileInput, found: RenderIssue[]): Visual | null {
   const background = unit.background;
   const path = background?.path ?? null;
   if (background === null || path === null) {
@@ -157,7 +179,24 @@ function resolvePicture(scene: Scene, unit: SourceUnit, input: CompileInput, fou
     return null;
   }
   const picture = { path, sha256: background.sha256, width_px: size.width, height_px: size.height };
-  return { picture, pictureRect: fitPictureRect(size.width, size.height) };
+  return { shown: { picture }, pictureRect: fitPictureRect(size.width, size.height), faces: new Set() };
+}
+
+const WHOLE_FRAME: Rect = { x: 0, y: 0, w: 1, h: 1 };
+
+// Stage 3a for a unit without a picture. `usable` is null when the brand itself was refused.
+function resolveDrawing(scene: Scene, unit: SourceUnit, input: CompileInput, usable: UsableBrand | null, found: RenderIssue[]): Visual | null {
+  const drawn = usable === null ? null : drawScene(scene, unit, input.deck, usable, found);
+  return drawn === null ? null : { shown: { drawing: drawn.drawing }, pictureRect: { ...WHOLE_FRAME }, faces: drawn.faces };
+}
+
+// The brand, checked once, when at least one scene is drawn with it.
+function resolveBrand(input: CompileInput, unitsById: ReadonlyMap<string, SourceUnit>, found: RenderIssue[]): UsableBrand | null {
+  const brand = input.deck.brand;
+  if (brand === undefined || !hasDrawnScene(input.deck, input.plan, unitsById)) {
+    return null;
+  }
+  return usableBrand(brand, input.pictureSizes, found);
 }
 
 // The plan's boxes are fractions of the slide; the camera works in fractions of the frame,
@@ -173,11 +212,11 @@ function sceneSegments(scene: Scene, pictureRect: Rect, timing: SceneTiming): Ca
 }
 
 // Stage 3b: the scene's caption cues. When captions are not drawn, the font need not cover them.
-function resolveCues(scene: Scene, frameCount: number, input: CompileInput, found: RenderIssue[]): SceneCue[] | null {
+function resolveCues(scene: Scene, frameCount: number, input: CompileInput, found: RenderIssue[]): Pick<ResolvedScene, 'cues' | 'wordTimingProblem'> | null {
   const drawn = input.options.burnedCaptions;
-  const result = cutSceneCues(scene.narration.text, frameCount, CAPTION_STYLE, input.metrics, { drawn });
+  const result = cutSceneCues(scene.narration.text, frameCount, CAPTION_STYLE, input.metrics, { drawn, words: input.clips?.get(scene.id)?.words });
   if (result.ok) {
-    return result.cues;
+    return { cues: result.cues, wordTimingProblem: result.wordTimingProblem };
   }
   const problem = result.problem;
   if (problem.code === 'uncovered_characters') {
@@ -189,7 +228,13 @@ function resolveCues(scene: Scene, frameCount: number, input: CompileInput, foun
 }
 
 // Stage 3: one scene, collecting every issue it has, in the order of the table in the plan.
-function resolveScene(scene: Scene, unitsById: ReadonlyMap<string, SourceUnit>, input: CompileInput, found: RenderIssue[]): ResolvedScene | null {
+function resolveScene(
+  scene: Scene,
+  unitsById: ReadonlyMap<string, SourceUnit>,
+  usable: UsableBrand | null,
+  input: CompileInput,
+  found: RenderIssue[],
+): ResolvedScene | null {
   const clip = input.clips?.get(scene.id);
   const timing = sceneTiming(scene, clip);
   if (timing === null) {
@@ -199,7 +244,10 @@ function resolveScene(scene: Scene, unitsById: ReadonlyMap<string, SourceUnit>, 
   if (unit === undefined) {
     found.push(issues.unknownUnit(scene.id, scene.source_unit_id));
   }
-  const placed = unit === undefined ? null : resolvePicture(scene, unit, input, found);
+  let visual: Visual | null = null;
+  if (unit !== undefined) {
+    visual = isDrawnUnit(input.deck, unit) ? resolveDrawing(scene, unit, input, usable, found) : resolvePicture(scene, unit, input, found);
+  }
   if (timing === null) {
     return null;
   }
@@ -207,12 +255,12 @@ function resolveScene(scene: Scene, unitsById: ReadonlyMap<string, SourceUnit>, 
     found.push(issues.cameraTimesInvalid(scene.id));
     return null;
   }
-  const cues = resolveCues(scene, timing.frameCount, input, found);
-  if (placed === null || cues === null) {
+  const captions = resolveCues(scene, timing.frameCount, input, found);
+  if (visual === null || captions === null) {
     return null;
   }
-  const segments = sceneSegments(scene, placed.pictureRect, timing);
-  return { scene, timing, clip, picture: placed.picture, pictureRect: placed.pictureRect, segments, cues };
+  const segments = sceneSegments(scene, visual.pictureRect, timing);
+  return { ...visual, scene, timing, clip, segments, ...captions };
 }
 
 // Stage 4: the watermark, drawn in the pinned font in the bottom-right margin (D14); frameAt
@@ -257,7 +305,7 @@ function assembleManifest(input: CompileInput, resolved: ResolvedScene[], waterm
       first_frame: firstFrame,
       frame_count: frameCount,
       timing_source: item.timing.source,
-      picture: item.picture,
+      ...item.shown,
       picture_rect: item.pictureRect,
       camera: { interpolation: 'linear', segments: item.segments },
       // The key is left out, not set to undefined, so a silent video's manifest is unchanged.
@@ -275,6 +323,7 @@ function assembleManifest(input: CompileInput, resolved: ResolvedScene[], waterm
     firstFrame += frameCount;
   }
   const someSceneHasAudio = resolved.some((item) => item.clip !== undefined);
+  const fonts = drawingFonts(resolved.flatMap((item) => [...item.faces]));
   return {
     format: RENDER_MANIFEST_FORMAT,
     plan_id: input.plan.id,
@@ -285,6 +334,8 @@ function assembleManifest(input: CompileInput, resolved: ResolvedScene[], waterm
     canvas_color: CANVAS_COLOR,
     total_frames: firstFrame,
     font: manifestFontPin(input.metrics),
+    // Left out when every scene has a picture, so such a manifest is what it always was.
+    ...(fonts.length > 0 ? { drawing_fonts: fonts } : {}),
     scenes,
     captions: { burned_in: input.options.burnedCaptions, style: { ...CAPTION_STYLE }, cues },
     watermark,
@@ -310,9 +361,10 @@ export function compileManifest(input: CompileInput): CompileResult {
   found.push(...checkSceneIds(input.plan));
 
   const unitsById = new Map(input.deck.units.map((unit) => [unit.id, unit]));
+  const usable = resolveBrand(input, unitsById, found);
   const resolved: ResolvedScene[] = [];
   for (const scene of input.plan.scenes) {
-    const resolvedScene = resolveScene(scene, unitsById, input, found);
+    const resolvedScene = resolveScene(scene, unitsById, usable, input, found);
     if (resolvedScene !== null) {
       resolved.push(resolvedScene);
     }
@@ -331,7 +383,8 @@ export function compileManifest(input: CompileInput): CompileResult {
   }
   const manifest = assembleManifest(input, resolved, watermark);
   checkCompiledManifest(manifest);
-  return { status: 'ready', manifest };
+  const captionNotes = resolved.flatMap((item) => (item.wordTimingProblem === undefined ? [] : [issues.captionsNotByWord(item.scene.id, item.wordTimingProblem)]));
+  return { status: 'ready', manifest, captionNotes };
 }
 
 // A self-check before the manifest leaves this file: the full contract (the schema, which

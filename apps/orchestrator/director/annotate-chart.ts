@@ -2,6 +2,7 @@
 // (aacc dev@6b93724, annotate.py), with the chart quality audit from audit.py.
 // annotate.ts runs it; everything exported here is also exported from annotate.ts.
 import type { EvidenceSpan, VisualElement } from '../../../packages/contracts/src/deck.ts';
+import { chartValueText } from '../../../packages/contracts/src/drawn-deck.ts';
 import type { ModelGateway } from '../gateway/model-gateway.ts';
 import { PlanError } from './plan-errors.ts';
 import type { StageSettings } from './plan-settings.ts';
@@ -64,6 +65,9 @@ export function readNativeChart(element: VisualElement): NativeChart {
   const seriesValues = listItems(pythonGet(native, 'series'), `chart ${element.id} series`);
   // `[s for s in native.get("series") or [] if isinstance(s, dict)]`
   const seriesRecords = seriesValues.filter(isPlainObject);
+  if (isDrawnChart(element)) {
+    return drawnChart(native, categoryValues, seriesRecords[0] ?? {});
+  }
   const series = seriesRecords.map((record, seriesIndex) => ({
     record,
     // `s.get("name") or f"Series {i + 1}"`, where i counts the kept (dict) series.
@@ -80,6 +84,28 @@ export function readNativeChart(element: VisualElement): NativeChart {
     yLabel: axisLabel(pythonGet(native, 'y_axis')),
     categories: categoryValues.map((category) => pythonVerbatim(category)),
     series,
+  };
+}
+
+// Not in the reference: a chart of a brief's slide, which the video draws from this same data.
+function isDrawnChart(element: VisualElement): boolean {
+  return element.role === 'chart';
+}
+
+// Its one series has no name on the slide. The unit, which is there, stands in for it in the
+// prompt and in the insight, and no evidence span is made for a name (seriesEvidence): what
+// narration may cite is what the slide shows, written as it shows it.
+function drawnChart(native: Record<string, unknown>, categoryValues: unknown[], record: Record<string, unknown>): NativeChart {
+  const yLabel = axisLabel(pythonGet(native, 'y_axis'));
+  const name = yLabel === '' ? 'values' : yLabel;
+  const values = listItems(pythonGet(record, 'values'), 'chart values');
+  return {
+    chartType: pythonVerbatim(pythonOr(pythonGet(native, 'chart_type'), 'unknown')),
+    title: '',
+    xLabel: '',
+    yLabel,
+    categories: categoryValues.map((category) => pythonVerbatim(category)),
+    series: [{ record: { name, values }, name, values }],
   };
 }
 
@@ -117,7 +143,7 @@ export async function annotateChart(element: VisualElement, gateway: ModelGatewa
   const evidence: EvidenceSpan[] = [...axisEvidence(element.id, chart), ...categoryEvidence(element.id, chart)];
   const keyInsights: string[] = [];
   for (const [seriesIndex, series] of chart.series.entries()) {
-    evidence.push(...seriesEvidence(element.id, seriesIndex, series, chart.categories));
+    evidence.push(...seriesEvidence(element, seriesIndex, series, chart.categories));
     keyInsights.push(...seriesInsight(series, chart.categories));
   }
 
@@ -175,9 +201,10 @@ function categoryEvidence(elementId: string, chart: NativeChart): EvidenceSpan[]
 }
 
 // One span for the series name, then one per value (None included, written 'None').
-function seriesEvidence(elementId: string, seriesIndex: number, series: ChartSeries, categories: string[]): EvidenceSpan[] {
+function seriesEvidence(element: VisualElement, seriesIndex: number, series: ChartSeries, categories: string[]): EvidenceSpan[] {
+  const isDrawn = isDrawnChart(element);
   const nameSpan: EvidenceSpan = {
-    id: spanId(elementId, 'series', String(seriesIndex)),
+    id: spanId(element.id, 'series', String(seriesIndex)),
     kind: 'series',
     text: series.name,
     locator: { series: seriesIndex },
@@ -188,9 +215,10 @@ function seriesEvidence(elementId: string, seriesIndex: number, series: ChartSer
     if (category !== undefined) {
       locator.category = category;
     }
-    return { id: spanId(elementId, 'series', `${seriesIndex}.${pointIndex}`), kind: 'series', text: pythonVerbatim(value), locator };
+    const text = isDrawn && typeof value === 'number' ? chartValueText(value) : pythonVerbatim(value);
+    return { id: spanId(element.id, 'series', `${seriesIndex}.${pointIndex}`), kind: 'series', text, locator };
   });
-  return [nameSpan, ...valueSpans];
+  return isDrawn ? valueSpans : [nameSpan, ...valueSpans];
 }
 
 // annotate.py `_series_insight`. Python's max() and min() keep the first of equal values,

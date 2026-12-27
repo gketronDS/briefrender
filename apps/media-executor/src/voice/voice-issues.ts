@@ -1,6 +1,7 @@
 // Why a voice track cannot be made or used: one typed issue per problem, each with one plain
 // sentence, in the style of packages/render/src/render-issues.ts.
-import { audioTooLong, cameraTimesInvalid, MAX_SCENES, printable } from '../../../../packages/render/src/render-issues.ts';
+import { LONG_TEXT, printableSentence, quoted } from '../../../../packages/contracts/src/printable-text.ts';
+import { audioTooLong, cameraTimesInvalid, MAX_SCENES } from '../../../../packages/render/src/render-issues.ts';
 
 export type VoiceIssueCode =
   | 'voice_file_invalid'
@@ -26,7 +27,13 @@ export type VoiceIssueCode =
   | 'voice_name_invalid'
   | 'ffprobe_missing'
   | 'say_missing'
-  | 'say_failed';
+  | 'say_failed'
+  | 'clip_not_saved'
+  | 'paid_clip_unusable'
+  | 'folder_not_writable'
+  | 'own_recording_missing'
+  | 'narration_too_long_to_speak'
+  | 'speech_failed';
 
 export interface VoiceIssue {
   code: VoiceIssueCode;
@@ -39,7 +46,7 @@ export interface VoiceIssue {
 const RUN_VOICE_AGAIN = 'run the voice command again, or render with --no-voice.';
 
 function shorten(text: string): string {
-  return printable(text.slice(0, 300));
+  return quoted(text, LONG_TEXT);
 }
 
 function sceneIssue(code: VoiceIssueCode, sceneId: string, sentence: string): VoiceIssue {
@@ -111,7 +118,7 @@ export function clipNotSupplied(sceneId: string): VoiceIssue {
 }
 
 export function recordingTypeUnsupported(sceneId: string, file: string): VoiceIssue {
-  return sceneIssue('clip_unsupported', sceneId, `its recording ${shorten(file)} cannot be used; supply a file whose name ends in .wav, .m4a, .mp3 or .aiff, in small letters.`);
+  return sceneIssue('clip_unsupported', sceneId, `its recording ${shorten(file)} cannot be used; supply a .wav, .m4a, .mp3 or .aiff file named like voice/${sceneId}.wav, with the same capital and small letters.`);
 }
 
 export function severalClipsSupplied(sceneId: string, files: string[]): VoiceIssue {
@@ -148,7 +155,7 @@ export function voiceFolderOutside(): VoiceIssue {
 }
 
 export function voiceNameInvalid(voice: string): VoiceIssue {
-  return wholeRunIssue('voice_name_invalid', `The voice name ${shorten(voice)} cannot be used; use 1 to 64 letters, digits, spaces, and ( ) _ or -.`);
+  return wholeRunIssue('voice_name_invalid', `The voice name ${shorten(voice)} cannot be used; use 1 to 64 letters, digits, spaces, and ( ) _ or -, starting with a letter or digit.`);
 }
 
 export function ffprobeMissing(): VoiceIssue {
@@ -161,4 +168,60 @@ export function sayMissing(): VoiceIssue {
 
 export function sayFailed(sceneId: string, reason: string): VoiceIssue {
   return sceneIssue('say_failed', sceneId, `the say program did not make its audio (${shorten(reason)}).`);
+}
+
+export function clipNotSaved(sceneId: string): VoiceIssue {
+  return sceneIssue('clip_not_saved', sceneId, 'it has no saved ElevenLabs audio for its narration as it stands now.');
+}
+
+// The usual advice for a clip (use another file) does not fit one that was paid for.
+export function paidClipUnusable(sceneId: string, file: string, reason: string): VoiceIssue {
+  return sceneIssue(
+    'paid_clip_unusable',
+    sceneId,
+    `its ElevenLabs audio ${shorten(file)} was paid for but cannot be used, because ${reason}. ` +
+      `Record the scene yourself as voice/${sceneId}.wav, or change its narration, or delete that file; the last two mean paying for the scene again.`,
+  );
+}
+
+// A person's recording is never replaced by a made voice, also not when its file has gone.
+export function ownRecordingMissing(sceneId: string, file: string): VoiceIssue {
+  return sceneIssue(
+    'own_recording_missing',
+    sceneId,
+    `voice.json says that it uses your own recording ${shorten(file)}, which is not there; put it back, or delete voice.json to have this scene spoken (audio already paid for is kept).`,
+  );
+}
+
+export function narrationTooLongToSpeak(sceneId: string, characters: number, maxCharacters: number): VoiceIssue {
+  return sceneIssue(
+    'narration_too_long_to_speak',
+    sceneId,
+    `its narration has ${characters} characters; more than ${maxCharacters} would last longer than the 120 seconds one scene may have. Shorten it.`,
+  );
+}
+
+export function clipSavedElsewhere(sceneId: string, file: string, reason: string): VoiceIssue {
+  return sceneIssue(
+    'folder_not_writable',
+    sceneId,
+    `its paid audio is safe in ${shorten(file)}, because voice/elevenlabs/ could not be written (${reason}). ` +
+      'Nothing more was sent. Free some space or repair that folder, then run the command again; this scene is not sent again.',
+  );
+}
+
+export function clipSavedWithoutRecord(sceneId: string, file: string, reason: string): VoiceIssue {
+  return sceneIssue(
+    'folder_not_writable',
+    sceneId,
+    `its paid audio is saved in ${shorten(file)}, but the times of its words could not be (${reason}), so its captions will follow the word count. ` +
+      'Nothing more was sent. Free some space, then run the command again; this scene is not sent again.',
+  );
+}
+
+export function speechFailed(sceneId: string, reason: string, mayBeBilled: boolean): VoiceIssue {
+  const billing = mayBeBilled
+    ? 'It is not known whether this request was billed; check your ElevenLabs usage before you run this again.'
+    : 'A refused request is not normally billed.';
+  return sceneIssue('speech_failed', sceneId, `no audio was saved: ${printableSentence(reason)}. ${billing}`);
 }

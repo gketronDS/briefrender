@@ -1,6 +1,7 @@
 // Real exports of a small marker job at 720p, with and without burned-in captions, and the
 // ways an export can fail. Needs FFmpeg; says so plainly when it is absent (D21).
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { cp, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -14,7 +15,7 @@ import type { ExportOptions, ExportRequest, ExportResult } from './ffmpeg-export
 import { runNativeProgram } from './native-program.ts';
 import { writeFakeFfmpeg } from './testing/fake-ffmpeg.ts';
 import { compileMarkerJob, MARKER_PICTURE_16X9, MARKER_PICTURE_4X3, writeMarkerJob } from './testing/marker-job.ts';
-import { assertFfmpegInstalled, decodeGrayFrames, markerEdgeError } from './testing/markers.ts';
+import { assertFfmpegInstalled, decodeGrayFrames, decodeRgbFrame, markerEdgeError, writeColourPicture } from './testing/markers.ts';
 
 await assertFfmpegInstalled();
 
@@ -56,7 +57,7 @@ async function listing(folder: string): Promise<string[]> {
 }
 
 test('the exported video has the planned frames, size, rate, codec and pixel format', async () => {
-  assert.deepStrictEqual(captioned.probe, { codec: 'h264', width: 1280, height: 720, pixelFormat: 'yuv420p', frameRate: '30/1', frames: 240, durationSeconds: 8 });
+  assert.deepStrictEqual(captioned.probe, { codec: 'h264', width: 1280, height: 720, pixelFormat: 'yuv420p', frameRate: '30/1', frames: 240, durationSeconds: 8, colour: 'tv bt709 bt709 bt709' });
   // +faststart: the index (moov) comes before the media data (mdat).
   const bytes = await readFile(captioned.videoPath);
   const moovAt = bytes.indexOf('moov');
@@ -69,10 +70,112 @@ test('exported frames show the markers where frameAt says, within 2 pixels', asy
   assert.equal(frames.size, 24);
   for (const [frameNumber, gray] of frames) {
     const view = frameAt(plainManifest, frameNumber);
-    const picture = { width: view.picture.width_px, height: view.picture.height_px };
+    const picture = { width: view.picture!.width_px, height: view.picture!.height_px };
     const measured = markerEdgeError(gray, SIZE.width, SIZE.height, view, picture);
     assert.ok(measured.markersMeasured >= 1, `frame ${frameNumber}: no marker measured`);
     assert.ok(measured.maxErrorPx <= 2, `frame ${frameNumber}: edge error ${measured.maxErrorPx} px`);
+  }
+});
+
+// Swaps a picture for one of a single colour, and pins the new file in the manifest.
+async function useColourPicture(folder: string, manifest: RenderManifest, path: string, colour: string): Promise<void> {
+  for (const { picture } of manifest.scenes) {
+    if (picture?.path === path) {
+      await writeColourPicture(join(folder, path), picture.width_px, picture.height_px, colour);
+      picture.sha256 = createHash('sha256').update(await readFile(join(folder, path))).digest('hex');
+    }
+  }
+}
+
+function assertColour(rgb: Uint8Array, x: number, y: number, expected: [number, number, number], what: string): void {
+  const start = (y * SIZE.width + x) * 3;
+  const actual = [...rgb.subarray(start, start + 3)];
+  // Video keeps fewer steps than RGB and x264 rounds, so a colour can come back 3 off.
+  const isClose = expected.every((value, index) => Math.abs(value - (actual[index] ?? -100)) <= 3);
+  assert.ok(isClose, `${what}: ${actual.join(',')}, expected ${expected.join(',')}`);
+}
+
+test('slide, canvas, caption band and text come back in the colours they were given', async () => {
+  const folder = await copyOfJob();
+  const manifest = structuredClone(captionedManifest);
+  await useColourPicture(folder, manifest, MARKER_PICTURE_16X9, '0x00a050');
+  await useColourPicture(folder, manifest, MARKER_PICTURE_4X3, '0xc82832');
+  const result = await exported(await exportVideo(request(folder, manifest)));
+
+  // Frame 0: the green 16:9 slide, with the caption on its black band at 75 %.
+  const first = await decodeRgbFrame(result.videoPath, 0);
+  assertColour(first, 640, 200, [0, 160, 80], 'the green slide');
+  const caption = frameAt(manifest, 0).caption;
+  assert.ok(caption !== null);
+  const bandLeft = Math.round(caption.band.x * SIZE.width);
+  const bandMiddle = Math.round((caption.band.y + caption.band.h / 2) * SIZE.height);
+  // A quarter of the slide's brightness (that of 0,40,20). It is gray, not dark green: drawbox
+  // blends the colour of a yuv420p picture four times (README, known limits).
+  assertColour(first, bandLeft + 6, bandMiddle, [30, 30, 30], 'the band over the green slide');
+  // The brightest pixel of the caption's area is the inside of a white letter.
+  let brightest = 0;
+  const areaStart = (bandMiddle - 10) * SIZE.width * 3;
+  const areaEnd = (bandMiddle + 10) * SIZE.width * 3;
+  for (let index = areaStart; index < areaEnd; index += 3) {
+    brightest = Math.max(brightest, Math.min(first[index] ?? 0, first[index + 1] ?? 0, first[index + 2] ?? 0));
+  }
+  assert.ok(brightest >= 245, `the brightest caption pixel is ${brightest}`);
+
+  // Frame 230: the red 4:3 slide in the middle of the canvas colour (#1a1a2e).
+  const last = await decodeRgbFrame(result.videoPath, 230);
+  assertColour(last, 640, 360, [200, 40, 50], 'the red slide');
+  assertColour(last, 60, 360, [26, 26, 46], 'the canvas');
+});
+
+// One scene of 200 camera steps of 3 frames (a still, then a move to the next view), then four
+// scenes of a single frame, then one of two frames. If the joined frames were not numbered again
+// after `concat`, FFmpeg would drop two frames here; with only two single-frame scenes it dropped
+// none, so there are four (measured with FFmpeg 6.1.1).
+function manyStepManifest(): RenderManifest {
+  const manifest = structuredClone(plainManifest);
+  const [first, second, third] = manifest.scenes;
+  assert.ok(first !== undefined && second !== undefined && third !== undefined);
+  const views = [{ zoom: 1, x: 0, y: 0 }, { zoom: 2, x: 0.3, y: 0.2 }] as const;
+  first.frame_count = 600;
+  first.camera.segments = Array.from({ length: 200 }, (_, index) => {
+    const isStill = index % 2 === 0;
+    const from = views[Math.floor(index / 2) % 2] ?? views[0];
+    const next = views[Math.floor(index / 2 + 1) % 2] ?? views[0];
+    return { scene_start_frame: index * 3, scene_end_frame: index * 3 + 3, from: { ...from }, to: { ...(isStill ? from : next) } };
+  });
+  const shortScene = (template: RenderManifest['scenes'][number], index: number, frames: number) => {
+    const scene = { ...structuredClone(template), id: `scn_short_${index}`, first_frame: 600 + index, frame_count: frames };
+    scene.camera.segments = [{ scene_start_frame: 0, scene_end_frame: frames, from: { ...views[0] }, to: { ...views[0] } }];
+    return scene;
+  };
+  const singleFrames = [second, third, second, third].map((template, index) => shortScene(template, index, 1));
+  manifest.scenes = [first, ...singleFrames, shortScene(second, 4, 2)];
+  manifest.total_frames = 606;
+  return manifest;
+}
+
+// Before the steps of a scene shared one filter, this took 2.0 GB. Linux keeps a process's
+// highest memory use in /proc/<pid>/status (VmHWM, in kB); elsewhere only the frames are checked.
+test('200 camera steps are drawn on the right frames without filling the memory', async () => {
+  const folder = await copyOfJob();
+  const manifest = manyStepManifest();
+  const peakFile = join(scratch, 'peak-memory.txt');
+  const recordPeak = `"$REAL" "$@" & child=$!; while kill -0 $child 2>/dev/null; do grep VmHWM /proc/$child/status > '${peakFile}.new' 2>/dev/null && mv '${peakFile}.new' '${peakFile}'; sleep 0.05; done; wait $child`;
+  await withFake(recordPeak, async (options) => {
+    const result = await exported(await exportVideo(request(folder, manifest), options));
+    const frames = await decodeGrayFrames(result.videoPath, SIZE.width, SIZE.height, 25);
+    const shortSceneFrames = await decodeGrayFrames(result.videoPath, SIZE.width, SIZE.height, 1, 600);
+    assert.equal(shortSceneFrames.size, 6);
+    for (const [frameNumber, gray] of [...frames, ...shortSceneFrames]) {
+      const view = frameAt(manifest, frameNumber);
+      const picture = { width: view.picture!.width_px, height: view.picture!.height_px };
+      const measured = markerEdgeError(gray, SIZE.width, SIZE.height, view, picture);
+      assert.ok(measured.markersMeasured >= 1 && measured.maxErrorPx <= 2, `frame ${frameNumber}: ${JSON.stringify(measured)}`);
+    }
+  });
+  if (process.platform === 'linux') {
+    const peakKilobytes = Number(/VmHWM:\s+(\d+)/.exec(await readFile(peakFile, 'utf8'))?.[1]);
+    assert.ok(peakKilobytes < 1_000_000, `FFmpeg used ${peakKilobytes} kB`);
   }
 });
 
@@ -179,6 +282,22 @@ test('a video that does not match the manifest is not kept', async () => {
   assert.ok(!(await readdir(folder)).includes('video.mp4'));
 });
 
+// Without the tags a player guesses the colour rule, and may guess the wrong one.
+test('a video without the colour tags is not kept', async () => {
+  const folder = await copyOfJob();
+  const black = `color=black:s=${SIZE.width}x${SIZE.height}:r=30`;
+  const writeUntagged = `exec "$REAL" -nostdin -loglevel error -y -f lavfi -i ${black} -frames:v 240 -c:v libx264 -preset ultrafast -pix_fmt yuv420p -f mp4 "file:$last"`;
+  await withFake(writeUntagged, async (options) => {
+    const result = await exportVideo(request(folder, plainManifest), options);
+    assert.deepStrictEqual(result, {
+      status: 'failed',
+      code: 'output_check_failed',
+      message: 'The exported video has the colour tags unknown unknown unknown unknown, where the manifest asks for the colour tags tv bt709 bt709 bt709, so it was not kept.',
+    });
+  });
+  assert.ok(!(await readdir(folder)).includes('video.mp4'));
+});
+
 test('a picture symlinked outside the job folder is refused', async () => {
   const folder = await copyOfJob();
   const outside = await mkdtemp(join(scratch, 'outside-'));
@@ -199,6 +318,19 @@ test('a missing picture is picture_missing', async () => {
   const result = await exportVideo(request(folder, plainManifest));
   assert.equal(result.status === 'failed' ? result.code : result.status, 'picture_missing');
   assert.ok(result.status === 'failed' && result.message === `The picture ${MARKER_PICTURE_4X3} for scene scn_02 is missing from the job folder. No video was written.`);
+});
+
+test('a picture that is not the one the manifest pins is refused', async () => {
+  const folder = await copyOfJob();
+  await writeColourPicture(join(folder, MARKER_PICTURE_4X3), 1920, 1440, '0xc82832');
+  const before = await listing(folder);
+  const result = await exportVideo(request(folder, plainManifest));
+  assert.deepStrictEqual(result, {
+    status: 'failed',
+    code: 'picture_changed',
+    message: `The picture ${MARKER_PICTURE_4X3} for scene scn_02 is not the one deck.json names (its sha256 is different); run decompose again. No video was written.`,
+  });
+  assert.deepStrictEqual(await listing(folder), before);
 });
 
 test('a different font file is font_mismatch', async () => {
@@ -269,7 +401,7 @@ test('a picture named assets/x%d.png is read as itself, not as assets/x1.png', a
   const manifest = structuredClone(plainManifest);
   const firstScene = manifest.scenes[0];
   assert.ok(firstScene !== undefined);
-  firstScene.picture.path = percentPicture;
+  firstScene.picture!.path = percentPicture;
   const result = await exported(await exportVideo(request(folder, manifest)));
   await assertFirstFrameIsTheSlide(result.videoPath);
 });

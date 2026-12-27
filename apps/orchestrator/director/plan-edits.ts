@@ -11,7 +11,8 @@
 // Difference: a camera move that names an element but has no box gets that element's box,
 // because `render` reads only the box. The reference stores such a move, which does nothing.
 //
-// Two extensions the reference does not have:
+// Three extensions the reference does not have:
+// - an edit must carry the fingerprint of the plan it was made for (plan-fingerprint.ts);
 // - an op may replace a scene's `element_ids`;
 // - `reassemble` recomputes durations and camera moves with the planner's own functions.
 //
@@ -28,7 +29,8 @@ import { collectRefs } from './narrate.ts';
 import * as issues from './plan-edit-issues.ts';
 import type { PlanEditIssue } from './plan-edit-issues.ts';
 import { readEditsEnvelope, readOps } from './plan-edit-ops.ts';
-import type { PlanEdits, SceneEdits } from './plan-edit-ops.ts';
+import type { EditsEnvelope, PlanEdits, SceneEdits } from './plan-edit-ops.ts';
+import { planFingerprint } from './plan-fingerprint.ts';
 import { pythonSplitWhitespace, pythonSum } from './python-text.ts';
 
 export interface PlanEditOptions {
@@ -64,10 +66,9 @@ export async function applyPlanEdits(plan: VideoPlan, deck: Deck, edits: unknown
   if (!envelope.ok) {
     return refused(envelope.issues);
   }
-  // The reference applies a stale edit anyway when nobody changed the same paths since. That
-  // needs its table of past changes; a job folder has none, so every stale edit is refused.
-  if (envelope.value.baseRevision !== plan.revision) {
-    return refused([issues.staleRevision(envelope.value.baseRevision, plan.revision)]);
+  const otherPlanIssue = checkMadeForThisPlan(envelope.value, plan);
+  if (otherPlanIssue !== null) {
+    return refused([otherPlanIssue]);
   }
   const sceneIds = new Set(plan.scenes.map((scene) => scene.id));
   const readResult = readOps(envelope.value.ops, sceneIds);
@@ -132,6 +133,21 @@ function checkPlanFitsDeck(plan: VideoPlan, deck: Deck): PlanEditIssue[] {
     }
   }
   return found;
+}
+
+// The revision is compared first, because it can say more: how far the plan has moved on. It is
+// not enough, because every new plan starts at revision 0; the fingerprint tells those apart.
+//
+// The reference applies a stale edit anyway when nobody changed the same paths since. That
+// needs its table of past changes; a job folder has none, so every stale edit is refused.
+function checkMadeForThisPlan(edits: EditsEnvelope, plan: VideoPlan): PlanEditIssue | null {
+  if (edits.baseRevision !== plan.revision) {
+    return issues.staleRevision(edits.baseRevision, plan.revision);
+  }
+  if (edits.baseFingerprint === undefined) {
+    return issues.fingerprintMissing();
+  }
+  return edits.baseFingerprint === planFingerprint(plan) ? null : issues.otherPlan(plan.revision);
 }
 
 // Every element and evidence id the ops name must exist. Only edited scenes are looked at.
