@@ -98,7 +98,7 @@ const FORMATS: ReadonlyMap<string, { demuxer: RecordingDemuxer; hasPicture: bool
 ]);
 
 // 120 seconds at 20 Mb/s, several times what a browser writes for a camera.
-const MAX_CAMERA_UPLOAD_BYTES = 300_000_000;
+export const MAX_CAMERA_UPLOAD_BYTES = 300_000_000;
 
 const DAMAGE_NOTE = 'Part of the recording could not be read, so some sound may be missing. Listen to the take to its end.';
 
