@@ -65,6 +65,16 @@ test('an element the deck does not have differs, whatever its name', async () =>
   assert.deepStrictEqual((await compareEvidenceWithDeck(plan, deck)).differingElementIds, ['constructor', 'ghost']);
 });
 
+test('names a featured table that the plan holds no copy of, once', async () => {
+  const plan = parseVideoPlan((await readReferenceRun('basic-shapes', 'standard')).video_plan);
+  const deck = await readInputDeck('basic-shapes');
+  const table = Object.values(plan.elements).find((element) => element.kind === 'table')!;
+  delete plan.elements[table.id];
+  // Another scene features it too, and one scene features an id no file has.
+  plan.scenes[0]!.element_ids = [table.id, 'constructor'];
+  assert.deepStrictEqual(await compareEvidenceWithDeck(plan, deck), { ...SAME, differingElementIds: [table.id, 'constructor'] });
+});
+
 const FORGED = { id: 'x', kind: 'text', text: 'Revenue tripled to 900 billion dollars', locator: {} };
 
 test('evidence on a picture differs, since the plan step takes none from it', async () => {

@@ -42,7 +42,9 @@ function chartElement(categories: string[]): Record<string, unknown> {
   return { id: 'e', kind: 'chart', bbox: box, content_hash: 'h', native_chart: { categories, series: [] }, evidence };
 }
 
+// Each scene features every element of the plan.
 function planJson(scenes: SceneParts[], extra: Record<string, unknown> = {}): Record<string, unknown> {
+  const elementIds = Object.keys((extra.elements as object | undefined) ?? planElements());
   return {
     revision: 4,
     id: 'plan_1',
@@ -50,7 +52,7 @@ function planJson(scenes: SceneParts[], extra: Record<string, unknown> = {}): Re
     deck_id: 'deck_1',
     total_duration: 5,
     scenes: scenes.map(({ text, refs = [], id }, index) => ({
-      id: id ?? `scn_0${index + 1}`, source_unit_id: 'u', element_ids: ['e', 'n'], narration: { text, evidence_refs: refs }, duration: 5, mood: 'calm',
+      id: id ?? `scn_0${index + 1}`, source_unit_id: 'u', element_ids: elementIds, narration: { text, evidence_refs: refs }, duration: 5, mood: 'calm',
     })),
     elements: planElements(),
     notes: ['kept'],
@@ -222,13 +224,26 @@ test('does not pass on evidence that the deck does not contain', async () => {
   assert.equal(run.exitCode, 1);
   const expected = [
     'Fact check: not passed',
-    'Evidence differs from deck.json: 2 elements (e, n). The check ran on evidence the deck does not contain; run the plan step again on this folder.',
+    'Evidence differs from deck.json: 2 elements (e, n). The check did not run on the evidence the deck holds; run the plan step again on this folder.',
   ];
   assert.ok(run.stdout.includes(`${expected.join('\n')}\n`), run.stdout);
   const stored = await storedFactCheck(folder);
   assert.equal(stored.passed, true);
   assert.deepStrictEqual(stored.summary.failures, ['evidence_differs']);
   assert.deepStrictEqual(stored.summary.elements_differing, ['e', 'n']);
+});
+
+// Without its copy the table asks no questions, so nothing else would show that it is gone.
+test('does not pass when a featured table is missing from the plan', async () => {
+  const complete = planJson([SUPPORTED]);
+  const missing = structuredClone(complete);
+  delete (missing.elements as Record<string, unknown>).e;
+  missing.scenes = [{ ...(missing.scenes as object[])[0], narration: { text: 'Churn fell below two percent.' } }];
+  const folder = await jobFolder(missing, deckOf(complete));
+  const run = await check([folder]);
+  assert.equal(run.exitCode, 1, run.stdout);
+  assert.ok(run.stdout.includes('Evidence differs from deck.json: 1 element (e). The check did not run on the evidence the deck holds; '), run.stdout);
+  assert.deepStrictEqual((await storedFactCheck(folder)).summary.failures, ['evidence_differs']);
 });
 
 test('lists at most twenty differing elements', async () => {
