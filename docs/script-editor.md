@@ -21,6 +21,8 @@ Press Play. "Previous scene" and "Next scene" jump to the start of a scene. The 
 **What is not the same:**
 
 - The two are not equal byte for byte. The browser smooths the edges of letters in its own way, and a video file loses a little detail when it is packed.
+- The band behind the captions lets the slide's colour through a little here. In the video file the band is dark grey without that tint. You see it most on a colourful slide.
+- A slide picture with see-through parts looks different: here they show the colour of the empty frame, and the video file shows the colour that the picture hides there. The slides that `decompose` makes should have no such parts. A logo with see-through parts is the same in both.
 - The sound comes from your audio files directly. In the video it is packed again as AAC.
 - The options of `render` do not show here: another size, a watermark, or no captions.
 
@@ -33,9 +35,11 @@ Press Play. "Previous scene" and "Next scene" jump to the start of a scene. The 
 - `voice.json` itself cannot be read. Then no scene has sound.
 - The browser cannot play a scene's file; Chrome, for example, cannot play `.aiff`. That scene is silent here, but the video does have its sound.
 
-In the first three cases the scene has its planned length. The other scenes keep their sound, so you can watch while only some of them are recorded. `render` is stricter: when only some of the scenes with words have audio that fits, it refuses to make the video, until all of them have it or you give it `--no-voice`. The page names those scenes and the reasons.
+In the first three cases the scene has its planned length. The other scenes keep their sound, so you can watch while only some of them are recorded. `render` is stricter: once there is a `voice.json`, it refuses to make the video until every scene with words has audio that fits, or until you give it `--no-voice`. The page names the scenes and the reasons.
 
-When `render` would refuse the video for another reason, such as a slide that was changed, there is no picture but the same message that `render` gives.
+When a scene's file could not be fetched, that scene is silent too; Play asks for it again. When the browser does not start the sound at all, the video stops after a few seconds and says so, because the picture follows the sound.
+
+When `render` would refuse the video for another reason, such as a slide that was changed, there is no picture but the same message that `render` gives. When the editor does not answer, the video you have stays, with a note that it may be out of date.
 
 ## What a scene shows
 
@@ -104,5 +108,6 @@ The rest of the code is in `apps/script-editor`: `server.ts` joins the parts, `r
 - changing the voice id while the cost is on its way;
 - the player with a brief and with a picture deck, with real sound: play to the end, jump while it plays, press Play and Pause quickly, hide the tab for a while, and compare a frame with the same frame of `video.mp4`;
 - a save and a voice run while the player plays, and its buttons during the voice run;
+- the player with audio for only some scenes, with `/api/player` blocked in the browser's tools, and with a clip blocked and then allowed again;
 - the player at phone width, with the keyboard alone, and in a dark page;
 - typing in a scene while another program removes a scene from `plan.json` during a voice run.
