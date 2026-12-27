@@ -12,6 +12,10 @@ export interface SceneList {
   unsavedBlocks(): SceneBlock[];
   // Whether there is unsaved text in a scene that is gone but still being typed in.
   hasUnsavedGoneText(): boolean;
+  // Whether a scene that is gone is still on the page, because a person is in its text box.
+  hasGoneBlock(): boolean;
+  // Hides every block but this one, and gives its name. Hidden blocks keep their text.
+  showOnly(sceneId: string | null): string;
 }
 
 // Puts the blocks in this order without touching the one that has the focus.
@@ -44,6 +48,26 @@ function putInOrder(place: HTMLElement, blocks: SceneBlock[]): void {
   }
 }
 
+// Calls `next` when no finger or mouse button is down any more, and the click it made has been handled.
+function afterPress(next: () => void): void {
+  if (!isPointerDown) {
+    setTimeout(next);
+    return;
+  }
+  const onEnd = () => {
+    window.removeEventListener('pointerup', onEnd, true);
+    window.removeEventListener('pointercancel', onEnd, true);
+    setTimeout(next);
+  };
+  window.addEventListener('pointerup', onEnd, true);
+  window.addEventListener('pointercancel', onEnd, true);
+}
+
+let isPointerDown = false;
+window.addEventListener('pointerdown', () => (isPointerDown = true), true);
+window.addEventListener('pointerup', () => (isPointerDown = false), true);
+window.addEventListener('pointercancel', () => (isPointerDown = false), true);
+
 // `onChange` is called when there is more or less unsaved text. `keepText` gets the unsaved text of a
 // scene that is gone, when its block leaves the page.
 export function makeSceneList(onChange: () => void, keepText: (sceneName: string, text: string) => void): SceneList {
@@ -73,8 +97,9 @@ export function makeSceneList(onChange: () => void, keepText: (sceneName: string
         onChange();
       }
     };
-    // Afterwards, when the browser knows where the focus went.
-    const onFocusOut = () => void setTimeout(onLeave);
+    // Afterwards, when the browser knows where the focus went. The text then appears at the top of
+    // the page and moves everything down, so a press on a card has to end first or it would miss.
+    const onFocusOut = () => afterPress(onLeave);
     block.root.addEventListener('focusout', onFocusOut);
   }
 
@@ -113,8 +138,16 @@ export function makeSceneList(onChange: () => void, keepText: (sceneName: string
     return [...blocks.slice(0, index), goneBlock, ...blocks.slice(index)];
   }
 
+  function showOnly(sceneId: string | null): string {
+    const all = goneBlock === null ? blocks : [...blocks, goneBlock];
+    all.forEach((block) => (block.root.hidden = block.id !== sceneId));
+    return all.find((block) => block.id === sceneId)?.fullName() ?? '';
+  }
+
   return {
     show,
+    showOnly,
+    hasGoneBlock: () => goneBlock !== null,
     unsavedBlocks: () => blocks.filter((block) => block.hasUnsavedText()),
     hasUnsavedGoneText: () => goneBlock !== null && goneBlock.hasUnsavedText(),
   };
