@@ -117,6 +117,17 @@ test('a link to nothing is not the same as no file', async (t) => {
   }
 });
 
+test('a broken link higher up is found too, for HOME and for XDG_CONFIG_HOME', async (t) => {
+  const { env } = await emptyHome(t);
+  const link = join(env.HOME!, 'link');
+  await symlink(join(env.HOME!, 'gone'), link);
+  const environments = [{ HOME: link }, { HOME: join(link, 'person') }, { ...env, XDG_CONFIG_HOME: join(link, 'disk', 'config') }];
+  for (const environment of environments) {
+    const choice = await readTrackingChoice(environment);
+    assert.ok(choice.kind === 'unreadable' && choice.message.includes('a link that leads nowhere'), JSON.stringify(environment));
+  }
+});
+
 test('a pipe in the place of the file does not hold up the command', async (t) => {
   const { env, path } = await emptyHome(t);
   await mkdir(dirname(path), { recursive: true });

@@ -112,11 +112,10 @@ function parseFields(bytes: Uint8Array): SettingsFields | null {
   }
 }
 
-// "No such file" is also the answer when the file, its folder or the configuration folder is a
-// link to a place that is gone, such as a disk that is not connected.
+// "No such file" is also the answer when the file or any folder above it is a link to a place
+// that is gone, such as a disk that is not connected. So every folder up to the root is checked.
 async function isBehindBrokenLink(path: string): Promise<boolean> {
-  const folder = dirname(path);
-  for (const place of [path, folder, dirname(folder)]) {
+  for (let place = path; place !== dirname(place); place = dirname(place)) {
     const placeExists = await exists(lstat(place));
     const targetExists = await exists(stat(place));
     if (placeExists && !targetExists) {
