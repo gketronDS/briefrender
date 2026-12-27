@@ -49,13 +49,25 @@ A reply from the cache is shown with the tokens it used when it was first fetche
 
 ## What is not recorded
 
-- The deck, the plan, the prompts and the replies, unless you set `BRIEFRENDER_TRACE_CONTENT=1`.
+- The deck, the plan, the prompts and the replies, unless you set `BRIEFRENDER_TRACE_CONTENT=1`. Evaluation runs are different; see the next section.
 - What a step read or produced, whatever the settings. Its numbers are the only thing recorded about it.
 - The name or path of the output folder.
 - Error messages. Only the code is sent, because a message can quote the deck.
 - Your model provider's key.
 
 With `BRIEFRENDER_TRACE_CONTENT=1` each request's full prompt and reply are recorded as well. The prompts contain the deck's text, so everyone who can open the Langfuse project can then read the deck. The steps never carry text; look at the requests under them.
+
+## Evaluation runs
+
+`npm run evaluate -- <dataset> --stand-in` ([Test datasets](test-datasets.md)) follows the same choice and the same settings. When tracking is off or no server is set up, it runs unrecorded and does not mention tracking. When it is recorded, it prints the server's address and the session's id first.
+
+- Each case is one trace, named `briefrender.evaluation_case`, with the plan (`briefrender.plan`), its steps and its requests under it.
+- All cases of one evaluation are in one session, with a new random id each time. The environment is `evaluation`.
+- The case's own record has this metadata: `dataset_id`, `dataset_version`, `case_id`, `case_version`, `could_not_run`, and for each check (`plan_valid`, `citations_kept`, `must_cite`, `must_mention`, `must_not_say`, `duration_in_target`) `true` if it passed and `false` if it failed. A case that could not run has no checks but an error code. Why a check failed is only in the results file.
+
+**The full prompts and replies of evaluation cases are recorded without any setting**, because the cases are made up. This holds only for a case that the evaluation command itself read from a dataset and whose `provenance` says `made_up` or `public`. Of an `anonymised` case no text is recorded. `BRIEFRENDER_TRACE_CONTENT` changes neither. The command prints how many cases have their text recorded, and where. The `plan` command cannot use this exception. But the program believes what `provenance` says, so never call a customer's text `made_up`.
+
+A run stops before the first case when the settings are refused (see "When something is wrong"), or when a LangSmith tracing variable is set while tracking is on. After Ctrl-C, what was not sent yet is lost.
 
 ## Set up your own server
 
@@ -121,7 +133,7 @@ Whether runs are recorded at all is chosen with `npm run cli -- tracking on` or 
 | `DO_NOT_TRACK` | `1` turns tracking off while it is set. Shared with other programs. |
 | `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` | The project's keys. With neither set, nothing is recorded. |
 | `LANGFUSE_BASE_URL` | The address of your server. Unset means `http://localhost:3000`. |
-| `BRIEFRENDER_TRACE_CONTENT` | `1` also records the prompt and reply text. Any other value leaves it out. |
+| `BRIEFRENDER_TRACE_CONTENT` | `1` also records the prompt and reply text of `plan` runs. Any other value leaves it out. |
 | `BRIEFRENDER_TRACING_ALLOW_CLOUD` | `1` allows an address at `langfuse.com`. Without it such an address is refused. |
 
 ## When something is wrong
@@ -155,4 +167,4 @@ LangSmith is a different service, run by a third party. The command refuses to p
 
 ## Not built yet
 
-Datasets, experiments and scores in Langfuse come in the next wave of work.
+Experiments and scores in Langfuse come later. An evaluation's traces are not linked to the dataset that `--push` makes; look for the case by its `case_id`.
