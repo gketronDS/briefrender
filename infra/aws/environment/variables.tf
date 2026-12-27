@@ -31,7 +31,7 @@ variable "app_image_tag" {
 }
 
 variable "app_secret_names" {
-  description = "Settings that the app gets from Secrets Manager, such as DATABASE_URL. The app does not start before each has a value. Empty until the app saves its projects in PostgreSQL."
+  description = "Settings that the app gets from Secrets Manager, such as BRIEFRENDER_DATABASE_URL. The app does not start before each has a value. Empty until the app saves its projects in PostgreSQL."
   type        = set(string)
   default     = []
 }

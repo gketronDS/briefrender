@@ -94,9 +94,10 @@ resource "aws_iam_role_policy" "app" {
         Resource = "${aws_cloudwatch_log_group.this.arn}:*"
       },
       {
+        # No right to delete: nothing in the app deletes a file yet.
         Sid      = "KeepProjectFiles"
         Effect   = "Allow"
-        Action   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
+        Action   = ["s3:GetObject", "s3:PutObject"]
         Resource = "${var.files_bucket_arn}/*"
       },
       {

@@ -82,10 +82,10 @@ You need [Terraform](https://developer.hashicorp.com/terraform/install) 1.10 or 
    terraform apply
    ```
 
-   Then check that an alert really arrives. This makes pretend findings, and an email should follow within some minutes:
+   Then check that an alert really arrives. This makes a pretend finding, and an email should follow within some minutes:
 
    ```
-   aws guardduty create-sample-findings --region us-west-2 --finding-types Recon:EC2/PortProbeUnprotectedPort Backdoor:EC2/DenialOfService.Tcp \
+   aws guardduty create-sample-findings --region us-west-2 --finding-types Backdoor:EC2/DenialOfService.Tcp \
      --detector-id "$(aws guardduty list-detectors --region us-west-2 --query 'DetectorIds[0]' --output text)"
    ```
 
@@ -130,13 +130,19 @@ aws ssm send-command --region us-west-2 --instance-ids "$(terraform output -raw 
   --document-name AWS-RunShellScript --parameters commands='systemctl restart briefrender'
 ```
 
-**A secret setting.** Put its name in `terraform.tfvars`, for example `app_secret_names = ["DATABASE_URL"]`, and apply. This replaces the server. Then type the value into Secrets Manager in the browser, so that it is in no file and not in your terminal's history. The app starts once every secret has a value. For the database, use a user made for the app and never the administrator, and end the address with `?sslmode=verify-full`.
+**A secret setting.** Put its name in `terraform.tfvars`, for example `app_secret_names = ["BRIEFRENDER_DATABASE_URL"]`, and apply. This replaces the server. Then type the value into Secrets Manager in the browser, so that it is in no file and not in your terminal's history. The app starts once every secret has a value. For the database, end the address with `?sslmode=verify-full` and use a user made for the app, never the administrator. That user needs rights on the tables that the migrations make, which the migrations do not give; the steps for this are written once the app saves to the database.
 
 **When it does not start.** Connect with `aws ssm start-session --region us-west-2 --target <server id>`. `journalctl -u briefrender` shows the start, and `/var/log/cloud-init-output.log` the first setup. The app's own messages are in CloudWatch under `/briefrender/briefrender-staging/app`.
 
 **Growing.** `server_type`, `database_type` and `database_has_standby` in `environment/variables.tf` change the sizes. Changing a size stops the app for a few minutes. In production, the database changes only in its weekly maintenance window. A second server and a load balancer are a later step.
 
 **Until the app saves to the database, its videos are only on the server's disk.** They are gone when the server is replaced, which happens when its setup or the list of secrets changes. Terraform says `must be replaced` before it does that.
+
+**A production environment** needs a state of its own. In a folder that was used for staging, run this before you set `environment = "production"`, and never add `-migrate-state`. Without it, Terraform replaces staging and deletes its database:
+
+```
+terraform init -reconfigure -backend-config=../state.config -backend-config="key=production.tfstate"
+```
 
 **Removing staging.** Empty the two buckets first, old versions included; AWS refuses to delete one that holds files. Then, in `infra/aws/environment`, run `terraform destroy`. Its database is deleted without a last copy. An environment named `production` refuses that.
 
