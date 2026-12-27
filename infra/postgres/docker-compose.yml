@@ -1,0 +1,34 @@
+# A PostgreSQL server on this machine, for saved projects.
+# How to use it: docs/saved-projects.md
+#
+# The password below is a local one and no secret: it is the same for everybody, and it stands in
+# the guide too. It is enough only because the server can be reached from this machine alone
+# (127.0.0.1). Never use this file for a server that others can reach.
+#
+# Port 5433, because a PostgreSQL that is installed on the machine itself uses 5432.
+name: briefrender-postgres
+
+services:
+  postgres:
+    # The newest 16.x when it is first downloaded; Docker keeps that copy until you run
+    # `docker compose pull`. Every 16.x reads the same data. Version 17 would not start with it.
+    image: docker.io/postgres:16
+    restart: always
+    ports:
+      - 127.0.0.1:5433:5432
+    environment:
+      POSTGRES_USER: briefrender
+      POSTGRES_PASSWORD: local-password
+      POSTGRES_DB: briefrender
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      # By address: while the server is first set up it answers on its socket only.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U briefrender -d briefrender"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+# Kept when the container is stopped or replaced. `docker compose down --volumes` deletes it.
+volumes:
+  postgres_data:

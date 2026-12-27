@@ -8,26 +8,37 @@ Every save adds a numbered version. An earlier version is never changed.
 
 ## Set it up once
 
-You need PostgreSQL 16, a free database program. On a Mac with [Homebrew](https://brew.sh), this installs it, starts it now and at every login, and makes its programs available in this terminal:
+You need PostgreSQL 16, a free database program. There are two ways to run it on your own computer; choose one.
+
+**With Docker.** Start [Docker](https://docs.docker.com/get-started/get-docker/), and then, in the folder of this repository:
+
+```sh
+docker compose -f infra/postgres/docker-compose.yml up --detach --wait
+export BRIEFRENDER_DATABASE_URL=postgresql://briefrender:local-password@127.0.0.1:5433/briefrender
+```
+
+This downloads the server the first time, starts it, and makes an empty database in it. It starts again together with Docker. Only this computer can reach it, so its password is no secret. `down` in the place of `up --detach --wait` stops it and keeps your projects; `down --volumes` deletes them all. The tests check this file, but nobody has started this container yet. If it does not start, `logs` in the same place says why.
+
+**With Homebrew**, on a Mac without Docker. [Homebrew](https://brew.sh) installs the server, starts it now and at every login, and the third line makes its programs available in this terminal. Then you make an empty database:
 
 ```sh
 brew install postgresql@16
 brew services start postgresql@16
 export PATH="$(brew --prefix)/opt/postgresql@16/bin:$PATH"
-```
-
-Now make an empty database, and say where it is and where the pictures go:
-
-```sh
 createdb briefrender
 export BRIEFRENDER_DATABASE_URL=postgresql://localhost/briefrender
+```
+
+Both ways, say where the pictures go:
+
+```sh
 export BRIEFRENDER_OBJECTS_FOLDER="$HOME/briefrender-objects"
 ```
 
 - `BRIEFRENDER_DATABASE_URL` is the address of the database. It may hold a password, so no command prints it.
 - `BRIEFRENDER_OBJECTS_FOLDER` is the folder for the pictures and the original PowerPoint files. It must be a full path. It is made when it is first needed. Do not change anything in it by hand.
 
-An `export` counts only for the terminal it was typed in. Put the three `export` lines at the end of the file `~/.zshrc` to have them in every new one.
+An `export` counts only for the terminal it was typed in. Put the `export` lines that you used at the end of the file `~/.zshrc` to have them in every new one.
 
 Then make the tables. Run this again after you update Briefrender; it adds only what is missing.
 
@@ -137,16 +148,45 @@ Everything is on this one computer until you copy it. First the database, then t
 
 ```sh
 mkdir my-backup
+```
+
+Copy the database, with Docker:
+
+```sh
+docker compose -f infra/postgres/docker-compose.yml exec -T postgres pg_dump -U briefrender --format=custom briefrender > my-backup/briefrender.dump
+```
+
+or with Homebrew:
+
+```sh
 pg_dump --format=custom --file=my-backup/briefrender.dump "$BRIEFRENDER_DATABASE_URL"
+```
+
+and then the pictures:
+
+```sh
 cp -R "$BRIEFRENDER_OBJECTS_FOLDER" my-backup/objects
 ```
 
-Then copy `my-backup` to another disk. To use a backup, load it into a new database and point the two settings at the copies:
+Then copy `my-backup` to another disk. To use a backup, load it into a new database and point the two settings at the copies. With Docker:
+
+```sh
+docker compose -f infra/postgres/docker-compose.yml exec -T postgres createdb -U briefrender briefrender_restored
+docker compose -f infra/postgres/docker-compose.yml exec -T postgres pg_restore -U briefrender --dbname=briefrender_restored < my-backup/briefrender.dump
+export BRIEFRENDER_DATABASE_URL=postgresql://briefrender:local-password@127.0.0.1:5433/briefrender_restored
+```
+
+With Homebrew:
 
 ```sh
 createdb briefrender_restored
 pg_restore --dbname=postgresql://localhost/briefrender_restored my-backup/briefrender.dump
 export BRIEFRENDER_DATABASE_URL=postgresql://localhost/briefrender_restored
+```
+
+Both ways:
+
+```sh
 export BRIEFRENDER_OBJECTS_FOLDER="$PWD/my-backup/objects"
 npm run cli -- project open <project-id> --out from-backup
 ```
