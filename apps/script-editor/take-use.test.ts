@@ -77,12 +77,16 @@ test('a take in use is the audio of its scene, and the page says which one it is
   await editor.record('scn_01', webm);
   await editor.record('scn_01', webm.subarray(0));
   await writeFile(join(folder, 'voice/scn_01.mp3'), mp3);
+  const [before] = (await editor.view()).scenes;
   const used = await use(editor, 'scn_01', 1);
   assert.equal(used.status, 200, used.text);
   const [scene, next] = replyOf(used).view.scenes;
   assert.deepEqual([scene.audio.state, scene.length, next.audio.state], ['recorded', { seconds: 1.2, from: 'audio' }, 'none']);
   assert.deepEqual(scene.takes.map((take: any) => [take.number, take.origin]), [[3, 'added'], [2, 'recorded'], [1, 'recorded']]);
   assert.equal(scene.takes.filter((take: any) => take.inUse).length, 1);
+  // The recording sets the scene's length in the video, but not the length that the plan gave it.
+  assert.deepEqual([scene.usesRecording, next.usesRecording, scene.plannedSeconds], [true, false, before?.plannedSeconds]);
+  assert.notEqual(scene.plannedSeconds, scene.length.seconds);
 
   // The person's own .mp3, which the first take replaced, is still there to go back to.
   const own = replyOf(await use(editor, 'scn_01', 3)).view.scenes[0];

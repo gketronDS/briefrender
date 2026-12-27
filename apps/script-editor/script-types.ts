@@ -84,12 +84,18 @@ export interface SceneView {
   slide: SlideView;
   slideText: string;
   narration: string;
+  // Names these words. It goes back with a recording, to say which words were read.
+  wordsSha256: string;
   // False for an id with a '/', which no edit can name.
   canEdit: boolean;
   // How long the scene lasts in the video, and what decides that. Null when it has no usable length.
   length: { seconds: number; from: 'plan' | 'audio' } | null;
+  // The same as the plan alone has it, without any audio.
+  plannedSeconds: number | null;
   sources: SourcesView;
   audio: AudioView;
+  // Whether voice.json names a recording of the person's own for this scene, usable or not.
+  usesRecording: boolean;
   // Newest first.
   takes: TakeView[];
   // False for a scene without words, or with an id that cannot be a file name.
@@ -119,6 +125,8 @@ export interface ScriptView {
   checkLines: string[] | null;
   // Set when voice.json as a whole cannot be used.
   voiceFileProblem: string | null;
+  // Set when takes.json cannot be used.
+  takesProblem: string | null;
   voice: VoiceSetupView;
 }
 
@@ -150,7 +158,8 @@ export interface FreeVoiceRequest {
   driver: 'say' | 'silence';
 }
 
-// A recording itself is sent as it is, to /api/take, with the scene and the plan in headers.
+// A recording itself is sent as it is, to /api/take, with the scene, the plan and
+// the words that were read in headers.
 export interface TakeChoiceRequest {
   base_fingerprint: string;
   scene_id: string;

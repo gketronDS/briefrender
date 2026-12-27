@@ -26,21 +26,25 @@ async function usedRecording(realJobFolder: string, entry: VoiceEntry | undefine
   return 'sha256' in inspected && inspected.sha256 === entry.sha256 ? entry.sha256 : null;
 }
 
-export type TakeReader = (scene: Scene, entry: VoiceEntry | undefined, isChecked: boolean) => Promise<TakeView[]>;
+export interface PlanTakes {
+  // Set when takes.json cannot be used; no scene then has takes to show.
+  problem: string | null;
+  takesOf(scene: Scene, entry: VoiceEntry | undefined, isChecked: boolean): Promise<TakeView[]>;
+}
 
 // A take whose file is gone is left out. Its content is checked only when it is used: reading
-// every recording for every view would be slow. With a takes.json that cannot be used there are
-// no takes to show; saving and using one say why.
-export async function takeReader(realJobFolder: string, files: JobFileList): Promise<TakeReader> {
+// every recording for every view would be slow.
+export async function readPlanTakes(realJobFolder: string, files: JobFileList): Promise<PlanTakes> {
   const read = await readTakes(realJobFolder);
   const takes = 'takes' in read ? read.takes : [];
+  const problem = 'problem' in read ? read.problem : null;
 
   async function addressOf(take: Take): Promise<string | null> {
     const isThere = typeof (await resolveJobFile(realJobFolder, take.file)) !== 'string';
     return isThere ? files.addClip(take.file, take.sha256) : null;
   }
 
-  return async (scene, entry, isChecked) => {
+  async function takesOf(scene: Scene, entry: VoiceEntry | undefined, isChecked: boolean): Promise<TakeView[]> {
     const newestFirst = takes.filter((take) => take.scene_id === scene.id).sort((one, other) => other.number - one.number);
     if (newestFirst.length === 0) {
       return [];
@@ -58,5 +62,6 @@ export async function takeReader(realJobFolder: string, files: JobFileList): Pro
       views.push({ number: take.number, url, seconds: take.duration_ms / 1000, inUse, forTheseWords: take.narration_sha256 === words, origin: take.origin });
     }
     return views;
-  };
+  }
+  return { problem, takesOf };
 }

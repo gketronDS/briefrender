@@ -23,7 +23,13 @@ import type { GuardProblem } from './request-guard.ts';
 import type { Refusal, TakeChoiceRequest, TakeClearRequest } from './script-types.ts';
 
 const sceneId = z.string().max(1_000);
-const UploadHeadersSchema = z.object({ 'x-take-scene': sceneId, 'x-take-plan': fingerprint });
+const UploadHeadersSchema = z.object({
+  'x-take-scene': sceneId,
+  'x-take-plan': fingerprint,
+  // The words that were on the page when the recording began (wordsSha256 of the scene). The plan can
+  // have other words by now. Without this header the present words count.
+  'x-take-words': z.string().regex(/^[0-9a-f]{64}$/).optional(),
+});
 const ClearRequestSchema = z.strictObject({ base_fingerprint: fingerprint, scene_id: sceneId });
 const ChoiceRequestSchema = ClearRequestSchema.extend({ take: z.number().int().min(1), accept_other_words: z.boolean() });
 
@@ -82,7 +88,7 @@ const DAMAGE_NOTE = 'Part of the recording could not be read, so some sound may 
 export type SavedTake = { take: number; notes: string[] };
 
 // `workFolder` is new, empty and only for this recording.
-async function receiveTake(context: TakeContext, request: IncomingMessage, scene: Scene, workFolder: string): Promise<SavedTake | Refusal | GuardProblem> {
+async function receiveTake(context: TakeContext, request: IncomingMessage, scene: Scene, words: string, workFolder: string): Promise<SavedTake | Refusal | GuardProblem> {
   // Asked before the recording is read, so that nobody waits for a refusal.
   const takesRead = await readTakes(context.folder);
   if ('problem' in takesRead) {
@@ -103,7 +109,7 @@ async function receiveTake(context: TakeContext, request: IncomingMessage, scene
   if ('problem' in converted) {
     return refused(converted.problem);
   }
-  const newTake = { sceneId: scene.id, sourcePath: wavPath, extension: '.wav', durationMs: converted.durationMs, narrationSha256: narrationSha256(scene.narration.text), origin: 'recorded' } as const;
+  const newTake = { sceneId: scene.id, sourcePath: wavPath, extension: '.wav', durationMs: converted.durationMs, narrationSha256: words, origin: 'recorded' } as const;
   const saved = await addTakes(context.folder, takesRead.takes, [newTake]);
   if ('problem' in saved) {
     return refused(saved.problem);
@@ -126,11 +132,12 @@ export async function saveTake(context: TakeContext, request: IncomingMessage): 
   if (noWords !== null) {
     return noWords;
   }
+  const words = read.value['x-take-words'] ?? narrationSha256(shown.scene.narration.text);
   let workFolder: string | undefined;
   try {
     // Outside the job folder: a crash leaves nothing there that could be taken for a recording.
     workFolder = await mkdtemp(join(tmpdir(), 'briefrender-take-'));
-    return await receiveTake(context, request, shown.scene, workFolder);
+    return await receiveTake(context, request, shown.scene, words, workFolder);
   } catch (error) {
     const brokeOff = request.destroyed && !request.complete;
     if (brokeOff) {

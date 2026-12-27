@@ -45,7 +45,7 @@ const TakesFileSchema = z.object({ format: z.literal(TAKES_FORMAT), takes: z.arr
 export type Take = z.output<typeof TakeSchema>;
 
 function unusable(reason: string): { problem: string } {
-  return { problem: `takes.json cannot be used (${reason}), so nothing was done. Repair that file, or move it out of the job folder; the recordings in voice/takes stay.` };
+  return { problem: `takes.json cannot be used (${reason}), so no take can be shown, saved or used. Repair that file, or move it out of the job folder; the recordings in voice/takes stay.` };
 }
 
 async function isThere(path: string): Promise<boolean> {

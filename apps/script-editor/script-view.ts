@@ -13,6 +13,7 @@ import { resultLines } from '../cli/src/check-summary.ts';
 import { readDeckFile, readPlanFile } from '../cli/src/edit-files.ts';
 import { measurePictures } from '../cli/src/render-command.ts';
 import { DEFAULT_SPEECH_MODEL, SPEECH_PRICES } from '../media-executor/src/voice/elevenlabs/prices.ts';
+import { narrationSha256 } from '../media-executor/src/voice/voice-file.ts';
 import type { VoiceEntry } from '../media-executor/src/voice/voice-file.ts';
 import { WORDS_PER_SECOND } from '../orchestrator/director/assemble.ts';
 import { MAX_NARRATION_CHARACTERS } from '../orchestrator/director/fact-check-limits.ts';
@@ -25,7 +26,7 @@ import { NOT_CHECKED, sceneCheckView } from './scene-check.ts';
 import { sourceReader } from './scene-sources.ts';
 import type { SceneCheckView, SceneView, ScriptView, VoiceSetupView } from './script-types.ts';
 import { slideReader } from './slide-view.ts';
-import { canRecord, takeReader } from './take-views.ts';
+import { canRecord, readPlanTakes } from './take-views.ts';
 
 export type VoiceSetup = Pick<VoiceSetupView, 'hasKey' | 'freeDrivers'>;
 
@@ -106,7 +107,7 @@ export async function readScriptView(folder: string, files: JobFileList, setup: 
   const slideOf = slideReader({ deck, pictureSizes: pictures.sizes, files });
   const sourcesOf = sourceReader(deck);
   const planAudio = await readPlanAudio(folder, plan, files);
-  const takesOf = await takeReader(folder, files);
+  const planTakes = await readPlanTakes(folder, files);
   const check = await readCheck(plan, deck);
 
   const forPage = sentencesForPage(plan.scenes.map((scene) => scene.id));
@@ -121,11 +122,14 @@ export async function readScriptView(folder: string, files: JobFileList, setup: 
       slide: slideOf(scene, unit),
       slideText: printableSentence((unit?.text_context ?? '').replace(/\s+/g, ' ').trim()),
       narration: scene.narration.text,
+      wordsSha256: narrationSha256(scene.narration.text),
       canEdit: !scene.id.includes('/'),
       length: lengthOf(scene, audio.clip),
+      plannedSeconds: lengthOf(scene, undefined)?.seconds ?? null,
       sources: await sourcesOf(scene),
       audio: { ...audio.view, message: forPage(audio.view.message) },
-      takes: await takesOf(scene, entry, audio.clip !== undefined),
+      usesRecording: entry?.driver === 'files',
+      takes: await planTakes.takesOf(scene, entry, audio.clip !== undefined),
       canRecord: canRecord(scene, plan),
       check: check.viewOf(scene.id),
     });
@@ -139,6 +143,7 @@ export async function readScriptView(folder: string, files: JobFileList, setup: 
     scenes,
     checkLines: check.lines?.map(forPage) ?? null,
     voiceFileProblem: planAudio.problem === null ? null : forPage(planAudio.problem),
+    takesProblem: planTakes.problem,
     voice: voiceSetupView(setup, planAudio.entries),
   };
   return { view };

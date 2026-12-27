@@ -158,6 +158,7 @@ test('a takes folder that leads outside, a broken takes.json and a missing FFmpe
   await writeFile(join(broken, 'takes.json'), '{');
   const editor = await openEditor(t, broken);
   assert.deepEqual((await sceneOf(editor)).takes, []);
+  assert.match((await editor.view()).takesProblem ?? '', /^takes\.json cannot be used \(it cannot be read as JSON\), so no take can be shown, saved or used\. Repair/);
   assert.match(messagesOf(await editor.record('scn_01', webm)), /^takes\.json cannot be used/);
   assert.equal(await readFile(join(broken, 'takes.json'), 'utf8'), '{');
 
@@ -171,4 +172,16 @@ test('a take of earlier words says so', async (t) => {
   await editor.change('/api/save', saveBody(await editor.view(), { scn_01: 'Other words.' }));
   await editor.record('scn_01', webm);
   assert.deepEqual((await sceneOf(editor)).takes.map((take) => take.forTheseWords), [true, false]);
+  assert.equal((await editor.view()).takesProblem, null);
+});
+
+test('a take belongs to the words that were read, also when the plan has got others meanwhile', async (t) => {
+  const editor = await openEditor(t, await freshJob());
+  const { wordsSha256 } = await sceneOf(editor);
+  await editor.change('/api/save', saveBody(await editor.view(), { scn_01: 'Other words.' }));
+  const reply = replyOf(await editor.record('scn_01', webm, { 'x-take-words': wordsSha256 }));
+  assert.equal(reply.view.scenes[0].takes[0].forTheseWords, false);
+  const now = replyOf(await editor.record('scn_01', webm, { 'x-take-words': reply.view.scenes[0].wordsSha256 }));
+  assert.equal(now.view.scenes[0].takes[0].forTheseWords, true);
+  assert.equal((await editor.record('scn_01', webm, { 'x-take-words': 'Other words.' })).status, 422);
 });
