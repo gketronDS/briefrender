@@ -1,0 +1,13 @@
+/* The section "Video". The colours are those of page.css. */
+#player ul:last-child, #player .warning p:last-child, #player .warning ul { margin-bottom: 0; }
+#player .warning { margin-bottom: 0.8rem; }
+
+/* As wide as leaves its buttons on the screen with it. */
+.player-stage { display: grid; gap: 0.5rem; max-width: 56rem; margin-inline: auto; }
+.player-stage > p { margin: 0; }
+.player-stage canvas { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; background: #1a1a2e; outline: 1px solid var(--line); }
+.player-stage input[type='range'] { width: 100%; min-height: 2.5rem; margin: 0; accent-color: var(--accent); cursor: pointer; }
+.player-place { font-variant-numeric: tabular-nums; text-align: center; }
+.player-stage .actions { justify-content: center; }
+/* Always one line high, so that the scenes below do not move when a word appears. */
+.player-status { min-height: 1.5rem; text-align: center; color: var(--quiet); }
