@@ -1,0 +1,218 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { copyFile, link, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { parseDeck } from '../../../packages/contracts/src/deck.ts';
+import { pngOf } from '../../media-executor/src/testing/png.ts';
+import { BRIEF_USAGE_LINE, runBriefCommand } from './brief-command.ts';
+
+const SAMPLES = fileURLToPath(new URL('../../media-executor/src/brief-deck/samples/', import.meta.url));
+const SAMPLE_BRIEF = join(SAMPLES, 'week-of-pull-requests.brief.json');
+const scratch = await mkdtemp(join(tmpdir(), 'brief-command-test-'));
+after(() => rm(scratch, { recursive: true, force: true }));
+
+let folderCount = 0;
+async function freshFolder(): Promise<string> {
+  folderCount += 1;
+  const folder = join(scratch, `job-${folderCount}`);
+  await mkdir(folder);
+  return folder;
+}
+
+// brand.json and logo.png in the folder; returns the brand's path.
+async function writeLogoBrand(folder: string): Promise<string> {
+  const brand = JSON.parse(await readFile(join(SAMPLES, 'night-shift.brand.json'), 'utf8'));
+  await writeFile(join(folder, 'logo.png'), pngOf(300, 90));
+  await writeFile(join(folder, 'brand.json'), JSON.stringify({ ...brand, logo: 'logo.png' }));
+  return join(folder, 'brand.json');
+}
+
+async function brief(...argv: string[]) {
+  let stdout = '';
+  let stderr = '';
+  const io = { stdout: { write: (text: string) => (stdout += text) }, stderr: { write: (text: string) => (stderr += text) } };
+  const exitCode = await runBriefCommand(argv, io);
+  return { exitCode, stdout, stderr };
+}
+
+test('brief writes deck.json into a new folder, and nothing else', async () => {
+  const out = join(await freshFolder(), 'new', 'job');
+  const run = await brief(SAMPLE_BRIEF, '--out', out);
+  assert.equal(run.exitCode, 0, run.stderr);
+  assert.match(run.stdout, /^Deck deck_[0-9a-f]{16}: 5 slides, 8 facts\n/);
+  assert.ok(run.stdout.endsWith(`\nWrote ${join(out, 'deck.json')}\n`));
+  assert.deepEqual(await readdir(out), ['deck.json']);
+  assert.equal(parseDeck(JSON.parse(await readFile(join(out, 'deck.json'), 'utf8'))).units.length, 5);
+});
+
+test('the logo is copied to assets under its sha256', async () => {
+  const folder = await freshFolder();
+  const run = await brief(SAMPLE_BRIEF, '--out', join(folder, 'job'), '--brand', await writeLogoBrand(folder));
+  assert.equal(run.exitCode, 0, run.stderr);
+  const deck = parseDeck(JSON.parse(await readFile(join(folder, 'job', 'deck.json'), 'utf8')));
+  const copied = await readFile(join(folder, 'job', deck.brand?.logo?.path as string));
+  assert.deepEqual(copied, await readFile(join(folder, 'logo.png')));
+});
+
+test('bad usage prints the usage line and exits with 2', async () => {
+  const cases = [
+    [],
+    [SAMPLE_BRIEF],
+    [SAMPLE_BRIEF, '--out', ' '],
+    [SAMPLE_BRIEF, 'more', '--out', 'x'],
+    [SAMPLE_BRIEF, '--out', 'x', '--brand', ''],
+    [SAMPLE_BRIEF, '--out', 'x', '--color', 'red'],
+  ];
+  for (const argv of cases) {
+    assert.deepEqual(await brief(...argv), { exitCode: 2, stdout: '', stderr: `${BRIEF_USAGE_LINE}\n` });
+  }
+});
+
+async function assertRefused(briefPath: string, message: RegExp, extra: string[] = []): Promise<string> {
+  const folder = await freshFolder();
+  const run = await brief(briefPath, '--out', join(folder, 'x'), ...extra);
+  assert.equal(run.exitCode, 1);
+  assert.equal(run.stdout, '');
+  assert.match(run.stderr, message);
+  assert.doesNotMatch(run.stderr, /\n\s+at |Error:/);
+  assert.deepEqual(await readdir(folder), [], 'nothing is written');
+  return run.stderr;
+}
+
+test('a brief that cannot be used is refused with plain sentences and codes, and nothing is written', async () => {
+  const folder = await freshFolder();
+  const write = async (name: string, content: string | Uint8Array) => {
+    await writeFile(join(folder, name), content);
+    return join(folder, name);
+  };
+  await assertRefused(join(folder, 'missing.json'), /^Cannot read brief: .*missing\.json \(ENOENT\)\n$/);
+  await assertRefused(folder, /^Cannot read brief: .* is not an ordinary file\n$/);
+  await assertRefused(await write('huge.json', new Uint8Array(10_000_000)), /The brief is larger than 1 MB\. \(brief_too_large\)/);
+  await assertRefused(await write('text.json', 'hello'), /not valid JSON.*\(not_json\)/);
+
+  const content = JSON.parse(await readFile(SAMPLE_BRIEF, 'utf8'));
+  content.slides[1].points[0].fact_ids = [];
+  content.slides[1].points[1].fact_ids = ['f_nobody\u001b[31m'];
+  const output = await assertRefused(await write('claims.json', JSON.stringify(content)), /^Cannot make a deck: 2 problem\(s\) found\. Nothing was written\.\n/);
+  assert.match(output, /^ {2}Slide 2, point 1 cites no fact;.*\(claim_without_fact\)$/m);
+  assert.match(output, /\(unknown_fact_id\)/);
+  assert.ok(!output.includes('\u001b'));
+
+  content.slides = [{ kind: 'title', heading: 'W'.repeat(70) }];
+  await assertRefused(await write('wide.json', JSON.stringify(content)), /Slide 1, heading holds a word that is wider .*\(text_does_not_fit\)/);
+});
+
+test('a long list of problems is cut short', async () => {
+  const folder = await freshFolder();
+  const path = join(folder, 'many.json');
+  const facts = Array.from({ length: 200 }, () => ({ id: 'BAD', statement: '', source: { kind: 'x' } }));
+  await writeFile(path, JSON.stringify({ schema_version: 1, title: 'x', facts, slides: [] }));
+  const output = await assertRefused(path, /and \d+ more/);
+  assert.ok(output.split('\n').length < 25);
+});
+
+test('a brand that cannot be used is refused', async () => {
+  const folder = await freshFolder();
+  await writeFile(join(folder, 'brand.json'), '{"name": "x"}');
+  await assertRefused(SAMPLE_BRIEF, /The brand file is not valid at colors: .*\(invalid_brand\)/, ['--brand', join(folder, 'brand.json')]);
+});
+
+test('a named pipe is refused instead of waiting for a writer', async () => {
+  const folder = await freshFolder();
+  execFileSync('mkfifo', [join(folder, 'pipe')]);
+  await assertRefused(join(folder, 'pipe'), /is not an ordinary file/);
+});
+
+test('an --out that is a file, or a folder that cannot be made, ends in one sentence', async () => {
+  const folder = await freshFolder();
+  const file = join(folder, 'file');
+  await writeFile(file, 'keep');
+  const onFile = await brief(SAMPLE_BRIEF, '--out', file);
+  assert.deepEqual([onFile.exitCode, onFile.stderr], [1, `Cannot write output: ${file} is not a folder. Nothing was written.\n`]);
+  const underFile = await brief(SAMPLE_BRIEF, '--out', join(file, 'job'));
+  assert.equal(underFile.exitCode, 1);
+  assert.match(underFile.stderr, /^Cannot write output: .*\((ENOTDIR|EEXIST)\)\n$/);
+  assert.equal(await readFile(file, 'utf8'), 'keep');
+});
+
+test('no input is ever replaced, however the output folder is spelled', async () => {
+  const folder = await freshFolder();
+  const real = join(folder, 'real');
+  await mkdir(real);
+  await copyFile(SAMPLE_BRIEF, join(real, 'deck.json'));
+  await symlink(real, join(folder, 'link'));
+  await link(join(real, 'deck.json'), join(folder, 'hard.json'));
+  // The brief by its own name, the folder through a link, and the brief by a second name.
+  const cases = [[join(real, 'deck.json'), real], [join(real, 'deck.json'), join(folder, 'link')], [join(folder, 'hard.json'), real]] as const;
+  for (const [briefPath, out] of cases) {
+    const run = await brief(briefPath, '--out', out);
+    assert.equal(run.exitCode, 1);
+    assert.match(run.stderr, /deck\.json would replace an input file; choose another folder\. Nothing was written\.\n$/);
+    assert.deepEqual(await readFile(join(real, 'deck.json')), await readFile(SAMPLE_BRIEF));
+    assert.deepEqual(await readdir(real), ['deck.json']);
+  }
+
+  // The brand and its logo are inputs too.
+  const brandFolder = await freshFolder();
+  const brandPath = await writeLogoBrand(brandFolder);
+  await rename(brandPath, join(brandFolder, 'deck.json'));
+  const run = await brief(SAMPLE_BRIEF, '--out', brandFolder, '--brand', join(brandFolder, 'deck.json'));
+  assert.match(run.stderr, /would replace an input file/);
+  assert.deepEqual((await readdir(brandFolder)).sort(), ['deck.json', 'logo.png']);
+});
+
+test('a planned deck is replaced only by a deck from the same brief', async () => {
+  const folder = await freshFolder();
+  const deckPath = join(folder, 'deck.json');
+  await writeFile(deckPath, '{"id": "deck_of_a_pptx"}');
+  assert.equal((await brief(SAMPLE_BRIEF, '--out', folder)).exitCode, 0, 'without a plan it is replaced');
+
+  await writeFile(join(folder, 'plan.json'), '{}');
+  const rebranded = await brief(SAMPLE_BRIEF, '--out', folder, '--brand', join(SAMPLES, 'night-shift.brand.json'));
+  assert.equal(rebranded.exitCode, 0, rebranded.stderr);
+
+  for (const other of ['{"id": "deck_of_a_pptx"}', 'not json', 'null']) {
+    await writeFile(deckPath, other);
+    const run = await brief(SAMPLE_BRIEF, '--out', folder);
+    assert.equal(run.exitCode, 1);
+    assert.match(run.stderr, /holds a plan for another deck; choose another folder, or remove its plan\.json first\. Nothing was written\.\n$/);
+    assert.equal(await readFile(deckPath, 'utf8'), other);
+  }
+});
+
+test('the logo is not written through an assets link that leads out of the folder', async () => {
+  const folder = await freshFolder();
+  const [job, outside] = [join(folder, 'job'), join(folder, 'outside')];
+  await mkdir(job);
+  await mkdir(outside);
+  await symlink(outside, join(job, 'assets'));
+  const run = await brief(SAMPLE_BRIEF, '--out', job, '--brand', await writeLogoBrand(folder));
+  assert.match(run.stderr, /assets is a link that leads out of the folder\. Nothing was written\.\n$/);
+  assert.deepEqual([await readdir(outside), await readdir(job)], [[], ['assets']]);
+});
+
+test('the sample brief follows the guide: its headings, kickers and subtitle claim nothing', async () => {
+  const content = JSON.parse(await readFile(SAMPLE_BRIEF, 'utf8'));
+  const untraced = [content.subtitle, ...content.slides.flatMap((slide: { heading: string; kicker?: string }) => [slide.heading, slide.kicker ?? ''])];
+  for (const text of untraced) {
+    // Figures, counts and results belong in points, which cite facts.
+    assert.doesNotMatch(text, /\d|\b(one|two|three|four|five|faster|recover|merged|gives up)\b/i);
+  }
+  // Every fact of the sample is used by some claim, so nothing was lost by moving claims.
+  const cited = new Set(JSON.stringify(content.slides).match(/f_[a-z_]+/g));
+  assert.deepEqual([...cited].sort(), content.facts.map((fact: { id: string }) => fact.id).sort());
+
+  const guide = await readFile(new URL('../../../docs/brief-to-deck.md', import.meta.url), 'utf8');
+  const firstParagraph = guide.split('\n\n')[1] ?? '';
+  assert.match(firstParagraph, /every point, chart and code block/i);
+  assert.match(firstParagraph, /headings, kickers and the subtitle/i);
+});
+
+test('the example in docs/brief-to-deck.md is the sample brief', async () => {
+  const guide = await readFile(new URL('../../../docs/brief-to-deck.md', import.meta.url), 'utf8');
+  const [, example] = /week of pull requests\n\n```json\n([^`]*)```/.exec(guide) ?? [];
+  assert.deepEqual(JSON.parse(example ?? 'null'), JSON.parse(await readFile(SAMPLE_BRIEF, 'utf8')));
+});

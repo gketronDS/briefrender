@@ -297,3 +297,10 @@ test('render with no folder prints the usage and exits 2', async () => {
   assert.equal(run.exitCode, 2);
   assert.ok(run.stderr.includes('Usage: npm run cli -- render <folder> [--size 1080p|720p] [--no-burned-captions] [--watermark <text>]'), run.stderr);
 });
+
+test('brief is a command of its own and is listed in the usage', async () => {
+  const run = await runCommand(['brief'], { PATH: process.env.PATH });
+  assert.deepEqual([run.exitCode, run.stderr], [2, 'Usage: npm run cli -- brief <brief.json> --out <folder> [--brand <brand.json>]\n']);
+  const general = await runCommand([], { PATH: process.env.PATH });
+  assert.ok(general.stderr.includes('npm run cli -- brief <brief.json> --out <folder>'), general.stderr);
+});

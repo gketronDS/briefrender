@@ -1,4 +1,4 @@
-// A tiny PNG writer and reader for the deck writer's tests: 8-bit RGB, no interlacing, which
+// A tiny PNG writer and reader for tests: 8-bit RGB, no interlacing, which
 // is what pdftoppm writes.
 import { crc32, deflateSync, inflateSync } from 'node:zlib';
 

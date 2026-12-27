@@ -105,6 +105,9 @@ function elementName(elements: VisualElement[], index: number): string {
   const role = elements[index]?.role ?? 'element';
   const sameRoleBefore = elements.slice(0, index).filter((element) => element.role === role).length;
   const isOneOfMany = role === 'point' || sameRoleBefore > 0;
+  if (role === 'title') {
+    return 'heading'; // what a brief calls it
+  }
   const shownRole = isTextRole(role) || role === 'chart' || role === 'code' ? role : 'element';
   return isOneOfMany ? `${shownRole} ${sameRoleBefore + 1}` : shownRole;
 }

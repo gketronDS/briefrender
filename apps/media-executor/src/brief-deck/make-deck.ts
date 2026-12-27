@@ -1,0 +1,129 @@
+// A checked brief and a brand -> the deck whose slides are drawn from its elements. Pure: it
+// touches no files, and the same input always gives the same deck.
+//
+// The elements are the only place a slide's texts, chart data and boxes are stored. Everything
+// else about a slide (sizes, colours, line breaks, bars) is worked out when it is drawn.
+import { createHash } from 'node:crypto';
+import type { Brief, BriefSlide } from '../../../../packages/contracts/src/brief.ts';
+import { CURRENT_SCHEMA_VERSION, parseDeck } from '../../../../packages/contracts/src/deck.ts';
+import type { Deck, DeckBrand, VisualElement } from '../../../../packages/contracts/src/deck.ts';
+import { drawUnit, frameRect } from '../../../../packages/render/src/slide/draw-unit.ts';
+import { layOutSlide } from '../../../../packages/render/src/slide/layout.ts';
+import type { PlacedElement } from '../../../../packages/render/src/slide/layout.ts';
+import type { Brand } from './brand.ts';
+import type { DeckIssue } from './deck-issues.ts';
+
+export interface MakeDeckInput {
+  brief: Brief;
+  // The brief file as it was read; the deck keeps its hash, and its id comes from it.
+  briefBytes: Uint8Array;
+  briefFileName: string;
+  brand: Brand;
+}
+
+export type MadeDeck =
+  // `logoFile`: the picture to write beside deck.json, at a path relative to it.
+  | { status: 'made'; deck: Deck; logoFile: { path: string; png: Uint8Array } | null }
+  | { status: 'refused'; issues: DeckIssue[] };
+
+export function makeDeck(input: MakeDeckInput): MadeDeck {
+  const { brief, brand, briefBytes } = input;
+  const logoFile = brand.logo === null ? null : { path: `assets/${sha256Hex(brand.logo.png)}.png`, png: brand.logo.png };
+  const deckBrand: DeckBrand = {
+    name: brand.name,
+    colors: { ...brand.colors },
+    font_family: brand.fontFamily,
+    logo: logoFile === null ? null : { sha256: sha256Hex(logoFile.png), media_type: 'image/png', path: logoFile.path, url: null },
+  };
+
+  // The brief's subtitle belongs under its title, so it goes on the first title slide.
+  const subtitleSlideIndex = brief.slides.findIndex((slide) => slide.kind === 'title');
+  const slides = brief.slides.map((slide, index) =>
+    slideElements(slide, index + 1, index === subtitleSlideIndex ? brief.subtitle : undefined, brand.fontFamily),
+  );
+  const issues = slides.flatMap((elements, index) => drawingIssues(elements, index + 1, deckBrand));
+  if (issues.length > 0) {
+    return { status: 'refused', issues };
+  }
+
+  const briefSha256 = sha256Hex(briefBytes);
+  const deck = parseDeck({
+    schema_version: CURRENT_SCHEMA_VERSION,
+    id: deckIdOf(briefBytes),
+    source: { format: 'brief', filename: input.briefFileName, sha256: briefSha256, title: brief.title, facts: brief.facts },
+    brand: deckBrand,
+    units: slides.map((elements, index) => ({
+      id: `unit_${index + 1}`,
+      index: index + 1,
+      kind: 'slide',
+      element_ids: elements.map((element) => element.id),
+    })),
+    elements: Object.fromEntries(slides.flat().map((element) => [element.id, element])),
+  });
+  return { status: 'made', deck, logoFile };
+}
+
+// The id says which brief the deck is from. The brand is not part of it, so a plan stays
+// usable when only the look changes.
+export function deckIdOf(briefBytes: Uint8Array): string {
+  return `deck_${sha256Hex(briefBytes).slice(0, 16)}`;
+}
+
+// deck.json's text. The text context of a slide is worked out from its elements whenever a deck
+// is read (parseDeck), so it is not written: a stored copy would be wrong after an edit.
+export function deckJsonText(deck: Deck): string {
+  const units = deck.units.map(({ text_context: _derived, ...unit }) => unit);
+  return JSON.stringify({ ...deck, units }, null, 2) + '\n';
+}
+
+function slideElements(slide: BriefSlide, slideNumber: number, subtitle: string | undefined, fontFamily: string): VisualElement[] {
+  return layOutSlide(slide, subtitle, fontFamily).map((placed, index) => elementOf(placed, slideNumber, index));
+}
+
+function elementOf(placed: PlacedElement, slideNumber: number, index: number): VisualElement {
+  const base = {
+    id: `el_${slideNumber}_${index + 1}`,
+    role: placed.role,
+    bbox: frameRect(placed.box),
+    z_order: index,
+    source_ref: { slide: slideNumber },
+    raster: null,
+    text: null,
+    table: null,
+    native_chart: null,
+    analysis: null,
+    evidence: [],
+    featurability: null,
+    // A heading, a kicker or a subtitle cites no fact; the brief has no field for one.
+    ...(placed.factIds.length > 0 ? { fact_ids: [...new Set(placed.factIds)] } : {}),
+  };
+  switch (placed.role) {
+    case 'chart': {
+      const { unit, categories, values } = placed.chart;
+      const nativeChart = { chart_type: 'bar', categories, series: [{ values }], ...(unit === null ? {} : { y_axis: { label: unit } }) };
+      return { ...base, kind: 'chart', native_chart: nativeChart, content_hash: sha256Hex(JSON.stringify(nativeChart)) };
+    }
+    case 'code': {
+      // 'code_output' and not 'text': the planner then takes the code whole, character for
+      // character, as one piece of evidence, where it would cut a text into sentences.
+      const language = placed.language === undefined ? {} : { code_language: placed.language };
+      return { ...base, ...language, kind: 'code_output', text: placed.text, content_hash: sha256Hex(placed.text) };
+    }
+    default:
+      return { ...base, kind: 'text', text: placed.text, content_hash: sha256Hex(placed.text) };
+  }
+}
+
+// The slide is drawn once here, for its refusals only, so a brief that cannot be drawn never
+// becomes a deck.
+function drawingIssues(elements: VisualElement[], slideNumber: number, brand: DeckBrand): DeckIssue[] {
+  const result = drawUnit(elements, brand);
+  if (result.status === 'drawn') {
+    return [];
+  }
+  return result.problems.map(({ code, name, problem }) => ({ code, message: `Slide ${slideNumber}, ${name} ${problem}` }));
+}
+
+function sha256Hex(bytes: Uint8Array | string): string {
+  return createHash('sha256').update(bytes).digest('hex');
+}

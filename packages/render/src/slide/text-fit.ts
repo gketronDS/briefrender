@@ -129,10 +129,6 @@ export function breakLines(text: string, box: TextBoxMeasure): string[] | null {
   return lines;
 }
 
-export function countLines(text: string, box: TextBoxMeasure): number | null {
-  return breakLines(text, box)?.length ?? null;
-}
-
 function breakParagraph(paragraph: string, box: TextBoxMeasure): string[] | null {
   const [firstPiece = '', ...otherPieces] = unbreakablePieces(paragraph);
   if (textWidthPt(firstPiece, box) > box.widthPt) {

@@ -32,12 +32,14 @@ export interface Brand {
   logo: Logo | null;
 }
 
-export type BrandLoading = { status: 'loaded'; brand: Brand } | { status: 'refused'; issues: DeckIssue[] };
+// `inputPaths`: the files that were read (brand.json, and the logo if it names one), so that a
+// command can make sure it never writes over them.
+export type BrandLoading = { status: 'loaded'; brand: Brand; inputPaths: string[] } | { status: 'refused'; issues: DeckIssue[] };
 
 const DEFAULT_FONT_FAMILY = 'Liberation Sans';
 const MAX_BRAND_BYTES = 100_000;
 const MAX_LOGO_BYTES = 1_000_000;
-// A small file can unpack to an enormous picture; LibreOffice would have to hold it in memory.
+// A small file can unpack to an enormous picture; FFmpeg would have to hold it in memory.
 const MAX_LOGO_SIDE_PX = 4000;
 
 // WCAG 2 asks for a contrast of at least 3 for large text. The text, accent and muted colours
@@ -89,10 +91,13 @@ export async function loadBrand(brandPath: string): Promise<BrandLoading> {
   }
   const brand: Brand = { name: file.name, colors: file.colors, fontFamily: file.font_family, logo: null };
   if (file.logo === undefined) {
-    return { status: 'loaded', brand };
+    return { status: 'loaded', brand, inputPaths: [brandPath] };
   }
   const logo = await loadLogo(dirname(brandPath), file.logo);
-  return 'code' in logo ? { status: 'refused', issues: [logo] } : { status: 'loaded', brand: { ...brand, logo } };
+  if ('code' in logo) {
+    return { status: 'refused', issues: [logo] };
+  }
+  return { status: 'loaded', brand: { ...brand, logo }, inputPaths: [brandPath, join(dirname(brandPath), file.logo)] };
 }
 
 function refused(code: DeckIssueCode, message: string): BrandLoading {

@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -36,16 +35,12 @@ test('a brand is read, with the default font when it names none', async () => {
   assert.equal(DEFAULT_BRAND.fontFamily, 'Liberation Sans');
 });
 
-test('the default font is one that LibreOffice has on this machine', () => {
-  const families = execFileSync('fc-list', ['--format', '%{family}\n'], { encoding: 'utf8' }).split('\n');
-  assert.ok(families.includes(DEFAULT_BRAND.fontFamily));
-});
-
 test('a logo is read from beside the brand file, with its size', async () => {
   await mkdir(join(folder, 'art'));
   await writeFile(join(folder, 'art', 'logo.png'), pngOf(60, 20));
   const loaded = await load({ name: 'Acme', colors: COLORS, logo: 'art/logo.png' });
   assert.ok(loaded.status === 'loaded' && loaded.brand.logo !== null);
+  assert.equal(loaded.inputPaths.length, 2);
   assert.deepEqual(loaded.brand.logo, { png: pngOf(60, 20), widthPx: 60, heightPx: 20 });
 });
 
