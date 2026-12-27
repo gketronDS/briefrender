@@ -97,7 +97,7 @@ function watchedStandIn(misbehave: (request: TextRequest) => unknown = () => und
 async function sentJson(gateway: ModelGateway, contentSetting: Record<string, string> = {}) {
   const deck = await deckWithSecretWords();
   const exporter = new MemoryTraceExporter();
-  const tracing = await startTracing(readTracingSettings({ ...TRACED_ENV, ...contentSetting }, { kind: 'on' }), exporter, RUN_FACTS);
+  const tracing = await startTracing(readTracingSettings({ ...TRACED_ENV, ...contentSetting }, { kind: 'on' }), exporter, async () => RUN_FACTS);
   assert.ok(tracing !== null);
   let failure: unknown = null;
   try {

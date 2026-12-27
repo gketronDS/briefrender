@@ -172,11 +172,12 @@ let activeRun: LangfuseRun | null = null;
 
 // Starts tracing one run as readTracingSettings decided, or returns null when tracking is turned
 // off or not set up. Tests pass an exporter that keeps the spans in memory; without one they are
-// sent to the server in the settings.
+// sent to the server in the settings. `readRunFacts` is called only once the libraries are loaded,
+// because the plan command writes a file in it, and only a run that is traced may leave one.
 export async function startTracing(
   decision: TracingDecision,
   exporter?: SpanExporter,
-  runFacts?: RunFacts,
+  readRunFacts?: () => Promise<RunFacts>,
 ): Promise<RunTracing | null> {
   if (decision.kind === 'off' || decision.kind === 'not-set-up') {
     return null;
@@ -187,6 +188,7 @@ export async function startTracing(
   }
   await flushTracing();
   const { startLangfuseRun } = await import('./langfuse-run.ts');
+  const runFacts = await readRunFacts?.();
   activeRun = startLangfuseRun(decision.settings, exporter, runFacts);
   return activeRun;
 }
