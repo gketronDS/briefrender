@@ -80,7 +80,7 @@ async function turnOn(argv: string[], settings: LocalSettings): Promise<CommandE
     return failed('nothing was turned on; the lines above say why.');
   }
   const signIns = new SignIns(settings, say);
-  const services = await waitForServices(watched, signIns, settings.servicesWaitMs);
+  const services = await waitForServices(watched, signIns, settings.servicesWaitMs, settings.services.length);
   return await finish(watched, services, signIns, settings);
 }
 
@@ -158,7 +158,9 @@ async function waitForPage({ stateFolder, follower, hasEnded }: Watched, limitMs
   return 'starting';
 }
 
-async function waitForServices({ stateFolder, follower }: Watched, signIns: SignIns, limitMs: number): Promise<ServiceState[]> {
+// `expectedCount` is how many services the loop will report. A loop that has just been started may
+// not have reported any yet, and that must not look as if there were none to wait for.
+async function waitForServices({ stateFolder, follower, hasEnded }: Watched, signIns: SignIns, limitMs: number, expectedCount: number): Promise<ServiceState[]> {
   const giveUpAt = performance.now() + limitMs;
   let hasSaidWaiting = false;
   while (true) {
@@ -167,10 +169,11 @@ async function waitForServices({ stateFolder, follower }: Watched, signIns: Sign
     const services = (loop.isOn && loop.status?.services) || [];
     signIns.prepare(services);
     const starting = services.filter((service) => service.state === 'starting').map((service) => service.name);
-    if (starting.length === 0 || performance.now() >= giveUpAt) {
+    const isUnreported = services.length < expectedCount && !hasEnded();
+    if ((starting.length === 0 && !isUnreported) || performance.now() >= giveUpAt) {
       return services;
     }
-    if (!hasSaidWaiting) {
+    if (!hasSaidWaiting && starting.length > 0) {
       hasSaidWaiting = true;
       say(`Waiting a little for ${starting.join(', ')}. Ctrl-C ends only the waiting.`);
     }
@@ -204,7 +207,8 @@ async function showWhatIsOn(argv: string[], status: LoopStatus | null, stateFold
 // For a loop that was on before. Its services may have failed, for example because Docker was
 // closed, and `npm run try` starts none. Then this process starts them.
 async function bringServicesUp(watched: Watched, signIns: SignIns, settings: LocalSettings): Promise<ServiceState[]> {
-  const known = await waitForServices(watched, signIns, settings.servicesWaitMs);
+  // None is expected: `npm run try` never reports any.
+  const known = await waitForServices(watched, signIns, settings.servicesWaitMs, 0);
   if (known.some((service) => service.state === 'starting')) {
     return known;
   }
