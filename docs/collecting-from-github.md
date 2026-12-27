@@ -60,13 +60,13 @@ A prerelease, such as a beta, does not count as a release. The newest 100 publis
 
 | `revert.state` | Meaning |
 | --- | --- |
-| `reverted` | a later commit in the default branch says that it reverts the whole change, and no message after it names the change or the revert; `commit` and `committed_at` tell which |
+| `reverted` | a later commit in the default branch says that it reverts the whole change, and no message after it names the change or the revert; `commit` and `committed_at` tell with which commit that came into the default branch, which is the merge when the revert had a pull request |
 | `not_found` | no commit message read from the default branch speaks of reverting it |
 | `unknown` | a message speaks of reverting the change, but perhaps only a part of it was undone or it was put back; the newest 500 commits do not reach back to the merge; GitHub could not answer; or the change is not known to be in the default branch |
 
-A message shows a revert when a line is `This reverts commit <the merge commit>` with the ending Git writes, or is `Reverts <owner>/<repo>#<number>` or `Reverts #<number>` and nothing more. A commit may be shortened to 7 characters. A pull request that may have been merged by rebasing has more commits than the merge commit, so a revert that names only that commit gives `unknown`.
+A message shows a revert when it has the sentence `This reverts commit <the merge commit>` as Git writes it, or `Reverts <owner>/<repo>#<number>` or `Reverts #<number>`, and the sentence ends there. A commit may be shortened to 7 characters. The answer is `unknown` when a message speaks of reverting the change in any other way: with more words, with only its title in quotes, or by naming one commit of the pull request, because then only a part may have been undone. It is also `unknown` when the message that reverts the change names it again elsewhere.
 
-After a revert, any later message that names the change, the revert, its pull request or the merge that brought it in gives `unknown`: the change may be back, and a person has to look. So does a later revert of a newer pull request that no commit names. The messages are not stored.
+After a revert, any later message that names the change, its title together with a word such as "Reapply", the revert, its pull request or the merge that brought it in gives `unknown`: the change may be back, and a person has to look. So does a later revert of a newer pull request that no commit names. The messages are not stored.
 
 These two are read last. If GitHub refuses or its request limit is reached there, the answers are `unknown` and the run still succeeds. A file from before they were collected does not have the fields: nobody looked.
 
@@ -96,7 +96,7 @@ A branch name in a sentence is shown as GitHub gave it. Escape it before printin
 
 ## What it cannot know
 
-- A revert is found only by its commit message. A change that was undone by hand, in part, or with another message still shows as delivered. If a pull request was merged by rebasing, a revert of one of its earlier commits is not found.
+- A revert is found only by its commit message. A change that was undone by hand, in part, or with another message still shows as delivered. If a pull request was merged by rebasing, a revert of one of its earlier commits is not found, and neither is one of a commit made more than an hour before the first merge in the file.
 - When `revert.state` is `unknown`, the assessment does not say so: the change is described as merged. Look at the field, or at the line `Not known whether reverted` that the command prints.
 - A revert's own pull request is a merged pull request too, and shows as delivered.
 - "In a release" does not mean that customers use it. A repository that ships several products can put a change in a release of another one, and a project that ships without GitHub releases shows `unknown`. A release can also hold a change together with its revert.

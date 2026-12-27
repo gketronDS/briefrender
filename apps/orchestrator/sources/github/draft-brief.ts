@@ -330,7 +330,8 @@ function checksPoint({ members, countFact: fact, point, namesThem }: CheckResult
 function closingPoints(branch: string, merged: Group, reverted: Group, open: Group, elsewhere: Group, dropped: Group): BriefPoint[] {
   const mergedPoint: BriefPoint = { text: `${changes(merged.members.length)} merged into ${branch}${shownNote(merged)}`, fact_ids: [merged.countFact.id] };
   if (reverted.members.length > 0) {
-    mergedPoint.text += `, ${reverted.members.length} more reverted`;
+    const count = reverted.members.length;
+    mergedPoint.text = merged.members.length === 0 ? `${changes(count)} merged into ${branch}, then reverted` : `${mergedPoint.text}, ${count} more reverted`;
     mergedPoint.fact_ids.push(reverted.countFact.id);
   }
   const points = [mergedPoint];

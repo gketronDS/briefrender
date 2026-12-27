@@ -109,6 +109,7 @@ test('a change that was reverted is shown apart, and never as a change', () => {
   const statementOf = (id: string) => brief.facts.find((fact) => fact.id === id)?.statement;
   assert.equal(statementOf('f_count_merged'), '1 change merged into main, not counting the reverted ones.');
   assert.equal(statementOf('f_count_reverted'), '1 change merged into main, then reverted.');
+  assert.deepEqual(closingTexts(draft(merged(4, REVERTED))), ['1 change merged into main, then reverted']);
 });
 
 test('many reverted changes, with a long branch name, still fit on the last slide', () => {

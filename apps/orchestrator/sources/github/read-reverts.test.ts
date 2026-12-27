@@ -3,12 +3,12 @@ import { test } from 'node:test';
 import { createGitHubClient } from './github-client.ts';
 import { findRevert, readHistory } from './read-reverts.ts';
 import { createFakeGitHub } from './testing/fake-github.ts';
-import { MERGE_COMMIT } from './testing/sample-replies.ts';
+import { HEAD_COMMIT, MERGE_COMMIT } from './testing/sample-replies.ts';
 
 const REVERT = 'c'.repeat(40);
 const REAPPLY = 'd'.repeat(40);
 const DATE = '2026-03-14T10:00:00Z';
-const change = { number: 12, merge_commit: MERGE_COMMIT, reached_default_branch: true };
+const change = { number: 12, title: 'Change 12', head_commit: HEAD_COMMIT, merge_commit: MERGE_COMMIT, reached_default_branch: true };
 const UNKNOWN = { state: 'unknown' };
 const commitReply = (sha: string, message: string) => ({ sha, commit: { message, committer: { date: DATE } }, parents: [] });
 
@@ -32,7 +32,7 @@ test('finds a commit whose message says that it reverts the merge commit', async
 test('finds a commit whose message names the pull request, in this repository only', async () => {
   assert.deepEqual(await revertIn(commitReply(REVERT, 'Revert "Change 12" (#13)\n\nReverts Example-Org/example-repo#12')), REVERTED);
   assert.deepEqual(await revertIn(commitReply(REVERT, 'Undo\r\n\r\nReverts #12\r\n')), REVERTED);
-  for (const message of ['Reverts other-org/example-repo#12', 'Reverts #123', 'Revert "Change 12"', 'Follow up on #12']) {
+  for (const message of ['Reverts other-org/example-repo#12', 'Reverts #123', 'Revert "Change 13"', 'Change 12 again', 'Follow up on #12']) {
     assert.deepEqual(await revertIn(commitReply(REVERT, message)), { state: 'not_found' }, message);
   }
 });
@@ -52,6 +52,13 @@ test('a message that says something else about reverting the change is not known
     'We may later say: Reverts #12',
     `This reverts commit ${MERGE_COMMIT} only for the login page.`,
     `This reverts commit ${MERGE_COMMIT}, except the migration.`,
+    `This reverts commit ${MERGE_COMMIT}\nexcept for the migration.`,
+    `This reverts commit ${MERGE_COMMIT}, reversing only the login page.`,
+    'Reverts #12\r\nexcept for the migration.',
+    `Try again (#13)\n\nThis reverts commit ${MERGE_COMMIT}.\n\n* Change 12\n\n(cherry picked from commit ${MERGE_COMMIT})`,
+    `Try again (#13)\n\nThis reverts commit ${MERGE_COMMIT}.\n\n* Reapply "Change 12 (#12)"`,
+    'Revert "Change 12" (#13)',
+    'Revert "Revert "Change 12""',
   ];
   for (const message of messages) {
     assert.deepEqual(await revertIn(commitReply(REVERT, message)), UNKNOWN, message);
@@ -84,6 +91,36 @@ test('a change that may have been put back again is not known', async () => {
   assert.deepEqual(await revertIn(commitReply(REAPPLY, 'Reverts #14'), merge, revert), UNKNOWN);
 });
 
+test('the merge of a revert may say the same as the revert', async () => {
+  const revert = commitReply(REVERT, `Revert "Change 12"\n\nThis reverts commit ${MERGE_COMMIT}, reversing\nchanges made to ${REAPPLY}.`);
+  for (const title of ['Revert "Change 12" (#13)', 'Merge pull request #13 from example-org/undo\n\nRevert "Change 12"']) {
+    const merge = mergeReply(REVERT_MERGE, `${title}\n\nReverts example-org/example-repo#12`, MERGE_COMMIT, REVERT);
+    assert.deepEqual(await revertIn(merge, revert), { ...REVERTED, commit: REVERT_MERGE }, title);
+  }
+});
+
+test('undoing a commit of the pull request is not known to undo all of it', async () => {
+  const [before, first] = ['8'.repeat(40), '9'.repeat(40)];
+  const merge = mergeReply(MERGE_COMMIT, 'Merge pull request #12 from example-org/work', before, HEAD_COMMIT);
+  const last = { ...commitReply(HEAD_COMMIT, `Second step\n\nThis reverts commit ${first}.`), parents: [{ sha: first }] };
+  const inHistory = [merge, last, { ...commitReply(first, 'First step'), parents: [{ sha: before }] }];
+  const reply = async (...later: Record<string, unknown>[]) => findRevert(change, (await history([[...later, ...inHistory]])).read);
+  // What its own commits undid is not a revert of the change.
+  assert.deepEqual(await reply(), { state: 'not_found' });
+  assert.deepEqual(await reply(commitReply(REVERT, `This reverts commit ${HEAD_COMMIT}.`)), UNKNOWN);
+  assert.deepEqual(await reply(commitReply(REVERT, `This reverts commit ${first}.`)), UNKNOWN);
+  assert.deepEqual(await reply(commitReply(REVERT, `This reverts commit ${MERGE_COMMIT}.`)), REVERTED);
+});
+
+test('a later title about putting the change back leaves the answer open', async () => {
+  const revert = commitReply(REVERT, `This reverts commit ${MERGE_COMMIT}.`);
+  for (const title of ['Reapply "Change 12" (#14)', 'Revert "Revert "Change 12"" (#14)']) {
+    assert.deepEqual(await revertIn(commitReply(REAPPLY, title), revert), UNKNOWN, title);
+  }
+  // Another change can have the same title; this message says which one it means.
+  assert.deepEqual(await revertIn(commitReply(REAPPLY, `Revert "Change 12"\n\nThis reverts commit ${'f'.repeat(40)}.`)), { state: 'not_found' });
+});
+
 test('any later mention of the change or its revert leaves the answer open', async () => {
   const revert = commitReply(REVERT, `Revert "Change 12" (#13)\n\nThis reverts commit ${MERGE_COMMIT}.`);
   const messages = [
@@ -112,7 +149,17 @@ test('a later revert of a pull request that no commit names may be the one that 
 test('the merge that brings the revert in may name the change', async () => {
   const revert = commitReply(REVERT, `Revert "Change 12 (#12)"\n\nThis reverts commit ${MERGE_COMMIT}.`);
   const merge = mergeReply(REVERT_MERGE, 'Merge pull request #14 from example-org/undo\n\nRevert "Change 12 (#12)"', MERGE_COMMIT, REVERT);
-  assert.deepEqual(await revertIn(merge, revert), REVERTED);
+  // The day it came into the branch is the day it was undone there.
+  assert.deepEqual(await revertIn(merge, revert), { ...REVERTED, commit: REVERT_MERGE });
+});
+
+test('a long message that never ends its sentences is read quickly', async () => {
+  for (const lineEnd of ['\r', '\n', '\u2028', ' ']) {
+    const message = `This reverts commit aaaaaaa (${lineEnd}`.repeat(30_000) + lineEnd.repeat(500_000);
+    const start = performance.now();
+    await revertIn(commitReply(REVERT, message));
+    assert.ok(performance.now() - start < 2000, JSON.stringify(lineEnd));
+  }
 });
 
 test('messages with very many ids are read quickly', async () => {

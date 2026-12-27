@@ -39,6 +39,11 @@ interface HistoryCommit {
   // What it says, in the words of Git or GitHub, that it undoes as a whole. An id can be shortened.
   revertedCommits: string[];
   revertedPullRequests: Set<number>;
+  // What it names besides that, and whether it speaks of putting something back.
+  mentionsBesides: Mentions;
+  putsSomethingBack: boolean;
+  // Its first line, when that speaks of reverting or putting back and the message does not say what.
+  vagueTitle: string | null;
 }
 
 export interface History {
@@ -50,27 +55,37 @@ export interface History {
 
 // GitHub begins a merge with "Merge pull request #<number>" and ends the first line of a squash
 // with "(#<number>)".
-function pullRequestOf(message: string): number | null {
-  const [firstLine = ''] = message.split(/\r?\n/, 1);
+function pullRequestOf(firstLine: string): number | null {
   const match = /^Merge pull request #(\d{1,9})\b/.exec(firstLine) ?? /\(#(\d{1,9})\)$/.exec(firstLine);
   return match === null ? null : Number(match[1]);
 }
 
-// Git ends the sentence after the id, goes on with ", reversing changes made to" for a merge, or
-// adds the title and date in brackets (`git revert --reference`). With other words after it, only
-// a part may have been undone.
+// Where such a sentence ends: at a full stop, or before an empty line or the end. When it goes on,
+// also on the next line, only a part may have been undone.
+const SENTENCE_END = String.raw`(?:\.[ \t]*$|[ \t]*(?:\n[ \t]*\n|\n?(?![\s\S])))`;
+// For a merge Git adds "reversing changes made to <id>", and with `git revert --reference` the
+// title and date in brackets.
+const REVERTED_COMMIT = new RegExp(
+  String.raw`^This reverts commit ([0-9a-f]{7,64})(?:, reversing\nchanges made to [0-9a-f]{7,64})?(?: \([^\n]*\))?${SENTENCE_END}`,
+  'gim',
+);
+// GitHub writes "Reverts <owner>/<name>#<number>"; people also write "Reverts #<number>".
+const REVERTED_PULL_REQUEST = new RegExp(String.raw`^Reverts ([\w.-]+\/[\w.-]+)?#(\d{1,9})${SENTENCE_END}`, 'gm');
+
 function commitsRevertedBy(message: string): string[] {
-  const matches = message.matchAll(/^This reverts commit ([0-9a-f]{7,64})(?:, reversing\b|(?: \([^\n]*\))?\.?[ \t\r]*$)/gim);
-  return [...new Set([...matches].map(([, id = '']) => id.toLowerCase()))];
+  return [...new Set([...message.matchAll(REVERTED_COMMIT)].map(([, id = '']) => id.toLowerCase()))];
 }
 
-// GitHub writes "Reverts <owner>/<name>#<number>"; people also write "Reverts #<number>".
 function pullRequestsRevertedBy(message: string, { owner, name }: RepositoryName): Set<number> {
   const thisRepository = `${owner}/${name}`.toLowerCase();
-  const matches = message.matchAll(/^Reverts ([\w.-]+\/[\w.-]+)?#(\d{1,9})\.?[ \t\r]*$/gm);
-  const inThisRepository = [...matches].filter(([, repository]) => repository === undefined || repository.toLowerCase() === thisRepository);
+  const matches = [...message.matchAll(REVERTED_PULL_REQUEST)];
+  const inThisRepository = matches.filter(([, repository]) => repository === undefined || repository.toLowerCase() === thisRepository);
   return new Set(inThisRepository.map(([, , number]) => Number(number)));
 }
+
+const PUTS_BACK = /^[ \t*-]*(?:re-?appl(?:y|ies)\b|re-?land|revert "revert\b)|cherry[ -]picked from/im;
+const SPEAKS_OF_REVERTING = /revert|re-?appl(?:y|ies)\b|re-?land/i;
+const MAX_TITLE_LENGTH = 1000;
 
 function mentionsIn(text: string, { owner, name }: RepositoryName): Mentions {
   const thisRepository = `${owner}/${name}`.toLowerCase();
@@ -91,16 +106,27 @@ function mentionsIn(text: string, { owner, name }: RepositoryName): Mentions {
 }
 
 function toHistoryCommit({ sha, commit, parents }: z.output<typeof CommitReplySchema>, repository: RepositoryName): HistoryCommit {
-  const revertLines = commit.message.split('\n').filter((line) => /revert/i.test(line));
+  // One sign for the end of a line, so that no pattern has to deal with the others.
+  const message = commit.message.replace(/\r\n?|[\u2028\u2029]/g, '\n');
+  const [title = ''] = message.split('\n', 1);
+  const revertLines = message.split('\n').filter((line) => /revert/i.test(line));
+  const revertedCommits = commitsRevertedBy(message);
+  const revertedPullRequests = pullRequestsRevertedBy(message, repository);
+  // The first line names the change by its title, and a squash repeats such titles in a list.
+  const besides = message.slice(title.length).replace(REVERTED_COMMIT, '\n').replace(REVERTED_PULL_REQUEST, '\n').replace(/^[ \t*-]*Revert "[^\n]*$/gim, '');
+  const saysWhat = revertedCommits.length > 0 || revertedPullRequests.size > 0;
   return {
     id: sha.toLowerCase(),
     committed_at: commit.committer.date,
     parents: parents.map((parent) => parent.sha.toLowerCase()),
-    pullRequest: pullRequestOf(commit.message),
-    mentions: mentionsIn(commit.message, repository),
+    pullRequest: pullRequestOf(title),
+    mentions: mentionsIn(message, repository),
     mentionsInRevertLines: mentionsIn(revertLines.join('\n'), repository),
-    revertedCommits: commitsRevertedBy(commit.message),
-    revertedPullRequests: pullRequestsRevertedBy(commit.message, repository),
+    revertedCommits,
+    revertedPullRequests,
+    mentionsBesides: mentionsIn(besides, repository),
+    putsSomethingBack: PUTS_BACK.test(message),
+    vagueTitle: !saysWhat && SPEAKS_OF_REVERTING.test(title) ? title.slice(0, MAX_TITLE_LENGTH) : null,
   };
 }
 
@@ -119,19 +145,22 @@ export async function readHistory(client: GitHubClient, defaultBranch: string, s
   return { commits, complete: false };
 }
 
-// A pull request, one of its commits, or both.
+// A change or a revert, by everything a message can call it.
 interface Named {
-  id: string | null;
+  ids: string[];
   pullRequest: number | null;
 }
 
-function names({ shortIds, pullRequests }: Mentions, { id, pullRequest }: Named): boolean {
-  return (id !== null && shortIds.has(id.slice(0, SHORT_ID_LENGTH))) || (pullRequest !== null && pullRequests.has(pullRequest));
+function names({ shortIds, pullRequests }: Mentions, { ids, pullRequest }: Named): boolean {
+  return ids.some((id) => shortIds.has(id.slice(0, SHORT_ID_LENGTH))) || (pullRequest !== null && pullRequests.has(pullRequest));
 }
 
-// The merges that brought `commit` into the branch: it can be reached from what they merged, but
-// not from where the branch was before.
-function mergesThatBroughtIn(commit: HistoryCommit, commits: HistoryCommit[]): Set<HistoryCommit> {
+function namesTitle({ vagueTitle }: HistoryCommit, title: string): boolean {
+  return vagueTitle?.includes(`"${title}`) ?? false;
+}
+
+// The ids of the commits that contain `id`: itself, and all that came after it.
+function idsContaining(id: string, commits: HistoryCommit[]): Set<string> {
   const children = new Map<string, HistoryCommit[]>();
   for (const child of commits) {
     for (const parent of child.parents) {
@@ -143,79 +172,132 @@ function mergesThatBroughtIn(commit: HistoryCommit, commits: HistoryCommit[]): S
       }
     }
   }
-  const containing = new Set([commit.id]);
+  const containing = new Set([id]);
   // A set also visits what is added while going through it.
-  for (const id of containing) {
-    for (const child of children.get(id) ?? []) {
+  for (const each of containing) {
+    for (const child of children.get(each) ?? []) {
       containing.add(child.id);
     }
   }
+  return containing;
+}
+
+// The merges that brought in what `containing` belongs to: it was in what they merged, but not in
+// the branch before.
+function mergesThatBroughtIn(containing: Set<string>, commits: HistoryCommit[]): Set<HistoryCommit> {
   const bringsItIn = ({ parents: [before, ...broughtIn] }: HistoryCommit) => before !== undefined && !containing.has(before) && broughtIn.some((id) => containing.has(id));
   return new Set(commits.filter(bringsItIn));
 }
 
+// The commit with which a revert came into the default branch: itself, or the merge of its pull
+// request. The branch goes from its newest commit back along the first parents.
+function arrivalOf(revert: HistoryCommit, containing: Set<string>, commits: HistoryCommit[]): HistoryCommit {
+  const byId = new Map(commits.map((commit) => [commit.id, commit]));
+  const visited = new Set<HistoryCommit>();
+  let arrival = revert;
+  for (let commit: HistoryCommit | undefined = commits[0]; commit !== undefined && containing.has(commit.id) && !visited.has(commit); commit = byId.get(commit.parents[0] ?? '')) {
+    visited.add(commit);
+    arrival = commit;
+  }
+  return arrival;
+}
+
+function reachableFrom(startIds: string[], byId: ReadonlyMap<string, HistoryCommit>): Set<string> {
+  const reachable = new Set(startIds);
+  for (const id of reachable) {
+    for (const parent of byId.get(id)?.parents ?? []) {
+      reachable.add(parent);
+    }
+  }
+  return reachable;
+}
+
+// The commits that a merge brought in, as far as the history has them.
+function commitsBroughtInBy(merge: HistoryCommit | undefined, commits: HistoryCommit[]): HistoryCommit[] {
+  if (merge === undefined || merge.parents.length < 2) {
+    return [];
+  }
+  const byId = new Map(commits.map((commit) => [commit.id, commit]));
+  const [before = '', ...broughtIn] = merge.parents;
+  const wasThere = reachableFrom([before], byId);
+  const cameIn = reachableFrom(broughtIn, byId);
+  return commits.filter(({ id }) => cameIn.has(id) && !wasThere.has(id));
+}
+
 interface MergedChange {
   number: number;
+  title: string;
+  head_commit: string;
   merge_commit: string | null;
   reached_default_branch: boolean | null;
 }
 
-// Does this message say that it undoes the whole change, and nothing that could undo that again?
-function revertsAllOf(change: Named, revert: HistoryCommit, { commits }: History): boolean {
-  const merged = commits.find((commit) => commit.id === change.id);
-  // After a merge by rebasing, the change has more commits than the one that is known.
-  const isWholeChange = merged !== undefined && (merged.pullRequest === change.pullRequest || merged.parents.length > 1);
-  const { id, pullRequest } = change;
-  const namesCommit = id !== null && revert.revertedCommits.some((revertedId) => id.startsWith(revertedId));
-  const namesPullRequest = pullRequest !== null && revert.revertedPullRequests.has(pullRequest);
-  if (!namesPullRequest && !(namesCommit && isWholeChange)) {
+// Does this message say that it undoes the whole change, and nothing that could mean less?
+function revertsAllOf(change: Named, merged: HistoryCommit | undefined, isWholeChange: boolean, revert: HistoryCommit, commits: HistoryCommit[]): boolean {
+  const namesCommit = merged !== undefined && isWholeChange && revert.revertedCommits.some((id) => merged.id.startsWith(id));
+  const namesPullRequest = change.pullRequest !== null && revert.revertedPullRequests.has(change.pullRequest);
+  if (!namesCommit && !namesPullRequest) {
     return false;
   }
   // Another commit that is not in the history may have been squashed away. Then this one message
   // can hold both a revert of the change and the step that put it back.
-  const knownShortIds = new Set([id, ...commits.map((commit) => commit.id)].map((known) => known?.slice(0, SHORT_ID_LENGTH)));
-  return revert.revertedCommits.every((revertedId) => knownShortIds.has(revertedId.slice(0, SHORT_ID_LENGTH)));
+  const knownShortIds = new Set([...change.ids, ...commits.map(({ id }) => id)].map((id) => id.slice(0, SHORT_ID_LENGTH)));
+  const namesOnlyKnown = revert.revertedCommits.every((id) => knownShortIds.has(id.slice(0, SHORT_ID_LENGTH)));
+  return namesOnlyKnown && !revert.putsSomethingBack && !names(revert.mentionsBesides, change);
 }
 
 // A change that was undone can be put back in many ways: by reverting the revert, its pull request
 // or its merge, by a cherry-pick, or by hand. So any later message that names one of them leaves the
 // answer open, and a person has to look. So does the revert of a newer pull request that no commit
 // names, because that can be the one that undid the change.
-function mayBePutBack(change: Named & { pullRequest: number }, revert: HistoryCommit, merges: Set<HistoryCommit>, commits: HistoryCommit[]): boolean {
+function mayBePutBack(change: MergedChange, named: Named[], later: HistoryCommit[], commits: HistoryCommit[]): boolean {
   const placed = new Set(commits.map((commit) => commit.pullRequest));
-  const named: Named[] = [change, revert, ...merges];
-  const later = commits.slice(0, commits.indexOf(revert)).filter((commit) => !merges.has(commit));
   return later.some(
-    ({ mentions, mentionsInRevertLines }) =>
-      named.some((each) => names(mentions, each)) || [...mentionsInRevertLines.pullRequests].some((number) => number > change.pullRequest && !placed.has(number)),
+    (commit) =>
+      named.some((each) => names(commit.mentions, each)) ||
+      namesTitle(commit, change.title) ||
+      [...commit.mentionsInRevertLines.pullRequests].some((number) => number > change.number && !placed.has(number)),
   );
 }
 
 // `history` is null when it could not be read.
 export function findRevert(change: MergedChange, history: History | null): ChangeRevert {
-  if (history === null) {
+  // The history is that of the default branch, so it tells nothing about a change that is not in it.
+  if (history === null || change.merge_commit === null || change.reached_default_branch !== true) {
     return { state: 'unknown' };
   }
   const { commits, complete } = history;
-  const target = { id: change.merge_commit?.toLowerCase() ?? null, pullRequest: change.number };
-  const mergedAt = commits.findIndex((commit) => commit.id === target.id);
-  const speaking = commits.filter((commit) => commit.id !== target.id && names(commit.mentionsInRevertLines, target));
-
+  const mergeId = change.merge_commit.toLowerCase();
+  const headId = change.head_commit.toLowerCase();
+  const mergedAt = commits.findIndex(({ id }) => id === mergeId);
+  const merged = commits[mergedAt];
+  // Undoing one commit of a pull request may undo only a part. Inside it, its own commits can also
+  // undo one another, which says nothing about the change as it was merged.
+  const own = new Set(commitsBroughtInBy(merged, commits));
+  const target: Named = { ids: [...new Set([mergeId, headId, ...[...own].map(({ id }) => id)])], pullRequest: change.number };
+  const speaking = commits.filter(
+    (commit) => commit !== merged && !own.has(commit) && (names(commit.mentionsInRevertLines, target) || namesTitle(commit, change.title)),
+  );
   if (speaking.length === 0) {
-    const reachesMerge = complete || mergedAt !== -1;
-    const wouldHaveBeenSeen = reachesMerge && target.id !== null && change.reached_default_branch === true;
-    return { state: wouldHaveBeenSeen ? 'not_found' : 'unknown' };
+    return { state: complete || merged !== undefined ? 'not_found' : 'unknown' };
   }
-  const revert = speaking.find((commit) => revertsAllOf(target, commit, history));
-  const isLater = revert !== undefined && (mergedAt === -1 || commits.indexOf(revert) < mergedAt);
-  if (!isLater) {
+
+  // After a merge by rebasing, the change has more commits than the one that is known.
+  const isWholeChange = merged !== undefined && (merged.pullRequest === change.number || (merged.parents.length > 1 && mergeId !== headId));
+  // The oldest, because the merge of a revert can repeat what the revert says.
+  const revert = speaking.findLast((commit) => revertsAllOf(target, merged, isWholeChange, commit, commits));
+  if (revert === undefined || (merged !== undefined && commits.indexOf(revert) > mergedAt)) {
     return { state: 'unknown' };
   }
-  const merges = mergesThatBroughtIn(revert, commits);
-  // The merge of the revert repeats its title. Any other message about reverting the change is
-  // one too many to be sure.
+  const containing = idsContaining(revert.id, commits);
+  const merges = mergesThatBroughtIn(containing, commits);
+  // Any other message about reverting the change is one too many to be sure.
   const isOnlyOne = speaking.every((commit) => commit === revert || merges.has(commit));
-  return isOnlyOne && !mayBePutBack(target, revert, merges, commits)
-    ? { state: 'reverted', commit: revert.id, committed_at: revert.committed_at }
-    : { state: 'unknown' };
+  const named = [target, ...[revert, ...merges].map(({ id, pullRequest }) => ({ ids: [id], pullRequest }))];
+  const later = commits.slice(0, commits.indexOf(revert)).filter((commit) => !merges.has(commit));
+  if (!isOnlyOne || mayBePutBack(change, named, later, commits)) {
+    return { state: 'unknown' };
+  }
+  const arrival = arrivalOf(revert, containing, commits);
+  return { state: 'reverted', commit: arrival.id, committed_at: arrival.committed_at };
 }
