@@ -13,3 +13,5 @@ evaluation-results/
 apps/web/demo/media/
 
 .scene-batches.sqlite*
+# Folders that the evaluation tests make and delete.
+apps/orchestrator/evaluation/datasets/.test-*

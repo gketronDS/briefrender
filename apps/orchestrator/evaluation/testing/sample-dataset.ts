@@ -1,8 +1,9 @@
 // A small, valid case and dataset for the tests, and a way to write one to a folder. Each test
 // changes a fresh copy. The company and its facts are made up.
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { EvaluationCase } from '../case-schema.ts';
+import { DATASETS_FOLDER } from '../load-dataset.ts';
 
 export function sampleCase(id = 'sample-case'): EvaluationCase {
   return {
@@ -57,4 +58,11 @@ export async function writeDataset(folder: string, manifest: unknown, cases: Rec
     await writeFile(join(folder, `${caseId}.json`), typeof content === 'string' ? content : JSON.stringify(content));
   }
   return folder;
+}
+
+// A new folder among the repository's own datasets, because only a case from there may have its
+// text recorded, and the loader has no way to be told otherwise. Git ignores it, and the test
+// deletes it.
+export function newRepositoryDatasetFolder(): Promise<string> {
+  return mkdtemp(join(DATASETS_FOLDER, '.test-'));
 }

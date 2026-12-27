@@ -3,10 +3,11 @@
 // so here the proof is the case itself.
 //
 // It is an object and not a flag, so that customer text cannot be let through by a wrong `true`:
-// the only way to get one is to hand over a case that the dataset loader read and whose
-// provenance allows it.
+// the only way to get one is to hand over a case that the loader read from the repository's own
+// datasets and whose provenance allows it. The provenance alone is not enough: a person who
+// copies a case and pastes a real brief into it also copies the words "made up".
 import type { EvaluationCase } from './case-schema.ts';
-import { cameFromLoader } from './load-dataset.ts';
+import { isRepositoryCase } from './load-dataset.ts';
 
 // An anonymised case is not in the list: it began as somebody's real words.
 const RECORDABLE_KINDS: readonly EvaluationCase['provenance']['kind'][] = ['made_up', 'public'];
@@ -29,7 +30,7 @@ export class TextPermission {
 }
 
 function textMayBeRecorded(evaluationCase: EvaluationCase): boolean {
-  return cameFromLoader(evaluationCase) && RECORDABLE_KINDS.includes(evaluationCase.provenance.kind);
+  return isRepositoryCase(evaluationCase) && RECORDABLE_KINDS.includes(evaluationCase.provenance.kind);
 }
 
 export function permissionToRecordText(evaluationCase: EvaluationCase): TextPermission | null {

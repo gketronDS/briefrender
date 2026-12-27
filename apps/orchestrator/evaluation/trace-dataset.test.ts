@@ -18,7 +18,7 @@ import type { EvaluationCase } from './case-schema.ts';
 import { loadDataset } from './load-dataset.ts';
 import type { Dataset } from './load-dataset.ts';
 import { runDataset } from './run-dataset.ts';
-import { sampleCase, sampleManifest, writeDataset } from './testing/sample-dataset.ts';
+import { newRepositoryDatasetFolder, sampleCase, sampleManifest, writeDataset } from './testing/sample-dataset.ts';
 import { permissionToRecordText } from './text-permission.ts';
 
 const SESSION_ID = '6f1c1f5e-0f0e-4f53-9d0c-0b7a1f6d2c11';
@@ -26,13 +26,23 @@ const KEYS = { LANGFUSE_PUBLIC_KEY: 'public-not-real', LANGFUSE_SECRET_KEY: 'sec
 const CASE_SPAN = 'briefrender.evaluation_case';
 
 const scratch = await mkdtemp(join(tmpdir(), 'briefrender-trace-dataset-'));
-after(() => rm(scratch, { recursive: true, force: true }));
+const repositoryFolders: string[] = [];
+after(async () => {
+  for (const folder of [scratch, ...repositoryFolders]) {
+    await rm(folder, { recursive: true, force: true });
+  }
+});
 
-let folderCount = 0;
+// The cases, read from a dataset in the repository's own folder.
 async function loaded(...cases: EvaluationCase[]): Promise<Dataset> {
-  folderCount += 1;
+  const folder = await newRepositoryDatasetFolder();
+  repositoryFolders.push(folder);
+  return loadedFrom(folder, cases);
+}
+
+async function loadedFrom(folder: string, cases: EvaluationCase[]): Promise<Dataset> {
   const files = Object.fromEntries(cases.map((item) => [item.id, item]));
-  const folder = await writeDataset(join(scratch, String(folderCount)), sampleManifest(cases.map((item) => item.id)), files);
+  await writeDataset(folder, sampleManifest(cases.map((item) => item.id)), files);
   const loading = await loadDataset(folder);
   assert.ok(loading.status === 'loaded', JSON.stringify(loading));
   return loading.dataset;
@@ -165,6 +175,14 @@ for (const env of contentSettings) {
     assert.deepEqual(otherSpans.flatMap(recordedTexts), []);
   });
 }
+
+test('a made-up case in a folder of one\'s own records no text, also with the content setting', async () => {
+  const dataset = await loadedFrom(join(scratch, 'own-folder'), [caseWithWord('a', 'Zorbpasted', 'made_up')]);
+  const { spans, json } = await trace(dataset, undefined, { BRIEFRENDER_TRACE_CONTENT: '1' });
+  assert.equal(spans.length, 9);
+  assert.ok(!json.includes('Zorbpasted'));
+  assert.deepEqual(spans.flatMap(recordedTexts), []);
+});
 
 test('a case that says it is made up but did not come through the loader records no text', async () => {
   const { manifest } = await loaded(sampleCase('a'));

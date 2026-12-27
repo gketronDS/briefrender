@@ -14,7 +14,7 @@ import type { EvaluationTracing } from '../gateway/langfuse-run.ts';
 import { OPT_OUT_HINT, readTracingSettings, startEvaluationTracing } from '../gateway/langfuse-setup.ts';
 import type { TracingDecision, TrackingChoice } from '../gateway/langfuse-setup.ts';
 import { MACHINERY_CHECKS } from './checks.ts';
-import { loadDataset } from './load-dataset.ts';
+import { DATASETS_FOLDER, loadDataset } from './load-dataset.ts';
 import type { Dataset } from './load-dataset.ts';
 import { previewDataset, previewLines } from './preview-dataset.ts';
 import { pushDataset } from './push-dataset.ts';
@@ -50,8 +50,6 @@ const EXIT_OK = 0;
 const EXIT_FAILED = 1;
 const EXIT_USAGE = 2;
 
-// The datasets that belong to this repository, one folder each.
-const DATASETS_FOLDER = join(import.meta.dirname, 'datasets');
 const PLAIN_NAME = /^[a-z0-9][a-z0-9-]*$/;
 
 type Mode = 'stand-in' | 'preview' | 'push';
@@ -195,10 +193,10 @@ function recordedTextLine(dataset: Dataset, address: string): string {
   const caseCount = dataset.cases.length;
   const recordedCount = dataset.cases.filter((item) => permissionToRecordText(item) !== null).length;
   if (recordedCount === 0) {
-    return 'No prompt or reply text is recorded, because no case is made up or public.';
+    return "No prompt or reply text is recorded: that is done only for made-up or public cases in this repository's own datasets folder.";
   }
   const others = recordedCount === caseCount ? '' : ' No text of the other cases is recorded.';
-  return `The full prompts and replies of ${recordedCount} of ${caseCount} case(s) are recorded at ${address}, because these cases are made up or public.${others}`;
+  return `The full prompts and replies of ${recordedCount} of ${caseCount} case(s) are recorded at ${address}, because these cases are made up or public and belong to this repository.${others}`;
 }
 
 // Failed content checks are expected of the stand-in, so they do not fail the command. A case

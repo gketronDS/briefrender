@@ -10,7 +10,7 @@ import { MemoryTraceExporter } from '../gateway/testing/memory-trace-exporter.ts
 import { runEvaluateCommand } from './evaluate-command.ts';
 import type { EvaluationEnvironment } from './evaluate-command.ts';
 import { startFakeLangfuse } from './testing/fake-langfuse.ts';
-import { sampleCase, sampleManifest, writeDataset } from './testing/sample-dataset.ts';
+import { newRepositoryDatasetFolder, sampleCase, sampleManifest, writeDataset } from './testing/sample-dataset.ts';
 
 const scratch = await mkdtemp(join(tmpdir(), 'briefrender-evaluate-'));
 after(() => rm(scratch, { recursive: true, force: true }));
@@ -129,10 +129,12 @@ for (const [name, env, expected, trackingChoice = TRACKING_ON] of pushRefusals) 
 
 // ── Tracing of --stand-in ────────────────────────────────────────────────────
 
-test('--stand-in with tracking set up is traced, and says where and that text is recorded', async () => {
+test('--stand-in with tracking set up is traced, and says where and that text is recorded', async (t) => {
   const anonymised = sampleCase('b');
   anonymised.provenance.kind = 'anonymised';
-  const folder = await writeDataset(join(scratch, 'mixed'), sampleManifest(['a', 'b']), { a: sampleCase('a'), b: anonymised });
+  const folder = await newRepositoryDatasetFolder();
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  await writeDataset(folder, sampleManifest(['a', 'b']), { a: sampleCase('a'), b: anonymised });
   const traceExporter = new MemoryTraceExporter();
   const { exitCode, stdout, stderr, resultsFolder } = await evaluate([folder, '--stand-in'], { env: KEYS, traceExporter });
   assert.equal(await flushTracing(), null);
@@ -143,12 +145,20 @@ test('--stand-in with tracking set up is traced, and says where and that text is
   assert.ok(sessionId !== undefined, startLine);
   assert.equal(
     textLine,
-    'The full prompts and replies of 1 of 2 case(s) are recorded at http://localhost:3000, because these cases are made up or public. No text of the other cases is recorded.',
+    'The full prompts and replies of 1 of 2 case(s) are recorded at http://localhost:3000, because these cases are made up or public and belong to this repository. No text of the other cases is recorded.',
   );
   const spans = traceExporter.getFinishedSpans();
   assert.equal(spans.filter((span) => span.name === 'briefrender.evaluation_case').length, 2);
   assert.ok(spans.every((span) => span.attributes['session.id'] === sessionId));
   assert.equal((await readdir(resultsFolder)).length, 1);
+});
+
+test('--stand-in on a folder of one\'s own says that no text is recorded', async () => {
+  const traceExporter = new MemoryTraceExporter();
+  const { exitCode, stdout } = await evaluate([datasetFolder, '--stand-in'], { env: KEYS, traceExporter });
+  assert.equal(await flushTracing(), null);
+  assert.equal(exitCode, 0);
+  assert.equal(stdout.split('\n')[1], 'No prompt or reply text is recorded: that is done only for made-up or public cases in this repository\'s own datasets folder.');
 });
 
 for (const [name, env, trackingChoice] of [

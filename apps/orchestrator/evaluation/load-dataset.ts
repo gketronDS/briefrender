@@ -1,7 +1,7 @@
 // Reads a dataset: a folder with dataset.json (the manifest) and one <case id>.json per case.
 // Either every case is valid and all are returned, or nothing is and every problem is named.
-import { readdir } from 'node:fs/promises';
-import { join } from 'node:path';
+import { readdir, realpath } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import * as z from 'zod';
 import { MAX_BRIEF_BYTES } from '../../../packages/contracts/src/brief.ts';
 import { findInexactNumbers } from '../../../packages/contracts/src/exact-numbers.ts';
@@ -16,6 +16,9 @@ const MAX_MANIFEST_BYTES = 100_000;
 export const MAX_CASE_BYTES = MAX_BRIEF_BYTES + 100_000;
 const MAX_PROBLEMS_PER_FILE = 5;
 
+// The datasets that belong to this repository, one folder each.
+export const DATASETS_FOLDER = join(import.meta.dirname, 'datasets');
+
 export interface Dataset {
   manifest: DatasetManifest;
   // In the order of the manifest.
@@ -24,17 +27,22 @@ export interface Dataset {
 
 export type DatasetLoading = { status: 'loaded'; dataset: Dataset } | { status: 'refused'; problems: string[] };
 
-// The cases that this file has read and checked.
-const loadedCases = new WeakSet<EvaluationCase>();
+// The cases that this file has read from the repository's own datasets. What is there has been
+// reviewed and is public anyway; a folder of somebody's own may hold anything.
+const repositoryCases = new WeakSet<EvaluationCase>();
 
 // False for a copy too: its text may have been changed.
-export function cameFromLoader(evaluationCase: EvaluationCase): boolean {
-  return loadedCases.has(evaluationCase);
+export function isRepositoryCase(evaluationCase: EvaluationCase): boolean {
+  return repositoryCases.has(evaluationCase);
 }
 
 type JsonFile<T> = { status: 'valid'; value: T } | { status: 'refused'; problems: string[] };
 
-export async function loadDataset(folder: string): Promise<DatasetLoading> {
+export async function loadDataset(givenFolder: string): Promise<DatasetLoading> {
+  // Links are followed first, so that the folder that is judged is the folder that is read.
+  const folder = await resolvedFolder(givenFolder);
+  const belongsToRepository = dirname(folder) === (await resolvedFolder(DATASETS_FOLDER));
+
   const manifestFile = await readJsonFile(folder, MANIFEST_FILE_NAME, DatasetManifestSchema, MAX_MANIFEST_BYTES);
   if (manifestFile.status === 'refused') {
     return manifestFile;
@@ -54,11 +62,22 @@ export async function loadDataset(folder: string): Promise<DatasetLoading> {
       cases.push(caseFile.value);
       // Frozen, so that a case still says what was checked when somebody uses it later.
       deepFreeze(caseFile.value);
-      loadedCases.add(caseFile.value);
+      if (belongsToRepository) {
+        repositoryCases.add(caseFile.value);
+      }
     }
   }
   problems.push(...familyProblems(cases));
   return problems.length > 0 ? { status: 'refused', problems } : { status: 'loaded', dataset: { manifest, cases } };
+}
+
+// A folder that cannot be resolved cannot be read either, and reading it says why.
+async function resolvedFolder(folder: string): Promise<string> {
+  try {
+    return await realpath(folder);
+  } catch {
+    return folder;
+  }
 }
 
 function deepFreeze(value: unknown): void {

@@ -1,23 +1,33 @@
 // The gate in front of recording text: only a case that the loader read, and whose provenance
 // says that nobody's private words are in it, can get past it.
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import type { EvaluationCase } from './case-schema.ts';
 import { loadDataset } from './load-dataset.ts';
-import { sampleCase, sampleManifest, writeDataset } from './testing/sample-dataset.ts';
+import { newRepositoryDatasetFolder, sampleCase, sampleManifest, writeDataset } from './testing/sample-dataset.ts';
 import { TextPermission, permissionToRecordText } from './text-permission.ts';
 
 const scratch = await mkdtemp(join(tmpdir(), 'briefrender-permission-'));
-after(() => rm(scratch, { recursive: true, force: true }));
+const repositoryFolder = await newRepositoryDatasetFolder();
+after(async () => {
+  await rm(scratch, { recursive: true, force: true });
+  await rm(repositoryFolder, { recursive: true, force: true });
+});
 
-async function loadedCase(kind: EvaluationCase['provenance']['kind']): Promise<EvaluationCase> {
+type Kind = EvaluationCase['provenance']['kind'];
+
+async function writeCase(folder: string, kind: Kind): Promise<string> {
   const written = sampleCase('a');
   written.provenance.kind = kind;
-  const folder = await writeDataset(join(scratch, kind), sampleManifest(['a']), { a: written });
-  const loading = await loadDataset(folder);
+  return writeDataset(folder, sampleManifest(['a']), { a: written });
+}
+
+// The only case of the dataset in the repository's own folder, or in the one that is named.
+async function loadedCase(kind: Kind, folder?: string): Promise<EvaluationCase> {
+  const loading = await loadDataset(folder ?? (await writeCase(repositoryFolder, kind)));
   assert.ok(loading.status === 'loaded', JSON.stringify(loading));
   return loading.dataset.cases[0]!;
 }
@@ -29,6 +39,29 @@ for (const kind of ['made_up', 'public'] as const) {
     assert.ok(!TextPermission.covers(permission, 'b'));
   });
 }
+
+for (const kind of ['made_up', 'public'] as const) {
+  test(`a case that says ${kind} in a folder outside the repository's datasets may not be recorded`, async () => {
+    const outside = await writeCase(join(scratch, kind), kind);
+    const evaluationCase = await loadedCase(kind, outside);
+    assert.equal(permissionToRecordText(evaluationCase), null);
+    assert.throws(() => new TextPermission(evaluationCase), /may not be recorded/);
+  });
+}
+
+test('where a dataset really is decides, not the path that leads to it', async (t) => {
+  const outside = await writeCase(join(scratch, 'really-outside'), 'made_up');
+  const linkInside = `${repositoryFolder}-link`;
+  await symlink(outside, linkInside);
+  t.after(() => rm(linkInside));
+  assert.equal(permissionToRecordText(await loadedCase('made_up', linkInside)), null);
+  const climbing = join(repositoryFolder, '..') + '/../../../../../../../../../../..' + outside;
+  assert.equal(permissionToRecordText(await loadedCase('made_up', climbing)), null);
+
+  const linkOutside = join(scratch, 'link-to-inside');
+  await symlink(await writeCase(repositoryFolder, 'made_up'), linkOutside);
+  assert.notEqual(permissionToRecordText(await loadedCase('made_up', linkOutside)), null);
+});
 
 test('a loaded case that is anonymised may not be recorded', async () => {
   const evaluationCase = await loadedCase('anonymised');

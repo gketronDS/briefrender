@@ -9,15 +9,20 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import type { TestContext } from 'node:test';
-import { sampleCase, sampleManifest, writeDataset } from './testing/sample-dataset.ts';
+import { newRepositoryDatasetFolder, sampleCase, sampleManifest, writeDataset } from './testing/sample-dataset.ts';
 
 const MAIN = join(import.meta.dirname, 'main.ts');
 const REFUSE_LANGFUSE = new URL('../gateway/testing/refuse-langfuse.ts', import.meta.url).href;
 const KEYS = { LANGFUSE_PUBLIC_KEY: 'public-not-real', LANGFUSE_SECRET_KEY: 'secret-not-real' };
 
 const scratch = await mkdtemp(join(tmpdir(), 'briefrender-evaluate-main-'));
-after(() => rm(scratch, { recursive: true, force: true }));
-const datasetFolder = await writeDataset(join(scratch, 'sample'), sampleManifest(['a']), { a: sampleCase('a') });
+// In the repository's own folder, so that the text of its case is recorded.
+const datasetFolder = await newRepositoryDatasetFolder();
+after(async () => {
+  await rm(scratch, { recursive: true, force: true });
+  await rm(datasetFolder, { recursive: true, force: true });
+});
+await writeDataset(datasetFolder, sampleManifest(['a']), { a: sampleCase('a') });
 
 async function startServer(t: TestContext, status = 200) {
   const bodies: string[] = [];
