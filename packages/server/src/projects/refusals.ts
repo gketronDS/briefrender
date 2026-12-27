@@ -7,6 +7,7 @@ export type ProjectRefusalCode =
   | 'version_not_found'
   | 'stale_version'
   | 'mutation_reused'
+  | 'invalid_mutation_id'
   | 'nothing_changed'
   | 'invalid_document'
   | 'plan_for_other_deck'
@@ -36,6 +37,10 @@ export function projectBusy(): ProjectRefusal {
 
 export function mutationReused(): ProjectRefusal {
   return { code: 'mutation_reused', message: 'This request id was already used for a different change, so nothing was saved.' };
+}
+
+export function invalidMutationId(): ProjectRefusal {
+  return { code: 'invalid_mutation_id', message: 'A request id must have 1 to 200 characters and no NUL character, so nothing was saved.' };
 }
 
 // What JSON.stringify leaves as it is but nobody can see, or what reorders the text around it:

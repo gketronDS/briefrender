@@ -3,7 +3,7 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { Clock, Principal } from '../ports.ts';
 import { sha256Hex } from '../projects/document-text.ts';
-import { mutationReused, projectBusy, projectNotFound } from '../projects/refusals.ts';
+import { invalidMutationId, mutationReused, projectBusy, projectNotFound } from '../projects/refusals.ts';
 import type { ProjectRefusal } from '../projects/refusals.ts';
 import { ConnectionLostError, isLockTimeout } from './database.ts';
 import type { Database, SqlRunner } from './database.ts';
@@ -17,16 +17,20 @@ export interface NewestVersion {
   id: string;
 }
 
-export interface MutationRequest<Value> {
+// What a receipt remembers a request by.
+export interface RequestIdentity<Value> {
   principal: Principal;
   // The same id with the same content is the same request; see mutationIdFor.
   mutationId: string;
   operation: string;
   requestSha256: string;
-  // The project to change, locked so that it has one writer at a time; null when creating one.
-  lockProjectId: string | null;
   // Reads the value back from a receipt.
   parseValue(raw: unknown): Value;
+}
+
+export interface MutationRequest<Value> extends RequestIdentity<Value> {
+  // The project to change, locked so that it has one writer at a time; null when creating one.
+  lockProjectId: string | null;
   // May run more than once, so it does database work only (see Database.write). `newest` is the
   // locked project's newest version, or null when no project is locked.
   work(sql: SqlRunner, newest: NewestVersion | null): Promise<WorkResult<Value>>;
@@ -48,13 +52,14 @@ interface Receipt {
   result: string;
 }
 
-const WAITS_BEFORE_ATTEMPTS_MS = [0, 200, 1_000];
+export const WAITS_BEFORE_ATTEMPTS_MS = [0, 200, 1_000];
+const LONGEST_MUTATION_ID = 200;
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 // Sends the request again when the connection is lost. An error that PostgreSQL itself reports,
 // also in answer to COMMIT, is thrown on: nothing was saved then.
 export async function runMutation<Value>(database: Database, clock: Clock, request: MutationRequest<Value>): Promise<MutationOutcome<Value>> {
-  if (request.lockProjectId !== null && !UUID.test(request.lockProjectId)) {
+  if (request.lockProjectId !== null && !isUuid(request.lockProjectId)) {
     return { status: 'refused', refusal: projectNotFound() };
   }
   let commitWasSent = false;
@@ -75,6 +80,11 @@ export async function runMutation<Value>(database: Database, clock: Clock, reque
     }
   }
   return commitWasSent ? { status: 'unknown', mutationId: request.mutationId } : { status: 'unavailable' };
+}
+
+// PostgreSQL refuses a malformed uuid with an error, so an id from outside is checked first.
+export function isUuid(text: string): boolean {
+  return UUID.test(text);
 }
 
 // Does this later outcome tell what became of a COMMIT whose reply was lost? A commit or a
@@ -137,12 +147,12 @@ async function lockThenWork<Value>(sql: SqlRunner, createdAt: Date, request: Mut
   if (lockProjectId !== null) {
     await lockProject(sql, principal, lockProjectId);
   }
-  const receipt = await readReceipt(sql, principal, mutationId);
-  if (receipt !== null) {
-    if (receipt.operation !== operation || receipt.request_sha256 !== requestSha256) {
-      throw new RefusedError(mutationReused());
+  const replay = await readReplay(sql, request);
+  if (replay !== null) {
+    if (replay.status === 'refused') {
+      throw new RefusedError(replay.refusal);
     }
-    return { status: 'committed', value: request.parseValue(JSON.parse(receipt.result)), replayed: true };
+    return replay;
   }
   const newest = lockProjectId === null ? null : await readNewestVersion(sql, principal, lockProjectId);
   const result = await request.work(sql, newest);
@@ -155,6 +165,23 @@ async function lockThenWork<Value>(sql: SqlRunner, createdAt: Date, request: Mut
     [principal.workspaceId, principal.actor, mutationId, operation, requestSha256, result.projectId, JSON.stringify(result.value), createdAt],
   );
   return { status: 'committed', value: result.value, replayed: false };
+}
+
+// The answer that an earlier request with this id already settled, or null when there is none.
+export async function readReplay<Value>(sql: SqlRunner, request: RequestIdentity<Value>): Promise<MutationOutcome<Value> | null> {
+  const { principal, mutationId, operation, requestSha256 } = request;
+  const canBeKept = mutationId.length >= 1 && mutationId.length <= LONGEST_MUTATION_ID && !mutationId.includes('\0');
+  if (!canBeKept) {
+    return { status: 'refused', refusal: invalidMutationId() };
+  }
+  const receipt = await readReceipt(sql, principal, mutationId);
+  if (receipt === null) {
+    return null;
+  }
+  if (receipt.operation !== operation || receipt.request_sha256 !== requestSha256) {
+    return { status: 'refused', refusal: mutationReused() };
+  }
+  return { status: 'committed', value: request.parseValue(JSON.parse(receipt.result)), replayed: true };
 }
 
 async function lockProject(sql: SqlRunner, principal: Principal, projectId: string): Promise<void> {
