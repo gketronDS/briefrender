@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { runNativeProgram } from '../native-program.ts';
 import { runTestFfmpeg, toneWav } from '../testing/audio.ts';
+import { writeFakeFfprobe } from '../testing/fake-ffmpeg.ts';
 import { assertFfmpegInstalled } from '../testing/markers.ts';
 import { measureClip } from './measure-clip.ts';
 
@@ -123,4 +124,23 @@ test('a concat script named .mp3 is not followed', async () => {
 test('a missing ffprobe is ffprobe_missing', async () => {
   await writeFile(join(scratch, 'one.wav'), toneWav(440, 100));
   assert.equal(await issueCode('one.wav', join(scratch, 'no-such-ffprobe')), 'ffprobe_missing');
+});
+
+// Each of these says something about ffprobe or the moment, and nothing about the sound file.
+test('an ffprobe that does not work, is stopped or takes too long never makes a good file unreadable', async () => {
+  await writeFile(join(scratch, 'good.wav'), toneWav(440, 100));
+  const cases: [name: string, body: string, version: string | undefined, code: string, message: RegExp][] = [
+    ['cannot load a library', 'exit 127', 'exit 127', 'ffprobe_unusable', /^ffprobe does not work here \(it stopped with exit code 127\)/],
+    ['fails like for a bad file', 'exit 1', 'exit 1', 'ffprobe_unusable', /\(it stopped with exit code 1\)/],
+    ['killed', 'kill -INT $$', undefined, 'clip_not_measured', /\(ffprobe: it was stopped by SIGINT\)/],
+    ['killed inside a wrapper', 'exit 130', undefined, 'clip_not_measured', /\(ffprobe: it stopped with exit code 130\)/],
+    ['too slow', 'exec sleep 30', undefined, 'clip_not_measured', /\(ffprobe: it did not finish within 0\.5 seconds\)/],
+  ];
+  for (const [name, body, version, code, message] of cases) {
+    const ffprobe = await writeFakeFfprobe(body, version);
+    const result = await measureClip(join(scratch, 'good.wav'), 'good.wav', 'scn_01', ffprobe, 500);
+    assert.ok('issue' in result, name);
+    assert.equal(result.issue.code, code, name);
+    assert.match(result.issue.message, message, name);
+  }
 });

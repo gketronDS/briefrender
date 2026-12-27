@@ -43,9 +43,21 @@ export async function writeVoiceCost(folder: string, preview: VoicePreview, reco
   }
 }
 
-// A program that was killed left a record that says 'in_progress', perhaps with a request that was
-// paid for. It goes into the history before the next run replaces it.
-export async function keepRecordOfKilledRun(folder: string): Promise<void> {
+async function historyLines(folder: string): Promise<string[]> {
+  try {
+    return (await readFile(join(folder, VOICE_COST_HISTORY_FILE), 'utf8')).split('\n');
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
+      return [];
+    }
+    throw error;
+  }
+}
+
+// The latest record can be missing from the history: the program was killed, or the line could
+// not be written. It may hold a request that was billed, so it goes into the history before the
+// next run replaces it.
+export async function keepEarlierRecord(folder: string): Promise<void> {
   let earlier: unknown;
   try {
     earlier = JSON.parse(await readFile(join(folder, VOICE_COST_FILE), 'utf8'));
@@ -53,8 +65,9 @@ export async function keepRecordOfKilledRun(folder: string): Promise<void> {
     // No earlier run, or a file that this program did not write.
     return;
   }
-  const wasKilled = typeof earlier === 'object' && earlier !== null && 'outcome' in earlier && earlier.outcome === 'in_progress';
-  if (wasKilled) {
+  const isRecord = typeof earlier === 'object' && earlier !== null && 'outcome' in earlier;
+  // A run writes the same record to both files, so its line is found as it is.
+  if (isRecord && !(await historyLines(folder)).includes(JSON.stringify(earlier))) {
     await appendJsonLine(join(folder, VOICE_COST_HISTORY_FILE), earlier);
   }
 }

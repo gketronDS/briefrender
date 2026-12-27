@@ -22,7 +22,7 @@ import { dollarsRoundedUp } from '../../orchestrator/gateway/usage-ledger.ts';
 import type { CliIo } from './cli.ts';
 import type { InterruptSignal, PlanEnvironment } from './plan-command.ts';
 import { fileSystemError } from './plan-files.ts';
-import { charactersWithOutcome, keepRecordOfKilledRun, VOICE_COST_FILE, VOICE_COST_HISTORY_FILE, writeVoiceCost } from './voice-cost.ts';
+import { charactersWithOutcome, keepEarlierRecord, VOICE_COST_FILE, VOICE_COST_HISTORY_FILE, writeVoiceCost } from './voice-cost.ts';
 import type { VoiceRunOutcome } from './voice-cost.ts';
 import { readVoiceCostState } from './voice-cost-state.ts';
 import type { VoiceCostState } from './voice-cost-state.ts';
@@ -223,7 +223,7 @@ async function runPaid(args: ElevenLabsArguments, survey: VoiceSurvey, preview: 
     io.stderr.write(`${refusal}\n`);
     return EXIT_FAILED;
   }
-  await keepRecordOfKilledRun(survey.work.realJobFolder);
+  await keepEarlierRecord(survey.work.realJobFolder);
   const { result, signal, records } = await sendWithRecord(args, survey, preview, environment.elevenLabsApiKey ?? '', environment, io);
   if (result.status === 'finished' && signal === null) {
     const exitCode = await finishTrack(args, survey, io);

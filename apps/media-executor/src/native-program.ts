@@ -1,6 +1,8 @@
 // Runs a native program (FFmpeg, ffprobe) carefully (D20): an argument list and never a shell,
 // standard input closed, a time limit, and a typed result for every way it can end.
 import { spawn } from 'node:child_process';
+import type { ChildProcessByStdio } from 'node:child_process';
+import type { Readable } from 'node:stream';
 import { programSearchPath } from './program-search-path.ts';
 
 export type ProgramRun =
@@ -29,10 +31,29 @@ type StoppedRun = Extract<ProgramRun, { outcome: 'timed_out' | 'interrupted' }>;
 // A program that ignores SIGTERM is killed this long after it.
 const KILL_GRACE_MS = 2000;
 
+type StartedProgram = ChildProcessByStdio<null, Readable, Readable>;
+
+// stdin 'ignore' gives the program an empty, closed standard input. The environment is
+// PATH alone: FFmpeg reads pictures it cannot trust, so it must not inherit a provider key
+// set for the plan step, nor variables such as FFREPORT that change what FFmpeg does.
+function startProgram(program: string, args: string[]): StartedProgram | { outcome: 'not_started'; reason: string } {
+  const environment = { PATH: programSearchPath() };
+  try {
+    return spawn(program, args, { stdio: ['ignore', 'pipe', 'pipe'], shell: false, env: environment });
+  } catch (error) {
+    // Node reports most failures as an 'error' event, but throws for some, such as no memory left.
+    return { outcome: 'not_started', reason: error instanceof Error && 'code' in error ? String(error.code) : 'unexpected error' };
+  }
+}
+
 export function runNativeProgram(program: string, args: string[], options: RunOptions): Promise<ProgramRun> {
   const maxStdoutBytes = options.maxStdoutBytes ?? DEFAULT_MAX_STDOUT_BYTES;
   if (options.signal?.aborted === true) {
     return Promise.resolve({ outcome: 'interrupted' });
+  }
+  const child = startProgram(program, args);
+  if ('outcome' in child) {
+    return Promise.resolve(child);
   }
   return new Promise((resolve) => {
     let settled = false;
@@ -45,12 +66,6 @@ export function runNativeProgram(program: string, args: string[], options: RunOp
         resolve(run);
       }
     };
-
-    // stdin 'ignore' gives the program an empty, closed standard input. The environment is
-    // PATH alone: FFmpeg reads pictures it cannot trust, so it must not inherit a provider key
-    // set for the plan step, nor variables such as FFREPORT that change what FFmpeg does.
-    const environment = { PATH: programSearchPath() };
-    const child = spawn(program, args, { stdio: ['ignore', 'pipe', 'pipe'], shell: false, env: environment });
 
     const stdoutChunks: Buffer[] = [];
     let stdoutBytes = 0;

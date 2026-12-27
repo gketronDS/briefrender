@@ -2,10 +2,14 @@
 import { MAX_SCENE_AUDIO_MS } from '../../../../packages/contracts/src/render-manifest.ts';
 import { demuxerForClip } from '../../../../packages/render/src/ffmpeg/audio-steps.ts';
 import { runNativeProgram } from '../native-program.ts';
-import { clipTooLong, clipUnreadable, ffprobeMissing } from './voice-issues.ts';
+import type { ProgramRun } from '../native-program.ts';
+import { clipNotMeasured, clipTooLong, clipUnreadable, ffprobeMissing, ffprobeUnusable } from './voice-issues.ts';
 import type { VoiceIssue } from './voice-issues.ts';
 
 const PROBE_TIMEOUT_MS = 60_000;
+const VERSION_TIMEOUT_MS = 10_000;
+// How ffprobe ends when it ran properly and could not read the file.
+const FILE_REFUSED_EXIT_CODE = 1;
 // A clip of 130 s has a few thousand packets, about 100 bytes each in ffprobe's answer.
 const MAX_ANSWER_BYTES = 16 * 1024 * 1024;
 // Only the packets of this many seconds are listed: enough to know a clip is over the limit.
@@ -56,8 +60,62 @@ function looksDamaged(answer: ProbeAnswer, errorOutput: string): boolean {
   return !headerIsRight(answer) || hasShortPacket || errorOutput.trim() !== '';
 }
 
+function howItEnded(run: Exclude<ProgramRun, { outcome: 'finished' }>): string {
+  switch (run.outcome) {
+    case 'missing':
+      return 'it was not found';
+    case 'timed_out':
+      return `it did not finish within ${run.timeoutMs / 1000} seconds`;
+    case 'interrupted':
+      return 'it was interrupted';
+    case 'exited':
+      return `it stopped with exit code ${run.exitCode}`;
+    case 'signalled':
+      return `it was stopped by ${run.signal}`;
+    case 'not_started':
+      return `it could not be started: ${run.reason}`;
+  }
+}
+
+// Null when ffprobe runs. It can be there and still not work, for example when a library that
+// it needs is gone.
+export async function ffprobeProblem(ffprobe: string): Promise<VoiceIssue | null> {
+  const run = await runNativeProgram(ffprobe, ['-version'], { timeoutMs: VERSION_TIMEOUT_MS });
+  if (run.outcome === 'missing') {
+    return ffprobeMissing();
+  }
+  if (run.outcome !== 'finished') {
+    return ffprobeUnusable(howItEnded(run));
+  }
+  return run.stdout.startsWith('ffprobe version ') ? null : ffprobeUnusable('it does not print its version');
+}
+
+// Why a measurement gave no answer. The file is blamed only when ffprobe itself works and ended
+// as it does for a file it cannot read: a person may delete a file that was paid for on that word.
+async function measuringIssue(run: Exclude<ProgramRun, { outcome: 'finished' }>, file: string, sceneId: string, ffprobe: string): Promise<VoiceIssue> {
+  if (run.outcome === 'missing') {
+    return ffprobeMissing();
+  }
+  if (run.outcome === 'exited') {
+    const problem = await ffprobeProblem(ffprobe);
+    if (problem !== null) {
+      return problem;
+    }
+    if (run.exitCode === FILE_REFUSED_EXIT_CODE) {
+      return clipUnreadable(sceneId, file);
+    }
+  }
+  return clipNotMeasured(sceneId, file, howItEnded(run));
+}
+
 // `clipPath` is the real path to read; `file` is the name shown in a refusal.
-export async function measureClip(clipPath: string, file: string, sceneId: string, ffprobe: string): Promise<{ durationMs: number; mayBeDamaged: boolean } | { issue: VoiceIssue }> {
+export async function measureClip(
+  clipPath: string,
+  file: string,
+  sceneId: string,
+  ffprobe: string,
+  timeoutMs = PROBE_TIMEOUT_MS,
+): Promise<{ durationMs: number; mayBeDamaged: boolean } | { issue: VoiceIssue }> {
   const unreadable = { issue: clipUnreadable(sceneId, file) };
   const demuxer = demuxerForClip(file);
   if (demuxer === null) {
@@ -68,14 +126,11 @@ export async function measureClip(clipPath: string, file: string, sceneId: strin
   const input = ['-protocol_whitelist', 'file', '-f', demuxer, '-i', `file:${clipPath}`];
   const wanted = ['-count_frames', '-select_streams', 'a:0', '-read_intervals', `%+${LISTED_SECONDS}`, '-show_entries', 'packet=pts_time,duration_time,flags:format=duration'];
   const run = await runNativeProgram(ffprobe, ['-v', 'error', ...wanted, '-of', 'json=compact=1', ...input], {
-    timeoutMs: PROBE_TIMEOUT_MS,
+    timeoutMs,
     maxStdoutBytes: MAX_ANSWER_BYTES,
   });
-  if (run.outcome === 'missing') {
-    return { issue: ffprobeMissing() };
-  }
   if (run.outcome !== 'finished') {
-    return unreadable;
+    return { issue: await measuringIssue(run, file, sceneId, ffprobe) };
   }
   let answer: ProbeAnswer;
   try {

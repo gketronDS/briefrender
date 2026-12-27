@@ -3,6 +3,8 @@
 // so joining the scenes puts each clip on its scene's first frame with no drift.
 import type { RenderManifest } from '../../../contracts/src/render-manifest.ts';
 
+export const AUDIO_ENCODER = 'aac';
+
 export type ClipDemuxer = 'wav' | 'mov' | 'mp3' | 'aiff';
 
 // FFmpeg otherwise guesses a file's format from its content, and some formats (playlists) name
@@ -66,7 +68,7 @@ export function clipInputArgs(audio: AudioPlan, clipPaths: string[]): string[] {
 }
 
 export function audioOutputArgs(audio: AudioPlan): string[] {
-  return ['-map', '[audio]', '-c:a', 'aac', '-b:a', `${audio.bitrateKbps}k`, '-ar', String(audio.sampleRate), '-ac', String(audio.channels)];
+  return ['-map', '[audio]', '-c:a', AUDIO_ENCODER, '-b:a', `${audio.bitrateKbps}k`, '-ar', String(audio.sampleRate), '-ac', String(audio.channels)];
 }
 
 // Graph chains that end in the label [audio]. A stereo clip is mixed down to the mono track.
