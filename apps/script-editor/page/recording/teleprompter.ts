@@ -329,6 +329,9 @@ export function makeTeleprompter(readScenes: () => TeleprompterScene[]): Telepro
   };
 
   function onKey(event: KeyboardEvent): void {
+    if (!dialog.open) {
+      return;
+    }
     if (event.key === 'Escape') {
       // Left to the browser, it would close the dialog without asking.
       event.preventDefault();
@@ -408,7 +411,8 @@ export function makeTeleprompter(readScenes: () => TeleprompterScene[]): Telepro
   onClick(controls.close, askToClose);
   // After what the button itself does, because its own listener comes first.
   dialog.addEventListener('click', giveFocusToMain);
-  dialog.addEventListener('keydown', onKey);
+  // Not on the dialog: a browser that gives a clicked button no focus leaves it on the body.
+  document.addEventListener('keydown', onKey);
   dialog.addEventListener('cancel', (event) => {
     event.preventDefault();
     askToClose();
