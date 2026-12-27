@@ -23,7 +23,7 @@ const markerJob = join(scratch, 'marker');
 await writeMarkerJob(markerJob);
 const briefJob = join(scratch, 'brief');
 assert.equal(await runCli(['brief', join(SAMPLES, 'every-slide-kind.brief.json'), '--out', briefJob], silentIo), 0);
-assert.equal(await runCli(['plan', briefJob, '--stand-in', '--no-tracking'], silentIo), 0);
+assert.equal(await runCli(['plan', briefJob, '--stand-in'], silentIo), 0);
 for (const job of [markerJob, briefJob]) {
   assert.equal(await runCli(['voice', job, '--driver', 'silence'], silentIo), 0);
 }
