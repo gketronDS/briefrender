@@ -23,7 +23,7 @@ test('no answer and an unreadable answer are not refusals of the server', async 
   assert.equal(await replyTo(async () => Response.json(refusal, { status: 422 })), 'refused');
 });
 
-const upload = { sound: new Blob(['sound']), type: 'audio/webm', sceneId: 'scn_01', wordsSha256: 'words', fingerprint: 'plan' };
+const upload = { id: 'one', sound: new Blob(['sound']), type: 'audio/webm', sceneId: 'scn_01', wordsSha256: 'words', fingerprint: 'plan' };
 const choice = { base_fingerprint: 'plan', scene_id: 'scn_01', take: 1, accept_other_words: false };
 const tokenOf = (options?: RequestInit) => new Headers(options?.headers).get('x-script-token');
 

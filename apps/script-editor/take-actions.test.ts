@@ -110,18 +110,20 @@ test('a recording that cannot be used is refused in words, and nothing is kept',
 test('a recording that is sent again, because the answer was lost, is one take', async (t) => {
   const folder = await freshJob();
   const editor = await openEditor(t, folder, { uploadsFolder });
-  const takeOf = async (body: Buffer, change = {}) => replyOf(await editor.record('scn_01', body, change)).take;
-  assert.equal(await takeOf(webm), 1);
-  assert.equal(await takeOf(webm), 1);
-  assert.equal((await sceneOf(editor)).takes.length, 1);
+  const [first, second] = ['11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222'];
+  const takeOf = async (change = {}) => replyOf(await editor.record('scn_01', webm, change)).take;
+  assert.equal(await takeOf({ 'x-take-recording': first }), 1);
+  assert.equal(await takeOf({ 'x-take-recording': first }), 1);
   assert.deepEqual(await readdir(join(folder, 'voice/takes/scn_01')), ['take-1.wav']);
-  // Read from other words, it is another take.
-  assert.equal(await takeOf(webm, { 'x-take-words': 'a'.repeat(64) }), 2);
-  // A file that is gone or was changed is no copy of the recording, so that is kept again.
-  await writeFile(join(folder, 'voice/takes/scn_01/take-1.wav'), 'something else');
-  assert.equal(await takeOf(webm), 3);
-  await rm(join(folder, 'voice/takes/scn_01/take-3.wav'));
-  assert.equal(await takeOf(webm), 4);
+  // Another recording is a take of its own, also when it sounds the same.
+  assert.equal(await takeOf({ 'x-take-recording': second }), 2);
+  assert.equal(await takeOf(), 3);
+  assert.equal((await sceneOf(editor)).takes.length, 3);
+  // A try that failed is not remembered.
+  const third = { 'x-take-recording': '33333333-3333-4333-8333-333333333333' };
+  assert.equal((await editor.record('scn_01', 'not a recording', third)).status, 422);
+  assert.equal(await takeOf(third), 4);
+  assert.equal((await editor.record('scn_01', webm, { 'x-take-recording': 'x' })).status, 422);
 });
 
 test('a page of another job folder changes nothing here, also when the folder is an equal copy', async (t) => {

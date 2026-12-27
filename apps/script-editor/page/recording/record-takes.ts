@@ -180,7 +180,7 @@ export function recordTakes(teleprompter: Teleprompter, host: TakeRecorderHost, 
       happen({ kind: 'microphone_failed', problem: cannotStart(error) });
       return false;
     }
-    recorded = { scene, wordsSha256: planScene.wordsSha256, end: 'done', isSilent: false, recording: null };
+    recorded = { id: crypto.randomUUID(), scene, wordsSha256: planScene.wordsSha256, end: 'done', isSilent: false, recording: null };
     highestLevel = 0;
     isWarmingUp = true;
     clock = makeTakeClock();

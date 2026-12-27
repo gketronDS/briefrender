@@ -31,6 +31,8 @@ export interface TakeRecorderHost {
 
 // The take that is being made or that was made last.
 export interface RecordedTake {
+  // The editor knows by it that a recording is sent a second time.
+  id: string;
   scene: TeleprompterScene;
   // Of the words on the screen when the recording began.
   wordsSha256: string;
@@ -52,12 +54,12 @@ export interface TakeSaver {
 const SLOW_SAVE_MS = 10_000;
 
 export function makeTakeSaver(host: TakeRecorderHost, happen: (event: FlowEvent) => void): TakeSaver {
-  async function save({ scene, wordsSha256, end, isSilent }: RecordedTake, recording: Recording): Promise<void> {
+  async function save({ id, scene, wordsSha256, end, isSilent }: RecordedTake, recording: Recording): Promise<void> {
     if (host.sceneToRecord(scene.id) === null) {
       happen({ kind: 'save_failed', problem: SCENE_IS_GONE });
       return;
     }
-    const reply = await sendTake({ ...recording, sceneId: scene.id, wordsSha256, fingerprint: host.fingerprint() });
+    const reply = await sendTake({ ...recording, id, sceneId: scene.id, wordsSha256, fingerprint: host.fingerprint() });
     if (!reply.ok) {
       happen({ kind: 'save_failed', problem: saveProblem(reply) });
       return;

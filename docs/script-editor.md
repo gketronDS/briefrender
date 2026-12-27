@@ -96,7 +96,7 @@ A button or slider that has the focus keeps the keys it uses itself: Space press
 - **Time**: the clock counts from the end of the countdown, without the pauses. After the last word, or when you press "Done", you see how long you took and how long the scene is in the plan. If the words are not saved, the plan's length belongs to the saved ones, and the sentence says so. When a save or a voice run ends while the teleprompter is open, the new length counts from then on.
 - **"Go on to the next scene by itself"** runs through the rest of the script, with a countdown and the name of the scene before each one. If you cancel the countdown, the result of the scene before stays on the screen.
 
-Audio that is playing on the page is paused when the teleprompter opens. The teleprompter pauses by itself when you go to another tab. If your system is set to reduce motion, the words move line by line.
+Audio that is playing on the page, and the video, are paused when the teleprompter opens. The teleprompter pauses by itself when you go to another tab. If your system is set to reduce motion, the words move line by line.
 
 Words are counted by the spaces between them, as everywhere in the editor. For a language that is written without spaces the speed is therefore wrong.
 
@@ -104,24 +104,25 @@ Words are counted by the spaces between them, as everywhere in the editor. For a
 
 Choose "Record my voice" in the teleprompter. Only then does the browser ask for the microphone. When there is more than one, choose it from the list; the choice is remembered in this browser. A bar shows that sound arrives, and a sentence says so when none does. "Practise", or closing the teleprompter, turns the microphone off.
 
-1. "Start" counts down, and the recording begins when the words begin to move. "Pause" also pauses the recording. Another speed, or moving the words by hand, does not.
-2. After the last word the recording goes on, so that you can finish speaking. "Done" ends it, and then Space does too.
+1. "Start" counts down, and the recording begins 0.3 seconds before the words begin to move, in case you speak a little early. "Pause" also pauses the recording. Another speed, or moving the words by hand, does not.
+2. After the last word the recording goes on, so that you can finish speaking. "Done" ends it, and then Space does too. It goes on for a quarter of a second after that, so that the last syllable is not cut off. The clock and "You took" count neither of these two moments.
 3. The take is saved and becomes the audio of the scene. You can listen to it, record again or go to the next scene. With "Go on to the next scene by itself", the next countdown begins only when the take is saved and used.
 
 **Every take is kept**, in `voice/takes/`. The Audio part of the scene lists them: play one, or press "Use this take". For a take made for earlier words the button says so. "Stop using my recording" takes the recording off the scene, and the take stays. The file `voice/<scene id>.wav` is the used take; see [Takes](voice.md#takes).
 
-**A take you did not end yourself is saved, but not used**: when you close the teleprompter or go to another scene in the middle, when the microphone is unplugged, or at the longest time. The scene keeps the audio it had, and "Use this take" is there. Less than half a second is not kept. When you go to another tab, the recording pauses.
+**A take you did not end yourself is saved, but not used**: when you close the teleprompter or go to another scene in the middle, when the microphone is unplugged, or at the longest time. The same goes for a take in which no sound, or hardly any, arrived, and for one that the browser did not finish. "Go on to the next scene by itself" stops there. The scene keeps the audio it had, and "Use this take" is there. Less than half a second is not kept. When you go to another tab, the recording pauses.
 
-**When a take cannot be saved**, the teleprompter stays open and says why. "Try again" sends it again, also after you have started the editor again on the same port. "Download the recording" gives you the file. "Throw it away" asks once more. If `plan.json` has changed, load the current plan first; text you have typed stays. If the plan then has other words for the scene, the take is saved as one for earlier words and is not used.
+**When a take cannot be saved**, the teleprompter stays open and says why. "Try again" sends it again. If you have ended the editor meanwhile, start it again on the same port, and do not reload the page. An editor that now has another job folder, also a copy of the first, saves nothing. "Download the recording" gives you the file; it is also there when the editor takes longer than ten seconds to answer. When the plan no longer has the scene, only the download is left. "Throw it away" asks once more. If `plan.json` has changed, load the current plan first; text you have typed stays. If the plan then has other words for the scene, the take is saved as one for earlier words and is not used.
 
 A recording belongs to the saved words, so save a changed scene before you record it.
 
 Limits:
 
-- A take lasts at most 118 seconds. From 100 seconds on you see how much time is left; at the end the take is saved.
+- A take lasts at most 118 seconds, with the short moments before the words and after the end. From 100 seconds on you see how much time is left; at the end the take is saved.
 - While you speak, the recording is only in the memory of the page. If the browser or the computer crashes, that take is lost. The browser asks before you leave the page with a take that is not saved.
 - Nothing listens to what you say. The captions share out the time of the recording by the number of words, so with uneven pauses they can run ahead of your voice or behind it.
-- It was tried in Chromium only, with a simulated microphone.
+- The browser is asked to leave out echo cancellation and noise suppression, which are made for calls and can dull a voice, and to keep the level even by itself. A noisy room is therefore heard.
+- It was tried in Chromium only, with a simulated microphone. No real microphone has been tried, so listen to your first take before you record the rest.
 
 ## Who can reach it
 
@@ -164,6 +165,7 @@ The rest of the code is in `apps/script-editor`: `server.ts` joins the parts, `r
 - in Safari: a click on a button of the teleprompter, then Space and the arrows;
 - recording with a pause and past the last word, then the length of the file in `voice/takes/`;
 - a run through three scenes, Esc in the middle of a take, and a microphone that is unplugged or not allowed;
+- the video playing while the teleprompter is opened: it is silent at once, and no key of the teleprompter starts it;
 - ending the editor during a take, then "Try again" before and after it was started again.
 
 `main.ts` turns the buttons of the page off while work is going on, except those in `BUTTONS_LEFT_ALONE`. The buttons of every `<dialog>` are among them, so a dialog must turn its own buttons on and off. `makeTeleprompter` in `page/recording/teleprompter.ts` tells a listener when the words start, pause, go on and end, when the plan changes and when the dialog closes. Its `slot` is a place for more controls and messages, and a guard can hold back the start, the going on and the closing. `record-takes.ts` uses these for the recorder; `voice-recorder.ts` is the one place that asks for a stream and chooses the format.

@@ -92,6 +92,8 @@ export const clearTake = (clear: TakeClearRequest) => change<ViewReply>('/api/ta
 
 // A recording, and what was read in it.
 export interface TakeUpload {
+  // Another one for each recording, and the same when it is sent again.
+  id: string;
   sound: Blob;
   type: string;
   sceneId: string;
@@ -99,9 +101,9 @@ export interface TakeUpload {
   fingerprint: string;
 }
 
-export function sendTake({ sound, type, sceneId, wordsSha256, fingerprint }: TakeUpload): Promise<TakeSavedReply> {
+export function sendTake({ id, sound, type, sceneId, wordsSha256, fingerprint }: TakeUpload): Promise<TakeSavedReply> {
   return askAlsoAfterRestart<Exclude<TakeSavedReply, Refusal>>(() => {
-    const headers = { ...changeHeaders(type), 'x-take-scene': sceneId, 'x-take-words': wordsSha256, 'x-take-plan': fingerprint };
+    const headers = { ...changeHeaders(type), 'x-take-recording': id, 'x-take-scene': sceneId, 'x-take-words': wordsSha256, 'x-take-plan': fingerprint };
     return ask('/api/take', { method: 'POST', headers, body: sound, signal: AbortSignal.timeout(LONGEST_SAVE_MS) }, NO_ANSWER_TO_TAKE);
   });
 }

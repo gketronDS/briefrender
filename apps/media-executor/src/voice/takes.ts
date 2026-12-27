@@ -95,20 +95,6 @@ export function isTakeOfOtherWords(takes: Take[], sceneId: string, narration: st
   return same.length > 0 && same.every((take) => take.narration_sha256 !== words);
 }
 
-// The take that already holds this recording, for these words. Its file is looked at: one that is gone
-// or was changed does not hold it any more.
-export async function findSameRecording(realJobFolder: string, takes: Take[], wanted: { sceneId: string; path: string; narrationSha256: string }): Promise<Take | null> {
-  const sha256 = await fileSha256(wanted.path);
-  const listed = takes.filter((take) => take.origin === 'recorded' && take.scene_id === wanted.sceneId && take.sha256 === sha256 && take.narration_sha256 === wanted.narrationSha256);
-  for (const take of listed) {
-    const resolved = await resolveJobFile(realJobFolder, take.file);
-    if (typeof resolved !== 'string' && (await fileSha256(resolved.path)) === sha256) {
-      return take;
-    }
-  }
-  return null;
-}
-
 export interface NewTake {
   sceneId: string;
   // The file to copy.
