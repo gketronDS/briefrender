@@ -5,6 +5,7 @@ import { inspect } from 'node:util';
 import { ConnectionLostError, StatementRefusedError, isLockTimeout } from '../src/db/database.ts';
 import type { Database, SqlRunner } from '../src/db/database.ts';
 import { openPgDatabase } from '../src/db/pg-database.ts';
+import { startServerAskingForPassword } from '../src/testing/server-asking-for-password.ts';
 import { createTestDatabase } from '../src/testing/test-database.ts';
 import type { TestDatabase } from '../src/testing/test-database.ts';
 
@@ -106,6 +107,18 @@ test('a person is told what to do about a server that is off or a database that 
     await assert.rejects(database.readSnapshot(countNotes), { message });
     await database.close();
   }
+});
+
+test('a forgotten password is called that, and its connection is closed', { timeout: 10_000 }, async () => {
+  const server = await startServerAskingForPassword();
+  for (const url of [server.url, server.url.replace('nobody@', 'nobody:@')]) {
+    const database = openPgDatabase(url);
+    const message = 'The database cannot be reached (no password: the server asks for one, and the address holds none).';
+    await assert.rejects(database.readSnapshot(async () => {}), { name: 'ConnectionLostError', message });
+    await database.close();
+  }
+  // Waits until every connection is closed.
+  await server.stop();
 });
 
 test('a deadlock is retried', async () => {
