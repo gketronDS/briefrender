@@ -107,6 +107,10 @@ test('other failures are one sentence each, without the words of the storage', a
   assert.deepEqual(await failureOf(nobodyThere.list()), { kind: 'unavailable', message: `The trace storage ${nobodyThere.address} could not be reached.` });
   const noRegion = openTraceStore('s3://trace-bucket/x', { BRIEFRENDER_TRACE_STORE_ENDPOINT: fake.endpoint });
   assert.equal((await failureOf(noRegion.list())).kind, 'setup');
+  const requestCount = fake.requests.length;
+  assert.equal((await failureOf(noRegion.checkSetup())).kind, 'setup');
+  await store.checkSetup();
+  assert.equal(fake.requests.length, requestCount, 'the check connects to nothing');
 });
 
 test('a place or setting that cannot work is refused before any request', () => {

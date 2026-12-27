@@ -1,6 +1,6 @@
 // Trace files in a plain folder, which may be one that another program shares or copies.
 import { constants } from 'node:fs';
-import { lstat, mkdir, open, readdir } from 'node:fs/promises';
+import { lstat, mkdir, open, readdir, stat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { writeFileAtomically } from '../../media-executor/src/job-files.ts';
 import { TraceStoreError, readAtMost, requireTraceFileName } from './trace-store.ts';
@@ -44,6 +44,17 @@ export function createFolderStore(folder: string): TraceStore {
 
   return {
     address,
+
+    async checkSetup() {
+      // A folder that is missing is made by put, and any other problem may pass.
+      const problem = await stat(address).then(
+        (status) => (status.isDirectory() ? null : 'ENOTDIR'),
+        (error: unknown) => errorCode(error),
+      );
+      if (problem === 'ENOTDIR') {
+        throw new TraceStoreError('setup', `The trace storage ${address} is not a folder.`);
+      }
+    },
 
     // The finished file replaces whatever has its name, so a link there is not followed.
     async put(name, bytes) {

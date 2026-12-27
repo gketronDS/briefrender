@@ -20,6 +20,9 @@ export interface TraceStore {
   // Where the files are, for messages. It also tells two stores apart, so it never changes
   // while the same place is meant.
   readonly address: string;
+  // Throws a TraceStoreError of kind 'setup' if this place can never take files. It writes
+  // nothing and connects to nothing, so it says nothing about a sign-in or the network.
+  checkSetup(): Promise<void>;
   put(name: string, bytes: Uint8Array): Promise<void>;
   // Every name in the place, whatever it looks like and in no particular order. It fails
   // rather than leave some out.

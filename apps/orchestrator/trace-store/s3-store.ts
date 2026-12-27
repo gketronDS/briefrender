@@ -150,6 +150,11 @@ export function createS3Store(location: S3Location, settings: S3Settings): Trace
   return {
     address,
 
+    // Making the client finds out whether a region is known.
+    async checkSetup() {
+      await createClient(settings);
+    },
+
     async put(name, bytes) {
       requireTraceFileName(name);
       const { PutObjectCommand } = await import('@aws-sdk/client-s3');
