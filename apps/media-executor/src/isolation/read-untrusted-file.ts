@@ -4,10 +4,10 @@
 // here instead. Anything that takes uploads must use this function and not decomposePptx.
 import type { Deck } from '../../../../packages/contracts/src/deck.ts';
 import type { DecomposeResult } from '../decompose-pptx.ts';
-import { storeAsset } from '../pptx/assets.ts';
+import { sha256Hex, storeAsset } from '../pptx/assets.ts';
 import type { SlideImagesResult, SlideImagesUnavailableReason } from '../slide-images.ts';
-import { checkReadAnswer } from './checked-read-result.ts';
-import type { CheckedAnswer, SlideImagesReport } from './checked-read-result.ts';
+import { checkInWorker } from './check-in-worker.ts';
+import type { SlideImagesReport } from './checked-read-result.ts';
 import { runInContainer } from './container-run.ts';
 import type { ContainerRun } from './container-run.ts';
 import { encodeMessage } from './read-task-format.ts';
@@ -22,6 +22,8 @@ const MAX_ANSWER_BYTES = 600 * MEGABYTE;
 const READ_TIMEOUT_MS = 600_000;
 // The path of read-file-task.ts in the image, whose code is in /app.
 const READ_COMMAND = ['node', '/app/apps/media-executor/src/isolation/read-file-task.ts'];
+
+const INTERRUPTED = 'reading the file was interrupted';
 
 export interface ReadUntrustedFileOptions {
   outputDir: string;
@@ -61,12 +63,12 @@ export async function readUntrustedFile(bytes: Uint8Array, filename: string, opt
     return containerFailure(run);
   }
 
-  let answer: CheckedAnswer;
-  try {
-    answer = checkReadAnswer(run.output, { bytes, filename });
-  } catch {
-    // The reason can hold text the container chose, and helps nobody who uploads a file.
+  const answer = await checkInWorker(run.output, { sha256: sha256Hex(bytes), filename }, options.signal);
+  if (answer.status === 'invalid') {
     return failed('answer_invalid', 'the container gave an answer that failed its checks');
+  }
+  if (answer.status === 'interrupted') {
+    return failed('interrupted', INTERRUPTED);
   }
   if (answer.status === 'refused') {
     return answer;
@@ -102,7 +104,7 @@ function containerFailure(run: Exclude<ContainerRun, { outcome: 'finished' }>): 
     case 'timed_out':
       return failed('timed_out', 'reading the file took too long and was stopped');
     case 'interrupted':
-      return failed('interrupted', 'reading the file was interrupted');
+      return failed('interrupted', INTERRUPTED);
     case 'output_too_large':
       return failed('answer_too_large', 'the file unpacks to more than is allowed');
     case 'failed':

@@ -35,8 +35,9 @@ const STDERR_KEPT_CHARACTERS = 2000;
 const CONTAINER_TIMEOUT_MARGIN_SECONDS = 30;
 const EXPIRY_LABEL = 'briefrender.reader.expires';
 const DOCKER_COMMAND_TIMEOUT_MS = 10_000;
-// Clearing up takes no longer than this plus one command, also when Docker hangs.
-const CLEAN_UP_LIMIT_MS = 10_000;
+// When Docker hangs, no further clean-up command is started after this. It is longer than one
+// command, so a first removal that hangs is tried again.
+const CLEAN_UP_LIMIT_MS = 15_000;
 const REMOVAL_WAITS_MS = [0, 500, 1000, 2000];
 
 // Docker's client copies the proxy settings of its config file into every container, and a proxy

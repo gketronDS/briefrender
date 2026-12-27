@@ -7,7 +7,7 @@ import { DeckSchema, parseDeck, skippedShapes } from '../../../../packages/contr
 import type { AssetRef, Deck } from '../../../../packages/contracts/src/deck.ts';
 import { isNestedTooDeeply } from '../../../../packages/server/src/projects/json-nesting.ts';
 import { DEFAULT_BRAND } from '../brief-deck/brand.ts';
-import { assetRefFor, sha256Hex, sniffMediaType } from '../pptx/assets.ts';
+import { assetRefFor, sniffMediaType } from '../pptx/assets.ts';
 import { deckAssets } from './deck-assets.ts';
 import { decodeMessage, ReadAnswerSchema } from './read-task-format.ts';
 import type { ReadAnswer } from './read-task-format.ts';
@@ -23,6 +23,9 @@ export const OWN_DECK_BRAND = {
 const DECK_FILE = 'deck.json';
 // A deck full of large charts is some tens of megabytes.
 const MAX_DECK_BYTES = 50_000_000;
+// Lists and objects in a deck. Each takes far more memory than the three bytes `{},` it can be
+// written in, also in the process that gets the checked deck.
+const MAX_DECK_CONTAINERS = 1_000_000;
 
 export type SlideImagesReport = Extract<ReadAnswer, { status: 'read' }>['slide_images'];
 
@@ -31,12 +34,19 @@ export interface CheckedPicture {
   mediaType: string;
 }
 
+// The file that was sent into the container, as this side knows it.
+export interface OriginalFile {
+  sha256: string;
+  filename: string;
+}
+
 export type CheckedAnswer =
   | { status: 'read'; deck: Deck; pictures: CheckedPicture[]; slideImages: SlideImagesReport }
   | { status: 'refused'; code: string; message: string };
 
-// Throws an Error with a plain reason for an answer that fails any check.
-export function checkReadAnswer(answer: Uint8Array, original: { bytes: Uint8Array; filename: string }): CheckedAnswer {
+// Throws an Error with a plain reason for an answer that fails any check. A hostile answer can
+// make this use far more memory than its own size, so call it through check-in-worker.ts.
+export function checkReadAnswer(answer: Uint8Array, original: OriginalFile): CheckedAnswer {
   const { header: uncheckedHeader, body } = decodeMessage(answer);
   const header = ReadAnswerSchema.parse(uncheckedHeader);
   if (header.status === 'refused') {
@@ -67,6 +77,9 @@ function readDeck(deckBytes: Uint8Array): Deck {
   if (isNestedTooDeeply(json)) {
     throw new Error('deck.json is nested too deeply');
   }
+  if (hasTooManyContainers(json)) {
+    throw new Error('deck.json holds too many lists and objects');
+  }
   if (typeof json === 'object' && json !== null && 'brand' in json) {
     checkDrawnDeck(json);
   }
@@ -75,6 +88,27 @@ function readDeck(deckBytes: Uint8Array): Deck {
   // Throws when the indented text would be longer than a string can be.
   JSON.stringify(deck, null, 2);
   return deck;
+}
+
+function hasTooManyContainers(json: unknown): boolean {
+  const waiting: unknown[] = [json];
+  let containerCount = 0;
+  while (waiting.length > 0) {
+    const value = waiting.pop();
+    if (typeof value !== 'object' || value === null) {
+      continue;
+    }
+    containerCount += 1;
+    if (containerCount > MAX_DECK_CONTAINERS) {
+      return true;
+    }
+    for (const inner of Object.values(value)) {
+      if (typeof inner === 'object' && inner !== null) {
+        waiting.push(inner);
+      }
+    }
+  }
+  return false;
 }
 
 // A deck whose slides are drawn here, such as a notebook's, has a brand. Readers only ever give it
@@ -109,8 +143,8 @@ function splitFiles(listed: { path: string; size: number }[], body: Uint8Array):
 }
 
 // The id and source of a deck come from the file's own hash and name, which are known here.
-function checkIsDeckOf(deck: Deck, original: { bytes: Uint8Array; filename: string }): void {
-  const sha256 = sha256Hex(original.bytes);
+function checkIsDeckOf(deck: Deck, original: OriginalFile): void {
+  const { sha256 } = original;
   const isSameFile = deck.source.sha256 === sha256 && deck.source.filename === original.filename;
   if (!isSameFile || deck.id !== `deck_${sha256.slice(0, 16)}`) {
     throw new Error('the deck does not belong to the file that was sent');

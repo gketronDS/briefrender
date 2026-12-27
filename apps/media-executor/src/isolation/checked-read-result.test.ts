@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { decomposePptx } from '../decompose-pptx.ts';
-import { assetRefFor } from '../pptx/assets.ts';
+import { assetRefFor, sha256Hex } from '../pptx/assets.ts';
 import { FIXTURE_DECK_NAMES, readFixtureDeck } from '../testing/fixture-decks.ts';
 import { withTempDir } from '../testing/temp-dir.ts';
 import { checkReadAnswer, OWN_DECK_BRAND } from './checked-read-result.ts';
@@ -17,7 +17,7 @@ function askToRead(bytes: Uint8Array, filename = FILENAME): Promise<Buffer> {
 for (const name of FIXTURE_DECK_NAMES) {
   test(`${name}: the answer passes its checks and holds the deck a direct read gives`, async () => {
     const bytes = await readFixtureDeck(name);
-    const checked = checkReadAnswer(await askToRead(bytes), { bytes, filename: FILENAME });
+    const checked = checkReadAnswer(await askToRead(bytes), { sha256: sha256Hex(bytes), filename: FILENAME });
     assert.equal(checked.status, 'read');
     await withTempDir(async (outputDir) => {
       const direct = await decomposePptx(bytes, FILENAME, { outputDir, renderSlideImages: false });
@@ -28,11 +28,11 @@ for (const name of FIXTURE_DECK_NAMES) {
 
 test('a file that is no deck is refused, and so is a damaged one', async () => {
   const notADeck = new TextEncoder().encode('hello');
-  const unknown = checkReadAnswer(await askToRead(notADeck), { bytes: notADeck, filename: FILENAME });
+  const unknown = checkReadAnswer(await askToRead(notADeck), { sha256: sha256Hex(notADeck), filename: FILENAME });
   assert.deepEqual([unknown.status, 'code' in unknown && unknown.code], ['refused', 'unknown_format']);
 
   const damaged = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 1, 2, 3]);
-  const refused = checkReadAnswer(await askToRead(damaged), { bytes: damaged, filename: FILENAME });
+  const refused = checkReadAnswer(await askToRead(damaged), { sha256: sha256Hex(damaged), filename: FILENAME });
   assert.deepEqual([refused.status, 'code' in refused && refused.code], ['refused', 'not_a_zip']);
 });
 
@@ -105,6 +105,7 @@ const HOSTILE_ANSWERS: Record<string, [RegExp, (answer: Answer) => void]> = {
     answer.bodies[1] = Buffer.concat([picture.subarray(0, -1), new Uint8Array([0x55])]);
   }],
   'a picture that claims another type': [/not of the type/, (answer) => changeDeck(answer, (deck) => (firstRaster(deck).media_type = 'text/html'))],
+  'a deck of millions of empty objects': [/too many/, (answer) => changeDeck(answer, (deck) => (deck.source.extra = Array.from({ length: 1_000_001 }, () => ({}))))],
   'a deck nested too deeply to write': [/nested too deeply/, (answer) => changeDeck(answer, (deck) => (deck.source.extra = JSON.parse('['.repeat(3000) + ']'.repeat(3000))))],
   'a brand of its own': [/not ours/, (answer) => changeDeck(answer, (deck) => Object.assign(deck, { brand: { ...OWN_DECK_BRAND, name: 'Other' } }))],
   'one element shown many times': [/more than once/, (answer) => changeDeck(answer, (deck) => {
@@ -133,7 +134,7 @@ test('every changed answer is turned down', async (t) => {
       }
       change(answer);
       const changed = encodeMessage(answer.header as Parameters<typeof encodeMessage>[0], answer.bodies);
-      assert.throws(() => checkReadAnswer(changed, { bytes, filename: FILENAME }), reason);
+      assert.throws(() => checkReadAnswer(changed, { sha256: sha256Hex(bytes), filename: FILENAME }), reason);
     });
   }
 });
@@ -146,11 +147,11 @@ test('a deck with our own brand, as a notebook has, is accepted', async () => {
   const answer: Answer = { header: header as Answer['header'], bodies: [body.subarray(0, deckSize), body.subarray(deckSize)] };
   changeDeck(answer, (deck) => Object.assign(deck, { brand: OWN_DECK_BRAND }));
   const changed = encodeMessage(answer.header as Parameters<typeof encodeMessage>[0], answer.bodies);
-  assert.equal(checkReadAnswer(changed, { bytes, filename: FILENAME }).status, 'read');
+  assert.equal(checkReadAnswer(changed, { sha256: sha256Hex(bytes), filename: FILENAME }).status, 'read');
 });
 
 test('an answer that is not a message at all is turned down', () => {
-  const original = { bytes: new Uint8Array(), filename: FILENAME };
+  const original = { sha256: '', filename: FILENAME };
   for (const text of ['', 'no newline', 'not json\n', 'null\n', `${' '.repeat(4_000_000)}{}\n`]) {
     assert.throws(() => checkReadAnswer(Buffer.from(text), original));
   }
