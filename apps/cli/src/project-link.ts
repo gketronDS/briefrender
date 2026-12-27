@@ -14,12 +14,16 @@ export const PROJECT_FILE = 'project.json';
 const FORMAT = 'briefrender-project-link/1';
 const MAX_BYTES = 10_000;
 
+// As saveRequest derives it. PostgreSQL refuses some other texts with an error, and then the note
+// could never be settled.
+const SAVE_REQUEST_ID = /^saveVersion:[0-9a-f]{64}$/;
+
 const ProjectFileSchema = z.strictObject({
   format: z.literal(FORMAT),
   project_id: z.string(),
   version_number: z.number().int().min(1),
   version_id: z.string(),
-  pending: z.strictObject({ kind: z.literal('version'), mutation_id: z.string() }).nullable(),
+  pending: z.strictObject({ kind: z.literal('version'), mutation_id: z.string().regex(SAVE_REQUEST_ID) }).nullable(),
 });
 
 // A save that was sent and whose answer is not noted yet. `kind` leaves room for other things

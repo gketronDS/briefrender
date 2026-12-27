@@ -69,7 +69,7 @@ test('a folder with no project, or with a version of another history, is refused
 test('a save that was interrupted is settled first, and stays noted while the database is silent', async () => {
   await changePlan(job.folder, 'Changed');
   const { projectId, versionId } = job.first;
-  await writeProjectLink(job.folder, { projectId, versionNumber: 1, versionId, pending: { kind: 'version', mutationId: 'never-arrived' } });
+  await writeProjectLink(job.folder, { projectId, versionNumber: 1, versionId, pending: { kind: 'version', mutationId: `saveVersion:${'0'.repeat(64)}` } });
   const noted = await readFile(join(job.folder, 'project.json'), 'utf8');
   assert.equal((await folderState(unreachable(job.services), LOCAL_PRINCIPAL, job.folder)).status, 'unknown');
   assert.equal(await readFile(join(job.folder, 'project.json'), 'utf8'), noted);
