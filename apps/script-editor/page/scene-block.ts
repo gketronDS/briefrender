@@ -15,6 +15,8 @@ export interface SceneBlock {
   root: HTMLElement;
   typedText(): string;
   hasUnsavedText(): boolean;
+  // Whether the plan got other words while there was unsaved text here, so that a save replaces them.
+  hidesOtherWords(): boolean;
   // Tells the block that this text is now in plan.json.
   markSaved(text: string): void;
   // Whether the text box has the focus.
@@ -300,6 +302,7 @@ export function makeSceneBlock(first: SceneView, firstNumber: number, wordsPerSe
     root,
     typedText: () => box.value,
     hasUnsavedText,
+    hidesOtherWords: () => !otherVersion.hidden,
     markSaved: (text) => {
       savedText = text;
       showTyped();

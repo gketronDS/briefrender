@@ -10,6 +10,8 @@ export interface StripState {
   // The scene in the picture, when it is not the selected one.
   otherShownId: string | null;
   unsavedIds: string[];
+  // Of those, the scenes whose words in the plan were changed by something else meanwhile.
+  changedElsewhereIds: string[];
 }
 
 export interface SceneStrip {
@@ -43,6 +45,7 @@ function makeSceneCard(sceneNumber: number, onPress: (sceneId: string) => void):
     onScreen.hidden = scene.id !== state.otherShownId;
     button.classList.toggle('is-shown', !onScreen.hidden);
     unsaved.hidden = !state.unsavedIds.includes(scene.id);
+    unsaved.textContent = state.changedElsewhereIds.includes(scene.id) ? 'Changed elsewhere' : 'Not saved';
     if (scene.id === state.selectedId) {
       button.setAttribute('aria-current', 'true');
     } else {
@@ -83,9 +86,12 @@ export function makeSceneStrip(onPress: (sceneId: string) => void): SceneStrip {
     total.textContent = clockText(Math.round(totalSeconds));
 
     const selectedCard = cards[scenes.findIndex((scene) => scene.id === selectedId)];
-    // Only for another scene: a person may be looking further along the strip.
+    // Only for another scene, and not under someone's pointer or focus: a person may be looking
+    // further along the strip, and a press would hit another card.
     if (selectedCard !== undefined && selectedId !== scrolledToId) {
-      scrollToCard(list, selectedCard.item);
+      if (!list.matches(':hover, :focus-within')) {
+        scrollToCard(list, selectedCard.item);
+      }
       scrolledToId = selectedId;
     }
   }

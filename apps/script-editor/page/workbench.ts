@@ -56,6 +56,7 @@ export function makeWorkbench(sceneList: SceneList, goToScene: (sceneId: string)
       selectedId,
       otherShownId: selection.otherShownId(),
       unsavedIds: sceneList.unsavedBlocks().map((block) => block.id),
+      changedElsewhereIds: sceneList.unsavedBlocks().filter((block) => block.hidesOtherWords()).map((block) => block.id),
     });
     showCaptions(selectedId ?? '');
     inspector.stopHiddenSound();
