@@ -89,7 +89,8 @@ export type SavedTake = { take: number; notes: string[] };
 
 // `workFolder` is new, empty and only for this recording.
 async function receiveTake(context: TakeContext, request: IncomingMessage, scene: Scene, words: string, workFolder: string): Promise<SavedTake | Refusal | GuardProblem> {
-  // Asked before the recording is read, so that nobody waits for a refusal.
+  // Asked before the recording is read, so that nobody waits for a refusal. The list itself is read
+  // again when the take is added.
   const takesRead = await readTakes(context.folder);
   if ('problem' in takesRead) {
     return refused(takesRead.problem);
@@ -110,7 +111,7 @@ async function receiveTake(context: TakeContext, request: IncomingMessage, scene
     return refused(converted.problem);
   }
   const newTake = { sceneId: scene.id, sourcePath: wavPath, extension: '.wav', durationMs: converted.durationMs, narrationSha256: words, origin: 'recorded' } as const;
-  const saved = await addTakes(context.folder, takesRead.takes, [newTake]);
+  const saved = await addTakes(context.folder, [newTake]);
   if ('problem' in saved) {
     return refused(saved.problem);
   }

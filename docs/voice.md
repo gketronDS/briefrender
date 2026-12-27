@@ -44,7 +44,7 @@ Using a take copies it to `voice/<scene id>.wav`, where the `files` and `elevenl
 
 When a scene stops using a recording, the file in `voice/` is removed and the take stays. `voice --driver elevenlabs` then finds the audio already paid for the scene, or counts the scene as one to send. When no scene has audio any more, `voice.json` is removed, and `render` makes a silent video again.
 
-A `takes.json` that is damaged is never written over: repair it, or move it out of the folder. A folder can list 1,000 takes. A take uses about 6 MB a minute, so delete the job's `takes.json` and `voice/takes` when you no longer need them.
+A `takes.json` that is damaged is never written over: repair it, or move it out of the folder. While a take is added, the file `takes.lock` keeps a second editor from changing the list; if a killed program left it behind, the editor says so, and you can delete it. A folder can list 1,000 takes. A take uses about 6 MB a minute, so delete the job's `takes.json` and `voice/takes` when you no longer need them.
 
 ## What render does with it
 

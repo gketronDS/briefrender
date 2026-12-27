@@ -26,8 +26,8 @@ async function takesOf(folder: string): Promise<Take[]> {
 test('each take gets a file and a line of its own, and a number never used before', async () => {
   const folder = await newJob();
   assert.deepEqual(await takesOf(folder), []);
-  await addTakes(folder, [], [await newTake('one')]);
-  await addTakes(folder, await takesOf(folder), [await newTake('two', { extension: '.m4a', origin: 'added' }), await newTake('other', { sceneId: 'scn_02' })]);
+  await addTakes(folder, [await newTake('one')]);
+  await addTakes(folder, [await newTake('two', { extension: '.m4a', origin: 'added' }), await newTake('other', { sceneId: 'scn_02' })]);
   const takes = await takesOf(folder);
   assert.deepEqual(takes.map((take) => [take.file, take.number, take.origin]), [
     ['voice/takes/scn_01/take-1.wav', 1, 'recorded'],
@@ -38,9 +38,9 @@ test('each take gets a file and a line of its own, and a number never used befor
 
   // A file that a crash left unlisted keeps its number, and so does a listed take whose file is gone.
   await writeFile(join(folder, 'voice/takes/scn_01/take-7.mp3'), 'unlisted');
-  await addTakes(folder, takes, [await newTake('eight')]);
+  await addTakes(folder, [await newTake('eight')]);
   await rm(join(folder, 'voice/takes/scn_01/take-8.wav'));
-  await addTakes(folder, await takesOf(folder), [await newTake('nine')]);
+  await addTakes(folder, [await newTake('nine')]);
   assert.equal((await takesOf(folder)).at(-1)?.number, 9);
   assert.equal(await readFile(join(folder, 'voice/takes/scn_01/take-7.mp3'), 'utf8'), 'unlisted');
 });
@@ -88,7 +88,7 @@ test('a takes folder that leads outside is refused and nothing is written there'
     const outside = await mkdtemp(join(scratch, 'outside-'));
     await mkdir(join(folder, linked, '..'), { recursive: true });
     await symlink(outside, join(folder, linked));
-    const added = await addTakes(folder, [], [await newTake('one')]);
+    const added = await addTakes(folder, [await newTake('one')]);
     assert.ok('problem' in added, linked);
     assert.match(added.problem, /leads outside the job folder/);
     // At most empty folders of ours: no recording, and no takes.json.
@@ -98,17 +98,35 @@ test('a takes folder that leads outside is refused and nothing is written there'
   }
 });
 
-test('when takes.json is full or cannot be written, no file is left behind', async () => {
+test('when takes.json is full, or one of two files cannot be copied, no file is left behind', async () => {
   const folder = await newJob();
   const full = Array.from({ length: MAX_TAKES }, (_, index): Take => ({
     scene_id: 'scn_02', number: index + 1, file: `voice/takes/scn_02/take-${index + 1}.wav`, sha256: 'a'.repeat(64), duration_ms: 1, narration_sha256: 'b'.repeat(64), origin: 'recorded',
   }));
-  const refused = await addTakes(folder, full, [await newTake('one')]);
+  await writeFile(join(folder, 'takes.json'), JSON.stringify({ format: 'briefrender-takes/1', takes: full }));
+  const refused = await addTakes(folder, [await newTake('one')]);
   assert.ok('problem' in refused && /1000 takes/.test(refused.problem), JSON.stringify(refused));
-  assert.deepEqual(await readdir(folder), []);
+  assert.deepEqual(await readdir(folder), ['takes.json']);
 
-  // Renaming a file onto a folder fails.
-  await mkdir(join(folder, 'takes.json'));
-  await assert.rejects(addTakes(folder, [], [await newTake('one')]));
-  assert.deepEqual(await readdir(join(folder, 'voice/takes/scn_01')), []);
+  const other = await newJob();
+  await assert.rejects(addTakes(other, [await newTake('one'), await newTake('', { sourcePath: join(scratch, 'nothing') })]));
+  assert.deepEqual(await readdir(join(other, 'voice/takes/scn_01')), []);
+  assert.deepEqual(await readdir(other), ['voice']);
+});
+
+test('takes that are added at the same moment are all listed', async () => {
+  const folder = await newJob();
+  const newTakes = await Promise.all(['one', 'two', 'three', 'four'].map((content) => newTake(content)));
+  await Promise.all(newTakes.map((take) => addTakes(folder, [take])));
+  assert.deepEqual((await takesOf(folder)).map((take) => take.number), [1, 2, 3, 4]);
+  assert.deepEqual((await readdir(folder)).sort(), ['takes.json', 'voice']);
+});
+
+test('while another program holds the list of takes, nothing is added and its lock stays', async () => {
+  const folder = await newJob();
+  await writeFile(join(folder, 'takes.lock'), '');
+  const refused = await addTakes(folder, [await newTake('one')], 60);
+  assert.ok('problem' in refused);
+  assert.match(refused.problem, /^Another script editor is changing the list of takes.*so nothing was saved.*delete the file takes\.lock/);
+  assert.deepEqual(await readdir(folder), ['takes.lock']);
 });

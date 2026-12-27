@@ -96,7 +96,7 @@ export async function keepOwnRecordings(realJobFolder: string, scene: Scene, ent
     newTakes.push({ sceneId: scene.id, sourcePath, extension, durationMs: measured.durationMs, narrationSha256: wordsOf(recording, scene, entry), origin: 'added' });
   }
   if (newTakes.length > 0) {
-    const added = await addTakes(realJobFolder, takes, newTakes);
+    const added = await addTakes(realJobFolder, newTakes);
     if ('problem' in added) {
       return added;
     }

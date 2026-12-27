@@ -1,7 +1,10 @@
 // Putting takes in use on the page, beside the other ways in which a scene gets its audio. The
 // paid voice is a stand-in; nothing here can reach a network, and the key is not real.
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { request as httpRequest } from 'node:http';
+import type { IncomingMessage } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -98,6 +101,28 @@ test('a take in use is the audio of its scene, and the page says which one it is
   assert.deepEqual([changed.audio.state, changed.takes[0].inUse, changed.takes[0].forTheseWords], ['outdated', true, false]);
   await writeFile(join(folder, 'voice/scn_01.mp3'), 'x');
   assert.equal((await editor.view()).scenes[0]?.takes[0]?.inUse, false);
+});
+
+test('a recording that a second editor keeps during an upload stays in the list', async (t) => {
+  const folder = await freshJob();
+  await mkdir(join(folder, 'voice'));
+  await writeFile(join(folder, 'voice/scn_01.mp3'), mp3);
+  const uploading = await openEditor(t, folder);
+  const other = await openEditor(t, folder);
+  await other.record('scn_01', webm);
+  const headers = { origin: uploading.origin, 'x-script-token': uploading.token, 'content-type': 'audio/webm', 'x-take-scene': 'scn_01', 'x-take-plan': (await uploading.view()).fingerprint, 'content-length': String(webm.length) };
+  const upload = httpRequest(`${uploading.origin}/api/take`, { method: 'POST', headers, agent: false });
+  const answered = once(upload, 'response') as Promise<[IncomingMessage]>;
+  await new Promise((resolve) => upload.write(webm.subarray(0, 500), resolve));
+  // Time for the first editor to have begun with it.
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  assert.equal((await use(other, 'scn_01', 1)).status, 200);
+  upload.end(webm.subarray(500));
+  const [response] = await answered;
+  response.resume();
+  assert.equal(response.statusCode, 200);
+  const takes = (await uploading.view()).scenes[0]?.takes ?? [];
+  assert.deepEqual(takes.map((take) => [take.number, take.origin]), [[3, 'recorded'], [2, 'added'], [1, 'recorded']]);
 });
 
 test('a take of other words is used only when the person accepts that', async (t) => {

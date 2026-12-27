@@ -39,7 +39,7 @@ async function record(work: TakeWork, content: Buffer, sceneId = 'scn_01'): Prom
   const sourcePath = join(await mkdtemp(join(scratch, 'source-')), 'recording');
   await writeFile(sourcePath, content);
   const words = plan.scenes.find((scene) => scene.id === sceneId)?.narration.text ?? '';
-  await addTakes(work.realJobFolder, await takesOf(work), [{ sceneId, sourcePath, extension: '.wav', durationMs: 1000, narrationSha256: narrationSha256(words), origin: 'recorded' }]);
+  await addTakes(work.realJobFolder, [{ sceneId, sourcePath, extension: '.wav', durationMs: 1000, narrationSha256: narrationSha256(words), origin: 'recorded' }]);
 }
 
 async function put(work: TakeWork, path: string, content: Buffer | string): Promise<void> {

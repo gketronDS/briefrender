@@ -10,6 +10,7 @@ import { MAX_SCENE_AUDIO_MS } from '../../../../packages/contracts/src/render-ma
 import { CLIP_EXTENSIONS } from '../../../../packages/render/src/ffmpeg/audio-steps.ts';
 import { makeJobSubfolder, resolveJobFile, writeFileAtomically } from '../job-files.ts';
 import { FILE_NAME_ID } from './produce-voice.ts';
+import { withTakesLock } from './takes-lock.ts';
 import { fileSha256 } from './voice-file.ts';
 
 export const TAKES_FILE = 'takes.json';
@@ -137,7 +138,17 @@ async function copyIntoFolder(realJobFolder: string, takes: Take[], added: NewTa
 
 // Copies the files into the folders of takes and then lists them: all of them, or none. A crash in
 // between leaves only files that are not listed. File system errors are thrown.
-export async function addTakes(realJobFolder: string, takes: Take[], newTakes: NewTake[]): Promise<{ added: Take[] } | { problem: string }> {
+export async function addTakes(realJobFolder: string, newTakes: NewTake[], waitMs?: number): Promise<{ added: Take[] } | { problem: string }> {
+  return withTakesLock(realJobFolder, () => addWhileLocked(realJobFolder, newTakes), waitMs);
+}
+
+async function addWhileLocked(realJobFolder: string, newTakes: NewTake[]): Promise<{ added: Take[] } | { problem: string }> {
+  // Read here and not before the lock: another editor may have added a take meanwhile.
+  const takesRead = await readTakes(realJobFolder);
+  if ('problem' in takesRead) {
+    return takesRead;
+  }
+  const { takes } = takesRead;
   if (takes.length + newTakes.length > MAX_TAKES) {
     return { problem: `The job folder can list ${MAX_TAKES} takes, and no more fit, so nothing was saved. Move takes.json and the folder voice/takes out of the job folder to start again.` };
   }
