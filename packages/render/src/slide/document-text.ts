@@ -97,9 +97,15 @@ function* piecesOfParagraph(paragraph: string, room: TextRoom): Generator<string
     }
     const lines = breakLines(measured, room.measure);
     if (lines === null) {
-      // Signs and words that must stay together are too wide; only cutting them helps.
-      yield clippedToRoom(measured, room);
-      return;
+      // Signs and words that must stay together are too wide; only cutting there helps.
+      const start = clippedToRoom(measured, room);
+      yield start;
+      const usedLength = start.length - CUT_MARK.length;
+      if (usedLength === 0) {
+        return;
+      }
+      measured = measured.slice(usedLength).trimStart();
+      continue;
     }
     const fullPiece = lines.slice(0, room.maxLines).join(' ');
     const sentenceEnd = Math.max(...['. ', '! ', '? '].map((end) => fullPiece.lastIndexOf(end)));

@@ -83,3 +83,13 @@ test('a table that is saved only as HTML is read, each one as a result of its ow
   assert.deepEqual(texts(content).slice(-2), ['R-squared:  0.31', 'x  2.5']);
   assert.deepEqual(content.gaps.map((gap) => gap.code), ['text_beside_table_left_out']);
 });
+
+test('a result that only mentions an object is kept beside a chart', () => {
+  const chart = shown({ 'image/png': PNG_BASE64 });
+  const text = "{'model': <sklearn.LinearRegression object at 0x7f1>, 'accuracy': 0.93}";
+  assert.deepEqual(texts(contentOf([chart, result({ 'text/plain': text })])), ['(picture)', text]);
+});
+
+test('every picture output counts, also one that cannot be used', () => {
+  assert.equal(contentOf([shown({ 'image/png': 'broken!' }), shown({ 'image/svg+xml': '<svg/>' }), shown({ 'image/png': PNG_BASE64 })]).pictureCount, 3);
+});

@@ -174,3 +174,19 @@ test('a hostile number of cells or a very long text is refused in good time', ()
   assert.equal(refusal([markdownCell('Some words. '.repeat(400_000))]).code, 'too_large');
   assert.ok(performance.now() - start < 8_000);
 });
+
+test('titles are no evidence when another chart of the cell could not be used', () => {
+  const { deck } = build([codeCell('plt.title("Revenue")\nplt.title("Losses")', 1, [shown({ 'image/svg+xml': '<svg/>' }), CHART])]);
+  assert.deepEqual(Object.values(deck.elements).flatMap((element) => element.evidence), []);
+  assert.ok(gapCodes(deck).includes('cell 1: chart_titles_unclear'));
+});
+
+test('a text under a heading that cannot be drawn does not stand under the heading before it', () => {
+  const { deck } = build([markdownCell('## Costs\na\n## 売上\nb')]);
+  assert.deepEqual(outline(deck), ['heading: Costs | body: a', 'heading: sales | body: b']);
+});
+
+test('a hostile number of things to name is refused, not a crash', () => {
+  assert.equal(refusal([codeCell('x', 1, Array.from({ length: 200_000 }, () => ({ output_type: 'odd' })))]).code, 'too_large');
+  assert.equal(refusal([markdownCell('# a\n'.repeat(500_000))]).code, 'too_large');
+});

@@ -3,20 +3,22 @@
 // is only read as text; it is never run.
 
 // title("..."), set_xlabel('...'), suptitle("...") and the like, with a plain string as the
-// first argument. An f-string is not taken: its value is not in the code.
-const LABEL_CALL = /\b(?:set_)?(?:title|xlabel|ylabel|suptitle|supxlabel|supylabel)\(\s*(?:"([^"\n]*)"|'([^'\n]*)')/g;
+// first argument. An f-string, or a string that the code still changes, is not taken: what the
+// chart shows is then not in the code.
+const LABEL_CALL = /\b(?:set_)?(?:title|xlabel|ylabel|suptitle|supxlabel|supylabel)\(\s*(?:"([^"\n]*)"|'([^'\n]*)')\s{0,20}[,)]/g;
 // A chart has a title and two axes; a figure of several charts has some more.
 const MAX_LABELS = 6;
 const MAX_LABEL_CHARACTERS = 200;
+const MAX_LINE_CHARACTERS = 2_000;
 
 // Give it code that went through withoutLongValues: a label can be read out in the video.
 export function chartLabels(code: string): string[] {
   const labels = new Set<string>();
   for (const line of code.split('\n')) {
-    if (line.trimStart().startsWith('#')) {
-      continue;
-    }
-    for (const match of line.matchAll(LABEL_CALL)) {
+    for (const match of line.slice(0, MAX_LINE_CHARACTERS).matchAll(LABEL_CALL)) {
+      if (isInComment(line, match.index)) {
+        break;
+      }
       const label = (match[1] ?? match[2] ?? '').trim().slice(0, MAX_LABEL_CHARACTERS);
       if (label !== '' && !label.includes(LEFT_OUT)) {
         labels.add(label);
@@ -29,13 +31,18 @@ export function chartLabels(code: string): string[] {
   return [...labels];
 }
 
+// A '#' that is not inside a string starts a comment.
+function isInComment(line: string, index: number): boolean {
+  return line.slice(0, index).replace(/"[^"]*"|'[^']*'/g, '').includes('#');
+}
+
 const LEFT_OUT = '(long value left out)';
 // Code goes to the planning model as context, and notebooks often hold keys. A run of 20 or more
 // signs without a space is not needed to understand the code when it is in quotes or has a digit
 // in it. A long name such as `average_sales_by_region` stays.
 const LONG_RUN = /[^\s"'`,;()[\]{}]{20,}/g;
 // password = "…", {"api_key": "…"}: the value goes, however short it is.
-const NAMED_SECRET = /((?:key|token|secret|password|passwd|pwd)\w{0,20}["']?\s{0,5}[=:]\s{0,5})(?:"[^"\n]*"|'[^'\n]*')/gi;
+const NAMED_SECRET = /((?:key|token|secret|password|passwd|pwd)\w{0,20}["']?\]?\s{0,5}(?::\s{0,5}[\w.]{1,30}\s{0,5}=|[=:])\s{0,5})[rbfu]{0,2}(?:"""[^"]*"""|'''[^']*'''|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*')/gi;
 // A setting of the session: `%env NAME=value`.
 const SESSION_SETTING = /^([ \t]{0,20}%(?:set_)?env[ \t]{1,5}\w{1,100}).*$/gm;
 

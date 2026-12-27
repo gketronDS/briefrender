@@ -5,14 +5,16 @@ import { withoutEntities } from './html-entities.ts';
 
 export interface HtmlTables {
   tables: string[];
-  // True when there are words outside the tables, which are not used.
+  // True when there are words outside the tables, or more tables, which are not used.
   hasOtherText: boolean;
 }
 
 // A tag, a stretch of text, or a "<" that starts neither.
-const PIECE = /<(\/?)([a-zA-Z][a-zA-Z0-9]*)([^<>]*)>|[^<]+|</g;
+const PIECE = /<(\/?)([a-zA-Z][a-zA-Z0-9]*)(?![a-zA-Z0-9])([^<>]*)>|[^<]+|</g;
 const MAX_TABLES = 10;
-const MAX_ROWS = 200;
+const MAX_ROWS = 10_000;
+// Tags that start a new line or block; other tags, such as 'b', stand inside a word.
+const BLOCK_TAGS = new Set(['br', 'p', 'div', 'li', 'ul', 'ol', 'hr']);
 const MAX_COLUMNS = 50;
 
 interface Cell {
@@ -41,6 +43,8 @@ export function htmlTables(html: string): HtmlTables {
     const text = table === null ? '' : tableText(table);
     if (text !== '' && tables.length < MAX_TABLES) {
       tables.push(text);
+    } else {
+      hasOtherText ||= text !== '';
     }
     table = null;
     place = null;
@@ -61,7 +65,9 @@ export function htmlTables(html: string): HtmlTables {
       }
       continue;
     }
-    if (slash === '/') {
+    if (open !== null && place !== null && BLOCK_TAGS.has(tag)) {
+      addWords(open, place, ' ');
+    } else if (slash === '/') {
       if (tag === 'table') {
         closeTable();
       } else if (tag === 'td' || tag === 'th' || tag === 'caption') {
@@ -81,8 +87,8 @@ export function htmlTables(html: string): HtmlTables {
       }
     } else if (open !== null && (tag === 'td' || tag === 'th')) {
       place = startCell(open, attributes) ? 'cell' : null;
-    } else if (open !== null && tag === 'br' && place !== null) {
-      addWords(open, place, ' ');
+    } else if (open !== null && place !== null && (tag === 'sup' || tag === 'sub')) {
+      addWords(open, place, tag === 'sup' ? '^' : '_');
     }
   }
   closeTable();

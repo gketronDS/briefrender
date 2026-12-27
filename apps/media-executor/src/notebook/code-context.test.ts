@@ -37,3 +37,13 @@ test('hostile code is cleaned quickly', () => {
   }
   assert.ok(performance.now() - start < 2_000);
 });
+
+test('a secret is found however its value is written', () => {
+  for (const code of ['os.environ["OPENAI_API_KEY"] = "hunter2pass"', 'password = f"hunter2"', 'password = """hunter2"""', 'db_password: str = "hunter2"']) {
+    assert.doesNotMatch(withoutLongValues(code), /hunter2/, code);
+  }
+});
+
+test('a text that the chart does not show as written is no label', () => {
+  assert.deepEqual(chartLabels('plt.title("Accuracy: {}".format(a))\nplt.title("Loss %.2f" % loss)\nx()  # plt.title("old")\nplt.title("Run #1", size=3)'), ['Run #1']);
+});

@@ -69,3 +69,11 @@ test('a very long paragraph takes time in proportion, and stops at the number of
   assert.equal(pagesOfText(['A few words here. '.repeat(500_000)], body, 200).length, 200);
   assert.ok(performance.now() - start < 5_000);
 });
+
+test('after something too wide for the room, the text goes on', () => {
+  const pages = pagesOfText([`${'https://example.test/'.repeat(20)} – the loss was 12 percent. Costs fell by 3 percent.`], body);
+  assert.match(pages.join(' '), /the loss was 12 percent\. Costs fell by 3 percent\./);
+  for (const page of pages) {
+    assert.equal(drawingStatus('Notes', page), 'drawn');
+  }
+});

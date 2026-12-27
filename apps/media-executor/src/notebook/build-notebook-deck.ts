@@ -21,7 +21,6 @@ import { assetRefFor, sha256Hex } from '../pptx/assets.ts';
 import { chartLabels, withoutLongValues } from './code-context.ts';
 import { markdownSections } from './markdown-text.ts';
 import { cellContent } from './output-content.ts';
-import type { ContentItem } from './output-content.ts';
 import { readNotebook } from './read-notebook.ts';
 import type { CodeCell, MarkdownCell } from './read-notebook.ts';
 import { runOrderGaps } from './run-order.ts';
@@ -38,6 +37,8 @@ export interface NotebookDeck {
 }
 
 const MAX_PARTS = 200;
+const MAX_GAPS = 5_000;
+const MAX_TEXT_CHARACTERS = 5_000_000;
 const FONT_FAMILY = DEFAULT_BRAND.fontFamily;
 const BODY_FACE = faceOf(TEXT_STYLES.body, FONT_FAMILY);
 const HEADING_FACE = faceOf(TEXT_STYLES.heading, FONT_FAMILY);
@@ -104,6 +105,7 @@ class PartsBuilder {
   readonly parts: Part[] = [];
   readonly gaps: SourceGap[] = [];
   readonly pictures = new Map<string, NotebookPicture>();
+  readonly #name: string;
   #heading: string;
   // The cell of the current heading, until something is shown under it.
   #unusedHeadingCell: number | null = null;
@@ -111,10 +113,14 @@ class PartsBuilder {
   constructor(notebookName: string) {
     // Until the first heading, parts stand under the file's name.
     const name = drawableText(notebookName, HEADING_FACE);
-    this.#heading = 'text' in name && name.text !== '' ? clippedToRoom(name.text, roomFor('heading', FONT_FAMILY)) : 'Notebook';
+    this.#name = 'text' in name && name.text !== '' ? clippedToRoom(name.text, roomFor('heading', FONT_FAMILY)) : 'Notebook';
+    this.#heading = this.#name;
   }
 
   addGap(cellNumber: number, code: string, reason: string): void {
+    if (this.gaps.length >= MAX_GAPS) {
+      throw new DeckReadError('too_large', `the notebook has more than ${MAX_GAPS} things that cannot be shown`);
+    }
     this.gaps.push({ place: `cell ${cellNumber}`, code, reason });
   }
 
@@ -126,6 +132,9 @@ class PartsBuilder {
   }
 
   addMarkdown(cell: MarkdownCell): void {
+    if (cell.source.length > MAX_TEXT_CHARACTERS) {
+      throw new DeckReadError('too_large', `the text of cell ${cell.number} is too long; shorten it`);
+    }
     for (const section of markdownSections(cell.source)) {
       if (section.pictureCount > 0) {
         this.addGap(cell.number, 'picture_left_out', `a picture in the text of cell ${cell.number} was left out`);
@@ -139,10 +148,15 @@ class PartsBuilder {
 
   #addHeading(heading: string, level: number, cellNumber: number): void {
     const text = this.#drawable(heading, HEADING_FACE, cellNumber);
-    if (text === null || text === '') {
+    if (text === '') {
       return;
     }
     this.nameUnusedHeading();
+    if (text === null) {
+      // What follows does not belong to the heading before this one.
+      this.#heading = this.#name;
+      return;
+    }
     // Only the notebook's own title gets a part of its own; another heading stands above what
     // follows it.
     if (this.parts.length === 0 && level === 1) {
@@ -167,7 +181,7 @@ class PartsBuilder {
     if (orderGap !== undefined) {
       this.gaps.push(orderGap);
     }
-    const { items, gaps } = cellContent(cell);
+    const { items, gaps, pictureCount } = cellContent(cell);
     this.gaps.push(...gaps);
     const sourceRef = { cell: cell.number, run: cell.runNumber };
     // The planner sees these notes beside the output, so that it does not state an old result as
@@ -175,7 +189,7 @@ class PartsBuilder {
     const warning = orderGap === undefined ? '' : `Take care: ${orderGap.reason}. `;
     const code = withoutLongValues(cell.source.trim());
     const notes = code === '' ? warning.trim() : `${warning}Code of cell ${cell.number}, for context only: ${code.slice(0, MAX_KEPT_CODE)}`;
-    const labels = this.#labelsOfOnlyChart(cell.number, code, items);
+    const labels = pictureCount === 0 ? [] : this.#labelsOfOnlyChart(cell.number, code, pictureCount);
     for (const item of items) {
       if (item.kind === 'picture') {
         this.#addPicture(item.png, sourceRef, labels, notes);
@@ -187,9 +201,8 @@ class PartsBuilder {
 
   // The code does not say which of several charts a title belongs to, and a title cited for the
   // wrong chart would be a false statement.
-  #labelsOfOnlyChart(cellNumber: number, code: string, items: ContentItem[]): string[] {
-    const chartCount = items.filter((item) => item.kind === 'picture').length;
-    const labels = chartCount === 0 ? [] : chartLabels(code);
+  #labelsOfOnlyChart(cellNumber: number, code: string, chartCount: number): string[] {
+    const labels = chartLabels(code);
     if (chartCount > 1 && labels.length > 0) {
       this.addGap(cellNumber, 'chart_titles_unclear', `cell ${cellNumber} makes ${chartCount} charts, so nobody can tell which title belongs to which; narration cannot cite them`);
       return [];

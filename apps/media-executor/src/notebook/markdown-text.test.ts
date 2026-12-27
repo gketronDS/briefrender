@@ -68,3 +68,20 @@ test('formulas in dollar signs become text, amounts of money stay', () => {
   assert.deepEqual(paragraphsOf('before\n$$\ny_i = \\beta X_i\n+ \\tau D_i\n$$\nafter $$ a*b*c $$'), ['before', 'y_i = β X_i + τ D_i', 'after a*b*c']);
   assert.deepEqual(paragraphsOf('$$ \\foo{x} $$'), ['$$ \\foo{x} $$']);
 });
+
+test('a formula of several lines ends at its own mark, and an unclosed one is ordinary text', () => {
+  const sections = markdownSections('$$\n\\begin{aligned}\nx &= 1 \\\\\ny &= 2\n\\end{aligned}\n$$\nRose 5%.\n# Costs\n![p](a.png)\n- fell by 3');
+  assert.deepEqual(sections.map((section) => section.paragraphs), [['x = 1; y = 2', 'Rose 5%.'], ['• fell by 3']]);
+  assert.equal(sections[1]?.pictureCount, 1);
+  assert.deepEqual(paragraphsOf('$$\nx\n\n- a'), ['$$ x', '• a']);
+  assert.deepEqual(paragraphsOf('$$\nx = 1\n$$ where x is small'), ['x = 1', 'where x is small']);
+});
+
+test('raised and lowered signs keep their place, and comparisons are not tags', () => {
+  assert.deepEqual(paragraphsOf('10<sup>6</sup> and H<sub>2</sub>O, if a<b and c>d then <b class="x">stop</b>'), ['10^6 and H_2 O, if a<b and c>d then stop']);
+});
+
+test('code in one line with three marks is no fence, and code beside money is kept', () => {
+  assert.deepEqual(paragraphsOf('```result = 5```\nnext'), ['result = 5 next']);
+  assert.deepEqual(paragraphsOf('$5 for `basic`, and 10$'), ['$5 for basic, and 10$']);
+});

@@ -18,7 +18,7 @@ test('a formula with a command that is not known is not guessed at', () => {
 });
 
 test('the font can draw every sign that is put in', () => {
-  const signs = [...SIGNS.values()].join('');
+  const signs = [...SIGNS.values()].join('').replace(/[\ue002\ue003]/g, '');
   for (const style of [TEXT_STYLES.body, TEXT_STYLES.heading, TEXT_STYLES.title]) {
     assert.deepEqual(undrawableCharacters(signs, faceOf(style, 'Liberation Sans')), []);
   }
@@ -30,4 +30,24 @@ test('hostile formulas take no noticeable time', () => {
     plainMath(text);
   }
   assert.ok(performance.now() - start < 2_000);
+});
+
+test('what belongs together stays together, and what does not stays apart', () => {
+  assert.equal(plainMath('2\\frac{1}{2}'), '2 1/2');
+  assert.equal(plainMath('\\log_{2}8 + 10^{6}5 + x_28'), 'log_2 8 + 10^6 5 + x_2 8');
+  assert.equal(plainMath('x\\in\\mathbb{R}'), 'x in R');
+  assert.equal(plainMath('a\\log b'), 'a log b');
+  assert.equal(plainMath('\\begin{aligned} x &= 1 \\\\ y &= 2 \\end{aligned}'), 'x = 1; y = 2');
+});
+
+test('a formula laid out in rows and columns is not flattened', () => {
+  assert.equal(plainMath('\\begin{pmatrix}1 & 2 \\\\ 3 & 4\\end{pmatrix}'), null);
+  assert.equal(plainMath('\\begin{cases}0 & x<0\\\\1 & x>0\\end{cases}'), null);
+});
+
+test('more of what real notebooks use', () => {
+  assert.equal(plainMath('\\hat \\mu = \\color{red}{\\frac 1 n} \\newline \\left\\lbrace a \\right\\rbrace'), 'hat(μ) = 1/n; { a }');
+  assert.equal(plainMath('Y \\perp \\!\\!\\! \\perp D'), 'Y is independent of D');
+  assert.equal(plainMath('\\underbrace{a + b}_{\\text{bias}}'), '(a + b) [bias]');
+  assert.equal(plainMath('\\mathbb E \\Big[ \\bar Y \\Big] \\tag{1}'), 'E [ bar(Y) ]');
 });

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { deflateSync, inflateSync } from 'node:zlib';
+import { crc32, deflateSync, inflateSync } from 'node:zlib';
 import { pngFile, pngOf } from '../testing/png.ts';
 import { usableChartPicture } from './chart-picture.ts';
 
@@ -45,4 +45,11 @@ test('a picture whose data is damaged, short or not as announced is refused', ()
   assert.deepEqual(usableChartPicture(pngFile(header, deflateSync(new Uint8Array(7)))), { problem: 'unreadable' });
   assert.deepEqual(usableChartPicture(pngFile(header, deflateSync(new Uint8Array(14).fill(9)))), { problem: 'unreadable' });
   assert.deepEqual(usableChartPicture(pngFile({ ...header, width: 9_000 }, deflateSync(new Uint8Array(1)))), { problem: 'unreadable' });
+});
+
+test('a picture packed in a way that FFmpeg does not know is refused', () => {
+  const file = Buffer.from(pngOf(2, 2));
+  file[26] = 1;
+  file.writeUInt32BE(crc32(file.subarray(12, 29)), 29);
+  assert.deepEqual(usableChartPicture(new Uint8Array(file)), { problem: 'unreadable' });
 });

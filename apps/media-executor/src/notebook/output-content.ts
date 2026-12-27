@@ -2,6 +2,7 @@
 // left out and named. Scripts are never read. Jupyter saves most tables as plain text beside their
 // HTML, and that text is what is used; only a table that has no such text is read from its HTML.
 import type { SourceGap } from '../../../../packages/contracts/src/source-gaps.ts';
+import { DeckReadError } from '../errors.ts';
 import { usableChartPicture } from './chart-picture.ts';
 import { htmlTables } from './html-table.ts';
 import { SavedTextSchema } from './read-notebook.ts';
@@ -12,10 +13,17 @@ export type ContentItem = { kind: 'picture'; png: Uint8Array } | { kind: 'text';
 export interface CellContent {
   items: ContentItem[];
   gaps: SourceGap[];
+  // All pictures that the cell shows, also those that cannot be used here.
+  pictureCount: number;
 }
+
+// More than any notebook made by people; a hostile one could hold millions.
+const MAX_ITEMS = 200;
+const MAX_GAPS = 1_000;
 
 export function cellContent(cell: CodeCell): CellContent {
   const place = `cell ${cell.number}`;
+  let pictureCount = 0;
   const items: ContentItem[] = [];
   const gaps: SourceGap[] = [];
   const gapCodes = new Set<string>();
@@ -35,6 +43,9 @@ export function cellContent(cell: CodeCell): CellContent {
   };
 
   for (const output of cell.outputs) {
+    if (items.length > MAX_ITEMS || gaps.length > MAX_GAPS) {
+      throw new DeckReadError('too_large', `${place} has more results than can be used`);
+    }
     if (output.kind === 'stream' && output.name === 'stdout') {
       printed += output.text;
       continue;
@@ -57,9 +68,11 @@ export function cellContent(cell: CodeCell): CellContent {
     }
   }
   endPrinted();
-  return { items, gaps };
+  return { items, gaps, pictureCount };
 
   function addDataOutput(data: Record<string, unknown>): void {
+    const isPicture = Object.keys(data).some((type) => PICTURE_LIKE.test(type));
+    pictureCount += isPicture ? 1 : 0;
     if (data['image/png'] !== undefined) {
       const picture = usableChartPicture(bytesOfBase64(data['image/png']));
       if ('png' in picture) {
@@ -77,11 +90,11 @@ export function cellContent(cell: CodeCell): CellContent {
     if (types.length === 0 && hasPicture && isPlotCallResult(text)) {
       return; // what a plotting call returns, beside the plot itself
     }
-    if (text.trim() !== '' && !isOnlyAnObjectName(text) && !types.some((type) => PICTURE_LIKE.test(type))) {
+    if (text.trim() !== '' && !isOnlyAnObjectName(text) && !isPicture) {
       addText(items, text);
       return;
     }
-    const html = types.some((type) => PICTURE_LIKE.test(type)) ? undefined : SavedTextSchema.safeParse(data['text/html']).data;
+    const html = isPicture ? undefined : SavedTextSchema.safeParse(data['text/html']).data;
     const { tables, hasOtherText } = htmlTables(html ?? '');
     if (tables.length > 0) {
       tables.forEach((table) => addText(items, table));
@@ -109,9 +122,9 @@ function isOnlyAnObjectName(text: string): boolean {
 }
 
 // "Text(0.5, 1.0, 'Sales')", or a list with '<matplotlib.lines.Line2D at 0x7f…>' or
-// '<BarContainer object of 10 artists>' in it. A column named '<lambda_0>' is not such a name.
+// '<BarContainer object of 10 artists>' in it. Other lists that hold an object can be a result.
 function isPlotCallResult(text: string): boolean {
-  return isOnlyAnObjectName(text) || /^\s*(?:Text|Axes\w*)\(/.test(text) || /<(?:[\w.]+ (?:at 0x|object)|a list of \d)/.test(text);
+  return isOnlyAnObjectName(text) || /^\s*(?:Text|Axes\w*)\(/.test(text) || /^\s*(?:array)?[[(][^{}]*<(?:matplotlib\.|seaborn\.|a list of \d|BarContainer |Axes)/.test(text);
 }
 
 // Formats that are looked at, not read. The text beside one is only its name, such as 'Chart()'.

@@ -15,6 +15,9 @@ const UNREADABLE: ChartPicture = { problem: 'unreadable' };
 // How many values a pixel has, by the PNG's colour type: grey, RGB, palette, grey and opacity,
 // RGB and opacity.
 const VALUES_PER_PIXEL = new Map([[0, 1], [2, 3], [3, 1], [4, 2], [6, 4]]);
+// The numbers of bits that each colour type may have.
+const BIT_DEPTHS = new Map([[0, [1, 2, 4, 8, 16]], [2, [8, 16]], [3, [1, 2, 4, 8]], [4, [8, 16]], [6, [8, 16]]]);
+const PALETTE = 3;
 const GREY_WITH_OPACITY = 4;
 const RGB_WITH_OPACITY = 6;
 
@@ -27,13 +30,17 @@ export function usableChartPicture(bytes: Uint8Array | null): ChartPicture {
   if (width < 1 || height < 1 || Math.max(width, height) > MAX_SIDE_PX || width * height > MAX_PIXELS) {
     return UNREADABLE;
   }
-  const { imageData, hasSeeThroughColour } = readChunks(bytes);
-  const [bitDepth = 0, colorType = 0, , , interlacing = 0] = bytes.subarray(24, 29);
+  const { imageData, hasPalette, hasSeeThroughColour } = readChunks(bytes);
+  const [bitDepth = 0, colorType = 0, compression, filterMethod, interlacing = 0] = bytes.subarray(24, 29);
+  const isKnownKind = BIT_DEPTHS.get(colorType)?.includes(bitDepth) === true && compression === 0 && filterMethod === 0 && interlacing <= 1;
+  if (!isKnownKind || (colorType === PALETTE && !hasPalette)) {
+    return UNREADABLE;
+  }
   const bitsPerPixel = (VALUES_PER_PIXEL.get(colorType) ?? 0) * bitDepth;
   const passes = interlacing === 0 ? [{ width, height }] : interlacedPasses(width, height);
   const rowBytes = (pass: { width: number }): number => Math.ceil((pass.width * bitsPerPixel) / 8);
   const rows = unpacked(imageData, passes.reduce((sum, pass) => sum + (rowBytes(pass) + 1) * pass.height, 0));
-  if (rows === null || bitsPerPixel === 0 || !hasKnownFilters(rows, passes, rowBytes)) {
+  if (rows === null || !hasKnownFilters(rows, passes, rowBytes)) {
     return UNREADABLE;
   }
 
@@ -53,9 +60,10 @@ const FIRST_CHUNK = 8;
 const CHUNK_OVERHEAD = 12;
 
 // isCompletePng has already checked that every chunk is whole.
-function readChunks(bytes: Uint8Array): { imageData: Buffer; hasSeeThroughColour: boolean } {
+function readChunks(bytes: Uint8Array): { imageData: Buffer; hasPalette: boolean; hasSeeThroughColour: boolean } {
   const file = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const imageData: Buffer[] = [];
+  let hasPalette = false;
   let hasSeeThroughColour = false;
   for (let offset = FIRST_CHUNK; offset < file.length; ) {
     const length = file.readUInt32BE(offset);
@@ -63,10 +71,11 @@ function readChunks(bytes: Uint8Array): { imageData: Buffer; hasSeeThroughColour
     if (type === 'IDAT') {
       imageData.push(file.subarray(offset + 8, offset + 8 + length));
     }
+    hasPalette ||= type === 'PLTE';
     hasSeeThroughColour ||= type === 'tRNS';
     offset += CHUNK_OVERHEAD + length;
   }
-  return { imageData: Buffer.concat(imageData), hasSeeThroughColour };
+  return { imageData: Buffer.concat(imageData), hasPalette, hasSeeThroughColour };
 }
 
 // Null when the data is damaged, or not exactly as long as the picture's size asks for.

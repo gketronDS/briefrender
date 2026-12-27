@@ -33,3 +33,15 @@ test('tags left open, and a hostile file, are no problem', () => {
 test('HTML without a table gives nothing', () => {
   assert.deepEqual(htmlTables('<div>words</div>').tables, []);
 });
+
+test('raised signs and blocks in a cell do not run together', () => {
+  assert.deepEqual(htmlTables('<table><tr><td>10<sup>6</sup></td><td><p>1</p><p>2</p></td><td>x<b>y</b></td></tr></table>').tables, ['10^6  1 2  xy']);
+});
+
+test('a long word after "<" takes no noticeable time, and tables past the tenth are reported', () => {
+  const start = performance.now();
+  htmlTables(`<${'a'.repeat(2_000_000)}`);
+  assert.ok(performance.now() - start < 1_000);
+  const many = htmlTables('<table><tr><td>1</td></tr></table>'.repeat(11));
+  assert.deepEqual([many.tables.length, many.hasOtherText], [10, true]);
+});
