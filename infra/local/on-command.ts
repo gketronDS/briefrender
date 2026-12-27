@@ -16,8 +16,10 @@ import { openTriedCopy } from '../try-loop/tried-copy.ts';
 import { failed, findGitProblem, NOT_UNDERSTOOD } from '../try-loop/try-command.ts';
 import type { CommandEnd, LoopRequest } from '../try-loop/try-command.ts';
 import { LogFollower, openNewLog, shownLogPath } from './log-file.ts';
+import { endOlderLoop } from './older-loop.ts';
+import type { LocalService } from './services.ts';
 import type { LocalSettings } from './settings.ts';
-import { describeSignIn } from './sign-in.ts';
+import { SignIns } from './sign-in.ts';
 import { answers, ServiceStarter } from './start-services.ts';
 
 const USAGE_LINE = 'Usage: npm run on -- [<videos folder>] [--branch <name>] [--port <n>]';
@@ -77,9 +79,9 @@ async function turnOn(argv: string[], settings: LocalSettings): Promise<CommandE
   if (page === 'ended' || page === 'ending') {
     return failed('nothing was turned on; the lines above say why.');
   }
-  const services = await waitForServices(watched, settings.servicesWaitMs);
-  await printSummary({ page, port: request.port, services, isInBackground: true }, settings);
-  return page === 'not running' ? { reason: '', exitCode: 1 } : DONE;
+  const signIns = new SignIns(settings, say);
+  const services = await waitForServices(watched, signIns, settings.servicesWaitMs);
+  return await finish(watched, services, signIns, settings);
 }
 
 async function readRequest(argv: string[]): Promise<LoopRequest | CommandEnd> {
@@ -156,13 +158,14 @@ async function waitForPage({ stateFolder, follower, hasEnded }: Watched, limitMs
   return 'starting';
 }
 
-async function waitForServices({ stateFolder, follower }: Watched, limitMs: number): Promise<ServiceState[]> {
+async function waitForServices({ stateFolder, follower }: Watched, signIns: SignIns, limitMs: number): Promise<ServiceState[]> {
   const giveUpAt = performance.now() + limitMs;
   let hasSaidWaiting = false;
   while (true) {
     const loop = lookAtLoop(stateFolder);
     follower.showNew();
     const services = (loop.isOn && loop.status?.services) || [];
+    signIns.prepare(services);
     const starting = services.filter((service) => service.state === 'starting').map((service) => service.name);
     if (starting.length === 0 || performance.now() >= giveUpAt) {
       return services;
@@ -177,13 +180,13 @@ async function waitForServices({ stateFolder, follower }: Watched, limitMs: numb
 
 async function showWhatIsOn(argv: string[], status: LoopStatus | null, stateFolder: string, settings: LocalSettings): Promise<CommandEnd> {
   if (status === null) {
-    return failed('a page is on that an older version of these commands started. End it in its Terminal window with Ctrl-C, then type npm run on again.');
+    return failed(`a page is on that an older version of these commands started, so nothing was turned on. To end it, type:\n  ${endOlderLoop(stateFolder)}\nThen type npm run on again.`);
   }
   if (status.page === 'ending') {
     return failed('the page is just ending. When npm run off has finished, type npm run on again.');
   }
   hearSignals('What was on stays on. To end it: npm run off');
-  say(status.isInBackground ? 'It is already on, in the background.' : 'The page is already on, in another Terminal window (npm run try).');
+  say(status.isInBackground ? 'It is already on, in the background.' : 'The page is already on. npm run try started it.');
   if (argv.length > 0) {
     say('It stays as it was started. For another folder, branch or port, type npm run off first.');
   }
@@ -193,15 +196,15 @@ async function showWhatIsOn(argv: string[], status: LoopStatus | null, stateFold
   if (page === 'ended' || page === 'ending') {
     return failed('the page has just ended. Type npm run on to start it again.');
   }
-  const services = await bringServicesUp(watched, settings);
-  await printSummary({ page, port: status.port, services, isInBackground: status.isInBackground }, settings);
-  return page === 'not running' ? { reason: '', exitCode: 1 } : DONE;
+  const signIns = new SignIns(settings, say);
+  const services = await bringServicesUp(watched, signIns, settings);
+  return await finish(watched, services, signIns, settings);
 }
 
 // For a loop that was on before. Its services may have failed, for example because Docker was
 // closed, and `npm run try` starts none. Then this process starts them.
-async function bringServicesUp(watched: Watched, settings: LocalSettings): Promise<ServiceState[]> {
-  const known = await waitForServices(watched, settings.servicesWaitMs);
+async function bringServicesUp(watched: Watched, signIns: SignIns, settings: LocalSettings): Promise<ServiceState[]> {
+  const known = await waitForServices(watched, signIns, settings.servicesWaitMs);
   if (known.some((service) => service.state === 'starting')) {
     return known;
   }
@@ -212,40 +215,62 @@ async function bringServicesUp(watched: Watched, settings: LocalSettings): Promi
     return known;
   }
   let states: ServiceState[] = [];
-  await new ServiceStarter(settings).start(say, never, (changed) => (states = changed));
+  await new ServiceStarter(settings, settings.startLimitMs).start(say, never, (changed) => {
+    states = changed;
+    signIns.prepare(changed);
+  });
   return states;
 }
 
-interface Summary {
-  page: PageOutcome;
-  port: number;
-  services: ServiceState[];
-  isInBackground: boolean;
+async function finish({ stateFolder, follower }: Watched, services: ServiceState[], signIns: SignIns, settings: LocalSettings): Promise<CommandEnd> {
+  const serviceLines: string[] = [];
+  for (const service of settings.services) {
+    serviceLines.push(...(await describeService(service, services.find((state) => state.name === service.name), signIns)));
+  }
+  // The waiting took a while, and the page may have ended or started meanwhile. So it is looked
+  // at last, and nothing is waited for between this look and the summary.
+  const loop = lookAtLoop(stateFolder);
+  follower.showNew();
+  if (!loop.isOn || loop.status === null || loop.status.page === 'ending') {
+    return failed('the page has just ended. Type npm run on to start it again.');
+  }
+  printSummary(loop.status, serviceLines, settings);
+  return loop.status.page === 'not running' ? { reason: '', exitCode: 1 } : DONE;
 }
 
-async function printSummary({ page, port, services, isInBackground }: Summary, settings: LocalSettings): Promise<void> {
+async function describeService(service: LocalService, now: ServiceState | undefined, signIns: SignIns): Promise<string[]> {
+  const signIn = async () => (await signIns.linesFor(service)).map((line) => `  ${line}`);
+  if (now?.state === 'answers') {
+    return [`${service.name} is on: ${service.address}`, ...(await signIn())];
+  }
+  if (now?.state === 'starting') {
+    return [`${service.name} is still starting; it will be at ${service.address}`, ...(await signIn())];
+  }
+  const problem = now?.line ?? `${service.name} is not started.`;
+  if (now?.isAccepted || signIns.wasCopied(service)) {
+    return [problem, ...(await signIn())];
+  }
+  // Docker can report a fault about a service that runs all the same.
+  if ((await signIns.hasPassword(service)) && (await answers(service.address, new AbortController().signal))) {
+    return [problem, `Something does answer at ${service.address}; it may be a ${service.name} that runs already.`, ...(await signIn())];
+  }
+  return [problem];
+}
+
+function printSummary({ page, port, isInBackground }: LoopStatus, serviceLines: string[], settings: LocalSettings): void {
   const log = shownLogPath(settings.logPath);
   const address = `http://127.0.0.1:${port}/`;
-  const whereToLook = isInBackground ? `tail -f ${log}` : 'its Terminal window';
+  const whereToLook = isInBackground ? `tail -f ${log}` : 'the output of npm run try';
   say('');
   if (page === 'running') {
     say(`The page is on: ${address}`);
   } else if (page === 'starting') {
     say(`The page is still starting; it will be at ${address}. To watch it: ${whereToLook}`);
   } else {
-    say(`The page is NOT running. The reason is ${isInBackground ? `in ${log}` : 'in its Terminal window'}. New versions are still looked for.`);
+    say(`The page is NOT running. The reason is ${isInBackground ? `in ${log}` : 'in the output of npm run try'}. New versions are still looked for.`);
   }
 
-  for (const service of settings.services) {
-    const now = services.find((state) => state.name === service.name);
-    if (now === undefined || now.state === 'problem') {
-      say(now?.line ?? `${service.name} is not started.`);
-      continue;
-    }
-    say(now.state === 'answers' ? `${service.name} is on: ${service.address}` : `${service.name} is still starting; it will be at ${service.address}`);
-    const signIn = await describeSignIn(settings.checkoutRoot, service);
-    signIn.forEach((line) => say(`  ${line}`));
-  }
+  serviceLines.forEach(say);
 
   say(isInBackground ? 'You can close this window. To turn everything off: npm run off' : 'To turn everything off: npm run off');
   if (isInBackground) {

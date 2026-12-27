@@ -14,6 +14,8 @@ export interface LocalSettings extends TrySettings, ServiceSettings {
   // How long `on` waits for the page, then for the services, before it returns the prompt.
   pageWaitMs: number;
   servicesWaitMs: number;
+  // How long Docker may take to start a service when `on` is typed again and starts it itself.
+  startLimitMs: number;
   // How long `off` waits for the loop.
   endWaitMs: number;
 }
@@ -27,5 +29,6 @@ export const LOCAL_SETTINGS: LocalSettings = {
   logPath: join(homedir(), 'briefrender.log'),
   pageWaitMs: 3 * 60_000,
   servicesWaitMs: 90_000,
+  startLimitMs: 3 * 60_000,
   endWaitMs: 5 * 60_000,
 };

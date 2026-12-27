@@ -7,6 +7,7 @@ import { openTriedCopy } from '../try-loop/tried-copy.ts';
 import { findGitProblem } from '../try-loop/try-command.ts';
 import { hasNeededFile, lookAtDocker, neededFileMissing, runCompose, typedCompose } from './docker.ts';
 import { shownLogPath } from './log-file.ts';
+import { endOlderLoop } from './older-loop.ts';
 import type { LocalService } from './services.ts';
 import type { LocalSettings } from './settings.ts';
 
@@ -34,30 +35,34 @@ export async function runOffCommand(argv: string[], settings: LocalSettings): Pr
     });
   }
 
-  const isLoopOff = await endLoop(settings);
+  const loop = await endLoop(settings);
   const areServicesOff = await stopServices(settings.checkoutRoot, settings.services);
-  process.exit(isLoopOff && areServicesOff ? 0 : 1);
+  if (loop === 'older') {
+    say('The page is still on; the command above ends it.');
+  }
+  process.exit(loop === 'off' && areServicesOff ? 0 : 1);
 }
 
-// True when no loop runs any more.
-async function endLoop(settings: LocalSettings): Promise<boolean> {
+// 'older': an older version started the loop, and only the user can end it.
+async function endLoop(settings: LocalSettings): Promise<'off' | 'not off' | 'older'> {
   const noGit = await findGitProblem(settings.checkoutRoot);
   const opened = await openTriedCopy(settings.checkoutRoot);
   if (noGit !== null || !opened.ok) {
     const problem = noGit ?? (opened.ok ? '' : opened.problem);
     say(`Whether the page is on cannot be found out: ${problem}`);
-    return false;
+    return 'not off';
   }
   const { stateFolder } = opened.copy;
 
   const asked = askLoopToEnd(stateFolder);
   if (!asked.isOn) {
     say('The page was not on.');
-    return true;
+    return 'off';
   }
   if (asked.status === null) {
-    say('A page is on that an older version of these commands started. End it in its Terminal window with Ctrl-C.');
-    return false;
+    say('The page is still on. An older version of these commands started it, so npm run off cannot end it. To end it, type:');
+    say(`  ${endOlderLoop(stateFolder)}`);
+    return 'older';
   }
 
   const { processId, isInBackground } = asked.status;
@@ -73,12 +78,12 @@ async function endLoop(settings: LocalSettings): Promise<boolean> {
   clearTimeout(reminder);
 
   if (isStillOn()) {
-    const where = isInBackground ? `with: tail -f ${shownLogPath(settings.logPath)}` : 'in its Terminal window';
+    const where = isInBackground ? `with: tail -f ${shownLogPath(settings.logPath)}` : 'where you typed npm run try';
     say(`The page is still ending. You can watch it ${where}`);
-    return false;
+    return 'not off';
   }
-  say(isInBackground ? 'The page has ended, and new versions are no longer looked for.' : 'The page in the other Terminal window has ended (npm run try).');
-  return true;
+  say(isInBackground ? 'The page has ended, and new versions are no longer looked for.' : 'The page that npm run try started has ended.');
+  return 'off';
 }
 
 // True when all that could run is stopped.

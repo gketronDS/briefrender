@@ -31,6 +31,8 @@ type Say = (line: string) => void;
 
 export class ServiceStarter {
   private readonly settings: ServiceSettings;
+  // Null: Docker may take as long as it needs, for example for a download.
+  private readonly startLimitMs: number | null;
   // One entry for each service, in the order of the list.
   private states: ServiceState[] = [];
   private onStates: (states: ServiceState[]) => void = () => {};
@@ -38,22 +40,23 @@ export class ServiceStarter {
   private readonly started = new Set<LocalService>();
   private readonly startedInPart = new Set<LocalService>();
 
-  constructor(settings: ServiceSettings) {
+  constructor(settings: ServiceSettings, startLimitMs: number | null = null) {
     this.settings = settings;
+    this.startLimitMs = startLimitMs;
   }
 
   // `onStates` is called at once, and again whenever something changes.
   async start(say: Say, stop: AbortSignal, onStates: (states: ServiceState[]) => void): Promise<void> {
     const { checkoutRoot, services } = this.settings;
     this.onStates = onStates;
-    this.states = services.map(({ name }) => ({ name, state: 'starting', line: `${name} is still starting.` }));
+    this.states = services.map(({ name }) => ({ name, state: 'starting', isAccepted: false, line: `${name} is still starting.` }));
     onStates(this.states);
     const startable: LocalService[] = [];
     for (const service of services) {
       if (await hasNeededFile(checkoutRoot, service)) {
         startable.push(service);
       } else {
-        const line = `${service.name} is not started: ${neededFileMissing(service)}. To make it: ${service.howToMakeFile}. The page works without it.`;
+        const line = `${service.name} is not started: ${neededFileMissing(service)}. ${service.howToGetFile} The page works without it.`;
         say(line);
         this.note(service, 'problem', line);
       }
@@ -84,8 +87,8 @@ export class ServiceStarter {
     return [...running, ...inPart];
   }
 
-  private note(service: LocalService, state: ServiceState['state'], line: string): void {
-    this.states = this.states.map((earlier) => (earlier.name === service.name ? { name: service.name, state, line } : earlier));
+  private note(service: LocalService, state: ServiceState['state'], line: string, isAccepted = false): void {
+    this.states = this.states.map((earlier) => (earlier.name === service.name ? { name: service.name, state, isAccepted, line } : earlier));
     this.onStates(this.states);
   }
 
@@ -116,29 +119,33 @@ export class ServiceStarter {
     this.startedInPart.add(service);
     say(`Starting ${service.name} in Docker. The first time it is downloaded, which takes some minutes. You can use the page meanwhile.`);
     const reminder = setInterval(() => say(`Docker is still starting ${service.name}.`), times.sayEveryMs);
-    const isUp = await runCompose(checkoutRoot, service, ['up', '-d'], stop);
+    const limit = this.startLimitMs === null ? null : AbortSignal.timeout(this.startLimitMs);
+    const isUp = await runCompose(checkoutRoot, service, ['up', '-d'], limit === null ? stop : AbortSignal.any([stop, limit]));
     clearInterval(reminder);
     if (stop.aborted) {
       return;
     }
     if (!isUp) {
-      const line = `Docker could not start ${service.name}; the page works without it. To see why, type: ${typedCompose(service, 'up -d')}. ${KEYS_NOTE}`;
+      const line = limit?.aborted
+        ? `Docker has not finished starting ${service.name}, so this was cut off; the page works without it. To let it take its time in the background, type npm run off and then npm run on.`
+        : `Docker could not start ${service.name}; the page works without it. To see why, type: ${typedCompose(service, 'up -d')}. ${KEYS_NOTE}`;
       say(line);
       this.note(service, 'problem', line);
       return;
     }
     this.startedInPart.delete(service);
     this.started.add(service);
+    this.note(service, 'starting', `${service.name} is still starting.`, true);
 
     const hasAnswered = await this.waitUntil(() => answers(service.address, stop), times.answerLimitMs, stop);
     if (hasAnswered) {
       const line = `${service.name} answers at ${service.address}`;
       say(line);
-      this.note(service, 'answers', line);
+      this.note(service, 'answers', line, true);
     } else if (!stop.aborted) {
       const line = `${service.name} was started but does not answer yet at ${service.address}. To look, type: ${typedCompose(service, 'logs')}. ${KEYS_NOTE}`;
       say(line);
-      this.note(service, 'problem', line);
+      this.note(service, 'problem', line, true);
     }
   }
 

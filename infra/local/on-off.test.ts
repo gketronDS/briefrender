@@ -13,7 +13,7 @@ import type { TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { dockerEnvironment } from '../try-loop/environment.ts';
-import { askLoopToEnd, lookAtLoop } from '../try-loop/loop-lock.ts';
+import { askLoopToEnd, lookAtLoop, takeLoopLock } from '../try-loop/loop-lock.ts';
 import { BRANCH, isRunning, makeWorld, pageCode, removeTemplate, until } from '../try-loop/testing/try-world.ts';
 import type { Loop, World } from '../try-loop/testing/try-world.ts';
 import { keepLogSmall, openNewLog } from './log-file.ts';
@@ -22,6 +22,8 @@ import { readValue } from './sign-in.ts';
 
 const ON = fileURLToPath(new URL('./testing/on-for-tests.ts', import.meta.url));
 const OFF = fileURLToPath(new URL('./testing/off-for-tests.ts', import.meta.url));
+// The version that people had before there was `on` and `off`.
+const FIRST_PUBLISHED = 'd8fed4d';
 const PASSWORD = 'TOP-SECRET-2';
 const REPOSITORY = fileURLToPath(new URL('../../', import.meta.url));
 const run = promisify(execFile);
@@ -137,6 +139,7 @@ class LocalWorld {
       pageWaitMs: more.pageWaitMs ?? 15_000,
       servicesWaitMs: more.servicesWaitMs ?? 10_000,
       endWaitMs: more.endWaitMs ?? 15_000,
+      startLimitMs: more.startLimitMs ?? 10_000,
     };
   }
 
@@ -166,6 +169,7 @@ interface More {
   pageWaitMs?: number;
   servicesWaitMs?: number;
   endWaitMs?: number;
+  startLimitMs?: number;
   env?: NodeJS.ProcessEnv;
 }
 
@@ -275,9 +279,10 @@ describe('npm run on and npm run off', { concurrency: 6, timeout: 60_000 }, () =
     await local.mark('langfuse-answers');
     const second = local.on(['--port', '5000']);
     assert.equal(await second.ended, 0, second.output);
-    for (const line of ['It is already on, in the background.', 'It stays as it was started.', `The page is on: http://127.0.0.1:${local.world.port}/`, 'Langfuse is on', 'on the clipboard']) {
+    for (const line of ['It is already on, in the background.', 'It stays as it was started.', `The page is on: http://127.0.0.1:${local.world.port}/`, 'Langfuse is on']) {
       assert.equal(second.count(line), 1, second.output);
     }
+    assert.ok(second.output.split('The page is on')[1]?.includes('on the clipboard'), second.output);
     assert.equal((await local.world.page())?.pid, page.pid);
   });
 
@@ -288,11 +293,11 @@ describe('npm run on and npm run off', { concurrency: 6, timeout: 60_000 }, () =
     await local.world.pageIs('v1');
     const on = local.on([]);
     assert.equal(await on.ended, 0, on.output);
-    assert.equal(on.count('already on, in another Terminal window'), 1);
+    assert.equal(on.count('The page is already on. npm run try started it.'), 1);
     assert.equal(on.count('Langfuse is on'), 1);
     const off = local.off();
     assert.equal(await off.ended, 0);
-    assert.equal(off.count('The page in the other Terminal window has ended'), 1);
+    assert.equal(off.count('The page that npm run try started has ended.'), 1);
     assert.equal(await loop.ended, 143);
     assert.match(loop.output, /^Stopped: another command asked it to end/m);
   });
@@ -347,7 +352,97 @@ describe('npm run on and npm run off', { concurrency: 6, timeout: 60_000 }, () =
     assert.match(on.output, /^Stopped: a page is on that an older version/m);
     const off = local.off();
     assert.equal(await off.ended, 1);
-    assert.match(off.output, /^A page is on that an older version/);
+    assert.match(off.output, /^The page is still on\. .*older version/);
+    assert.match(off.output, /The page is still on; the command above ends it\.\n$/);
+  });
+
+  test('the command that both print ends a loop of the first published version', async (t) => {
+    // A shallow clone, as in CI, does not have that commit; some computers have no lsof.
+    const older = await run('git', ['archive', FIRST_PUBLISHED, 'package.json', 'infra', 'packages/contracts'], { cwd: REPOSITORY, encoding: 'buffer', maxBuffer: 100_000_000 }).catch(() => null);
+    const lsof = await run('sh', ['-c', 'command -v lsof']).catch(() => null);
+    if (older === null || lsof === null) {
+      t.skip('needs the commit and lsof');
+      return;
+    }
+    const local = await makeLocalWorld(t);
+    await local.mark('langfuse-answers');
+    const code = join(local.world.folder, 'older code');
+    await mkdir(code);
+    await writeFile(join(code, 'older.tar'), older.stdout);
+    await run('tar', ['-xf', 'older.tar'], { cwd: code });
+
+    for (const command of ['on', 'off'] as const) {
+      const loop = local.world.run(join(code, 'infra/try-loop/testing/try-local.ts'), {}, [local.world.jobFolder, ...local.usualArgs().slice(1)]);
+      const page = await local.world.pageIs('v1');
+      const refused = command === 'on' ? local.on() : local.off();
+      assert.equal(await refused.ended, 1);
+      assert.equal(isRunning(page.pid), true);
+      const typed = /^ {2}(kill .*)$/m.exec(refused.output)?.[1];
+      assert.ok(typed !== undefined, refused.output);
+      await run('sh', ['-c', typed]);
+      await loop.ended;
+      assert.equal(isRunning(page.pid), false);
+    }
+    assert.equal(await local.on().ended, 0);
+  });
+
+  test('says how the page is at the end, not how it was before the wait for Langfuse', async (t) => {
+    const local = await makeLocalWorld(t);
+    const endsSoon = `${pageCode('short')}\nsetTimeout(() => process.exit(4), 400);`;
+    await local.world.pushFiles('short', { 'apps/cli/src/main.ts': endsSoon });
+    const died = local.on(undefined, { limitMs: 2_500 });
+    assert.equal(await died.ended, 1, died.output);
+    assert.equal(died.count('The page is on:'), 0, died.output);
+    assert.equal(died.count('The page is NOT running.'), 1);
+    await local.off().ended;
+
+    const startsLate = pageCode('late').replace('server.listen(', 'await new Promise((resolve) => setTimeout(resolve, 1_500));\nserver.listen(');
+    await local.world.pushFiles('late', { 'apps/cli/src/main.ts': startsLate });
+    const late = local.on(undefined, { pageWaitMs: 300, limitMs: 4_000 });
+    assert.equal(await late.ended, 0);
+    assert.equal(late.count('The page is on:'), 1, late.output);
+    await local.off().ended;
+
+    const ended = local.on();
+    await ended.says('Waiting a little for Langfuse');
+    await local.off().ended;
+    assert.equal(await ended.ended, 1, ended.output);
+    assert.equal(ended.count('The page is on:'), 0);
+    assert.match(ended.output, /^Stopped: the page has just ended/m);
+  });
+
+  test('the password is copied as soon as Docker has accepted the start', async (t) => {
+    const local = await makeLocalWorld(t);
+    const on = local.on(undefined, { limitMs: 4_000 });
+    await on.says('on the clipboard');
+    assert.equal(on.child.exitCode, null);
+    assert.equal(await local.log('clipboard'), PASSWORD);
+    assert.equal(await on.ended, 0);
+    assert.match(on.output, /Langfuse was started but does not answer yet.*\n.*on the clipboard/);
+    assert.equal(await local.log('pbcopy.log'), 'called with: \n');
+  });
+
+  test('the password is copied too when Docker reports a fault but Langfuse answers', async (t) => {
+    const local = await makeLocalWorld(t);
+    await local.mark('up-fails');
+    await local.mark('langfuse-answers');
+    const on = local.on();
+    assert.equal(await on.ended, 0);
+    assert.match(on.output, /Docker could not start Langfuse.*\n.*may be a Langfuse that runs already.*\n.*on the clipboard/);
+    assert.equal(await local.log('clipboard'), PASSWORD);
+  });
+
+  test('on a second time does not wait for ever for a Docker that is stuck', async (t) => {
+    const local = await makeLocalWorld(t);
+    await local.mark('up-fails');
+    assert.equal(await local.on().ended, 0);
+    await rm(join(local.world.folder, 'up-fails'));
+    await local.mark('up-hangs');
+    const again = local.on([], { startLimitMs: 500 });
+    assert.equal(await again.ended, 0, again.output);
+    assert.ok(again.count('Docker has not finished starting Langfuse') > 0, again.output);
+    const processId = Number((await local.log('up-process')).trim());
+    await until('docker has ended', () => !isRunning(processId));
   });
 
   test('off waits for work that has begun, and says so', async (t) => {
@@ -424,7 +519,7 @@ describe('npm run on and npm run off', { concurrency: 6, timeout: 60_000 }, () =
     const on = local.on();
     assert.equal(await on.ended, 0);
     await local.world.pageIs('v1');
-    assert.ok(on.output.includes('Langfuse is not started: infra/langfuse/.env is missing. To make it: node infra/langfuse/make-env.ts'));
+    assert.ok(on.output.includes('Langfuse is not started: infra/langfuse/.env is missing. If you set up Langfuse before in another folder, copy infra/langfuse/.env and infra/langfuse/.env.cli from there. Only if you never did, make new ones: node infra/langfuse/make-env.ts'));
     await assert.rejects(access(join(local.serviceFolder, '.env')));
     assert.equal(await local.log('docker.log'), '');
     assert.equal(on.count('clipboard'), 0);
@@ -579,4 +674,22 @@ test('the real Langfuse entry fits its compose file', async () => {
   const compose = await readFile(join(REPOSITORY, langfuse.folder, 'docker-compose.yml'), 'utf8');
   for (const name of Object.values(langfuse.signIn)) assert.ok(compose.includes(`\${${name}`), name);
   assert.ok(compose.includes(`127.0.0.1:${new URL(langfuse.address).port}:`));
+});
+
+test('no container of the real Langfuse comes back after it was stopped', async () => {
+  const compose = await readFile(join(REPOSITORY, 'infra/langfuse/docker-compose.yml'), 'utf8');
+  const policies = [...compose.matchAll(/^ {4}restart: (.*)$/gm)].map((match) => match[1]);
+  const images = [...compose.matchAll(/^ {4}image: /gm)];
+  assert.deepEqual(policies, images.map(() => 'unless-stopped'));
+});
+
+test('a loop that ends just before it is asked to is no error', async (t) => {
+  const { stateFolder } = await makeLocalWorld(t);
+  await mkdir(stateFolder);
+  const ended = spawn('true');
+  await new Promise((resolve) => ended.on('close', resolve));
+  const status = { processId: ended.pid as number, isInBackground: true, page: 'running', port: 1, services: [] } as const;
+  const lock = takeLoopLock(stateFolder, { ...status, services: [] });
+  assert.doesNotThrow(() => askLoopToEnd(stateFolder));
+  lock?.release();
 });

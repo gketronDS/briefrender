@@ -16,6 +16,8 @@ const GUARD_WAIT_MS = 10_000;
 export interface ServiceState {
   name: string;
   state: 'starting' | 'answers' | 'problem';
+  // Docker has accepted its start, so it runs or soon will.
+  isAccepted: boolean;
   // What the user was told about it last.
   line: string;
 }
@@ -131,7 +133,15 @@ export function askLoopToEnd(stateFolder: string): LoopLook {
   return guarded(stateFolder, () => {
     const found = look(stateFolder);
     if (found.isOn && found.status !== null) {
-      process.kill(found.status.processId, 'SIGTERM');
+      try {
+        process.kill(found.status.processId, 'SIGTERM');
+      } catch (error) {
+        if (error instanceof Error && 'code' in error && error.code === 'ESRCH') {
+          // It has ended by itself since the look.
+          return look(stateFolder);
+        }
+        throw error;
+      }
     }
     return found;
   });
