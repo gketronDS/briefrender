@@ -57,6 +57,10 @@ test('code after the closing mark of a longer comment is not copied, and a star 
   assert.equal(readOpeningComment('# Fires the pots one after another\n# and runs every */5 minutes.')?.lastLine, 2);
 });
 
+test('an old line end closes a // comment', () => {
+  assert.equal(readOpeningComment("// Fires the pots one after another\rconst KEY = 'x';")?.text, '// Fires the pots one after another');
+});
+
 test('settings and programs made to be slow are read in a moment', () => {
   const started = performance.now();
   const line = `description="${'#"'.repeat(490)}\u2028x\n`;

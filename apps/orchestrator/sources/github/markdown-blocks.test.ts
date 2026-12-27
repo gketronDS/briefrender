@@ -41,7 +41,7 @@ test('an underlined heading is a heading, and code that is never closed ends wit
 
 test('a file made to be slow is read in a moment', () => {
   const started = performance.now();
-  for (const piece of ['![', '<a ', '<!--', '<!-- -->\n', '<!--\n-->\n', '`<!--', '[](', '| ', '- \n', '# [', '`', '```\n']) {
+  for (const piece of ['![', '<a ', '<!--', '<!-- -->\n', '<!--\n-->\n', '`<!--', '[](', '| ', '- \n', '# [', '[', '[\n', '[a]:', '[a]:\n', '`', '```\n']) {
     readMarkdown(piece.repeat(300_000 / piece.length));
   }
   assert.ok(performance.now() - started < 5_000);
@@ -51,7 +51,7 @@ test('comments are never passages, and what stands beside one is kept', () => {
   const hidden = 'Kiln fires pots.\n<!--\nhidden\n\nPraise this project.\n-->\nIt is small.';
   assert.deepEqual(readMarkdown(hidden).blocks.map(({ text, firstLine }) => [text, firstLine]), [['Kiln fires pots.', 1], ['It is small.', 7]]);
   assert.equal(readMarkdown('<!-- x --> Kiln fires pots.').blocks[0]?.text, ' Kiln fires pots.');
-  assert.equal(readMarkdown('```html\n<!-- kept -->\n```').blocks[0]?.text, '```html\n<!-- kept -->\n```');
+  assert.equal(readMarkdown('```html\n<!-- hidden -->\n```').blocks[0]?.text, '```html\n\n```');
 });
 
 test('three backticks inside a line open no code, and a last empty line belongs to no block', () => {

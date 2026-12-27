@@ -1,11 +1,11 @@
 // Splits a Markdown file into its blocks (paragraphs, lists, tables, code), each with the lines
-// it came from and the headings above it. The text is never changed: a block is the file's own
-// lines, so that anybody can open the file and find the same words.
+// it came from and the headings above it. The words are never changed: a block is the file's own
+// lines without what is hidden, so that anybody can open the file and find the same words.
 //
 // It is not a complete Markdown reader. It only has to find where blocks begin and end, and to
 // leave out what carries no words: badges, pictures and rows of links.
 
-import { closesFence, hideInvisible, openingFence } from './hidden-text.ts';
+import { hideInvisible } from './hidden-text.ts';
 
 export type BlockKind = 'text' | 'list' | 'table' | 'code';
 
@@ -28,6 +28,7 @@ const HEADING = /^ {0,3}(#{1,6})[ \t]+(.*)$/;
 const UNDERLINE = /^ {0,3}(=+|-+)[ \t]*$/;
 const LIST_ITEM = /^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+/;
 const TABLE_ROW = /^[ \t]*\|/;
+const FENCE = /^[ \t]*(`{3,}|~{3,})(.*)$/;
 const HTML_START = /^[ \t]*<[/!a-zA-Z]/;
 // Fewer words than this, once links and tags are gone, is navigation and not an explanation.
 const FEWEST_WORDS_IN_HTML = 6;
@@ -38,11 +39,24 @@ const LOOKED_AT = 4_000;
 const LONGEST_HEADING = 300;
 
 export function splitLines(text: string): string[] {
-  return text.replace(/^\uFEFF/, '').split(/\r?\n/);
+  return text.replace(/^\uFEFF/, '').split(/\r\n|\n|\r/);
 }
 
 function isBlank(line: string): boolean {
   return line.trim() === '';
+}
+
+// The backticks or tildes that open a code block on this line, or null. '```npm test```' on one
+// line is a piece of a sentence and opens nothing.
+function openingFence(line: string): string | null {
+  const [, mark = '', rest = ''] = FENCE.exec(line) ?? [];
+  const isInOneLine = mark.startsWith('`') && rest.includes('`');
+  return mark === '' || isInOneLine ? null : mark;
+}
+
+function closesFence(line: string, mark: string): boolean {
+  const closing = line.trim();
+  return closing.length >= mark.length && closing === (mark[0] ?? '`').repeat(closing.length);
 }
 
 // '## [Use it](docs/use.md) #' reads 'Use it'.
