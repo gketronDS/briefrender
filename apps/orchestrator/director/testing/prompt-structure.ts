@@ -32,7 +32,8 @@ function evidenceIdsIn(text: string): string[] {
 // For example, 'Sum up:\n<text>Hello</text>' gives
 //   { outline: ['<text>', '</text>'], instructions: 'Sum up:\n' }
 export function promptStructure(prompt: string, tagNames: readonly string[]): PromptStructure {
-  const tagStart = '<(?:[\\s\\p{Cf}]*(/)[\\s\\p{Cf}]*|\\p{Cf}*)';
+  const invisible = '\\p{Cf}\\p{DI}\\x7f-\\x9f';
+  const tagStart = `<(?:[\\s${invisible}]*(/)[\\s${invisible}]*|[${invisible}]*)`;
   const anyTag = new RegExp(`${tagStart}(${tagNames.join('|')})(?![a-z_0-9])[^<>]*>?`, 'giu');
   const outline: string[] = [];
   let instructions = '';

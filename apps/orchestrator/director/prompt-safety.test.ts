@@ -168,5 +168,8 @@ test('assertPromptSafeDeck refuses every character that could build a prompt, in
 test('neutralizePromptTags escapes a closing tag with spaces or invisible characters, but no comparison', () => {
   assert.equal(neutralizePromptTags('< /unit> </ unit> <\n/\tunit>'), '&lt; /unit> &lt;/ unit> &lt;\n/\tunit>');
   assert.equal(neutralizePromptTags('<\u200b/unit> <\u2060unit>'), '&lt;\u200b/unit> &lt;\u2060unit>');
+  for (const invisible of ['\u007f', '\u009b', '\u034f', '\ufe0f', '\u3164']) {
+    assert.equal(neutralizePromptTags(`<${invisible}/unit> <${invisible}unit>`), `&lt;${invisible}/unit> &lt;${invisible}unit>`);
+  }
   assert.equal(neutralizePromptTags('tokens < context window'), 'tokens < context window');
 });

@@ -40,10 +40,11 @@ On every pull request to main, the workflow `released-prompts.yml` compares `rel
 git fetch origin main && node infra/released-prompts/main.ts
 ```
 
-GitHub runs main's copy of the check, so changing the check in the same pull request does not help. It has three limits:
+GitHub runs main's copy of the check, so changing the check in the same pull request does not help. It has these limits:
 
 - A pull request can still change the workflow file itself, or remove the check so that later ones fail. Look closely at any pull request that touches `.github/workflows/released-prompts.yml` or `infra/released-prompts/`.
-- A red check does not stop a merge, and a push straight to main is not checked. The repository owner can change both in GitHub's branch settings, by requiring this check on main.
+- GitHub skips the check, without a warning, when the last commit's message contains a text such as `[skip ci]`.
+- A red check does not stop a merge, and a push straight to main is not checked. The repository owner can close both gaps, and the skipped check, in GitHub's branch settings by requiring this check on main.
 - It protects old lines. That today's words match their line is checked by `prompt-record.test.ts`, which a pull request can change like any other test.
 
 ### Text from a source
