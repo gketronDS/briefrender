@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -12,8 +12,10 @@ import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { readInputDeck } from '../../orchestrator/director/testing/reference-runs.ts';
+import { MemoryTraceExporter } from '../../orchestrator/gateway/testing/memory-trace-exporter.ts';
 import { NOT_RECORDED_LINE, flushTracing } from '../../orchestrator/gateway/langfuse-setup.ts';
 import { runPlanCommand } from './plan-command.ts';
+import { TRACE_SESSION_FILE } from './trace-session.ts';
 
 const MAIN = fileURLToPath(new URL('./main.ts', import.meta.url));
 const REFUSE_LANGFUSE = new URL('../../orchestrator/gateway/testing/refuse-langfuse.ts', import.meta.url).href;
@@ -65,7 +67,7 @@ function runWithoutLibraries(args: string[], env: Record<string, string>) {
 }
 
 // The same command inside this process, so that the test can wait for the delivery.
-async function runHere(folder: string, env: Record<string, string>) {
+async function runHere(folder: string, env: Record<string, string>, traceExporter?: MemoryTraceExporter) {
   let stdout = '';
   let stderr = '';
   const io = {
@@ -75,7 +77,7 @@ async function runHere(folder: string, env: Record<string, string>) {
   const noNetwork = async () => {
     throw new Error('this test must not send any request');
   };
-  const exitCode = await runPlanCommand(['plan', folder, '--stand-in'], io, { env, fetch: noNetwork });
+  const exitCode = await runPlanCommand(['plan', folder, '--stand-in'], io, { env, fetch: noNetwork, traceExporter });
   return { exitCode, stdout, stderr, traceProblem: await flushTracing() };
 }
 
@@ -95,6 +97,7 @@ for (const [name, flags, optOut] of [
     assert.equal(run.exitCode, 0, run.stderr);
     assert.ok(existsSync(join(folder, 'plan.json')));
     assert.equal(server.connectionCount(), 0);
+    assert.ok(!existsSync(join(folder, TRACE_SESSION_FILE)));
     assert.doesNotMatch(run.stdout + run.stderr, /track|trac(e|ing)|recorded/i);
   });
 }
@@ -121,6 +124,7 @@ test('with nothing set up the plan is written, one line says nothing is recorded
     assert.equal(run.stdout.match(/recorded/g)?.length, 1);
   }
   assert.ok(existsSync(join(folder, 'plan.json')));
+  assert.ok(!existsSync(join(folder, TRACE_SESSION_FILE)));
   assert.equal(server.connectionCount(), 0);
 });
 
@@ -154,4 +158,39 @@ test('a server that is down costs one line; the plan is written regardless', asy
     run.traceProblem,
     `The trace of this run could not be sent to ${server.address} (the server could not be reached). The run itself is not affected.`,
   );
+});
+
+// The one session and environment that every span of a stand-in run names.
+async function sessionOfRun(folder: string): Promise<string> {
+  const exporter = new MemoryTraceExporter();
+  const run = await runHere(folder, KEYS, exporter);
+  assert.equal(run.exitCode, 0, run.stderr);
+  assert.equal(run.stderr, '');
+  const spans = exporter.getFinishedSpans();
+  assert.ok(spans.length > 0);
+  const seen = new Set(spans.map(({ attributes }) => `${attributes['langfuse.environment']} ${attributes['session.id']}`));
+  assert.equal(seen.size, 1);
+  const [environment, sessionId] = [...seen][0]!.split(' ');
+  assert.equal(environment, 'stand-in');
+  return sessionId!;
+}
+
+test('the traced runs of one folder share a session, and two folders do not', async (t) => {
+  const folder = await deckFolder(t);
+  const sessionId = await sessionOfRun(folder);
+
+  assert.equal(await sessionOfRun(folder), sessionId);
+  assert.notEqual(await sessionOfRun(await deckFolder(t)), sessionId);
+});
+
+test('a damaged or linked session file does not stop a traced run', async (t) => {
+  const folder = await deckFolder(t);
+  const sessionFile = join(folder, TRACE_SESSION_FILE);
+  await writeFile(sessionFile, '{"session_id":"Secret"}');
+  const sessionId = await sessionOfRun(folder);
+  assert.notEqual(sessionId, 'Secret');
+
+  await rm(sessionFile);
+  await symlink(join(await deckFolder(t), 'nowhere'), sessionFile);
+  assert.notEqual(await sessionOfRun(folder), sessionId);
 });

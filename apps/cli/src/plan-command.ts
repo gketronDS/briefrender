@@ -28,7 +28,7 @@ import { withSomethingToSay } from '../../orchestrator/director/stand-in-words.t
 import { createAnthropicGateway } from '../../orchestrator/gateway/anthropic-gateway.ts';
 import { withBudgetGuard } from '../../orchestrator/gateway/budget-guard.ts';
 import type { BudgetGuardCount, BudgetGuardedGateway } from '../../orchestrator/gateway/budget-guard.ts';
-import type { RunTracing } from '../../orchestrator/gateway/langfuse-run.ts';
+import type { RunFacts, RunTracing } from '../../orchestrator/gateway/langfuse-run.ts';
 import { NOT_RECORDED_LINE, readTracingSettings, startTracing } from '../../orchestrator/gateway/langfuse-setup.ts';
 import { GatewayError } from '../../orchestrator/gateway/model-gateway.ts';
 import type { ModelGateway } from '../../orchestrator/gateway/model-gateway.ts';
@@ -61,6 +61,7 @@ import {
 } from './plan-files.ts';
 import type { ApprovedRun } from './plan-files.ts';
 import { withPlanLock } from './plan-lock.ts';
+import { traceSessionId } from './trace-session.ts';
 
 // The signals that interrupt a paid run.
 export type InterruptSignal = 'SIGINT' | 'SIGTERM' | 'SIGHUP';
@@ -252,11 +253,22 @@ function printFactProblems(deck: Deck, io: CliIo): void {
 
 // Starts tracing this run and says so. Returns null when tracking is turned off (nothing is
 // printed) or not set up (one line says that nothing is recorded).
-async function startRunTracing(io: CliIo, environment: PlanEnvironment): Promise<RunTracing | null> {
-  if (readTracingSettings(environment.env).kind === 'not-set-up') {
+async function startRunTracing(
+  io: CliIo,
+  environment: PlanEnvironment,
+  folder: string,
+  runKind: RunFacts['environment'],
+): Promise<RunTracing | null> {
+  const { kind } = readTracingSettings(environment.env);
+  if (kind === 'not-set-up') {
     io.stdout.write(`${NOT_RECORDED_LINE}\n`);
   }
-  const tracing = await startTracing(environment.env, environment.traceExporter);
+  if (kind !== 'on') {
+    return null;
+  }
+  // Only here, because it may write a file into the folder.
+  const runFacts: RunFacts = { environment: runKind, sessionId: await traceSessionId(folder) };
+  const tracing = await startTracing(environment.env, environment.traceExporter, runFacts);
   if (tracing !== null) {
     io.stdout.write(`${tracing.startLine}\n`);
   }
@@ -288,7 +300,7 @@ async function runStandInMode(
   environment: PlanEnvironment,
 ): Promise<number> {
   const ledger = createUsageLedger();
-  const tracing = await startRunTracing(io, environment);
+  const tracing = await startRunTracing(io, environment, args.folder, 'stand-in');
   const gateway = tracedGateway(withUsageLedger(createFreeStandInGateway(), ledger), tracing);
 
   let plan: VideoPlan;
@@ -360,7 +372,7 @@ async function runConfirmedMode(
   // tracing, when it is on.
   const approved: ApprovedRun = { digest: preview.digest, maxRequests: preview.maxRequests, maxCostUsd: preview.maxCostUsd };
   const ledger = createUsageLedger();
-  const tracing = await startRunTracing(io, environment);
+  const tracing = await startRunTracing(io, environment, args.folder, 'paid');
   const anthropic = createAnthropicGateway({ apiKey, fetch: environment.fetch });
   const guarded = withBudgetGuard(anthropic, { maxRequests: approved.maxRequests, maxCostUsd: approved.maxCostUsd });
   const cached = withReplyCache(guarded, join(args.folder, REPLY_CACHE_FOLDER));
