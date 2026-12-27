@@ -81,9 +81,26 @@ test('a server that never answers costs one line and a short wait, not the run',
 
 // ── Ctrl-C while the counts of check or render are sent ──────────────────────
 
+// The variables that make the counts go to the server at `address`.
+type PlaceVariables = (address: string) => Record<string, string>;
+
+const TRACKING_SERVER: PlaceVariables = (address) => ({
+  LANGFUSE_BASE_URL: address,
+  LANGFUSE_PUBLIC_KEY: 'public-not-real',
+  LANGFUSE_SECRET_KEY: 'secret-not-real',
+});
+const TRACE_STORAGE: PlaceVariables = (address) => ({
+  BRIEFRENDER_TRACE_STORE: 's3://trace-bucket/traces',
+  BRIEFRENDER_TRACE_STORE_ENDPOINT: address,
+  BRIEFRENDER_TRACE_STORE_REGION: 'auto',
+  BRIEFRENDER_TRACE_STORE_PATH_STYLE: '1',
+  AWS_ACCESS_KEY_ID: 'made-up',
+  AWS_SECRET_ACCESS_KEY: 'made-up',
+});
+
 // Runs a command on a recorded draft, against a server that takes the counts and never answers,
 // and sends `signals` once the counts have arrived there.
-async function interruptWhileSending(t: TestContext, argvFor: (folder: string) => string[], signals: NodeJS.Signals[]) {
+async function interruptWhileSending(t: TestContext, argvFor: (folder: string) => string[], signals: NodeJS.Signals[], placeVariables = TRACKING_SERVER) {
   const folder = await mkdtemp(join(tmpdir(), 'briefrender-main-test-'));
   t.after(() => rm(folder, { recursive: true, force: true }));
   await writeMarkerJob(folder);
@@ -107,9 +124,7 @@ async function interruptWhileSending(t: TestContext, argvFor: (folder: string) =
   const env = {
     PATH: process.env.PATH,
     HOME: folder,
-    LANGFUSE_BASE_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
-    LANGFUSE_PUBLIC_KEY: 'public-not-real',
-    LANGFUSE_SECRET_KEY: 'secret-not-real',
+    ...placeVariables(`http://127.0.0.1:${(server.address() as AddressInfo).port}`),
   };
   const child = spawn(process.execPath, [MAIN_TS_PATH, ...argvFor(folder)], { env, stdio: ['ignore', 'ignore', 'pipe'] });
   t.after(() => child.kill('SIGKILL'));
@@ -125,7 +140,7 @@ async function interruptWhileSending(t: TestContext, argvFor: (folder: string) =
   return { folder, exitCode, endedBySignal, stderr, waitedMs: Date.now() - signalledAt };
 }
 
-const STOPPED_SENDING = 'Stopped waiting for the tracking server, so the counts may be missing there. The command itself had finished.\n';
+const STOPPED_SENDING = 'Stopped waiting for the counts to be sent or saved, so they may be missing from the trace. The command itself had finished.\n';
 
 // The marker plan does not pass the check, so its own exit code is 1.
 const FINISHED_COMMANDS = [
@@ -148,6 +163,11 @@ for (const { name, ownExitCode, argvFor } of FINISHED_COMMANDS) {
     });
   }
 }
+
+test('the line about an ended wait is also true of a trace storage', { timeout: 60_000 }, async (t) => {
+  const run = await interruptWhileSending(t, (folder) => ['check', folder], ['SIGINT'], TRACE_STORAGE);
+  assert.deepEqual([run.exitCode, run.endedBySignal, run.stderr], [1, null, STOPPED_SENDING]);
+});
 
 // ── A reader that closes early ───────────────────────────────────────────────
 

@@ -50,7 +50,7 @@ const planEnvironment: PlanEnvironment = { env: process.env, fetch: globalThis.f
 const exitCode = await runCli(process.argv.slice(2), io, planEnvironment);
 process.exitCode = exitCode;
 
-const STOPPED_SENDING = 'Stopped waiting for the tracking server, so the counts may be missing there. The command itself had finished.';
+const STOPPED_SENDING = 'Stopped waiting for the counts to be sent or saved, so they may be missing from the trace. The command itself had finished.';
 
 // Like flushTracing, but the first signal ends the wait. The process then ends below with the
 // command's own exit code.
