@@ -230,7 +230,7 @@ test('a plan run has no way to trace a case, for the compiler', async () => {
   // @ts-expect-error startTracing gives a RunTracing, which has no traceCase.
   void tracing?.traceCase;
   // @ts-expect-error And its facts cannot say that it is an evaluation.
-  await startTracing({ kind: 'off' }, undefined, { environment: 'evaluation', sessionId: SESSION_ID });
+  await startTracing({ kind: 'off' }, undefined, async () => ({ environment: 'evaluation', sessionId: SESSION_ID }));
 });
 
 test('a large dataset loses no record to a slow server', async () => {

@@ -11,8 +11,8 @@ import { writeFileAtomically } from '../../media-executor/src/job-files.ts';
 import { tracingVariablesSet } from '../director/director-graph.ts';
 import { createFreeStandInGateway } from '../director/free-stand-in.ts';
 import type { EvaluationTracing } from '../gateway/langfuse-run.ts';
-import { OPT_OUT_HINT, readTracingSettings, startEvaluationTracing } from '../gateway/langfuse-setup.ts';
-import type { TracingDecision, TrackingChoice } from '../gateway/langfuse-setup.ts';
+import { OPT_OUT_HINT, findStoreRefusal, readTracingSettings, startEvaluationTracing } from '../gateway/langfuse-setup.ts';
+import type { Recording, TracingDecision, TrackingChoice } from '../gateway/langfuse-setup.ts';
 import { MACHINERY_CHECKS } from './checks.ts';
 import { DATASETS_FOLDER, loadDataset } from './load-dataset.ts';
 import type { Dataset } from './load-dataset.ts';
@@ -132,6 +132,11 @@ async function runStandIn(dataset: Dataset, io: EvaluationIo, environment: Evalu
     io.stderr.write(`${refusal} Nothing was run.\n`);
     return EXIT_FAILED;
   }
+  const storeRefusal = await findStoreRefusal(decision);
+  if (storeRefusal !== null) {
+    io.stderr.write(`${printableSentence(storeRefusal.message)} Nothing was run.\n`);
+    return EXIT_FAILED;
+  }
   const tracing = await startTracedEvaluation(dataset, decision, io, environment.traceExporter);
   const gateway = createFreeStandInGateway();
   const runs = await runDataset(dataset, gateway, tracing);
@@ -162,10 +167,14 @@ function tracingRefusal(decision: TracingDecision, env: EvaluationEnvironment['e
   }
   // A traced case runs in LangGraph, which would send its own trace to LangSmith as well.
   const langSmithVariable = tracingVariablesSet(env)[0];
-  if (decision.kind === 'on' && langSmithVariable !== undefined) {
+  if (isRecorded(decision) && langSmithVariable !== undefined) {
     return `LangSmith tracing is turned on (${langSmithVariable}), which would send the cases to LangSmith. Unset it and run again.`;
   }
   return null;
+}
+
+function isRecorded(decision: TracingDecision): decision is Recording {
+  return decision.kind === 'on' || decision.kind === 'save';
 }
 
 // Starts tracing and says where the trace goes. Null, and not a word, when tracking is turned
@@ -176,14 +185,15 @@ async function startTracedEvaluation(
   io: EvaluationIo,
   exporter?: SpanExporter,
 ): Promise<EvaluationTracing | null> {
-  if (decision.kind !== 'on') {
+  if (!isRecorded(decision)) {
     return null;
   }
   const sessionId = randomUUID();
   const tracing = await startEvaluationTracing(decision, sessionId, exporter);
-  const address = printableLine(decision.settings.baseUrl, LONG_TEXT);
+  const address = printableLine(decision.kind === 'on' ? decision.settings.baseUrl : decision.store.address, LONG_TEXT);
+  const whatIsDone = decision.kind === 'on' ? 'Tracing this evaluation' : 'Saving the trace of this evaluation';
   printLines(io.stdout, [
-    `Tracing this evaluation to ${address} (environment "evaluation", session ${sessionId}). ${OPT_OUT_HINT}`,
+    `${whatIsDone} to ${address} (environment "evaluation", session ${sessionId}). ${OPT_OUT_HINT}`,
     recordedTextLine(dataset, address),
   ]);
   return tracing;
@@ -239,6 +249,8 @@ function pushRefusal(decision: Exclude<ReturnType<typeof readTracingSettings>, {
       return 'Tracking is turned off, and that also turns off pushing to Langfuse.';
     case 'not-set-up':
       return 'No Langfuse server is set up: LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY are not set. See docs/tracing-with-langfuse.md.';
+    case 'save':
+      return 'Records are only saved here, and a dataset has to reach a Langfuse server: set LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY. See docs/tracing-with-langfuse.md.';
     case 'refused':
       return decision.refusal.message;
   }

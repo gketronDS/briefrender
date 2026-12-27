@@ -2,8 +2,8 @@
 // the wrapper that shows each model request under its step.
 //
 // Everything the tracing libraries could otherwise take from the environment, and that
-// decides where data goes, whether it is sent, how long the end of a run takes or what is
-// printed, is set here on purpose.
+// decides where data goes, what is in it, whether it is sent, how long the end of a run
+// takes or what is printed, is set or hidden here on purpose.
 import { randomUUID } from 'node:crypto';
 import { LangfuseOtelSpanAttributes, LogLevel, configureGlobalLogger } from '@langfuse/core';
 import { CallbackHandler } from '@langfuse/langchain';
@@ -14,13 +14,16 @@ import type { Context } from '@opentelemetry/api';
 import { defaultResource, resourceFromAttributes } from '@opentelemetry/resources';
 import { AlwaysOnSampler, NodeTracerProvider } from '@opentelemetry/sdk-trace-node';
 import type { ReadableSpan, Span, SpanExporter, SpanProcessor } from '@opentelemetry/sdk-trace-node';
+import { printableSentence } from '../../../packages/contracts/src/printable-text.ts';
 import type { DirectorStep, DirectorTracing } from '../director/director-graph.ts';
 import { PlanError } from '../director/plan-errors.ts';
 import { checkedStepFacts } from '../director/step-facts.ts';
 import { TextPermission } from '../evaluation/text-permission.ts';
+import { createSavingExporter } from '../trace-store/saving-exporter.ts';
+import { TraceStoreError } from '../trace-store/trace-store.ts';
 import { CountingExporter, NotRecordedError, createLangfuseExporter } from './langfuse-exporter.ts';
 import { OPT_OUT_HINT } from './langfuse-setup.ts';
-import type { LangfuseSettings } from './langfuse-setup.ts';
+import type { Recording } from './langfuse-setup.ts';
 import { GatewayError } from './model-gateway.ts';
 import type { ModelGateway } from './model-gateway.ts';
 import { SPAN_ATTRIBUTE, withTracing } from './tracing.ts';
@@ -91,9 +94,13 @@ export const FLUSH_LIMIT_MS = 10_000;
 const SPANS_PER_BATCH = 512;
 const BATCH_INTERVAL_SECONDS = 5;
 
-// Variables the libraries read when they are set up and give no option to override. They
-// are hidden for that moment, which leaves the libraries' own defaults.
-const VARIABLES_WITHOUT_AN_OPTION = [
+// Variables the libraries read when they are set up, and that no option given below always
+// overrides. They are hidden for that moment, which leaves the libraries' own defaults.
+const HIDDEN_VARIABLES = [
+  // Text the library would write on every span. It is meant for another program's traces, and
+  // may name a person, a customer or a branch.
+  'LANGFUSE_RELEASE',
+  'LANGFUSE_TRACING_ENVIRONMENT',
   // How many spans may wait in memory; 0 drops every one.
   'OTEL_BSP_MAX_QUEUE_SIZE',
   // How long to wait for a batch; too short a time reports a delivered batch as lost.
@@ -108,19 +115,25 @@ const CASE_SPAN_NAME = 'briefrender.evaluation_case';
 
 const HIDDEN_LANGGRAPH_TAG = 'langsmith:hidden';
 
-export function startLangfuseRun(settings: LangfuseSettings, exporter?: SpanExporter, runFacts?: RunFacts | EvaluationFacts): LangfuseRun {
+// What Langfuse's library is told when the records are saved: there is no server. Left out, it
+// would take these from the environment, or name Langfuse's cloud. It sends nothing itself.
+const NO_SERVER = { baseUrl: '', publicKey: '', secretKey: '' };
+
+export function startLangfuseRun(recording: Recording, exporter?: SpanExporter, runFacts?: RunFacts | EvaluationFacts): LangfuseRun {
   // At its debug level, which LANGFUSE_DEBUG can turn on, the library prints the public key
   // and every span to the terminal.
   configureGlobalLogger({ level: LogLevel.ERROR });
 
   const runSpans = new RunSpanProcessor(runFacts?.sessionId);
-  const countingExporter = new CountingExporter(exporter ?? createLangfuseExporter(settings));
+  const countingExporter = new CountingExporter(exporter ?? createExporter(recording));
+  const server = recording.kind === 'on' ? recording.settings : NO_SERVER;
+  const includeContent = recording.kind === 'on' ? recording.settings.includeContent : recording.includeContent;
   const createLangfuseProcessor = () =>
     new LangfuseSpanProcessor({
-      baseUrl: settings.baseUrl,
-      publicKey: settings.publicKey,
-      secretKey: settings.secretKey,
-      // The library writes it on every span; without it LANGFUSE_TRACING_ENVIRONMENT would.
+      baseUrl: server.baseUrl,
+      publicKey: server.publicKey,
+      secretKey: server.secretKey,
+      // The library writes it on every span.
       environment: runFacts?.environment,
       flushAt: SPANS_PER_BATCH,
       flushInterval: BATCH_INTERVAL_SECONDS,
@@ -131,7 +144,7 @@ export function startLangfuseRun(settings: LangfuseSettings, exporter?: SpanExpo
       shouldExportSpan: () => true,
       exporter: countingExporter,
     });
-  const langfuseProcessor = withVariablesHidden(VARIABLES_WITHOUT_AN_OPTION, createLangfuseProcessor);
+  const langfuseProcessor = withVariablesHidden(HIDDEN_VARIABLES, createLangfuseProcessor);
   // Order matters: runSpans writes the attributes Langfuse reads before the span is queued.
   const provider = new NodeTracerProvider({
     // The default service name holds the path Node was started from, and so perhaps a user name.
@@ -163,8 +176,12 @@ export function startLangfuseRun(settings: LangfuseSettings, exporter?: SpanExpo
     if (lostCount === 0) {
       return null;
     }
-    const reason = endedInTime || lastFailure !== undefined ? whyNotSent(lastFailure?.error) : 'no answer in time';
-    return lostSentence(lostCount, runSpans.endedCount, `${settings.baseUrl} (${reason})`);
+    const isTimeUp = !endedInTime && lastFailure === undefined;
+    const whatHappened =
+      recording.kind === 'on'
+        ? `sent to ${recording.settings.baseUrl} (${isTimeUp ? 'no answer in time' : whyNotSent(lastFailure?.error)}).`
+        : `saved. ${isTimeUp ? `The trace storage ${recording.store.address} did not answer in time.` : whyNotSaved(lastFailure?.error)}`;
+    return lostSentence(lostCount, runSpans.endedCount, whatHappened);
   }
 
   const traceRequests = (gateway: ModelGateway, includeContent: boolean) =>
@@ -202,15 +219,20 @@ export function startLangfuseRun(settings: LangfuseSettings, exporter?: SpanExpo
     }
   }
 
-  const contentWords = settings.includeContent ? 'included' : 'not included';
+  const whatIsDone = recording.kind === 'on' ? `Tracing this run to ${recording.settings.baseUrl}` : `Saving the trace of this run to ${recording.store.address}`;
+  const contentWords = includeContent ? 'included' : 'not included';
   return {
-    startLine: `Tracing this run to ${settings.baseUrl} (prompt and reply text are ${contentWords}). ${OPT_OUT_HINT}`,
+    startLine: printableSentence(`${whatIsDone} (prompt and reply text are ${contentWords}). ${OPT_OUT_HINT}`),
     callbacks: [new StepHandler()],
     recordStepFacts,
-    traceGateway: (gateway) => traceRequests(gateway, settings.includeContent),
+    traceGateway: (gateway) => traceRequests(gateway, includeContent),
     traceCase,
     finish,
   };
+}
+
+function createExporter(recording: Recording): SpanExporter {
+  return recording.kind === 'on' ? createLangfuseExporter(recording.settings) : createSavingExporter(recording.store);
 }
 
 // Calls `create` while the named environment variables are unset, then puts them back.
@@ -247,12 +269,13 @@ async function finishesInTime(sending: Promise<void>): Promise<boolean> {
   return inTime;
 }
 
-function lostSentence(lostCount: number, totalCount: number, serverAndReason: string): string {
+// `whatHappened` follows "could not be". It may hold the path of a folder, so it is made printable.
+function lostSentence(lostCount: number, totalCount: number, whatHappened: string): string {
   const whatWasLost =
     lostCount === totalCount
-      ? 'The trace of this run could not be sent to'
-      : `The trace of this run is incomplete: ${lostCount} of its ${totalCount} records could not be sent to`;
-  return `${whatWasLost} ${serverAndReason}. The run itself is not affected.`;
+      ? 'The trace of this run could not be'
+      : `The trace of this run is incomplete: ${lostCount} of its ${totalCount} records could not be`;
+  return printableSentence(`${whatWasLost} ${whatHappened} The run itself is not affected.`);
 }
 
 // The network error codes that mean no connection was made.
@@ -270,6 +293,11 @@ function whyNotSent(error: unknown): string {
     return `HTTP ${code}`;
   }
   return UNREACHABLE_CODES.includes(code) ? 'the server could not be reached' : 'the batch could not be delivered';
+}
+
+// The storage's errors are whole sentences that never quote its answer or a key.
+function whyNotSaved(error: unknown): string {
+  return error instanceof TraceStoreError ? error.message : 'Some records could not be written to the trace storage.';
 }
 
 // Shows the graph and each of its nodes as a step. Langfuse's handler would attach every

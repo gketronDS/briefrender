@@ -252,7 +252,7 @@ for (const ending of ['done', 'failed', 'interrupted']) {
   test(`every span of a run that was ${ending} carries the environment and the session`, async () => {
     const deck = await readInputDeck('charts');
     const exporter = new MemoryTraceExporter();
-    const tracing = await startTracing(decisionFor(TRACED_ENV), exporter, RUN_FACTS);
+    const tracing = await startTracing(decisionFor(TRACED_ENV), exporter, async () => RUN_FACTS);
     assert.ok(tracing !== null);
     let outlineAsked = () => {};
     const outlineWasAsked = new Promise<void>((resolve) => (outlineAsked = resolve));

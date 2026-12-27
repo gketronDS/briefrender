@@ -1,11 +1,11 @@
 // Every request the page makes. A request never throws: whatever goes wrong comes back as a
 // refusal with sentences to show.
-import type { CheckRequest, FreeVoiceRequest, Refusal, SaveRequest, StartReply, ViewReply, VoicePreviewReply, VoicePreviewRequest, VoiceRunView, VoiceSendRequest } from '../script-types.ts';
+import type { CheckRequest, FreeVoiceRequest, PlayerReply, Refusal, SaveRequest, StartReply, ViewReply, VoicePreviewReply, VoicePreviewRequest, VoiceRunView, VoiceSendRequest } from '../script-types.ts';
 
 const token = document.querySelector<HTMLMetaElement>('meta[name="script-token"]')?.content ?? '';
 
-function refused(message: string): Refusal {
-  return { ok: false, reason: 'refused', messages: [message] };
+function noAnswer(message: string): Refusal {
+  return { ok: false, reason: 'no_answer', messages: [message] };
 }
 
 async function ask<Reply>(path: string, options: RequestInit): Promise<Reply | Refusal> {
@@ -13,12 +13,12 @@ async function ask<Reply>(path: string, options: RequestInit): Promise<Reply | R
   try {
     response = await fetch(path, options);
   } catch {
-    return refused('The editor does not answer. Was it ended in the terminal? Your text is still on this page: copy it before you close or reload.');
+    return noAnswer('The editor does not answer. Was it ended in the terminal? Your text is still on this page: copy it before you close or reload.');
   }
   try {
     return (await response.json()) as Reply | Refusal;
   } catch {
-    return refused(`The editor gave an answer this page cannot read (status ${response.status}).`);
+    return noAnswer(`The editor gave an answer this page cannot read (status ${response.status}).`);
   }
 }
 
@@ -28,6 +28,7 @@ function change<Reply>(path: string, body: unknown): Promise<Reply | Refusal> {
 }
 
 export const readScript = () => ask<ViewReply>('/api/script', {});
+export const readPlayer = () => ask<PlayerReply>('/api/player', {});
 export const readVoiceRun = () => ask<VoiceRunView>('/api/voice/run', {});
 export const saveScenes = (save: SaveRequest) => change<ViewReply>('/api/save', save);
 export const checkScenes = (check: CheckRequest) => change<ViewReply>('/api/check', check);

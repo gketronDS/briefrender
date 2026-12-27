@@ -82,10 +82,28 @@ test('a scene with narration but no entry is refused, by name', async () => {
   // Words were added to a silent scene after the voice step.
   const wordsAdded = voicePlan([{ id: 'scn_01', text: 'Revenue climbs.' }, { id: 'scn_02', text: 'Costs fall.' }]);
   const partly = await loadVoiceTrack(await jobWith(voiceJson(goodEntry)), wordsAdded);
-  assert.deepStrictEqual(partly, { status: 'refused', issues: [{ code: 'narration_without_audio', sceneId: 'scn_02', message: sentence('scn_02') }] });
+  assert.ok(partly.status === 'refused');
+  assert.deepStrictEqual(partly.issues, [{ code: 'narration_without_audio', sceneId: 'scn_02', message: sentence('scn_02') }]);
   const empty = await loadVoiceTrack(await jobWith(voiceJson()), wordsAdded);
   assert.ok(empty.status === 'refused');
   assert.deepStrictEqual(empty.issues.map((issue) => issue.message), [sentence('scn_01'), sentence('scn_02')]);
+});
+
+test('a refusal still gives the clips that fit, with their notes', async () => {
+  const threeScenes = voicePlan([{ id: 'scn_01', text: 'Revenue climbs.' }, { id: 'scn_02', text: 'Costs fall.' }, { id: 'scn_03', text: 'Profit grows.' }]);
+  // A paid clip without its word times can be used, with a note. The next one is out of date.
+  const fits = { ...goodEntry, driver: 'elevenlabs' };
+  const outdated = { ...goodEntry, scene_id: 'scn_02' };
+  const track = await loadVoiceTrack(await jobWith(voiceJson(fits, outdated)), threeScenes);
+  assert.ok(track.status === 'refused');
+  assert.deepStrictEqual(track.issues.map((issue) => [issue.code, issue.sceneId]), [['narration_changed', 'scn_02'], ['narration_without_audio', 'scn_03']]);
+  assert.deepStrictEqual([...track.clips], [['scn_01', { path: 'voice/scn_01.wav', sha256: goodEntry.sha256, durationMs: 500 }]]);
+  assert.equal(track.timingNotes.length, 1);
+  assert.match(track.timingNotes[0] ?? '', /scn_01/);
+
+  const unreadable = await loadVoiceTrack(await jobWith('{'), threeScenes);
+  assert.ok(unreadable.status === 'refused');
+  assert.deepStrictEqual([unreadable.clips.size, unreadable.timingNotes], [0, []]);
 });
 
 test('a path that is not inside the job folder is refused', async () => {

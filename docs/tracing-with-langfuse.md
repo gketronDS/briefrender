@@ -2,7 +2,7 @@
 
 The `plan` command keeps a record ("trace") of each run in [Langfuse](https://langfuse.com), an open-source tool for looking at model requests. A trace shows the four planning steps and, under each step, the model requests it made: which model, how many tokens, what it cost, how long it took and whether it failed.
 
-Tracking is on by default, and it goes to a Langfuse server of your own: this machine (`http://localhost:3000`), unless you name another address. Nothing goes to Briefrender's authors, and nothing goes to Langfuse's cloud unless you allow that on purpose. If you have not set up a server, nothing is recorded or sent; the run goes on and prints one line that says so.
+Tracking is on by default, and it goes to a Langfuse server of your own: this machine (`http://localhost:3000`), unless you name another address. Nothing goes to Briefrender's authors, and nothing goes to Langfuse's cloud unless you allow that on purpose. A run on a machine that cannot reach your server can save its records in a storage of yours instead; see [collecting-traces.md](collecting-traces.md). If you have set up neither, nothing is recorded or sent; the run goes on and prints one line that says so.
 
 ## Turn it off
 
@@ -36,12 +36,12 @@ For each step: its name, its times, the error code if it failed, LangGraph's own
 | --- | --- |
 | annotate | `units`, `elements`, `annotated_elements` (those that got evidence or an analysis), `featurable_elements` |
 | outline | `scenes`, `dropped_units`, `featured_elements`, `requested_scenes` (how many the model asked for, before the rules changed the list) |
-| narrate | `scenes`, `words`, `cited_evidence_spans`, `retried_scenes`, `scenes_with_dropped_citations` (those that still cited unknown evidence after the retry) |
+| narrate | `scenes`, `words`, `cited_evidence_spans`, `retried_scenes`, `scenes_with_dropped_citations` (those that still cited unknown evidence after the retry). `words` is counted before assemble, which may shorten the text, so the plan can hold fewer |
 | assemble | `scenes`, `total_duration_seconds`, `notes` |
 
 They are metadata of the step in Langfuse, so you can filter by them. A step that failed or was interrupted has none.
 
-On every record of a run: the environment, `stand-in` or `paid`, and a session id, which groups the runs of one output folder. The id is random and says nothing about the deck, the folder or you. The first recorded run writes it to `trace-session.json` in the output folder; a run that is not recorded writes no such file. Delete the file to start a new session. If it is damaged, is a link or cannot be written, the run goes on with an id of its own.
+On every record of a run: the environment, `stand-in` or `paid`, and a session id, which groups the runs of one output folder. The id is random and says nothing about the deck, the folder or you. The first recorded run writes it to `trace-session.json` in the output folder; a run that is not recorded writes no such file. A copy of the folder has the same id, so its runs are grouped with those of the original. Delete the file to start a new session. If it is damaged, is a link or cannot be written, the run goes on with an id of its own.
 
 Each record also names the program (`briefrender`) and the tracing libraries with their versions.
 
@@ -54,12 +54,13 @@ A reply from the cache is shown with the tokens it used when it was first fetche
 - The name or path of the output folder.
 - Error messages. Only the code is sent, because a message can quote the deck.
 - Your model provider's key.
+- Text from variables meant for other programs' traces, such as `LANGFUSE_RELEASE`, `LANGFUSE_TRACING_ENVIRONMENT` and `OTEL_RESOURCE_ATTRIBUTES`. They are ignored.
 
 With `BRIEFRENDER_TRACE_CONTENT=1` each request's full prompt and reply are recorded as well. The prompts contain the deck's text, so everyone who can open the Langfuse project can then read the deck. The steps never carry text; look at the requests under them.
 
 ## Evaluation runs
 
-`npm run evaluate -- <dataset> --stand-in` ([Test datasets](test-datasets.md)) follows the same choice and the same settings. When tracking is off or no server is set up, it runs unrecorded and does not mention tracking. When it is recorded, it prints the server's address and the session's id first.
+`npm run evaluate -- <dataset> --stand-in` ([Test datasets](test-datasets.md)) follows the same choice and the same settings. When tracking is off, or neither a server nor a trace storage is set up, it runs unrecorded and does not mention tracking. When it is recorded, it first prints where the records go and the session's id.
 
 - Each case is one trace, named `briefrender.evaluation_case`, with the plan (`briefrender.plan`), its steps and its requests under it.
 - All cases of one evaluation are in one session, with a new random id each time. The environment is `evaluation`.
@@ -131,14 +132,15 @@ Whether runs are recorded at all is chosen with `npm run cli -- tracking on` or 
 | Variable | Meaning |
 | --- | --- |
 | `DO_NOT_TRACK` | `1` turns tracking off while it is set. Shared with other programs. |
-| `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` | The project's keys. With neither set, nothing is recorded. |
+| `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` | The project's keys. With neither set, nothing is sent. |
 | `LANGFUSE_BASE_URL` | The address of your server. Unset means `http://localhost:3000`. |
+| `BRIEFRENDER_TRACE_STORE` | A folder or `s3://bucket/folder` in which runs save their records when no keys are set. See [collecting-traces.md](collecting-traces.md), also for the settings that belong to it. |
 | `BRIEFRENDER_TRACE_CONTENT` | `1` also records the prompt and reply text of `plan` runs. Any other value leaves it out. |
 | `BRIEFRENDER_TRACING_ALLOW_CLOUD` | `1` allows an address at `langfuse.com`. Without it such an address is refused. |
 
 ## When something is wrong
 
-With no keys set, the run is not recorded and says so:
+With no keys and no trace storage set, the run is not recorded and says so:
 
 ```
 Nothing is recorded about this run: no tracking server is set up. docs/tracing-with-langfuse.md shows how to set up your own. To turn tracking off, run: npm run cli -- tracking off

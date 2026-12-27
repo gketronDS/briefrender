@@ -115,6 +115,7 @@ const pushRefusals: [name: string, env: Record<string, string>, expected: RegExp
   ['the choice cannot be read', KEYS, /^Cannot tell: damaged\. Nothing was sent\.\n$/, { kind: 'unreadable', message: 'Cannot tell: damaged.' }],
   ['no choice can be looked up', KEYS, /^Cannot tell: no home\. Nothing was sent\.\n$/, { kind: 'no-home', message: 'Cannot tell: no home.' }],
   ['the address is the cloud', { ...KEYS, LANGFUSE_BASE_URL: 'https://cloud.langfuse.com' }, /cloud.*Nothing was sent\./],
+  ['records are only saved', { BRIEFRENDER_TRACE_STORE: scratch }, /^Records are only saved here.*Nothing was sent\.\n$/],
   ['one key is missing', { LANGFUSE_PUBLIC_KEY: 'pk-lf-made-up' }, /LANGFUSE_SECRET_KEY.*Nothing was sent\./],
 ];
 
@@ -197,4 +198,26 @@ test('a push that fails says how many cases arrived', async (t) => {
   const { exitCode, stderr } = await evaluate([datasetFolder, '--push'], { env: { ...KEYS, LANGFUSE_BASE_URL: server.baseUrl }, fetch });
   assert.equal(exitCode, 1);
   assert.match(stderr, /did not accept the keys \(HTTP 401\)\. 0 of 1 cases were pushed; pushing again is safe\.\n$/);
+});
+
+test('--stand-in saves its records in the trace storage when no server is set up', async () => {
+  const store = await mkdtemp(join(scratch, 'store-'));
+  const { exitCode, stdout, stderr } = await evaluate([datasetFolder, '--stand-in'], { env: { BRIEFRENDER_TRACE_STORE: store } });
+  assert.equal(await flushTracing(), null);
+  assert.equal(exitCode, 0, stderr);
+  assert.ok(stdout.startsWith(`Saving the trace of this evaluation to ${store} (environment "evaluation", session `), stdout);
+  const names = (await readdir(store, { recursive: true, withFileTypes: true })).filter((entry) => entry.isFile());
+  assert.ok(names.length > 0);
+  const saved = await Promise.all(names.map((entry) => readFile(join(entry.parentPath, entry.name), 'utf8')));
+  assert.ok(saved.join('').includes('briefrender.evaluation_case'));
+});
+
+test('--stand-in is refused before anything runs when the trace storage cannot be used', async () => {
+  const file = join(scratch, 'not-a-folder');
+  await writeFile(file, '');
+  const { exitCode, stdout, stderr, resultsFolder } = await evaluate([datasetFolder, '--stand-in'], { env: { BRIEFRENDER_TRACE_STORE: file } });
+  assert.equal(exitCode, 1);
+  assert.equal(stdout, '');
+  assert.match(stderr, /is not a folder\..*Nothing was run\.\n$/);
+  await assert.rejects(readdir(resultsFolder), { code: 'ENOENT' });
 });
