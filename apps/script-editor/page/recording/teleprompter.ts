@@ -48,7 +48,7 @@ export function makeTeleprompter(readScenes: () => TeleprompterScene[]): Telepro
   let wordCount = 0;
   let pace = makeReadingPace(0, 0);
   let countdownEndsAt = 0;
-  // Of the scene before, when the teleprompter went on by itself.
+  // Of the scene before, when the teleprompter goes on by itself. Empty from the end of the countdown.
   let earlierResult = '';
   // Counts what was asked for while the guard is still thinking: only the latest wish is followed.
   let lastWish = 0;
@@ -196,9 +196,10 @@ export function makeTeleprompter(readScenes: () => TeleprompterScene[]): Telepro
       return;
     }
     if (scene === null || guard?.begin(scene) === false) {
-      backToReady();
+      cancelCountdown();
       return;
     }
+    earlierResult = '';
     notice.hide();
     pace.run(now);
     setPhase('running');
@@ -208,6 +209,14 @@ export function makeTeleprompter(readScenes: () => TeleprompterScene[]): Telepro
   function backToReady(): void {
     notice.hide();
     setPhase('ready');
+  }
+
+  function cancelCountdown(): void {
+    backToReady();
+    if (earlierResult !== '') {
+      // It has been on the screen for three seconds at most.
+      notice.showResult('', earlierResult);
+    }
   }
 
   function pause(): void {
@@ -274,7 +283,7 @@ export function makeTeleprompter(readScenes: () => TeleprompterScene[]): Telepro
   function pressMain(): void {
     const actions: Record<Phase, () => void> = {
       ready: startCountdown,
-      countdown: backToReady,
+      countdown: cancelCountdown,
       running: pause,
       after_words: () => endRun('done'),
       paused: goOn,
@@ -396,7 +405,7 @@ export function makeTeleprompter(readScenes: () => TeleprompterScene[]): Telepro
     if (document.hidden && (phase === 'running' || phase === 'after_words')) {
       pause();
     } else if (document.hidden && phase === 'countdown') {
-      backToReady();
+      cancelCountdown();
     }
   });
 
