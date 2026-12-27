@@ -247,6 +247,9 @@ test('code beside a picture needs somebody who saw the picture, and a file for t
   assert.equal(parseBrief(pictureCiting('f1', 'f2')).status, 'valid', 'one observation is enough');
   const codeCiting = (...factIds: string[]) => besidePictureBrief({ code: { text: 'pay();', fact_ids: factIds } });
   assertOneIssue(codeCiting('f2'), 'code_without_file', /^Slide 1, the code/);
+  const folderAsFile = besidePictureBrief();
+  folderAsFile.facts[0] = { id: 'f1', statement: 'A folder.', source: { kind: 'file', path: 'src/pay/' } };
+  assertOneIssue(folderAsFile, 'code_without_file', /plain path/);
 });
 
 test('the path of a picture stays in the folder of the brief', () => {

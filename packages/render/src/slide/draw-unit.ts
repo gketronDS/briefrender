@@ -317,7 +317,8 @@ function pictureParts(element: VisualElement, name: string, text: string, box: B
   };
   const sentence: Box = { x: box.x, y: shown.y + shown.height + SENTENCE_GAP, width: box.width, height: SENTENCE_HEIGHT };
   return {
-    rectangles: [{ box: edge, color: mixColors(background, muted, EDGE_TINT) }],
+    // The second one is what shows through a transparent picture.
+    rectangles: [{ box: edge, color: mixColors(background, muted, EDGE_TINT) }, { box: shown, color: background }],
     texts: [{ name: 'the sentence under the picture', text, box: sentence, style: LABEL_STYLE }],
     pictures: [{ picture: { path, sha256, width_px: size.width, height_px: size.height }, rect: frameRect(shown) }],
   };

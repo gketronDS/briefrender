@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { parseBrief } from '../../../contracts/src/brief.ts';
+import type { Fact } from '../../../contracts/src/brief.ts';
 import { DeckBrandSchema, VisualElementSchema } from '../../../contracts/src/deck.ts';
 import type { VisualElement } from '../../../contracts/src/deck.ts';
 import type { SlideDrawing } from '../../../contracts/src/render-manifest.ts';
@@ -9,9 +10,9 @@ import { CAPTION_STYLE } from '../captions.ts';
 import { captionLayout } from '../frame-at.ts';
 import { drawUnit, frameRect } from './draw-unit.ts';
 import type { DrawProblem } from './draw-unit.ts';
-import { CONTENT_BOTTOM, layOutSlide, SLIDE_HEIGHT_PT, SLIDE_WIDTH_PT } from './layout.ts';
+import { CONTENT_BOTTOM, LABEL_STYLE, layOutSlide, SLIDE_HEIGHT_PT, SLIDE_WIDTH_PT } from './layout.ts';
 import type { PlacedElement } from './layout.ts';
-import { supportedFamilies } from './text-fit.ts';
+import { breakLines, findFace, supportedFamilies, undrawableCharacters } from './text-fit.ts';
 
 const brand = DeckBrandSchema.parse({
   name: 'b',
@@ -210,14 +211,14 @@ test('a picture keeps its proportions and stays on its own side of the code', ()
   for (const [path, size] of [['wide.png', SIZES.get('wide.png')], ['phone.png', SIZES.get('phone.png')]] as const) {
     const drawing = drawn(elementsOf(beside(path)));
     const placed = drawing.pictures?.[0];
-    const codePanel = drawing.rectangles[1];
+    const codePanel = drawing.rectangles.at(-1);
     assert.ok(size && placed && codePanel);
     assert.equal(placed.picture.path, path);
     const shownRatio = (placed.rect.w * SLIDE_WIDTH_PT) / (placed.rect.h * SLIDE_HEIGHT_PT);
     assert.ok(Math.abs(shownRatio - size.width / size.height) < 0.001);
     assert.ok(placed.rect.x + placed.rect.w < codePanel.x);
     // The file's name is 53 characters long; its end is shown.
-    assert.ok(drawing.texts.some((text) => text.text === '...-long-name-long-name-long-name-.ts, lines 1000 to 1013'));
+    assert.ok(drawing.texts.some(({ text }) => /^\.\.\..*-long-name-long-name-\.ts, lines 1000 to 1013$/.test(text)));
   }
 });
 
@@ -236,4 +237,21 @@ test('a picture that is missing, unsafe, too large or a mere strip is refused', 
 
 test('a drawing without placed pictures has no such field', () => {
   assert.ok(!('pictures' in drawn(elementsOf(CODE))));
+});
+
+test('any file name gives a label of one line, in every font', () => {
+  const names = ['ARCHITECTURE_DECISION_RECORD_MAIN.MD', `${'W'.repeat(60)}.ts`, '\u6ce8\u6587.ts', '\u{1f600}.ts', 'my long file name with many spaces in it for a test.ts', 'a'.repeat(200)];
+  for (const family of supportedFamilies()) {
+    for (const name of names) {
+      const facts: Fact[] = [{ id: 'f1', statement: 'x', source: { kind: 'file', path: `src/${name}`, lines: [1000, 1100] } }];
+      const picture = { path: 'a.png', shows: 'x', fact_ids: ['f1'] };
+      const placed = layOutSlide({ kind: 'code_beside_picture', heading: 'H', picture, code: { text: 'x', fact_ids: ['f1'] } }, undefined, family, facts);
+      const code = placed.find((one) => one.role === 'side_code');
+      assert.ok(code?.role === 'side_code');
+      assert.match(code.label, /, lines 1000 to 1100$/);
+      assert.deepEqual(undrawableCharacters(code.label, findFace(family, 'regular')), []);
+      const width = { face: findFace(family, 'regular'), sizePt: LABEL_STYLE.sizePt, widthPt: code.box.width };
+      assert.equal(breakLines(code.label, width)?.length, 1, `${family} ${name}`);
+    }
+  }
 });

@@ -6,6 +6,7 @@ import type { Deck } from '../../contracts/src/deck.ts';
 import { parseRenderManifest } from '../../contracts/src/render-manifest.ts';
 import { parseVideoPlan } from '../../contracts/src/video-plan.ts';
 import type { VideoPlan } from '../../contracts/src/video-plan.ts';
+import { viewportForBox } from './camera.ts';
 import { compileManifest, scenePicturePaths } from './compile-manifest.ts';
 import { loadCaptionFontMetrics } from './font-metrics.ts';
 
@@ -166,4 +167,17 @@ test('a placed picture that is missing or lies outside the folder is refused, no
   assert.match(messagesOf(deckWithPlacedPicture(), planOf('unit_1')).join(), /scn_01/);
   assert.deepEqual(scenePicturePaths(deckWithPlacedPicture('../page.png'), planOf('unit_1')), [LOGO_PATH]);
   assert.notDeepEqual(messagesOf(deckWithPlacedPicture('../page.png'), planOf('unit_1')), []);
+});
+
+test('the camera of a slide with no placed picture is the same as before', () => {
+  const plan = planOf('unit_1');
+  const low = { x: 0.05, y: 0.3, w: 0.39, h: 0.5 };
+  plan.scenes[0]!.focus_order = [{ kind: 'zoom_in', element_id: 'p', bbox: low, start: 0, duration: 0.5 }];
+  const zoomOf = (deck: Deck) => {
+    const result = compile(deck, plan, new Map([...SIZES, ['assets/page.png', { width: 1000, height: 500 }]]));
+    assert.ok(result.status === 'ready', JSON.stringify(result));
+    return Math.max(...result.manifest.scenes[0]!.camera.segments.map((segment) => segment.to.zoom));
+  };
+  assert.equal(zoomOf(mixedDeck()), viewportForBox(low).zoom);
+  assert.ok(zoomOf(deckWithPlacedPicture()) < viewportForBox(low).zoom);
 });

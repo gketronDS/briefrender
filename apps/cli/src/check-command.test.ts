@@ -533,8 +533,10 @@ test('names the scenes whose narration cites nothing but code', async () => {
     // Printed output of an uploaded deck, whose id starts with the same letter.
     { text: 'The customer is charged once.', refs: ['cc:code_output:0'], id: 'output' },
     { text: 'Hello.', id: 'nothing' },
+    // An id that leads to nothing is not a second source.
+    { text: 'The customer is charged once.', refs: ['c:code_output:0', 'gone:text:0'], id: 'unknown' },
   ];
   const run = await check([await jobFolder(planJson(scenes, { elements }))]);
-  assert.match(run.stdout, /^Only code cited: 1 scene that cites nothing but code \(code\)\. Code does not show what the app did/m);
+  assert.match(run.stdout, /^Only code cited: 2 scenes that cite nothing but code \(code, unknown\)\. Code does not show what the app did/m);
   assert.doesNotMatch((await check([await jobFolder(planJson([SUPPORTED]))])).stdout, /Only code cited/);
 });

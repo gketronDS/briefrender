@@ -2,7 +2,7 @@
 // The report itself comes from checkPlan, unchanged. A scene that cites evidence and has no
 // question passes there without a single comparison, so the command must say it.
 import type { CheckFailure, CheckSummary, FactQuestion, NarrationFactCheck } from '../../../packages/contracts/src/fact-check.ts';
-import type { Deck } from '../../../packages/contracts/src/deck.ts';
+import type { Deck, VisualElement } from '../../../packages/contracts/src/deck.ts';
 import { printableLine } from '../../../packages/contracts/src/printable-text.ts';
 import type { VideoPlan } from '../../../packages/contracts/src/video-plan.ts';
 import type { EvidenceComparison } from '../../orchestrator/director/evidence-comparison.ts';
@@ -108,11 +108,15 @@ const CODE_ROLES: ReadonlySet<string> = new Set(['code', 'side_code']);
 // Code says what is written in a file. A sentence such as "the customer is charged once" needs
 // somebody who saw it, and word matching cannot tell the two apart, so a person must look.
 export function findScenesCitingOnlyCode(plan: VideoPlan, deck: Deck): string[] {
-  const codeElementIds = Object.values(deck.elements).filter((element) => CODE_ROLES.has(element.role ?? '')).map((element) => element.id);
+  const elements = Object.values(deck.elements);
   // An evidence id is its element's id, a colon and the rest (spanId in annotate-chart.ts).
-  const isFromCode = (evidenceId: string): boolean => codeElementIds.some((elementId) => evidenceId.startsWith(`${elementId}:`));
-  const scenes = plan.scenes.filter(({ narration }) => narration.evidence_refs.length > 0 && narration.evidence_refs.every(isFromCode));
-  return scenes.map((scene) => scene.id);
+  const citedElement = (evidenceId: string): VisualElement | undefined => elements.find((element) => evidenceId.startsWith(`${element.id}:`));
+  const citesOnlyCode = (evidenceIds: string[]): boolean => {
+    // An id that leads to nothing is not a second source.
+    const cited = evidenceIds.map(citedElement).filter((element) => element !== undefined);
+    return cited.length > 0 && cited.every((element) => CODE_ROLES.has(element.role ?? ''));
+  };
+  return plan.scenes.filter((scene) => citesOnlyCode(scene.narration.evidence_refs)).map((scene) => scene.id);
 }
 
 export function onlyCodeLines(sceneIds: string[]): string[] {

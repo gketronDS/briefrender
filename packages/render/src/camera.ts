@@ -37,7 +37,7 @@ const CAPTION_FREE_SHARE = 0.8;
 // When the camera moves close to a box low on a slide, the box can fill the screen down to its
 // lower edge, under the captions. Such a box is made taller at its lower end, so that the camera
 // keeps a little further away and the part that matters ends above the captions. Any other box is
-// returned as it is. Not in the reference, so it is only used for slides that are drawn here.
+// returned as it is. Not in the reference, so it is only used for slides with a picture placed on them.
 export function boxAboveCaptions(box: Rect): Rect {
   const viewport = viewportForBox(box);
   const lowerEdgeOnScreen = (box.y + box.h - viewport.y) * viewport.zoom;

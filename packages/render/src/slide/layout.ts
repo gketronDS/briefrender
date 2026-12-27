@@ -6,9 +6,10 @@
 // follow from an element's role. draw-unit.ts turns both into drawing instructions.
 //
 // Nothing here reaches below 80 % of the slide's height: the video draws captions there.
+import { isPlainRelativePath } from '../../../contracts/src/brief.ts';
 import type { BriefPoint, BriefSlide, CodeBesidePicture, Fact } from '../../../contracts/src/brief.ts';
 import type { DrawnChart } from '../../../contracts/src/drawn-deck.ts';
-import { breakLines, CODE_FONT_FAMILY, findFace } from './text-fit.ts';
+import { breakLines, CODE_FONT_FAMILY, findFace, undrawableCharacters } from './text-fit.ts';
 import type { FontFace, FontStyle } from './text-fit.ts';
 
 export const SLIDE_WIDTH_PT = 960;
@@ -122,34 +123,33 @@ export function layOutSlide(slide: BriefSlide, subtitle: string | undefined, fon
       return [...headingElements(slide.heading, slide.kicker), { role: 'code', box: FIGURE_BOX, text, language, factIds: fact_ids }];
     }
     case 'code_beside_picture':
-      return [...headingElements(slide.heading, slide.kicker), ...besidePictureElements(slide, facts)];
+      return [...headingElements(slide.heading, slide.kicker), ...besidePictureElements(slide, facts, fontFamily)];
   }
 }
 
-function besidePictureElements({ picture, code }: CodeBesidePicture, facts: Fact[]): PlacedElement[] {
+function besidePictureElements({ picture, code }: CodeBesidePicture, facts: Fact[], fontFamily: string): PlacedElement[] {
   return [
     { role: 'picture', box: PICTURE_BOX, briefPath: picture.path, text: picture.shows, factIds: picture.fact_ids },
-    { role: 'side_code', box: SIDE_CODE_BOX, text: code.text, label: fileLabel(code.fact_ids, facts), factIds: code.fact_ids },
+    { role: 'side_code', box: SIDE_CODE_BOX, text: code.text, label: fileLabel(code.fact_ids, facts, fontFamily), factIds: code.fact_ids },
   ];
 }
 
-const LONGEST_FILE_NAME = 34;
-
 // 'checkout.ts, lines 10 to 21', from the first `file` fact that the code cites.
-function fileLabel(factIds: string[], facts: Fact[]): string {
+function fileLabel(factIds: string[], facts: Fact[], fontFamily: string): string {
   const sources = factIds.map((id) => facts.find((fact) => fact.id === id)?.source);
-  const file = sources.find((source) => source?.kind === 'file');
-  if (file === undefined) {
+  const file = sources.find((source) => source?.kind === 'file' && isPlainRelativePath(source.path));
+  if (file?.kind !== 'file') {
     throw new Error('the code cites no file'); // the brief's own check refuses this first
   }
-  const name = file.path.split('/').at(-1) ?? file.path;
-  // The end of a long name is kept, because it says what kind of file it is.
-  const shownName = name.length > LONGEST_FILE_NAME ? `...${name.slice(-LONGEST_FILE_NAME)}` : name;
-  if (file.lines === undefined) {
-    return shownName;
-  }
-  const [first, last] = file.lines;
-  return first === last ? `${shownName}, line ${first}` : `${shownName}, lines ${first} to ${last}`;
+  const [first, last] = file.lines ?? [null, null];
+  const lines = first === null ? '' : first === last ? `, line ${first}` : `, lines ${first} to ${last}`;
+  const face = faceOf(LABEL_STYLE, fontFamily);
+  // The user cannot change a file's name for a video, so a sign that the font lacks becomes '?'
+  // and a long name loses its start. Its end says what kind of file it is.
+  const name = [...(file.path.split('/').at(-1) ?? '')].map((sign) => (undrawableCharacters(sign, face).length > 0 ? '?' : sign));
+  const labels = name.map((_, cut) => `${cut === 0 ? '' : '...'}${name.slice(cut).join('')}${lines}`);
+  const measure = { face, sizePt: LABEL_STYLE.sizePt, widthPt: SIDE_CODE_BOX.width };
+  return labels.find((label) => breakLines(label, measure)?.length === 1) ?? `...${lines}`;
 }
 
 function headingElements(heading: string, kicker: string | undefined): PlacedElement[] {

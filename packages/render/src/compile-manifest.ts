@@ -196,9 +196,11 @@ function resolveBrand(input: CompileInput, unitsById: ReadonlyMap<string, Source
 // The plan's boxes are fractions of the slide; the camera works in fractions of the frame,
 // so each box is mapped through the picture's place in the frame first (D7).
 function sceneSegments(scene: Scene, visual: Visual, timing: SceneTiming): CameraSegment[] {
+  // Only these slides have boxes that the camera moves close to. The others stay as they were.
+  const hasPlacedPicture = 'drawing' in visual.shown && visual.shown.drawing.pictures !== undefined;
   const frameBox = (box: Rect): Rect => {
     const inFrame = slideBoxToFrame(box, visual.pictureRect);
-    return 'drawing' in visual.shown ? boxAboveCaptions(inFrame) : inFrame;
+    return hasPlacedPicture ? boxAboveCaptions(inFrame) : inFrame;
   };
   const moves: TimedMove[] = scene.focus_order.map((move) => ({
     kind: move.kind,

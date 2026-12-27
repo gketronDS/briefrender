@@ -340,8 +340,8 @@ function besidePictureIssues(slideName: string, slide: CodeBesidePicture, facts:
     issues.push({ code: 'picture_without_observation', message });
   }
   const codeFacts = citedFacts(slide.code.fact_ids, facts);
-  if (codeFacts.length > 0 && !codeFacts.some((fact) => fact.source.kind === 'file')) {
-    const message = `${slideName}, the code block does not say which file it is from; cite a fact whose source is a file.`;
+  if (codeFacts.length > 0 && !codeFacts.some(({ source }) => source.kind === 'file' && isPlainRelativePath(source.path))) {
+    const message = `${slideName}, the code block does not say which file it is from; cite a fact whose source is a file, by its plain path in the repository.`;
     issues.push({ code: 'code_without_file', message });
   }
   return issues;

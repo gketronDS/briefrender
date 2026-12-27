@@ -1,6 +1,6 @@
 # Code beside the app
 
-A slide of kind `code_beside_picture` shows a picture of an app on the left and the code behind it on the right. A sentence under the picture says what somebody saw. Above the code stand the file's name and the lines.
+A slide of kind `code_beside_picture` shows a picture of an app on the left and the code behind it on the right. A sentence under the picture says what somebody saw. Above the code stand the file's name and the lines. A name that is too long loses its start, and a sign that the font lacks is shown as `?`; the full path stays in the fact.
 
 ```
 source folder ── code ──▶ picked lines (text) ─┐
@@ -21,7 +21,7 @@ npm run cli -- code <source folder> [--exclude <path>]...
 
 This lists the files, and what was left out with the reason. It opens no file, runs nothing, and uses no model and no network. Left out are:
 
-- files that often hold secrets, by their names: `.env`, keys and certificates, `.npmrc`, `.aws`, `secrets/`, `credentials.json` and the like
+- files that often hold secrets, by their names: `.env`, keys and certificates, `.npmrc`, `.aws`, `secrets/`, `credentials.json` and the like. A source folder that lies in such a folder is refused.
 - folders that tools make, such as `node_modules`, `dist` and `.git`
 - symbolic links, wherever they lead
 - every `--exclude`, a file or a folder. One that names nothing is refused, so that a typing mistake is noticed.
@@ -38,7 +38,7 @@ npm run cli -- code <source folder> --pick src/checkout.ts:5-13 --out picked.jso
 
 Tabs become two spaces, and an indent that all the lines share is removed. Nothing else is changed: code that is too long or too wide is refused, not cut.
 
-The picked lines are searched for keys and passwords. If something looks like one, the whole command writes nothing, and it names the line and not the text. **This search knows common forms only. Read the lines yourself before you publish them.** The search does not cover the picture, or code that you type into a brief by hand.
+The picked lines are searched for keys and passwords. If something looks like one, the whole command writes nothing, and it names the line and not the text. **This search knows common forms only. Read the lines yourself before you publish them.** It also refuses some harmless lines; if you are sure, type the code into the brief yourself. The search does not cover the picture, or code that you type into a brief by hand.
 
 ## 3. Write the slide
 
@@ -55,7 +55,7 @@ The picked lines are searched for keys and passwords. If something looks like on
 }
 ```
 
-- `path` is a PNG in the brief's folder or below it: at most 10 MB and 4000 pixels a side, and not a symbolic link. It keeps its proportions.
+- `path` is a PNG in the brief's folder or below it: at most 10 MB and 4000 pixels a side, and not a symbolic link. It keeps its proportions. A damaged picture is refused here, not in the middle of a render.
 - `shows` has at most 80 characters.
 - The picture must cite a fact whose source is a `statement`, a `document` or a `test_run`. A file, a commit or a pull request says what was written, not what happened.
 - The code has at most 14 lines of 56 columns, and must cite a fact whose source is a `file`.
