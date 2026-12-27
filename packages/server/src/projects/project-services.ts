@@ -19,6 +19,8 @@ export function storedObject(principal: Principal, { sha256, sizeBytes, mediaTyp
 // Call this before the transaction. If the save then fails, an unused file is left over, which
 // harms nobody; the other order could leave a version whose pictures do not exist. The store
 // checks the bytes against the hash, and throws an ObjectStoreError when a file cannot be kept.
+// A file that is stored already is stored again on purpose: that is what repairs a damaged one,
+// and `has` cannot tell that it is damaged.
 export async function uploadFiles(services: ProjectServices, principal: Principal, files: readonly LocalFile[]): Promise<void> {
   for (const file of files) {
     await services.objects.putFile(storedObject(principal, file), file.sourcePath);
