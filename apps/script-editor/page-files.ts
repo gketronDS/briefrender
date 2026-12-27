@@ -1,0 +1,59 @@
+// The page itself: its HTML, its style, its code and the slide fonts. All of it is read once when
+// the server starts, under a fixed list of names.
+//
+// The browser cannot run TypeScript, so Node removes the types, as it does for this program's own
+// files. It leaves white space in their place, so a line number in the browser is the one here.
+import { readFile } from 'node:fs/promises';
+import { stripTypeScriptTypes } from 'node:module';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { DRAWING_FONT_FOLDER } from '../../packages/render/src/slide/drawing-fonts.ts';
+import { measuredFaces } from '../../packages/render/src/slide/text-fit.ts';
+
+const PAGE_FOLDER = fileURLToPath(new URL('./page/', import.meta.url));
+const PAGE_SCRIPTS = ['main.ts', 'make-element.ts', 'scene-block.ts', 'server-calls.ts', 'slide-picture.ts', 'voice-panel.ts'];
+const TOKEN_PLACE = '{{token}}';
+
+export interface PageFile {
+  contentType: string;
+  content: string | Buffer;
+}
+
+// The names are plain file names (the manifest allows no others), so nothing needs escaping.
+export function fontAddress(fontFile: string): string {
+  return `/fonts/${fontFile}`;
+}
+
+// Node warns once that this function is experimental. The person who starts the editor can do
+// nothing about it, so this one warning is left out; any other is still shown.
+function withoutTypes(source: string): string {
+  const emitWarning = process.emitWarning;
+  process.emitWarning = ((warning: string | Error, ...rest: unknown[]) => {
+    if (!String(warning).includes('stripTypeScriptTypes')) {
+      Reflect.apply(emitWarning, process, [warning, ...rest]);
+    }
+  }) as typeof process.emitWarning;
+  try {
+    return stripTypeScriptTypes(source);
+  } finally {
+    process.emitWarning = emitWarning;
+  }
+}
+
+// By address. `token` is what the page must send back with every change; see request-guard.ts.
+export async function loadPageFiles(token: string): Promise<ReadonlyMap<string, PageFile>> {
+  const files = new Map<string, PageFile>();
+  const html = await readFile(join(PAGE_FOLDER, 'index.html'), 'utf8');
+  files.set('/', { contentType: 'text/html; charset=utf-8', content: html.replace(TOKEN_PLACE, token) });
+  files.set('/page/page.css', { contentType: 'text/css; charset=utf-8', content: await readFile(join(PAGE_FOLDER, 'page.css')) });
+  files.set('/page/icon.svg', { contentType: 'image/svg+xml', content: await readFile(join(PAGE_FOLDER, 'icon.svg')) });
+  for (const name of PAGE_SCRIPTS) {
+    const source = await readFile(join(PAGE_FOLDER, name), 'utf8');
+    files.set(`/page/${name}`, { contentType: 'text/javascript; charset=utf-8', content: withoutTypes(source) });
+  }
+  for (const { fileName } of measuredFaces()) {
+    const contentType = fileName.endsWith('.otf') ? 'font/otf' : 'font/ttf';
+    files.set(fontAddress(fileName), { contentType, content: await readFile(join(DRAWING_FONT_FOLDER, fileName)) });
+  }
+  return files;
+}
