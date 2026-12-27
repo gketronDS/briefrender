@@ -11,8 +11,8 @@ ignoreReaderGone(process.stderr);
 const INTERRUPT_SIGNALS: readonly InterruptSignal[] = ['SIGINT', 'SIGTERM', 'SIGHUP'];
 
 // Set when the plan or voice command heard an interruption during a paid run, the render command
-// during an export, or the script command while its page was open. Also when check or render heard
-// one after its work, while its counts were recorded or sent.
+// during an export, or the script command while its page was open. Also when check, render or voice
+// heard one after its work, while its counts or its cost were recorded or sent.
 let heardInterruption = false;
 
 // Listens for the three signals on the real process until the returned function is
@@ -40,24 +40,24 @@ function onInterrupt(listener: (signal: InterruptSignal) => void): () => void {
 }
 
 // The only place the real environment and the real fetch enter the program: the plan
-// command reads ANTHROPIC_API_KEY from `env`; the plan, check and render commands read the tracing
-// variables, and `tracking collect` reads those and the ones of the trace storage; all four and
-// the other tracking commands find the user's configuration folder in it (tracking-choice.ts);
-// the voice and script commands use ELEVENLABS_API_KEY alone, and the collect command reads
+// command reads ANTHROPIC_API_KEY from `env`; the plan, check, render, voice and script commands read
+// the tracing variables, and `tracking collect` reads those and the ones of the trace storage; all
+// of these and the other tracking commands find the user's configuration folder in it (tracking-choice.ts);
+// the voice and script commands also use ELEVENLABS_API_KEY, and the collect command reads
 // GITHUB_TOKEN or GH_TOKEN.
 const io = { stdout: process.stdout, stderr: process.stderr };
 const planEnvironment: PlanEnvironment = { env: process.env, fetch: globalThis.fetch, onInterrupt };
 const exitCode = await runCli(process.argv.slice(2), io, planEnvironment);
 process.exitCode = exitCode;
 
-const STOPPED_SENDING = 'Stopped waiting for the tracking server, so the counts may be missing there. The command itself had finished.';
+const command = process.argv[2];
 
-// Like flushTracing, but the first signal ends the wait. The process then ends below with the
+const whatIsSent = command === 'voice' ? 'the cost' : 'the counts';
+const STOPPED_SENDING = `Stopped waiting for the tracking server, so ${whatIsSent} may be missing there. The command itself had finished.`;
+
+// Like flushTracing, but the next signal ends the wait. The process then ends below with the
 // command's own exit code.
 async function flushUntilInterrupted(): Promise<string | null> {
-  if (heardInterruption) {
-    return null;
-  }
   const interrupted = new Promise<string>((resolve) => {
     // Never removed: a closed terminal often sends two signals, and the second must not change the
     // exit code either. It ends the process at once, so nothing can hold up a second Ctrl-C.
@@ -73,12 +73,23 @@ async function flushUntilInterrupted(): Promise<string | null> {
   return Promise.race([flushTracing(), interrupted]);
 }
 
-// Sends the traces still in memory. Waits at most 10 seconds. A plan run waits also after an
-// interruption, because its trace shows what was paid for. check and render only add a few counts
-// after their work is done, which is not worth holding anybody up.
-const command = process.argv[2];
-const onlyAddsCounts = command === 'check' || command === 'render';
-const traceProblem = onlyAddsCounts ? await flushUntilInterrupted() : await flushTracing();
+// Sends the traces still in memory. Waits at most 10 seconds. A plan run and a paid voice run wait
+// also after an interruption, because their trace shows what was paid for. check and render only
+// add a few counts after their work is done, which is not worth holding anybody up. A signal during
+// the wait itself ends it for voice too: its files are written.
+async function sendTraces(): Promise<string | null> {
+  switch (command) {
+    case 'check':
+    case 'render':
+      return heardInterruption ? null : flushUntilInterrupted();
+    case 'voice':
+      return flushUntilInterrupted();
+    default:
+      return flushTracing();
+  }
+}
+
+const traceProblem = await sendTraces();
 if (traceProblem !== null) {
   process.stderr.write(`${traceProblem}\n`);
 }
