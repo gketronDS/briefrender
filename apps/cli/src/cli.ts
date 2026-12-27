@@ -9,7 +9,7 @@ import { parseArgs } from 'node:util';
 import { decomposePptx } from '../../media-executor/src/decompose-pptx.ts';
 import type { DecomposeResult } from '../../media-executor/src/decompose-pptx.ts';
 import { skippedShapes } from '../../../packages/contracts/src/deck.ts';
-import { DeckReadError } from '../../media-executor/src/errors.ts';
+import { DeckReadError, OutputLinkError } from '../../media-executor/src/errors.ts';
 import { sniffDeckFormat } from '../../media-executor/src/sniff.ts';
 import { printable } from './printable.ts';
 import type { SlideImagesResult } from '../../media-executor/src/slide-images.ts';
@@ -88,7 +88,7 @@ function parseDecomposeArguments(argv: string[]): DecomposeArguments | null {
 }
 
 // A Node file-system error: it has a `code` such as ENOENT and the `syscall` that failed.
-function isFileSystemError(error: unknown): error is NodeJS.ErrnoException {
+function isFileSystemError(error: unknown): error is NodeJS.ErrnoException & { dest?: string } {
   const hasCode = error instanceof Error && 'code' in error && typeof error.code === 'string';
   const hasSyscall = error instanceof Error && 'syscall' in error && typeof error.syscall === 'string';
   return hasCode && hasSyscall;
@@ -176,8 +176,14 @@ export async function runCli(argv: string[], io: CliIo, planEnvironment?: PlanEn
       io.stderr.write(`Cannot read deck: ${printable(error.message)}\n`);
       return EXIT_FAILED;
     }
+    if (error instanceof OutputLinkError) {
+      io.stderr.write(`Cannot write output: ${printable(error.message)}\n`);
+      return EXIT_FAILED;
+    }
     if (isFileSystemError(error)) {
-      io.stderr.write(`Cannot write output: ${error.path ?? args.outputDir} (${error.code})\n`);
+      // For a rename, `dest` is the file the user knows; `path` is a temporary name.
+      const failedPath = error.dest ?? error.path ?? args.outputDir;
+      io.stderr.write(`Cannot write output: ${failedPath} (${error.code})\n`);
       return EXIT_FAILED;
     }
     throw error;

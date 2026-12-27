@@ -3,9 +3,10 @@
 // name comes only from its content hash and its media type, never from a part
 // name in the zip, so nothing in the deck chooses where a file is written.
 import { createHash, randomUUID } from 'node:crypto';
-import { access, mkdir, rename, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { join, sep } from 'node:path';
 import type { AssetRef } from '../../../../packages/contracts/src/deck.ts';
+import { OutputLinkError } from '../errors.ts';
 
 // The folder, inside the output folder, that holds extracted pictures.
 export const ASSETS_DIR_NAME = 'assets';
@@ -89,48 +90,49 @@ export function assetRefFor(bytes: Uint8Array, mediaType: string): AssetRef {
   return { sha256, media_type: mediaType, path: `${ASSETS_DIR_NAME}/${fileName}`, url: null };
 }
 
-// Writes `<outputDir>/assets/<sha256><ext>` unless it already exists (the same
-// bytes always give the same name), and returns a reference whose path is
-// relative to the output folder.
+// Writes `<outputDir>/assets/<sha256><ext>`, in place of any file that already has that name,
+// and returns a reference whose path is relative to the output folder.
 export async function storeAsset(outputDir: string, bytes: Uint8Array, mediaType: string): Promise<AssetRef> {
   const assetRef = assetRefFor(bytes, mediaType);
-  await mkdir(join(outputDir, ASSETS_DIR_NAME), { recursive: true });
-  await writeIfAbsent(join(outputDir, assetRef.path as string), bytes);
+  const assetsDir = join(outputDir, ASSETS_DIR_NAME);
+  await mkdir(assetsDir, { recursive: true });
+  await refuseLinkOutOf(outputDir, assetsDir);
+  await writeOrReplace(join(outputDir, assetRef.path as string), bytes);
   return assetRef;
+}
+
+// `assets` can be a link that was put there before this run. Writing through one that leads
+// elsewhere would change files outside the output folder, and `render` would refuse to read
+// the pictures there anyway.
+async function refuseLinkOutOf(outputDir: string, assetsDir: string): Promise<void> {
+  // realpath follows links, so it shows where each folder truly is.
+  const realOutputDir = await realpath(outputDir);
+  const realAssetsDir = await realpath(assetsDir);
+  // join adds the separator only where it is missing, so an output folder of `/` works too.
+  const insideOutputDir = join(realOutputDir, sep);
+  if (!realAssetsDir.startsWith(insideOutputDir)) {
+    throw new OutputLinkError(assetsDir);
+  }
 }
 
 // Writes the bytes under a temporary name in the same folder first, then
 // renames that file to its final name. On one file system a rename is a
-// single step, so the final name only ever holds a complete file: if a write
-// is cut short (Ctrl-C, a full disk), what is left is a temporary file, never
-// a truncated picture that later runs would take as already stored.
-// When the final name already exists, the same bytes are already there (the
-// name is their hash), so it is left alone and the temporary file removed.
-async function writeIfAbsent(filePath: string, bytes: Uint8Array): Promise<void> {
+// single step, so the final name never holds a half-written file: if a write
+// is cut short (Ctrl-C, a full disk), what is left is a temporary file.
+// The rename also happens when the final name already exists. The name is the
+// hash of the bytes, but the file may have been changed since it was written,
+// and `render` tells the user to run decompose again to repair it. If the
+// name is a link, the rename replaces the link, not the file it leads to.
+async function writeOrReplace(filePath: string, bytes: Uint8Array): Promise<void> {
   // Unique to this process and this call, so two writers never share it.
   const temporaryPath = `${filePath}.${process.pid}-${randomUUID()}.tmp`;
-  let renamed = false;
   try {
     await writeFile(temporaryPath, bytes, { flag: 'wx' });
-    const alreadyStored = await fileExists(filePath);
-    if (!alreadyStored) {
-      await rename(temporaryPath, filePath);
-      renamed = true;
-    }
-  } finally {
-    if (!renamed) {
-      // Also runs when writing failed part way; a missing file is fine.
-      await rm(temporaryPath, { force: true });
-    }
-  }
-}
-
-async function fileExists(filePath: string): Promise<boolean> {
-  try {
-    await access(filePath);
-    return true;
-  } catch {
-    return false;
+    await rename(temporaryPath, filePath);
+  } catch (error) {
+    // Writing may have failed part way, or before the file was made; a missing file is fine.
+    await rm(temporaryPath, { force: true });
+    throw error;
   }
 }
 
