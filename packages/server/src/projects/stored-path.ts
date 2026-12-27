@@ -1,0 +1,10 @@
+// The limits of a path that is saved with a project, whichever document names it.
+
+// The path is part of a primary key, and PostgreSQL's index takes at most about 2,700 bytes. A
+// character has up to four.
+export const LONGEST_PATH = 500;
+const PATH_IS_TOO_LONG = new RegExp(`^.{${LONGEST_PATH + 1}}`, 'su');
+
+export function isPathTooLong(path: string): boolean {
+  return PATH_IS_TOO_LONG.test(path);
+}

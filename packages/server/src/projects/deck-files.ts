@@ -4,6 +4,7 @@ import type { Deck } from '../../../contracts/src/deck.ts';
 import { LONG_TEXT, quoted } from '../../../contracts/src/printable-text.ts';
 import { isSafeRelativePath } from '../../../contracts/src/safe-path.ts';
 import type { ProjectRefusal, ProjectRefusalCode } from './refusals.ts';
+import { LONGEST_PATH, isPathTooLong } from './stored-path.ts';
 
 // A file that was found in the job folder.
 export interface LocalFile {
@@ -31,10 +32,6 @@ const SHA256 = /^[0-9a-f]{64}$/;
 // Half of a character pair, which UTF-8 cannot hold. The database would keep another character
 // in its place, so the stored path would no longer be the one the deck names.
 export const HALF_CHARACTER = /\p{Cs}/u;
-// The path is part of a primary key, and PostgreSQL's index takes at most about 2,700 bytes. A
-// character has up to four.
-const LONGEST_PATH = 500;
-const PATH_IS_TOO_LONG = new RegExp(`^.{${LONGEST_PATH + 1}}`, 'su');
 
 // In deck order: slide pictures, the pictures of elements, then the logo of a deck that was made
 // from a brief. A reference without a path
@@ -97,7 +94,7 @@ function checkReference({ path, sha256, mediaType }: FileReference, earlierHash:
   if (!isSafeRelativePath(path) || !path.startsWith('assets/') || HALF_CHARACTER.test(path)) {
     return refusal('unsafe_file_path', `deck.json names the file ${shownPath}, which is not a path inside the assets folder.`);
   }
-  if (PATH_IS_TOO_LONG.test(path)) {
+  if (isPathTooLong(path)) {
     return refusal('unsafe_file_path', `deck.json names the file ${shownPath}, whose path is longer than ${LONGEST_PATH} characters, so it cannot be saved.`);
   }
   if (!SHA256.test(sha256)) {
