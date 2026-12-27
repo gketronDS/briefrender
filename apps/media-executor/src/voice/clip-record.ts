@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
 import { z } from 'zod';
 import { normalizeCaptionText } from '../../../../packages/render/src/captions.ts';
-import { isSafeRelativePath } from '../../../../packages/render/src/compile-manifest.ts';
+import { isSafeRelativePath } from '../../../../packages/contracts/src/safe-path.ts';
 import type { SpokenWord } from '../../../../packages/render/src/scene-timing.ts';
 import { resolveJobFile } from '../job-files.ts';
 import { checkWordTimes, TimedWordSchema } from './word-timing.ts';
