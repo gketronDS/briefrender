@@ -2,7 +2,13 @@
 // refusal with sentences to show.
 import type { CheckRequest, FreeVoiceRequest, PlayerReply, Refusal, SaveRequest, StartReply, ViewReply, VoicePreviewReply, VoicePreviewRequest, VoiceRunView, VoiceSendRequest } from '../script-types.ts';
 
-const token = document.querySelector<HTMLMetaElement>('meta[name="script-token"]')?.content ?? '';
+// What the server wrote into the page.
+function pageSetting(name: string): string {
+  return document.querySelector<HTMLMetaElement>(`meta[name="${name}"]`)?.content ?? '';
+}
+const token = pageSetting('script-token');
+// Stands before every address of this video, because the web app serves several.
+const prefix = pageSetting('script-prefix');
 
 function noAnswer(message: string): Refusal {
   return { ok: false, reason: 'no_answer', messages: [message] };
@@ -11,7 +17,7 @@ function noAnswer(message: string): Refusal {
 async function ask<Reply>(path: string, options: RequestInit): Promise<Reply | Refusal> {
   let response: Response;
   try {
-    response = await fetch(path, options);
+    response = await fetch(`${prefix}${path}`, options);
   } catch {
     return noAnswer('The editor does not answer. Was it ended in the terminal? Your text is still on this page: copy it before you close or reload.');
   }

@@ -1,0 +1,303 @@
+// The web app's server: the list, one editor for each video, and that no video reaches another.
+import assert from 'node:assert/strict';
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, test } from 'node:test';
+import type { TestContext } from 'node:test';
+import ts from 'typescript';
+import type { VoiceEnvironment } from '../../cli/src/voice-elevenlabs.ts';
+import { runCli } from '../../cli/src/cli.ts';
+import { FAKE_KEY, fakeElevenLabs, neverAnswers } from '../../media-executor/src/testing/fake-elevenlabs.ts';
+import { writeMarkerJob } from '../../media-executor/src/testing/marker-job.ts';
+import { loadPageFiles } from '../../script-editor/page-files.ts';
+import type { ScriptServer } from '../../script-editor/server.ts';
+import { connectEditor, NO_NETWORK, saveBody } from '../../script-editor/testing/editor-client.ts';
+import type { EditorClient } from '../../script-editor/testing/editor-client.ts';
+import { createFolderProjects } from './folder-projects.ts';
+import { loadListPageFiles } from './list-page-files.ts';
+import type { ProjectListReply } from './list-types.ts';
+import type { ProjectStore } from './project-store.ts';
+import { startWebApp } from './web-app.ts';
+
+const scratch = await mkdtemp(join(tmpdir(), 'briefrender-web-app-'));
+after(() => rm(scratch, { recursive: true, force: true }));
+const markerJob = join(scratch, 'marker');
+await writeMarkerJob(markerJob);
+const quiet = { stdout: { write: () => true }, stderr: { write: () => true } };
+assert.equal(await runCli(['voice', markerJob, '--driver', 'silence'], quiet), 0);
+
+interface TestApp {
+  root: string;
+  server: ScriptServer;
+  list(): Promise<ProjectListReply>;
+  // What stands before every address of this video.
+  prefixOf(title: string): Promise<string>;
+  open(title: string): Promise<EditorClient>;
+  get(path: string, headers?: Record<string, string>): Promise<Response>;
+}
+
+let appCount = 0;
+async function openApp(t: TestContext, names: string[], voice: Partial<VoiceEnvironment> = {}): Promise<TestApp> {
+  appCount += 1;
+  const root = join(scratch, `videos-${appCount}`);
+  await mkdir(root);
+  for (const name of names) {
+    await cp(markerJob, join(root, name), { recursive: true });
+  }
+  const started = await startWebApp({
+    store: await createFolderProjects(root),
+    firstVideo: { sentence: 'No video yet.', commands: ['make one'] },
+    port: 0,
+    voice: { elevenLabsApiKey: undefined, fetch: NO_NETWORK, ...voice },
+    terminal: quiet,
+    hasSay: false,
+  });
+  assert.ok(started.status === 'listening', JSON.stringify(started));
+  const { server } = started;
+  t.after(() => server.close('SIGTERM'));
+  const get = (path: string, headers = {}) => fetch(new URL(path, server.address), { headers });
+  const list = async () => (await (await get('/api/projects')).json()) as ProjectListReply;
+  async function prefixOf(title: string): Promise<string> {
+    const reply = await list();
+    const project = reply.ok ? reply.projects.find((one) => one.title === title) : undefined;
+    return `/projects/${project?.id ?? assert.fail(`${title} is not listed`)}`;
+  }
+  return { root, server, list, prefixOf, open: async (title) => connectEditor(server, await prefixOf(title), () => ''), get };
+}
+
+// ── The list ─────────────────────────────────────────────────────────────────
+
+test('the list has every video and says how to make the first one', async (t) => {
+  const app = await openApp(t, ['one']);
+  const reply = await app.list();
+  assert.ok(reply.ok);
+  assert.deepEqual(reply.projects.map(({ title, sceneCount }) => [title, sceneCount]), [['one', 3]]);
+  assert.deepEqual(reply.firstVideo.commands, ['make one']);
+  assert.ok(!JSON.stringify(reply).includes(scratch));
+
+  await rm(app.root, { recursive: true });
+  const refused = await app.get('/api/projects');
+  assert.equal(refused.status, 422);
+  assert.match(await refused.text(), /Cannot read the videos folder/);
+});
+
+test('every script of the list page finds what it imports, and the page runs nothing inline', async () => {
+  const files = new Map([...(await loadPageFiles()), ...(await loadListPageFiles())]);
+  const pending = ['/app/main.ts'];
+  for (const address of pending) {
+    const source = String(files.get(address)?.content ?? assert.fail(`${address} is not served`));
+    assert.doesNotMatch(source, /innerHTML|insertAdjacentHTML/);
+    const imported = ts.preProcessFile(source).importedFiles.map(({ fileName }) => new URL(fileName, `http://app${address}`).pathname);
+    pending.push(...imported.filter((path) => !pending.includes(path)));
+  }
+  assert.equal(pending.length, 4);
+  const html = String(files.get('/')?.content);
+  assert.doesNotMatch(html, /<script(?![^>]*\ssrc="\/)|<style|\sstyle=|\son\w+=|(src|href)="(?!\/)/);
+  const addresses = `${html}${String(files.get('/app/app.css')?.content)}`.matchAll(/(?:src|href)="(\/[^"]+)"|url\('([^']+)'\)/g);
+  for (const [, inHtml, inStyle] of addresses) {
+    assert.ok(files.has(inHtml ?? inStyle ?? ''), inHtml ?? inStyle);
+  }
+});
+
+// ── One video ────────────────────────────────────────────────────────────────
+
+test('a video is read, saved, checked, played and heard under its own address', async (t) => {
+  const app = await openApp(t, ['one']);
+  const prefix = await app.prefixOf('one');
+  const page = await (await app.get(`${prefix}/`)).text();
+  assert.ok(page.includes(`<meta name="script-prefix" content="${prefix}">`));
+  assert.ok(page.includes('<a class="button" href="/">All projects</a>'));
+
+  const editor = await app.open('one');
+  const view = await editor.view();
+  const [scene] = view.scenes;
+  assert.ok(scene?.slide.kind === 'picture');
+  const player = (await (await app.get(`${prefix}/api/player`)).json()) as any;
+  assert.equal(player.ok, true);
+  const urls = [scene.slide.url, scene.audio.clip?.url ?? '', ...player.video.pictures.map((file: any) => file.url), ...player.video.clips.map((file: any) => file.url)];
+  assert.ok(urls.length >= 4);
+  for (const url of urls) {
+    assert.ok(url.startsWith(`${prefix}/files/`), url);
+    assert.equal((await app.get(url)).status, 200, url);
+  }
+  assert.equal((await app.get(scene.audio.clip?.url ?? '', { range: 'bytes=0-3' })).status, 206);
+  for (const { url } of player.video.fonts) {
+    assert.ok(url.startsWith('/fonts/'), url);
+    assert.equal((await app.get(url)).status, 200, url);
+  }
+
+  assert.equal((await editor.change('/api/check', { base_fingerprint: view.fingerprint })).status, 200);
+  const checked = await editor.view();
+  assert.equal((await editor.change('/api/save', saveBody(checked, { scn_01: 'Mine.' }))).status, 200);
+  const plan = JSON.parse(await readFile(join(app.root, 'one', 'plan.json'), 'utf8'));
+  assert.equal(plan.scenes[0].narration.text, 'Mine.');
+
+  // From before that save.
+  const stale = await editor.change('/api/save', saveBody(checked, { scn_01: 'Late.' }));
+  assert.deepEqual([stale.status, JSON.parse(stale.text).reason], [409, 'conflict']);
+});
+
+test('two open videos do not mix: words, tokens, files and work are each their own', async (t) => {
+  const app = await openApp(t, ['one', 'two']);
+  const [one, two] = [await app.open('one'), await app.open('two')];
+  const [onePrefix, twoPrefix] = [await app.prefixOf('one'), await app.prefixOf('two')];
+  assert.notEqual(one.token, two.token);
+  // The same page opened again is the same editor.
+  assert.equal((await app.open('one')).token, one.token);
+
+  const body = JSON.stringify(saveBody(await two.view(), { scn_01: 'Mixed.' }));
+  const headers = { origin: one.origin, 'x-script-token': one.token, 'content-type': 'application/json' };
+  assert.equal((await one.send('POST', `${twoPrefix}/api/save`, headers, body)).status, 403);
+
+  const saves = await Promise.all([one.view(), two.view()].map(async (view, index) => {
+    const editor = [one, two][index] as EditorClient;
+    return editor.change('/api/save', saveBody(await view, { scn_01: `Words of ${index}.` }));
+  }));
+  assert.deepEqual(saves.map(({ status }) => status), [200, 200]);
+  assert.deepEqual([(await one.view()).scenes[0]?.narration, (await two.view()).scenes[0]?.narration], ['Words of 0.', 'Words of 1.']);
+
+  // The address of a clip holds the digest from voice.json. Another one there, so that the two videos
+  // have different addresses for the same scene.
+  await writeFile(join(app.root, 'two', 'voice.json'), (await readFile(join(app.root, 'two', 'voice.json'), 'utf8')).replaceAll(/"sha256": "\w{4}/g, '"sha256": "0000'));
+  const onlyTwo = (await two.view()).scenes[0]?.audio.clip?.url ?? assert.fail('no clip');
+  assert.equal((await app.get(onlyTwo)).status, 200);
+  assert.equal((await app.get(onlyTwo.replace(twoPrefix, onePrefix))).status, 404);
+  assert.equal((await app.get(onlyTwo.replace(twoPrefix, ''))).status, 404);
+});
+
+// ── Who and what is answered ─────────────────────────────────────────────────
+
+test('another Host, Origin or token is refused at the new addresses too', async (t) => {
+  const app = await openApp(t, ['one']);
+  const editor = await app.open('one');
+  const prefix = await app.prefixOf('one');
+  for (const host of ['evil.example', `localhost:${new URL(editor.origin).port}`]) {
+    for (const path of ['/', '/api/projects', '/app/main.ts', `${prefix}/`, `${prefix}/api/script`]) {
+      const answer = await editor.send('GET', path, { host });
+      assert.equal(answer.status, 403, `${host} ${path}`);
+      assert.ok(!answer.text.includes(editor.token));
+    }
+  }
+  const good = { origin: editor.origin, 'x-script-token': editor.token, 'content-type': 'application/json' };
+  const body = JSON.stringify(saveBody(await editor.view(), { scn_01: 'Changed.' }));
+  for (const [headers, status] of [[{ ...good, origin: 'http://evil.example' }, 403], [{ ...good, origin: '' }, 403], [{ ...good, 'x-script-token': '' }, 403], [{ ...good, 'content-type': 'text/plain' }, 415]] as const) {
+    assert.equal((await editor.send('POST', `${prefix}/api/save`, headers, body)).status, status);
+  }
+  for (const path of ['/', '/api/projects', prefix, `${prefix}/`, '/nothing']) {
+    const answer = await editor.send('GET', path);
+    assert.ok(String(answer.headers['content-security-policy']).startsWith("default-src 'none'; script-src 'self'; "), path);
+    assert.equal(answer.headers['cache-control'], 'no-store', path);
+  }
+});
+
+test('an unknown address or video is 404, and one that is gone has a page with a way back', async (t) => {
+  const app = await openApp(t, ['one', 'two']);
+  const prefix = await app.prefixOf('one');
+  const editor = await app.open('one');
+  const unknown = `/projects/${'0'.repeat(32)}`;
+  const encoded = prefix.replace(/.$/, (last) => `%${last.charCodeAt(0).toString(16)}`);
+  const paths = [`${unknown}/`, `${unknown}/api/script`, '/projects/', '/projects//', '/projects/one/', '/projects/%2e%2e/', '/projects/%/', `${encoded}/`, `${prefix}/page/main.ts`, `${prefix}/plan.json`, `${prefix}/../../plan.json`, `${prefix}/${prefix}/`, '/app/', '/app/fonts/README.md', '/api/script', '/api/save'];
+  for (const path of paths) {
+    assert.equal((await editor.send('GET', path)).status, 404, path);
+  }
+  assert.equal((await editor.send('POST', '/api/projects')).status, 404);
+
+  // Also when its editor is kept from an earlier visit.
+  await rm(join(app.root, 'one'), { recursive: true });
+  const gone = await app.get(`${prefix}/`);
+  assert.equal(gone.status, 404);
+  assert.match(await gone.text(), /cannot be opened[^]*href="\/"|href="\/"[^]*cannot be opened/);
+});
+
+test('the page in the place of an editor says why, as text, and gives the plan command', async (t) => {
+  const names = ['broken', 'no-plan', '<b>&"$\'{{reason}}'];
+  const app = await openApp(t, names);
+  await writeFile(join(app.root, 'broken', 'plan.json'), '{');
+  await rm(join(app.root, 'no-plan', 'plan.json'));
+  // The editor's sentence quotes the file, so this is HTML from a file.
+  const plan = JSON.parse(await readFile(join(markerJob, 'plan.json'), 'utf8'));
+  await writeFile(join(app.root, names[2] ?? '', 'plan.json'), JSON.stringify({ ...plan, deck_id: '<img src=x onerror="alert(1)">$&' }));
+  const pageOf = async (title: string) => {
+    const page = await app.get(`${await app.prefixOf(title)}/`);
+    assert.equal(page.status, 404);
+    assert.match(page.headers.get('content-security-policy') ?? '', /^default-src 'none'; script-src 'self'; /);
+    const text = await page.text();
+    assert.ok(text.includes('<h1>This video cannot be opened</h1>'));
+    assert.ok(!text.includes(scratch) || title === 'no-plan');
+    assert.doesNotMatch(text, /says why|\{\{/);
+    return text;
+  };
+  assert.match(await pageOf('broken'), /<p>Cannot read plan: plan\.json is not a video plan \([^<]+\)<\/p>/);
+  assert.match(await pageOf('no-plan'), /<p>No script yet[^<]+<\/p>\s*<code>npm run cli -- plan [^<]+ --stand-in<\/code>/);
+  const hostile = await pageOf(names[2] ?? '');
+  assert.ok(hostile.includes('&lt;img src=x onerror='), hostile);
+  assert.doesNotMatch(hostile, /<img/);
+
+  assert.match(await (await app.get(`/projects/${'0'.repeat(32)}/`)).text(), /<p>There is no video at this address\./);
+  const refused = await app.get(`${await app.prefixOf('broken')}/api/script`);
+  assert.equal(refused.status, 404);
+  assert.match(await refused.text(), /plan\.json is not a video plan/);
+});
+
+test('an address without its last slash leads to the one with it', async (t) => {
+  const app = await openApp(t, ['one']);
+  const editor = await app.open('one');
+  const prefix = await app.prefixOf('one');
+  const answer = await editor.send('GET', `${prefix}?from=mail`);
+  assert.deepEqual([answer.status, answer.headers.location], [302, `${prefix}/`]);
+  assert.match(await (await app.get(prefix)).text(), /<title>Script editor<\/title>/);
+  for (const path of ['/projects', '/projects/..', '/projects/%2e%2e', '/projects/a%2Fb', '/projects/a%0d%0ab', '/projects/a:b', '/projects//evil.example']) {
+    const other = await editor.send('GET', path);
+    assert.deepEqual([other.status, other.headers.location], [404, undefined], path);
+  }
+  assert.equal((await editor.send('POST', prefix)).status, 404);
+});
+
+test('a video that could not be opened opens once it is repaired', async (t) => {
+  const app = await openApp(t, ['one']);
+  const prefix = await app.prefixOf('one');
+  const path = join(app.root, 'one', 'plan.json');
+  const plan = await readFile(path, 'utf8');
+  await writeFile(path, '{');
+  assert.equal((await app.get(`${prefix}/`)).status, 404);
+  await writeFile(path, plan);
+  assert.equal((await app.get(`${prefix}/`)).status, 200);
+});
+
+test('the store is asked for the one local person each time', async (t) => {
+  const asked: unknown[][] = [];
+  const store: ProjectStore = {
+    list: async (...given) => (asked.push(['list', ...given]), []),
+    open: async (...given) => (asked.push(['open', ...given]), { folder: markerJob }),
+  };
+  const started = await startWebApp({ store, firstVideo: { sentence: '', commands: [] }, port: 0, voice: { elevenLabsApiKey: undefined, fetch: NO_NETWORK }, terminal: quiet, hasSay: false });
+  assert.ok(started.status === 'listening');
+  t.after(() => started.server.close('SIGTERM'));
+  await fetch(new URL('/api/projects', started.server.address));
+  assert.equal((await fetch(new URL('/projects/a%20b/api/script', started.server.address))).status, 200);
+  const principal = { workspaceId: 'local', actor: 'local' };
+  assert.deepEqual(asked, [['list', principal], ['open', principal, 'a b']]);
+});
+
+// ── Ending ───────────────────────────────────────────────────────────────────
+
+test('Ctrl-C stops a paid run in one of several videos and keeps its exit code and record', async (t) => {
+  const service = fakeElevenLabs(neverAnswers);
+  const app = await openApp(t, ['one', 'two'], { elevenLabsApiKey: FAKE_KEY, fetch: service.fetch, lastReplyWaitMs: 50 });
+  const [idle, editor] = [await app.open('one'), await app.open('two')];
+  const choice = { base_fingerprint: (await editor.view()).fingerprint, voice: 'voice123', model: 'eleven_multilingual_v2' };
+  const { digest } = JSON.parse((await editor.change('/api/voice/preview', choice)).text);
+  assert.equal((await editor.change('/api/voice/send', { ...choice, digest })).status, 200);
+  // The work of one video does not stop the other.
+  assert.equal((await editor.change('/api/save', saveBody(await editor.view(), { scn_01: 'No.' }))).status, 409);
+  assert.equal((await idle.change('/api/save', saveBody(await idle.view(), { scn_01: 'Yes.' }))).status, 200);
+  while (service.requests.length === 0) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.equal(await app.server.close('SIGINT'), 130);
+  assert.equal(service.requests.length, 1);
+  const cost = JSON.parse(await readFile(join(app.root, 'two', 'voice-cost.json'), 'utf8'));
+  assert.deepEqual([cost.outcome, cost.requests[0].outcome], ['interrupted', 'uncertain']);
+  await assert.rejects(idle.send('GET', '/'), /ECONNREFUSED/);
+});

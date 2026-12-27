@@ -1,0 +1,68 @@
+@font-face { font-family: 'Source Serif 4'; font-weight: 400; src: url('/app/fonts/source-serif-4-latin-400-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Source Serif 4'; font-weight: 600; src: url('/app/fonts/source-serif-4-latin-600-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Inter'; font-weight: 400; src: url('/fonts/Inter-Regular.otf') format('opentype'); }
+@font-face { font-family: 'Inter'; font-weight: 600; src: url('/fonts/Inter-SemiBold.otf') format('opentype'); }
+
+:root {
+  color-scheme: light;
+  --page: #fbf7ec;
+  --side: #f2e8d5;
+  --line: #c8b89a;
+  --quiet: #6b5f50;
+  --text: #1a1714;
+  --accent: #c8392f;
+  --serif: 'Source Serif 4', serif;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  display: grid;
+  grid-template: 'header header' 64px 'side main' 1fr / 200px minmax(0, 1fr);
+  background: var(--page);
+  color: var(--text);
+  font: 14px/1.4 Inter, sans-serif;
+  /* A folder name can be one long word. */
+  overflow-wrap: anywhere;
+}
+h1, h2, p { margin: 0; }
+:focus-visible { outline: 3px solid var(--text); outline-offset: 2px; }
+
+header { grid-area: header; display: flex; align-items: flex-start; gap: 16px; padding: 16px; }
+.brand { width: 176px; font: 600 20px/1.4 var(--serif); }
+.place { font-size: 18px; font-weight: 600; }
+.note { width: 240px; margin-left: auto; color: var(--quiet); font-size: 12px; }
+
+nav { grid-area: side; padding: 16px; background: var(--side); }
+.button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 44px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--page);
+  color: var(--text);
+  font-weight: 600;
+  text-decoration: none;
+}
+.button.primary { width: 200px; border-color: var(--accent); background: var(--accent); color: var(--page); }
+
+main { grid-area: main; padding: 32px; }
+main, .projects { display: grid; align-content: start; gap: 20px; grid-template-columns: minmax(0, 760px); }
+h1 { font: 400 36px/1.4 var(--serif); }
+.intro { color: var(--quiet); font-size: 17px; }
+
+.project { display: grid; gap: 16px; padding: 24px; border: 1px solid var(--line); border-radius: 8px; }
+.project h2 { font: 400 26px/1.4 var(--serif); }
+.quiet { color: var(--quiet); }
+code { display: block; padding: 12px; border-radius: 6px; background: var(--side); font: 13px/1.5 ui-monospace, monospace; }
+
+@media (max-width: 720px) {
+  body { grid-template: 'header' auto 'side' auto 'main' 1fr / minmax(0, 1fr); }
+  header { flex-wrap: wrap; min-height: 64px; gap: 4px 16px; }
+  .brand, .note { width: auto; }
+  main { padding: 24px 16px; }
+}

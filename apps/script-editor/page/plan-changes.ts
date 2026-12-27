@@ -34,3 +34,11 @@ export function changesInPlan(before: PlanWords, now: PlanWords): string[] {
   }
   return changes.length === 0 ? ['The scenes and their words are the same.'] : changes;
 }
+
+// For scenes with unsaved text whose words in the plan were changed by something else.
+export function otherWordsLines(sceneNames: string[]): string[] {
+  return [
+    ...sceneNames.map((name) => `${name} has other words in the plan than the ones you started from.`),
+    'Saving replaces them with yours. To compare, select the scene and open Narration.',
+  ];
+}

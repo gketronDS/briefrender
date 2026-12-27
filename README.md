@@ -238,6 +238,14 @@ npm run cli -- script <folder> [--port <n>]
 
 This prints the address of a page on your own computer. The page shows each scene with its slide, words, sources, audio and fact check. You can change the words, save, check, and remake the voice; a paid voice first shows its highest cost and is sent only after a second click. See [the script editor](docs/script-editor.md).
 
+## Open all your videos in a browser (optional)
+
+```
+npm run cli -- app [<videos folder>] [--port <n>]
+```
+
+This prints the address of a page on your own computer, by default `http://127.0.0.1:4181/`. It lists the videos in the folder, by default `briefrender-videos` in your home folder, and opens each one in the script editor. See [the web app](docs/web-app.md).
+
 ## Try new versions on your Mac (optional)
 
 ```
