@@ -138,6 +138,7 @@ function deliverySentences(counts: OutcomeCounts, defaultBranch: string): string
       `merged pull request has a merge commit that is not in ${defaultBranch}, or not known to be`,
       `merged pull requests have merge commits that are not in ${defaultBranch}, or not known to be`,
     ],
+    [counts.delivered_then_reverted, 'merged pull request was reverted later', 'merged pull requests were reverted later'],
     [counts.delivered_checks_failing, 'delivered pull request has checks that did not pass', 'delivered pull requests have checks that did not pass'],
     [counts.delivered_checks_pending, 'delivered pull request has checks without a final result', 'delivered pull requests have checks without a final result'],
     [counts.delivered_checks_unavailable, 'delivered pull request has checks that are not known', 'delivered pull requests have checks that are not known'],
