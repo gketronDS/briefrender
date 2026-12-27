@@ -9,7 +9,7 @@ import { MAX_FILES, MAX_FILE_BYTES, Refused, readDocument, refusingWith } from '
 import { printable } from './refusals.ts';
 import type { ProjectRefusal } from './refusals.ts';
 import { SOUND_MEDIA_TYPES } from './voice-media-type.ts';
-import { isSoundPath } from './voice-paths.ts';
+import { isSoundPath, isTimingPath } from './voice-paths.ts';
 
 // The voice and render commands read no larger one.
 const MAX_VOICE_BYTES = 1_000_000;
@@ -20,6 +20,7 @@ const VoiceSchema = z.object({
   scenes: z.array(z.object({
     file: z.string(),
     sha256: z.string().regex(/^[0-9a-f]{64}$/),
+    timing_file: z.string().optional(),
   })),
 });
 type VoiceEntry = z.output<typeof VoiceSchema>['scenes'][number];
@@ -37,6 +38,9 @@ export interface PreparedVoice {
   voiceSha256: string;
   // The files voice.json names, each once.
   files: LocalFile[];
+  // Paths of word times that are missing or damaged. The sound plays without them, so it is saved
+  // all the same; the caller names them to the person.
+  leftOut: string[];
 }
 
 export type PrepareVoiceResult = { status: 'ready'; prepared: PreparedVoice } | { status: 'refused'; refusal: ProjectRefusal };
@@ -54,13 +58,22 @@ function prepare({ voiceText, files }: VoiceInput): PreparedVoice {
   const filesByPath = new Map(files.map((file) => [file.path, file]));
   // By path, because two scenes may use one file.
   const chosen = new Map<string, LocalFile>();
+  const leftOut = new Set<string>();
   for (const entry of scenes) {
     chosen.set(entry.file, findSound(entry, filesByPath));
+    if (entry.timing_file !== undefined) {
+      const times = findTimes(entry.timing_file, filesByPath);
+      if (times === null) {
+        leftOut.add(entry.timing_file);
+      } else {
+        chosen.set(times.path, times);
+      }
+    }
   }
   if (chosen.size > MAX_FILES) {
     throw new Refused('too_many_files', `voice.json names ${chosen.size} files; at most ${MAX_FILES} can be saved.`);
   }
-  return { voiceText, voiceSha256: sha256Hex(voiceText), files: [...chosen.values()] };
+  return { voiceText, voiceSha256: sha256Hex(voiceText), files: [...chosen.values()], leftOut: [...leftOut] };
 }
 
 function parseText(voiceText: string): unknown {
@@ -93,6 +106,14 @@ function findSound({ file: path, sha256 }: VoiceEntry, filesByPath: ReadonlyMap<
     throw new Refused('invalid_document', `The file ${shownPath} is not a kind of sound that can be saved.`);
   }
   return withinSizeLimit(file);
+}
+
+function findTimes(path: string, filesByPath: ReadonlyMap<string, LocalFile>): LocalFile | null {
+  if (!isTimingPath(path)) {
+    throw new Refused('unsafe_file_path', `voice.json names the file ${printable(path)} for word times, which is not where the voice command keeps them.`);
+  }
+  const file = filesByPath.get(path);
+  return file?.mediaType === 'application/json' ? withinSizeLimit(file) : null;
 }
 
 function withinSizeLimit(file: LocalFile): LocalFile {

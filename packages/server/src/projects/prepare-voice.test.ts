@@ -10,7 +10,8 @@ import type { PreparedVoice } from './prepare-voice.ts';
 const localFile = (path: string, mediaType = 'audio/mpeg'): LocalFile => (
   { path, sourcePath: `job/${path}`, sha256: sha256Hex(path), sizeBytes: 3, mediaType });
 const SOUND = localFile('voice/elevenlabs/s1-0a.mp3');
-const PAID_ENTRY = voiceEntry('s1', SOUND, { driver: 'elevenlabs' });
+const TIMES = localFile('voice/elevenlabs/s1-0a.json', 'application/json');
+const PAID_ENTRY = voiceEntry('s1', SOUND, { driver: 'elevenlabs', timing_file: TIMES.path });
 
 function ready(voiceText: string, files: LocalFile[]): PreparedVoice {
   const result = prepareVoice({ voiceText, files });
@@ -18,7 +19,7 @@ function ready(voiceText: string, files: LocalFile[]): PreparedVoice {
   return result.prepared;
 }
 
-function refusal(voiceText: string, files: LocalFile[] = [SOUND]): string {
+function refusal(voiceText: string, files: LocalFile[] = [SOUND, TIMES]): string {
   const result = prepareVoice({ voiceText, files });
   return result.status === 'refused' ? `${result.refusal.code}: ${result.refusal.message}` : 'ready';
 }
@@ -26,18 +27,26 @@ function refusal(voiceText: string, files: LocalFile[] = [SOUND]): string {
 test('the text is kept as it was written, with the files it names', () => {
   const voiceText = `${voiceJsonText([PAID_ENTRY]).replaceAll('  ', '\t')}\n\n`;
   const unused = localFile('voice/s1.wav', 'audio/wav');
-  assert.deepEqual(ready(voiceText, [unused, SOUND]), { voiceText, voiceSha256: sha256Hex(voiceText), files: [SOUND] });
+  assert.deepEqual(ready(voiceText, [unused, SOUND, TIMES]), { voiceText, voiceSha256: sha256Hex(voiceText), files: [SOUND, TIMES], leftOut: [] });
 });
 
 test('a file that two scenes use is kept once', () => {
-  assert.deepEqual(ready(voiceJsonText([PAID_ENTRY, { ...PAID_ENTRY, scene_id: 's2' }]), [SOUND]).files, [SOUND]);
+  assert.deepEqual(ready(voiceJsonText([PAID_ENTRY, { ...PAID_ENTRY, scene_id: 's2' }]), [SOUND, TIMES]).files, [SOUND, TIMES]);
 });
 
 test('a recording outside voice/ is kept, and so is a paid clip in the folder itself', () => {
   const recording = localFile('recordings/Ann 1.WAV', 'audio/wav');
   const paid = localFile('paid-voice-s2-0b.mp3');
-  const entries = [voiceEntry('s1', recording), voiceEntry('s2', paid)];
-  assert.deepEqual(ready(voiceJsonText(entries), [recording, paid]).files, [recording, paid]);
+  const paidTimes = localFile('paid-voice-s2-0b.json', 'application/json');
+  const entries = [voiceEntry('s1', recording), voiceEntry('s2', paid, { timing_file: paidTimes.path })];
+  assert.deepEqual(ready(voiceJsonText(entries), [recording, paid, paidTimes]).files, [recording, paid, paidTimes]);
+});
+
+test('word times that are missing or damaged do not keep the paid sound from being saved', () => {
+  for (const files of [[SOUND], [SOUND, { ...TIMES, mediaType: 'application/octet-stream' }]]) {
+    const { files: kept, leftOut } = ready(voiceJsonText([PAID_ENTRY, { ...PAID_ENTRY, scene_id: 's2' }]), files);
+    assert.deepEqual([kept, leftOut], [[SOUND], [TIMES.path]]);
+  }
 });
 
 test('a path that could take the place of a document or leave the folder is refused', () => {
@@ -46,16 +55,17 @@ test('a path that could take the place of a document or leave the folder is refu
     refusal(voiceJsonText([voiceEntry('s1', plan)]), [plan]),
     'unsafe_file_path: voice.json names the sound file "plan.json", which is not the path of a sound file inside the folder.',
   );
+  assert.match(refusal(voiceJsonText([{ ...PAID_ENTRY, timing_file: plan.path }]), [SOUND, plan]), /^unsafe_file_path: .*"plan\.json" for word times/);
 });
 
 test('a sound file that is missing, changed or no sound is refused by name', () => {
   const text = voiceJsonText([PAID_ENTRY]);
-  assert.equal(refusal(text, []), 'file_missing: The file "voice/elevenlabs/s1-0a.mp3", which voice.json names, is missing.');
+  assert.equal(refusal(text, [TIMES]), 'file_missing: The file "voice/elevenlabs/s1-0a.mp3", which voice.json names, is missing.');
   assert.match(refusal(text, [{ ...SOUND, sha256: 'f'.repeat(64) }]), /^file_changed: The file "voice\/elevenlabs\/s1-0a\.mp3" is not the one voice\.json describes/);
   for (const mediaType of ['text/html', 'audio/ogg', 'application/json', 'application/octet-stream']) {
-    assert.match(refusal(text, [{ ...SOUND, mediaType }]), /^invalid_document: The file ".*" is not a kind of sound that can be saved\.$/);
+    assert.match(refusal(text, [{ ...SOUND, mediaType }, TIMES]), /^invalid_document: The file ".*" is not a kind of sound that can be saved\.$/);
   }
-  assert.match(refusal(text, [SOUND, SOUND]), /^invalid_document: The file ".*" is listed twice/);
+  assert.match(refusal(text, [SOUND, TIMES, SOUND]), /^invalid_document: The file ".*" is listed twice/);
   assert.match(refusal(text, [{ ...SOUND, sizeBytes: MAX_FILE_BYTES + 1 }]), /^too_large: The file/);
 });
 
