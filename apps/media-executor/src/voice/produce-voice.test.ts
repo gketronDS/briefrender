@@ -153,9 +153,15 @@ test('say without a voice name passes no -v', async () => {
 });
 
 test('a voice name outside the allowed characters is refused before anything runs', () => {
-  for (const voice of ['', 'a'.repeat(65), 'Alex;id', 'Alex\n', '../Alex', 'Zoë']) {
+  for (const voice of ['', 'a'.repeat(65), 'Alex;id', 'Alex\n', '../Alex', '-o', ' Alex', 'Ale\u202ex', '\u0301Alex', '声'.repeat(65)]) {
     const made = sayDriver(voice);
     assert.ok('issue' in made && made.issue.code === 'voice_name_invalid', voice);
+  }
+});
+
+test('a Mac voice with an accented name is accepted, in either way of writing the accent', () => {
+  for (const voice of ['Amélie', 'Ame\u0301lie', 'Zoë (Premium)', 'Tünde', '美佳']) {
+    assert.ok('driver' in sayDriver(voice), voice);
   }
 });
 

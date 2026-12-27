@@ -12,7 +12,9 @@ import type { VoiceClipResult, VoiceDriver, VoiceRequest } from './voice-driver.
 import { sayFailed, sayMissing, voiceFolderOutside, voiceNameInvalid } from './voice-issues.ts';
 import type { VoiceIssue } from './voice-issues.ts';
 
-const VOICE_NAME = /^[A-Za-z0-9 ()_-]{1,64}$/;
+// Letters of any language (Amélie), and marks, since a Mac may write é as e and an accent. The
+// name must start with a letter or digit: `say` would read a leading dash as an option.
+const VOICE_NAME = /^[\p{L}\p{N}][\p{L}\p{M}\p{N} ()_-]{0,63}$/u;
 // Writing to a file is faster than speaking aloud, and a clip may last 120 s at most.
 const SAY_TIMEOUT_MS = 180_000;
 

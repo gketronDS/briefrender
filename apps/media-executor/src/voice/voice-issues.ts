@@ -148,7 +148,7 @@ export function voiceFolderOutside(): VoiceIssue {
 }
 
 export function voiceNameInvalid(voice: string): VoiceIssue {
-  return wholeRunIssue('voice_name_invalid', `The voice name ${shorten(voice)} cannot be used; use 1 to 64 letters, digits, spaces, and ( ) _ or -.`);
+  return wholeRunIssue('voice_name_invalid', `The voice name ${shorten(voice)} cannot be used; use 1 to 64 letters, digits, spaces, and ( ) _ or -, starting with a letter or digit.`);
 }
 
 export function ffprobeMissing(): VoiceIssue {
