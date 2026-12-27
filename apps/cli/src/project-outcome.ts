@@ -22,12 +22,14 @@ export type EarlierSave =
 // what is known of the attempt before it too.
 export type FailedSave = (Refused | NotKnown) & { earlierSave: EarlierSave };
 
+export const EARLIER_TRY_NOT_KNOWN = 'If an earlier try ended without an answer, it is still not known whether that one was saved.';
+export const UNAVAILABLE = `The database cannot be reached, so nothing was saved now. ${EARLIER_TRY_NOT_KNOWN}`;
 const NOT_KNOWN = 'The database did not answer, so it is not known whether this was saved. Run the same command again; it cannot save twice.';
 
 export function reportOutcome<Value>(outcome: MutationOutcome<Value>): { status: 'committed'; value: Value; replayed: boolean } | Refused | NotKnown {
   switch (outcome.status) {
     case 'unavailable':
-      return refused('database_unavailable', 'Not saved: the database cannot be reached. Your folder is unchanged.');
+      return refused('database_unavailable', UNAVAILABLE);
     case 'unknown':
       return { status: 'unknown', message: NOT_KNOWN };
     default:

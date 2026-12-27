@@ -9,11 +9,11 @@ import { reportOutcome, withJobFolder } from './project-outcome.ts';
 const folder = await mkdtemp(join(tmpdir(), 'briefrender-outcome-'));
 after(() => rm(folder, { recursive: true, force: true }));
 
-test('only a committed request is called saved', () => {
+test('only a committed request is called saved, and a silent database is not called "not saved"', () => {
   assert.equal(reportOutcome({ status: 'committed', value: 1, replayed: false }).status, 'committed');
   const unavailable = reportOutcome({ status: 'unavailable' });
   assert.ok(unavailable.status === 'refused');
-  assert.match(unavailable.refusal.message, /^Not saved: /);
+  assert.equal(unavailable.refusal.message, 'The database cannot be reached, so nothing was saved now. If an earlier try ended without an answer, it is still not known whether that one was saved.');
   const unknown = reportOutcome({ status: 'unknown', mutationId: 'x' });
   assert.ok(unknown.status === 'unknown');
   assert.match(unknown.message, /it is not known whether this was saved/);

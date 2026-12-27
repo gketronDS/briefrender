@@ -13,7 +13,7 @@ import { readProjectLink } from './project-link.ts';
 import { listLines, versionLines } from './project-list.ts';
 import { openIntoFolder } from './project-open.ts';
 import { addOriginal } from './project-original.ts';
-import { EXIT_FAILED, EXIT_OK, notKeptLines, originalAdvice, printFailure, printLines, printUnsaved } from './project-output.ts';
+import { EXIT_FAILED, EXIT_OK, messageOf, notKeptLines, originalAdvice, printFailure, printLines, printNothingNow, printUnsaved, reasonOf } from './project-output.ts';
 import { refusalForError, refused } from './project-refusal.ts';
 import { saveFolder } from './project-save.ts';
 import { connectProjects, migrateProjects, readProjectSettings } from './project-services.ts';
@@ -84,7 +84,7 @@ async function runCreate(args: ArgumentsOf<'create'>, io: CliIo, services: Proje
   const { folder } = args;
   const result = await createFromFolder(services, LOCAL_PRINCIPAL, args);
   if (result.status !== 'created') {
-    return printUnsaved(io, result);
+    return printNothingNow(io, result);
   }
   const { version, alreadyAtVersion, notKept, linkProblem } = result;
   const made = alreadyAtVersion === null
@@ -137,7 +137,8 @@ async function runAddOriginal(folder: string, originalPath: string, io: CliIo, s
     printLines(io.stdout, [`The original ${quoted(result.fileName)} is kept with the project.`]);
     return EXIT_OK;
   }
-  const line = result.status === 'refused' ? `The original was not added: ${result.refusal.message}` : `About the original: ${result.message}`;
+  const isRefusal = result.status === 'refused' && result.refusal.code !== 'database_unavailable';
+  const line = isRefusal ? `The original was not added: ${reasonOf(result)}` : `About the original: ${messageOf(result)}`;
   printLines(io.stderr, [line]);
   return EXIT_FAILED;
 }

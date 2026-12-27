@@ -3,11 +3,13 @@ import { randomUUID } from 'node:crypto';
 import { rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { ConnectionLostError } from '../../../packages/server/src/db/database.ts';
 import { runCli } from '../src/cli.ts';
 import { runProjectCommand } from '../src/project-command.ts';
+import { UNAVAILABLE } from '../src/project-outcome.ts';
 import type { ConnectOptions } from '../src/project-services.ts';
 import { openCopy, useSavedJob } from '../src/testing/project-fixture.ts';
-import { changePlan, losingAnswers } from '../src/testing/project-jobs.ts';
+import { changePlan, losingAnswers, unreachable } from '../src/testing/project-jobs.ts';
 
 const job = useSavedJob();
 const settings = () => ({ BRIEFRENDER_DATABASE_URL: job.url, BRIEFRENDER_OBJECTS_FOLDER: join(job.scratch, 'store') });
@@ -34,7 +36,7 @@ test('create says what was made, and what is not kept', async () => {
   });
   const again = await run(['create', job.folder]);
   assert.deepEqual([again.exitCode, again.stdout], [1, '']);
-  assert.equal(again.stderr, 'Not saved: This folder already belongs to a saved project. To save its changes, use project save.\n');
+  assert.equal(again.stderr, 'Nothing was saved now: This folder already belongs to a saved project. To save its changes, use project save.\n');
   await rm(join(job.folder, 'project.json'));
   assert.match((await run(['create', job.folder, '--name', name])).stdout, /^This project already exists and is now at version 1: ID\. JOB is saved as its version 1\.\n/);
 });
@@ -77,6 +79,34 @@ test('an answer that is lost is called not known', async () => {
   });
   assert.match((await run(['save', job.folder])).stdout, /^Saved as version 2\.\n/);
   assert.match((await run(['status', job.folder])).stdout, /^Saved: JOB is version 2 of ".+" \(ID\)\.\n/);
+});
+
+// Every read after the first commit is lost, as when the server is stopped at that moment.
+const losingReads: ConnectOptions = {
+  wrapDatabase: (database) => ({ ...database, readSnapshot: async () => { throw new ConnectionLostError('The connection to the database was lost.', false); } }),
+};
+
+test('a save that is found is named, also when the database is lost right after', async () => {
+  await changePlan(job.folder, 'Second');
+  await run(['save', job.folder], { wrapDatabase: (database) => losingAnswers({ ...job.services, database }).database });
+  assert.deepEqual(await run(['save', job.folder], losingReads), {
+    exitCode: 1,
+    stdout: '',
+    stderr: 'The earlier save worked: it is version 2.\n'
+      + 'Changes made since then, if there are any, were not saved: The connection to the database was lost.\n',
+  });
+  // It is settled now, so only this try is spoken of.
+  assert.equal((await run(['save', job.folder], losingReads)).stderr, 'Not saved: The connection to the database was lost.\n');
+});
+
+test('a create that is repeated while the database is silent never says "not saved"', async () => {
+  const create = ['create', job.folder, '--name', randomUUID()];
+  await rm(join(job.folder, 'project.json'));
+  await run(create, { wrapDatabase: (database) => losingAnswers({ ...job.services, database }).database });
+  const silent: ConnectOptions = { wrapDatabase: (database) => unreachable({ ...job.services, database }).database };
+  assert.deepEqual(await run(create, silent), { exitCode: 1, stdout: '', stderr: `${UNAVAILABLE}\n` });
+  assert.match((await run(['save', job.folder], silent)).stderr, /^Nothing was saved now: This folder does not belong to .+\nIf an earlier try /);
+  assert.match((await run(create)).stdout, /^This project already exists/);
 });
 
 test('open says which version it wrote, and which is newest', async () => {

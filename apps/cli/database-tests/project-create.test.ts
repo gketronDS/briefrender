@@ -17,6 +17,7 @@ import { createFromFolder } from '../src/project-create.ts';
 import type { CreatedProject } from '../src/project-create.ts';
 import { prepareFolder } from '../src/project-folder.ts';
 import { readProjectLink } from '../src/project-link.ts';
+import { UNAVAILABLE } from '../src/project-outcome.ts';
 import { changePlan, losingAnswers, unreachable, writePptxJob } from '../src/testing/project-jobs.ts';
 
 let testDatabase: TestDatabase;
@@ -102,8 +103,6 @@ test('a lost answer is not known; the same command then finds the one project, a
 test('a database that cannot be reached leaves the folder as it was', async () => {
   const before = await readdir(folder);
   const result = await create({}, unreachable(sample.services));
-  assert.deepEqual(result, {
-    status: 'refused', refusal: { code: 'database_unavailable', message: 'Not saved: the database cannot be reached. Your folder is unchanged.' },
-  });
+  assert.deepEqual(result, { status: 'refused', refusal: { code: 'database_unavailable', message: UNAVAILABLE } });
   assert.deepEqual(await readdir(folder), before);
 });
