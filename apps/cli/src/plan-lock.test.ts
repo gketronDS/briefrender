@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import type { TestContext } from 'node:test';
 import { parseVideoPlan } from '../../../packages/contracts/src/video-plan.ts';
+import { planFingerprint } from '../../orchestrator/director/plan-fingerprint.ts';
 import { readInputDeck, readReferenceRun } from '../../orchestrator/director/testing/reference-runs.ts';
 import { withPlanLock } from './plan-lock.ts';
 
@@ -73,7 +74,7 @@ async function writeJob(): Promise<string[]> {
   const outlines = ['first', 'second'];
   for (const outline of outlines) {
     const ops = [{ op: 'replace', path: '/outline', value: outline }];
-    await writeFile(join(folder, `${outline}.json`), JSON.stringify({ base_revision: 0, ops }));
+    await writeFile(join(folder, `${outline}.json`), JSON.stringify({ base_revision: 0, base_fingerprint: planFingerprint(startPlan), ops }));
   }
   return outlines;
 }
