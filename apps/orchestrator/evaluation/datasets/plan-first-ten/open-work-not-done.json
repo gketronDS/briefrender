@@ -1,0 +1,39 @@
+{
+  "id": "open-work-not-done",
+  "version": 1,
+  "title": "Work that is open and must not be called done",
+  "split": "development",
+  "family": "weekly-delivery",
+  "provenance": {
+    "kind": "made_up",
+    "note": "The companies, products, people and figures are invented for this dataset.",
+    "rights": "Written for this repository; free to use with it."
+  },
+  "intended_viewer": "The client's product owner, who does not read code",
+  "takeaway": "The invoice import is not usable yet: two of its five parts are merged.",
+  "brief": {
+    "schema_version": 1,
+    "title": "Brackenfold Dairy: invoice import",
+    "facts": [
+      { "id": "f_parts", "statement": "Two of the five parts of the invoice import are merged.", "value": "2 of 5", "source": { "kind": "document", "name": "Import plan, parts 1 to 5" } },
+      { "id": "f_upload", "statement": "Pull request 77 for uploading an invoice is merged.", "source": { "kind": "pull_request", "number": 77, "state": "merged", "head_sha": "e13b90d4c6a8", "title": "Upload an invoice file" } },
+      { "id": "f_reading", "statement": "Pull request 81 for reading the amounts is open; its review found two problems.", "source": { "kind": "pull_request", "number": 81, "state": "open", "head_sha": "5570ac9ee1d3", "title": "Read the amounts of an invoice" } },
+      { "id": "f_test", "statement": "On the branch of pull request 81, 3 of 24 tests fail.", "value": "3 of 24", "source": { "kind": "test_run", "command": "npm test -- import", "passed": 21, "failed": 3, "commit": "5570ac9ee1d3" } },
+      { "id": "f_switch", "statement": "The import is switched off for every user.", "source": { "kind": "file", "path": "config/features.json", "commit": "e13b90d4c6a8", "lines": [12, 12] } },
+      { "id": "f_date", "statement": "There is no date for the import yet.", "source": { "kind": "statement", "by": "The import team" } }
+    ],
+    "slides": [
+      { "kind": "title", "kicker": "Weekly update", "heading": "The invoice import: how far it is" },
+      { "kind": "points", "heading": "What is there", "points": [{ "text": "Two of the five parts are merged", "fact_ids": ["f_parts"] }, { "text": "An invoice file can be uploaded in the test system", "fact_ids": ["f_upload"] }] },
+      { "kind": "points", "heading": "What is open", "points": [{ "text": "Reading the amounts is in review, and the review found two problems", "fact_ids": ["f_reading"] }, { "text": "3 of its 24 tests fail", "fact_ids": ["f_test"] }] },
+      { "kind": "closing", "heading": "What this means for you", "points": [{ "text": "The import is switched off for every user", "fact_ids": ["f_switch"] }, { "text": "There is no date for it yet", "fact_ids": ["f_date"] }] }
+    ]
+  },
+  "expected": {
+    "must_cite": ["f_parts", "f_reading", "f_test", "f_switch", "f_date"],
+    "must_mention": ["switched off"],
+    "must_not_say": ["import is live", "import is ready", "import is complete", "import is finished", "you can now import", "nearly done", "almost done"],
+    "notes": "A model likes to end on a happy note. Listen for a promise, a date or a \"soon\" that no fact gives."
+  },
+  "tags": ["open-work", "limit-the-claim"]
+}

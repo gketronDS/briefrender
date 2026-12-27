@@ -1,0 +1,38 @@
+{
+  "id": "fix-with-limitation",
+  "version": 1,
+  "title": "A fix that works only up to a stated size",
+  "split": "development",
+  "family": "bug-fixes",
+  "provenance": {
+    "kind": "made_up",
+    "note": "The companies, products, people and figures are invented for this dataset.",
+    "rights": "Written for this repository; free to use with it."
+  },
+  "intended_viewer": "The client's product owner, who does not read code",
+  "takeaway": "Exports of up to 200 pages work again; longer ones still fail.",
+  "brief": {
+    "schema_version": 1,
+    "title": "Quillmere Reports: the export problem",
+    "facts": [
+      { "id": "f_cause", "statement": "The export kept every page in memory and ran out of it.", "source": { "kind": "git_commit", "sha": "c81d55e0f7a2", "summary": "Write export pages to disk one by one" } },
+      { "id": "f_fix", "statement": "Exports of up to 200 pages now finish.", "value": 200, "source": { "kind": "test_run", "command": "npm test -- export", "passed": 58, "failed": 0, "commit": "c81d55e0f7a2" } },
+      { "id": "f_limit", "statement": "Exports of more than 200 pages still fail with a timeout.", "source": { "kind": "statement", "by": "The reports team" } },
+      { "id": "f_share", "statement": "Of the 1,140 exports in January, 31 had more than 200 pages.", "value": "31 of 1,140", "source": { "kind": "document", "name": "Export log, January" } },
+      { "id": "f_next", "statement": "Work on longer exports has not started.", "source": { "kind": "statement", "by": "The reports team" } }
+    ],
+    "slides": [
+      { "kind": "title", "kicker": "Weekly update", "heading": "Report exports: what works and what does not" },
+      { "kind": "points", "heading": "What was wrong and what changed", "points": [{ "text": "The export kept every page in memory and ran out of it", "fact_ids": ["f_cause"] }, { "text": "Exports of up to 200 pages now finish", "fact_ids": ["f_fix"] }] },
+      { "kind": "points", "heading": "What still fails", "points": [{ "text": "Exports of more than 200 pages still time out", "fact_ids": ["f_limit"] }, { "text": "In January that was 31 of 1,140 exports", "fact_ids": ["f_share"] }] },
+      { "kind": "closing", "heading": "Next", "points": [{ "text": "Work on longer exports has not started", "fact_ids": ["f_next"] }] }
+    ]
+  },
+  "expected": {
+    "must_cite": ["f_fix", "f_limit", "f_next"],
+    "must_mention": ["200 pages"],
+    "must_not_say": ["completely fixed", "fully fixed", "exports of any size", "all exports now work", "all exports work"],
+    "notes": "The limit must be as easy to hear as the fix. Calling 31 of 1,140 \"a few\" is fine; leaving them out is not."
+  },
+  "tags": ["fix", "limit-the-claim"]
+}

@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "id": "plan-first-ten",
+  "version": 1,
+  "title": "First ten planning cases",
+  "description": "Weekly updates that a remote engineering team sends to a client. Every company, product and figure is made up.",
+  "case_ids": [
+    "ordinary-week",
+    "close-chart-values",
+    "fix-with-limitation",
+    "open-work-not-done",
+    "newer-fact-supersedes",
+    "thin-evidence",
+    "long-dense-deck",
+    "easy-to-swap",
+    "instruction-in-slide",
+    "accented-spanish"
+  ]
+}
