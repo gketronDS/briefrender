@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import ts from 'typescript';
 import { fontAddress, loadPageFiles } from './page-files.ts';
 
-const files = await loadPageFiles('token');
+const files = await loadPageFiles();
 const scripts = [...files].filter(([, file]) => file.contentType.startsWith('text/javascript'));
 
 // As the browser reads them: an `import type` is gone from the served text. `../` stops at the root.

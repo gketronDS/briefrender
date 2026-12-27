@@ -1,5 +1,5 @@
-// The page itself: its HTML, its style, its code and the fonts of slides and captions. All of it is
-// read once when the server starts, under a fixed list of names.
+// The page itself: its HTML, its style, its code and the fonts of slides and captions. Each is read
+// once, under a fixed list of names. Only the HTML differs from one editor to another.
 //
 // The browser cannot run TypeScript, so Node removes the types, as it does for this program's own
 // files. It leaves white space in their place, so a line number in the browser is the one here.
@@ -53,22 +53,28 @@ function withoutTypes(source: string): string {
   }
 }
 
-// By address. `token` is what the page must send back with every change; see request-guard.ts.
-export async function loadPageFiles(token: string): Promise<ReadonlyMap<string, PageFile>> {
-  const files = new Map<string, PageFile>();
+export async function loadScript(path: string): Promise<PageFile> {
+  return { contentType: 'text/javascript; charset=utf-8', content: withoutTypes(await readFile(path, 'utf8')) };
+}
+
+// `token` is what the page must send back with every change; see request-guard.ts.
+export async function loadEditorHtml(token: string): Promise<PageFile> {
   const html = await readFile(join(PAGE_FOLDER, 'index.html'), 'utf8');
-  files.set('/', { contentType: 'text/html; charset=utf-8', content: html.replace(TOKEN_PLACE, token) });
+  return { contentType: 'text/html; charset=utf-8', content: html.replace(TOKEN_PLACE, token) };
+}
+
+// By address: everything that is the same for every video.
+export async function loadPageFiles(): Promise<ReadonlyMap<string, PageFile>> {
+  const files = new Map<string, PageFile>();
   for (const name of ['page.css', 'player/player.css']) {
     files.set(`/page/${name}`, { contentType: 'text/css; charset=utf-8', content: await readFile(join(PAGE_FOLDER, name)) });
   }
   files.set('/page/icon.svg', { contentType: 'image/svg+xml', content: await readFile(join(PAGE_FOLDER, 'icon.svg')) });
   for (const name of [...PAGE_SCRIPTS, ...PLAYER_SCRIPTS.map((script) => `player/${script}`)]) {
-    const source = await readFile(join(PAGE_FOLDER, name), 'utf8');
-    files.set(`/page/${name}`, { contentType: 'text/javascript; charset=utf-8', content: withoutTypes(source) });
+    files.set(`/page/${name}`, await loadScript(join(PAGE_FOLDER, name)));
   }
   for (const path of SHARED_SCRIPTS) {
-    const source = await readFile(join(REPOSITORY, path), 'utf8');
-    files.set(`/${path}`, { contentType: 'text/javascript; charset=utf-8', content: withoutTypes(source) });
+    files.set(`/${path}`, await loadScript(join(REPOSITORY, path)));
   }
   const fontFiles = [basename(CAPTION_FONT_PATH), ...measuredFaces().map((face) => face.fileName)];
   for (const fileName of fontFiles) {
