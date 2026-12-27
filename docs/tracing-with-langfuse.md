@@ -18,15 +18,30 @@ Turned off means that no Langfuse library is loaded, no connection is made and t
 
 ## What is recorded
 
-For each model request: the stage, its label (an element or scene id such as `el_1_2` or `scn_02`), which gateway answered (`anthropic` or `free-stand-in`), the model, the output token limit, the tokens used, the cost in dollars, whether the reply came from the cache, whether it worked, the error code if it did not, and the start and end times. Element ids are sent as labels even when the text is not, so if you write a `deck.json` by hand, do not put words you want to keep private in its ids.
+For each model request: the stage, its label (an element or scene id such as `el_1_2` or `scn_02`), which gateway answered (`anthropic` or `free-stand-in`), the id and version of the prompt it used (such as `plan.outline`, `1.0.0`), the model, the output token limit, the tokens used, the cost in dollars, whether the reply came from the cache, whether it worked, the error code if it did not, and the start and end times. Element ids are sent as labels even when the text is not, so if you write a `deck.json` by hand, do not put words you want to keep private in its ids.
 
-For each step: its name, its times, the error code if it failed, and LangGraph's own labels for the step. Each record also names the program (`briefrender`) and the tracing libraries with their versions.
+For each step: its name, its times, the error code if it failed, LangGraph's own labels for the step, and what it did, in numbers:
+
+| Step | Numbers |
+| --- | --- |
+| annotate | `units`, `elements`, `annotated_elements` (those that got evidence or an analysis), `featurable_elements` |
+| outline | `scenes`, `dropped_units`, `featured_elements`, `requested_scenes` (how many the model asked for, before the rules changed the list) |
+| narrate | `scenes`, `words`, `cited_evidence_spans`, `retried_scenes`, `scenes_with_dropped_citations` (those that still cited unknown evidence after the retry) |
+| assemble | `scenes`, `total_duration_seconds`, `notes` |
+
+They are metadata of the step in Langfuse, so you can filter by them. A step that failed or was interrupted has none.
+
+On every record of a run: the environment, `stand-in` or `paid`, and a session id, which groups the runs of one output folder. The id is random and says nothing about the deck, the folder or you. The first recorded run writes it to `trace-session.json` in the output folder; a run that is not recorded writes no such file. Delete the file to start a new session. If it is damaged, is a link or cannot be written, the run goes on with an id of its own.
+
+Each record also names the program (`briefrender`) and the tracing libraries with their versions.
 
 A reply from the cache is shown with the tokens it used when it was first fetched, and a cost of 0. `--preview` sends nothing and is not recorded.
 
 ## What is not recorded
 
 - The deck, the plan, the prompts and the replies, unless you set `BRIEFRENDER_TRACE_CONTENT=1`.
+- What a step read or produced, whatever the settings. Its numbers are the only thing recorded about it.
+- The name or path of the output folder.
 - Error messages. Only the code is sent, because a message can quote the deck.
 - Your model provider's key.
 
