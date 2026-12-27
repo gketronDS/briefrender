@@ -39,9 +39,9 @@ export interface VideoExport {
   latestRun(): VideoRunView;
 }
 
-// Homebrew's plain ffmpeg has no drawtext, and it does not link ffmpeg-full into its own folder of
+// Homebrew's plain ffmpeg has no drawtext, and it does not link ffmpeg@6 into its own folder of
 // programs. The command's sentence says what is missing.
-const MAC_ADVICE = 'On a Mac with Homebrew: run "brew install ffmpeg-full", then export PATH="$(brew --prefix ffmpeg-full)/bin:$PATH" in the terminal, and start this program again there.';
+const MAC_ADVICE = 'On a Mac with Homebrew: run "brew install ffmpeg@6", then export PATH="$(brew --prefix ffmpeg@6)/bin:$PATH" in the terminal, and start this program again there.';
 const INSTALL_PROBLEMS: ReadonlySet<ExportFailureCode> = new Set(['ffmpeg_missing', 'ffprobe_missing', 'encoder_missing', 'filter_missing', 'ffmpeg_too_old']);
 
 export function installAdvice(code: ExportFailureCode, platform: NodeJS.Platform): string[] {

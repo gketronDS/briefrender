@@ -212,7 +212,7 @@ test('without FFmpeg, or without drawtext, the page says so and the earlier vide
     assert.match(run.lines[0] ?? '', sentence);
     assert.equal((await download(editor)).file?.isCurrent, true);
   }
-  assert.match(installAdvice('filter_missing', 'darwin').join(), /brew install ffmpeg-full/);
+  assert.match(installAdvice('filter_missing', 'darwin').join(), /brew install ffmpeg@6/);
   assert.deepEqual([installAdvice('filter_missing', 'linux'), installAdvice('ffmpeg_failed', 'darwin')], [[], []]);
 });
 

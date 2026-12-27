@@ -106,7 +106,7 @@ A run goes on when you close the page. Open the page again: the line in the head
 
 "Download" opens "Download your video" in the inspector. It is for the whole video.
 
-"Prepare MP4 download" runs the `render` command on the saved words: 1080p, captions in the picture, with sound when there is audio. It needs [FFmpeg](../README.md#render-a-video-pipeline-step-3a). Homebrew's plain `ffmpeg` has no `drawtext` filter; there you need `ffmpeg-full`, with its folder first on `PATH`. The page says so when something is missing.
+"Prepare MP4 download" runs the `render` command on the saved words: 1080p, captions in the picture, with sound when there is audio. It needs [FFmpeg](../README.md#render-a-video-pipeline-step-3a). Homebrew's plain `ffmpeg` has no `drawtext` filter; there you need `ffmpeg@6`, with its folder first on `PATH`. The page says so when something is missing.
 
 While it runs you can read, play and type, and also close the page. Save, Check and the voice wait. "Stop" ends it, and so does Ctrl-C in the terminal; neither leaves half a file.
 
