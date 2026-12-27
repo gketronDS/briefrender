@@ -42,6 +42,7 @@ test('a refusal is not billed as far as is known; a server error may be', async 
     [401, false, /HTTP 401 \(the key was not accepted/],
     [429, false, /HTTP 429 \(too many requests/],
     [418, false, /HTTP 418$/],
+    [408, true, /HTTP 408 \(the service stopped waiting/],
     [500, true, /HTTP 500$/],
     [307, true, /HTTP 307$/],
   ];

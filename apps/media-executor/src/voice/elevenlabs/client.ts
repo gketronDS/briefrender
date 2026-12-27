@@ -51,6 +51,12 @@ export function speechHttpRequest(request: SpeechRequest): { url: string; body: 
   return { url, body: JSON.stringify({ text: request.text, model_id: request.model }) };
 }
 
+// The service said no to the request itself. 408 is different: it stopped waiting halfway, and
+// what it had done by then is not known.
+function wasRefusedBeforeSpeaking(status: number): boolean {
+  return status >= 400 && status < 500 && status !== 408;
+}
+
 // The body of a refusal is not shown: it is text from the network, and could repeat the request.
 function refusalReason(status: number): string {
   const meanings: Record<number, string> = {
@@ -58,6 +64,7 @@ function refusalReason(status: number): string {
     402: 'the account must be paid up or upgraded first',
     403: 'the key may not be used for this',
     404: 'there is no such voice',
+    408: 'the service stopped waiting for the request',
     422: 'the voice, the model or the text was not accepted',
     429: 'too many requests, or no credits left',
   };
@@ -139,8 +146,7 @@ export function createSpeechClient(options: SpeechClientOptions): SendSpeech {
       if (response.status !== 200) {
         // The rest of the reply is not wanted; closing it frees the connection.
         await response.body?.cancel();
-        const refusedByService = response.status >= 400 && response.status < 500;
-        return failed(!refusedByService, refusalReason(response.status));
+        return failed(!wasRefusedBeforeSpeaking(response.status), refusalReason(response.status));
       }
       const text = await readBounded(response);
       return text === null ? failed(true, 'the reply was too large') : readReply(text);
