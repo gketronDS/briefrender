@@ -97,7 +97,8 @@ export interface SceneView {
   plannedSeconds: number | null;
   sources: SourcesView;
   audio: AudioView;
-  // Whether voice.json names a recording of the person's own for this scene, usable or not.
+  // Whether voice.json names a recording of the person's own for this scene, usable or not, or a
+  // voice run would take one that lies in the folder.
   usesRecording: boolean;
   // Newest first.
   takes: TakeView[];

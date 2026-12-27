@@ -28,7 +28,7 @@ import { NOT_CHECKED, sceneCheckView } from './scene-check.ts';
 import { sourceReader } from './scene-sources.ts';
 import type { SceneCheckView, SceneView, ScriptView, VoiceSetupView } from './script-types.ts';
 import { slideReader } from './slide-view.ts';
-import { canRecord, readPlanTakes } from './take-views.ts';
+import { canRecord, readPlanTakes, usesRecording } from './take-views.ts';
 
 export type VoiceSetup = Pick<VoiceSetupView, 'hasKey' | 'freeDrivers'>;
 
@@ -182,7 +182,7 @@ export async function readScriptView(folder: string, files: JobFileList, setup: 
       plannedSeconds: lengthOf(scene, undefined)?.seconds ?? null,
       sources: await sourcesOf(scene),
       audio: { ...audio.view, message: forPage(audio.view.message) },
-      usesRecording: entry?.driver === 'files',
+      usesRecording: await usesRecording(folder, scene, plan, entry),
       takes: await planTakes.takesOf(scene, entry, audio.clip !== undefined),
       canRecord: canRecord(scene, plan),
       check: check.viewOf(scene.id),

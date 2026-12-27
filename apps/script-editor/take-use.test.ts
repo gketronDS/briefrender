@@ -263,6 +263,28 @@ test('silence made after a take was used replaces it too, and the take is there 
   assert.equal(await trackStatus(folder), 'ready');
 });
 
+test('a recording that a voice run would still take can be taken off, also when voice.json does not name it', async (t) => {
+  const folder = await freshJob();
+  const editor = await openEditor(t, folder);
+  const canStop = async (): Promise<unknown[]> => (await editor.view()).scenes.map((scene) => scene.usesRecording);
+  await editor.record('scn_01', webm);
+  assert.deepEqual(await canStop(), [false, false, false]);
+  await use(editor, 'scn_01', 1);
+  await editor.change('/api/voice/free', { base_fingerprint: (await editor.view()).fingerprint, driver: 'silence' });
+  await finishRun(editor);
+  // Silence has replaced the entry, but the file still lies where the voice command looks for it.
+  assert.deepEqual(await canStop(), [true, false, false]);
+  const { scenes } = replyOf(await clear(editor, 'scn_01')).view;
+  assert.deepEqual([scenes[0].usesRecording, scenes[0].audio.state, scenes[0].takes.length], [false, 'silent', 1]);
+
+  // One that the person put there, and a folder that cannot be looked into.
+  await writeFile(join(folder, 'voice/scn_02.mp3'), mp3);
+  assert.deepEqual(await canStop(), [false, true, false]);
+  await rm(join(folder, 'voice'), { recursive: true });
+  await writeFile(join(folder, 'voice'), 'no folder');
+  assert.deepEqual(await canStop(), [false, false, false]);
+});
+
 test('while audio is made, or another command holds the voice lock, no recording is changed', async (t) => {
   const folder = await freshJob();
   const service = fakeElevenLabs(neverAnswers);

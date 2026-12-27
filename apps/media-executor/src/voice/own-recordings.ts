@@ -33,6 +33,15 @@ async function somethingIsAt(path: string): Promise<boolean> {
   }
 }
 
+// Whether the voice step would find a recording of this scene. Only for showing it: a place that
+// cannot be looked at counts as empty here, and whoever changes something there says what is wrong.
+// The id must be one that can name files.
+export async function hasOwnRecording(realJobFolder: string, sceneId: string): Promise<boolean> {
+  const places = CLIP_EXTENSIONS.map((extension) => join(realJobFolder, 'voice', `${sceneId}${extension}`));
+  const found = await Promise.all(places.map((place) => somethingIsAt(place).catch(() => false)));
+  return found.includes(true);
+}
+
 function cannotBeKept(file: string, reason: string): { problem: string } {
   return { problem: `Your recording ${file} ${reason}, so it could not be kept as a take and nothing was changed. Move it out of the voice folder, then try again.` };
 }
