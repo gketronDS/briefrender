@@ -40,8 +40,17 @@ function useSource(source: ChosenSource, title: string): void {
   suggestedTitle = title;
   showProblem(startProblem, null);
   showProblem(goalProblem, null);
-  // An entry of its own, so that the browser's Back leads to the first section.
-  history.pushState('goal', '');
+  openGoal(source);
+}
+
+// The second section has an entry of its own in the browser's history, so that Back leads to the
+// first one. Without an entry there is none yet, or the person has gone back from it.
+function openGoal(source: ChosenSource): void {
+  if (history.state === null) {
+    history.pushState('goal', '');
+  } else {
+    history.replaceState('goal', '');
+  }
   showGoal(source);
 }
 
@@ -59,6 +68,10 @@ async function useFile(file: File): Promise<void> {
 
 async function useSample(): Promise<void> {
   const reply = await readNewVideo();
+  // A second press, answered after the first one has led on.
+  if (sections.start.hidden) {
+    return;
+  }
   if (reply.ok) {
     useSource({ sourceName: reply.sample.sourceName, file: null }, reply.sample.title.slice(0, MAX_TITLE_LENGTH));
   } else {
@@ -67,12 +80,9 @@ async function useSample(): Promise<void> {
 }
 
 function changeSource(): void {
-  // With an entry of its own, Back leads to the first section; see useSource.
-  if (history.state === null) {
-    showStart();
-  } else {
-    history.back();
-  }
+  // Not history.back(): after a reload, or after Back during the work, that would leave the page.
+  history.replaceState(null, '');
+  showStart();
 }
 
 // ── 2. The outcome ───────────────────────────────────────────────────────────
@@ -94,8 +104,7 @@ async function sendChoices(source: ChosenSource): Promise<string | null> {
 
 function backToChoices(): void {
   if (chosen !== null) {
-    history.replaceState('goal', '');
-    showGoal(chosen);
+    openGoal(chosen);
   }
 }
 
@@ -177,10 +186,14 @@ function setUpControls(): void {
 async function openPage(): Promise<void> {
   setUpControls();
   listenForDrops();
+  // After a reload the entry is still the one of a later section, but the file is gone.
+  history.replaceState(null, '');
   const reply = await readNewVideo();
   if (!reply.ok) {
     showStart(reply.messages.join(' '));
   } else if (reply.making.state === 'running') {
+    // In case it fails: the page asks for the source again, but not for these words.
+    outcomeInput.value = reply.making.outcome;
     await followMaking({ toSource: changeSource, toChoices: null });
   } else if (reply.making.state === 'failed') {
     // Perhaps it failed while no tab was open.

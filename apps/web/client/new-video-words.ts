@@ -58,7 +58,7 @@ export function stepLines(making: ShownMaking): StepLine[] {
   const titles = making.state === 'ready' ? making.sceneTitles : [];
   const sceneCount = titles.length === 1 ? 'One scene' : `${titles.length} scenes`;
   const texts: Record<MakingStep, Record<StepState, string>> = {
-    source: { done: 'Source ready', now: 'Reading your source…', waiting: 'Source', failed: 'Your source could not be used' },
+    source: { done: 'Source ready', now: 'Reading your source…', waiting: 'Source', failed: 'Your source could not be read in' },
     // How many there are is known only when the words are there too.
     scenes: { done: titles.length === 0 ? 'Scenes arranged' : `${sceneCount} arranged`, now: 'Arranging the scenes…', waiting: 'Scenes', failed: 'The scenes could not be arranged' },
     words: { done: 'Narration and captions prepared', now: 'Preparing narration and captions…', waiting: 'Narration and captions', failed: 'Narration and captions could not be prepared' },

@@ -68,7 +68,7 @@ export async function followMaking(ways: WaysBack): Promise<void> {
       shown = '';
     } else if (reply.making.state === 'none') {
       isFollowing = false;
-      showStart('The app was ended and started again, so this video was not made. Choose the source again.');
+      showStart('The app was started again. If your video was finished before that, it is under “All projects”; if not, choose the source again.');
     } else {
       const now = JSON.stringify(reply.making);
       if (now !== shown) {

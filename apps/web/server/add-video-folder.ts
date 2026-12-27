@@ -22,7 +22,7 @@ function shortenedToBytes(text: string, maxBytes: number): string {
   return kept;
 }
 
-// A title as the name of one folder, on any system: it holds nothing that leads elsewhere, nothing
+// A title as the name of one folder, on macOS and Linux: it holds nothing that leads elsewhere, nothing
 // invisible, and does not begin with a dot, which would hide it.
 export function folderNameFor(title: string): string {
   const oneLine = title
