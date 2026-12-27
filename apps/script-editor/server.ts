@@ -131,7 +131,7 @@ function isRefusal(done: SavedWords | Refusal): done is Refusal {
   return done.ok === false;
 }
 
-function reportCrash(terminal: CliIo, error: unknown): void {
+export function reportCrash(terminal: CliIo, error: unknown): void {
   const detail = error instanceof Error ? (error.stack ?? error.message) : String(error);
   terminal.stderr.write(`${detail.split('\n').map(printableSentence).join('\n')}\n`);
 }
