@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { parseVideoPlan } from '../../../packages/contracts/src/video-plan.ts';
 import type { VideoPlan } from '../../../packages/contracts/src/video-plan.ts';
+import { planFingerprint } from '../../orchestrator/director/plan-fingerprint.ts';
 import { readInputDeck, readReferenceRun } from '../../orchestrator/director/testing/reference-runs.ts';
 import type { CliIo } from './cli.ts';
 import { EDIT_USAGE_LINE, parseEditArguments, runEditCommand } from './edit-command.ts';
@@ -81,16 +82,17 @@ test('an edit writes the new plan and prints one line per edited scene', async (
   const folder = await jobFolder({ base_revision: 0, ops: [NEW_TEXT, replace('/outline', 'Sales.'), replace('/scenes/scn_01/duration', 5)] });
   const run = await editFolder(folder);
   assert.equal(run.exitCode, 0, run.stderr);
+  const plan = await readPlan(folder);
   assert.deepEqual(run.stdout.split('\n'), [
     'Edited scn_01: duration',
     'Edited scn_02: narration/text',
     'Edited outline',
     `Plan ${startPlan.id}: revision 1, 25.8 s`,
+    `For the next edit: "base_revision": 1, "base_fingerprint": "${planFingerprint(plan)}"`,
     `Wrote ${join(folder, 'plan.json')}`,
     'Scene "scn_02": duration and camera moves still fit the earlier plan, because --reassemble was not used; set them in another edit.',
     '',
   ]);
-  const plan = await readPlan(folder);
   assert.equal(plan.revision, 1);
   assert.equal(plan.outline, 'Sales.');
   assert.equal(plan.scenes[1]?.narration.text, NEW_TEXT.value);
