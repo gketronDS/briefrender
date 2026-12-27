@@ -13,7 +13,7 @@ import { readProjectLink } from './project-link.ts';
 import { listLines, versionLines } from './project-list.ts';
 import { openIntoFolder } from './project-open.ts';
 import { addOriginal } from './project-original.ts';
-import { EXIT_FAILED, EXIT_OK, messageOf, notKeptLines, originalAdvice, printFailure, printLines, printNothingNow, printUnsaved, reasonOf } from './project-output.ts';
+import { EXIT_FAILED, EXIT_OK, messageOf, missingLines, notKeptLines, originalAdvice, printFailure, printLines, printNothingNow, printUnsaved, reasonOf, storedAgainLines } from './project-output.ts';
 import { refusalForError, refused } from './project-refusal.ts';
 import { saveFolder } from './project-save.ts';
 import { connectProjects, migrateProjects, readProjectSettings } from './project-services.ts';
@@ -86,11 +86,11 @@ async function runCreate(args: ArgumentsOf<'create'>, io: CliIo, services: Proje
   if (result.status !== 'created') {
     return printNothingNow(io, result);
   }
-  const { version, alreadyAtVersion, notKept, linkProblem } = result;
+  const { version, alreadyAtVersion, storedAgain, notKept, linkProblem } = result;
   const made = alreadyAtVersion === null
     ? `Created project ${version.projectId}.`
     : `This project already exists and is now at version ${alreadyAtVersion}: ${version.projectId}.`;
-  printLines(io.stdout, [`${made} ${folder} is saved as its version ${version.versionNumber}.`, ...notKeptLines(notKept, folder)]);
+  printLines(io.stdout, [`${made} ${folder} is saved as its version ${version.versionNumber}.`, ...storedAgainLines(storedAgain), ...notKeptLines(notKept, folder)]);
   printLines(io.stderr, linkProblem === null ? [] : [linkProblem]);
   return EXIT_OK;
 }
@@ -125,6 +125,7 @@ async function runSave({ folder, originalPath }: ArgumentsOf<'save'>, io: CliIo,
   } else {
     printLines(io.stdout, [`Nothing has changed since version ${result.versionNumber}, so there is nothing to save.`, ...newerLines(result)]);
   }
+  printLines(io.stdout, storedAgainLines(result.storedAgain));
   const exitCode = originalPath === null ? EXIT_OK : await runAddOriginal(folder, originalPath, io, services);
   const wasAdded = originalPath !== null && exitCode === EXIT_OK;
   printLines(io.stdout, notKeptLines(wasAdded ? { ...result.notKept, original: 'kept' } : result.notKept, folder));
@@ -162,8 +163,9 @@ async function runStatus({ folder }: ArgumentsOf<'status'>, io: CliIo, services:
   const { state } = result;
   const version = `version ${state.versionNumber} of ${quoted(state.projectName)} (${state.projectId})`;
   const haveChanged = state.changed.length === 1 ? 'has changed' : 'have changed';
-  const answer = state.changed.length === 0 ? `Saved: ${folder} is ${version}.` : `Not saved: ${state.changed.join(' and ')} ${haveChanged} since ${version}.`;
-  printLines(io.stdout, [answer, ...newerLines(state), ...notKeptLines(state.notKept, folder)]);
+  const saved = state.missingFiles.length === 0 ? 'Saved' : 'Saved, but not all of its pictures';
+  const answer = state.changed.length === 0 ? `${saved}: ${folder} is ${version}.` : `Not saved: ${state.changed.join(' and ')} ${haveChanged} since ${version}.`;
+  printLines(io.stdout, [answer, ...missingLines(state.missingFiles, folder, !state.changed.includes('deck.json')), ...newerLines(state), ...notKeptLines(state.notKept, folder)]);
   return EXIT_OK;
 }
 

@@ -13,7 +13,7 @@ import { folderProblem, withJobFolder } from './project-outcome.ts';
 import type { NotKnown } from './project-outcome.ts';
 import { refusalForError, refused } from './project-refusal.ts';
 import type { Refused } from './project-refusal.ts';
-import { readOriginalState } from './stored-files.ts';
+import { findMissingFiles, readOriginalState } from './stored-files.ts';
 import { whatIsNotKept } from './unstored-files.ts';
 import type { NotKept } from './unstored-files.ts';
 
@@ -25,6 +25,8 @@ export interface FolderState {
   headVersion: number;
   // The documents that differ from that version. Empty means that they are saved.
   changed: ('deck.json' | 'plan.json')[];
+  // Pictures of that version that are not in the objects folder.
+  missingFiles: string[];
   notKept: NotKept;
 }
 
@@ -137,5 +139,7 @@ export async function compareWithProject(services: ProjectServices, principal: P
   // Of the deck in the folder, which may come from another PowerPoint file than the saved one.
   const original = await readOriginalState(services, principal, projectId, job.deckJson);
   const notKept = await whatIsNotKept(folder, job, original);
-  return { status: 'compared', prepared, state: { projectId, projectName: project.name, versionNumber, headVersion: project.headVersion, changed, notKept } };
+  const missingFiles = await findMissingFiles(services.objects, project.files);
+  const { name: projectName, headVersion } = project;
+  return { status: 'compared', prepared, state: { projectId, projectName, versionNumber, headVersion, changed, missingFiles, notKept } };
 }

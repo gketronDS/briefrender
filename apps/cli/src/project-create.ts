@@ -2,6 +2,7 @@
 import { basename, resolve } from 'node:path';
 import type { Principal } from '../../../packages/server/src/ports.ts';
 import { createProject } from '../../../packages/server/src/projects/create-project.ts';
+import type { LocalFile } from '../../../packages/server/src/projects/deck-files.ts';
 import { openProject } from '../../../packages/server/src/projects/open-project.ts';
 import type { ProjectServices } from '../../../packages/server/src/projects/project-services.ts';
 import type { VersionRef } from '../../../packages/server/src/projects/version-ref.ts';
@@ -12,7 +13,7 @@ import { reportOutcome, withJobFolder } from './project-outcome.ts';
 import type { NotKnown } from './project-outcome.ts';
 import { refusalForError, refused } from './project-refusal.ts';
 import type { Refused } from './project-refusal.ts';
-import { readOriginalState } from './stored-files.ts';
+import { readOriginalState, storeMissingFiles } from './stored-files.ts';
 import { originalState, whatIsNotKept } from './unstored-files.ts';
 import type { NotKept, OriginalState } from './unstored-files.ts';
 
@@ -21,6 +22,8 @@ export interface CreatedProject {
   version: VersionRef;
   // Set when an earlier, equal request had already made the project: its newest version now.
   alreadyAtVersion: number | null;
+  // Pictures that had gone missing from the objects folder since then.
+  storedAgain: string[];
   notKept: NotKept;
   // Why project.json could not be written, or null. The project is saved all the same.
   linkProblem: string | null;
@@ -68,15 +71,33 @@ async function createFromLockedFolder(services: ProjectServices, principal: Prin
     return outcome;
   }
   const { projectId, versionNumber, versionId } = outcome.value;
+  // The version this folder really holds, also when the project has gone on since.
+  const linkProblem = await tryToLink(folder, { projectId, versionNumber, versionId, pending: null });
+  // A repeated request copies nothing, and stored files may have gone missing since.
+  const files = original === null ? prepared.files : [...prepared.files, original];
+  const storedAgain = outcome.replayed ? await storeEarlierFiles(services, principal, outcome.value, files) : [];
+  if ('status' in storedAgain) {
+    return storedAgain;
+  }
   const newest = outcome.replayed ? await readNewest(services, principal, projectId, job.deckJson) : null;
   return {
     status: 'created',
     version: outcome.value,
     alreadyAtVersion: outcome.replayed ? (newest?.headVersion ?? versionNumber) : null,
+    storedAgain,
     notKept: await whatIsNotKept(folder, job, newest?.original ?? originalState(job.deckJson, original !== null)),
-    // The version this folder really holds, also when the project has gone on since.
-    linkProblem: await tryToLink(folder, { projectId, versionNumber, versionId, pending: null }),
+    linkProblem,
   };
+}
+
+// The project exists already, so a refusal must say that first.
+async function storeEarlierFiles(services: ProjectServices, principal: Principal, version: VersionRef, files: LocalFile[]): Promise<string[] | Refused> {
+  try {
+    return await storeMissingFiles(services, principal, files);
+  } catch (error) {
+    const { code, message } = refusalForError(error).refusal;
+    return refused(code, `This project already exists, and this folder is version ${version.versionNumber} of it (${version.projectId}). ${message}`);
+  }
 }
 
 // The project is saved by now, so a failure here must not be told as a failed save.

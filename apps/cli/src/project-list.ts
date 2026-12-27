@@ -4,10 +4,10 @@ import type { Principal } from '../../../packages/server/src/ports.ts';
 import { listProjects, listVersions } from '../../../packages/server/src/projects/list-projects.ts';
 import type { ProjectSummary, VersionSummary } from '../../../packages/server/src/projects/list-projects.ts';
 import type { ProjectServices } from '../../../packages/server/src/projects/project-services.ts';
+import { shortList } from './project-output.ts';
 
 const LISTED_PROJECTS = 100;
 const LISTED_VERSIONS = 100;
-const SHOWN_PATHS = 5;
 
 // The project that changed last comes first.
 export async function listLines(services: ProjectServices, principal: Principal, limit = LISTED_PROJECTS): Promise<string[]> {
@@ -39,9 +39,7 @@ export async function versionLines(services: ProjectServices, principal: Princip
 }
 
 function versionLine({ number, createdAt, reason, changedPaths }: VersionSummary): string {
-  const shownPaths = changedPaths.slice(0, SHOWN_PATHS).map((path) => quoted(path)).join(', ');
-  const hiddenCount = changedPaths.length - SHOWN_PATHS;
-  const changes = hiddenCount > 0 ? `${shownPaths} and ${hiddenCount} more` : shownPaths;
+  const changes = shortList(changedPaths);
   return `version ${number}  ${timeText(createdAt)}  ${reason}${changes === '' ? '' : `: ${changes}`}`;
 }
 

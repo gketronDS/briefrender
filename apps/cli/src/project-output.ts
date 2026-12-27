@@ -1,4 +1,5 @@
 // The sentences of the `project` commands that more than one of them prints.
+import { quoted } from '../../../packages/contracts/src/printable-text.ts';
 import type { CliIo } from './cli.ts';
 import { EARLIER_TRY_NOT_KNOWN, UNAVAILABLE } from './project-outcome.ts';
 import type { FailedSave, NotKnown } from './project-outcome.ts';
@@ -7,6 +8,7 @@ import type { NotKept } from './unstored-files.ts';
 
 export const EXIT_OK = 0;
 export const EXIT_FAILED = 1;
+const SHOWN_PLACES = 5;
 
 export function printLines(stream: CliIo['stdout'], lines: readonly string[]): void {
   stream.write(lines.map((line) => `${line}\n`).join(''));
@@ -60,6 +62,28 @@ function laterChangesLine(failure: Refused | NotKnown): string {
 // Some refusals of the operations begin with "Not saved" themselves.
 export function reasonOf({ refusal }: Refused): string {
   return refusal.message === UNAVAILABLE ? 'the database cannot be reached.' : refusal.message.replace(/^Not saved: /, '');
+}
+
+// The first few places of a long list, such as "assets/a.png", "assets/b.png" and 7 more.
+export function shortList(places: readonly string[], shownCount = SHOWN_PLACES): string {
+  const shown = places.slice(0, shownCount).map((place) => quoted(place)).join(', ');
+  const hiddenCount = places.length - shownCount;
+  return hiddenCount > 0 ? `${shown} and ${hiddenCount} more` : shown;
+}
+
+export function storedAgainLines(paths: readonly string[]): string[] {
+  return paths.length === 0 ? [] : [`Missing from the objects folder, and now stored again from your folder: ${shortList(paths)}`];
+}
+
+// `canBeStoredAgain` is false for a folder whose own deck has changed: a save then stores the
+// pictures of the new deck.
+export function missingLines(paths: readonly string[], folder: string, canBeStoredAgain: boolean): string[] {
+  if (paths.length === 0) {
+    return [];
+  }
+  const missing = `Missing from the objects folder, so keep your folder: ${shortList(paths, paths.length)}`;
+  const advice = `If BRIEFRENDER_OBJECTS_FOLDER names the right folder, this stores them again: npm run cli -- project save ${shellWord(folder)}`;
+  return canBeStoredAgain ? [missing, advice] : [missing];
 }
 
 export function notKeptLines(notKept: NotKept, folder: string): string[] {

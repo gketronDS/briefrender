@@ -6,6 +6,7 @@ import { StatementRefusedError } from '../../../packages/server/src/db/database.
 import { LOCAL_PRINCIPAL, ObjectStoreError } from '../../../packages/server/src/ports.ts';
 import { listVersions } from '../../../packages/server/src/projects/list-projects.ts';
 import type { ProjectServices } from '../../../packages/server/src/projects/project-services.ts';
+import { createFromFolder } from '../src/project-create.ts';
 import { readProjectLink } from '../src/project-link.ts';
 import { saveFolder } from '../src/project-save.ts';
 import { folderState } from '../src/project-status.ts';
@@ -108,6 +109,26 @@ test('a save whose answer was lost is recovered, also after another change', asy
   await save(job.folder, losingAnswers(job.services));
   await changePlan(job.folder, 'Third');
   assert.equal(await savedNumber(job.folder), 3);
+});
+
+test('a missing picture that cannot be stored again makes no version, and is named', async () => {
+  await changePlan(job.folder, 'Second');
+  await rm(join(job.scratch, 'store'), { recursive: true });
+  const putFile = async () => { throw new ObjectStoreError('storage_failed', 'The file could not be copied (ENOSPC).'); };
+  const services = { ...job.services, objects: { ...job.services.objects, putFile } };
+  const result = await save(job.folder, services);
+  assert.ok(result.status === 'refused');
+  const message = 'The file "assets/markers-16x9.png" is missing from the objects folder and could not be stored again: The file could not be copied (ENOSPC).';
+  assert.deepEqual(result.refusal, { code: 'storage_failed', message });
+  assert.equal(await versionCount(), 1);
+
+  await rm(join(job.folder, 'project.json'));
+  await createFromFolder(job.services, LOCAL_PRINCIPAL, { folder: job.folder, name: null, originalPath: null });
+  await rm(join(job.scratch, 'store'), { recursive: true });
+  await rm(join(job.folder, 'project.json'));
+  const repeated = await createFromFolder(services, LOCAL_PRINCIPAL, { folder: job.folder, name: null, originalPath: null });
+  assert.ok(repeated.status === 'refused');
+  assert.match(repeated.refusal.message, /^This project already exists, and this folder is version 1 of it \(.+\)\. The file "assets/);
 });
 
 test('while a save is not settled, no other problem is reported as a failed save', async () => {

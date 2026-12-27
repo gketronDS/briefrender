@@ -109,6 +109,31 @@ test('a create that is repeated while the database is silent never says "not sav
   assert.match((await run(create)).stdout, /^This project already exists/);
 });
 
+test('status names the missing pictures, and save and create store them again', async () => {
+  const store = join(job.scratch, 'store');
+  const pictures = '"assets/markers-16x9.png", "assets/markers-4x3.png"';
+  await rm(store, { recursive: true });
+  const { exitCode, stdout } = await run(['status', job.folder]);
+  assert.equal(exitCode, 0);
+  assert.match(stdout, /^Saved, but not all of its pictures: JOB is version 1 /);
+  assert.ok(stdout.includes(`\nMissing from the objects folder, so keep your folder: ${pictures}\nIf BRIEFRENDER_OBJECTS_FOLDER names the right folder, this stores them again: npm run cli -- project save JOB\n`), stdout);
+
+  const storedAgain = `Missing from the objects folder, and now stored again from your folder: ${pictures}\n`;
+  assert.equal((await run(['save', job.folder])).stdout, `Nothing has changed since version 1, so there is nothing to save.\n${storedAgain}${ORIGINAL_ADVICE}`);
+  assert.match((await run(['status', job.folder])).stdout, /^Saved: /);
+
+  await rm(store, { recursive: true });
+  await changePlan(job.folder, 'Second');
+  assert.equal((await run(['save', job.folder])).stdout, `Saved as version 2.\n${storedAgain}${ORIGINAL_ADVICE}`);
+
+  const create = ['create', job.folder, '--name', randomUUID()];
+  await rm(join(job.folder, 'project.json'));
+  await run(create);
+  await rm(join(job.folder, 'project.json'));
+  await rm(store, { recursive: true });
+  assert.ok((await run(create)).stdout.includes(`is saved as its version 1.\n${storedAgain}`));
+});
+
 test('open says which version it wrote, and which is newest', async () => {
   await changePlan(job.folder, 'Second');
   await run(['save', job.folder]);
