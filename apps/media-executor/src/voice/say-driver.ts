@@ -1,12 +1,13 @@
 // The say driver: the `say` program of macOS, free and offline. The narration is untrusted
 // text, so it goes through a file and never onto the command line.
 import { randomBytes } from 'node:crypto';
-import { mkdtemp, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { lastErrorLine } from '../ffmpeg-tools.ts';
 import { makeJobSubfolder } from '../job-files.ts';
 import { runNativeProgram } from '../native-program.ts';
+import { generatedClipName } from './generated-clips.ts';
 import { refused } from './voice-driver.ts';
 import type { VoiceClipResult, VoiceDriver, VoiceRequest } from './voice-driver.ts';
 import { sayFailed, sayMissing, voiceFolderOutside, voiceNameInvalid } from './voice-issues.ts';
@@ -37,7 +38,6 @@ async function speak(request: VoiceRequest, voice: string | null, program: strin
   if (folder === 'outside') {
     return refused(voiceFolderOutside());
   }
-  const fileName = `${request.sceneId}.aiff`;
   // `say` chooses the file format from the extension, so the temporary name keeps .aiff.
   const partialPath = join(folder.path, `.${request.sceneId}.${randomBytes(6).toString('hex')}.aiff`);
   const workDir = await mkdtemp(join(tmpdir(), 'briefrender-voice-'));
@@ -56,6 +56,7 @@ async function speak(request: VoiceRequest, voice: string | null, program: strin
     if (!(await fileHasContent(partialPath))) {
       return refused(sayFailed(request.sceneId, 'it wrote no audio file'));
     }
+    const fileName = generatedClipName(request.sceneId, await readFile(partialPath), '.aiff');
     await rename(partialPath, join(folder.path, fileName));
     return { status: 'ready', file: `voice/say/${fileName}` };
   } finally {

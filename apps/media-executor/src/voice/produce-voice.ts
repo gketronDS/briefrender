@@ -7,6 +7,7 @@ import type { Scene, VideoPlan } from '../../../../packages/contracts/src/video-
 import { MAX_SCENES } from '../../../../packages/render/src/render-issues.ts';
 import { movesFitAudio } from '../../../../packages/render/src/scene-timing.ts';
 import { writeFileAtomically } from '../job-files.ts';
+import { removeUnusedClips } from './generated-clips.ts';
 import { measureClip } from './measure-clip.ts';
 import type { VoiceClipResult, VoiceDriver } from './voice-driver.ts';
 import { hasNarration, inspectClip, narrationSha256, readVoiceEntries, VOICE_FILE, voiceFileText } from './voice-file.ts';
@@ -91,11 +92,12 @@ async function keptEntry(before: VoiceEntry | undefined, scene: Scene, driver: V
   return { entry: before };
 }
 
-async function makeEntry(scene: Scene, driver: VoiceDriver, realJobFolder: string, ffprobe: string): Promise<{ entry: VoiceEntry } | { issue: VoiceIssue }> {
+async function makeEntry(scene: Scene, driver: VoiceDriver, realJobFolder: string, ffprobe: string, madeFiles: string[]): Promise<{ entry: VoiceEntry } | { issue: VoiceIssue }> {
   const produced = await askDriver(scene, driver, realJobFolder);
   if (produced.status === 'refused') {
     return { issue: produced.issue };
   }
+  madeFiles.push(produced.file);
   const inspected = await inspectClip(realJobFolder, scene.id, produced.file);
   if ('issue' in inspected) {
     return inspected;
@@ -130,10 +132,12 @@ export async function produceVoice(run: VoiceRun): Promise<VoiceRunResult> {
   const earlier = await earlierEntries(jobFolder);
   const entries: VoiceEntry[] = [];
   const found: VoiceIssue[] = [];
+  // Files made by this run, also for a scene that is refused afterwards.
+  const madeFiles: string[] = [];
   let keptCount = 0;
   for (const scene of narrated) {
     const kept = await keptEntry(earlier.get(scene.id), scene, driver, realJobFolder);
-    const result = kept ?? await makeEntry(scene, driver, realJobFolder, run.ffprobe ?? 'ffprobe');
+    const result = kept ?? (await makeEntry(scene, driver, realJobFolder, run.ffprobe ?? 'ffprobe', madeFiles));
     if ('issue' in result) {
       found.push(result.issue);
       // An issue of no one scene (a missing program) would only repeat for the others.
@@ -151,9 +155,13 @@ export async function produceVoice(run: VoiceRun): Promise<VoiceRunResult> {
       keptCount += 1;
     }
   }
+  const earlierFiles = [...earlier.values()].map((entry) => entry.file);
   if (found.length > 0) {
+    // The earlier voice.json stays, so its files do too.
+    await removeUnusedClips(realJobFolder, madeFiles, earlierFiles);
     return { status: 'refused', issues: found };
   }
   await writeFileAtomically(join(jobFolder, VOICE_FILE), voiceFileText(entries));
+  await removeUnusedClips(realJobFolder, earlierFiles, entries.map((entry) => entry.file));
   return { status: 'written', entries, madeCount: entries.length - keptCount, keptCount };
 }
