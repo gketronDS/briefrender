@@ -36,7 +36,7 @@ interface TestApp {
 async function openApp(t: TestContext, runCommand: RunCommand = (argv, io) => runCli(argv, io)): Promise<TestApp> {
   const root = join(await mkdtemp(join(scratch, 'home-')), 'briefrender-videos');
   const store = await createFolderProjects(root, { mayBeMissing: true });
-  const started = await startWebApp({ store, runCommand, port: 0, voice: { elevenLabsApiKey: undefined, fetch: NO_NETWORK }, terminal: quiet, hasSay: false });
+  const started = await startWebApp({ store, runCommand, port: 0, story: { env: {}, fetch: NO_NETWORK }, voice: { elevenLabsApiKey: undefined, fetch: NO_NETWORK }, terminal: quiet, hasSay: false });
   assert.ok(started.status === 'listening', JSON.stringify(started));
   const { server } = started;
   t.after(() => server.close('SIGTERM'));
