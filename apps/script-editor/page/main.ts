@@ -5,6 +5,7 @@ import { makeLeftoverText } from './leftover-text.ts';
 import { findElement, makeElement, showLines } from './make-element.ts';
 import { changesInPlan } from './plan-changes.ts';
 import { makePlayer } from './player/player.ts';
+import { takeInUseSentence } from './recording/face-sentences.ts';
 import { recordTakes } from './recording/record-takes.ts';
 import { makeTeleprompter } from './recording/teleprompter.ts';
 import { makeSceneList } from './scene-list.ts';
@@ -22,7 +23,7 @@ const conflict = findElement('conflict', HTMLElement);
 const leftoverText = makeLeftoverText(showButtons);
 const player = makePlayer();
 const teleprompter = makeTeleprompter(() => sceneList.toPractise());
-const sceneList = makeSceneList(showButtons, keepTextOfGoneScene, { openTeleprompter, useTake: putTakeInUse, stopUsingRecording });
+const sceneList = makeSceneList(showButtons, keepTextOfGoneScene, { openTeleprompter, useTake: putTakeInUse, stopUsingRecording, faceProblem: () => currentView?.presenter.problem ?? null });
 
 // The plan this page was loaded with or last saved. Its revision and fingerprint go back with a
 // save, so a plan that someone else changed is never written over unseen.
@@ -213,9 +214,13 @@ async function check(): Promise<void> {
 
 // ── Recordings ───────────────────────────────────────────────────────────────
 
-async function putTakeInUse(scene_id: string, take: number, accept_other_words: boolean): Promise<void> {
+async function putTakeInUse(scene_id: string, take: number, accept_other_words: boolean, show_face: boolean): Promise<void> {
   const base_fingerprint = currentView?.fingerprint ?? '';
-  await work('Putting the take in use…', async () => showReply(await useTake({ base_fingerprint, scene_id, take, accept_other_words }), () => `Take ${take} is the audio of its scene now.`));
+  await work('Putting the take in use…', async () => {
+    const reply = await useTake({ base_fingerprint, scene_id, take, accept_other_words, show_face });
+    const noteLines = reply.ok ? reply.notes : [];
+    return showReply(reply, (view) => takeInUseSentence(view, scene_id, take, noteLines));
+  });
 }
 
 async function stopUsingRecording(scene_id: string): Promise<void> {

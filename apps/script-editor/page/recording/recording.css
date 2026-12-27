@@ -189,3 +189,9 @@
   .prompter-stage:has(.face-preview:not([hidden])) .prompter-text { padding-right: 0.2em; }
   .prompter-stage:has(.face-preview:not([hidden])) .prompter-reading-line span:last-child { display: none; }
 }
+
+/* A take with a face, played. It is no mirror: this is how others see it. */
+.take-picture { display: block; width: 9rem; height: 9rem; object-fit: cover; margin-bottom: 0.3rem; border-radius: 0.3rem; background: var(--neutral-back); }
+.recorder-result .take-picture { margin-inline: auto; }
+.take-buttons { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.recorder progress { width: 10rem; accent-color: var(--accent); }

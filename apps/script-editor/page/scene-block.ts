@@ -281,7 +281,7 @@ export function makeSceneBlock(
       slidePlace.replaceChildren(makeSlidePicture(scene.slide, sceneNumber, scene.slideText));
       shownSlide = slideNow;
     }
-    const partsNow = JSON.stringify([scene.audio, scene.usesRecording, scene.takes, scene.canRecord, scene.sources, scene.check]);
+    const partsNow = JSON.stringify([scene.audio, scene.usesRecording, scene.takes, scene.canRecord, scene.face, actions.faceProblem(), scene.sources, scene.check]);
     if (partsNow !== shownParts) {
       const audioPart = makeAudioPart(scene.audio, sceneNumber);
       const isTakeListOpen = parts.querySelector<HTMLDetailsElement>('.take-list')?.open ?? false;
