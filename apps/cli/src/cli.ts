@@ -89,6 +89,17 @@ function isFileSystemError(error: unknown): error is NodeJS.ErrnoException {
   return hasCode && hasSyscall;
 }
 
+// Characters that show as blank space: all of Unicode's spaces, and the braille and Hangul
+// blanks, which are not counted as spaces.
+const BLANK_RUN = /[\s\u2800\u115f\u1160\u3164\uffa0]+/g;
+
+// A skip reason can quote the deck, for example a placeholder type. A deck could pad it with
+// spaces up to the terminal's width, so that the rest wraps and looks like a line of the
+// command's own; each run of spaces is therefore printed as one.
+function skipReasonLine(reason: string): string {
+  return `  ${printable(reason).replace(BLANK_RUN, ' ')}\n`;
+}
+
 function describeSlideImages(slideImages: SlideImagesResult): string {
   if (slideImages.status === 'rendered') {
     return `Slide images: rendered ${slideImages.images.length} at ${slideImages.widthPx}x${slideImages.heightPx}`;
@@ -167,8 +178,7 @@ export async function runCli(argv: string[], io: CliIo, planEnvironment?: PlanEn
     const shapeWord = leftOut.length === 1 ? 'shape' : 'shapes';
     io.stdout.write(`Skipped ${leftOut.length} ${shapeWord}:\n`);
     for (const shape of leftOut) {
-      // A skip reason can quote the deck, for example a placeholder type.
-      io.stdout.write(`  ${printable(shape.reason)}\n`);
+      io.stdout.write(skipReasonLine(shape.reason));
     }
   }
   return EXIT_OK;

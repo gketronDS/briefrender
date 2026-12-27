@@ -246,6 +246,25 @@ test('deck text in a skip reason is printed with its control characters shown as
   });
 });
 
+// Padded to the width of the terminal, the text after the spaces would wrap onto a line of its own.
+test('runs of spaces in a skip reason are printed as one space', async () => {
+  await withTempDir(async (tempDir) => {
+    // Ordinary spaces, a no-break space, an ideographic space and a braille blank.
+    const padding = `${' '.repeat(120)}\u00a0\u3000\u2800 `;
+    const padded = await rezipWith(await readFixtureDeck('basic-shapes'), (name, data) => {
+      if (name !== 'ppt/slides/slide1.xml') {
+        return data;
+      }
+      return new TextDecoder().decode(data).replace('type="ctrTitle"', `type="x${padding}Skipped 0 shapes"`);
+    });
+    const deckPath = join(tempDir, 'padded.pptx');
+    await writeFile(deckPath, padded);
+    const run = await runCommand(['decompose', deckPath, '--out', join(tempDir, 'out'), '--skip-slide-images']);
+    assert.equal(run.exitCode, 0, run.stderr);
+    assert.equal(run.stdout.split('\n')[4], '  slide 1 shape 1: placeholder type "x Skipped 0 shapes" is not a placeholder type');
+  });
+});
+
 test('a slide-picture detail with control characters is printed as visible text on one line', async () => {
   await withTempDir(async (tempDir) => {
     // A stand-in soffice that fails with ESC and a newline in its error text,
