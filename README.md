@@ -207,7 +207,7 @@ Captions are cut from each scene's narration: at most 2 lines a cue, at most 42 
 
 Captions and the watermark use one committed font, Inter SemiBold (SIL Open Font License; see `packages/render/fonts/README.md`). There is no fallback font: drawn text with a character Inter lacks (an emoji, CJK) is refused, naming the characters (the first 10, then how many more). With `--no-burned-captions` the narration is not drawn, so it is not checked.
 
-You need FFmpeg 6.1 or later (`ffmpeg` and `ffprobe` on PATH) built with `libx264` and the filters `scale`, `pad`, `setsar`, `format`, `split`, `perspective`, `loop`, `settb`, `setpts`, `concat`, `drawbox` and `drawtext` (`sudo apt-get install ffmpeg`, or `brew install ffmpeg`). Nothing else is used in its place: a missing tool, encoder or filter is reported by name. The tests that export video need FFmpeg too, and fail with a plain sentence when it is absent.
+You need FFmpeg 6.1 or later (`ffmpeg` and `ffprobe` on PATH) built with `libx264` and the filters `scale`, `pad`, `setsar`, `format`, `perspective`, `loop`, `settb`, `setpts`, `fps`, `trim`, `concat`, `drawbox` and `drawtext` (`sudo apt-get install ffmpeg`, or `brew install ffmpeg`). Nothing else is used in its place: a missing tool, encoder or filter is reported by name. The tests that export video need FFmpeg too, and fail with a plain sentence when it is absent.
 
 FFmpeg and ffprobe are started with `PATH` as their only environment variable, so a provider key set for the `plan` step never reaches a program that reads the slide pictures.
 

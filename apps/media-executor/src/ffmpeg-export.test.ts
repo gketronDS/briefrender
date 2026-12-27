@@ -76,6 +76,51 @@ test('exported frames show the markers where frameAt says, within 2 pixels', asy
   }
 });
 
+// One scene of 200 camera steps of 3 frames (a still, then a move to the next view), then a scene
+// of a single frame.
+function manyStepManifest(): RenderManifest {
+  const manifest = structuredClone(plainManifest);
+  const [first, second] = manifest.scenes;
+  assert.ok(first !== undefined && second !== undefined);
+  const views = [{ zoom: 1, x: 0, y: 0 }, { zoom: 2, x: 0.3, y: 0.2 }] as const;
+  first.frame_count = 600;
+  first.camera.segments = Array.from({ length: 200 }, (_, index) => {
+    const isStill = index % 2 === 0;
+    const from = views[Math.floor(index / 2) % 2] ?? views[0];
+    const next = views[Math.floor(index / 2 + 1) % 2] ?? views[0];
+    return { scene_start_frame: index * 3, scene_end_frame: index * 3 + 3, from: { ...from }, to: { ...(isStill ? from : next) } };
+  });
+  second.first_frame = 600;
+  second.frame_count = 1;
+  second.camera.segments = [{ scene_start_frame: 0, scene_end_frame: 1, from: { ...views[0] }, to: { ...views[0] } }];
+  manifest.scenes = [first, second];
+  manifest.total_frames = 601;
+  return manifest;
+}
+
+// Before the steps of a scene shared one filter, this took 2.0 GB. Linux keeps a process's
+// highest memory use in /proc/<pid>/status (VmHWM, in kB); elsewhere only the frames are checked.
+test('200 camera steps are drawn on the right frames without filling the memory', async () => {
+  const folder = await copyOfJob();
+  const manifest = manyStepManifest();
+  const peakFile = join(scratch, 'peak-memory.txt');
+  const recordPeak = `"$REAL" "$@" & child=$!; while kill -0 $child 2>/dev/null; do grep VmHWM /proc/$child/status > '${peakFile}.new' 2>/dev/null && mv '${peakFile}.new' '${peakFile}'; sleep 0.05; done; wait $child`;
+  await withFake(recordPeak, async (options) => {
+    const result = await exported(await exportVideo(request(folder, manifest), options));
+    const frames = await decodeGrayFrames(result.videoPath, SIZE.width, SIZE.height, 25);
+    for (const [frameNumber, gray] of frames) {
+      const view = frameAt(manifest, frameNumber);
+      const picture = { width: view.picture.width_px, height: view.picture.height_px };
+      const measured = markerEdgeError(gray, SIZE.width, SIZE.height, view, picture);
+      assert.ok(measured.markersMeasured >= 1 && measured.maxErrorPx <= 2, `frame ${frameNumber}: ${JSON.stringify(measured)}`);
+    }
+  });
+  if (process.platform === 'linux') {
+    const peakKilobytes = Number(/VmHWM:\s+(\d+)/.exec(await readFile(peakFile, 'utf8'))?.[1]);
+    assert.ok(peakKilobytes < 1_000_000, `FFmpeg used ${peakKilobytes} kB`);
+  }
+});
+
 // Mean absolute difference between two gray frames over x 25-75 %, y 80-95 % (the caption band).
 function bandDifference(a: Uint8Array, b: Uint8Array): number {
   let sum = 0;

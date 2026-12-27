@@ -4,7 +4,6 @@
 import { join } from 'node:path';
 import { escapeFilterPath } from './escape.ts';
 import type { CameraStep, Corners, FfmpegRunPlan, Overlay, SceneSteps } from './run-plan.ts';
-import type { Viewport } from '../../../contracts/src/render-manifest.ts';
 
 // A number as FFmpeg reads it. String() gives the shortest form that reads back exactly
 // (0.1, 1e-7); -0 becomes '0'. NaN or Infinity in a graph is a bug, so it throws.
@@ -18,91 +17,136 @@ export function formatNumber(value: number): string {
   return String(value);
 }
 
-// The graph's labels: c<scene>_<step> is a camera step's copy of the fitted picture,
-// w<scene>_<step> its frames.
-function cameraLabel(sceneIndex: number, stepIndex: number): string {
-  return `[c${sceneIndex}_${stepIndex}]`;
-}
-function stepLabel(sceneIndex: number, stepIndex: number): string {
-  return `[w${sceneIndex}_${stepIndex}]`;
+// The graph's label for a scene's finished frames.
+function sceneLabel(sceneIndex: number): string {
+  return `[s${sceneIndex}]`;
 }
 
-// Fit the picture onto the canvas once, then split it into one copy per camera step.
-function fitChain(scene: SceneSteps, sceneIndex: number, plan: FfmpegRunPlan): string {
+// Fit the picture onto the canvas once.
+function fitFilters(scene: SceneSteps, plan: FfmpegRunPlan): string {
   const fit = scene.fit;
   const scale = `scale=${fit.width}:${fit.height}:flags=bicubic`;
   const pad = `pad=${plan.width}:${plan.height}:${fit.x}:${fit.y}:color=${plan.canvasColor}`;
-  const labels = scene.steps.map((_, stepIndex) => cameraLabel(sceneIndex, stepIndex)).join('');
-  const split = scene.steps.length === 1 ? '' : `,split=${scene.steps.length}`;
-  return `[${sceneIndex}:v]${scale},${pad},setsar=1,format=yuv420p${split}${labels}`;
+  return `${scale},${pad},setsar=1,format=yuv420p`;
 }
 
-function cornerOptions(corners: { x0: string; y0: string; x1: string; y1: string; x2: string; y2: string; x3: string; y3: string }): string {
-  const { x0, y0, x1, y1, x2, y2, x3, y3 } = corners;
-  return `x0=${x0}:y0=${y0}:x1=${x1}:y1=${y1}:x2=${x2}:y2=${y2}:x3=${x3}:y3=${y3}`;
+// A scene's steps share one `perspective` filter. Each `perspective` keeps a table of 8 bytes
+// per pixel (17 MB at 1080p) for the whole run, so one per step took 2.4 GB at 100 steps and
+// 8.5 GB at 400 (measured). With one per scene, more steps take no more memory.
+//
+// A still step is drawn once and the drawing repeated, because drawing is the slow part (about
+// 33 ms a frame at 1080p). A moving step is drawn on every frame. So a step has two starting
+// points: its first drawing, and its first frame of the scene.
+interface PlacedStep {
+  step: CameraStep;
+  firstDrawing: number;
+  firstFrame: number;
 }
 
-// `loop` repeats the one picture frame; then every frame gets the 1/30 time base and its own
-// number as timestamp. Without settb the PNG's 1/25 time base made timestamps collide and
-// frames were lost (2,065 of 2,076, measured).
-function repeatFrames(frames: number): string {
-  return `loop=loop=${frames - 1}:size=1:start=0,settb=1/30,setpts=N`;
+interface PlacedScene {
+  steps: PlacedStep[];
+  drawingCount: number;
+  frameCount: number;
 }
 
-// A still step: the window is computed once (eval=init) on the single picture, then repeated.
-function stillStep(step: { frames: number; corners: Corners }): string {
-  const c = step.corners;
-  const corners = cornerOptions({
-    x0: formatNumber(c.x0),
-    y0: formatNumber(c.y0),
-    x1: formatNumber(c.x1),
-    y1: formatNumber(c.y1),
-    x2: formatNumber(c.x2),
-    y2: formatNumber(c.y2),
-    x3: formatNumber(c.x3),
-    y3: formatNumber(c.y3),
-  });
-  return `perspective=${corners}:sense=source:eval=init,${repeatFrames(step.frames)}`;
+function placeSteps(steps: CameraStep[]): PlacedScene {
+  const placed: PlacedStep[] = [];
+  let drawingCount = 0;
+  let frameCount = 0;
+  for (const step of steps) {
+    placed.push({ step, firstDrawing: drawingCount, firstFrame: frameCount });
+    drawingCount += step.kind === 'still' ? 1 : step.frames;
+    frameCount += step.frames;
+  }
+  return { steps: placed, drawingCount, frameCount };
 }
 
-// A field moving in a straight line: (from + delta * (in-1) / frames). `perspective` counts
-// frames from 1 (frame k is evaluated with in = k + 1, measured), hence (in-1). A field that
-// does not move is just its number. A negative delta is written '+-', which FFmpeg reads.
-function linearExpression(from: number, to: number, frames: number): string {
+// An FFmpeg expression that gives, for each drawing, the value of the step it belongs to.
+// `drawing` is the expression for the drawing's number, from 0. The steps are halved at each
+// `if`, because FFmpeg refuses an expression nested more than about 100 deep.
+function valueByStep(drawing: string, steps: PlacedStep[], valueOf: (placed: PlacedStep) => string): string {
+  const middle = Math.floor(steps.length / 2);
+  const middleStep = steps[middle];
+  if (middleStep === undefined) {
+    throw new Error('a scene must have at least one camera step');
+  }
+  if (steps.length === 1) {
+    return valueOf(middleStep);
+  }
+  const earlier = valueByStep(drawing, steps.slice(0, middle), valueOf);
+  const later = valueByStep(drawing, steps.slice(middle), valueOf);
+  return `if(lt(${drawing},${middleStep.firstDrawing}),${earlier},${later})`;
+}
+
+// The edges of the source window, each a number or an FFmpeg expression.
+interface WindowEdges {
+  left: string;
+  top: string;
+  right: string;
+  bottom: string;
+}
+
+function stillEdges(corners: Corners): WindowEdges {
+  return { left: formatNumber(corners.x0), top: formatNumber(corners.y0), right: formatNumber(corners.x3), bottom: formatNumber(corners.y3) };
+}
+
+// `perspective` counts its frames from 1 (the first is evaluated with in = 1, measured).
+const DRAWING_IN_PERSPECTIVE = 'in-1';
+
+// A field moving in a straight line: (from + delta * k / frames), where k counts drawings from
+// the step's first. A field that does not move is just its number. A negative delta is written
+// '+-', which FFmpeg reads.
+function linearExpression(from: number, to: number, frames: number, firstDrawing: number): string {
   const delta = to - from;
   if (delta === 0) {
     return formatNumber(from);
   }
-  return `(${formatNumber(from)}+${formatNumber(delta)}*(in-1)/${frames})`;
+  return `(${formatNumber(from)}+${formatNumber(delta)}*(in-${firstDrawing + 1})/${frames})`;
 }
 
-// A moving step: the picture is repeated first, then the window is computed on every frame.
-// The corner arithmetic is stillCorners' (lower.ts), written as an FFmpeg expression.
-function moveStep(step: { frames: number; from: Viewport; to: Viewport }, plan: FfmpegRunPlan): string {
-  const zoom = linearExpression(step.from.zoom, step.to.zoom, step.frames);
-  const x = linearExpression(step.from.x, step.to.x, step.frames);
-  const y = linearExpression(step.from.y, step.to.y, step.frames);
+// The arithmetic is stillCorners' (lower.ts), written as an FFmpeg expression.
+function moveEdges(step: Extract<CameraStep, { kind: 'move' }>, firstDrawing: number, plan: FfmpegRunPlan): WindowEdges {
+  const zoom = linearExpression(step.from.zoom, step.to.zoom, step.frames, firstDrawing);
+  const x = linearExpression(step.from.x, step.to.x, step.frames, firstDrawing);
+  const y = linearExpression(step.from.y, step.to.y, step.frames, firstDrawing);
   const left = `(${x}*${plan.width}-(1-1/${zoom})/2)`;
   const top = `(${y}*${plan.height}-(1-1/${zoom})/2)`;
-  const right = `(${left}+${plan.width}/${zoom})`;
-  const bottom = `(${top}+${plan.height}/${zoom})`;
-  // Quoted so the option parser takes each expression whole.
-  const corners = cornerOptions({
-    x0: `'${left}'`,
-    y0: `'${top}'`,
-    x1: `'${right}'`,
-    y1: `'${top}'`,
-    x2: `'${left}'`,
-    y2: `'${bottom}'`,
-    x3: `'${right}'`,
-    y3: `'${bottom}'`,
-  });
-  return `${repeatFrames(step.frames)},perspective=${corners}:sense=source:eval=frame`;
+  return { left, top, right: `(${left}+${plan.width}/${zoom})`, bottom: `(${top}+${plan.height}/${zoom})` };
 }
 
-function stepChain(step: CameraStep, sceneIndex: number, stepIndex: number, plan: FfmpegRunPlan): string {
-  const body = step.kind === 'still' ? stillStep(step) : moveStep(step, plan);
-  return `${cameraLabel(sceneIndex, stepIndex)}${body}${stepLabel(sceneIndex, stepIndex)}`;
+function stepEdges(placed: PlacedStep, plan: FfmpegRunPlan): WindowEdges {
+  const step = placed.step;
+  return step.kind === 'still' ? stillEdges(step.corners) : moveEdges(step, placed.firstDrawing, plan);
+}
+
+function cameraFilter(steps: PlacedStep[], plan: FfmpegRunPlan): string {
+  // Quoted so the option parser takes each expression whole.
+  const edge = (name: keyof WindowEdges): string => `'${valueByStep(DRAWING_IN_PERSPECTIVE, steps, (placed) => stepEdges(placed, plan)[name])}'`;
+  const left = edge('left');
+  const top = edge('top');
+  const right = edge('right');
+  const bottom = edge('bottom');
+  const corners = `x0=${left}:y0=${top}:x1=${right}:y1=${top}:x2=${left}:y2=${bottom}:x3=${right}:y3=${bottom}`;
+  return `perspective=${corners}:sense=source:eval=frame`;
+}
+
+// Turns the drawings into the scene's frames. Each drawing gets the number of the frame it first
+// shows as its timestamp (in 1/30 s), and `fps` repeats a drawing until the next one's timestamp.
+// One drawing more than needed is stamped with the scene's end, so the last still is repeated up
+// to there; `trim` then cuts that extra one off.
+function timingFilters(scene: PlacedScene): string {
+  const framesAhead = valueByStep('N', scene.steps, (placed) => String(placed.firstFrame - placed.firstDrawing));
+  const isExtraDrawing = `eq(N,${scene.drawingCount})`;
+  const timestamp = `if(${isExtraDrawing},${scene.frameCount},N+${framesAhead})`;
+  return `settb=1/30,setpts='${timestamp}',fps=30,trim=end_frame=${scene.frameCount}`;
+}
+
+function sceneChain(scene: SceneSteps, sceneIndex: number, plan: FfmpegRunPlan): string {
+  const placed = placeSteps(scene.steps);
+  // `loop` gives the picture itself and then `loop` repeats: one per drawing, and the extra one.
+  const repeatPicture = `loop=loop=${placed.drawingCount}:size=1:start=0`;
+  const filters = [fitFilters(scene, plan), repeatPicture, cameraFilter(placed.steps, plan), timingFilters(placed)];
+  return `[${sceneIndex}:v]${filters.join(',')}${sceneLabel(sceneIndex)}`;
 }
 
 // Frames of the whole video, inclusive; `n` is the frame number after concat.
@@ -127,16 +171,11 @@ function overlayFilter(overlay: Overlay, fontPath: string, textDir: string): str
 }
 
 export function buildFilterGraph(plan: FfmpegRunPlan, fontPath: string, textDir: string): string {
-  const parts: string[] = [];
-  const joinedLabels: string[] = [];
-  plan.scenes.forEach((scene, sceneIndex) => {
-    parts.push(fitChain(scene, sceneIndex, plan));
-    scene.steps.forEach((step, stepIndex) => {
-      parts.push(stepChain(step, sceneIndex, stepIndex, plan));
-      joinedLabels.push(stepLabel(sceneIndex, stepIndex));
-    });
-  });
-  const concat = `${joinedLabels.join('')}concat=n=${joinedLabels.length}:v=1:a=0`;
+  const parts = plan.scenes.map((scene, sceneIndex) => sceneChain(scene, sceneIndex, plan));
+  const joinedLabels = plan.scenes.map((_, sceneIndex) => sceneLabel(sceneIndex));
+  // The joined frames are numbered again: `concat` works a scene's length out from its frames'
+  // timestamps, which gives 0 for a scene of one frame.
+  const concat = `${joinedLabels.join('')}concat=n=${joinedLabels.length}:v=1:a=0,settb=1/30,setpts=N`;
   const overlays = plan.overlays.map((overlay) => overlayFilter(overlay, fontPath, textDir));
   const tail = [concat, ...overlays].join(',');
   parts.push(`${tail}[video]`);

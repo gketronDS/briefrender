@@ -31,17 +31,19 @@ function oneStillScene(): RenderManifest {
 test('a one-scene still plan gives exactly this graph', () => {
   const plan = lowerManifest(oneStillScene(), OUTPUT_SIZES['720p']);
   const expected =
-    '[0:v]scale=1280:720:flags=bicubic,pad=1280:720:0:0:color=0x1a1a2e,setsar=1,format=yuv420p[c0_0];' +
-    '[c0_0]perspective=x0=0:y0=0:x1=1280:y1=0:x2=0:y2=720:x3=1280:y3=720:sense=source:eval=init,loop=loop=29:size=1:start=0,settb=1/30,setpts=N[w0_0];' +
-    '[w0_0]concat=n=1:v=1:a=0[video]';
+    '[0:v]scale=1280:720:flags=bicubic,pad=1280:720:0:0:color=0x1a1a2e,setsar=1,format=yuv420p,loop=loop=1:size=1:start=0,' +
+    "perspective=x0='0':y0='0':x1='1280':y1='0':x2='0':y2='720':x3='1280':y3='720':sense=source:eval=frame," +
+    "settb=1/30,setpts='if(eq(N,1),30,N+0)',fps=30,trim=end_frame=30[s0];" +
+    '[s0]concat=n=1:v=1:a=0,settb=1/30,setpts=N[video]';
   assert.equal(buildFilterGraph(plan, '/f.otf', '/t'), expected);
 });
 
-test('a move loops before the perspective and evaluates per frame', () => {
+test('a still is drawn once and a move on every frame, by one camera filter', () => {
   const graph = buildFilterGraph(lowerManifest(sampleRenderManifest(), OUTPUT_SIZES['720p']), '/f.otf', '/t');
-  assert.ok(graph.includes("[c0_1]loop=loop=29:size=1:start=0,settb=1/30,setpts=N,perspective=x0='((0+0.25*(in-1)/30)*1280-(1-1/(1+1*(in-1)/30))/2)'"), graph);
-  assert.ok(graph.includes(':sense=source:eval=frame[w0_1]'));
-  assert.ok(graph.includes('[0:v]scale=1280:720:flags=bicubic,pad=1280:720:0:0:color=0x1a1a2e,setsar=1,format=yuv420p,split=2[c0_0][c0_1]'));
+  // Scene 1 is a still of 30 frames (drawing 0) and a move of 30 (drawings 1 to 30).
+  assert.ok(graph.includes("loop=loop=31:size=1:start=0,perspective=x0='if(lt(in-1,1),0,((0+0.25*(in-2)/30)*1280-(1-1/(1+1*(in-2)/30))/2))'"), graph);
+  // Drawing 1 is frame 30; the extra drawing 31 marks the scene's end, frame 60.
+  assert.ok(graph.includes("setpts='if(eq(N,31),60,N+if(lt(N,1),0,29))',fps=30,trim=end_frame=60[s0]"), graph);
   assert.ok(graph.includes("drawbox=x=479:y=620:w=321:h=64:color=0x000000@0.75:t=fill:enable='between(n,0,44)'"), graph);
   assert.ok(graph.includes(String.raw`drawtext=fontfile=\'/f.otf\':textfile=\'/t/cue-0001-1.txt\':expansion=none:fontsize=32:fontcolor=0xffffff@1:x=640-text_w/2:y=664:y_align=baseline:enable='between(n,0,44)'`), graph);
 });
@@ -156,6 +158,16 @@ function sixtySceneManifest(): RenderManifest {
   }));
   return manifest;
 }
+
+// Each `perspective` filter holds 17 MB at 1080p for the whole run, so its number must not grow
+// with the number of camera steps.
+test('a scene has one perspective filter, however many camera steps it has', () => {
+  const plan = lowerManifest(sixtySceneManifest(), OUTPUT_SIZES['1080p']);
+  const graph = buildFilterGraph(plan, '/f.otf', '/t');
+  const stepCount = plan.scenes.reduce((sum, scene) => sum + scene.steps.length, 0);
+  assert.equal(stepCount, 600);
+  assert.equal(graph.split('perspective=').length - 1, 60);
+});
 
 test('a 60-scene graph goes in a file, not an argument', () => {
   const plan = lowerManifest(sixtySceneManifest(), OUTPUT_SIZES['1080p']);
