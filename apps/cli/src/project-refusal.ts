@@ -4,7 +4,7 @@
 import type { ProjectRefusal, ProjectRefusalCode } from '../../../packages/server/src/projects/refusals.ts';
 import type { FileIssueCode } from './edit-files.ts';
 
-export type FolderRefusalCode = ProjectRefusalCode | FileIssueCode;
+export type FolderRefusalCode = ProjectRefusalCode | FileIssueCode | 'link_damaged';
 
 export interface FolderRefusal extends Pick<ProjectRefusal, 'newest' | 'changedPaths'> {
   code: FolderRefusalCode;
