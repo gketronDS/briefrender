@@ -7,8 +7,8 @@ import type { Brief, BriefChart, BriefPoint, BriefSlide } from '../../../../pack
 import { describeCharacter } from '../../../../packages/contracts/src/printable-text.ts';
 import type { Brand } from './brand.ts';
 import type { DeckIssue } from './deck-issues.ts';
-import { CODE_FONT_FAMILY, countLines, findFace, undrawableCharacters } from './text-fit.ts';
-import type { FontStyle } from './text-fit.ts';
+import { CODE_FONT_FAMILY, countLines, findFace, undrawableCharacters } from '../../../../packages/render/src/slide/text-fit.ts';
+import type { FontStyle } from '../../../../packages/render/src/slide/text-fit.ts';
 
 export const SLIDE_WIDTH_PT = 960;
 export const SLIDE_HEIGHT_PT = 540;

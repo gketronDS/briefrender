@@ -9,6 +9,9 @@ export type FontStyle = 'regular' | 'bold';
 export interface FontFace {
   family: string;
   style: FontStyle;
+  // The font file that was measured, in packages/render/fonts.
+  fileName: string;
+  fileSha256: string;
   // Height to allow for one line of text, in em (1 em = the font size).
   lineHeightEm: number;
   // Advance width in em, by code point. A character not in the map cannot be used.
@@ -42,6 +45,8 @@ const MetricsFileSchema = z.object({
     z.object({
       family: z.string(),
       style: z.enum(['regular', 'bold']),
+      font_file: z.string(),
+      font_sha256: z.string(),
       units_per_em: z.number().positive(),
       line_height: z.number().positive(),
       // Runs of neighbouring characters: [first code point, [advance, advance, ...]].
@@ -53,7 +58,7 @@ const MetricsFileSchema = z.object({
 const FACES = loadFaces();
 
 function loadFaces(): FontFace[] {
-  const metricsUrl = new URL('./fonts/deck-font-metrics.json', import.meta.url);
+  const metricsUrl = new URL('../../fonts/deck-font-metrics.json', import.meta.url);
   const file = MetricsFileSchema.parse(JSON.parse(readFileSync(metricsUrl, 'utf8')));
   return file.faces.map((face) => {
     const advances = new Map<number, number>();
@@ -63,8 +68,12 @@ function loadFaces(): FontFace[] {
       }
     }
     const lineHeightEm = Math.max(face.line_height / face.units_per_em, LIBREOFFICE_LINE_HEIGHT_EM);
-    return { family: face.family, style: face.style, lineHeightEm, advances };
+    return { family: face.family, style: face.style, fileName: face.font_file, fileSha256: face.font_sha256, lineHeightEm, advances };
   });
+}
+
+export function measuredFaces(): readonly FontFace[] {
+  return FACES;
 }
 
 // The families a brand may name: measured ones that have a bold face, and their twins.

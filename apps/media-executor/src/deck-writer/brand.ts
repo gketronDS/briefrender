@@ -10,7 +10,7 @@ import { contrastRatio } from './colors.ts';
 import type { DeckIssue, DeckIssueCode } from './deck-issues.ts';
 import { fileErrorCode, readFileSafely } from './safe-file.ts';
 import type { FileReading } from './safe-file.ts';
-import { isSupportedFamily, supportedFamilies } from './text-fit.ts';
+import { isSupportedFamily, supportedFamilies } from '../../../../packages/render/src/slide/text-fit.ts';
 
 export interface BrandColors {
   background: string;
