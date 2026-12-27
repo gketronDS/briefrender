@@ -37,6 +37,12 @@ function fontFilesOf(manifest: RenderManifest, scene: ManifestScene): string[] {
   return [...new Set([manifest.font.file_name, ...drawnWith])];
 }
 
+// The slide's own picture, or the pictures that are drawn on it. Each once.
+function pictureFilesOf(scene: ManifestScene): string[] {
+  const placed = [scene.picture, ...(scene.drawing?.pictures ?? []).map((one) => one.picture), scene.drawing?.logo?.picture];
+  return [...new Set(placed.flatMap((picture) => (picture === undefined ? [] : [picture.path])))];
+}
+
 async function fetchFile(url: string, signal: AbortSignal): Promise<Response> {
   const response = await fetch(url, { signal });
   if (!response.ok) {
@@ -57,15 +63,18 @@ async function loadSlide(video: PlayerVideo, scene: ManifestScene, sceneNumber: 
   await Promise.all(fonts).catch(() => {
     throw new Error(`The letters of scene ${sceneNumber} could not be loaded, so it is not shown. Press Play to try again.`);
   });
-  const pictureFile = (scene.picture ?? scene.drawing?.logo?.picture)?.path;
-  if (pictureFile === undefined) {
-    return drawSlideOnce(manifest, scene, null);
-  }
-  const picture = await loadPicture(addressOf(video.pictures, pictureFile), signal).catch(() => {
+  // One after the other, so that when one fails, those before it are known and can be let go.
+  const loaded = new Map<string, ImageBitmap>();
+  try {
+    for (const file of pictureFilesOf(scene)) {
+      loaded.set(file, await loadPicture(addressOf(video.pictures, file), signal));
+    }
+  } catch {
+    loaded.forEach((picture) => picture.close());
     throw new Error(`The picture of scene ${sceneNumber} could not be loaded, so it is not shown. Press Play to try again.`);
-  });
-  const slide = drawSlideOnce(manifest, scene, picture);
-  picture.close();
+  }
+  const slide = drawSlideOnce(manifest, scene, loaded);
+  loaded.forEach((picture) => picture.close());
   return slide;
 }
 

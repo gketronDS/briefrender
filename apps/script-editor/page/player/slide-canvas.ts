@@ -2,6 +2,7 @@
 // FFmpeg does it. The places come from frame-pixels.ts, which the render uses too.
 import type { ManifestScene, RenderManifest, SlideDrawing } from '../../../../packages/contracts/src/render-manifest.ts';
 import { drawingPixels, pictureFit } from '../../../../packages/render/src/frame-pixels.ts';
+import type { PixelBox } from '../../../../packages/render/src/frame-pixels.ts';
 
 export const VIDEO_SIZE = { width: 1920, height: 1080 } as const;
 
@@ -32,7 +33,16 @@ function fillFrame(context: CanvasRenderingContext2D, color: string): void {
   context.fillRect(0, 0, VIDEO_SIZE.width, VIDEO_SIZE.height);
 }
 
-function drawInstructions(context: CanvasRenderingContext2D, drawing: SlideDrawing, logo: ImageBitmap | null): void {
+// The loaded pictures of a scene, by their path in the manifest.
+export type LoadedPictures = ReadonlyMap<string, ImageBitmap>;
+
+function drawPicture(context: CanvasRenderingContext2D, picture: ImageBitmap | undefined, box: PixelBox | null | undefined): void {
+  if (picture !== undefined && box != null) {
+    context.drawImage(picture, box.x, box.y, box.width, box.height);
+  }
+}
+
+function drawInstructions(context: CanvasRenderingContext2D, drawing: SlideDrawing, loaded: LoadedPictures): void {
   const pixels = drawingPixels(drawing, VIDEO_SIZE);
   fillFrame(context, pixels.backgroundColor);
   for (const box of pixels.boxes) {
@@ -44,13 +54,15 @@ function drawInstructions(context: CanvasRenderingContext2D, drawing: SlideDrawi
     context.fillStyle = line.color;
     fillLine(context, line.text, line.align, line.x, line.baselineY);
   }
-  if (pixels.logo !== null && logo !== null) {
-    context.drawImage(logo, pixels.logo.x, pixels.logo.y, pixels.logo.width, pixels.logo.height);
+  for (const [index, { picture }] of (drawing.pictures ?? []).entries()) {
+    drawPicture(context, loaded.get(picture.path), pixels.pictures[index]);
+  }
+  if (drawing.logo !== null) {
+    drawPicture(context, loaded.get(drawing.logo.picture.path), pixels.logo);
   }
 }
 
-// `picture` is the scene's picture, or the logo of a drawing.
-export function drawSlideOnce(manifest: RenderManifest, scene: ManifestScene, picture: ImageBitmap | null): HTMLCanvasElement {
+export function drawSlideOnce(manifest: RenderManifest, scene: ManifestScene, loaded: LoadedPictures): HTMLCanvasElement {
   const canvas = document.createElement('canvas');
   canvas.width = VIDEO_SIZE.width;
   canvas.height = VIDEO_SIZE.height;
@@ -61,11 +73,10 @@ export function drawSlideOnce(manifest: RenderManifest, scene: ManifestScene, pi
   // Pictures are scaled here once, so the slow and careful way costs nothing.
   context.imageSmoothingQuality = 'high';
   if (scene.drawing !== undefined) {
-    drawInstructions(context, scene.drawing, picture);
-  } else if (picture !== null) {
+    drawInstructions(context, scene.drawing, loaded);
+  } else if (scene.picture !== undefined) {
     fillFrame(context, manifest.canvas_color);
-    const fit = pictureFit(scene.picture_rect, VIDEO_SIZE);
-    context.drawImage(picture, fit.x, fit.y, fit.width, fit.height);
+    drawPicture(context, loaded.get(scene.picture.path), pictureFit(scene.picture_rect, VIDEO_SIZE));
   }
   return canvas;
 }

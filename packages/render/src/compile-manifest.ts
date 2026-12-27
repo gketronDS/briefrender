@@ -6,7 +6,7 @@ import { MAX_SCENE_AUDIO_MS, parseRenderManifest, RENDER_MANIFEST_FORMAT } from 
 import type { CameraSegment, Cue, Rect, RenderManifest, ScenePicture, SlideDrawing, Watermark } from '../../contracts/src/render-manifest.ts';
 import { isSafeRelativePath } from '../../contracts/src/safe-path.ts';
 import type { Scene, VideoPlan } from '../../contracts/src/video-plan.ts';
-import { cameraTimeline } from './camera.ts';
+import { boxAboveCaptions, cameraTimeline } from './camera.ts';
 import type { TimedMove } from './camera.ts';
 import { CAPTION_STYLE, cutSceneCues, normalizeCaptionText } from './captions.ts';
 import type { SceneCue } from './captions.ts';
@@ -15,7 +15,7 @@ import type { FontMetrics } from './font-metrics.ts';
 import { fitPictureRect, slideBoxToFrame } from './picture-fit.ts';
 import * as issues from './render-issues.ts';
 import type { RenderIssue } from './render-issues.ts';
-import { drawingFonts, drawScene, isDrawnUnit, usableBrand } from './scene-drawing.ts';
+import { drawingFonts, drawScene, isDrawnUnit, placedPicturePaths, usableBrand } from './scene-drawing.ts';
 import type { UsableBrand } from './scene-drawing.ts';
 import type { FontFace } from './slide/text-fit.ts';
 import { AUDIO_TRACK, movesFitAudio, sceneTiming } from './scene-timing.ts';
@@ -83,9 +83,13 @@ export function scenePicturePaths(deck: Deck, plan: VideoPlan): string[] {
   const unitsById = new Map(deck.units.map((unit) => [unit.id, unit]));
   const paths: string[] = [];
   for (const scene of plan.scenes) {
-    const path = unitPicturePath(unitsById.get(scene.source_unit_id));
-    if (path !== null && isSafeRelativePath(path) && !paths.includes(path)) {
-      paths.push(path);
+    const unit = unitsById.get(scene.source_unit_id);
+    const slidePicture = unitPicturePath(unit);
+    const placedPictures = unit === undefined ? [] : placedPicturePaths(deck, unit);
+    for (const path of slidePicture === null ? placedPictures : [slidePicture]) {
+      if (isSafeRelativePath(path) && !paths.includes(path)) {
+        paths.push(path);
+      }
     }
   }
   const logoPath = deck.brand?.logo?.path ?? null;
@@ -176,7 +180,7 @@ const WHOLE_FRAME: Rect = { x: 0, y: 0, w: 1, h: 1 };
 
 // Stage 3a for a unit without a picture. `usable` is null when the brand itself was refused.
 function resolveDrawing(scene: Scene, unit: SourceUnit, input: CompileInput, usable: UsableBrand | null, found: RenderIssue[]): Visual | null {
-  const drawn = usable === null ? null : drawScene(scene, unit, input.deck, usable, found);
+  const drawn = usable === null ? null : drawScene(scene, unit, input.deck, usable, input.pictureSizes, found);
   return drawn === null ? null : { shown: { drawing: drawn.drawing }, pictureRect: { ...WHOLE_FRAME }, faces: drawn.faces };
 }
 
@@ -191,10 +195,14 @@ function resolveBrand(input: CompileInput, unitsById: ReadonlyMap<string, Source
 
 // The plan's boxes are fractions of the slide; the camera works in fractions of the frame,
 // so each box is mapped through the picture's place in the frame first (D7).
-function sceneSegments(scene: Scene, pictureRect: Rect, timing: SceneTiming): CameraSegment[] {
+function sceneSegments(scene: Scene, visual: Visual, timing: SceneTiming): CameraSegment[] {
+  const frameBox = (box: Rect): Rect => {
+    const inFrame = slideBoxToFrame(box, visual.pictureRect);
+    return 'drawing' in visual.shown ? boxAboveCaptions(inFrame) : inFrame;
+  };
   const moves: TimedMove[] = scene.focus_order.map((move) => ({
     kind: move.kind,
-    box: move.bbox === null ? null : slideBoxToFrame(move.bbox, pictureRect),
+    box: move.bbox === null ? null : frameBox(move.bbox),
     start: move.start * timing.moveScale,
     duration: move.duration * timing.moveScale,
   }));
@@ -249,7 +257,7 @@ function resolveScene(
   if (visual === null || captions === null) {
     return null;
   }
-  const segments = sceneSegments(scene, visual.pictureRect, timing);
+  const segments = sceneSegments(scene, visual, timing);
   return { ...visual, scene, timing, clip, segments, ...captions };
 }
 

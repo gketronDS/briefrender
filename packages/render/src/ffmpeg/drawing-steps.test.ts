@@ -118,3 +118,19 @@ test('frameAt hands out the drawing in place of the picture', () => {
   assert.deepEqual(frameAt(manifest, 0).drawing, manifest.scenes[0]?.drawing);
   assert.equal(frameAt(manifest, 60).drawing, null);
 });
+
+test('pictures on a drawing are laid over it before the logo, and each file is one input', () => {
+  const manifest = threeScenes();
+  const page = { picture: { path: 'assets/page.png', sha256: 'e'.repeat(64), width_px: 300, height_px: 200 }, rect: { x: 0.1, y: 0.2, w: 0.3, h: 0.4 } };
+  // The same picture twice on the first scene, and none on the third.
+  manifest.scenes[0]!.drawing!.pictures = [page, { ...page, rect: { ...page.rect, x: 0.5 } }];
+  const plan = lowerManifest(manifest, SIZE);
+  assert.deepEqual(plan.picturePaths, ['assets/b.png', 'assets/page.png', 'assets/logo.png']);
+  assert.deepEqual(inputPictures(manifest)[1], { path: 'assets/page.png', sha256: 'e'.repeat(64), place: 'scene scn_01', madeBy: 'brief' });
+  const graph = buildFilterGraph(plan, '/f.otf', '/t');
+  const expected =
+    '[e0_0];[1:v]scale=384:288:flags=bicubic,format=rgba[p0_0];[e0_0][p0_0]overlay=x=128:y=144:format=rgb' +
+    '[e0_1];[1:v]scale=384:288:flags=bicubic,format=rgba[p0_1];[e0_1][p0_1]overlay=x=640:y=144:format=rgb' +
+    '[d0];[2:v]scale=128:36:flags=bicubic,format=rgba[l0];[d0][l0]overlay=x=1024:y=36:format=rgb,setsar=1';
+  assert.ok(graph.includes(expected), graph);
+});

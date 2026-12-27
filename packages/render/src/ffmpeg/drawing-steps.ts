@@ -7,7 +7,7 @@ import { drawingPixels } from '../frame-pixels.ts';
 import type { PixelSize } from '../frame-pixels.ts';
 import { DRAWING_FONT_FOLDER } from '../slide/drawing-fonts.ts';
 import { escapeFilterPath } from './escape.ts';
-import type { DrawingSteps, FfmpegRunPlan } from './run-plan.ts';
+import type { DrawingSteps, FfmpegRunPlan, PictureStep } from './run-plan.ts';
 
 export interface TextFile {
   name: string;
@@ -23,9 +23,10 @@ function sceneTextFileName(sceneIndex: number, lineIndex: number): string {
   return `scene-${String(sceneIndex + 1).padStart(2, '0')}-${String(lineIndex + 1).padStart(3, '0')}.txt`;
 }
 
-// Adds one text file per line to `textFiles`.
-export function lowerDrawing(drawing: SlideDrawing, logoInput: number, sceneIndex: number, size: PixelSize, textFiles: TextFile[]): DrawingSteps {
+// Adds one text file per line to `textFiles`. `inputOf` gives a picture's place among FFmpeg's inputs.
+export function lowerDrawing(drawing: SlideDrawing, inputOf: (path: string) => number, sceneIndex: number, size: PixelSize, textFiles: TextFile[]): DrawingSteps {
   const pixels = drawingPixels(drawing, size);
+  const placedPictures = drawing.pictures ?? [];
   const texts = pixels.texts.map(({ text, color, ...place }, lineIndex) => {
     const textFile = sceneTextFileName(sceneIndex, lineIndex);
     textFiles.push({ name: textFile, text });
@@ -35,7 +36,9 @@ export function lowerDrawing(drawing: SlideDrawing, logoInput: number, sceneInde
     backgroundColor: ffmpegColor(pixels.backgroundColor),
     boxes: pixels.boxes.map((box) => ({ ...box, color: ffmpegColor(box.color) })),
     texts,
-    logo: pixels.logo === null ? null : { input: logoInput, ...pixels.logo },
+    // drawingPixels gives one box for each placed picture, in the same order.
+    pictures: pixels.pictures.map((box, index) => ({ input: inputOf(placedPictures[index]?.picture.path ?? ''), ...box })),
+    logo: pixels.logo === null || drawing.logo === null ? null : { input: inputOf(drawing.logo.picture.path), ...pixels.logo },
   };
 }
 
@@ -59,14 +62,16 @@ export function drawingChain(drawing: DrawingSteps, sceneIndex: number, plan: Pi
     ...drawing.boxes.map((box) => `drawbox=x=${box.x}:y=${box.y}:w=${box.width}:h=${box.height}:color=${box.color}:t=fill`),
     ...drawing.texts.map((text) => textFilter(text, textDir)),
   ];
-  const slide = filters.join(',');
-  const logo = drawing.logo;
-  if (logo === null) {
-    return slide;
+  // Each picture is laid over what is drawn so far. The labels: d<scene> is the slide before its
+  // logo, l<scene> the scaled logo; e<scene>_<n> and p<scene>_<n> are the same for a placed picture.
+  let slide = filters.join(',');
+  for (const [index, picture] of drawing.pictures.entries()) {
+    slide = laidOver(slide, picture, `[e${sceneIndex}_${index}]`, `[p${sceneIndex}_${index}]`);
   }
-  // d<scene> is the slide without its logo, l<scene> the scaled logo.
-  const slideLabel = `[d${sceneIndex}]`;
-  const logoLabel = `[l${sceneIndex}]`;
-  const scaledLogo = `[${logo.input}:v]scale=${logo.width}:${logo.height}:flags=bicubic,format=rgba${logoLabel}`;
-  return `${slide}${slideLabel};${scaledLogo};${slideLabel}${logoLabel}overlay=x=${logo.x}:y=${logo.y}:format=rgb`;
+  return drawing.logo === null ? slide : laidOver(slide, drawing.logo, `[d${sceneIndex}]`, `[l${sceneIndex}]`);
+}
+
+function laidOver(slide: string, picture: PictureStep, slideLabel: string, pictureLabel: string): string {
+  const scaledPicture = `[${picture.input}:v]scale=${picture.width}:${picture.height}:flags=bicubic,format=rgba${pictureLabel}`;
+  return `${slide}${slideLabel};${scaledPicture};${slideLabel}${pictureLabel}overlay=x=${picture.x}:y=${picture.y}:format=rgb`;
 }

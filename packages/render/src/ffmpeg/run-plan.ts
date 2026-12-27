@@ -67,7 +67,7 @@ export interface Corners {
 export type CameraStep = { kind: 'still'; frames: number; corners: Corners } | { kind: 'move'; frames: number; from: Viewport; to: Viewport };
 
 // A slide drawn by FFmpeg itself, in whole pixels. Colours are FFmpeg's '0xRRGGBB'. The boxes
-// are drawn first, then the texts, then the logo.
+// are drawn first, then the texts, the pictures and the logo.
 export interface DrawingSteps {
   backgroundColor: string;
   boxes: { x: number; y: number; width: number; height: number; color: string }[];
@@ -83,8 +83,17 @@ export interface DrawingSteps {
     baselineY: number;
     color: string;
   }[];
-  // `input` is the logo's place in picturePaths.
-  logo: { input: number; x: number; y: number; width: number; height: number } | null;
+  pictures: PictureStep[];
+  logo: PictureStep | null;
+}
+
+// `input` is the picture's place in picturePaths.
+export interface PictureStep {
+  input: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
 }
 
 // What a scene shows: a picture (its place in picturePaths) or a drawing.
@@ -124,7 +133,7 @@ export interface FfmpegRunPlan {
   // '0x1a1a2e'
   canvasColor: string;
   // Job-relative, in the order of FFmpeg's inputs: one for each scene with a picture, then the
-  // logos. Anything else that FFmpeg reads (audio) must be numbered after all of them.
+  // pictures that drawings use (placed ones and logos). Anything else that FFmpeg reads (audio) must be numbered after all of them.
   picturePaths: string[];
   scenes: SceneSteps[];
   // In drawing order.

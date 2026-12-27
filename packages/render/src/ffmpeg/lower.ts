@@ -47,25 +47,34 @@ export interface InputPicture {
 }
 
 // The pictures FFmpeg reads, in the order of its inputs: each picture scene's own, then each
-// logo once, however many scenes show it.
+// picture that a drawing uses (placed on it, or its logo) once, however many scenes show it.
 export function inputPictures(manifest: RenderManifest): InputPicture[] {
   const pictures: InputPicture[] = [];
-  const logos = new Map<string, InputPicture>();
+  const drawnOn = new Map<string, InputPicture>();
+  const addOnce = (picture: InputPicture): void => {
+    if (!drawnOn.has(picture.path)) {
+      drawnOn.set(picture.path, picture);
+    }
+  };
   for (const scene of manifest.scenes) {
     if (scene.picture !== undefined) {
       pictures.push({ path: scene.picture.path, sha256: scene.picture.sha256, place: `scene ${printableLine(scene.id)}`, madeBy: 'decompose' });
     }
+    for (const { picture } of scene.drawing?.pictures ?? []) {
+      addOnce({ path: picture.path, sha256: picture.sha256, place: `scene ${printableLine(scene.id)}`, madeBy: 'brief' });
+    }
     const logo = scene.drawing?.logo?.picture;
-    if (logo !== undefined && !logos.has(logo.path)) {
-      logos.set(logo.path, { path: logo.path, sha256: logo.sha256, place: 'the logo', madeBy: 'brief' });
+    if (logo !== undefined) {
+      addOnce({ path: logo.path, sha256: logo.sha256, place: 'the logo', madeBy: 'brief' });
     }
   }
-  return [...pictures, ...logos.values()];
+  return [...pictures, ...drawnOn.values()];
 }
 
 function lowerScenes(manifest: RenderManifest, size: PixelSize, textFiles: TextFile[]): SceneSteps[] {
   const inputPaths = inputPictures(manifest).map((picture) => picture.path);
-  const logoPathsStart = manifest.scenes.filter((scene) => scene.picture !== undefined).length;
+  const drawnOnStart = manifest.scenes.filter((scene) => scene.picture !== undefined).length;
+  const inputOf = (path: string): number => inputPaths.indexOf(path, drawnOnStart);
   let nextPictureInput = 0;
   return manifest.scenes.map((scene, sceneIndex) => {
     const fit = pictureFit(scene.picture_rect, size);
@@ -75,9 +84,7 @@ function lowerScenes(manifest: RenderManifest, size: PixelSize, textFiles: TextF
       source = { kind: 'picture', input: nextPictureInput };
       nextPictureInput += 1;
     } else {
-      const logoPath = scene.drawing.logo?.picture.path;
-      const logoInput = logoPath === undefined ? -1 : inputPaths.indexOf(logoPath, logoPathsStart);
-      source = { kind: 'drawing', drawing: lowerDrawing(scene.drawing, logoInput, sceneIndex, size, textFiles) };
+      source = { kind: 'drawing', drawing: lowerDrawing(scene.drawing, inputOf, sceneIndex, size, textFiles) };
     }
     return { source, fit, steps };
   });

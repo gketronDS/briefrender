@@ -9,7 +9,17 @@ export interface DrawnSlideView {
   backgroundColor: string;
   boxes: { x: number; y: number; width: number; height: number; color: string }[];
   texts: { text: string; fontUrl: string; fontSizePx: number; color: string; align: 'left' | 'center'; x: number; baselineY: number }[];
-  logo: { url: string; x: number; y: number; width: number; height: number } | null;
+  // Laid over the texts, then the logo over them.
+  pictures: PictureOnSlide[];
+  logo: PictureOnSlide | null;
+}
+
+export interface PictureOnSlide {
+  url: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
 }
 
 export type SlideView =
