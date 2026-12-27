@@ -38,6 +38,7 @@ export interface EditorOptions {
   tools?: VoiceTools;
   hasSay?: boolean;
   tracking?: OutcomeTracking;
+  tracesLimitMs?: number;
   // Takes the place of the terminal that `terminal()` reads.
   terminal?: CliIo;
 }
@@ -51,6 +52,7 @@ export async function openEditor(t: TestContext, folder: string, options: Editor
     voice: { elevenLabsApiKey: undefined, fetch: NO_NETWORK, ...options.voice },
     tools: options.tools,
     tracking: options.tracking,
+    tracesLimitMs: options.tracesLimitMs,
     hasSay: options.hasSay ?? false,
     terminal: options.terminal ?? { stdout: stream, stderr: stream },
   });

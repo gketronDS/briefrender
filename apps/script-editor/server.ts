@@ -26,8 +26,9 @@ import { findChangeProblem, findHostProblem, readJsonBody } from './request-guar
 import type { Refusal, ViewReply, VoiceRunView } from './script-types.ts';
 import { readScriptView } from './script-view.ts';
 import type { VoiceSetup } from './script-view.ts';
-import { prepareFreeVoice, preparePaidVoice, previewPaidVoice, sendTrace } from './voice-actions.ts';
+import { prepareFreeVoice, preparePaidVoice, previewPaidVoice } from './voice-actions.ts';
 import type { ReadyRun, VoiceContext } from './voice-actions.ts';
+import { waitForTraces } from './voice-traces.ts';
 
 export interface FolderEditorOptions {
   folder: string;
@@ -38,6 +39,8 @@ export interface FolderEditorOptions {
   terminal: CliIo;
   // Left out, nothing is recorded.
   tracking?: OutcomeTracking;
+  // How long close() waits for what was recorded; see voice-traces.ts. Only tests set it.
+  tracesLimitMs?: number;
   // The programs a test replaces.
   tools?: VoiceTools;
   // Whether this computer has the `say` program of macOS.
@@ -167,7 +170,12 @@ export async function openFolderEditor(options: FolderEditorOptions): Promise<Fo
   }
   // For the scenes the page was last told about.
   let forPage = sentencesForPage([]);
-  const voiceContext: VoiceContext = { folder, environment: { ...options.voice, onInterrupt }, tools: options.tools, tracking: options.tracking, terminal: options.terminal, forPage: (line) => forPage(line), latestPreview: null };
+  // Ends when the traces of all voice runs so far were sent. close() waits for it; the page does not.
+  let tracesSent: Promise<unknown> = Promise.resolve();
+  const onRecording = (traceSent: Promise<void>) => {
+    tracesSent = Promise.all([tracesSent, traceSent]);
+  };
+  const voiceContext: VoiceContext = { folder, environment: { ...options.voice, onInterrupt }, tools: options.tools, tracking: options.tracking, onRecording, terminal: options.terminal, forPage: (line) => forPage(line), latestPreview: null };
 
   // The work that is going on, or null. It is set before anything is awaited, so of two requests
   // that arrive together only one gets to work: a double click cannot send twice.
@@ -175,8 +183,6 @@ export async function openFolderEditor(options: FolderEditorOptions): Promise<Fo
   let latestVoiceRun: VoiceRunView = { state: 'none' };
   // Of the voice run that is going on, for close().
   let runningExitCode: Promise<number> | null = null;
-  // Ends when the traces of all voice runs so far were sent. close() waits for it; the page does not.
-  let tracesSent: Promise<unknown> = Promise.resolve();
 
   async function alone<Result>(work: () => Promise<Result>): Promise<Result | Refusal> {
     if (currentWork !== null || endedBy !== null) {
@@ -222,15 +228,12 @@ export async function openFolderEditor(options: FolderEditorOptions): Promise<Fo
     }
     latestVoiceRun = { state: 'running' };
     const finished = prepared.run().then(
-      ({ exitCode, view, traceSent }) => {
+      ({ exitCode, view }) => {
         latestVoiceRun = view;
-        tracesSent = Promise.all([tracesSent, traceSent]);
         return exitCode;
       },
       (error: unknown) => {
         reportCrash(options.terminal, error);
-        // What was paid before the error is recorded all the same.
-        tracesSent = Promise.all([tracesSent, sendTrace(options.terminal)]);
         latestVoiceRun = { state: 'finished', succeeded: false, lines: ['The voice run stopped because of an error in this program; the terminal shows it. voice-cost.json lists what was sent.'] };
         return 1;
       },
@@ -312,7 +315,7 @@ export async function openFolderEditor(options: FolderEditorOptions): Promise<Fo
       // Lets the work's own `finally` take it off.
       await new Promise((resolve) => setImmediate(resolve));
     }
-    await tracesSent;
+    await waitForTraces(options.terminal, tracesSent, options.tracesLimitMs);
     return exitCode;
   }
   return { status: 'ready', editor: { answer, close } };

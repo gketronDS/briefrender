@@ -13,6 +13,7 @@ import { MemoryTraceExporter } from '../orchestrator/gateway/testing/memory-trac
 import type { ScriptView, VoiceRunView } from './script-types.ts';
 import { openEditor, saveBody } from './testing/editor-client.ts';
 import type { EditorClient } from './testing/editor-client.ts';
+import { recordInTurn } from './voice-traces.ts';
 
 const scratch = await mkdtemp(join(tmpdir(), 'briefrender-script-voice-'));
 after(() => rm(scratch, { recursive: true, force: true }));
@@ -314,6 +315,25 @@ test('each paid run is sent when it finishes, without holding up the page or the
   const requestCounts = runs.map((run) => spans.filter((span) => span.parentSpanContext?.spanId === run.spanContext().spanId).length);
   assert.deepEqual([runs.length, requestCounts, spans.length], [2, [2, 1], 5]);
   assert.doesNotMatch(editor.terminal(), /could not be/);
+});
+
+test('a recording that hangs holds up no voice run, and the end of the editor only for a limited time', async (t) => {
+  const traceExporter = new MemoryTraceExporter();
+  let letGo = (): void => {};
+  const hanging = recordInTurn({ stdout: { write: () => {} }, stderr: { write: () => {} } }, () => new Promise((resolve) => (letGo = resolve)));
+  const service = fakeElevenLabs(goodReply);
+  const editor = await openEditor(t, await freshJob(), { voice: { elevenLabsApiKey: FAKE_KEY, fetch: service.fetch }, tracking: { env: TRACKED, traceExporter }, tracesLimitMs: 50 });
+  assert.equal((await sendPaid(editor)).succeeded, true);
+  assert.equal(await editor.server.close('SIGINT'), 0);
+  assert.match(editor.terminal(), /Stopped waiting for the cost of a voice run to be sent or saved, so it may be missing from the trace\./);
+  assert.equal(traceExporter.getFinishedSpans().length, 0);
+
+  // The next one has its turn as soon as the one before it has ended.
+  letGo();
+  await hanging;
+  while (traceExporter.getFinishedSpans().length < 3) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
 });
 
 test('a run that Ctrl-C ends together with the editor is still recorded', async (t) => {

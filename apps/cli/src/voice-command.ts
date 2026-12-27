@@ -127,7 +127,8 @@ async function runPaidDriver(args: VoiceArguments, plan: VideoPlan, io: CliIo, o
     // Also after an unexpected error, which cannotWrite throws again: the money is spent.
     const [paidRun] = paidRuns;
     if (recording !== null && paidRun !== undefined) {
-      await recordPaidVoice(io, recording, paidRun);
+      const record = () => recordPaidVoice(io, recording, paidRun);
+      await (options.recordLater === undefined ? record() : options.recordLater(record));
     }
   }
 }
@@ -137,6 +138,9 @@ export interface VoiceCommandOptions {
   environment?: VoiceEnvironment;
   // Only a paid run is recorded. The caller sends what was recorded, with flushTracing.
   tracking?: OutcomeTracking;
+  // Takes over recording a paid run, for a caller in whose process other voice runs may end at the
+  // same moment. It is told before the command ends, and the command does not wait for it.
+  recordLater?: (record: () => Promise<void>) => void;
 }
 
 export async function runVoiceCommand(argv: string[], io: CliIo, options: VoiceCommandOptions = {}): Promise<number> {
