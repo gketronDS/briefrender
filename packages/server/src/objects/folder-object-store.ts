@@ -57,7 +57,8 @@ async function openStored(path: string): Promise<FileHandle> {
 // Copies the open file to `path` if its size and hash are the object's; closes it either way.
 // The answer is false, and nothing is left at `path`, when the bytes are different.
 async function copyChecked(source: FileHandle, path: string, object: StoredObject): Promise<boolean> {
-  const partialPath = `${path}.partial-${randomBytes(6).toString('hex')}`;
+  // Not made from the file's own name: that may already be as long as a disk allows.
+  const partialPath = join(dirname(path), `.partial-${randomBytes(6).toString('hex')}`);
   try {
     await makeFolder(dirname(path));
     const isIntact = await copyWhileHashing(source, partialPath, object);
