@@ -32,6 +32,7 @@ export type ExportFailureCode =
   | 'ffmpeg_too_old'
   | 'ffmpeg_failed'
   | 'ffmpeg_timed_out'
+  | 'interrupted'
   | 'output_check_failed'
   | 'export_write_failed';
 
@@ -67,6 +68,8 @@ export function ffmpegRunFailure(run: Exclude<ProgramRun, { outcome: 'finished' 
       return exportFailure('ffmpeg_missing', FFMPEG_MISSING);
     case 'timed_out':
       return exportFailure('ffmpeg_timed_out', `FFmpeg did not finish within ${run.timeoutMs / 1000} seconds and was stopped.`);
+    case 'interrupted':
+      return exportFailure('interrupted', 'The export was interrupted.');
     case 'exited':
       return exportFailure('ffmpeg_failed', `FFmpeg stopped with exit code ${run.exitCode}: ${lastErrorLine(run.stderr)}.`);
     case 'signalled':
@@ -110,8 +113,8 @@ function listedFilterNames(filtersOutput: string): Set<string> {
   return names;
 }
 
-async function runFfmpegCheck(tools: FfmpegTools, args: string[]): Promise<{ output: string } | ExportFailure> {
-  const run = await runNativeProgram(tools.ffmpeg, args, { timeoutMs: TOOL_CHECK_TIMEOUT_MS });
+async function runFfmpegCheck(tools: FfmpegTools, args: string[], signal: AbortSignal | undefined): Promise<{ output: string } | ExportFailure> {
+  const run = await runNativeProgram(tools.ffmpeg, args, { timeoutMs: TOOL_CHECK_TIMEOUT_MS, signal });
   if (run.outcome !== 'finished') {
     return ffmpegRunFailure(run);
   }
@@ -119,8 +122,8 @@ async function runFfmpegCheck(tools: FfmpegTools, args: string[]): Promise<{ out
 }
 
 // In this order: ffmpeg -version (6.1 or later), the encoder, the filters, then ffprobe -version.
-export async function checkFfmpeg(tools: FfmpegTools, encoder: string): Promise<{ status: 'ready'; build: FfmpegBuild } | ExportFailure> {
-  const version = await runFfmpegCheck(tools, ['-hide_banner', '-version']);
+export async function checkFfmpeg(tools: FfmpegTools, encoder: string, signal?: AbortSignal): Promise<{ status: 'ready'; build: FfmpegBuild } | ExportFailure> {
+  const version = await runFfmpegCheck(tools, ['-hide_banner', '-version'], signal);
   if ('status' in version) {
     return version;
   }
@@ -130,7 +133,7 @@ export async function checkFfmpeg(tools: FfmpegTools, encoder: string): Promise<
     return exportFailure('ffmpeg_too_old', `The installed FFmpeg is version ${tooOld}, and this export needs 6.1 or later; install a newer FFmpeg.`);
   }
 
-  const encoders = await runFfmpegCheck(tools, ['-hide_banner', '-encoders']);
+  const encoders = await runFfmpegCheck(tools, ['-hide_banner', '-encoders'], signal);
   if ('status' in encoders) {
     return encoders;
   }
@@ -139,7 +142,7 @@ export async function checkFfmpeg(tools: FfmpegTools, encoder: string): Promise<
     return exportFailure('encoder_missing', sentence);
   }
 
-  const filters = await runFfmpegCheck(tools, ['-hide_banner', '-filters']);
+  const filters = await runFfmpegCheck(tools, ['-hide_banner', '-filters'], signal);
   if ('status' in filters) {
     return filters;
   }
@@ -150,7 +153,7 @@ export async function checkFfmpeg(tools: FfmpegTools, encoder: string): Promise<
     return exportFailure('filter_missing', sentence);
   }
 
-  const probeVersion = await runNativeProgram(tools.ffprobe, ['-version'], { timeoutMs: TOOL_CHECK_TIMEOUT_MS });
+  const probeVersion = await runNativeProgram(tools.ffprobe, ['-version'], { timeoutMs: TOOL_CHECK_TIMEOUT_MS, signal });
   if (probeVersion.outcome === 'missing') {
     return exportFailure('ffprobe_missing', FFPROBE_MISSING);
   }
@@ -196,6 +199,7 @@ export async function probeVideo(
   videoPath: string,
   tools: FfmpegTools,
   timeoutMs: number,
+  signal?: AbortSignal,
 ): Promise<{ status: 'probed'; probe: VideoProbe } | { status: 'failed'; message: string }> {
   const args = [
     '-v',
@@ -209,7 +213,7 @@ export async function probeVideo(
     'json',
     `file:${videoPath}`,
   ];
-  const run = await runNativeProgram(tools.ffprobe, args, { timeoutMs });
+  const run = await runNativeProgram(tools.ffprobe, args, { timeoutMs, signal });
   if (run.outcome !== 'finished') {
     return { status: 'failed', message: `ffprobe did not read the video (${run.outcome})` };
   }

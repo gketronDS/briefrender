@@ -105,7 +105,7 @@ export async function runCli(argv: string[], io: CliIo, planEnvironment?: PlanEn
     return runPlanCommand(argv, io, planEnvironment ?? NO_NETWORK_ENVIRONMENT);
   }
   if (argv[0] === 'render') {
-    return runRenderCommand(argv.slice(1), io);
+    return runRenderCommand(argv.slice(1), io, { onInterrupt: planEnvironment?.onInterrupt });
   }
 
   const args = parseDecomposeArguments(argv);

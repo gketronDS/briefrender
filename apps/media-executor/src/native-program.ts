@@ -7,6 +7,7 @@ export type ProgramRun =
   | { outcome: 'finished'; stdout: string; stderr: string }
   | { outcome: 'missing' }
   | { outcome: 'timed_out'; timeoutMs: number }
+  | { outcome: 'interrupted' }
   | { outcome: 'exited'; exitCode: number; stderr: string }
   | { outcome: 'signalled'; signal: string; stderr: string }
   | { outcome: 'not_started'; reason: string };
@@ -15,16 +16,24 @@ export interface RunOptions {
   timeoutMs: number;
   // Standard output kept, at most; the rest is dropped. Default 1 MiB.
   maxStdoutBytes?: number;
+  // Aborting this stops the program, for example on Ctrl-C.
+  signal?: AbortSignal | undefined;
 }
 
 const DEFAULT_MAX_STDOUT_BYTES = 1024 * 1024;
 // Only the end of standard error is kept: FFmpeg prints the reason it stopped last.
 const STDERR_KEPT_CHARACTERS = 4000;
+// How a program was stopped by this process.
+type StoppedRun = Extract<ProgramRun, { outcome: 'timed_out' | 'interrupted' }>;
+
 // A program that ignores SIGTERM is killed this long after it.
 const KILL_GRACE_MS = 2000;
 
 export function runNativeProgram(program: string, args: string[], options: RunOptions): Promise<ProgramRun> {
   const maxStdoutBytes = options.maxStdoutBytes ?? DEFAULT_MAX_STDOUT_BYTES;
+  if (options.signal?.aborted === true) {
+    return Promise.resolve({ outcome: 'interrupted' });
+  }
   return new Promise((resolve) => {
     let settled = false;
     const settle = (run: ProgramRun): void => {
@@ -32,6 +41,7 @@ export function runNativeProgram(program: string, args: string[], options: RunOp
         settled = true;
         clearTimeout(terminateTimer);
         clearTimeout(killTimer);
+        options.signal?.removeEventListener('abort', interrupt);
         resolve(run);
       }
     };
@@ -60,13 +70,18 @@ export function runNativeProgram(program: string, args: string[], options: RunOp
 
     // The time limit is kept here rather than with spawn's own `timeout` option, so the
     // result can say it was the time limit (not some other SIGTERM) that stopped the program.
-    let timedOut = false;
+    let stopped: StoppedRun | null = null;
     let killTimer: NodeJS.Timeout | undefined;
-    const terminateTimer = setTimeout(() => {
-      timedOut = true;
-      child.kill('SIGTERM');
-      killTimer = setTimeout(() => child.kill('SIGKILL'), KILL_GRACE_MS);
-    }, options.timeoutMs);
+    const stop = (reason: StoppedRun): void => {
+      if (stopped === null) {
+        stopped = reason;
+        child.kill('SIGTERM');
+        killTimer = setTimeout(() => child.kill('SIGKILL'), KILL_GRACE_MS);
+      }
+    };
+    const terminateTimer = setTimeout(() => stop({ outcome: 'timed_out', timeoutMs: options.timeoutMs }), options.timeoutMs);
+    const interrupt = (): void => stop({ outcome: 'interrupted' });
+    options.signal?.addEventListener('abort', interrupt);
 
     child.on('error', (error: NodeJS.ErrnoException) => {
       // ENOENT: no such program on PATH (or at the path given).
@@ -77,18 +92,18 @@ export function runNativeProgram(program: string, args: string[], options: RunOp
       }
     });
 
-    // After the time limit, 'exit' is enough: a child process the program started could keep
+    // Once it is stopped, 'exit' is enough: a child process the program started could keep
     // the output pipes open, and 'close' would wait for it.
     child.on('exit', () => {
-      if (timedOut) {
-        settle({ outcome: 'timed_out', timeoutMs: options.timeoutMs });
+      if (stopped !== null) {
+        settle(stopped);
       }
     });
 
     // 'close' comes after the output pipes are drained, so stdout and stderr are complete.
     child.on('close', (exitCode, signal) => {
-      if (timedOut) {
-        settle({ outcome: 'timed_out', timeoutMs: options.timeoutMs });
+      if (stopped !== null) {
+        settle(stopped);
       } else if (signal !== null) {
         settle({ outcome: 'signalled', signal, stderr });
       } else if (exitCode !== 0) {

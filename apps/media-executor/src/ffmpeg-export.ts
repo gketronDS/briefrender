@@ -31,6 +31,8 @@ export interface ExportRequest {
 export interface ExportOptions {
   tools?: Partial<FfmpegTools>;
   timeoutMs?: number;
+  // Aborting this stops FFmpeg; the export then cleans up and fails with 'interrupted'.
+  signal?: AbortSignal | undefined;
 }
 
 export type ExportResult =
@@ -147,6 +149,7 @@ interface RunContext {
   workDir: string;
   partialPath: string;
   timeoutMs: number;
+  signal: AbortSignal | undefined;
 }
 
 // Writes the text and graph files, runs FFmpeg once, probes the result and renames it into place.
@@ -165,12 +168,12 @@ async function runAndKeep(context: RunContext, startedAt: number): Promise<Expor
     await writeFile(file.path, file.content);
   }
 
-  const run = await runNativeProgram(tools.ffmpeg, invocation.args, { timeoutMs: context.timeoutMs });
+  const run = await runNativeProgram(tools.ffmpeg, invocation.args, { timeoutMs: context.timeoutMs, signal: context.signal });
   if (run.outcome !== 'finished') {
     return ffmpegRunFailure(run);
   }
 
-  const probed = await probeVideo(partialPath, tools, probeTimeoutMs(request.manifest.total_frames));
+  const probed = await probeVideo(partialPath, tools, probeTimeoutMs(request.manifest.total_frames), context.signal);
   if (probed.status === 'failed') {
     return { status: 'failed', code: 'output_check_failed', message: `The exported video could not be checked (${probed.message}), so it was not kept.` };
   }
@@ -221,7 +224,12 @@ export async function exportVideo(request: ExportRequest, options: ExportOptions
   // The steps clean up after themselves (their finally block runs first); a file-system error
   // that escapes them becomes one plain sentence instead of a stack trace.
   try {
-    return await checkAndExport(request, options);
+    const result = await checkAndExport(request, options);
+    // Whichever step the interruption stopped, it is the reason to report.
+    if (result.status === 'failed' && options.signal?.aborted === true) {
+      return exportFailure('interrupted', 'The export was interrupted.');
+    }
+    return result;
   } catch (error) {
     const problem = asFileSystemError(error);
     if (problem === null) {
@@ -247,8 +255,8 @@ function isPartialFileName(name: string, outputFileName: string): boolean {
   return /^[0-9a-f]{12}$/.test(randomPart);
 }
 
-// A render stopped with Ctrl-C ends before its cleanup runs, so its partial video can stay in
-// the job folder. Such files are ours by name, and the next export removes them first. (Two
+// A render that is killed outright (kill -9, a crash) ends before its cleanup runs, so its
+// partial video can stay in the job folder. Such files are ours by name, and the next export removes them first. (Two
 // renders of one folder at the same time are not supported: the later one would remove the
 // earlier one's partial file.) Only plain files are removed.
 async function removeLeftoverPartialFiles(jobFolder: string, outputFileName: string): Promise<void> {
@@ -265,7 +273,7 @@ async function checkAndExport(request: ExportRequest, options: ExportOptions): P
   const startedAt = performance.now();
   const tools: FfmpegTools = { ...DEFAULT_FFMPEG_TOOLS, ...options.tools };
 
-  const checked = await checkFfmpeg(tools, request.encoder.encoder);
+  const checked = await checkFfmpeg(tools, request.encoder.encoder, options.signal);
   if (checked.status === 'failed') {
     return checked;
   }
@@ -299,6 +307,7 @@ async function checkAndExport(request: ExportRequest, options: ExportOptions): P
       workDir,
       partialPath,
       timeoutMs: options.timeoutMs ?? exportTimeoutMs(request.manifest.total_frames),
+      signal: options.signal,
     };
     return await runAndKeep(context, startedAt);
   } finally {

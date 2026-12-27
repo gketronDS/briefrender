@@ -25,6 +25,8 @@ import type { FfmpegTools } from '../../media-executor/src/ffmpeg-tools.ts';
 import { findJobPicture } from '../../media-executor/src/job-picture.ts';
 import { readPngSize } from '../../media-executor/src/slide-images.ts';
 import type { CliIo } from './cli.ts';
+import { interruptedExitCode } from './plan-command.ts';
+import type { InterruptSignal, PlanEnvironment } from './plan-command.ts';
 import { printable } from './printable.ts';
 
 export const RENDER_USAGE_LINE = 'Usage: npm run cli -- render <folder> [--size 1080p|720p] [--no-burned-captions] [--watermark <text>]';
@@ -240,7 +242,67 @@ function writeRefusal(io: CliIo, problems: string[]): void {
   }
 }
 
-export async function runRenderCommand(argv: string[], io: CliIo, options: { tools?: Partial<FfmpegTools> } = {}): Promise<number> {
+export interface RenderOptions {
+  tools?: Partial<FfmpegTools>;
+  // Registers a listener for the signals that end a program, as for the plan command. Without it
+  // a signal ends this process at once, and FFmpeg goes on alone.
+  onInterrupt?: PlanEnvironment['onInterrupt'];
+}
+
+// Writes the manifest and the caption files, exports the video and writes the report. Gives the
+// exit code, or 'interrupted' when a signal stopped the export; the caller then says so.
+async function writeRender(manifest: RenderManifest, args: RenderArguments, io: CliIo, tools: Partial<FfmpegTools> | undefined, signal: AbortSignal): Promise<number | 'interrupted'> {
+  const folder = args.folder;
+  // The manifest and the caption files are correct without a video, so they are written first
+  // and stay when the export fails. A video and report from an earlier render would not match
+  // them, so both are removed first: after a failed export neither is left.
+  // (A refused plan returned above, before anything was written or removed.)
+  const manifestText = jsonText(manifest);
+  const reportPath = join(folder, REPORT_FILE);
+  try {
+    await replaceEarlierRender(folder, [
+      { name: MANIFEST_FILE, content: manifestText },
+      { name: 'captions.vtt', content: toWebVtt(manifest) },
+      { name: 'captions.srt', content: toSrt(manifest) },
+    ]);
+  } catch (error) {
+    const code = fileErrorCode(error);
+    if (code === null) throw error;
+    io.stderr.write(`Cannot write output: ${folder} (${code})\n`);
+    return EXIT_FAILED;
+  }
+  for (const line of manifestLines(manifest, folder)) {
+    io.stdout.write(`${line}\n`);
+  }
+
+  const size = OUTPUT_SIZES[args.size];
+  const exportRequest = { jobFolder: folder, manifest, size, encoder: DEFAULT_ENCODER_SETTINGS, outputFileName: VIDEO_FILE, fontPath: CAPTION_FONT_PATH };
+  const exported = await exportVideo(exportRequest, { tools, signal });
+  if (exported.status === 'failed' && exported.code === 'interrupted') {
+    return 'interrupted';
+  }
+  if (exported.status === 'failed') {
+    io.stderr.write(`Export failed: ${exported.message}\n`);
+    return EXIT_FAILED;
+  }
+
+  try {
+    await writeFileAtomically(reportPath, jsonText(reportJson(manifest, sha256Hex(manifestText), exported)));
+  } catch (error) {
+    const code = fileErrorCode(error);
+    if (code === null) throw error;
+    io.stderr.write(`Cannot write output: ${reportPath} (${code})\n`);
+    return EXIT_FAILED;
+  }
+  const encoder = exported.encoder;
+  const megabytes = (exported.fileSizeBytes / 1_000_000).toFixed(1);
+  const seconds = (exported.wallClockMs / 1000).toFixed(1);
+  io.stdout.write(`Exported ${exported.videoPath}: ${size.width}x${size.height}, ${encoder.encoder} ${encoder.preset} crf ${encoder.crf}, ${megabytes} MB in ${seconds} s\n`);
+  io.stdout.write(`Wrote ${reportPath}\n`);
+  return EXIT_OK;
+}
+
+export async function runRenderCommand(argv: string[], io: CliIo, options: RenderOptions = {}): Promise<number> {
   const args = parseRenderArguments(argv);
   if (args === null) {
     io.stderr.write(`${RENDER_USAGE_LINE}\n`);
@@ -272,50 +334,29 @@ export async function runRenderCommand(argv: string[], io: CliIo, options: { too
     writeRefusal(io, compiled.issues.map((issue) => issue.message));
     return EXIT_FAILED;
   }
-  const manifest = compiled.manifest;
 
-  // The manifest and the caption files are correct without a video, so they are written first
-  // and stay when the export fails. A video and report from an earlier render would not match
-  // them, so both are removed first: after a failed export neither is left.
-  // (A refused plan returned above, before anything was written or removed.)
-  const manifestText = jsonText(manifest);
-  const reportPath = join(folder, REPORT_FILE);
+  // From here on files are written and FFmpeg runs, so a signal must not end this process at
+  // once: it stops FFmpeg, the export removes its temporary files, and then the command ends.
+  const stopping = new AbortController();
+  const heardSignals: InterruptSignal[] = [];
+  const stopListening = options.onInterrupt?.((signal) => {
+    heardSignals.push(signal);
+    stopping.abort();
+  });
+  let ending: number | 'interrupted';
   try {
-    await replaceEarlierRender(folder, [
-      { name: MANIFEST_FILE, content: manifestText },
-      { name: 'captions.vtt', content: toWebVtt(manifest) },
-      { name: 'captions.srt', content: toSrt(manifest) },
-    ]);
-  } catch (error) {
-    const code = fileErrorCode(error);
-    if (code === null) throw error;
-    io.stderr.write(`Cannot write output: ${folder} (${code})\n`);
-    return EXIT_FAILED;
+    ending = await writeRender(compiled.manifest, args, io, options.tools, stopping.signal);
+  } finally {
+    stopListening?.();
   }
-  for (const line of manifestLines(manifest, folder)) {
-    io.stdout.write(`${line}\n`);
+  const firstSignal = heardSignals[0];
+  // A signal that came after the video was finished changes nothing.
+  if (ending !== 'interrupted') {
+    return ending;
   }
-
-  const size = OUTPUT_SIZES[args.size];
-  const exportRequest = { jobFolder: folder, manifest, size, encoder: DEFAULT_ENCODER_SETTINGS, outputFileName: VIDEO_FILE, fontPath: CAPTION_FONT_PATH };
-  const exported = await exportVideo(exportRequest, { tools: options.tools });
-  if (exported.status === 'failed') {
-    io.stderr.write(`Export failed: ${exported.message}\n`);
-    return EXIT_FAILED;
+  if (firstSignal === undefined) {
+    throw new Error('the export was interrupted without a signal');
   }
-
-  try {
-    await writeFileAtomically(reportPath, jsonText(reportJson(manifest, sha256Hex(manifestText), exported)));
-  } catch (error) {
-    const code = fileErrorCode(error);
-    if (code === null) throw error;
-    io.stderr.write(`Cannot write output: ${reportPath} (${code})\n`);
-    return EXIT_FAILED;
-  }
-  const encoder = exported.encoder;
-  const megabytes = (exported.fileSizeBytes / 1_000_000).toFixed(1);
-  const seconds = (exported.wallClockMs / 1000).toFixed(1);
-  io.stdout.write(`Exported ${exported.videoPath}: ${size.width}x${size.height}, ${encoder.encoder} ${encoder.preset} crf ${encoder.crf}, ${megabytes} MB in ${seconds} s\n`);
-  io.stdout.write(`Wrote ${reportPath}\n`);
-  return EXIT_OK;
+  io.stderr.write(`Interrupted by ${firstSignal}. No video was written.\n`);
+  return interruptedExitCode(firstSignal);
 }

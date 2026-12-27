@@ -213,7 +213,7 @@ FFmpeg and ffprobe are started with `PATH` as their only environment variable, s
 
 ### Exit codes and refusals
 
-0 when the video was written, 1 when an input could not be read, the plan was refused, or the export failed, and 2 for bad usage.
+0 when the video was written, 1 when an input could not be read, the plan was refused, or the export failed, and 2 for bad usage. Ctrl-C (SIGINT), SIGTERM or a closed terminal (SIGHUP) stops FFmpeg, removes the temporary files and exits with 130, 143 or 129; the new manifest and caption files stay.
 
 A refused plan prints `Cannot render: <n> problem(s) found. Nothing was written.` and one line per problem: a scene with no usable duration, a slide with no picture (run `decompose` with LibreOffice installed), a picture path that is not inside the folder or is a link out of it (the file is not read), a picture that is missing, not a PNG, or 0 pixels wide or high, a plan made from another deck, two scenes with the same id, characters the font cannot draw, a narration with more cues than its scene has frames, a watermark wider than its corner, or a video over the limits (60 scenes, 600 seconds, 1,000 camera segments). Before FFmpeg starts, each picture's sha256 is checked against the manifest, so a picture changed since `decompose` is refused. A failed export prints `Export failed: <reason>`, ending `No video was written.` (or `so it was not kept.` when the ffprobe check rejects the file); the new manifest and caption files stay, as they are correct without a video. A `video.mp4` and `render-report.json` from an earlier render are removed before the new manifest is put in place, so whatever fails, neither is left beside a manifest it does not match. A refused plan removes nothing.
 
@@ -243,4 +243,4 @@ The Python reference is `aacc` `dev` at 6b93724.
 - Every drawn caption line is a filter, so long videos with many cues are slower: a 300 s video with 542 drawn lines took 94 s at 720p on 2 cores.
 - The picture seen through the caption band has the right brightness but almost no colour: FFmpeg 6.1's `drawbox` applies the band's opacity four times to the colour part of a `yuv420p` picture (measured: green 0,160,80 under the 75 % black band shows as gray 28,30,27 instead of 0,40,20).
 - No audio.
-- A render stopped with Ctrl-C can leave a `.video.mp4.<hex>.partial` file in the job folder, which the next render removes, and a temporary folder holding the filter graph and the narration text files in the system's temporary directory.
+- A render that is killed outright (`kill -9`, a crash) can leave FFmpeg running, a `.video.mp4.<hex>.partial` file in the job folder, which the next render removes, and a temporary folder holding the filter graph and the narration text files in the system's temporary directory.
