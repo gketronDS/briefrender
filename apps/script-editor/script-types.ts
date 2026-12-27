@@ -48,7 +48,9 @@ export interface SourcesView {
 
 export interface AudioView {
   // 'no_words': nothing to speak. 'unusable': there is an entry, but not for a changed narration.
-  state: 'no_words' | 'none' | 'matches' | 'outdated' | 'unusable';
+  // 'matches', 'silent' and 'recorded': the audio was made for these words, by a voice, as
+  // silence, or as a recording that this program cannot listen to.
+  state: 'no_words' | 'none' | 'matches' | 'silent' | 'recorded' | 'outdated' | 'unusable';
   message: string;
   // Present whenever the file can be played, also when it is out of date.
   clip: { url: string; seconds: number; madeBy: string } | null;

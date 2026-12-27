@@ -22,11 +22,23 @@ const AUDIO_HEADINGS: Record<AudioView['state'], string> = {
   no_words: 'No words',
   none: 'No audio',
   matches: 'Matches the words',
+  silent: 'Silent',
+  recorded: 'Your recording',
   outdated: 'Out of date',
   unusable: 'Cannot be used',
 };
 
-const AUDIO_TONES: Record<AudioView['state'], string> = { no_words: 'neutral', none: 'neutral', matches: 'good', outdated: 'warn', unusable: 'warn' };
+// Good only for a voice that was given these words. Silence is not ready for a video, and what a
+// recording says is not known.
+const AUDIO_TONES: Record<AudioView['state'], string> = {
+  no_words: 'neutral',
+  none: 'neutral',
+  matches: 'good',
+  silent: 'neutral',
+  recorded: 'neutral',
+  outdated: 'warn',
+  unusable: 'warn',
+};
 
 // Never the good colour: this check cannot say that the words are right.
 const CHECK_TONES: Record<SceneCheckView['result'], string> = { not_checked: 'neutral', not_compared: 'warn', problem: 'warn', nothing_found: 'neutral' };

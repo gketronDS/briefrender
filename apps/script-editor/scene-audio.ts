@@ -27,11 +27,34 @@ function madeBy(entry: VoiceEntry): string {
     case 'files':
       return 'your own recording';
     case 'silence':
-      return 'silence, to try the timing';
+      return 'silent';
     case 'say':
       return entry.voice === null ? 'the Mac voice' : `the Mac voice ${quoted(entry.voice)}`;
     case 'elevenlabs':
       return `the ElevenLabs voice ${quoted(entry.voice ?? '')}`;
+  }
+}
+
+// What audio made for the present words is. Only a voice that was given the words is said to match.
+function fittingAudio(driver: VoiceEntry['driver']): Pick<AudioView, 'state' | 'message'> {
+  switch (driver) {
+    case 'silence':
+      return { state: 'silent', message: 'Silence, timed for these words. Nobody says them.' };
+    case 'files':
+      return { state: 'recorded', message: 'You added this recording for these words. The editor cannot hear whether it says them.' };
+    default:
+      return { state: 'matches', message: 'The audio was made from these words.' };
+  }
+}
+
+function outdatedMessage(driver: VoiceEntry['driver']): string {
+  switch (driver) {
+    case 'silence':
+      return 'This silence was timed for earlier words of this scene.';
+    case 'files':
+      return 'You added this recording for earlier words of this scene.';
+    default:
+      return 'The audio speaks earlier words of this scene.';
   }
 }
 
@@ -65,10 +88,11 @@ export async function readPlanAudio(realJobFolder: string, plan: VideoPlan, file
     const checked = await checkEntry(entry, realJobFolder, narrations);
     if ('clip' in checked) {
       const damage = entry.maybe_damaged === true ? ' The file may be damaged: listen to it to the end.' : '';
-      return { view: { state: 'matches', message: `The audio speaks these words.${damage}`, clip }, clip: checked.clip };
+      const { state, message } = fittingAudio(entry.driver);
+      return { view: { state, message: `${message}${damage}`, clip }, clip: checked.clip };
     }
     if (checked.issue.code === 'narration_changed') {
-      return { view: { state: 'outdated', message: 'The audio speaks earlier words of this scene.', clip }, clip: undefined };
+      return { view: { state: 'outdated', message: outdatedMessage(entry.driver), clip }, clip: undefined };
     }
     return { view: { state: 'unusable', message: checked.issue.message, clip }, clip: undefined };
   }

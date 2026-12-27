@@ -134,7 +134,7 @@ test('a slide picture and a clip are served, a clip also in parts', async (t) =>
   assert.equal(picture.headers['content-type'], 'image/png');
   assert.equal(picture.text, await readFile(join(folder, MARKER_PICTURE_16X9), 'latin1'));
 
-  assert.equal(scene.audio.state, 'matches');
+  assert.equal(scene.audio.state, 'silent');
   const url = scene.audio.clip?.url ?? '';
   const whole = await editor.send('GET', url);
   assert.equal(whole.headers['content-type'], 'audio/wav');
@@ -197,7 +197,7 @@ test('a save changes the words, times the scene again, and marks the audio', asy
   assert.equal(saved.status, 200, saved.text);
   const reply = JSON.parse(saved.text);
   assert.equal(reply.view.revision, 1);
-  assert.deepEqual(reply.view.scenes.map((scene: any) => scene.audio.state), ['outdated', 'matches', 'none']);
+  assert.deepEqual(reply.view.scenes.map((scene: any) => scene.audio.state), ['outdated', 'silent', 'none']);
   assert.deepEqual(reply.view.scenes[0].length, { seconds: 5, from: 'plan' });
   // The earlier audio can still be played.
   assert.equal((await editor.send('GET', reply.view.scenes[0].audio.clip.url)).status, 200);

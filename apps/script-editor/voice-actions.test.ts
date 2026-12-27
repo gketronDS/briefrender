@@ -1,7 +1,7 @@
 // The editor's voice buttons, against a fake ElevenLabs. Nothing here can reach a network, and the
 // key is not real.
 import assert from 'node:assert/strict';
-import { cp, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -195,7 +195,27 @@ test('silence is free, and the Mac voice is offered only on a Mac', async (t) =>
   assert.equal((await editor.change('/api/voice/free', { base_fingerprint, driver: 'say' })).status, 422);
   assert.equal((await editor.change('/api/voice/free', { base_fingerprint, driver: 'silence' })).status, 200);
   assert.ok((await finishedRun(editor)).succeeded);
-  assert.deepEqual((await editor.view()).scenes.map((scene) => scene.audio.state), ['matches', 'matches', 'no_words']);
+  const audio = (await editor.view()).scenes.map((scene) => scene.audio);
+  // Never "matches the words": nobody speaks.
+  assert.deepEqual(audio.map(({ state }) => state), ['silent', 'silent', 'no_words']);
+  assert.doesNotMatch(audio[0]?.message ?? '', /speaks|matches/);
+});
+
+test('an own recording is never said to speak the words', async (t) => {
+  const folder = await freshJob();
+  await mkdir(join(folder, 'voice'), { recursive: true });
+  for (const id of ['scn_01', 'scn_02']) {
+    await writeFile(join(folder, 'voice', `${id}.mp3`), mp3);
+  }
+  const quiet = { stdout: { write: () => true }, stderr: { write: () => true } };
+  assert.equal(await runCli(['voice', folder, '--driver', 'files'], quiet), 0);
+  const editor = await openEditor(t, folder);
+  const view = await editor.view();
+  assert.deepEqual(view.scenes.map((scene) => scene.audio.state), ['recorded', 'recorded', 'no_words']);
+  assert.match(view.scenes[0]?.audio.message ?? '', /cannot hear/);
+  const saved = JSON.parse((await editor.change('/api/save', saveBody(view, { scn_01: 'Other words.' }))).text);
+  assert.equal(saved.view.scenes[0].audio.state, 'outdated');
+  assert.match(saved.view.scenes[0].audio.message, /recording/);
 });
 
 test('after silence, audio that was paid for comes back without being sent again', async (t) => {
@@ -206,7 +226,7 @@ test('after silence, audio that was paid for comes back without being sent again
   await finishedRun(editor);
   await editor.change('/api/voice/free', { base_fingerprint: choice.base_fingerprint, driver: 'silence' });
   await finishedRun(editor);
-  assert.match((await editor.view()).scenes[0]?.audio.clip?.madeBy ?? '', /silence/i);
+  assert.match((await editor.view()).scenes[0]?.audio.clip?.madeBy ?? '', /silent/);
   assert.equal((await preview(editor)).reply.kind, 'complete');
   assert.match((await editor.view()).scenes[0]?.audio.clip?.madeBy ?? '', /ElevenLabs/);
   assert.equal(service.requests.length, 2);
