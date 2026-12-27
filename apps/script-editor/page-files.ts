@@ -30,6 +30,7 @@ const PREFIX_PLACE = '{{prefix}}';
 const ALL_VIDEOS_PLACE = '{{all-videos}}';
 const BACK_PLACE = '{{back}}';
 const ALL_VIDEOS_LINK = '<a class="button" href="/">All projects</a>';
+const NEW_VIDEO_LINK = '<a class="button" href="/new">New video</a>';
 // The same link for a narrow window, which has no side panel.
 const BACK_LINK = '<a class="button back" href="/" aria-label="All projects">‹</a>';
 // The web app keeps this font. It has the same address there, so there is one copy of it.
@@ -74,7 +75,7 @@ export async function loadEditorHtml(token: string, prefix: string): Promise<Pag
     .replace(TOKEN_PLACE, token)
     .replace(PREFIX_PLACE, prefix)
     .replace(BACK_PLACE, prefix === '' ? '' : BACK_LINK)
-    .replace(ALL_VIDEOS_PLACE, prefix === '' ? '' : ALL_VIDEOS_LINK);
+    .replace(ALL_VIDEOS_PLACE, prefix === '' ? '' : `${ALL_VIDEOS_LINK}\n    ${NEW_VIDEO_LINK}`);
   return { contentType: 'text/html; charset=utf-8', content };
 }
 

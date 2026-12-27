@@ -48,10 +48,11 @@ test('every style, script and font that the page and its styles name is served',
   }
 });
 
-test('only the web app has a way back to all projects', async () => {
+test('only the web app has a way to all projects and to a new video', async () => {
   for (const [prefix, linkCount] of [['', 0], ['/projects/1f2e', 2]] as const) {
     const html = String((await loadEditorHtml('token', prefix)).content);
     assert.equal(html.match(/<a [^>]*href="\/"/g)?.length ?? 0, linkCount);
+    assert.equal(html.includes('href="/new"'), prefix !== '');
     assert.ok(!html.includes('{{'));
   }
 });
