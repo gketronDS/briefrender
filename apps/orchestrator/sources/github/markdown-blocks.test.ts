@@ -35,7 +35,7 @@ test('a sentence that announces a list is one block with it', () => {
 });
 
 test('an underlined heading is a heading, and code that is never closed ends with the file', () => {
-  assert.deepEqual(readMarkdown('Kiln\n====\n\nText here.'), { title: 'Kiln', blocks: [{ kind: 'text', text: 'Text here.', headings: ['Kiln'], firstLine: 4, lastLine: 4 }] });
+  assert.deepEqual(readMarkdown('Kiln\n====\n\nText here.'), { title: 'Kiln', blocks: [{ kind: 'text', text: 'Text here.', headings: ['Kiln'], firstLine: 4, lastLine: 4 }], endsInComment: false });
   assert.deepEqual(linesOf('```\na\n\nb'), [['code', 1, 4]]);
 });
 
@@ -58,4 +58,11 @@ test('comments are never passages, and what stands beside one is kept', () => {
 test('three backticks inside a line open no code, and a last empty line belongs to no block', () => {
   assert.deepEqual(linesOf('```npm i kiln```\n\n## Use\n\nFire it.'), [['text', 1, 1], ['text', 5, 5]]);
   assert.deepEqual(linesOf('Hi there.\n\n```\nabc\n'), [['text', 1, 1], ['code', 3, 4]]);
+});
+
+test('an underlined heading needs no blank line after it, and can have two lines', () => {
+  const text = 'Kiln\n====\nKiln fires pots.\n\nHow to\ninstall\n-------\nRun it.';
+  const { title, blocks } = readMarkdown(text);
+  assert.equal(title, 'Kiln');
+  assert.deepEqual(blocks.map((block) => [block.text, block.headings]), [['Kiln fires pots.', ['Kiln']], ['Run it.', ['Kiln', 'How to install']]]);
 });

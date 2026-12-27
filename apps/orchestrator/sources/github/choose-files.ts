@@ -37,7 +37,9 @@ const MANIFEST_NAMES = ['package.json', 'pyproject.toml', 'cargo.toml'];
 const OTHER_PROJECT_FILES = ['go.mod', 'pom.xml', 'build.gradle', 'build.gradle.kts', 'composer.json', 'gemspec', 'dockerfile'];
 const COMPOSE_NAMES = ['docker-compose.yml', 'docker-compose.yaml', 'compose.yml', 'compose.yaml'];
 const ENTRY_FILE = /^(?:src\/)?(?:index|main|mod|lib|app|server|cli|__init__)\.(?:ts|tsx|js|mjs|jsx|py|go|rs)$/;
-const LICENCE_NAME = /^(?:licen[cs]es?|copying|unlicense)(?:[.-](?:mit|bsd|apache|gpl|lgpl|agpl|mpl)|-[a-z0-9+-]+(?:\.\d+)*)?(?:\.(?:md|txt|rst))?$/i;
+// Too wide rather than too narrow: a needless hint to read a file costs less than a missed one.
+const LICENCE_NAME = /^(?:(?:licen[cs]e|copying|unlicense)(?:[._-].*)?|[\w.]+[-_]licen[cs]e(?:\.\w+)?)$/i;
+const PROGRAM_OR_DATA = /\.(?:[cm]?[jt]sx?|py|go|rs|rb|java|kt|swift|cs?|h|cpp|php|sh|json|ya?ml|toml|xml|css|svg|png|lock|snap|hbs|tmpl)$/i;
 
 const ROOT_GUIDE = /^(?:architecture|overview|contributing|agents|claude)\.mdx?$/i;
 const DOCUMENT_GUIDE = /^(?:docs?|documentation)\/(?:[^/]+\/)?[^/]*(?:architecture|overview|introduction|getting[-_ ]?started|quick[-_ ]?start|installation|usage|concepts|how[-_ ]it[-_ ]works|index)[^/]*\.mdx?$/i;
@@ -50,7 +52,8 @@ const NOT_A_PART = new Set([
 ]);
 
 export function isLicenceFile(path: string): boolean {
-  return LICENCE_NAME.test(posix.basename(path));
+  const name = posix.basename(path);
+  return LICENCE_NAME.test(name) && !PROGRAM_OR_DATA.test(name);
 }
 
 function nameOf(file: ListedFile): string {

@@ -171,7 +171,7 @@ function choiceGaps(chosen: ChosenFiles, isWholeList: boolean): MaterialGap[] {
   return gaps;
 }
 
-const PLACE_IS_A_PATH = /^(?:file_too_large|file_not_text|file_not_answered|part_not_described|licence_of_its_own)$/;
+const PLACE_IS_A_PATH = /^(?:file_too_large|file_not_text|file_not_answered|part_not_described|comment_not_closed|licence_of_its_own)$/;
 
 // Paths were counted from the explained folder; people need them from the top of the repository.
 function fromTheTop(gap: MaterialGap, prefix: string): MaterialGap {

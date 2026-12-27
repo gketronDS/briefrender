@@ -3,7 +3,9 @@
 // lines, so that anybody can open the file and find the same words.
 //
 // It is not a complete Markdown reader. It only has to find where blocks begin and end, and to
-// leave out what carries no words: badges, pictures, comments and rows of links.
+// leave out what carries no words: badges, pictures and rows of links.
+
+import { closesFence, hideInvisible, openingFence } from './hidden-text.ts';
 
 export type BlockKind = 'text' | 'list' | 'table' | 'code';
 
@@ -24,7 +26,6 @@ interface OpenHeading {
 
 const HEADING = /^ {0,3}(#{1,6})[ \t]+(.*)$/;
 const UNDERLINE = /^ {0,3}(=+|-+)[ \t]*$/;
-const FENCE = /^[ \t]*(`{3,}|~{3,})(.*)$/;
 const LIST_ITEM = /^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+/;
 const TABLE_ROW = /^[ \t]*\|/;
 const HTML_START = /^[ \t]*<[/!a-zA-Z]/;
@@ -40,12 +41,6 @@ export function splitLines(text: string): string[] {
   return text.replace(/^\uFEFF/, '').split(/\r?\n/);
 }
 
-// '```npm test```' on one line is a piece of a sentence and opens nothing.
-function opensFence(line: string): boolean {
-  const fence = FENCE.exec(line);
-  return fence !== null && !(fence[1]?.startsWith('`') && fence[2]?.includes('`'));
-}
-
 function isBlank(line: string): boolean {
   return line.trim() === '';
 }
@@ -55,8 +50,8 @@ export function headingText(raw: string): string {
   return raw
     .slice(0, LONGEST_HEADING)
     .replace(/[ \t]+#+[ \t]*$/, '')
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/!\[[^[\]]*\]\([^()]*\)/g, '')
+    .replace(/\[([^[\]]*)\]\([^()]*\)/g, '$1')
     .replace(/<[^<>]*>/g, '')
     .replace(/[*`]/g, '')
     .trim();
@@ -69,13 +64,14 @@ function countWords(text: string): number {
 // What a reader would see of the lines when pictures, badges, comments and tags are gone.
 function visibleText(text: string): string {
   return text
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
-    .replace(/!\[[^\]]*\]\[[^\]]*\]/g, '')
+    // None of these patterns can run on past a mark that would start it again, so a text full of
+    // such marks takes no longer than another.
+    .replace(/!\[[^[\]]*\]\([^()]*\)/g, '')
+    .replace(/!\[[^[\]]*\]\[[^[\]]*\]/g, '')
     .replace(/<[^<>]*>/g, '')
-    .replace(/^[ \t]*\[[^\]]+\]:.*$/gm, '')
     // What is left of a badge once its picture is gone: a link with no words.
-    .replace(/\[\s*\]\([^)]*\)/g, '')
-    .replace(/\[\s*\]\[[^\]]*\]/g, '');
+    .replace(/\[\s*\]\([^()]*\)/g, '')
+    .replace(/\[\s*\]\[[^[\]]*\]/g, '');
 }
 
 function saysSomething(kind: BlockKind, wholeText: string): boolean {
@@ -98,50 +94,13 @@ function isBareLeadIn(kind: BlockKind, text: string): boolean {
 
 // The line after the end of a code block that opens at `start`. One that is never closed runs to
 // the end of the file, as Markdown says.
-function endOfFence(lines: string[], start: number): number {
-  const mark = FENCE.exec(lines[start] ?? '')?.[1] ?? '';
+function endOfFence(lines: string[], start: number, mark: string): number {
   for (let index = start + 1; index < lines.length; index += 1) {
-    const closing = (lines[index] ?? '').trim();
-    const isClosing = closing.length >= mark.length && closing === (mark[0] ?? '`').repeat(closing.length);
-    if (isClosing) {
+    if (closesFence(lines[index] ?? '', mark)) {
       return index + 1;
     }
   }
   return lines.length;
-}
-
-// The lines without their HTML comments. Nobody who reads the page sees a comment, so its words
-// are not the project's explanation, and somebody could hide orders for a program in one. The
-// number of lines stays the same. Code is left alone, and so is a comment mark in `quotes`.
-function hideComments(lines: string[]): string[] {
-  const visible = [...lines];
-  let isInComment = false;
-  let index = 0;
-  while (index < lines.length) {
-    const line = lines[index] ?? '';
-    if (!isInComment && opensFence(line)) {
-      index = endOfFence(lines, index);
-      continue;
-    }
-    let kept = '';
-    let position = 0;
-    while (position < line.length) {
-      const mark = isInComment ? '-->' : '<!--';
-      const found = line.indexOf(mark, position);
-      const isQuoted = !isInComment && found > 0 && line[found - 1] === '`';
-      const end = found === -1 ? line.length : found;
-      if (!isInComment) {
-        kept += line.slice(position, isQuoted ? end + mark.length : end);
-      }
-      position = found === -1 ? line.length : end + mark.length;
-      if (found !== -1 && !isQuoted) {
-        isInComment = !isInComment;
-      }
-    }
-    visible[index] = kept;
-    index += 1;
-  }
-  return visible;
 }
 
 // A list goes on over blank lines as long as the next line is another item or is indented.
@@ -154,7 +113,7 @@ function endOfList(lines: string[], start: number): number {
     }
     const followsBlankLine = isBlank(lines[index - 1] ?? '');
     const isIndented = /^(?: {2,}|\t)/.test(line);
-    const continuesParagraph = !followsBlankLine && !HEADING.test(line) && !opensFence(line);
+    const continuesParagraph = !followsBlankLine && !HEADING.test(line) && openingFence(line) === null;
     if (!LIST_ITEM.test(line) && !isIndented && !continuesParagraph) {
       break;
     }
@@ -183,7 +142,11 @@ function endOfParagraph(lines: string[], start: number): number {
   let end = start + 1;
   while (end < lines.length) {
     const line = lines[end] ?? '';
-    if (isBlank(line) || HEADING.test(line) || opensFence(line) || LIST_ITEM.test(line) || TABLE_ROW.test(line)) {
+    // The line that underlines a heading is its last.
+    if (UNDERLINE.test(line)) {
+      return end + 1;
+    }
+    if (isBlank(line) || HEADING.test(line) || openingFence(line) !== null || LIST_ITEM.test(line) || TABLE_ROW.test(line)) {
       break;
     }
     end += 1;
@@ -204,10 +167,12 @@ export interface MarkdownDocument {
   // The document's first main heading, or null.
   title: string | null;
   blocks: MarkdownBlock[];
+  // True when a comment is never closed, so that the rest of the file is hidden.
+  endsInComment: boolean;
 }
 
 export function readMarkdown(text: string): MarkdownDocument {
-  const lines = hideComments(splitLines(text));
+  const { lines, endsInComment } = hideInvisible(splitLines(text));
   let title: string | null = null;
   const blocks: MarkdownBlock[] = [];
   let openHeadings: OpenHeading[] = [];
@@ -235,13 +200,14 @@ export function readMarkdown(text: string): MarkdownDocument {
   while (index < lines.length) {
     const line = lines[index] ?? '';
     const heading = HEADING.exec(line);
+    const fence = openingFence(line);
     if (isBlank(line)) {
       index += 1;
     } else if (heading !== null) {
       openHeading(heading[1]?.length ?? 1, heading[2] ?? '');
       index += 1;
-    } else if (opensFence(line)) {
-      const end = endOfFence(lines, index);
+    } else if (fence !== null) {
+      const end = endOfFence(lines, index, fence);
       addBlock('code', index, end);
       index = end;
     } else if (LIST_ITEM.test(line)) {
@@ -255,9 +221,9 @@ export function readMarkdown(text: string): MarkdownDocument {
     } else {
       const end = endOfParagraph(lines, index);
       const underline = UNDERLINE.exec(lines[end - 1] ?? '');
-      const isUnderlinedHeading = end - index === 2 && underline !== null;
+      const isUnderlinedHeading = end - index >= 2 && underline !== null;
       if (isUnderlinedHeading) {
-        openHeading(underline[1]?.startsWith('=') ? 1 : 2, line);
+        openHeading(underline[1]?.startsWith('=') ? 1 : 2, lines.slice(index, end - 1).join(' '));
         index = end;
         continue;
       }
@@ -269,5 +235,5 @@ export function readMarkdown(text: string): MarkdownDocument {
       index = blockEnd;
     }
   }
-  return { title, blocks };
+  return { title, blocks, endsInComment };
 }

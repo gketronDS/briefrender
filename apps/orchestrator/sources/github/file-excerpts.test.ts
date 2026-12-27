@@ -40,9 +40,14 @@ test('a service gives its name and image, and never its passwords', () => {
 test('a setting that shares the line, a build with arguments and an address with a name are not copied', () => {
   const secret = 'not-a-real-one';
   assert.equal(readManifestDescription('package.json', `{\n"description": "Kiln", "config": {"password": "${secret}"}\n}`), null);
-  for (const setting of [`build: { args: { TOKEN: ${secret} } }`, `build: https://bob:${secret}@example.com/x.git`, `image: bob:${secret}@example.com/x`, `image: https://${secret}/x`]) {
+  for (const setting of [`build: { args: { TOKEN: ${secret} } }`, `build: https://bob:${secret}@example.com/x.git`, `image: bob:${secret}@example.com/x`, `image: https://${secret}/x`, `image: \${PW:-${secret}}`]) {
     assert.equal(readComposeServices(`services:\n  api:\n    ${setting}`)[0]?.text, '  api:', setting);
   }
+  assert.equal(readComposeServices(`services:\n  db: # ${secret}`)[0]?.text, '  db:');
+  assert.equal(readManifestDescription('package.json', `{\n"description":"${secret}","description":"Kiln"\n}`), null);
+  assert.equal(readOpeningComment(`/* Fires the pots one after another. */ const KEY = "${secret}";`), null);
+  assert.equal(readOpeningComment(`"""Fires the pots one after another."""; KEY = "${secret}"`), null);
+  assert.equal(readComposeServices('services:\n  web:\n    image: localhost:5000/web:1.2')[0]?.lastLine, 3);
   assert.equal(readComposeServices('services:\n  web:\n    image: example/web:${TAG:-4}')[0]?.lastLine, 3);
 });
 

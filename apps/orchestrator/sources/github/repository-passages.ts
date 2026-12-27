@@ -75,25 +75,29 @@ function readCells(line: string): string[] {
 function splitLinesOf(span: LineSpan, longest: number): LineSpan[] {
   const pieces: LineSpan[] = [];
   let kept: string[] = [];
-  let firstLine = span.firstLine;
-  const close = (lastLine: number) => {
-    if (kept.length > 0) {
-      pieces.push({ text: kept.join('\n'), firstLine, lastLine });
+  let keptLength = 0;
+  let nextLine = span.firstLine;
+  // `nextLine` is the line after the kept ones. Blank lines at either end belong to no piece.
+  const close = () => {
+    const first = kept.findIndex((line) => line.trim() !== '');
+    const last = kept.findLastIndex((line) => line.trim() !== '');
+    if (first !== -1) {
+      const firstKept = nextLine - kept.length;
+      pieces.push({ text: kept.slice(first, last + 1).join('\n'), firstLine: firstKept + first, lastLine: firstKept + last });
     }
     kept = [];
+    keptLength = 0;
   };
-  for (const [index, line] of splitLines(span.text).entries()) {
-    const lineNumber = span.firstLine + index;
-    const length = kept.reduce((sum, each) => sum + each.length + 1, line.length);
-    if (length > longest) {
-      close(lineNumber - 1);
-    }
-    if (kept.length === 0) {
-      firstLine = lineNumber;
+  // A tab counts as the four spaces it becomes in a passage.
+  for (const line of splitLines(span.text.replaceAll('\t', '    '))) {
+    if (keptLength + line.length > longest) {
+      close();
     }
     kept.push(line);
+    keptLength += line.length + 1;
+    nextLine += 1;
   }
-  close(span.lastLine);
+  close();
   return pieces;
 }
 
@@ -187,6 +191,12 @@ function guideCandidates({ file, text }: ReadFile): Candidate[] {
 const IS_MARKDOWN = /(?:\.mdx?|\.markdown|(?:^|\/)readme)$/i;
 const IS_MANIFEST = /\.(?:json|toml)$/i;
 
+// The beginning of a text is enough to say what a part is.
+function firstOf(candidates: Candidate[]): Candidate | null {
+  const first = candidates[0];
+  return first === undefined ? null : { ...first, isCut: first.isCut || candidates.length > 1 };
+}
+
 // What a part's own file says it is: the opening of its README or guide, its manifest's
 // description, or the comment at the top of its program. Null when it does not say.
 function partCandidate(folder: string, { file, text }: ReadFile): Candidate | null {
@@ -195,11 +205,11 @@ function partCandidate(folder: string, { file, text }: ReadFile): Candidate | nu
     const { title, blocks } = readMarkdown(text);
     const useful = blocks.filter((block) => (block.kind === 'text' || block.kind === 'list') && !isAboutTheProject(withoutTitle(block.headings, title)));
     const opening = useful[0];
-    return opening === undefined ? null : (toCandidates(opening.kind, opening, { ...origin, headings: [folder, ...opening.headings] })[0] ?? null);
+    return opening === undefined ? null : firstOf(toCandidates(opening.kind, opening, { ...origin, headings: [folder, ...opening.headings] }));
   }
   const isManifest = IS_MANIFEST.test(file.path);
   const span = isManifest ? readManifestDescription(file.path, text) : readOpeningComment(text);
-  return span === null ? null : (toCandidates(isManifest ? 'data' : 'text', span, origin)[0] ?? null);
+  return span === null ? null : firstOf(toCandidates(isManifest ? 'data' : 'text', span, origin));
 }
 
 function manifestCandidates({ file, text }: ReadFile): Candidate[] {
@@ -272,6 +282,11 @@ export function choosePassages(files: FilesRead, description: Passage | null): C
       gaps.push(undescribedPart(folder));
     } else {
       parts.push(candidate);
+    }
+  }
+  for (const { file, text } of [files.readme, ...files.guides, ...files.parts.map((part) => part.read)].filter((read) => read !== null)) {
+    if (IS_MARKDOWN.test(file.path) && readMarkdown(text).endsInComment) {
+      gaps.push({ place: gapPlace(file.path), code: 'comment_not_closed', reason: 'A comment in this file is never closed, so nothing after it was read' });
     }
   }
   const all = markForWhom([

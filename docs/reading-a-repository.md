@@ -22,7 +22,7 @@ It asks no model and costs nothing. It only reads: it asks GitHub's interface fo
 | What its main parts are | sections about architecture or structure, for each part the opening of its README or guide, its manifest's description or the comment at the top of its program, and the services in the Compose file |
 | How it is used | sections about installing, starting, running and commands |
 
-Sections about running the project (contributing, licence, hiring, support, changelog) are left out, and so are hidden comments in a document. From settings files only the description and the names of the services with their images are copied, because settings can hold passwords.
+Sections about running the project (contributing, licence, hiring, support, changelog) are left out, and so are hidden comments in a document, also from the middle of a line. From settings files only the description and the names of the services with their images are copied, because settings can hold passwords.
 
 ## What it writes
 
@@ -39,4 +39,5 @@ The command prints the licence that GitHub recognises, and names the folders tha
 - It goes by the names of files and by the words in English headings. A project that explains itself elsewhere, such as on a website, or in another language, gives fewer passages.
 - The words are the project's own claims. The command does not check whether they are true, and it says nothing about the project's size, speed or authors.
 - Text in a repository can be written to mislead a program that reads it. The passages are material to quote, never instructions to follow.
+- It leaves out comments and link definitions, but not every way to hide text on a page, such as `<p hidden>`.
 - Only Markdown documents are read, and files larger than 300 KB are skipped.

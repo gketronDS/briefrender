@@ -30,6 +30,6 @@ test('parts at the top come before those inside a folder of many, and the rest i
 });
 
 test('a program named licence is no licence', () => {
-  const chosen = chooseFiles(list('src/license.ts', 'a/LICENSE.md', 'b/LICENSE-APACHE', 'c/COPYING', 'd/LICENSE-2.0.txt', 'e/license-checker.js'));
-  assert.deepEqual(chosen.licences.map((file) => file.path), ['a/LICENSE.md', 'b/LICENSE-APACHE', 'c/COPYING', 'd/LICENSE-2.0.txt']);
+  const chosen = chooseFiles(list('src/license.ts', 'a/LICENSE.md', 'b/LICENSE-APACHE', 'c/COPYING', 'd/LICENSE-2.0.txt', 'e/license-checker.js', 'f/COPYING.LESSER', 'g/MIT-LICENSE.txt', 'h/LICENSE_EE.txt', 'i/LICENSE.apache-2.0', 'licences/list.md'));
+  assert.deepEqual(chosen.licences.map((file) => file.path), ['a/LICENSE.md', 'b/LICENSE-APACHE', 'c/COPYING', 'd/LICENSE-2.0.txt', 'f/COPYING.LESSER', 'g/MIT-LICENSE.txt', 'h/LICENSE_EE.txt', 'i/LICENSE.apache-2.0']);
 });

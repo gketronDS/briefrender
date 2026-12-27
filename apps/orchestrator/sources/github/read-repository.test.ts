@@ -255,3 +255,31 @@ test('every folder with a licence of its own is named, or counted', async () => 
   assert.equal(gaps.filter((gap) => gap.code === 'licence_of_its_own').length, 50);
   assert.match(gaps.find((gap) => gap.code === 'licences_left_out')?.reason ?? '', /^10 more/);
 });
+
+test('a part that is only quoted in part is said, and so is a comment that is never closed', async () => {
+  const opening = Array.from({ length: 40 }, () => 'x'.repeat(70)).join('\n');
+  const { gaps } = await read({ files: { 'README.md': `${README}\n\n<!-- open`, 'oven/README.md': `# Oven\n\n${opening}` } }).material;
+  assert.deepEqual(gaps.map((gap) => [gap.place, gap.code]), [['README.md', 'comment_not_closed'], ['the repository', 'passages_cut_short']]);
+});
+
+test('pieces of code with tabs and blank lines have the right lines', async () => {
+  const code = Array.from({ length: 120 }, (_, index) => (index % 10 < 3 ? '' : `\t\t\t\tcall(${index}) ${'y'.repeat(40)}`));
+  const text = `# Kiln\n\n## Usage\n\n\`\`\`\n${code.join('\n')}\n\`\`\``;
+  const { passages } = await read({ files: { 'README.md': text } }).material;
+  assert.equal(passages.length, 2);
+  for (const passage of passages) {
+    assert.ok(passage.source.kind === 'file' && passage.source.lines !== undefined);
+    const [first, last] = passage.source.lines;
+    const cited = text.split('\n').slice(first - 1, last);
+    assert.equal(passage.text, cited.join('\n').replaceAll('\t', '    ').trim());
+    assert.ok(cited[0]?.trim() !== '' && cited.at(-1)?.trim() !== '');
+  }
+});
+
+test('a repository made to be slow is read in a moment', async () => {
+  const paragraphs = Array.from({ length: 74 }, () => '!['.repeat(2_000)).join('\n\n');
+  const names = ['README.md', 'OVERVIEW.md', 'ARCHITECTURE.md', ...Array.from({ length: 16 }, (_, index) => `p${index}/README.md`)];
+  const started = performance.now();
+  await read({ files: { ...Object.fromEntries(names.map((name) => [name, paragraphs])), 'docs/usage.md': `\`\`\`${'\n'.repeat(290_000)}` }, about: { description: 'A kiln' } }).material;
+  assert.ok(performance.now() - started < 5_000);
+});

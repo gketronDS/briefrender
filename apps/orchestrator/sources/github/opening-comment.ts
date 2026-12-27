@@ -59,6 +59,10 @@ export function readOpeningComment(program: string): LineSpan | null {
     if (end === null) {
       return null;
     }
+    // Code on the comment's last line would be copied with it, and it can be anything.
+    if (/(?:\*\/|"""|''')\s*[^\s]/.test(lines[end - 1]?.trimStart().replace(/^(?:"""|''')/, '') ?? '')) {
+      return null;
+    }
     const text = lines.slice(index, end).join('\n');
     const wordCount = text.match(/[\p{L}\p{N}]+/gu)?.length ?? 0;
     // A legal notice often stands above the comment that explains.
