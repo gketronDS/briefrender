@@ -29,6 +29,39 @@ test('lists slide pictures and element pictures once each, and skips those witho
   assert.deepEqual(deckFileReferences(deck), [{ ...REFERENCE, path: 'assets/b.png', sha256: HASH_B }, REFERENCE]);
 });
 
+// A deck made from a brief: its slides have no picture, and its brand may name a logo.
+function briefDeck(logo: unknown) {
+  const colors = { background: '#ffffff', text: '#111111', accent: '#0055ff', muted: '#888888' };
+  const elements = { e1: { id: 'e1', kind: 'text', bbox: { x: 0, y: 0, w: 1, h: 1 }, content_hash: 'x', text: 'Hello' } };
+  const units = [{ id: 'u1', index: 1, kind: 'slide', background: null, element_ids: ['e1'] }];
+  return parseDeck({ id: 'deck-1', source: { format: 'brief' }, units, elements, brand: { name: 'Acme', colors, font_family: 'Inter', logo } });
+}
+
+test('the logo of a brand is listed after the pictures of elements', () => {
+  const logo = { sha256: HASH_B, media_type: 'image/png', path: 'assets/logo.png' };
+  const logoReference = { path: 'assets/logo.png', sha256: HASH_B, mediaType: 'image/png' };
+  const deck = briefDeck(logo);
+  assert.deepEqual(deckFileReferences(deck), [logoReference]);
+  deck.elements.e1.raster = { sha256: HASH_A, media_type: 'image/png', path: 'assets/a.png', url: null };
+  assert.deepEqual(deckFileReferences(deck), [REFERENCE, logoReference]);
+});
+
+test('a brand without a logo names no file', () => {
+  for (const logo of [null, undefined]) {
+    assert.deepEqual(deckFileReferences(briefDeck(logo)), []);
+  }
+});
+
+test('a logo is checked like every other file', () => {
+  const logo = { sha256: HASH_A, media_type: 'image/png', path: 'assets/a.png' };
+  const codeFor = (changes: object, files: LocalFile[]) => checkDeckFiles(deckFileReferences(briefDeck({ ...logo, ...changes })), files)?.code;
+  assert.equal(codeFor({}, [FILE]), undefined);
+  assert.equal(codeFor({}, []), 'file_missing');
+  assert.equal(codeFor({}, [{ ...FILE, sha256: HASH_B }]), 'file_changed');
+  assert.equal(codeFor({ path: '../logo.png' }, [FILE]), 'unsafe_file_path');
+  assert.equal(codeFor({ media_type: 'text/html' }, [FILE]), 'invalid_document');
+});
+
 test('files that are there as described are accepted', () => {
   assert.equal(checkDeckFiles([REFERENCE], [FILE]), null);
   assert.equal(refusalFor({ mediaType: 'application/octet-stream' }, { mediaType: 'application/octet-stream' }), 'accepted');

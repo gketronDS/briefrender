@@ -29,13 +29,15 @@ export interface FileReference {
 const ALLOWED_MEDIA_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/bmp', 'image/webp', 'application/octet-stream'];
 const SHA256 = /^[0-9a-f]{64}$/;
 
-// In deck order: slide pictures, then the pictures of elements. A reference without a path
+// In deck order: slide pictures, the pictures of elements, then the logo of a deck that was made
+// from a brief. A reference without a path
 // names no file and is skipped. A picture that is used twice is listed once.
 export function deckFileReferences(deck: Deck): FileReference[] {
   const backgrounds = deck.units.map((unit) => unit.background);
   const rasters = Object.values(deck.elements).map((element) => element.raster);
+  const logo = deck.brand?.logo ?? null;
   const references = new Map<string, FileReference>();
-  for (const asset of [...backgrounds, ...rasters]) {
+  for (const asset of [...backgrounds, ...rasters, logo]) {
     if (asset !== null && asset.path !== null) {
       const reference = { path: asset.path, sha256: asset.sha256, mediaType: asset.media_type };
       // Keyed by everything it says: two references that disagree are both kept, to be refused.
