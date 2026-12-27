@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
-import { chmod, mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises';
+import { execFileSync, spawn } from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { chmod, mkdir, readFile, readdir, stat, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
+import { setTimeout as wait } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
 import { LOCAL_PRINCIPAL, ObjectStoreError } from '../../../packages/server/src/ports.ts';
 import type { ProjectServices } from '../../../packages/server/src/projects/project-services.ts';
 import { createSampleProject } from '../../../packages/server/src/testing/sample-project.ts';
@@ -16,6 +20,8 @@ import { openIntoFolder } from '../src/project-open.ts';
 import { addOriginal } from '../src/project-original.ts';
 import type { FolderRefusal } from '../src/project-refusal.ts';
 import { unreachable, withDatabase, writePptxJob } from '../src/testing/project-jobs.ts';
+
+const MAIN = fileURLToPath(new URL('../src/main.ts', import.meta.url));
 
 let testDatabase: TestDatabase;
 let sample: SampleProject;
@@ -76,8 +82,47 @@ test('an empty folder is filled and keeps its permissions; one with files in it 
   await mkdir(full);
   await writeFile(join(full, 'mine.txt'), 'mine');
   assert.deepEqual(await refusalOf(full), { code: 'folder_not_empty', message: `Cannot open into ${full}: it already holds files. Name a new folder.` });
-  assert.equal((await refusalOf(join(full, 'mine.txt'))).code, 'folder_not_empty');
   assert.deepEqual([await readdir(place), await readdir(full)], [['opened'], ['mine.txt']]);
+});
+
+test('a file, a link to nothing and a path through a file are named as what they are', async () => {
+  const { place } = await newPlace();
+  const file = join(place, 'mine.txt');
+  await writeFile(file, 'mine');
+  const link = join(place, 'link');
+  await symlink(join(place, 'gone'), link);
+  const messageOf = async (folder: string) => (await refusalOf(folder)).message;
+  assert.equal(await messageOf(file), `Cannot open into ${file}: it is not a folder. Name a new folder.`);
+  assert.equal(await messageOf(join(file, 'job')), `Cannot open into ${join(file, 'job')}: it, or a part of its path, is not a folder. Name a new folder.`);
+  for (const spelling of [link, `${link}/`]) {
+    assert.equal(await messageOf(spelling), `Cannot open into ${spelling}: it is a link that leads nowhere. Name a new folder.`);
+  }
+  assert.deepEqual((await readdir(place)).toSorted(), ['link', 'mine.txt']);
+});
+
+test('an ending signal leaves no half-filled folder', { timeout: 60_000 }, async (t) => {
+  // Reading a pipe that nobody writes into never ends, so the program is caught while it copies.
+  const store = join(sample.folder, 'store-of-pipes');
+  const objects = join(store, 'workspaces', LOCAL_PRINCIPAL.workspaceId, 'objects');
+  await mkdir(objects, { recursive: true });
+  for (const name of [MARKER_PICTURE_16X9, MARKER_PICTURE_4X3]) {
+    const sha256 = createHash('sha256').update(await readFile(join(job, name))).digest('hex');
+    execFileSync('mkfifo', [join(objects, sha256)]);
+  }
+  const env = { PATH: process.env.PATH, BRIEFRENDER_DATABASE_URL: testDatabase.url, BRIEFRENDER_OBJECTS_FOLDER: store };
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
+    const { place, folder } = await newPlace();
+    const child = spawn(process.execPath, [MAIN, 'project', 'open', projectId, '--out', folder], { env, stdio: 'ignore' });
+    t.after(() => child.kill('SIGKILL'));
+    while ((await readdir(place)).length === 0) {
+      assert.equal(child.exitCode, null);
+      await wait(20);
+    }
+    const ended = once(child, 'exit');
+    child.kill(signal);
+    assert.deepEqual(await ended, [null, signal]);
+    assert.deepEqual(await readdir(place), []);
+  }
 });
 
 test('files that appear while it is being opened are not replaced', async () => {

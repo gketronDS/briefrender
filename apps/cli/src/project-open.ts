@@ -1,7 +1,7 @@
 // Writes a saved project into a new folder that every other command can work on. The folder is
 // filled under another name first and renamed when it is complete, so nobody finds half of it.
 import { randomBytes } from 'node:crypto';
-import { chmod, mkdir, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdir, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { quoted } from '../../../packages/contracts/src/printable-text.ts';
 import { isSafeRelativePath } from '../../../packages/contracts/src/safe-path.ts';
@@ -17,6 +17,7 @@ import { fileSystemError } from './plan-files.ts';
 import { writeProjectLink } from './project-link.ts';
 import { refusalForError, refused } from './project-refusal.ts';
 import type { Refused } from './project-refusal.ts';
+import { removingWhenInterrupted } from './remove-when-interrupted.ts';
 import { findStoredOriginal, readOriginalState } from './stored-files.ts';
 import type { OriginalState } from './unstored-files.ts';
 
@@ -74,8 +75,10 @@ async function reportingFileErrors<T>(folder: string, work: () => Promise<T>): P
     const fileError = fileSystemError(error);
     if (fileError === null) throw error;
     // What a rename answers when the place is not empty any more.
-    const isTaken = ['ENOTEMPTY', 'EEXIST', 'ENOTDIR'].includes(fileError.code);
-    return isTaken ? notEmpty(folder) : refused('file_unwritable', `Cannot write output: ${folder} (${fileError.code})`);
+    if (['ENOTEMPTY', 'EEXIST'].includes(fileError.code)) {
+      return notEmpty(folder);
+    }
+    return fileError.code === 'ENOTDIR' ? notAFolder(folder, 'it, or a part of its path, is not a folder') : refused('file_unwritable', `Cannot write output: ${folder} (${fileError.code})`);
   }
 }
 
@@ -91,10 +94,15 @@ async function findPlace(folder: string): Promise<Place | Refused> {
     path = await realpath(folder);
   } catch (error) {
     if (fileSystemError(error)?.code !== 'ENOENT') throw error;
-    return { path: resolve(folder), permissions: null };
+    const place = resolve(folder);
+    // A link to nothing is there all the same, and nothing can be renamed over it.
+    return (await isLink(place)) ? notAFolder(folder, 'it is a link that leads nowhere') : { path: place, permissions: null };
   }
   const status = await stat(path);
-  if (!status.isDirectory() || (await readdir(path)).length > 0) {
+  if (!status.isDirectory()) {
+    return notAFolder(folder, 'it is not a folder');
+  }
+  if ((await readdir(path)).length > 0) {
     return notEmpty(folder);
   }
   if (path === process.cwd()) {
@@ -102,6 +110,19 @@ async function findPlace(folder: string): Promise<Place | Refused> {
     return refused('folder_not_empty', 'Cannot open into the folder you are in. Name a new folder.');
   }
   return { path, permissions: status.mode & 0o777 };
+}
+
+async function isLink(path: string): Promise<boolean> {
+  try {
+    return (await lstat(path)).isSymbolicLink();
+  } catch (error) {
+    if (fileSystemError(error)?.code !== 'ENOENT') throw error;
+    return false;
+  }
+}
+
+function notAFolder(folder: string, reason: string): Refused {
+  return refused('file_unwritable', `Cannot open into ${folder}: ${reason}. Name a new folder.`);
 }
 
 function notEmpty(folder: string): Refused {
@@ -113,6 +134,12 @@ type Filled = { status: 'filled'; originalName: string | null };
 async function fillPlace(objects: ObjectStore, project: OpenedProject, original: KeptFile | null, place: Place): Promise<Filled | Refused> {
   await mkdir(dirname(place.path), { recursive: true });
   const partialFolder = `${place.path}.partial-${randomBytes(6).toString('hex')}`;
+  return removingWhenInterrupted(partialFolder, () => fillPartialFolder(partialFolder, objects, project, original, place));
+}
+
+async function fillPartialFolder(
+  partialFolder: string, objects: ObjectStore, project: OpenedProject, original: KeptFile | null, place: Place,
+): Promise<Filled | Refused> {
   try {
     await mkdir(partialFolder);
     const refusal = await writeProject(objects, project, partialFolder);
