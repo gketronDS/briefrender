@@ -186,6 +186,22 @@ export async function findPictureProblem(jobFolder: string, manifest: RenderMani
   }
 }
 
+// The same for the camera files. It runs ffprobe once for each, so only the render command asks
+// it, and not the editor's player, which reads the manifest for every view.
+export async function findPresenterProblem(jobFolder: string, manifest: RenderManifest, someTools: Partial<FfmpegTools> = {}): Promise<string | null> {
+  const tools: FfmpegTools = { ...DEFAULT_FFMPEG_TOOLS, ...someTools };
+  try {
+    const presenters = await resolvePresenters(jobFolder, manifest, tools, undefined);
+    return 'problem' in presenters ? presenters.problem.sentence : null;
+  } catch (error) {
+    const problem = asFileSystemError(error);
+    if (problem === null) {
+      throw error;
+    }
+    return `The camera videos in the job folder could not be read (${problem.code}).`;
+  }
+}
+
 // The first way the file differs from what the manifest asks for, or null when it matches.
 function describeMismatch(probe: VideoProbe, manifest: RenderManifest, size: { width: number; height: number }): string | null {
   const checks: [actual: string, expected: string][] = [
@@ -397,8 +413,8 @@ async function checkAndExport(request: ExportRequest, options: ExportOptions): P
     return clips;
   }
   const presenters = await resolvePresenters(request.jobFolder, request.manifest, tools, options.signal);
-  if ('status' in presenters) {
-    return presenters;
+  if ('problem' in presenters) {
+    return exportFailure(presenters.problem.code, presenters.problem.sentence);
   }
 
   let workDir: string;

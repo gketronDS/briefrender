@@ -59,7 +59,7 @@ export function exportFailure(code: ExportFailureCode, sentence: string): Export
 const TOOL_CHECK_TIMEOUT_MS = 10_000;
 
 const FFMPEG_MISSING = 'FFmpeg was not found; install it (for example: sudo apt-get install ffmpeg) or put ffmpeg on PATH.';
-const FFPROBE_MISSING = 'ffprobe was not found; it comes with FFmpeg, so install FFmpeg or put ffprobe on PATH.';
+export const FFPROBE_MISSING = 'ffprobe was not found; it comes with FFmpeg, so install FFmpeg or put ffprobe on PATH.';
 
 // The last line of FFmpeg's error output that has text on it, cut to 300 characters.
 export function lastErrorLine(stderr: string): string {

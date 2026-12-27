@@ -16,7 +16,7 @@ import type { OutputSizeName } from '../../../packages/render/src/ffmpeg/run-pla
 import { CAPTION_FONT_PATH } from '../../../packages/render/src/font-metrics.ts';
 import { presenterLeftOut } from '../../../packages/render/src/render-issues.ts';
 import { toSrt, toWebVtt } from '../../../packages/render/src/sidecars.ts';
-import { exportVideo } from '../../media-executor/src/ffmpeg-export.ts';
+import { exportVideo, findPresenterProblem } from '../../media-executor/src/ffmpeg-export.ts';
 import type { ExportResult } from '../../media-executor/src/ffmpeg-export.ts';
 import type { FfmpegTools } from '../../media-executor/src/ffmpeg-tools.ts';
 import { writeFileAtomically } from '../../media-executor/src/job-files.ts';
@@ -317,6 +317,13 @@ export async function runRenderCommand(argv: string[], io: CliIo, options: Rende
   }
   if (read.status !== 'ready') {
     writeRefusal(io, read.problems);
+    return EXIT_FAILED;
+  }
+  // Asked before anything is removed: with a camera file that cannot be used, the earlier video
+  // could not be made again. The export asks again, because a file can change between the two.
+  const presenterProblem = await findPresenterProblem(folder, read.manifest, options.tools);
+  if (presenterProblem !== null) {
+    writeRefusal(io, [presenterProblem]);
     return EXIT_FAILED;
   }
 

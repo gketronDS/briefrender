@@ -5,12 +5,17 @@ import { realpath } from 'node:fs/promises';
 import { LONG_TEXT, quoted } from '../../../packages/contracts/src/printable-text.ts';
 import type { RenderManifest, ScenePresenter } from '../../../packages/contracts/src/render-manifest.ts';
 import { presenterPictureCount } from '../../../packages/render/src/frame-at.ts';
-import { exportFailure } from './ffmpeg-tools.ts';
-import type { ExportFailure, FfmpegTools } from './ffmpeg-tools.ts';
+import { FFPROBE_MISSING } from './ffmpeg-tools.ts';
+import type { FfmpegTools } from './ffmpeg-tools.ts';
 import { resolveJobFile } from './job-files.ts';
 import { runNativeProgram } from './native-program.ts';
 
 const PROBE_TIMEOUT_MS = 10_000;
+
+export interface PresenterProblem {
+  code: 'presenter_missing' | 'presenter_outside_job_folder' | 'presenter_unusable' | 'ffprobe_missing';
+  sentence: string;
+}
 
 interface CameraStream {
   codec_name?: string;
@@ -25,12 +30,16 @@ interface CameraStream {
 }
 
 // The picture stream as the file's header describes it, or null when there is none to read.
-async function readCameraStream(path: string, tools: FfmpegTools, signal: AbortSignal | undefined): Promise<CameraStream | null> {
+// 'no_ffprobe' and 'unknown' say nothing about the file: ffprobe itself did not do its work.
+async function readCameraStream(path: string, tools: FfmpegTools, signal: AbortSignal | undefined): Promise<CameraStream | null | 'no_ffprobe' | 'unknown'> {
   const entries = 'stream=codec_name,width,height,pix_fmt,r_frame_rate,avg_frame_rate,nb_frames,color_space';
   const args = ['-v', 'error', '-protocol_whitelist', 'file', '-f', 'mov', '-select_streams', 'v:0', '-show_entries', entries, '-of', 'json', `file:${path}`];
   const run = await runNativeProgram(tools.ffprobe, args, { timeoutMs: PROBE_TIMEOUT_MS, signal });
+  if (run.outcome === 'missing') {
+    return 'no_ffprobe';
+  }
   if (run.outcome !== 'finished') {
-    return null;
+    return run.outcome === 'exited' ? null : 'unknown';
   }
   try {
     const printed = JSON.parse(run.stdout) as { streams?: CameraStream[] };
@@ -73,13 +82,14 @@ function describeProblem(stream: CameraStream | null, presenter: ScenePresenter,
   return null;
 }
 
-// The real paths of the camera files, in scene order (the order the lowering uses).
+// The real paths of the camera files, in scene order (the order the lowering uses), or the first
+// problem with one of them.
 export async function resolvePresenters(
   jobFolder: string,
   manifest: RenderManifest,
   tools: FfmpegTools,
   signal: AbortSignal | undefined,
-): Promise<{ paths: string[] } | ExportFailure> {
+): Promise<{ paths: string[] } | { problem: PresenterProblem }> {
   const realJobFolder = await realpath(jobFolder);
   const paths: string[] = [];
   for (const scene of manifest.scenes) {
@@ -90,14 +100,21 @@ export async function resolvePresenters(
     const fileName = `The camera video ${quoted(presenter.path, LONG_TEXT)} for scene ${quoted(scene.id)}`;
     const resolved = await resolveJobFile(realJobFolder, presenter.path);
     if (resolved === 'missing') {
-      return exportFailure('presenter_missing', `${fileName} is missing from the job folder.`);
+      return { problem: { code: 'presenter_missing', sentence: `${fileName} is missing from the job folder.` } };
     }
     if (resolved === 'outside') {
-      return exportFailure('presenter_outside_job_folder', `${fileName} leads outside the job folder; refusing to read it.`);
+      return { problem: { code: 'presenter_outside_job_folder', sentence: `${fileName} leads outside the job folder; refusing to read it.` } };
     }
-    const problem = describeProblem(await readCameraStream(resolved.path, tools, signal), presenter, manifest.fps);
+    const stream = await readCameraStream(resolved.path, tools, signal);
+    if (stream === 'no_ffprobe') {
+      return { problem: { code: 'ffprobe_missing', sentence: FFPROBE_MISSING } };
+    }
+    if (stream === 'unknown') {
+      return { problem: { code: 'presenter_unusable', sentence: `${fileName} could not be checked, because ffprobe did not finish; try again.` } };
+    }
+    const problem = describeProblem(stream, presenter, manifest.fps);
     if (problem !== null) {
-      return exportFailure('presenter_unusable', `${fileName} ${problem}; record the scene again.`);
+      return { problem: { code: 'presenter_unusable', sentence: `${fileName} ${problem}; record the scene again.` } };
     }
     paths.push(resolved.path);
   }

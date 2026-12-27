@@ -2,8 +2,10 @@
 import assert from 'node:assert/strict';
 import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { after, test } from 'node:test';
+import { sampleRenderManifest } from '../../../../packages/contracts/src/testing/sample-render-manifest.ts';
+import { findPresenterProblem } from '../ffmpeg-export.ts';
 import { runNativeProgram } from '../native-program.ts';
 import { loudnessByFrame, runTestFfmpeg } from '../testing/audio.ts';
 import { brightnessByPicture, changesOf, writeCameraRecording } from '../testing/camera-recording.ts';
@@ -80,6 +82,30 @@ test('the MP4 is what the export takes, and says its colours', async () => {
     codec_name: 'h264', pix_fmt: 'yuv420p', width: 320, height: 240, r_frame_rate: '30/1', start_time: '0.000000', nb_frames: String(picture.pictureCount),
     color_range: 'tv', color_space: 'bt709', color_transfer: 'bt709', color_primaries: 'bt709',
   });
+});
+
+// `render` refuses a camera file with an uneven rate or another number of pictures than the
+// manifest says. What this module makes must pass, whatever its length.
+test('render takes the MP4 of a very short and of a very long recording', async () => {
+  const recording = await camera({ unevenPictures: true });
+  const lengths: [durationMs: number, pictureCount: number][] = [[20, 1], [34, 2], [2033, 61], [118_000, 3540], [120_000, 3600]];
+  for (const [durationMs, expectedCount] of lengths) {
+    const mp4Path = newPath();
+    const picture = await convertCameraPicture(recording, 'matroska', mp4Path, durationMs, tools);
+    assertConverted(picture);
+    assert.equal(picture.pictureCount, expectedCount);
+    const manifest = sampleRenderManifest();
+    const [scene] = manifest.scenes;
+    assert.ok(scene !== undefined);
+    const wholeSquare = { x: 0, y: 0, w: 1, h: 1 };
+    const { widthPx, heightPx } = picture;
+    // The length as the script editor writes it in presenter.json, and the length of the sound.
+    const exactMs = Math.round((picture.pictureCount * 1000) / 30);
+    for (const duration_ms of [exactMs, durationMs]) {
+      scene.presenter = { path: basename(mp4Path), sha256: 'a'.repeat(64), duration_ms, width_px: widthPx, height_px: heightPx, crop: wholeSquare, rect: wholeSquare };
+      assert.equal(await findPresenterProblem(scratch, manifest), null, `${durationMs} ms, said to be ${duration_ms}`);
+    }
+  }
 });
 
 test('a size is made even and smaller, and never larger', () => {

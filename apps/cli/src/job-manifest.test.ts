@@ -1,14 +1,16 @@
 // The manifest of a job folder, read as `render` and the script editor's player both read it.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { appendFile, cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { appendFile, cp, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
+import { runTestFfmpeg } from '../../media-executor/src/testing/audio.ts';
 import { writeNumberedCamera } from '../../media-executor/src/testing/camera-file.ts';
 import { MARKER_PICTURE_16X9, writeMarkerJob } from '../../media-executor/src/testing/marker-job.ts';
 import { assertFfmpegInstalled } from '../../media-executor/src/testing/markers.ts';
 import { runCli } from './cli.ts';
+import { runRenderCommand } from './render-command.ts';
 import { manifestSha256, manifestText, readJobManifest, RENDER_DEFAULTS } from './job-manifest.ts';
 
 await assertFfmpegInstalled();
@@ -139,4 +141,48 @@ test('a camera file that changed stops the render before anything is written', a
   assert.equal(await runCli(['render', folder], io), 1);
   assert.match(printed.error, /^Cannot render: 1 problem\(s\) found\. Nothing was written\.\n  Scene "scn_02": its camera video .* is not the one presenter\.json records; .*\n$/);
   await assert.rejects(readFile(join(folder, 'manifest.json')), /ENOENT/);
+});
+
+// Every file directly in the folder, by name, with its bytes.
+async function filesIn(folder: string): Promise<Map<string, string>> {
+  const files = new Map<string, string>();
+  for (const entry of await readdir(folder, { withFileTypes: true })) {
+    if (entry.isFile()) {
+      files.set(entry.name, await readFile(join(folder, entry.name), 'base64'));
+    }
+  }
+  return files;
+}
+
+test('a camera file with the wrong content is refused before the earlier video is removed', async () => {
+  const folder = await jobWithFaces('wrong-content');
+  assert.equal(await runCli(['render', folder, '--size', '720p'], silentIo), 0);
+
+  // Its sha256 is right, so only a look into the file can tell.
+  const file = 'voice/takes/scn_01/take-1.mp4';
+  const camera = join(folder, file);
+  await runTestFfmpeg(['-y', '-f', 'lavfi', '-i', 'color=gray:s=320x180:r=25:d=0.2', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', `file:${camera}`]);
+  const presenterFile = JSON.parse(await readFile(join(folder, 'presenter.json'), 'utf8'));
+  presenterFile.scenes[0].sha256 = createHash('sha256').update(await readFile(camera)).digest('hex');
+  await writeFile(join(folder, 'presenter.json'), JSON.stringify(presenterFile));
+  const before = await filesIn(folder);
+  assert.ok(before.has('video.mp4') && before.has('render-report.json'));
+
+  const named = `The camera video "${file}" for scene "scn_01"`;
+  const wrong = collectingIo();
+  assert.equal(await runCli(['render', folder, '--size', '720p'], wrong.io), 1);
+  assert.equal(
+    wrong.printed.error,
+    `Cannot render: 1 problem(s) found. Nothing was written.\n  ${named} is not H.264 video in yuv420p at a constant 30 pictures a second; record the scene again.\n`,
+  );
+  assert.deepEqual(await filesIn(folder), before);
+
+  // Without ffprobe the file cannot be judged, so it is not blamed.
+  const unchecked = collectingIo();
+  assert.equal(await runRenderCommand([folder, '--size', '720p'], unchecked.io, { tools: { ffprobe: join(scratch, 'no-such-ffprobe') } }), 1);
+  assert.match(unchecked.printed.error, /^Cannot render: 1 problem\(s\) found\. Nothing was written\.\n  ffprobe was not found; .*\n$/);
+  assert.deepEqual(await filesIn(folder), before);
+
+  // The editor's player reads the manifest for every view, and does not look into the files.
+  await readReady(folder);
 });
