@@ -24,16 +24,21 @@ export interface PdfContent {
   // Each page's turn in degrees; as many as there are pages.
   rotations: number[];
   layoutFile: string;
-  // One PNG per page, or null when they were not asked for.
-  pagePictures: Uint8Array[] | null;
+  // One PNG file per page, or null when they were not asked for. They are gone once `use` is done.
+  picturePaths: string[] | null;
 }
 
 const MAX_PAGES = 200;
 const MAX_LAYOUT_BYTES = 64 * 1024 * 1024;
-// pdftotext's own exit code for a document that does not allow its text to be copied.
-const EXIT_NOT_ALLOWED = 3;
 
-export async function readPdf(bytes: Uint8Array, wantPictures: boolean, chosenTools: Partial<PopplerTools> = {}): Promise<PdfContent> {
+// Reads the PDF and hands its content to `use`, then removes the temporary files. The pictures stay
+// files, because those of 200 pages together can need gigabytes of memory.
+export async function withPdfContent<Result>(
+  bytes: Uint8Array,
+  wantPictures: boolean,
+  chosenTools: Partial<PopplerTools>,
+  use: (content: PdfContent) => Promise<Result>,
+): Promise<Result> {
   const tools = { ...DEFAULT_TOOLS, ...chosenTools };
   const workDir = await mkdtemp(resolve(tmpdir(), 'briefrender-pdf-work-'));
   try {
@@ -41,8 +46,8 @@ export async function readPdf(bytes: Uint8Array, wantPictures: boolean, chosenTo
     await writeFile(pdfPath, bytes);
     const rotations = await readRotations(pdfPath, tools);
     const layoutFile = await readLayoutFile(pdfPath, workDir, tools);
-    const pagePictures = wantPictures ? await drawPages(pdfPath, workDir, rotations.length, tools) : null;
-    return { rotations, layoutFile, pagePictures };
+    const picturePaths = wantPictures ? await drawPages(pdfPath, workDir, rotations.length, tools) : null;
+    return await use({ rotations, layoutFile, picturePaths });
   } finally {
     // Cleaning up must never hide the result.
     await rm(workDir, { recursive: true, force: true }).catch(() => undefined);
@@ -54,6 +59,9 @@ async function readRotations(pdfPath: string, tools: PopplerTools): Promise<numb
   // The document's title and other fields of its author come first and could hold a line that
   // looks like this one, so the last one counts.
   const pageCount = Number([...output.matchAll(/^Pages: +(\d+)$/gm)].at(-1)?.[1] ?? 0);
+  if (/^Encrypted: +yes \(.*\bcopy:no\b/m.test(output)) {
+    throw new DeckReadError('locked_pdf', 'the PDF does not allow its text to be copied');
+  }
   if (pageCount > MAX_PAGES) {
     throw new DeckReadError('too_large', `the PDF has ${pageCount} pages, and at most ${MAX_PAGES} can be used`);
   }
@@ -74,7 +82,7 @@ async function readLayoutFile(pdfPath: string, workDir: string, tools: PopplerTo
   return readFile(layoutPath, 'utf8');
 }
 
-async function drawPages(pdfPath: string, workDir: string, pageCount: number, tools: PopplerTools): Promise<Uint8Array[]> {
+async function drawPages(pdfPath: string, workDir: string, pageCount: number, tools: PopplerTools): Promise<string[]> {
   const pictureDir = join(workDir, 'pages');
   await mkdir(pictureDir);
   // The longer side gets this many pixels, so that a tall page does not become a huge picture.
@@ -85,15 +93,13 @@ async function drawPages(pdfPath: string, workDir: string, pageCount: number, to
   if (names.length !== pageCount) {
     throw new DeckReadError('program_failed', `pdftoppm drew ${names.length} pages of ${pageCount}`);
   }
-  const pictures: Uint8Array[] = [];
-  for (const [index, name] of names.entries()) {
-    const png = new Uint8Array(await readFile(join(pictureDir, name)));
-    if (readPngSize(png) === null) {
+  const paths = names.map((name) => join(pictureDir, name));
+  for (const [index, path] of paths.entries()) {
+    if (readPngSize(new Uint8Array(await readFile(path))) === null) {
       throw new DeckReadError('program_failed', `pdftoppm made no picture of page ${index + 1}`);
     }
-    pictures.push(png);
   }
-  return pictures;
+  return paths;
 }
 
 type Program = 'pdfinfo' | 'pdftotext' | 'pdftoppm';
@@ -111,9 +117,6 @@ async function run(program: Program, args: string[], tools: PopplerTools): Promi
     case 'exited':
       if (/incorrect password/i.test(result.stderr)) {
         throw new DeckReadError('locked_pdf', 'the PDF needs a password; save a copy without one and use that');
-      }
-      if (result.exitCode === EXIT_NOT_ALLOWED) {
-        throw new DeckReadError('locked_pdf', 'the PDF does not allow its text to be copied');
       }
       throw new DeckReadError('invalid_pdf', `the PDF is damaged or is not a PDF (${program} could not read it)`, { cause: result.stderr });
     case 'interrupted':

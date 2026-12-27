@@ -111,3 +111,16 @@ test('a missing program is named, and how to get it', async () => {
 test('a program that takes too long is stopped', async () => {
   assert.equal((await refusal(pdfBytes(TWO_PAGES), { tools: { timeoutMs: 1 } })).code, 'program_failed');
 });
+
+test('each page gets its own picture, also past page nine', async () => {
+  await withOutputDir(async (outputDir) => {
+    const pages = Array.from({ length: 11 }, (_, index) => ({ more: `/CropBox [0 0 ${100 + index * 10} 200]` }));
+    const { deck } = await decomposePdf(pdfBytes(pages), 'a.pdf', { outputDir });
+    const widths: number[] = [];
+    for (const unit of deck.units) {
+      widths.push(readPngSize(await readFile(join(outputDir, unit.background?.path ?? '')))?.width ?? 0);
+    }
+    assert.deepEqual(widths, widths.toSorted((one, other) => one - other));
+    assert.equal(new Set(widths).size, 11);
+  });
+});

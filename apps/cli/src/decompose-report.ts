@@ -4,6 +4,7 @@ import { skippedShapes } from '../../../packages/contracts/src/deck.ts';
 import { printableSentence } from '../../../packages/contracts/src/printable-text.ts';
 import { sourceGaps } from '../../../packages/contracts/src/source-gaps.ts';
 import type { DecomposeResult } from '../../media-executor/src/decompose-pptx.ts';
+import { MAX_SCENES } from '../../../packages/render/src/render-issues.ts';
 import type { SlideImagesResult } from '../../media-executor/src/slide-images.ts';
 
 // What one unit of the deck is called, and the name of its pictures (a notebook has none).
@@ -39,6 +40,9 @@ export function decomposeReport(result: DecomposeResult, deckJsonPath: string): 
   }
   if (gaps.length > MAX_LISTED_GAPS) {
     lines.push(`  … and ${gaps.length - MAX_LISTED_GAPS} more (all are in deck.json, under source.gaps)`);
+  }
+  if (deck.units.length > MAX_SCENES) {
+    lines.push(`Take care: a video can have at most ${MAX_SCENES} scenes, and this has ${counted(deck.units.length, words.unit)}. Use a shorter file if render refuses it.`);
   }
   return `${lines.join('\n')}\n`;
 }

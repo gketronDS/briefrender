@@ -553,3 +553,13 @@ test('brief is a command of its own and is listed in the usage', async () => {
   const general = await runCommand([], { PATH: process.env.PATH });
   assert.ok(general.stderr.includes('npm run cli -- brief <brief.json> --out <folder>'), general.stderr);
 });
+
+test('a document with more parts than a video can have scenes says so', async () => {
+  await withTempDir(async (tempDir) => {
+    const notebookPath = join(tempDir, 'long.ipynb');
+    await writeFile(notebookPath, notebookBytes(Array.from({ length: 61 }, () => markdownCell('text'))));
+    const run = await runCommand(['decompose', notebookPath, '--out', join(tempDir, 'out')]);
+    assert.equal(run.exitCode, 0, run.stderr);
+    assert.match(run.stdout, /\nTake care: a video can have at most 60 scenes, and this has 61 parts\. Use a shorter file if render refuses it\.\n$/);
+  });
+});

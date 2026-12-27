@@ -1,5 +1,6 @@
 // A PDF -> a deck: one part per page, with a picture of the page and its texts as elements that
 // narration can cite. Charts and photos on a page are in its picture but are not read.
+import { readFile } from 'node:fs/promises';
 import { parseDeck } from '../../../../packages/contracts/src/deck.ts';
 import type { AssetRef, VisualElement } from '../../../../packages/contracts/src/deck.ts';
 import type { SourceGap } from '../../../../packages/contracts/src/source-gaps.ts';
@@ -9,8 +10,8 @@ import { sha256Hex, storeAsset } from '../pptx/assets.ts';
 import { readPngSize } from '../slide-images.ts';
 import { pageRegions, readPageLayouts } from './page-text.ts';
 import type { TextBlock } from './page-text.ts';
-import { readPdf } from './poppler.ts';
-import type { PopplerTools } from './poppler.ts';
+import { withPdfContent } from './poppler.ts';
+import type { PdfContent, PopplerTools } from './poppler.ts';
 
 const MAX_PDF_BYTES = 100 * 1024 * 1024;
 
@@ -26,13 +27,19 @@ export async function decomposePdf(bytes: Uint8Array, filename: string, options:
   if (bytes.length > MAX_PDF_BYTES) {
     throw new DeckReadError('too_large', `the PDF is larger than ${MAX_PDF_BYTES / 1024 / 1024} MB`);
   }
-  const content = await readPdf(bytes, options.renderSlideImages ?? true, options.tools);
+  return withPdfContent(bytes, options.renderSlideImages ?? true, options.tools ?? {}, (content) => deckOf(content, bytes, filename, options.outputDir));
+}
+
+async function deckOf(content: PdfContent, bytes: Uint8Array, filename: string, outputDir: string): Promise<DecomposeResult> {
   const pages = readPageLayouts(content.layoutFile, content.rotations).map(pageRegions);
 
   // Everything was read and checked, so files can be written.
   const backgrounds: AssetRef[] = [];
-  for (const png of content.pagePictures ?? []) {
-    backgrounds.push(await storeAsset(options.outputDir, png, 'image/png'));
+  let firstSize = { width: 0, height: 0 };
+  for (const [index, path] of (content.picturePaths ?? []).entries()) {
+    const png = new Uint8Array(await readFile(path));
+    backgrounds.push(await storeAsset(outputDir, png, 'image/png'));
+    firstSize = index === 0 ? (readPngSize(png) ?? firstSize) : firstSize;
   }
 
   const elementsOfPages = pages.map((regions, index) => regions.map((region, order) => textElement(region, index + 1, order)));
@@ -52,7 +59,11 @@ export async function decomposePdf(bytes: Uint8Array, filename: string, options:
     })),
     elements: Object.fromEntries(elementsOfPages.flat().map((element) => [element.id, element])),
   });
-  return { deck, slideImages: describedPictures(content.pagePictures, backgrounds) };
+  if (content.picturePaths === null) {
+    return { deck, slideImages: { status: 'skipped' } };
+  }
+  // Pages can differ in size; the first page's is given.
+  return { deck, slideImages: { status: 'rendered', images: backgrounds, widthPx: firstSize.width, heightPx: firstSize.height } };
 }
 
 function textElement(region: TextBlock, pageNumber: number, order: number): VisualElement {
@@ -77,14 +88,4 @@ function textElement(region: TextBlock, pageNumber: number, order: number): Visu
 function gapWithoutText(pageNumber: number): SourceGap {
   const place = `page ${pageNumber}`;
   return { place, code: 'page_without_text', reason: `${place} has no text that can be read, so narration can say nothing sure about it` };
-}
-
-// Pages can differ in size; the first page's is given.
-function describedPictures(pictures: Uint8Array[] | null, images: AssetRef[]): DecomposeResult['slideImages'] {
-  const first = pictures?.[0];
-  if (first === undefined) {
-    return { status: 'skipped' };
-  }
-  const size = readPngSize(first);
-  return { status: 'rendered', images, widthPx: size?.width ?? 0, heightPx: size?.height ?? 0 };
 }

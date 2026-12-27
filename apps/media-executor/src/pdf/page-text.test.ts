@@ -56,3 +56,12 @@ test('a page of thousands of blocks is still joined quickly', () => {
   assert.equal(pageRegions(blocks).length, 5);
   assert.ok(performance.now() - start < 2_000);
 });
+
+test('a turn that is not a quarter turn does not swap the sides', () => {
+  const blocks = `<block><line>${word('a', 100, 50)}</line></block>`;
+  assert.equal(readPageLayouts(file(page(blocks)), [45])[0]?.[0]?.top, 0.5);
+});
+
+test('a large number at the edge of a page is a text, not a page number', () => {
+  assert.equal(pageRegions([block('2024', 0.02, 0.06)]).length, 1);
+});

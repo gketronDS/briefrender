@@ -44,7 +44,7 @@ function readPage(xml: string, pageNumber: number, rotation: number): TextBlock[
   }
   // For a page lying on its side, the program gives the size before the turn but the places of
   // the words after it (seen with poppler 24.02).
-  const isOnItsSide = rotation % 180 !== 0;
+  const isOnItsSide = Math.abs(rotation % 180) === 90;
   const width = numberOf(page, isOnItsSide ? 'height' : 'width');
   const height = numberOf(page, isOnItsSide ? 'width' : 'height');
   if (!(width > 0 && height > 0)) {
@@ -119,8 +119,10 @@ function clampedToPage(box: Box): Box {
 const MAX_REGIONS = 5;
 // Joining compares every pair of neighbours each time, so a page in crumbs is first joined roughly.
 const MAX_COMPARED_BLOCKS = 500;
-// Where page numbers stand: the top and the bottom tenth.
+// Where page numbers stand: the top and the bottom tenth. A line taller than this share of the
+// page is a headline ('2024') and not a page number.
 const MARGIN = 0.1;
+const MAX_PAGE_NUMBER_HEIGHT = 0.025;
 const PAGE_NUMBER = /^(?:page |p\. ?)?[-–—]? ?\d{1,4} ?[-–—]?(?: ?(?:\/|of) ?\d{1,4})?$/i;
 
 // The parts of the page that a scene can point at, in reading order. Every text stays in one of
@@ -140,7 +142,8 @@ export function pageRegions(blocks: TextBlock[]): TextBlock[] {
 }
 
 function isPageNumber(block: TextBlock): boolean {
-  return (block.bottom <= MARGIN || block.top >= 1 - MARGIN) && PAGE_NUMBER.test(block.text);
+  const isSmall = block.bottom - block.top <= MAX_PAGE_NUMBER_HEIGHT;
+  return isSmall && (block.bottom <= MARGIN || block.top >= 1 - MARGIN) && PAGE_NUMBER.test(block.text);
 }
 
 function joinedBlocks(one: TextBlock, other: TextBlock): TextBlock {
