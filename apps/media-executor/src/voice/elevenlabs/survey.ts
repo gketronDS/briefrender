@@ -5,8 +5,8 @@ import { realpath } from 'node:fs/promises';
 import { MAX_SCENE_AUDIO_MS } from '../../../../../packages/contracts/src/render-manifest.ts';
 import type { Scene, VideoPlan } from '../../../../../packages/contracts/src/video-plan.ts';
 import { movesFitAudio } from '../../../../../packages/render/src/scene-timing.ts';
-import { runNativeProgram } from '../../native-program.ts';
 import { filesDriver } from '../files-driver.ts';
+import { ffprobeProblem } from '../measure-clip.ts';
 import { checkPlan, earlierEntries, sceneEntry } from '../produce-voice.ts';
 import type { ClipWork } from '../produce-voice.ts';
 import type { VoiceDriver } from '../voice-driver.ts';
@@ -81,10 +81,10 @@ export async function surveyVoice(request: SurveyRequest): Promise<{ survey: Voi
   if (planIssues.length > 0) {
     return { issues: planIssues };
   }
-  // Without ffprobe a clip could be paid for and then not be measured.
-  const probe = await runNativeProgram(request.ffprobe, ['-version'], { timeoutMs: 10_000 });
-  if (probe.outcome === 'missing') {
-    return { issues: [issues.ffprobeMissing()] };
+  // Without a working ffprobe a clip could be paid for and then not be measured.
+  const ffprobeIssue = await ffprobeProblem(request.ffprobe);
+  if (ffprobeIssue !== null) {
+    return { issues: [ffprobeIssue] };
   }
 
   const work: ClipWork = { realJobFolder: await realpath(request.jobFolder), ffprobe: request.ffprobe, madeFiles: [] };

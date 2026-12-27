@@ -111,6 +111,8 @@ function explainUnusable(issue: VoiceIssue, driver: VoiceDriver, sceneId: string
       return issues.paidClipUnusable(sceneId, file, 'it cannot be read as sound');
     case 'audio_too_long':
       return issues.paidClipUnusable(sceneId, file, 'it is longer than the 120 seconds one scene may have');
+    case 'clip_not_measured':
+      return issues.paidClipNotMeasured(issue);
     default:
       return issue;
   }
