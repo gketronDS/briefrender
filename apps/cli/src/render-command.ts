@@ -259,11 +259,11 @@ async function writeRender(
     io.stdout.write(`${line}\n`);
   }
   if (voice.sceneCount !== null) {
-    io.stdout.write(`Voice: ${voice.sceneCount} scenes have audio\n`);
+    io.stdout.write(`Voice: ${voice.sceneCount} ${voice.sceneCount === 1 ? 'scene has' : 'scenes have'} audio\n`);
   }
   const faceCount = scenesWithFace(manifest).length;
   if (faceCount > 0) {
-    io.stdout.write(`Presenter: ${faceCount} scenes show the speaker's face\n`);
+    io.stdout.write(`Presenter: ${faceCount} ${faceCount === 1 ? 'scene shows' : 'scenes show'} the speaker's face\n`);
   }
   for (const sceneId of facelessSceneIds) {
     io.stderr.write(`${presenterLeftOut(sceneId)}\n`);

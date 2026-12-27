@@ -113,7 +113,7 @@ test('render shows the face recorded with the scene audio, and names the scene t
 
   const { io, printed } = collectingIo();
   assert.equal(await runCli(['render', folder, '--size', '720p'], io), 0, printed.error);
-  assert.match(printed.out, /^Presenter: 1 scenes show the speaker's face$/m);
+  assert.match(printed.out, /^Voice: 2 scenes have audio\nPresenter: 1 scene shows the speaker's face$/m);
   assert.equal(printed.error, FACELESS_NOTE);
   assert.equal(await readFile(join(folder, 'manifest.json'), 'utf8'), manifestText(manifest));
   const report = JSON.parse(await readFile(join(folder, 'render-report.json'), 'utf8'));
