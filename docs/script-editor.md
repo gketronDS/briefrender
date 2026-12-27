@@ -24,6 +24,7 @@ Press Play. "Previous scene" and "Next scene" jump to the start of a scene. The 
 - The band behind the captions lets the slide's colour through a little here. In the video file the band is dark grey without that tint. You see it most on a colourful slide.
 - A slide picture with see-through parts looks different: here they show the colour of the empty frame, and the video file shows the colour that the picture hides there. The slides that `decompose` makes should have no such parts. A logo with see-through parts is the same in both.
 - The sound comes from your audio files directly. In the video it is packed again as AAC.
+- Your face does not show here yet. The video that `render` makes has it; see [Record your voice and face](#record-your-voice-and-face).
 - The options of `render` do not show here: another size, a watermark, or no captions.
 
 **It shows the saved words.** While you have text that is not saved, a note says so. After a save, a voice run or "Load the current plan", the player looks again. If the video is another one now, it pauses at the same place in the same scene. If it is the same, it plays on.
@@ -124,9 +125,26 @@ Limits:
 - The browser is asked to leave out echo cancellation and noise suppression, which are made for calls and can dull a voice, and to keep the level even by itself. A noisy room is therefore heard.
 - It was tried in Chromium only, with a simulated microphone. No real microphone has been tried, so listen to your first take before you record the rest.
 
+## Record your voice and face
+
+Choose "Record my voice and face" in the teleprompter. Only then does the browser ask for the camera, together with the microphone. When there is more than one camera, choose it from the list; the choice is remembered in this browser. Everything said above about recording your voice holds here too.
+
+- **What you see**: a small square beside the line you read, so that your eyes stay near the camera. It is the part of the picture that the video will show, cut from the middle. On the screen it is turned around like a mirror; the recording is not.
+- **Turning the camera off**: "Practise", "Record my voice" and closing the teleprompter do that. It stays on from one scene to the next, as the microphone does, so that you can record scene after scene.
+- **When the camera cannot be used**, a sentence says how to go on. "Record my voice" works without it. When the camera stops in the middle of a take, the take ends; it is saved, but not used.
+- **Saving takes longer.** The editor makes a video file of your take. That took about 16 seconds for a take of two minutes on a computer with 4 cores, and can take longer than half a minute. A bar moves until it is done. After ten seconds you can also download the recording; that is no sign of a problem.
+
+The take is used at once, with your face. In the Audio part of the scene it is marked "with your face". Press Play there to hear and see it. "Use voice only" takes the face out of the video and keeps the sound; "Use with my face" puts it back. The scene also says whether the video shows your face, and why not. With another sound, such as silence or a made voice, the lips would not match, so the face is left out until you use its take again.
+
+**"Your face in the video"** is below the player as soon as there is a take with a face. Choose a corner and a size there, for all scenes together, and press "Save corner and size". In a bottom corner the face stands above the captions. The choice is kept in `presenter.json`; see [Give the video a voice](voice.md).
+
+- A take with a face needs up to 40 MB more for each minute.
+- The browser is asked for 1280x720 pixels and 30 pictures a second, but a camera may give less.
+- It was tried in Chromium only, with a simulated camera. No real camera has been tried, so look at your first take, and at a video made with it, before you record the rest.
+
 ## Who can reach it
 
-The editor answers only on this computer (`127.0.0.1`), and only under the exact address it printed. A change must come from the page itself, with a secret that is new for every run. Another website open in your browser can therefore neither read your script nor press a button. The page may ask for the microphone and for no other device, and recordings go only to this computer. It loads nothing from the internet, and the server hands out only the pictures, the audio and the fonts that the page shows.
+The editor answers only on this computer (`127.0.0.1`), and only under the exact address it printed. A change must come from the page itself, with a secret that is new for every run. Another website open in your browser can therefore neither read your script nor press a button. The page may ask for the microphone and the camera and for no other device, and recordings go only to this computer. It loads nothing from the internet, and the server hands out only the pictures, the audio and the fonts that the page shows.
 
 It does not protect against other people who are logged in to the same computer: while the editor runs, they can open its address too. Do not use it on a shared machine, and do not pass its port on to a network.
 
@@ -147,7 +165,7 @@ The browser runs `frame-at.ts`, `camera.ts` and `frame-pixels.ts` from `packages
 
 The rest of the code is in `apps/script-editor`: `server.ts` joins the parts, `request-guard.ts` decides which requests are answered, `job-id.ts` tells a page of one job folder from a page of another, `plan-actions.ts` and `voice-actions.ts` call the code of the `edit`, `check` and `voice` commands, `take-actions.ts` saves and uses takes, `page-sentences.ts` puts the sentences of those commands in the words of the page, and `page/` is what the browser runs. There is no build step. Node removes the types from `page/*.ts` when the server starts, with `stripTypeScriptTypes`, which Node still calls experimental; `page-files.ts` is the only place that uses it.
 
-`npm run test:pipeline` tests the server and a few small parts of the page: which presses of the send button count (`page/press-guard.ts`), how a changed plan is described (`page/plan-changes.ts`), and the arithmetic, the keys and the remembered settings of the teleprompter (`reading-pace.ts`, `reading-lines.ts`, `teleprompter-keys.ts` and `teleprompter-settings.ts` in `page/recording/`), and the states, the time and the sentences of a recording (`take-flow.ts`, `take-clock.ts` and `take-sentences.ts` there), and the player except for its sound, its loading and its buttons. The rest of the page has no automatic test. After a change in `page/`, open it and try:
+`npm run test:pipeline` tests the server and a few small parts of the page: which presses of the send button count (`page/press-guard.ts`), how a changed plan is described (`page/plan-changes.ts`), and the arithmetic, the keys and the remembered settings of the teleprompter (`reading-pace.ts`, `reading-lines.ts`, `teleprompter-keys.ts` and `teleprompter-settings.ts` in `page/recording/`), and the states, the time and the sentences of a recording (`take-flow.ts`, `take-clock.ts`, `take-saver.ts` and `take-sentences.ts` there), what a face adds to them (`recording-formats.ts`, `remembered-devices.ts`, `face-look.ts` and `face-sentences.ts` there), and the player except for its sound, its loading and its buttons. The rest of the page has no automatic test. After a change in `page/`, open it and try:
 
 - saving, a conflict, a check and a voice preview;
 - the send button with a double tap at phone width, a press begun before it turns on and held for 2 seconds, and Enter kept down;
@@ -166,6 +184,9 @@ The rest of the code is in `apps/script-editor`: `server.ts` joins the parts, `r
 - recording with a pause and past the last word, then the length of the file in `voice/takes/`;
 - a run through three scenes, Esc in the middle of a take, and a microphone that is unplugged or not allowed;
 - the video playing while the teleprompter is opened: it is silent at once, and no key of the teleprompter starts it;
+- recording with a camera: the picture never covers the words, also at 360 px width and with a phone on its side, and the light of the camera goes off with "Record my voice", "Practise" and Esc;
+- a camera that is not allowed, in use by another program, or unplugged during a take;
+- a take with a face used with it and for its voice only, and then the video that `render` makes;
 - ending the editor during a take, then "Try again" before and after it was started again.
 
-`main.ts` turns the buttons of the page off while work is going on, except those in `BUTTONS_LEFT_ALONE`. The buttons of every `<dialog>` are among them, so a dialog must turn its own buttons on and off. `makeTeleprompter` in `page/recording/teleprompter.ts` tells a listener when the words start, pause, go on and end, when the plan changes and when the dialog closes. Its `slot` is a place for more controls and messages, and a guard can hold back the start, the going on and the closing. `record-takes.ts` uses these for the recorder; `voice-recorder.ts` is the one place that asks for a stream and chooses the format.
+`main.ts` turns the buttons of the page off while work is going on, except those in `BUTTONS_LEFT_ALONE`. The buttons of every `<dialog>` are among them, so a dialog must turn its own buttons on and off. `makeTeleprompter` in `page/recording/teleprompter.ts` tells a listener when the words start, pause, go on and end, when the plan changes and when the dialog closes. Its `slot` is a place for more controls and messages, and a guard can hold back the start, the going on and the closing. `record-takes.ts` uses these for the recorder; `voice-recorder.ts` is the one place that asks for a stream; sound and picture come from one request and go into one recorder, so they have one clock. `recording-formats.ts` says which formats are tried, and why in that order. When the player draws the face, take out `FACE_NOT_IN_PLAYER` in `face-sentences.ts` and the sentence about it above.
