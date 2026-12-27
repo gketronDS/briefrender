@@ -10,9 +10,11 @@ import { PROJECT_USAGE_LINES, parseProjectArguments } from './project-arguments.
 import type { ProjectArguments } from './project-arguments.ts';
 import { createFromFolder } from './project-create.ts';
 import { readProjectLink } from './project-link.ts';
+import { listLines, versionLines } from './project-list.ts';
 import { openIntoFolder } from './project-open.ts';
 import { addOriginal } from './project-original.ts';
 import { EXIT_FAILED, EXIT_OK, notKeptLines, originalAdvice, printFailure, printLines, printUnsaved } from './project-output.ts';
+import { refusalForError, refused } from './project-refusal.ts';
 import { saveFolder } from './project-save.ts';
 import { connectProjects, migrateProjects, readProjectSettings } from './project-services.ts';
 import type { ConnectOptions, ProjectSettings } from './project-services.ts';
@@ -63,8 +65,8 @@ function runConnected(args: Exclude<ProjectArguments, { command: 'migrate' }>, i
       return runSave(args, io, services);
     case 'status':
       return runStatus(args, io, services);
-    default:
-      return Promise.resolve(printUsage(io));
+    case 'list':
+      return runList(args, io, services);
   }
 }
 
@@ -162,4 +164,17 @@ async function runStatus({ folder }: ArgumentsOf<'status'>, io: CliIo, services:
   const answer = state.changed.length === 0 ? `Saved: ${folder} is ${version}.` : `Not saved: ${state.changed.join(' and ')} ${haveChanged} since ${version}.`;
   printLines(io.stdout, [answer, ...newerLines(state), ...notKeptLines(state.notKept, folder)]);
   return EXIT_OK;
+}
+
+async function runList({ projectId }: ArgumentsOf<'list'>, io: CliIo, services: ProjectServices): Promise<number> {
+  try {
+    const lines = projectId === null ? await listLines(services, LOCAL_PRINCIPAL) : await versionLines(services, LOCAL_PRINCIPAL, projectId);
+    if (lines === null) {
+      return printFailure(io, refused('project_not_found', 'There is no saved project with this id.'));
+    }
+    printLines(io.stdout, lines);
+    return EXIT_OK;
+  } catch (error) {
+    return printFailure(io, refusalForError(error));
+  }
 }

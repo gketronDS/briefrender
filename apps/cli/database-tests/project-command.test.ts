@@ -100,3 +100,11 @@ test('migrate, bad usage and the way in from the command line', async () => {
   assert.equal(await runCli(['project', 'save', job.folder], io), 1);
   assert.match(stderr, /^BRIEFRENDER_DATABASE_URL is not set.*\nThis command saved nothing and changed nothing in your folder\.\n$/);
 });
+
+test('list prints the projects, and an unknown one is refused', async () => {
+  const { exitCode, stdout } = await run(['list']);
+  assert.equal(exitCode, 0);
+  assert.match(stdout, /^(ID {2}version .+\n)+$/);
+  assert.match((await run(['list', job.first.projectId])).stdout, /^version 1 .+ created\n$/);
+  assert.deepEqual(await run(['list', randomUUID()]), { exitCode: 1, stdout: '', stderr: 'There is no saved project with this id.\n' });
+});
