@@ -17,13 +17,16 @@ CREATE TABLE voice_files (
   workspace_id uuid NOT NULL,
   project_id uuid NOT NULL,
   voice_number integer NOT NULL,
-  -- A recording may lie anywhere in the job folder, because voice.json may name it there. It must
-  -- end like a sound file, so it is never deck.json, plan.json or voice.json. The file with the
-  -- times of the words ends in .json, so it must lie where the voice command writes it. No folder
-  -- on the way may hold '.json' in its name: plan.json/a.wav would stand in the way of plan.json.
-  -- Limited like the paths of a deck, because it is part of the key.
+  -- A recording may lie nearly anywhere in the job folder, because voice.json may name it there.
+  -- Not in assets/, where it could take the place of a picture of the deck. It must end like a
+  -- sound file, so it is never deck.json, plan.json or voice.json. The file with the times of the
+  -- words ends in .json, so it must lie where the voice command writes it. No folder on the way
+  -- may hold '.json' in its name: plan.json/a.wav would stand in the way of plan.json.
+  -- The code checks more: no backslash or colon at all, no empty or '.' part, no name of more than
+  -- 255 bytes, and no letters that a Mac takes for those of 'assets' or '.json'.
   path text NOT NULL CHECK (
-    char_length(path) <= 500 AND path !~ '^/' AND path !~ '(^|[/\\])[.][.]([/\\]|$)' AND path !~* '[.]json[^/]*/'
+    char_length(path) <= 500 -- As for the pictures of a deck: the path is part of the key.
+    AND path !~ '^/' AND path !~ '(^|[/\\])[.][.]([/\\]|$)' AND path !~* '[.]json[^/]*/' AND path !~* '^assets/'
     AND (path ~* '[.](wav|m4a|mp3|aiff)$' OR path ~ '^(voice/.+|paid-voice-[^/]+)[.]json$')
   ),
   object_sha256 text NOT NULL,

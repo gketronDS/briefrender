@@ -77,6 +77,8 @@ test('no path can take the place of a document, leave the folder or be too long'
     'deck.json', 'plan.json', 'voice.json', 'project.json', 'recordings/s1.json', 'voice/s1.html', 'voice/', '',
     // A folder with the name of a document, or of the lock beside it, would be in its way.
     'plan.json/s1.wav', 'Plan.JSON/s1.wav', 'plan.json.lock/s1.wav',
+    // The pictures of the deck lie there.
+    'assets/s1.wav', 'ASSETS/s1.wav', 'assets/a.png/s1.wav',
     '/voice/s1.wav', '../s1.wav', 'voice/../../s1.wav', 'voice/../plan.json', 'voice\\..\\..\\s1.wav', 'paid-voice-x/../plan.json',
   ];
   for (const path of paths) {

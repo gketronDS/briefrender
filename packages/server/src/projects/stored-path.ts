@@ -15,3 +15,11 @@ export const LONGEST_NAME_BYTES = 255;
 export function hasTooLongName(path: string): boolean {
   return path.split('/').some((name) => Buffer.byteLength(name) > LONGEST_NAME_BYTES);
 }
+
+// Two paths that give the same text here can be one file: a Mac ignores capitals, the two ways to
+// write an é, and characters that draw nothing. Only for comparing, never for storing.
+export function comparablePath(path: string): string {
+  const visible = path.replace(/\p{Default_Ignorable_Code_Point}/gu, '');
+  // To capitals first: that turns the long s into an ordinary one.
+  return visible.toUpperCase().toLowerCase().normalize('NFC');
+}
