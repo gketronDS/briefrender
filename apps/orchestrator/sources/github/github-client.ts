@@ -38,8 +38,9 @@ export interface GitHubClient {
   // that the repository does not exist.
   get(path: string, notFound?: GitHubError): Promise<unknown>;
   requestCount(): number;
-  // Throws when GitHub's last reply said fewer requests are left than are needed.
-  checkAllowance(requestsNeeded: number): void;
+  // Says that up to `count` more requests are coming, on top of those planned before and not
+  // sent yet. Throws when GitHub's last reply said that fewer than all of these are left.
+  planRequests(count: number): void;
   // Ends the requests in flight and refuses later ones: used once a collection has failed.
   stop(): void;
 }
@@ -81,10 +82,12 @@ export function createGitHubClient(options: GitHubClientOptions): GitHubClient {
   let requestCount = 0;
   // What GitHub's latest reply said is left; null until a reply has said so.
   let allowance: RequestAllowance | null = null;
+  let plannedCount = 0;
 
   async function fetchText(url: string, signal: AbortSignal, notFound: GitHubError): Promise<string> {
     const response = await sendRequest(url, { method: 'GET', headers, redirect: 'manual', signal });
     allowance = readAllowance(response.headers) ?? allowance;
+    plannedCount = Math.max(0, plannedCount - 1);
     if (response.status !== 200) {
       const bodyText = await readRefusalText(response);
       throw refusalForStatus(response, { repository, hasToken, notFound, bodyText });
@@ -139,9 +142,10 @@ export function createGitHubClient(options: GitHubClientOptions): GitHubClient {
 
     requestCount: () => requestCount,
 
-    checkAllowance(requestsNeeded) {
-      if (allowance !== null && allowance.remaining < requestsNeeded) {
-        throw allowanceTooSmall(requestsNeeded, allowance.remaining, allowance.resetAt, hasToken);
+    planRequests(count) {
+      plannedCount += count;
+      if (allowance !== null && allowance.remaining < plannedCount) {
+        throw allowanceTooSmall(plannedCount, allowance.remaining, allowance.resetAt, hasToken);
       }
     },
 

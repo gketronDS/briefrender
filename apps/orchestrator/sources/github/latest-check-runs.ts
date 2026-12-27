@@ -67,6 +67,7 @@ function needsWorkflows(runs: ListedCheckRun[]): boolean {
 
 // Reads the first 100 workflow runs only. A suite that is not among them stays unknown.
 async function readWorkflows(client: GitHubClient, commit: string): Promise<WorkflowBySuite> {
+  client.planRequests(1);
   try {
     const raw = await client.get(`/actions/runs?head_sha=${commit}&per_page=100`, commitNotFound(client.repository, commit));
     const { workflow_runs: workflowRuns } = parseReply(WorkflowRunsSchema, raw, 'workflow runs');

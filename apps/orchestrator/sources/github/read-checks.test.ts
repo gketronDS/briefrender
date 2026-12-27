@@ -71,6 +71,12 @@ test('a failure on the second page of checks is not missed', async () => {
   assert.equal(checks.head_commit.summary, 'failed');
 });
 
+test('stops at the first page when the allowance cannot cover the further pages', async () => {
+  const check_runs = Array.from({ length: 100 }, (_, index) => ({ ...passedRun, id: index + 1 }));
+  const firstPage = { json: { total_count: 950, check_runs }, headers: { 'x-ratelimit-remaining': '8' } };
+  await assert.rejects(read({ [runsPath(HEAD_COMMIT)]: firstPage }, notMerged), { code: 'allowance_too_small', message: /up to 9 requests/ });
+});
+
 test('a check listed on two pages is counted once, and the ones it pushed out are missed aloud', async () => {
   const firstPage = Array.from({ length: 100 }, (_, index) => ({ ...passedRun, id: index + 1 }));
   const secondPath = `${runsPath(HEAD_COMMIT)}&page=2`;

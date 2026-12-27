@@ -75,7 +75,7 @@ interface Collected {
 async function collectListed(client: GitHubClient, defaultBranch: string, selection: ListSelection, withSizes: boolean): Promise<Collected> {
   const { pullRequests: listed, complete } = await listPullRequests(client, selection);
   const requestsNeeded = listed.reduce((sum, facts) => sum + mostRequestsForPullRequest(facts, defaultBranch, withSizes), 0);
-  client.checkAllowance(requestsNeeded);
+  client.planRequests(requestsNeeded);
 
   const budget = createEvidenceBudget();
   const pullRequests = await mapWithLimit(listed, PULL_REQUESTS_AT_ONCE, async (facts) => {
@@ -90,7 +90,7 @@ async function collectListed(client: GitHubClient, defaultBranch: string, select
 }
 
 async function collectNumbers(client: GitHubClient, defaultBranch: string, numbers: number[]): Promise<Collected> {
-  client.checkAllowance(mostRequestsForNumbers(numbers.length));
+  client.planRequests(mostRequestsForNumbers(numbers.length));
   const budget = createEvidenceBudget();
   const pullRequests = await mapWithLimit(numbers, PULL_REQUESTS_AT_ONCE, async (number) => {
     const facts = await readPullRequest(client, number);

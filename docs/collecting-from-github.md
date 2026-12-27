@@ -92,7 +92,7 @@ GitHub allows 60 requests an hour without a token. A run makes:
 - 1 more for each pull request with `--sizes` or `--pulls`, so at most 6 each;
 - 1 more for every further 100 checks of one kind at a commit, and 1 more for a commit where GitHub Actions ran a check of the same name more than once. Only these cannot be counted beforehand.
 
-Before it starts on the pull requests, the command compares the most they can need with what GitHub says is left, and stops with one sentence if that is too much. Without a token and with a full allowance, up to 9 numbers with `--pulls` always pass. The newest 30 need a token.
+Before it starts on the pull requests, the command compares the most they can need with what GitHub says is left, and stops with one sentence if that is too much. When a commit turns out to need more, it compares again, so it stops as soon as it is known that the rest will not fit. Without a token and with a full allowance, up to 9 numbers with `--pulls` always pass. The newest 30 need a token.
 
 ## Limits
 
