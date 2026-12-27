@@ -105,6 +105,10 @@ const RequiredClaimSchema = z.strictObject({
 
 const OptionalClaimSchema = z.strictObject({ id: shortName, statement: sentence, evidence: z.array(EvidenceSchema).min(1).max(10) });
 
+// Words that are right in one sentence and wrong in another, such as "30 days" when two periods
+// are 30 and 10 days. Code points a reader to them and never passes or fails a video for them.
+const AmbiguousWordsSchema = z.strictObject({ id: shortName, words: phrases.min(1), right_when: sentence, wrong_when: sentence });
+
 const ProhibitedClaimSchema = z.strictObject({
   id: shortName,
   // The assertion itself, whatever words are used for it. A judge looks for the meaning.
@@ -175,6 +179,7 @@ export const SourceCaseSchema = z
       optional: z.array(OptionalClaimSchema).max(30),
       prohibited: z.array(ProhibitedClaimSchema).min(1).max(30),
       unresolved: z.array(UnresolvedSchema).max(20),
+      ambiguous_words: z.array(AmbiguousWordsSchema).max(20).default([]),
     }),
     creator_warnings: z.array(CreatorWarningSchema).max(20),
     // Editorial questions for the owner. A case with an open one cannot be approved, because
@@ -231,7 +236,7 @@ function problemsBetweenParts(sourceCase: SourceCase): Problem[] {
   }
 
   // One set of names for everything that gets a result, so that a report line is never ambiguous.
-  const judged = [...claims.required, ...claims.optional, ...claims.prohibited, ...claims.unresolved, ...creator_warnings];
+  const judged = [...claims.required, ...claims.optional, ...claims.prohibited, ...claims.unresolved, ...claims.ambiguous_words, ...creator_warnings];
   problems.push(...repeated(judged.map((item) => item.id)).map((id) => ({ path: ['claims'], message: `two claims or warnings are called "${id}"` })));
 
   for (const { ownerId, evidence } of evidenceOf(sourceCase)) {

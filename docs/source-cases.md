@@ -37,6 +37,7 @@ BR-EVAL-004/
 | `claims.optional` | What the video may say. Leaving it out is not a failure. |
 | `claims.prohibited` | What the video must not assert, in any words. `also_said_as` gives a judge examples. `never_say` is only for words that are wrong in every sentence, because code fails them on sight. |
 | `claims.unresolved` | What the sources do not settle, and what Briefrender should do about it. |
+| `claims.ambiguous_words` | Words that are right in one sentence and wrong in another, with when they are which. Code points a reader to them and never decides. |
 | `creator_warnings` | What the person making the video must be told. It is judged apart from the video: a correct video can still hide a dangerous conflict from its maker. |
 | `decisions` | Editorial questions for the owner. Until all are answered, the case is a draft. |
 | `provenance` | Where the material comes from, who may use it, and whether it may be published. |
