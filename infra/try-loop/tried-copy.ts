@@ -1,6 +1,6 @@
 // The tried version: a Git worktree of its own in the folder `trying`, at a detached commit.
-// Everything that reads or changes that folder's Git state is here. Nothing here ever passes
-// --force to Git, resets, stashes or cleans.
+// Everything that reads or changes that folder's Git state is here. Nothing here ever resets,
+// stashes or cleans, and --force is passed only for the record of a folder that is gone.
 import { lstat, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { printableLine } from '../../packages/contracts/src/printable-text.ts';
@@ -114,11 +114,28 @@ export async function findReasonToWait(copy: TriedCopy, target: string): Promise
     return ['Files in the folder trying were changed:', ...listFiles(changedFiles)];
   }
 
+  if (await isIndexLocked(copy)) {
+    return [
+      'Another Git program is using the folder trying, or was cut off there (its file index.lock exists).',
+      'If one is at work, this passes by itself.',
+    ];
+  }
+
   const inTheWay = await findFilesInTheWay(copy, look.commit, target);
   if (inTheWay.length > 0) {
     return ['The new version has files where the folder trying has files of yours:', ...listFiles(inTheWay)];
   }
   return null;
+}
+
+// Git refuses a checkout while this file exists. Seen before the page is stopped for it.
+async function isIndexLocked(copy: TriedCopy): Promise<boolean> {
+  const worktreeFolder = await absoluteGitPath(copy.path, '--git-dir');
+  if (worktreeFolder === null) {
+    return false;
+  }
+  const lock = await lstat(join(worktreeFolder, 'index.lock')).catch(() => null);
+  return lock !== null;
 }
 
 // Files Git does not track that stand where the target has a file. Git would refuse such a
@@ -166,23 +183,32 @@ export async function checkOutCopy(copy: TriedCopy, commit: string, branch: stri
     return gitProblem(announced);
   }
   const look = await lookAtCopy(copy);
-  // --no-overwrite-ignore: Git otherwise replaces a file of the user's without a word when
-  // .gitignore names it.
-  const changed =
-    look.status === 'missing'
-      ? await addWorktree(copy, commit)
-      : await runGit(copy.path, ['checkout', '--quiet', '--no-overwrite-ignore', '--detach', commit]);
-  if (changed.exitCode !== 0) {
-    return gitProblem(changed);
+  const isAlreadyThere = look.status === 'ours' && look.commit === commit;
+  if (!isAlreadyThere) {
+    // --no-overwrite-ignore: Git otherwise replaces a file of the user's without a word when
+    // .gitignore names it.
+    const changed =
+      look.status === 'missing'
+        ? await addWorktree(copy, commit)
+        : await runGit(copy.path, ['checkout', '--quiet', '--no-overwrite-ignore', '--detach', commit]);
+    if (changed.exitCode !== 0) {
+      return gitProblem(changed);
+    }
   }
   await writeFile(join(copy.stateFolder, 'branch'), branch);
   const recorded = await runGit(copy.root, ['update-ref', CURRENT_REF, commit]);
   return recorded.exitCode === 0 ? null : gitProblem(recorded);
 }
 
+// Only for when the folder does not exist.
 async function addWorktree(copy: TriedCopy, commit: string) {
-  // When the user deleted the folder, Git still has it on its list and would refuse.
-  await runGit(copy.root, ['worktree', 'prune']);
+  // When the user deleted the folder, Git still has it on its list and would refuse. Only this
+  // one record is removed: `worktree prune` would also take those of the user's worktrees that
+  // are out of reach, on a disk that is not mounted for example. --force twice, because Git
+  // locks the record while it adds a worktree, and a crash leaves the lock behind. There is
+  // nothing to lose, as the folder is gone. Git also refuses when there is no record; that is
+  // the normal case at the first start.
+  await runGit(copy.root, ['worktree', 'remove', '--force', '--force', copy.path]);
   return await runGit(copy.root, ['worktree', 'add', '--quiet', '--detach', copy.path, commit]);
 }
 
