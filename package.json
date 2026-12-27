@@ -12,7 +12,7 @@
     "demo:scene": "node apps/web/demo/server.ts",
     "cli": "node apps/cli/src/main.ts",
     "test:demo": "node --test apps/web/demo/*.test.ts",
-    "test:pipeline": "node --test \"packages/contracts/src/**/*.test.ts\" \"apps/media-executor/src/**/*.test.ts\" \"apps/cli/src/**/*.test.ts\" \"apps/orchestrator/**/*.test.ts\"",
+    "test:pipeline": "node --test \"packages/contracts/src/**/*.test.ts\" \"packages/render/**/*.test.ts\" \"apps/media-executor/src/**/*.test.ts\" \"apps/cli/src/**/*.test.ts\" \"apps/orchestrator/**/*.test.ts\"",
     "typecheck": "tsc -p ."
   },
   "devDependencies": {

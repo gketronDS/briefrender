@@ -1,0 +1,1819 @@
+{
+ "format": "briefrender-camera-cases/1",
+ "origin": "aacc dev@6b93724, record_camera_reference.py, pipeline/zoompan.py (viewport_for_bbox, _timeline, compile_focus_order), fps 30, Python 3.13.18, pydantic 2.12.5",
+ "constants": {
+  "fps": 30,
+  "max_zoom": 10.0,
+  "full_frame": {
+   "zoom": 1.0,
+   "x": 0.0,
+   "y": 0.0
+  }
+ },
+ "viewport": [
+  {
+   "name": "no box",
+   "input": null,
+   "output": {
+    "zoom": 1.0,
+    "x": 0.0,
+    "y": 0.0
+   }
+  },
+  {
+   "name": "the whole slide",
+   "input": {
+    "x": 0.0,
+    "y": 0.0,
+    "w": 1.0,
+    "h": 1.0
+   },
+   "output": {
+    "zoom": 1.0,
+    "x": 0.0,
+    "y": 0.0
+   }
+  },
+  {
+   "name": "a box larger than the frame",
+   "input": {
+    "x": -0.2,
+    "y": -0.1,
+    "w": 1.5,
+    "h": 1.4
+   },
+   "output": {
+    "zoom": 1.0,
+    "x": 0.0,
+    "y": 0.0
+   }
+  },
+  {
+   "name": "a tiny box is capped at zoom 10",
+   "input": {
+    "x": 0.5,
+    "y": 0.5,
+    "w": 0.01,
+    "h": 0.02
+   },
+   "output": {
+    "zoom": 10.0,
+    "x": 0.455,
+    "y": 0.46
+   }
+  },
+  {
+   "name": "a box at the bottom right corner is clamped inside",
+   "input": {
+    "x": 0.95,
+    "y": 0.95,
+    "w": 0.1,
+    "h": 0.1
+   },
+   "output": {
+    "zoom": 10.0,
+    "x": 0.9,
+    "y": 0.9
+   }
+  },
+  {
+   "name": "a wide box",
+   "input": {
+    "x": 0.1,
+    "y": 0.4,
+    "w": 0.8,
+    "h": 0.1
+   },
+   "output": {
+    "zoom": 1.25,
+    "x": 0.09999999999999998,
+    "y": 0.04999999999999999
+   }
+  },
+  {
+   "name": "a tall box",
+   "input": {
+    "x": 0.4,
+    "y": 0.1,
+    "w": 0.1,
+    "h": 0.8
+   },
+   "output": {
+    "zoom": 1.25,
+    "x": 0.04999999999999999,
+    "y": 0.09999999999999998
+   }
+  },
+  {
+   "name": "a padded chart box from the charts fixture",
+   "input": {
+    "x": 0.0,
+    "y": 0.1,
+    "w": 0.8999999999999999,
+    "h": 0.88
+   },
+   "output": {
+    "zoom": 1.1111111111111112,
+    "x": 0.0,
+    "y": 0.09000000000000008
+   }
+  },
+  {
+   "name": "a padded quarter box from the charts fixture",
+   "input": {
+    "x": 0.465,
+    "y": 0.4666666666666667,
+    "w": 0.5349999999999999,
+    "h": 0.4800000000000001
+   },
+   "output": {
+    "zoom": 1.869158878504673,
+    "x": 0.46499999999999997,
+    "y": 0.4391666666666668
+   }
+  },
+  {
+   "name": "a box with negative width",
+   "input": {
+    "x": 0.5,
+    "y": 0.5,
+    "w": -0.2,
+    "h": 0.1
+   },
+   "output": {
+    "zoom": 10.0,
+    "x": 0.35000000000000003,
+    "y": 0.5
+   }
+  },
+  {
+   "name": "a box with no size",
+   "input": {
+    "x": 0.3,
+    "y": 0.3,
+    "w": 0.0,
+    "h": 0.0
+   },
+   "output": {
+    "zoom": 10.0,
+    "x": 0.25,
+    "y": 0.25
+   }
+  },
+  {
+   "name": "a box left of the frame",
+   "input": {
+    "x": -0.5,
+    "y": 0.2,
+    "w": 0.2,
+    "h": 0.2
+   },
+   "output": {
+    "zoom": 5.0,
+    "x": 0.0,
+    "y": 0.20000000000000004
+   }
+  }
+ ],
+ "scene_frames": [
+  {
+   "name": "13.846153846153845 s (charts scene 1)",
+   "input": {
+    "duration": 13.846153846153845
+   },
+   "output": 415
+  },
+  {
+   "name": "20.76923076923077 s (charts scene 2)",
+   "input": {
+    "duration": 20.76923076923077
+   },
+   "output": 623
+  },
+  {
+   "name": "34.61538461538461 s (charts scene 3)",
+   "input": {
+    "duration": 34.61538461538461
+   },
+   "output": 1038
+  },
+  {
+   "name": "a scene shorter than half a frame still has one frame",
+   "input": {
+    "duration": 0.01
+   },
+   "output": 1
+  },
+  {
+   "name": "zero seconds still has one frame",
+   "input": {
+    "duration": 0.0
+   },
+   "output": 1
+  },
+  {
+   "name": "1.25 s is exactly 37.5 frames and rounds to even (38)",
+   "input": {
+    "duration": 1.25
+   },
+   "output": 38
+  },
+  {
+   "name": "0.75 s is exactly 22.5 frames and rounds to even (22)",
+   "input": {
+    "duration": 0.75
+   },
+   "output": 22
+  },
+  {
+   "name": "10 s",
+   "input": {
+    "duration": 10.0
+   },
+   "output": 300
+  }
+ ],
+ "timeline": [
+  {
+   "name": "no moves holds the full frame",
+   "input": {
+    "moves": [],
+    "duration": 10.0
+   },
+   "output": {
+    "total_frames": 300,
+    "segments": [
+     {
+      "start_frame": 0,
+      "end_frame": 300,
+      "from": {
+       "zoom": 1.0,
+       "x": 0.0,
+       "y": 0.0
+      },
+      "to": {
+       "zoom": 1.0,
+       "x": 0.0,
+       "y": 0.0
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "hold, zoom in, hold, zoom out",
+   "input": {
+    "moves": [
+     {
+      "kind": "hold",
+      "bbox": {
+       "x": 0.0,
+       "y": 0.0,
+       "w": 1.0,
+       "h": 1.0
+      },
+      "start": 0.0,
+      "duration": 2.0
+     },
+     {
+      "kind": "zoom_in",
+      "bbox": {
+       "x": 0.1,
+       "y": 0.2,
+       "w": 0.3,
+       "h": 0.3
+      },
+      "start": 2.0,
+      "duration": 1.0
+     },
+     {
+      "kind": "hold",
+      "bbox": {
+       "x": 0.1,
+       "y": 0.2,
+       "w": 0.3,
+       "h": 0.3
+      },
+      "start": 3.0,
+      "duration": 2.0
+     },
+     {
+      "kind": "zoom_out",
+      "bbox": null,
+      "start": 5.0,
+      "duration": 1.0
+     }
+    ],
+    "duration": 6.0
+   },
+   "output": {
+    "total_frames": 180,
+    "segments": [
+     {
+      "start_frame": 0,
+      "end_frame": 60,
+      "from": {
+       "zoom": 1.0,
+       "x": 0.0,
+       "y": 0.0
+      },
+      "to": {
+       "zoom": 1.0,
+       "x": 0.0,
+       "y": 0.0
+      }
+     },
+     {
+      "start_frame": 60,
+      "end_frame": 90,
+      "from": {
+       "zoom": 1.0,
+       "x": 0.0,
+       "y": 0.0
+      },
+      "to": {
+       "zoom": 3.3333333333333335,
+       "x": 0.1,
+       "y": 0.19999999999999998
+      }
+     },
+     {
+      "start_frame": 90,
+      "end_frame": 150,
+      "from": {
+       "zoom": 3.3333333333333335,
+       "x": 0.1,
+       "y": 0.19999999999999998
+      },
+      "to": {
+       "zoom": 3.3333333333333335,
+       "x": 0.1,
+       "y": 0.19999999999999998
+      }
+     },
+     {
+      "start_frame": 150,
+      "end_frame": 180,
+      "from": {
+       "zoom": 3.3333333333333335,
+       "x": 0.1,
+       "y": 0.19999999999999998
+      },
+      "to": {
+       "zoom": 1.0,
+       "x": 0.0,
+       "y": 0.0
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "a pan between two boxes",
+   "input": {
+    "moves": [
+     {
+      "kind": "zoom_in",
+      "bbox": {
+       "x": 0.1,
+       "y": 0.2,
+       "w": 0.3,
+       "h": 0.3
+      },
+      "start": 0.0,
+      "duration": 1.0
+     },
+     {
+      "kind": "pan",
+      "bbox": {
+       "x": 0.6,
+       "y": 0.5,
+       "w": 0.2,
+       "h": 0.2
+      },
+      "start": 1.0,
+      "duration": 2.0
+     }
+    ],
+    "duration": 3.0
+   },
+   "output": {
+    "total_frames": 90,
+    "segments": [
+     {
+      "start_frame": 0,
+      "end_frame": 30,
+      "from": {
+       "zoom": 1.0,
+       "x": 0.0,
+       "y": 0.0
+      },
+      "to": {
+       "zoom": 3.3333333333333335,
+       "x": 0.1,
+       "y": 0.19999999999999998
+      }
+     },
+     {
+      "start_frame": 30,
+      "end_frame": 90,
+      "from": {
+       "zoom": 3.3333333333333335,
+       "x": 0.1,
+       "y": 0.19999999999999998
+      },
+      "to": {
+       "zoom": 5.0,
+       "x": 0.6,
+       "y": 0.5
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "a gap between moves becomes a hold",
+   "input": {
+    "moves": [
+     {
+      "kind": "zoom_in",
+      "bbox": {
+       "x": 0.1,
+       "y": 0.2,
+       "w": 0.3,
+       "h": 0.3
+      },
+      "start": 1.0,
+      "duration": 1.0
+     },
+     {
+      "kind": "zoom_out",
+      "bbox": null,
+      "start": 4.0,
+      "duration": 1.0
+     }
+    ],
+    "duration": 6.0
+   },
+   "output": {
+    "total_frames": 180,
+    "segments": [
+     {
+      "start_frame": 0,
+      "end_frame": 30,
+      "from": {
+       "zoom": 1.0,
+       "x": 0.0,
+       "y": 0.0
+      },
+      "to": {
+       "zoom": 1.0,
+       "x": 0.0,
+       "y": 0.0
+      }
+     },
+     {
+      "start_frame": 30,
+      "end_frame": 60,
+      "from": {
+       "zoom": 1.0,
+       "x": 0.0,
+       "y": 0.0
+      },
+      "to": {
+       "zoom": 3.3333333333333335,
+       "x": 0.1,
+       "y": 0.19999999999999998
+      }
+     },
+     {
+      "start_frame": 60,
+      "end_frame": 120,
+      "from": {
+       "zoom": 3.3333333333333335,
+       "x": 0.1,
+       "y": 0.19999999999999998
+      },
+      "to": {
+       "zoom": 3.3333333333333335,
+       "x": 0.1,
+       "y": 0.19999999999999998
+      }
+     },
+     {
+      "start_frame": 120,
+      "end_frame": 150,
+      "from": {
+       "zoom": 3.3333333333333335,
+       "x": 0.1,
+       "y": 0.19999999999999998
+      },
+      "to": {
+       "zoom": 1.0,
+       "x": 0.0,
+       "y": 0.0
+      }
+     },
+     {
+      "start_frame": 150,
+      "end_frame": 180,
+      "from": {
+       "zoom": 1.0,
+       "x": 0.0,
+       "y": 0.0
+      },
+      "to": {
+       "zoom": 1.0,
+       "x": 0.0,
+       "y": 0.0
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "moves that end early are held to the end",
+   "input": {
+    "moves": [
+     {
+      "kind": "zoom_in",
+      "bbox": {
+       "x": 0.1,
+       "y": 0.2,
+       "w": 0.3,
+       "h": 0.3
+      },
+      "start": 0.0,
+      "duration": 1.0
+     }
+    ],
+    "duration": 5.0
+   },
+   "output": {
+    "total_frames": 150,
+    "segments": [
+     {
+      "start_frame": 0,
+      "end_frame": 30,
+      "from": {
+       "zoom": 1.0,
+       "x": 0.0,
+       "y": 0.0
+      },
+      "to": {
+       "zoom": 3.3333333333333335,
+       "x": 0.1,
+       "y": 0.19999999999999998
+      }
+     },
+     {
+      "start_frame": 30,
+      "end_frame": 150,
+      "from": {
+       "zoom": 3.3333333333333335,
+       "x": 0.1,
+       "y": 0.19999999999999998
+      },
+      "to": {
+       "zoom": 3.3333333333333335,
+       "x": 0.1,
+       "y": 0.19999999999999998
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "overlapping moves start where the previous one ended",
+   "input": {
+    "moves": [
+     {
+      "kind": "zoom_in",
+      "bbox": {
+       "x": 0.1,
+       "y": 0.2,
+       "w": 0.3,
+       "h": 0.3
+      },
+      "start": 0.0,
+      "duration": 2.0
+     },
+     {
+      "kind": "pan",
+      "bbox": {
+       "x": 0.6,
+       "y": 0.5,
+       "w": 0.2,
+       "h": 0.2
+      },
+      "start": 1.0,
+      "duration": 2.0
+     }
+    ],
+    "duration": 4.0
+   },
+   "output": {
+    "total_frames": 120,
+    "segments": [
+     {
+      "start_frame": 0,
+      "end_frame": 60,
+      "from": {
+       "zoom": 1.0,
+       "x": 0.0,
+       "y": 0.0
+      },
+      "to": {
+       "zoom": 3.3333333333333335,
+       "x": 0.1,
+       "y": 0.19999999999999998
+      }
+     },
+     {
+      "start_frame": 60,
+      "end_frame": 90,
+      "from": {
+       "zoom": 3.3333333333333335,
+       "x": 0.1,
+       "y": 0.19999999999999998
+      },
+      "to": {
+       "zoom": 5.0,
+       "x": 0.6,
+       "y": 0.5
+      }
+     },
+     {
+      "start_frame": 90,
+      "end_frame": 120,
+      "from": {
+       "zoom": 5.0,
+       "x": 0.6,
+       "y": 0.5
+      },
+      "to": {
+       "zoom": 5.0,
+       "x": 0.6,
+       "y": 0.5
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "a zero-length move jumps the camera with no window",
+   "input": {
+    "moves": [
+     {
+      "kind": "zoom_in",
+      "bbox": {
+       "x": 0.1,
+       "y": 0.2,
+       "w": 0.3,
+       "h": 0.3
+      },
+      "start": 1.0,
+      "duration": 0.0
+     },
+     {
+      "kind": "hold",
+      "bbox": null,
+      "start": 1.0,
+      "duration": 2.0
+     }
+    ],
+    "duration": 3.0
+   },
+   "output": {
+    "total_frames": 90,
+    "segments": [
+     {
+      "start_frame": 0,
+      "end_frame": 30,
+      "from": {
+       "zoom": 1.0,
+       "x": 0.0,
+       "y": 0.0
+      },
+      "to": {
+       "zoom": 1.0,
+       "x": 0.0,
+       "y": 0.0
+      }
+     },
+     {
+      "start_frame": 30,
+      "end_frame": 90,
+      "from": {
+       "zoom": 3.3333333333333335,
+       "x": 0.1,
+       "y": 0.19999999999999998
+      },
+      "to": {
+       "zoom": 3.3333333333333335,
+       "x": 0.1,
+       "y": 0.19999999999999998
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "unknown kinds hold, on their box or on the current view",
+   "input": {
+    "moves": [
+     {
+      "kind": "cut",
+      "bbox": {
+       "x": 0.1,
+       "y": 0.2,
+       "w": 0.3,
+       "h": 0.3
+      },
+      "start": 0.0,
+      "duration": 1.0
+     },
+     {
+      "kind": "wobble",
+      "bbox": null,
+      "start": 1.0,
+      "duration": 1.0
+     },
+     {
+      "kind": "wobble",
+      "bbox": {
+       "x": 0.6,
+       "y": 0.5,
+       "w": 0.2,
+       "h": 0.2
+      },
+      "start": 2.0,
+      "duration": 1.0
+     }
+    ],
+    "duration": 3.0
+   },
+   "output": {
+    "total_frames": 90,
+    "segments": [
+     {
+      "start_frame": 0,
+      "end_frame": 30,
+      "from": {
+       "zoom": 3.3333333333333335,
+       "x": 0.1,
+       "y": 0.19999999999999998
+      },
+      "to": {
+       "zoom": 3.3333333333333335,
+       "x": 0.1,
+       "y": 0.19999999999999998
+      }
+     },
+     {
+      "start_frame": 30,
+      "end_frame": 60,
+      "from": {
+       "zoom": 3.3333333333333335,
+       "x": 0.1,
+       "y": 0.19999999999999998
+      },
+      "to": {
+       "zoom": 3.3333333333333335,
+       "x": 0.1,
+       "y": 0.19999999999999998
+      }
+     },
+     {
+      "start_frame": 60,
+      "end_frame": 90,
+      "from": {
+       "zoom": 5.0,
+       "x": 0.6,
+       "y": 0.5
+      },
+      "to": {
+       "zoom": 5.0,
+       "x": 0.6,
+       "y": 0.5
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "a hold with no box keeps the current view",
+   "input": {
+    "moves": [
+     {
+      "kind": "zoom_in",
+      "bbox": {
+       "x": 0.6,
+       "y": 0.5,
+       "w": 0.2,
+       "h": 0.2
+      },
+      "start": 0.0,
+      "duration": 1.0
+     },
+     {
+      "kind": "hold",
+      "bbox": null,
+      "start": 1.0,
+      "duration": 1.0
+     }
+    ],
+    "duration": 2.0
+   },
+   "output": {
+    "total_frames": 60,
+    "segments": [
+     {
+      "start_frame": 0,
+      "end_frame": 30,
+      "from": {
+       "zoom": 1.0,
+       "x": 0.0,
+       "y": 0.0
+      },
+      "to": {
+       "zoom": 5.0,
+       "x": 0.6,
+       "y": 0.5
+      }
+     },
+     {
+      "start_frame": 30,
+      "end_frame": 60,
+      "from": {
+       "zoom": 5.0,
+       "x": 0.6,
+       "y": 0.5
+      },
+      "to": {
+       "zoom": 5.0,
+       "x": 0.6,
+       "y": 0.5
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "a zoom_out with no box goes to the full frame",
+   "input": {
+    "moves": [
+     {
+      "kind": "zoom_in",
+      "bbox": {
+       "x": 0.1,
+       "y": 0.2,
+       "w": 0.3,
+       "h": 0.3
+      },
+      "start": 0.0,
+      "duration": 1.0
+     },
+     {
+      "kind": "zoom_out",
+      "bbox": null,
+      "start": 1.0,
+      "duration": 1.0
+     }
+    ],
+    "duration": 2.0
+   },
+   "output": {
+    "total_frames": 60,
+    "segments": [
+     {
+      "start_frame": 0,
+      "end_frame": 30,
+      "from": {
+       "zoom": 1.0,
+       "x": 0.0,
+       "y": 0.0
+      },
+      "to": {
+       "zoom": 3.3333333333333335,
+       "x": 0.1,
+       "y": 0.19999999999999998
+      }
+     },
+     {
+      "start_frame": 30,
+      "end_frame": 60,
+      "from": {
+       "zoom": 3.3333333333333335,
+       "x": 0.1,
+       "y": 0.19999999999999998
+      },
+      "to": {
+       "zoom": 1.0,
+       "x": 0.0,
+       "y": 0.0
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "a move past the end of the scene is clamped",
+   "input": {
+    "moves": [
+     {
+      "kind": "zoom_in",
+      "bbox": {
+       "x": 0.1,
+       "y": 0.2,
+       "w": 0.3,
+       "h": 0.3
+      },
+      "start": 0.0,
+      "duration": 1.0
+     },
+     {
+      "kind": "pan",
+      "bbox": {
+       "x": 0.6,
+       "y": 0.5,
+       "w": 0.2,
+       "h": 0.2
+      },
+      "start": 2.5,
+      "duration": 2.0
+     }
+    ],
+    "duration": 3.0
+   },
+   "output": {
+    "total_frames": 90,
+    "segments": [
+     {
+      "start_frame": 0,
+      "end_frame": 30,
+      "from": {
+       "zoom": 1.0,
+       "x": 0.0,
+       "y": 0.0
+      },
+      "to": {
+       "zoom": 3.3333333333333335,
+       "x": 0.1,
+       "y": 0.19999999999999998
+      }
+     },
+     {
+      "start_frame": 30,
+      "end_frame": 75,
+      "from": {
+       "zoom": 3.3333333333333335,
+       "x": 0.1,
+       "y": 0.19999999999999998
+      },
+      "to": {
+       "zoom": 3.3333333333333335,
+       "x": 0.1,
+       "y": 0.19999999999999998
+      }
+     },
+     {
+      "start_frame": 75,
+      "end_frame": 90,
+      "from": {
+       "zoom": 3.3333333333333335,
+       "x": 0.1,
+       "y": 0.19999999999999998
+      },
+      "to": {
+       "zoom": 5.0,
+       "x": 0.6,
+       "y": 0.5
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "a move starting after the end gives nothing",
+   "input": {
+    "moves": [
+     {
+      "kind": "zoom_in",
+      "bbox": {
+       "x": 0.1,
+       "y": 0.2,
+       "w": 0.3,
+       "h": 0.3
+      },
+      "start": 5.0,
+      "duration": 1.0
+     }
+    ],
+    "duration": 3.0
+   },
+   "output": {
+    "total_frames": 90,
+    "segments": [
+     {
+      "start_frame": 0,
+      "end_frame": 90,
+      "from": {
+       "zoom": 1.0,
+       "x": 0.0,
+       "y": 0.0
+      },
+      "to": {
+       "zoom": 1.0,
+       "x": 0.0,
+       "y": 0.0
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "half-frame starts round to even",
+   "input": {
+    "moves": [
+     {
+      "kind": "zoom_in",
+      "bbox": {
+       "x": 0.1,
+       "y": 0.2,
+       "w": 0.3,
+       "h": 0.3
+      },
+      "start": 0.75,
+      "duration": 0.5
+     },
+     {
+      "kind": "pan",
+      "bbox": {
+       "x": 0.6,
+       "y": 0.5,
+       "w": 0.2,
+       "h": 0.2
+      },
+      "start": 1.25,
+      "duration": 0.5
+     }
+    ],
+    "duration": 2.0
+   },
+   "output": {
+    "total_frames": 60,
+    "segments": [
+     {
+      "start_frame": 0,
+      "end_frame": 22,
+      "from": {
+       "zoom": 1.0,
+       "x": 0.0,
+       "y": 0.0
+      },
+      "to": {
+       "zoom": 1.0,
+       "x": 0.0,
+       "y": 0.0
+      }
+     },
+     {
+      "start_frame": 22,
+      "end_frame": 38,
+      "from": {
+       "zoom": 1.0,
+       "x": 0.0,
+       "y": 0.0
+      },
+      "to": {
+       "zoom": 3.3333333333333335,
+       "x": 0.1,
+       "y": 0.19999999999999998
+      }
+     },
+     {
+      "start_frame": 38,
+      "end_frame": 52,
+      "from": {
+       "zoom": 3.3333333333333335,
+       "x": 0.1,
+       "y": 0.19999999999999998
+      },
+      "to": {
+       "zoom": 5.0,
+       "x": 0.6,
+       "y": 0.5
+      }
+     },
+     {
+      "start_frame": 52,
+      "end_frame": 60,
+      "from": {
+       "zoom": 5.0,
+       "x": 0.6,
+       "y": 0.5
+      },
+      "to": {
+       "zoom": 5.0,
+       "x": 0.6,
+       "y": 0.5
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "a negative start is clamped to the previous end",
+   "input": {
+    "moves": [
+     {
+      "kind": "zoom_in",
+      "bbox": {
+       "x": 0.1,
+       "y": 0.2,
+       "w": 0.3,
+       "h": 0.3
+      },
+      "start": -1.0,
+      "duration": 2.0
+     }
+    ],
+    "duration": 2.0
+   },
+   "output": {
+    "total_frames": 60,
+    "segments": [
+     {
+      "start_frame": 0,
+      "end_frame": 30,
+      "from": {
+       "zoom": 1.0,
+       "x": 0.0,
+       "y": 0.0
+      },
+      "to": {
+       "zoom": 3.3333333333333335,
+       "x": 0.1,
+       "y": 0.19999999999999998
+      }
+     },
+     {
+      "start_frame": 30,
+      "end_frame": 60,
+      "from": {
+       "zoom": 3.3333333333333335,
+       "x": 0.1,
+       "y": 0.19999999999999998
+      },
+      "to": {
+       "zoom": 3.3333333333333335,
+       "x": 0.1,
+       "y": 0.19999999999999998
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "a move to the view the camera already has",
+   "input": {
+    "moves": [
+     {
+      "kind": "zoom_in",
+      "bbox": {
+       "x": 0.1,
+       "y": 0.2,
+       "w": 0.3,
+       "h": 0.3
+      },
+      "start": 0.0,
+      "duration": 1.0
+     },
+     {
+      "kind": "pan",
+      "bbox": {
+       "x": 0.1,
+       "y": 0.2,
+       "w": 0.3,
+       "h": 0.3
+      },
+      "start": 1.0,
+      "duration": 1.0
+     }
+    ],
+    "duration": 2.0
+   },
+   "output": {
+    "total_frames": 60,
+    "segments": [
+     {
+      "start_frame": 0,
+      "end_frame": 30,
+      "from": {
+       "zoom": 1.0,
+       "x": 0.0,
+       "y": 0.0
+      },
+      "to": {
+       "zoom": 3.3333333333333335,
+       "x": 0.1,
+       "y": 0.19999999999999998
+      }
+     },
+     {
+      "start_frame": 30,
+      "end_frame": 60,
+      "from": {
+       "zoom": 3.3333333333333335,
+       "x": 0.1,
+       "y": 0.19999999999999998
+      },
+      "to": {
+       "zoom": 3.3333333333333335,
+       "x": 0.1,
+       "y": 0.19999999999999998
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "a one-frame scene",
+   "input": {
+    "moves": [
+     {
+      "kind": "zoom_in",
+      "bbox": {
+       "x": 0.1,
+       "y": 0.2,
+       "w": 0.3,
+       "h": 0.3
+      },
+      "start": 0.0,
+      "duration": 1.0
+     }
+    ],
+    "duration": 0.01
+   },
+   "output": {
+    "total_frames": 1,
+    "segments": [
+     {
+      "start_frame": 0,
+      "end_frame": 1,
+      "from": {
+       "zoom": 1.0,
+       "x": 0.0,
+       "y": 0.0
+      },
+      "to": {
+       "zoom": 3.3333333333333335,
+       "x": 0.1,
+       "y": 0.19999999999999998
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "charts fixture scn_01",
+   "input": {
+    "moves": [
+     {
+      "kind": "hold",
+      "bbox": {
+       "x": 0.0,
+       "y": 0.0,
+       "w": 1.0,
+       "h": 1.0
+      },
+      "start": 0.0,
+      "duration": 4.615384615384615
+     },
+     {
+      "kind": "zoom_in",
+      "bbox": {
+       "x": 0.0,
+       "y": 0.1,
+       "w": 0.8999999999999999,
+       "h": 0.88
+      },
+      "start": 4.615384615384615,
+      "duration": 2.3076923076923075
+     },
+     {
+      "kind": "hold",
+      "bbox": {
+       "x": 0.0,
+       "y": 0.1,
+       "w": 0.8999999999999999,
+       "h": 0.88
+      },
+      "start": 6.9230769230769225,
+      "duration": 4.615384615384615
+     },
+     {
+      "kind": "zoom_out",
+      "bbox": {
+       "x": 0.0,
+       "y": 0.0,
+       "w": 1.0,
+       "h": 1.0
+      },
+      "start": 11.538461538461537,
+      "duration": 2.3076923076923084
+     }
+    ],
+    "duration": 13.846153846153845
+   },
+   "output": {
+    "total_frames": 415,
+    "segments": [
+     {
+      "start_frame": 0,
+      "end_frame": 138,
+      "from": {
+       "zoom": 1.0,
+       "x": 0.0,
+       "y": 0.0
+      },
+      "to": {
+       "zoom": 1.0,
+       "x": 0.0,
+       "y": 0.0
+      }
+     },
+     {
+      "start_frame": 138,
+      "end_frame": 208,
+      "from": {
+       "zoom": 1.0,
+       "x": 0.0,
+       "y": 0.0
+      },
+      "to": {
+       "zoom": 1.1111111111111112,
+       "x": 0.0,
+       "y": 0.09000000000000008
+      }
+     },
+     {
+      "start_frame": 208,
+      "end_frame": 346,
+      "from": {
+       "zoom": 1.1111111111111112,
+       "x": 0.0,
+       "y": 0.09000000000000008
+      },
+      "to": {
+       "zoom": 1.1111111111111112,
+       "x": 0.0,
+       "y": 0.09000000000000008
+      }
+     },
+     {
+      "start_frame": 346,
+      "end_frame": 415,
+      "from": {
+       "zoom": 1.1111111111111112,
+       "x": 0.0,
+       "y": 0.09000000000000008
+      },
+      "to": {
+       "zoom": 1.0,
+       "x": 0.0,
+       "y": 0.0
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "charts fixture scn_02",
+   "input": {
+    "moves": [
+     {
+      "kind": "hold",
+      "bbox": {
+       "x": 0.0,
+       "y": 0.0,
+       "w": 1.0,
+       "h": 1.0
+      },
+      "start": 0.0,
+      "duration": 4.615384615384616
+     },
+     {
+      "kind": "zoom_in",
+      "bbox": {
+       "x": 0.0,
+       "y": 0.06666666666666667,
+       "w": 0.5325,
+       "h": 0.7999999999999999
+      },
+      "start": 4.615384615384616,
+      "duration": 2.307692307692308
+     },
+     {
+      "kind": "hold",
+      "bbox": {
+       "x": 0.0,
+       "y": 0.06666666666666667,
+       "w": 0.5325,
+       "h": 0.7999999999999999
+      },
+      "start": 6.923076923076923,
+      "duration": 4.615384615384616
+     },
+     {
+      "kind": "zoom_in",
+      "bbox": {
+       "x": 0.465,
+       "y": 0.06666666666666667,
+       "w": 0.5349999999999999,
+       "h": 0.7999999999999999
+      },
+      "start": 11.53846153846154,
+      "duration": 2.307692307692308
+     },
+     {
+      "kind": "hold",
+      "bbox": {
+       "x": 0.465,
+       "y": 0.06666666666666667,
+       "w": 0.5349999999999999,
+       "h": 0.7999999999999999
+      },
+      "start": 13.846153846153848,
+      "duration": 4.615384615384616
+     },
+     {
+      "kind": "zoom_out",
+      "bbox": {
+       "x": 0.0,
+       "y": 0.0,
+       "w": 1.0,
+       "h": 1.0
+      },
+      "start": 18.461538461538463,
+      "duration": 2.3076923076923066
+     }
+    ],
+    "duration": 20.76923076923077
+   },
+   "output": {
+    "total_frames": 623,
+    "segments": [
+     {
+      "start_frame": 0,
+      "end_frame": 138,
+      "from": {
+       "zoom": 1.0,
+       "x": 0.0,
+       "y": 0.0
+      },
+      "to": {
+       "zoom": 1.0,
+       "x": 0.0,
+       "y": 0.0
+      }
+     },
+     {
+      "start_frame": 138,
+      "end_frame": 208,
+      "from": {
+       "zoom": 1.0,
+       "x": 0.0,
+       "y": 0.0
+      },
+      "to": {
+       "zoom": 1.25,
+       "x": 0.0,
+       "y": 0.0666666666666666
+      }
+     },
+     {
+      "start_frame": 208,
+      "end_frame": 346,
+      "from": {
+       "zoom": 1.25,
+       "x": 0.0,
+       "y": 0.0666666666666666
+      },
+      "to": {
+       "zoom": 1.25,
+       "x": 0.0,
+       "y": 0.0666666666666666
+      }
+     },
+     {
+      "start_frame": 346,
+      "end_frame": 415,
+      "from": {
+       "zoom": 1.25,
+       "x": 0.0,
+       "y": 0.0666666666666666
+      },
+      "to": {
+       "zoom": 1.25,
+       "x": 0.19999999999999996,
+       "y": 0.0666666666666666
+      }
+     },
+     {
+      "start_frame": 415,
+      "end_frame": 554,
+      "from": {
+       "zoom": 1.25,
+       "x": 0.19999999999999996,
+       "y": 0.0666666666666666
+      },
+      "to": {
+       "zoom": 1.25,
+       "x": 0.19999999999999996,
+       "y": 0.0666666666666666
+      }
+     },
+     {
+      "start_frame": 554,
+      "end_frame": 623,
+      "from": {
+       "zoom": 1.25,
+       "x": 0.19999999999999996,
+       "y": 0.0666666666666666
+      },
+      "to": {
+       "zoom": 1.0,
+       "x": 0.0,
+       "y": 0.0
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "charts fixture scn_03",
+   "input": {
+    "moves": [
+     {
+      "kind": "hold",
+      "bbox": {
+       "x": 0.0,
+       "y": 0.0,
+       "w": 1.0,
+       "h": 1.0
+      },
+      "start": 0.0,
+      "duration": 4.615384615384615
+     },
+     {
+      "kind": "zoom_in",
+      "bbox": {
+       "x": 0.0,
+       "y": 0.026666666666666658,
+       "w": 0.5325,
+       "h": 0.48000000000000004
+      },
+      "start": 4.615384615384615,
+      "duration": 2.3076923076923075
+     },
+     {
+      "kind": "hold",
+      "bbox": {
+       "x": 0.0,
+       "y": 0.026666666666666658,
+       "w": 0.5325,
+       "h": 0.48000000000000004
+      },
+      "start": 6.9230769230769225,
+      "duration": 4.615384615384615
+     },
+     {
+      "kind": "zoom_in",
+      "bbox": {
+       "x": 0.465,
+       "y": 0.026666666666666658,
+       "w": 0.5349999999999999,
+       "h": 0.48000000000000004
+      },
+      "start": 11.538461538461537,
+      "duration": 2.3076923076923075
+     },
+     {
+      "kind": "hold",
+      "bbox": {
+       "x": 0.465,
+       "y": 0.026666666666666658,
+       "w": 0.5349999999999999,
+       "h": 0.48000000000000004
+      },
+      "start": 13.846153846153843,
+      "duration": 4.615384615384615
+     },
+     {
+      "kind": "zoom_in",
+      "bbox": {
+       "x": 0.0,
+       "y": 0.4666666666666667,
+       "w": 0.5325,
+       "h": 0.4800000000000001
+      },
+      "start": 18.46153846153846,
+      "duration": 2.3076923076923075
+     },
+     {
+      "kind": "hold",
+      "bbox": {
+       "x": 0.0,
+       "y": 0.4666666666666667,
+       "w": 0.5325,
+       "h": 0.4800000000000001
+      },
+      "start": 20.769230769230766,
+      "duration": 4.615384615384615
+     },
+     {
+      "kind": "zoom_in",
+      "bbox": {
+       "x": 0.465,
+       "y": 0.4666666666666667,
+       "w": 0.5349999999999999,
+       "h": 0.4800000000000001
+      },
+      "start": 25.38461538461538,
+      "duration": 2.3076923076923075
+     },
+     {
+      "kind": "hold",
+      "bbox": {
+       "x": 0.465,
+       "y": 0.4666666666666667,
+       "w": 0.5349999999999999,
+       "h": 0.4800000000000001
+      },
+      "start": 27.692307692307686,
+      "duration": 4.615384615384615
+     },
+     {
+      "kind": "zoom_out",
+      "bbox": {
+       "x": 0.0,
+       "y": 0.0,
+       "w": 1.0,
+       "h": 1.0
+      },
+      "start": 32.3076923076923,
+      "duration": 2.3076923076923137
+     }
+    ],
+    "duration": 34.61538461538461
+   },
+   "output": {
+    "total_frames": 1038,
+    "segments": [
+     {
+      "start_frame": 0,
+      "end_frame": 138,
+      "from": {
+       "zoom": 1.0,
+       "x": 0.0,
+       "y": 0.0
+      },
+      "to": {
+       "zoom": 1.0,
+       "x": 0.0,
+       "y": 0.0
+      }
+     },
+     {
+      "start_frame": 138,
+      "end_frame": 208,
+      "from": {
+       "zoom": 1.0,
+       "x": 0.0,
+       "y": 0.0
+      },
+      "to": {
+       "zoom": 1.8779342723004695,
+       "x": 0.0,
+       "y": 0.0004166666666666763
+      }
+     },
+     {
+      "start_frame": 208,
+      "end_frame": 346,
+      "from": {
+       "zoom": 1.8779342723004695,
+       "x": 0.0,
+       "y": 0.0004166666666666763
+      },
+      "to": {
+       "zoom": 1.8779342723004695,
+       "x": 0.0,
+       "y": 0.0004166666666666763
+      }
+     },
+     {
+      "start_frame": 346,
+      "end_frame": 415,
+      "from": {
+       "zoom": 1.8779342723004695,
+       "x": 0.0,
+       "y": 0.0004166666666666763
+      },
+      "to": {
+       "zoom": 1.869158878504673,
+       "x": 0.46499999999999997,
+       "y": 0.0
+      }
+     },
+     {
+      "start_frame": 415,
+      "end_frame": 554,
+      "from": {
+       "zoom": 1.869158878504673,
+       "x": 0.46499999999999997,
+       "y": 0.0
+      },
+      "to": {
+       "zoom": 1.869158878504673,
+       "x": 0.46499999999999997,
+       "y": 0.0
+      }
+     },
+     {
+      "start_frame": 554,
+      "end_frame": 623,
+      "from": {
+       "zoom": 1.869158878504673,
+       "x": 0.46499999999999997,
+       "y": 0.0
+      },
+      "to": {
+       "zoom": 1.8779342723004695,
+       "x": 0.0,
+       "y": 0.4404166666666668
+      }
+     },
+     {
+      "start_frame": 623,
+      "end_frame": 762,
+      "from": {
+       "zoom": 1.8779342723004695,
+       "x": 0.0,
+       "y": 0.4404166666666668
+      },
+      "to": {
+       "zoom": 1.8779342723004695,
+       "x": 0.0,
+       "y": 0.4404166666666668
+      }
+     },
+     {
+      "start_frame": 762,
+      "end_frame": 831,
+      "from": {
+       "zoom": 1.8779342723004695,
+       "x": 0.0,
+       "y": 0.4404166666666668
+      },
+      "to": {
+       "zoom": 1.869158878504673,
+       "x": 0.46499999999999997,
+       "y": 0.4391666666666668
+      }
+     },
+     {
+      "start_frame": 831,
+      "end_frame": 969,
+      "from": {
+       "zoom": 1.869158878504673,
+       "x": 0.46499999999999997,
+       "y": 0.4391666666666668
+      },
+      "to": {
+       "zoom": 1.869158878504673,
+       "x": 0.46499999999999997,
+       "y": 0.4391666666666668
+      }
+     },
+     {
+      "start_frame": 969,
+      "end_frame": 1038,
+      "from": {
+       "zoom": 1.869158878504673,
+       "x": 0.46499999999999997,
+       "y": 0.4391666666666668
+      },
+      "to": {
+       "zoom": 1.0,
+       "x": 0.0,
+       "y": 0.0
+      }
+     }
+    ]
+   }
+  }
+ ]
+}
