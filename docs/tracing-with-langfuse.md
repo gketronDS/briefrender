@@ -47,13 +47,27 @@ Each record also names the program (`briefrender`) and the tracing libraries wit
 
 A reply from the cache is shown with the tokens it used when it was first fetched, and a cost of 0. `--preview` sends nothing and is not recorded.
 
-### Was the draft any good?
+### What the check matched, and how much was changed
 
-A trace of the plan run alone shows cost and speed, not whether the draft was any use. So when a plan was written by a recorded run, two later commands add an observation to that run's trace, under `briefrender.plan`, with the same session and environment. Both hold numbers only, as metadata.
+A trace of the plan run alone shows cost and speed, not what became of the draft. So when a plan was written by a recorded run, two later commands add an observation to that run's trace, under `briefrender.plan`, with the same session and environment. Both hold only numbers and one yes or no (`edited`), as metadata. **Neither says whether the draft was good.**
 
-`check` adds `briefrender.check`: `scenes`, `scenes_compared`, `scenes_not_compared`, `sentences_audited`, `supported_claims`, `unsupported_claims`, `questions_asked`, `questions_answered`, `questions_unanswerable`, `elements_differing`, `elements_not_compared`, `failures` (how many reasons the check had not to pass; 0 is a pass) and `plan_revision`. [The fact check](fact-check.md) says what they mean, and how little a pass proves. The Check button of the script editor page records nothing.
+`check` adds `briefrender.check`, which says what a word-matching check did:
 
-`render`, when it has written the video, adds `briefrender.result`. **It measures how much people changed the draft's narration**, not how good the video is: a draft that nobody read is also kept whole.
+| Number | Meaning |
+| --- | --- |
+| `sentences_audited` | sentences whose words were compared with the evidence |
+| `sentences_not_audited` | sentences that were not: all those of a scene that cites evidence, and those of one or two words |
+| `checker_matched_claims`, `checker_unmatched_claims` | the audited sentences that share enough words with a piece of evidence, and those that do not |
+| `questions_asked`, `questions_answered` | facts of the tables and charts that were looked for in the narration, and those found |
+| `questions_not_answered`, `questions_unanswerable` | those not found, and how many of these no narration could state, because the cell or label is empty |
+| `scenes`, `scenes_compared`, `scenes_not_compared` | all scenes, those where a sentence was audited or a question that has an answer was asked, and those where nothing was compared |
+| `elements_differing`, `elements_not_compared` | elements whose evidence is not the deck's, and those that could not be compared with the deck |
+| `checker_failures` | how many reasons the check had not to pass; 0 is a pass |
+| `plan_revision` | the plan's revision when it was checked |
+
+**Do not use these as a quality score.** The check matches words; it does not verify numbers, labels or years, so a matched claim can be false. In a review of 23 wrong narrations, comparing them caught 3, lowered a count for 2, and left no trace of the other 18; 14 of the 23 passed. Plans normally cite evidence in every scene, and then `sentences_audited` is 0: a scene counts as compared because a question was asked about its table or chart, although none of its sentences was. [The fact check](fact-check.md#what-it-cannot-do) lists what it misses. The Check button of the script editor page records nothing.
+
+`render`, when it has written the video, adds `briefrender.result`. **It measures how much people changed the draft's narration**, not how good the video is.
 
 | Number | Meaning |
 | --- | --- |
@@ -61,19 +75,22 @@ A trace of the plan run alone shows cost and speed, not whether the draft was an
 | `kept_sentences` | those still in the same scene, word for word; spacing and order do not count |
 | `rewritten_sentences` | in each scene, draft sentences that are gone and have a new sentence in their place: the smaller of the two counts |
 | `removed_sentences`, `added_sentences` | what is left over after that: draft sentences with nothing in their place, and extra new ones |
-| `share_kept` | `kept_sentences` divided by `draft_sentences`, from 0 to 1; missing when the draft had no sentence |
+| `edited` | `true` when an edit was saved since the draft, or a sentence is not as it was |
+| `share_kept` | `kept_sentences` divided by `draft_sentences`, from 0 to 1; missing when `edited` is `false`, or when the draft had no sentence |
 | `scenes`, `scenes_touched` | all scenes, and those with a sentence rewritten, removed or added |
 | `plan_revision`, `times_edited` | the plan's revision, and how many edits were saved since the draft with `edit` or on the script editor page |
 | `seconds_since_draft` | from the draft to the end of the render |
 | `render_number` | 1 for the first recorded render of this draft, then 2, and so on; use the highest one of a trace |
 
-One changed comma makes a sentence a rewritten one, and a sentence moved to another scene counts as gone from the first and new in the second. The plan that is rendered is compared with the draft, so it does not matter how the words were changed.
+**No edit is missing data, not approval.** Nothing records whether anybody read the draft, so a render with `edited: false` says nothing about it, and has no `share_kept`. When you compare versions of a prompt, average `share_kept` over the edited drafts only and give the number of unedited ones beside it. Do not work out a share for those from `kept_sentences`: the version that was reviewed least would look best.
+
+One changed comma makes a sentence a rewritten one, and a sentence moved to another scene counts as gone from the first and new in the second. A sentence split in two counts as one rewritten and one added; two joined into one count as one rewritten and one removed. The plan that is rendered is compared with the draft, so it does not matter how the words were changed. Sentences that changed while `times_edited` is 0 mean that `plan.json` was changed outside these two commands. It may also be another plan, for example an older one copied back, and then the numbers do not describe this draft.
 
 To compare versions of a prompt, both observations also name the version of each prompt the plan run used: `plan_outline_version`, `plan_narration_version`, `annotate_chart_oneliner_version`, `annotate_table_summary_version`. Leave out the environment `stand-in`, whose drafts are filler. These observations come later than the run, so Langfuse may show the time from draft to video as the length of the whole trace; read the speed of a run on its `briefrender.plan` observation.
 
 For this a recorded plan run writes `trace-draft.json` into the output folder: the ids of its trace, the prompt versions, the time, and the scene ids with a fingerprint (a short hash) of each sentence. The fingerprints and scene ids never leave your computer. They hide the words, but someone who has the file can test whether a sentence they guess was in the draft. The next plan run replaces the file, or removes it when that run is not recorded. `trace-renders.json` holds the number of the last recorded render. If you delete `trace-draft.json`, or it is damaged or a link, `check` and `render` record nothing. A copy of the folder adds to the same trace.
 
-Both commands follow the choice made with `tracking on` or `off` when they are run. Unlike `plan`, they never stop because of tracking: where `plan` would refuse, they go on unrecorded and print one line that says why. Tracking changes neither their exit code nor `plan.json` or the video.
+Both commands follow the choice made with `tracking on` or `off` when they are run. Unlike `plan`, they never stop because of tracking: where `plan` would refuse, they go on unrecorded and print one line that says why. Tracking changes neither their exit code nor `plan.json` or the video. Ctrl-C while the counts are being sent ends only the wait: the command had finished, and it keeps its own exit code. The counts may then be missing on the server.
 
 ## What is not recorded
 
