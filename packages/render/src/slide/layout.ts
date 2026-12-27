@@ -8,7 +8,7 @@
 // Nothing here reaches below 80 % of the slide's height: the video draws captions there.
 import type { BriefPoint, BriefSlide } from '../../../contracts/src/brief.ts';
 import type { DrawnChart } from '../../../contracts/src/drawn-deck.ts';
-import { breakLines, CODE_FONT_FAMILY, findFace } from './text-fit.ts';
+import { breakLines, CODE_FONT_FAMILY, findFace, supportedFamilies, undrawableCharacters } from './text-fit.ts';
 import type { FontFace, FontStyle } from './text-fit.ts';
 
 export const SLIDE_WIDTH_PT = 960;
@@ -146,8 +146,31 @@ function titleHeight(title: string, fontFamily: string): number {
   return Math.ceil(Math.min(lineCount, TITLE_MAX_LINES) * face.lineHeightEm * sizePt);
 }
 
+// For code that writes a brief: whether a text can be drawn as a point, or as the heading of a
+// title slide, in every font a brand may name.
+export function fitsAsPoint(text: string): boolean {
+  return fitsInEveryFont(text, TEXT_STYLES.point, CONTENT_WIDTH - POINT_INDENT, POINT_MAX_LINES);
+}
+
+export function fitsAsTitle(text: string): boolean {
+  return fitsInEveryFont(text, TEXT_STYLES.title, CONTENT_WIDTH, TITLE_MAX_LINES);
+}
+
+function fitsInEveryFont(text: string, style: TextStyle, widthPt: number, maxLines: number): boolean {
+  return supportedFamilies().every((family) => {
+    const lines = breakLines(text, { face: faceOf(style, family), sizePt: style.sizePt, widthPt });
+    return lines !== null && lines.length <= maxLines;
+  });
+}
+
+// The characters no point can hold, because some font a brand may name does not draw them.
+export function undrawableInAPoint(text: string): string[] {
+  const missing = supportedFamilies().flatMap((family) => undrawableCharacters(text, faceOf(TEXT_STYLES.point, family)));
+  return [...new Set(missing)];
+}
+
 const POINT_PITCH = 94;
-// Two lines.
+const POINT_MAX_LINES = 2;
 const POINT_HEIGHT = 70;
 // Room for the coloured mark that is drawn beside a point.
 export const POINT_INDENT = 28;
