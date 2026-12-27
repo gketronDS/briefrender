@@ -6,7 +6,8 @@ import { test } from 'node:test';
 import { runCli } from '../src/cli.ts';
 import { runProjectCommand } from '../src/project-command.ts';
 import type { ConnectOptions } from '../src/project-services.ts';
-import { useSavedJob } from '../src/testing/project-fixture.ts';
+import { openCopy, useSavedJob } from '../src/testing/project-fixture.ts';
+import { changePlan, losingAnswers } from '../src/testing/project-jobs.ts';
 
 const job = useSavedJob();
 const settings = () => ({ BRIEFRENDER_DATABASE_URL: job.url, BRIEFRENDER_OBJECTS_FOLDER: join(job.scratch, 'store') });
@@ -38,6 +39,57 @@ test('create says what was made, and what is not kept', async () => {
   assert.match((await run(['create', job.folder, '--name', name])).stdout, /^This project already exists and is now at version 1: ID\. JOB is saved as its version 1\.\n/);
 });
 
+test('save says saved only when it is, and adds the original', async () => {
+  const unchanged = `Nothing has changed since version 1, so there is nothing to save.\n${ORIGINAL_ADVICE}`;
+  assert.deepEqual(await run(['save', job.folder]), { exitCode: 0, stdout: unchanged, stderr: '' });
+  await changePlan(job.folder, 'Second');
+  const saved = 'Saved as version 2.\nThe original "talk.pptx" is kept with the project.\n';
+  assert.deepEqual(await run(['save', job.folder, '--original', job.originalPath]), { exitCode: 0, stdout: saved, stderr: '' });
+  const other = await run(['save', job.folder, '--original', join(job.folder, 'deck.json')]);
+  assert.equal(other.exitCode, 1);
+  assert.equal(other.stderr, 'The original was not added: The file "deck.json" is not the PowerPoint file this deck was read from, so it was not saved.\n');
+});
+
+test('a stale save says what to do, and status tells the same', async () => {
+  const other = await openCopy(job);
+  await changePlan(other, 'Elsewhere');
+  await run(['save', other]);
+  await changePlan(job.folder, 'Here');
+  assert.deepEqual(await run(['save', job.folder, '--original', job.originalPath]), {
+    exitCode: 1,
+    stdout: '',
+    stderr: 'Not saved: the project is now at version 2 (changed: "/outline"), and your copy started from version 1.\n'
+      + 'Your folder is unchanged. To go on, open the project into a new folder and make your change there: npm run cli -- project open ID --out <new folder>\n'
+      + 'The original was not added either.\n',
+  });
+  const { exitCode, stdout } = await run(['status', job.folder]);
+  assert.equal(exitCode, 0);
+  assert.match(stdout, /^Not saved: plan\.json has changed since version 1 of ".+" \(ID\)\.\nThe project has a newer version: 2\.\n/);
+});
+
+test('an answer that is lost is called not known', async () => {
+  await changePlan(job.folder, 'Second');
+  const lost = await run(['save', job.folder], { wrapDatabase: (database) => losingAnswers({ ...job.services, database }).database });
+  assert.deepEqual(lost, {
+    exitCode: 1,
+    stdout: '',
+    stderr: 'The database did not answer, so it is not known whether this was saved. Run the same command again; it cannot save twice.\n',
+  });
+  assert.match((await run(['save', job.folder])).stdout, /^Saved as version 2\.\n/);
+  assert.match((await run(['status', job.folder])).stdout, /^Saved: JOB is version 2 of ".+" \(ID\)\.\n/);
+});
+
+test('open says which version it wrote, and which is newest', async () => {
+  await changePlan(job.folder, 'Second');
+  await run(['save', job.folder]);
+  const opened = join(job.scratch, randomUUID());
+  const { exitCode, stdout } = await run(['open', job.first.projectId, '--out', opened, '--version', '1']);
+  assert.equal(exitCode, 0);
+  assert.match(stdout, /^Opened version 1 of ".+" into .+\nThe newest version is 2\.\n/);
+  assert.deepEqual(await run(['open', randomUUID(), '--out', opened]), { exitCode: 1, stdout: '', stderr: `Cannot open into ${opened.replace(/[^/]+$/, 'ID')}: it already holds files. Name a new folder.\n` });
+  assert.deepEqual(await run(['open', randomUUID(), '--out', `${opened}-2`]), { exitCode: 1, stdout: '', stderr: 'There is no saved project with this id.\n' });
+});
+
 test('migrate, bad usage and the way in from the command line', async () => {
   assert.deepEqual(await run(['migrate']), { exitCode: 0, stdout: 'The database already has all of its tables.\n', stderr: '' });
   const usage = await run(['edit', job.folder]);
@@ -47,11 +99,4 @@ test('migrate, bad usage and the way in from the command line', async () => {
   const io = { stdout: { write: () => true }, stderr: { write: (text: string) => (stderr += text) } };
   assert.equal(await runCli(['project', 'save', job.folder], io), 1);
   assert.match(stderr, /^BRIEFRENDER_DATABASE_URL is not set.*\nThis command saved nothing and changed nothing in your folder\.\n$/);
-});
-
-test('open writes the folder and names its version', async () => {
-  const opened = join(job.scratch, randomUUID());
-  const { exitCode, stdout } = await run(['open', job.first.projectId, '--out', opened]);
-  assert.equal(exitCode, 0);
-  assert.match(stdout, /^Opened version 1 of ".+" into .+\nThe original PowerPoint file is not kept/);
 });

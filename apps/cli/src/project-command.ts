@@ -1,7 +1,7 @@
 // The `project` commands: they save job folders in a database and open them again. This file
-// reads the arguments and prints; the work is in project-create.ts and project-open.ts,
-// which a server can call too. cli.ts loads this file only for `project`, because it brings the
-// database driver with it.
+// reads the arguments and prints; the work is in project-create.ts, project-open.ts,
+// project-save.ts and project-status.ts, which a server can call too. cli.ts loads this file only
+// for `project`, because it brings the database driver with it. See docs/saved-projects.md.
 import { quoted } from '../../../packages/contracts/src/printable-text.ts';
 import { LOCAL_PRINCIPAL } from '../../../packages/server/src/ports.ts';
 import type { ProjectServices } from '../../../packages/server/src/projects/project-services.ts';
@@ -9,10 +9,14 @@ import type { CliIo } from './cli.ts';
 import { PROJECT_USAGE_LINES, parseProjectArguments } from './project-arguments.ts';
 import type { ProjectArguments } from './project-arguments.ts';
 import { createFromFolder } from './project-create.ts';
+import { readProjectLink } from './project-link.ts';
 import { openIntoFolder } from './project-open.ts';
+import { addOriginal } from './project-original.ts';
 import { EXIT_FAILED, EXIT_OK, notKeptLines, originalAdvice, printFailure, printLines, printUnsaved } from './project-output.ts';
+import { saveFolder } from './project-save.ts';
 import { connectProjects, migrateProjects, readProjectSettings } from './project-services.ts';
 import type { ConnectOptions, ProjectSettings } from './project-services.ts';
+import { folderState } from './project-status.ts';
 
 const EXIT_USAGE = 2;
 
@@ -55,6 +59,10 @@ function runConnected(args: Exclude<ProjectArguments, { command: 'migrate' }>, i
       return runCreate(args, io, services);
     case 'open':
       return runOpen(args, io, services);
+    case 'save':
+      return runSave(args, io, services);
+    case 'status':
+      return runStatus(args, io, services);
     default:
       return Promise.resolve(printUsage(io));
   }
@@ -96,5 +104,62 @@ async function runOpen(args: ArgumentsOf<'open'>, io: CliIo, services: ProjectSe
     ...(headVersion > version.versionNumber ? [`The newest version is ${headVersion}.`] : []),
     ...(original === 'not_kept' ? [originalAdvice(args.folder)] : []),
   ]);
+  return EXIT_OK;
+}
+
+async function runSave({ folder, originalPath }: ArgumentsOf<'save'>, io: CliIo, services: ProjectServices): Promise<number> {
+  const result = await saveFolder(services, LOCAL_PRINCIPAL, folder);
+  if (result.status === 'refused' || result.status === 'unknown') {
+    printUnsaved(io, result);
+    if (result.status === 'refused' && result.refusal.code === 'stale_version') {
+      await printWayForward(io, folder);
+    }
+    printLines(io.stderr, originalPath === null ? [] : ['The original was not added either.']);
+    return EXIT_FAILED;
+  }
+  if (result.status === 'saved') {
+    printLines(io.stdout, [`Saved as version ${result.versionNumber}.`]);
+    printLines(io.stderr, result.linkProblem === null ? [] : [result.linkProblem]);
+  } else {
+    printLines(io.stdout, [`Nothing has changed since version ${result.versionNumber}, so there is nothing to save.`, ...newerLines(result)]);
+  }
+  const exitCode = originalPath === null ? EXIT_OK : await runAddOriginal(folder, originalPath, io, services);
+  const wasAdded = originalPath !== null && exitCode === EXIT_OK;
+  printLines(io.stdout, notKeptLines(wasAdded ? { ...result.notKept, original: 'kept' } : result.notKept, folder));
+  return exitCode;
+}
+
+async function runAddOriginal(folder: string, originalPath: string, io: CliIo, services: ProjectServices): Promise<number> {
+  const result = await addOriginal(services, LOCAL_PRINCIPAL, { folder, originalPath });
+  if (result.status === 'kept') {
+    printLines(io.stdout, [`The original ${quoted(result.fileName)} is kept with the project.`]);
+    return EXIT_OK;
+  }
+  const line = result.status === 'refused' ? `The original was not added: ${result.refusal.message}` : `About the original: ${result.message}`;
+  printLines(io.stderr, [line]);
+  return EXIT_FAILED;
+}
+
+async function printWayForward(io: CliIo, folder: string): Promise<void> {
+  const found = await readProjectLink(folder);
+  const projectId = found.status === 'linked' ? found.link.projectId : '<project-id>';
+  const command = `npm run cli -- project open ${projectId} --out <new folder>`;
+  printLines(io.stderr, [`Your folder is unchanged. To go on, open the project into a new folder and make your change there: ${command}`]);
+}
+
+function newerLines(state: { versionNumber: number; headVersion: number }): string[] {
+  return state.headVersion > state.versionNumber ? [`The project has a newer version: ${state.headVersion}.`] : [];
+}
+
+async function runStatus({ folder }: ArgumentsOf<'status'>, io: CliIo, services: ProjectServices): Promise<number> {
+  const result = await folderState(services, LOCAL_PRINCIPAL, folder);
+  if (result.status !== 'known') {
+    return printFailure(io, result);
+  }
+  const { state } = result;
+  const version = `version ${state.versionNumber} of ${quoted(state.projectName)} (${state.projectId})`;
+  const haveChanged = state.changed.length === 1 ? 'has changed' : 'have changed';
+  const answer = state.changed.length === 0 ? `Saved: ${folder} is ${version}.` : `Not saved: ${state.changed.join(' and ')} ${haveChanged} since ${version}.`;
+  printLines(io.stdout, [answer, ...newerLines(state), ...notKeptLines(state.notKept, folder)]);
   return EXIT_OK;
 }
