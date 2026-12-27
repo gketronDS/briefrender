@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { VideoPlan } from '../../../packages/contracts/src/video-plan.ts';
 import type { EvaluationCase } from './case-schema.ts';
-import { checkPlanAgainstCase } from './checks.ts';
+import { acceptedDuration, checkPlanAgainstCase } from './checks.ts';
 import type { CheckName, CheckResult } from './checks.ts';
 import { runCase } from './run-dataset.ts';
 import { sampleCase } from './testing/sample-dataset.ts';
@@ -88,6 +88,34 @@ for (const [name, narration, check, problem] of badNarrations) {
     assert.match(problemsOf(checks, check), problem);
   });
 }
+
+test('must_mention passes with any one of the phrases of an entry, and names them all when none is said', async () => {
+  const evaluationCase = sampleCase();
+  evaluationCase.expected.must_mention = [['earlier files', 'old files'], ['new files']];
+  assert.deepEqual(failedChecks((await checkedRun(GOOD_NARRATION, evaluationCase)).checks), []);
+
+  evaluationCase.expected.must_mention = [['12', 'twelve'], ['new files']];
+  const { checks } = await checkedRun(GOOD_NARRATION, evaluationCase);
+  assert.equal(problemsOf(checks, 'must_mention'), 'no narration says "12" or "twelve"');
+});
+
+test('a case can accept a shorter video than the planner asks for', async () => {
+  const evaluationCase = sampleCase();
+  evaluationCase.expected.shortest_seconds = 5;
+  const short: ScriptedNarration = {
+    2: [{ text: 'New files import.', facts: ['f_fix'] }, { text: 'Old files still crash, as they did before.', facts: ['f_limit'] }],
+  };
+  assert.deepEqual(failedChecks((await checkedRun(short)).checks), ['duration_in_target']);
+  const { checks, target } = await checkedRun(short, evaluationCase);
+  assert.deepEqual(failedChecks(checks), []);
+  assert.deepEqual(target, { shortestSeconds: 5, longestSeconds: 30 });
+});
+
+test('the length of a case never makes the shortest acceptable video longer', () => {
+  const asked = { shortestSeconds: 15, longestSeconds: 30 };
+  assert.deepEqual(acceptedDuration(asked, 20), asked);
+  assert.deepEqual(acceptedDuration(asked, undefined), asked);
+});
 
 test('a phrase is not put together from the end of one scene and the start of the next', async () => {
   const split = structuredClone(GOOD_NARRATION);

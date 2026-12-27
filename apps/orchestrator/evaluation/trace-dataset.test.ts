@@ -85,17 +85,18 @@ test('each case is one trace with the case as its root, and all are in one sessi
 test('the root names the dataset and the case, and says of each check whether it passed', async () => {
   const failing = sampleCase('b');
   failing.version = 7;
-  failing.expected.must_mention = ['Nobody says this'];
+  failing.expected.must_mention = [['Nobody says this']];
+  failing.expected.needs_human_reader = 'Nobody records this reason';
   const { spans, json } = await trace(await loaded(sampleCase('a'), failing));
   const [first, second] = spans.filter((span) => span.name === CASE_SPAN).map(metadataOf);
   const passedChecks = { plan_valid: true, citations_kept: true, must_cite: true, must_mention: true, must_not_say: true };
-  const common = { dataset_id: 'sample-dataset', dataset_version: 3, could_not_run: false };
+  const common = { dataset_id: 'sample-dataset', dataset_version: 3, could_not_run: false, needs_human_reader: false };
   const { duration_in_target: duration, ...rest } = first!;
   assert.equal(typeof duration, 'boolean');
   assert.deepEqual(rest, { ...common, ...passedChecks, case_id: 'a', case_version: 1 });
-  assert.deepEqual(second, { ...common, ...passedChecks, duration_in_target: duration, must_mention: false, case_id: 'b', case_version: 7 });
+  assert.deepEqual(second, { ...common, ...passedChecks, duration_in_target: duration, must_mention: false, needs_human_reader: true, case_id: 'b', case_version: 7 });
   // Why a check failed quotes text, so it stays in the results file.
-  assert.ok(!json.includes('Nobody says this'));
+  assert.ok(!json.includes('Nobody says this') && !json.includes('Nobody records this reason'));
 });
 
 test('a case that could not run has a trace that says so, with the code and not the message', async () => {
@@ -176,7 +177,7 @@ test('a permission of one case opens no other, and neither does something forced
   const exporter = new MemoryTraceExporter();
   const tracing = await startEvaluationTracing(readTracingSettings(KEYS, { kind: 'on' }), SESSION_ID, exporter);
   assert.ok(tracing !== null);
-  const facts = { datasetId: 'd', datasetVersion: 1, caseId: 'b', caseVersion: 1 };
+  const facts = { datasetId: 'd', datasetVersion: 1, caseId: 'b', caseVersion: 1, needsHumanReader: false };
   for (const forced of [permissionToRecordText(dataset.cases[0]!), true as never, { caseId: 'b' } as never]) {
     const caseTracing = await tracing.traceCase(facts, forced);
     const request = { stage: 'annotate', label: 'x', model: 'claude-haiku-5-5', maxTokens: 1, prompt: 'Zorbprompt' } as const;
@@ -225,7 +226,7 @@ test('a large dataset loses no record to a slow server', async () => {
   const tracing = await startEvaluationTracing(readTracingSettings(KEYS, { kind: 'on' }), SESSION_ID, exporter);
   assert.ok(tracing !== null);
   for (const caseId of ['a', 'b', 'c', 'd']) {
-    const caseTracing = await tracing.traceCase({ datasetId: 'd', datasetVersion: 1, caseId, caseVersion: 1 }, null);
+    const caseTracing = await tracing.traceCase({ datasetId: 'd', datasetVersion: 1, caseId, caseVersion: 1, needsHumanReader: false }, null);
     const gateway = caseTracing.traceGateway(createFreeStandInGateway());
     for (let sent = 0; sent < requestsPerCase; sent += 1) {
       await gateway.sendText({ stage: 'annotate', label: 'x', model: 'claude-haiku-5-5', maxTokens: 1, prompt: 'x' });

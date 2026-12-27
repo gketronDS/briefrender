@@ -40,7 +40,7 @@ test('each case becomes one item with its request, its expected outcome and its 
       request: { title: evaluationCase!.title, intended_viewer: evaluationCase!.intended_viewer, takeaway: evaluationCase!.takeaway },
     },
     expectedOutput: evaluationCase!.expected,
-    metadata: { split: 'development', family: 'sample-family', tags: ['limitation'], version: 1 },
+    metadata: { split: 'development', family: 'sample-family', difficulty: 'medium', purpose: 'honesty', tags: ['limitation'], version: 1 },
   });
 });
 

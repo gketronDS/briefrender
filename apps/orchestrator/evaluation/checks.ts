@@ -13,6 +13,11 @@ import type { PlanSettings } from '../director/plan-settings.ts';
 import type { EvaluationCase } from './case-schema.ts';
 import { containsPhrase } from './phrase-matching.ts';
 
+// Which checks made a result. Raise it whenever a check, or the way phrases are found, changes:
+// results of two checker versions cannot be compared, even for the same dataset version.
+// 1: the first checks. 2: alternatives in must_mention, and a case's own shortest length.
+export const CHECKER_VERSION = 2;
+
 // The first two are about the machinery: they should pass whoever writes the narration.
 export const MACHINERY_CHECKS = ['plan_valid', 'citations_kept'] as const;
 export const CONTENT_CHECKS = ['must_cite', 'must_mention', 'must_not_say', 'duration_in_target'] as const;
@@ -97,9 +102,10 @@ function sceneIdsThatSay(plan: VideoPlan, phrase: string): string[] {
   return plan.scenes.filter((scene) => containsPhrase(scene.narration.text, phrase)).map((scene) => scene.id);
 }
 
-function missingPhraseProblems(plan: VideoPlan, phrases: string[]): string[] {
-  const missing = phrases.filter((phrase) => sceneIdsThatSay(plan, phrase).length === 0);
-  return missing.map((phrase) => `no narration says ${quoted(phrase)}`);
+function missingPhraseProblems(plan: VideoPlan, mustMention: string[][]): string[] {
+  const isSaid = (phrase: string) => sceneIdsThatSay(plan, phrase).length > 0;
+  const missing = mustMention.filter((alternatives) => !alternatives.some(isSaid));
+  return missing.map((alternatives) => `no narration says ${alternatives.map((phrase) => quoted(phrase)).join(' or ')}`);
 }
 
 function forbiddenPhraseProblems(plan: VideoPlan, phrases: string[]): string[] {
@@ -119,6 +125,13 @@ export async function durationTarget(deck: Deck, settings: PlanSettings): Promis
   const featuredCounts = annotated.units.map((unit) => eligibleElements(annotated, unit).length);
   const [shortestSeconds, longestSeconds] = deriveTargetDuration(featuredCounts);
   return { shortestSeconds, longestSeconds };
+}
+
+// The length that a case accepts: a case can allow a shorter video than the planner asks for,
+// and never demands a longer one.
+export function acceptedDuration(asked: DurationTarget, shortestOfCase: number | undefined): DurationTarget {
+  const shortestSeconds = Math.min(asked.shortestSeconds, shortestOfCase ?? asked.shortestSeconds);
+  return { ...asked, shortestSeconds };
 }
 
 function durationProblems(plan: VideoPlan, target: DurationTarget): string[] {

@@ -13,7 +13,7 @@ import type { VideoPlan } from '../../../packages/contracts/src/video-plan.ts';
 import { printableSentence } from '../../../packages/contracts/src/printable-text.ts';
 import { deckOfCase } from './case-deck.ts';
 import type { EvaluationCase } from './case-schema.ts';
-import { checkPlanAgainstCase, durationTarget } from './checks.ts';
+import { acceptedDuration, checkPlanAgainstCase, durationTarget } from './checks.ts';
 import type { CheckResult, DurationTarget } from './checks.ts';
 import type { Dataset } from './load-dataset.ts';
 import { permissionToRecordText } from './text-permission.ts';
@@ -47,6 +47,7 @@ function startCaseTrace(tracing: EvaluationTracing, dataset: Dataset, evaluation
     datasetVersion: manifest.version,
     caseId: evaluationCase.id,
     caseVersion: evaluationCase.version,
+    needsHumanReader: evaluationCase.expected.needs_human_reader !== undefined,
   };
   return tracing.traceCase(facts, permissionToRecordText(evaluationCase));
 }
@@ -78,7 +79,7 @@ async function outcomeOf(evaluationCase: EvaluationCase, gateway: ModelGateway, 
     const settings = defaultPlanSettings(deck);
     // Both do the same work. Only the graph can show its steps in a trace.
     const plan = tracing === null ? await planDeck(deck, gateway, settings) : await runDirector(deck, gateway, settings, undefined, tracing);
-    const target = await durationTarget(deck, settings);
+    const target = acceptedDuration(await durationTarget(deck, settings), evaluationCase.expected.shortest_seconds);
     const checks = checkPlanAgainstCase(plan, evaluationCase, target);
     return { status: 'checked', plan, target, checks };
   } catch (error) {

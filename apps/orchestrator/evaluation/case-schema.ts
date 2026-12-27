@@ -53,12 +53,21 @@ const ProvenanceSchema = z.strictObject({
   rights: text(300),
 });
 
+// Ways to say one thing, such as "14" and "fourteen". Any one of them is enough.
+const PhraseAlternativesSchema = z.array(phrase).min(1).max(12).superRefine(withoutRepeats('phrase'));
+
 const ExpectedSchema = z.strictObject({
   // Facts of the brief that the narration must cite.
   must_cite: z.array(z.string()).min(1).max(20).superRefine(withoutRepeats('fact')),
-  must_mention: z.array(phrase).min(1).max(5).superRefine(withoutRepeats('phrase')),
+  must_mention: z.array(PhraseAlternativesSchema).min(1).max(5),
   // A narration that says one of these has made a critical error.
-  must_not_say: z.array(phrase).min(1).max(10).superRefine(withoutRepeats('phrase')),
+  must_not_say: z.array(phrase).min(1).max(15).superRefine(withoutRepeats('phrase')),
+  // The shortest video that is still a good answer, for a case whose honest answer is shorter
+  // than what the planner asks for.
+  shortest_seconds: z.number().int().min(1).max(600).optional(),
+  // Why the checks cannot notice the error that the case is about. A case that has this is never
+  // reported as simply passed.
+  needs_human_reader: text(300).optional(),
   notes: text(1000),
 });
 
@@ -70,6 +79,10 @@ export const EvaluationCaseSchema = z
     split: z.enum(['development', 'held_out']),
     // Cases made from the same material share a family, and a family stays in one split.
     family: name,
+    // How hard it is to answer well.
+    difficulty: z.enum(['easy', 'medium', 'hard']),
+    // What the case is there to find out; docs/test-datasets.md explains each word.
+    purpose: z.enum(['everyday', 'honesty', 'accuracy', 'robustness']),
     provenance: ProvenanceSchema,
     intended_viewer: text(300),
     takeaway: text(300),
@@ -125,7 +138,7 @@ function factIdsOnSlide(slide: BriefSlide): string[] {
 // A required phrase that holds a forbidden one would make every narration fail.
 function phraseProblems(expected: z.output<typeof ExpectedSchema>): string[] {
   const problems: string[] = [];
-  for (const required of expected.must_mention) {
+  for (const required of expected.must_mention.flat()) {
     const forbidden = expected.must_not_say.find((candidate) => containsPhrase(required, candidate));
     if (forbidden !== undefined) {
       problems.push(`must_mention asks for ${quoted(required)}, which holds the must_not_say phrase ${quoted(forbidden)}`);

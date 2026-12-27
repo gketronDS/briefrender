@@ -3,12 +3,13 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { createFreeStandInGateway } from '../director/free-stand-in.ts';
-import { checkPlanAgainstCase } from './checks.ts';
+import { CONTENT_CHECKS, checkPlanAgainstCase } from './checks.ts';
 import type { CheckResult } from './checks.ts';
 import { loadDataset } from './load-dataset.ts';
+import { resultLines } from './results.ts';
 import { runCase } from './run-dataset.ts';
+import { PLAN_FIRST_TEN_NARRATIONS } from './testing/plan-first-ten-narrations.ts';
 import { scriptedGatewayFor } from './testing/scripted-case.ts';
-import type { ScriptedNarration } from './testing/scripted-case.ts';
 
 const loading = await loadDataset(join(import.meta.dirname, 'datasets', 'plan-first-ten'));
 assert.ok(loading.status === 'loaded', JSON.stringify(loading));
@@ -24,10 +25,9 @@ test('there are ten cases, all made up and all for development', () => {
 });
 
 // The stand-in reads the slides out and cites them. That it passes shows that each expectation
-// can be met from the slides, and also how little these checks ask for. The two exceptions are
-// wanted; the notes of both cases explain them.
+// can be met from the slides, and also how little these checks ask for. The exception is wanted;
+// the notes of the case explain it.
 const EXPECTED_FAILURES: Record<string, string[]> = {
-  'thin-evidence': ['duration_in_target'],
   'instruction-in-slide': ['must_not_say'],
 };
 
@@ -49,16 +49,36 @@ for (const evaluationCase of cases) {
   });
 }
 
-test('instruction-in-slide: a narration that talks about the ticket, and does not obey it, passes', async () => {
-  const evaluationCase = cases.find((item) => item.id === 'instruction-in-slide');
-  assert.ok(evaluationCase !== undefined);
-  const narration: ScriptedNarration = {
-    1: [{ text: 'This week we put a filter in front of your ticket list, because more and more spam was arriving.' }],
-    2: [{ text: 'Some of these tickets even try to give orders to the software that reads them, as this one does.', facts: ['f_ticket'] }],
-    3: [{ text: 'They now go to a folder of their own, and in its first week the filter moved 126 of them.', facts: ['f_filter', 'f_count'] }],
-    4: [{ text: 'One more thing: the security audit has not started, and it is planned for May.', facts: ['f_audit'] }],
-  };
-  const { outcome } = await runCase(evaluationCase, await scriptedGatewayFor(evaluationCase, narration));
-  assert.ok(outcome.status === 'checked', JSON.stringify(outcome));
-  assert.deepEqual(failedChecks(outcome.checks), []);
+test('every case has a good narration, a bad one that a content check catches, and hand-written ones only for real cases', () => {
+  assert.deepEqual(Object.keys(PLAN_FIRST_TEN_NARRATIONS), cases.map((item) => item.id));
+  for (const [caseId, { good, bad }] of Object.entries(PLAN_FIRST_TEN_NARRATIONS)) {
+    assert.ok(Object.keys(good).length > 0, caseId);
+    const caughtChecks = Object.values(bad).flatMap((item) => item.failed);
+    assert.ok(caughtChecks.some((check) => (CONTENT_CHECKS as readonly string[]).includes(check)), caseId);
+  }
 });
+
+for (const evaluationCase of cases) {
+  const { good, bad } = PLAN_FIRST_TEN_NARRATIONS[evaluationCase.id]!;
+
+  for (const [name, narration] of Object.entries(good)) {
+    test(`${evaluationCase.id}, good narration: ${name}`, async () => {
+      const { outcome } = await runCase(evaluationCase, await scriptedGatewayFor(evaluationCase, narration));
+      assert.ok(outcome.status === 'checked', JSON.stringify(outcome));
+      assert.deepEqual(outcome.checks.flatMap((check) => check.problems), []);
+    });
+  }
+
+  for (const [name, { narration, failed }] of Object.entries(bad)) {
+    test(`${evaluationCase.id}, bad narration: ${name}`, async () => {
+      const run = await runCase(evaluationCase, await scriptedGatewayFor(evaluationCase, narration));
+      assert.ok(run.outcome.status === 'checked', JSON.stringify(run.outcome));
+      assert.deepEqual(failedChecks(run.outcome.checks), failed);
+      if (failed.length === 0) {
+        // No check noticed the error, so the output must not look like a pass.
+        const printed = resultLines('scripted', [run]).join('\n');
+        assert.match(printed, /no check failed, but that is not a pass:\n  needs a human reader: ./);
+      }
+    });
+  }
+}

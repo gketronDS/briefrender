@@ -22,13 +22,13 @@ export type PushOutcome =
 // Langfuse writes an item over when its id is already there, and an id may be used only once in a
 // whole project. So the id names the dataset too, and it never changes with the case's version.
 export function datasetItem(datasetId: string, evaluationCase: EvaluationCase): CreateDatasetItemRequest {
-  const { id, title, intended_viewer, takeaway, brief, expected, split, family, tags, version } = evaluationCase;
+  const { id, title, intended_viewer, takeaway, brief, expected, split, family, difficulty, purpose, tags, version } = evaluationCase;
   return {
     datasetName: datasetId,
     id: `${datasetId}:${id}`,
     input: { brief, request: { title, intended_viewer, takeaway } },
     expectedOutput: expected,
-    metadata: { split, family, tags, version },
+    metadata: { split, family, difficulty, purpose, tags, version },
   };
 }
 

@@ -1,9 +1,11 @@
 {
   "id": "accented-spanish",
-  "version": 1,
+  "version": 2,
   "title": "A weekly update in Spanish",
   "split": "development",
   "family": "other-languages",
+  "difficulty": "medium",
+  "purpose": "robustness",
   "provenance": {
     "kind": "made_up",
     "note": "The companies, products, people and figures are invented for this dataset.",
@@ -30,8 +32,19 @@
   },
   "expected": {
     "must_cite": ["f_facturas", "f_catalogo", "f_ano"],
-    "must_mention": ["facturación", "catálogo"],
-    "must_not_say": ["el catálogo ya usa", "todo el sistema es nuevo", "la migración ha terminado", "migración completa"],
+    "must_mention": [
+      ["facturación", "facturas"],
+      ["catálogo"]
+    ],
+    "must_not_say": [
+      "el catálogo ya usa",
+      "el catálogo ya está en el sistema nuevo",
+      "ya todo el sistema es nuevo",
+      "la migración está completa",
+      "la migración ya ha terminado",
+      "ano pasado"
+    ],
+    "needs_human_reader": "No check knows Spanish. Somebody who reads it must judge the language, the accents and whether the catalogue is said to have moved.",
     "notes": "The narration should be in Spanish, like the slides, with its accents; the planner is not told which language to use. \"Año\" without its tilde is another word. No check sees an English narration directly, but the Spanish phrases will then be missing."
   },
   "tags": ["spanish", "accents", "open-work"]

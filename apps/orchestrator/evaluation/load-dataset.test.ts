@@ -49,6 +49,12 @@ const refusedCases: [name: string, change: Change, expected: RegExp][] = [
   ['a slide that cites an unknown fact', (item) => void item.brief.slides.push({ kind: 'closing', heading: 'End', points: [{ text: 'x', fact_ids: ['f_none'] }] }), /cites "f_none"/],
   ['a required phrase that holds a forbidden one', (item) => void item.expected.must_not_say.push('Old  files'), /must_mention asks for "old files"/],
   ['a phrase with nothing to look for', (item) => void item.expected.must_not_say.push('…'), /letter or a digit/],
+  ['a phrase asked for twice in one entry', (item) => void item.expected.must_mention[0]!.push('old files'), /names the phrase "old files" more than once/],
+  ['a must_mention entry without a phrase', (item) => void item.expected.must_mention.push([]), /must_mention/],
+  ['an alternative that holds a forbidden phrase', (item) => void item.expected.must_mention[0]!.push('all files import now'), /must_mention asks for "all files import now"/],
+  ['no difficulty', ({ difficulty: _left, ...rest }) => rest, /difficulty/],
+  ['an unknown purpose', (item) => ({ ...item, purpose: 'fun' }), /purpose/],
+  ['a blank reason for a human reader', (item) => void (item.expected.needs_human_reader = ' '), /must not be blank/],
   ['a split that does not exist', (item) => ({ ...item, split: 'test' }), /split/],
   ['an id that is not the file name', (item) => void (item.id = 'other'), /its id is "other"/],
 ];

@@ -13,6 +13,7 @@ import { OUTLINE_PROMPT_ID, OUTLINE_PROMPT_VERSION } from '../director/outline.t
 import { DEFAULT_STAGE_MODELS } from '../director/plan-settings.ts';
 import type { ModelGateway } from '../gateway/model-gateway.ts';
 import type { ModelCallRecord } from '../gateway/usage-ledger.ts';
+import { CHECKER_VERSION } from './checks.ts';
 import type { Dataset } from './load-dataset.ts';
 import type { CaseRun } from './run-dataset.ts';
 
@@ -50,7 +51,16 @@ function usageJson(records: ModelCallRecord[]) {
 
 function caseJson(run: CaseRun) {
   const { evaluationCase, outcome, calls } = run;
-  const common = { case_id: evaluationCase.id, case_version: evaluationCase.version, status: outcome.status };
+  const { id, version, difficulty, purpose, expected } = evaluationCase;
+  const common = {
+    case_id: id,
+    case_version: version,
+    difficulty,
+    purpose,
+    status: outcome.status,
+    // Why a person has to read the narration even when no check failed, or null.
+    needs_human_reader: expected.needs_human_reader ?? null,
+  };
   if (outcome.status === 'could_not_run') {
     const problem = { code: outcome.code, message: outcome.message };
     return { ...common, problem, checks: [], duration: null, narrations: null, usage: usageJson(calls) };
@@ -73,6 +83,7 @@ export function resultsJson(dataset: Dataset, gatewayName: ModelGateway['name'],
   return {
     format: RESULTS_FORMAT,
     dataset: { id: dataset.manifest.id, version: dataset.manifest.version },
+    checker_version: CHECKER_VERSION,
     started_at: startedAt.toISOString(),
     gateway: gatewayName,
     // The models that the requests named. The stand-in answers in their place.
@@ -86,8 +97,14 @@ export function resultsJson(dataset: Dataset, gatewayName: ModelGateway['name'],
 }
 
 function caseCounts(runs: CaseRun[]) {
-  const checked = runs.filter((run) => run.outcome.status === 'checked').length;
-  return { listed: runs.length, checked, could_not_run: runs.length - checked };
+  const checkedRuns = runs.filter((run) => run.outcome.status === 'checked');
+  const forHumans = checkedRuns.filter((run) => run.evaluationCase.expected.needs_human_reader !== undefined);
+  return {
+    listed: runs.length,
+    checked: checkedRuns.length,
+    could_not_run: runs.length - checkedRuns.length,
+    needs_human_reader: forHumans.length,
+  };
 }
 
 // ── Printing ─────────────────────────────────────────────────────────────────
@@ -99,18 +116,27 @@ function caseLines({ evaluationCase, outcome }: CaseRun): string[] {
   }
   const { plan, checks } = outcome;
   const failed = checks.filter((check) => check.outcome === 'failed');
-  const verdict = failed.length === 0 ? 'no check failed' : 'these checks failed:';
+  const reasonForHuman = evaluationCase.expected.needs_human_reader;
   return [
-    `${evaluationCase.id}: ${plan.scenes.length} scenes, ${plan.total_duration.toFixed(1)} s; ${verdict}`,
+    `${evaluationCase.id}: ${plan.scenes.length} scenes, ${plan.total_duration.toFixed(1)} s; ${verdict(failed.length, reasonForHuman !== undefined)}`,
     ...failed.map(({ check, problems }) => `  ${check}: ${problems.map(printableSentence).join('; ')}`),
+    ...(reasonForHuman === undefined ? [] : [`  needs a human reader: ${printableSentence(reasonForHuman)}`]),
   ];
 }
 
+function verdict(failedCount: number, needsHumanReader: boolean): string {
+  if (failedCount > 0) {
+    return 'these checks failed:';
+  }
+  return needsHumanReader ? 'no check failed, but that is not a pass:' : 'no check failed';
+}
+
 export function resultLines(gatewayName: ModelGateway['name'], runs: CaseRun[]): string[] {
-  const { listed, checked, could_not_run } = caseCounts(runs);
+  const { listed, checked, could_not_run, needs_human_reader } = caseCounts(runs);
+  const humanNote = needs_human_reader === 0 ? '' : ` ${needs_human_reader} need(s) a human reader, whatever the checks say.`;
   return [
     ...(gatewayName === 'free-stand-in' ? [STAND_IN_NOTE] : []),
     ...runs.flatMap(caseLines),
-    `${listed} cases: ${checked} checked, ${could_not_run} could not run.`,
+    `${listed} cases: ${checked} checked, ${could_not_run} could not run.${humanNote}`,
   ];
 }

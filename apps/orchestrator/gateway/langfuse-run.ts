@@ -63,6 +63,8 @@ export interface CaseFacts {
   datasetVersion: number;
   caseId: string;
   caseVersion: number;
+  // The checks cannot notice the error that the case is about, so passing them is not enough.
+  needsHumanReader: boolean;
 }
 
 export interface CaseTracing extends DirectorTracing {
@@ -319,6 +321,7 @@ class CaseHandler extends StepHandler {
       dataset_version: facts.datasetVersion,
       case_id: facts.caseId,
       case_version: facts.caseVersion,
+      needs_human_reader: facts.needsHumanReader,
     };
     // What LangChain passes for something it cannot describe; the handler uses the name alone.
     const chain = { lc: 1, type: 'not_implemented' as const, id: [CASE_SPAN_NAME] };
