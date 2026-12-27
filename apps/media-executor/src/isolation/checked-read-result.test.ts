@@ -4,7 +4,7 @@ import { decomposePptx } from '../decompose-pptx.ts';
 import { assetRefFor } from '../pptx/assets.ts';
 import { FIXTURE_DECK_NAMES, readFixtureDeck } from '../testing/fixture-decks.ts';
 import { withTempDir } from '../testing/temp-dir.ts';
-import { checkReadAnswer } from './checked-read-result.ts';
+import { checkReadAnswer, OWN_DECK_BRAND } from './checked-read-result.ts';
 import { answerReadRequest } from './read-file-task.ts';
 import { decodeMessage, encodeMessage } from './read-task-format.ts';
 
@@ -42,7 +42,7 @@ interface Answer {
   // deck.json first, then the pictures, as in the header.
   bodies: Uint8Array[];
 }
-type DeckJson = { source: Record<string, unknown>; elements: Record<string, { raster: Record<string, unknown> | null }> };
+type DeckJson = { units: unknown[]; source: Record<string, unknown>; elements: Record<string, { raster: Record<string, unknown> | null }> };
 
 function changeDeck(answer: Answer, change: (deck: DeckJson) => void): void {
   const deck = JSON.parse(Buffer.from(answer.bodies[0] as Uint8Array).toString('utf8')) as DeckJson;
@@ -106,7 +106,12 @@ const HOSTILE_ANSWERS: Record<string, [RegExp, (answer: Answer) => void]> = {
   }],
   'a picture that claims another type': [/not of the type/, (answer) => changeDeck(answer, (deck) => (firstRaster(deck).media_type = 'text/html'))],
   'a deck nested too deeply to write': [/nested too deeply/, (answer) => changeDeck(answer, (deck) => (deck.source.extra = JSON.parse('['.repeat(3000) + ']'.repeat(3000))))],
-  'a brand, which no reader writes': [/has a brand/, (answer) => changeDeck(answer, (deck) => Object.assign(deck, { brand: {} }))],
+  'a brand of its own': [/not ours/, (answer) => changeDeck(answer, (deck) => Object.assign(deck, { brand: { ...OWN_DECK_BRAND, name: 'Other' } }))],
+  'one element shown many times': [/more than once/, (answer) => changeDeck(answer, (deck) => {
+    const [elementId] = Object.keys(deck.elements);
+    Object.assign(deck, { brand: OWN_DECK_BRAND });
+    Object.assign(deck.units[0] as object, { element_ids: [elementId, elementId] });
+  })],
   'left-out shapes that cannot be listed': [/expected array/, (answer) => changeDeck(answer, (deck) => (deck.source.skipped_shapes = 'none'))],
   'a deck larger than allowed': [/too large/, (answer) => {
     answer.bodies[0] = Buffer.alloc(50_000_001, ' ');
@@ -131,6 +136,17 @@ test('every changed answer is turned down', async (t) => {
       assert.throws(() => checkReadAnswer(changed, { bytes, filename: FILENAME }), reason);
     });
   }
+});
+
+test('a deck with our own brand, as a notebook has, is accepted', async () => {
+  const bytes = await readFixtureDeck('basic-shapes');
+  const { header, body } = decodeMessage(await askToRead(bytes));
+  const files = (header as Answer['header']).files;
+  const deckSize = files[0]?.size ?? 0;
+  const answer: Answer = { header: header as Answer['header'], bodies: [body.subarray(0, deckSize), body.subarray(deckSize)] };
+  changeDeck(answer, (deck) => Object.assign(deck, { brand: OWN_DECK_BRAND }));
+  const changed = encodeMessage(answer.header as Parameters<typeof encodeMessage>[0], answer.bodies);
+  assert.equal(checkReadAnswer(changed, { bytes, filename: FILENAME }).status, 'read');
 });
 
 test('an answer that is not a message at all is turned down', () => {

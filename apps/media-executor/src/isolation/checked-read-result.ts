@@ -2,13 +2,23 @@
 // over, so its answer is treated like an upload: it can describe a wrong deck, but it cannot
 // choose where a file is written, stand in for another file, or point outside its own pictures.
 // No picture is decoded here; only hashes, names and first bytes are compared.
-import { parseDeck, skippedShapes } from '../../../../packages/contracts/src/deck.ts';
+import { isDeepStrictEqual } from 'node:util';
+import { DeckSchema, parseDeck, skippedShapes } from '../../../../packages/contracts/src/deck.ts';
 import type { AssetRef, Deck } from '../../../../packages/contracts/src/deck.ts';
 import { isNestedTooDeeply } from '../../../../packages/server/src/projects/json-nesting.ts';
+import { DEFAULT_BRAND } from '../brief-deck/brand.ts';
 import { assetRefFor, sha256Hex, sniffMediaType } from '../pptx/assets.ts';
 import { deckAssets } from './deck-assets.ts';
 import { decodeMessage, ReadAnswerSchema } from './read-task-format.ts';
 import type { ReadAnswer } from './read-task-format.ts';
+
+// Our own look, as it is stored in a deck.
+export const OWN_DECK_BRAND = {
+  name: DEFAULT_BRAND.name,
+  colors: DEFAULT_BRAND.colors,
+  font_family: DEFAULT_BRAND.fontFamily,
+  logo: null,
+};
 
 const DECK_FILE = 'deck.json';
 // A deck full of large charts is some tens of megabytes.
@@ -57,16 +67,28 @@ function readDeck(deckBytes: Uint8Array): Deck {
   if (isNestedTooDeeply(json)) {
     throw new Error('deck.json is nested too deeply');
   }
-  // Only a deck made from a brief has a brand, and no reader makes one. parseDeck joins the texts
-  // of such a deck's slides, which a small hostile deck could make larger than the memory.
   if (typeof json === 'object' && json !== null && 'brand' in json) {
-    throw new Error('the deck has a brand');
+    checkDrawnDeck(json);
   }
   const deck = parseDeck(json);
   skippedShapes(deck);
   // Throws when the indented text would be longer than a string can be.
   JSON.stringify(deck, null, 2);
   return deck;
+}
+
+// A deck whose slides are drawn here, such as a notebook's, has a brand. Readers only ever give it
+// our own. For such a deck parseDeck joins the texts of each slide, so a small deck that shows one
+// long text thousands of times would fill the memory; each element may therefore be shown once.
+function checkDrawnDeck(json: object): void {
+  const deck = DeckSchema.parse(json);
+  if (!isDeepStrictEqual(deck.brand, OWN_DECK_BRAND)) {
+    throw new Error('the deck has a brand that is not ours');
+  }
+  const shownIds = deck.units.flatMap((unit) => unit.element_ids);
+  if (new Set(shownIds).size !== shownIds.length) {
+    throw new Error('an element is shown more than once');
+  }
 }
 
 function splitFiles(listed: { path: string; size: number }[], body: Uint8Array): Map<string, Uint8Array> {
