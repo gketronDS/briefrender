@@ -22,7 +22,7 @@ test('a part of a word or number is not a quote', () => {
     ['a change of 12', 'It was a change of 12.5 points.'],
     ['a change of 12', 'It was a change of 12% there.'],
     ['a change of 12', 'It was a change of 12,000 there.'],
-    ['250 users', 'It has 1 250 users.'],
+    ['250 users', 'It has 1\u00a0250 users.'],
     ['costs $5', 'It costs $5 million.'],
     ['$5 million', 'Profit was -$5 million.'],
     ['5%', 'It rose .5% in May.'],
@@ -37,4 +37,14 @@ test('a part of a word or number is not a quote', () => {
 test('a later whole match counts when an earlier one is only a part', () => {
   assert.equal(findQuote('5%', 'From 95% down to 5%.'), '5%');
   assert.equal(findQuote('a change of 12', 'First, a change of 12.'), 'a change of 12');
+});
+
+test('a quote is found with the spaces of its numbers kept, and beside another number', () => {
+  assert.equal(findQuote('It has 1 250 users', 'It has\n1\u00a0250 users.'), 'It has 1\u00a0250 users');
+  assert.equal(findQuote('250 customers signed', 'In Q1 250 customers signed up.'), '250 customers signed');
+  assert.equal(findQuote('20%', 'between 10%\u201320%'), '20%');
+});
+
+test('a language without spaces can be quoted from the middle of a sentence', () => {
+  assert.equal(findQuote('\u6536\u5165\u589e\u957f\u4e8612%', '2024\u5e74\u6536\u5165\u589e\u957f\u4e8612%'), '\u6536\u5165\u589e\u957f\u4e8612%');
 });
