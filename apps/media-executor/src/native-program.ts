@@ -1,6 +1,7 @@
 // Runs a native program (FFmpeg, ffprobe) carefully (D20): an argument list and never a shell,
 // standard input closed, a time limit, and a typed result for every way it can end.
 import { spawn } from 'node:child_process';
+import { programSearchPath } from './program-search-path.ts';
 
 export type ProgramRun =
   | { outcome: 'finished'; stdout: string; stderr: string }
@@ -38,7 +39,7 @@ export function runNativeProgram(program: string, args: string[], options: RunOp
     // stdin 'ignore' gives the program an empty, closed standard input. The environment is
     // PATH alone: FFmpeg reads pictures it cannot trust, so it must not inherit a provider key
     // set for the plan step, nor variables such as FFREPORT that change what FFmpeg does.
-    const environment = { PATH: process.env.PATH ?? '' };
+    const environment = { PATH: programSearchPath() };
     const child = spawn(program, args, { stdio: ['ignore', 'pipe', 'pipe'], shell: false, env: environment });
 
     const stdoutChunks: Buffer[] = [];

@@ -22,6 +22,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { AssetRef } from '../../../packages/contracts/src/deck.ts';
 import { storeAsset } from './pptx/assets.ts';
+import { programSearchPath } from './program-search-path.ts';
 
 export const SLIDE_IMAGE_WIDTH_PX = 1920;
 // The reference gives LibreOffice 120 seconds (dp:33); pdftoppm gets the same.
@@ -109,7 +110,7 @@ const LIBREOFFICE_SETTINGS_XCU = [
 // The deck is untrusted and LibreOffice can be made to read local files, so
 // it must not see anything this process holds, such as a model provider's
 // key once a later step sets one. Only two variables are passed:
-// - PATH, taken from this process: soffice is a launcher script that finds
+// - PATH, taken from this process (see program-search-path.ts): soffice is a launcher script that finds
 //   the real program and its helpers on PATH, and a program named without a
 //   folder ('soffice', 'pdftoppm') is looked up on it. On Linux this is the
 //   only variable LibreOffice 24.2 and pdftoppm need to run.
@@ -120,7 +121,7 @@ const LIBREOFFICE_SETTINGS_XCU = [
 // all created here, and the programs fall back to their defaults.
 function programEnvironment(workDir: string): NodeJS.ProcessEnv {
   return {
-    PATH: process.env.PATH ?? '',
+    PATH: programSearchPath(),
     HOME: workDir,
   };
 }
