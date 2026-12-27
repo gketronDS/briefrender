@@ -1,8 +1,9 @@
 // Fails when a line of the record of released prompts changed since this branch left `base`
-// (origin/main unless another commit is given). Run it from the repository's top folder:
+// (origin/main unless another commit is given):
 //   node infra/released-prompts/main.ts [base]
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
+import path from 'node:path';
 import { RECORD_PATH, recordProblem } from './compare-records.ts';
 
 function git(...args: string[]): string {
@@ -13,10 +14,11 @@ function git(...args: string[]): string {
 function findProblem(base: string): string | null {
   const commonCommit = git('merge-base', base, 'HEAD').trim();
   const oldRecord = git('show', `${commonCommit}:${RECORD_PATH}`);
-  if (!existsSync(RECORD_PATH)) {
+  const recordFile = path.join(git('rev-parse', '--show-toplevel').trim(), RECORD_PATH);
+  if (!existsSync(recordFile)) {
     return `${RECORD_PATH} is gone. Put it back: it proves which words each released prompt had.`;
   }
-  return recordProblem(oldRecord, readFileSync(RECORD_PATH, 'utf8'));
+  return recordProblem(oldRecord, readFileSync(recordFile, 'utf8'));
 }
 
 const problem = findProblem(process.argv[2] ?? 'origin/main');

@@ -29,12 +29,13 @@ jobs:
           node-version: '24'
 
       # Main's copy of the check runs, so changing the check in the same pull request does
-      # not help. Only the pull request that first adds the check uses its own copy.
+      # not help. The pull request that adds this workflow uses its own copy, because main
+      # has none yet. Once main has this workflow, a missing check is an error.
       - name: Compare the record with main's
         run: |
           check_folder="$RUNNER_TEMP/main-copy"
           mkdir "$check_folder"
-          if git cat-file -e origin/main:infra/released-prompts/main.ts; then
+          if git cat-file -e origin/main:.github/workflows/released-prompts.yml; then
             git archive --output="$RUNNER_TEMP/check.tar" origin/main infra/released-prompts
             tar --extract --file="$RUNNER_TEMP/check.tar" --directory="$check_folder"
           else

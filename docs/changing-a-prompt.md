@@ -42,7 +42,7 @@ git fetch origin main && node infra/released-prompts/main.ts
 
 GitHub runs main's copy of the check, so changing the check in the same pull request does not help. It has three limits:
 
-- A pull request can still change the workflow file itself. Look closely at any pull request that touches `.github/workflows/released-prompts.yml`.
+- A pull request can still change the workflow file itself, or remove the check so that later ones fail. Look closely at any pull request that touches `.github/workflows/released-prompts.yml` or `infra/released-prompts/`.
 - A red check does not stop a merge, and a push straight to main is not checked. The repository owner can change both in GitHub's branch settings, by requiring this check on main.
 - It protects old lines. That today's words match their line is checked by `prompt-record.test.ts`, which a pull request can change like any other test.
 
@@ -53,6 +53,8 @@ A deck, a table or a model's earlier reply can hold text written to look like pa
 - A new field that takes source text must pass through `sanitizeForPrompt` and then `neutralizePromptTags`. The tests fail when a deck text reaches a prompt from a place they do not list; add it to `DECK_TEXTS_IN_PROMPTS`.
 - If the field reads a part of the deck that `testing/planted-deck.ts` does not have yet, add that part there first. The tests cannot notice it otherwise.
 - To see that a test protects a guard, remove the guard, watch the test fail, and put it back.
+
+`neutralizePromptTags` also catches a tag in capitals, a closing tag with spaces in it, and invisible characters in front of the name. It leaves an opening tag with a space, such as `< unit>`, because `tokens < context` is an ordinary comparison, and it does not know look-alike letters.
 
 These tests show what a model is sent. Whether it obeys an order that it reads inside the data can only be seen in a paid run.
 
@@ -77,6 +79,6 @@ One deck is weak evidence: the same prompt can also give a different reply the n
 
 ## Go back
 
-Put the old words and the old version back, for example with `git revert`. If you revert the whole change, its line leaves `released-prompts.ts` as well: put that line back if any plan was made with that version, so its number is not used again for other words. The old line is still in the record, so nothing else is needed. In a folder that still has its old replies, the same deck and settings are answered from the cache at no cost.
+Put the old words and the old version back, for example with `git revert`. If you revert the whole change, its line leaves `released-prompts.ts` as well: put that line back, so its number is not used again for other words. The check on GitHub refuses the pull request until you do. The old line is still in the record, so nothing else is needed. In a folder that still has its old replies, the same deck and settings are answered from the cache at no cost.
 
 `plan.json` names the prompt version only for chart and table summaries (`summary_prompt`). It does not say which outline or narration version wrote it, so note that yourself when you compare.

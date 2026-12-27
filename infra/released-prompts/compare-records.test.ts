@@ -22,10 +22,11 @@ function withLinesAtTheEnd(...lines: string[]): string {
 }
 
 test('an unchanged record and new lines at the end are fine', () => {
-  const newPrompt = NEW_LINE.replace('plan.outline', 'story.select');
+  const newPrompt = NEW_LINE.replace('plan.outline', 'story.step-2').replace('9.0.0', '1.0.0-beta');
   assert.equal(recordProblem(OLD_RECORD, OLD_RECORD), null);
   assert.equal(recordProblem(OLD_RECORD, withLinesAtTheEnd(NEW_LINE)), null);
   assert.equal(recordProblem(OLD_RECORD, withLinesAtTheEnd(newPrompt, NEW_LINE)), null);
+  assert.equal(recordProblem(OLD_RECORD, OLD_RECORD.replaceAll('\n', '\r\n')), null);
 });
 
 test('any other change is refused', () => {
@@ -40,6 +41,8 @@ test('any other change is refused', () => {
     'a new line in the middle': OLD_RECORD.replace(FIRST_LINE, `${FIRST_LINE}\n${NEW_LINE}`),
     'old lines in a comment': OLD_RECORD.replace(FIRST_LINE, `/* ${FIRST_LINE}`).replace(LAST_LINE, `${LAST_LINE} */`),
     'a new line that is code': withLinesAtTheEnd('  ...otherPrompts,'),
+    'a released version again': withLinesAtTheEnd(LAST_LINE.replace(/[0-9a-f]{64}/, 'a'.repeat(64))),
+    'a new version twice': withLinesAtTheEnd(NEW_LINE, NEW_LINE),
     'code after the list': `${OLD_RECORD}RELEASED_PROMPTS.length = 0;\n`,
     'an empty file': '',
   };
@@ -58,7 +61,7 @@ test('the problem names the line and shows both versions of it', () => {
 });
 
 // Runs the command in a throwaway repository whose main has the old record.
-function runCheck(newRecord: string | null, base = 'main'): { status: number | null; output: string } {
+function runCheck(newRecord: string | null, base = 'main', startFolder = '.'): { status: number | null; output: string } {
   const folder = mkdtempSync(path.join(tmpdir(), 'released-prompts-'));
   const git = (...args: string[]) =>
     execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', ...args], { cwd: folder });
@@ -75,7 +78,7 @@ function runCheck(newRecord: string | null, base = 'main'): { status: number | n
     } else {
       writeFileSync(recordFile, newRecord);
     }
-    const result = spawnSync(process.execPath, [MAIN, base], { cwd: folder, encoding: 'utf8' });
+    const result = spawnSync(process.execPath, [MAIN, base], { cwd: path.join(folder, startFolder), encoding: 'utf8' });
     return { status: result.status, output: result.stdout + result.stderr };
   } finally {
     rmSync(folder, { recursive: true, force: true });
@@ -84,6 +87,7 @@ function runCheck(newRecord: string | null, base = 'main'): { status: number | n
 
 test('the command passes for a new line and fails for a changed, removed or unreadable record', () => {
   assert.equal(runCheck(withLinesAtTheEnd(NEW_LINE)).status, 0);
+  assert.equal(runCheck(withLinesAtTheEnd(NEW_LINE), 'main', 'apps/orchestrator').status, 0);
 
   const changed = runCheck(OLD_RECORD.replace(FIRST_LINE, NEW_LINE));
   assert.equal(changed.status, 1);
