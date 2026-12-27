@@ -1,0 +1,190 @@
+// Putting takes in use on the page, beside the other ways in which a scene gets its audio. The
+// paid voice is a stand-in; nothing here can reach a network, and the key is not real.
+import assert from 'node:assert/strict';
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, test } from 'node:test';
+import { parseVideoPlan } from '../../packages/contracts/src/video-plan.ts';
+import { runTestFfmpeg, toneWav } from '../media-executor/src/testing/audio.ts';
+import { FAKE_KEY, fakeElevenLabs, neverAnswers, speechReply, toneMp3 } from '../media-executor/src/testing/fake-elevenlabs.ts';
+import type { RecordedRequest } from '../media-executor/src/testing/fake-elevenlabs.ts';
+import { writeMarkerJob } from '../media-executor/src/testing/marker-job.ts';
+import { loadVoiceTrack } from '../media-executor/src/voice/voice-file.ts';
+import type { VoiceRunView } from './script-types.ts';
+import { openEditor, saveBody } from './testing/editor-client.ts';
+import type { Answer, EditorClient } from './testing/editor-client.ts';
+
+const scratch = await mkdtemp(join(tmpdir(), 'briefrender-take-use-'));
+after(() => rm(scratch, { recursive: true, force: true }));
+const markerJob = join(scratch, 'marker');
+await writeMarkerJob(markerJob);
+const webmPath = join(scratch, 'a.webm');
+await runTestFfmpeg(['-f', 'lavfi', '-i', 'sine=frequency=440:duration=1', '-c:a', 'libopus', `file:${webmPath}`]);
+const webm = await readFile(webmPath);
+const mp3 = await toneMp3(2);
+const goodReply = (request: RecordedRequest): Response => new Response(JSON.stringify(speechReply(request.text, mp3, 2)));
+
+let copyCount = 0;
+async function freshJob(): Promise<string> {
+  copyCount += 1;
+  const folder = join(scratch, `copy-${copyCount}`);
+  await cp(markerJob, folder, { recursive: true });
+  return folder;
+}
+
+const replyOf = (answer: Answer): any => JSON.parse(Buffer.from(answer.text, 'latin1').toString('utf8'));
+
+async function use(editor: EditorClient, scene_id: string, take: number, accept_other_words = false): Promise<Answer> {
+  return editor.change('/api/take/use', { base_fingerprint: (await editor.view()).fingerprint, scene_id, take, accept_other_words });
+}
+
+async function clear(editor: EditorClient, scene_id: string): Promise<Answer> {
+  return editor.change('/api/take/clear', { base_fingerprint: (await editor.view()).fingerprint, scene_id });
+}
+
+async function preview(editor: EditorClient): Promise<any> {
+  const choice = { base_fingerprint: (await editor.view()).fingerprint, voice: 'voice123', model: 'eleven_multilingual_v2' };
+  return { choice, ...replyOf(await editor.change('/api/voice/preview', choice)) };
+}
+
+async function finishRun(editor: EditorClient): Promise<void> {
+  while (true) {
+    const run = replyOf(await editor.send('GET', '/api/voice/run')) as VoiceRunView;
+    if (run.state === 'finished') {
+      assert.ok(run.succeeded, run.lines.join('\n'));
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
+
+async function sendPaid(editor: EditorClient): Promise<number> {
+  const { choice, digest, sceneCount } = await preview(editor);
+  assert.equal((await editor.change('/api/voice/send', { ...choice, digest })).status, 200);
+  await finishRun(editor);
+  return sceneCount;
+}
+
+async function trackStatus(folder: string): Promise<string> {
+  const plan = parseVideoPlan(JSON.parse(await readFile(join(folder, 'plan.json'), 'utf8')));
+  return (await loadVoiceTrack(folder, plan)).status;
+}
+
+test('a take in use is the audio of its scene, and the page says which one it is', async (t) => {
+  const folder = await freshJob();
+  const editor = await openEditor(t, folder);
+  await editor.record('scn_01', webm);
+  await editor.record('scn_01', webm.subarray(0));
+  await writeFile(join(folder, 'voice/scn_01.mp3'), mp3);
+  const used = await use(editor, 'scn_01', 1);
+  assert.equal(used.status, 200, used.text);
+  const [scene, next] = replyOf(used).view.scenes;
+  assert.deepEqual([scene.audio.state, scene.length, next.audio.state], ['recorded', { seconds: 1.2, from: 'audio' }, 'none']);
+  assert.deepEqual(scene.takes.map((take: any) => [take.number, take.origin]), [[3, 'added'], [2, 'recorded'], [1, 'recorded']]);
+  assert.equal(scene.takes.filter((take: any) => take.inUse).length, 1);
+
+  // The person's own .mp3, which the first take replaced, is still there to go back to.
+  const own = replyOf(await use(editor, 'scn_01', 3)).view.scenes[0];
+  assert.deepEqual(own.takes.map((take: any) => take.inUse), [true, false, false]);
+  assert.ok((await readFile(join(folder, 'voice/scn_01.mp3'))).equals(mp3));
+
+  // It stays the take in use when the words change, and only a changed file is no take.
+  const changed = replyOf(await editor.change('/api/save', saveBody(await editor.view(), { scn_01: 'Other words.' }))).view.scenes[0];
+  assert.deepEqual([changed.audio.state, changed.takes[0].inUse, changed.takes[0].forTheseWords], ['outdated', true, false]);
+  await writeFile(join(folder, 'voice/scn_01.mp3'), 'x');
+  assert.equal((await editor.view()).scenes[0]?.takes[0]?.inUse, false);
+});
+
+test('a take of other words is used only when the person accepts that', async (t) => {
+  const editor = await openEditor(t, await freshJob());
+  await editor.record('scn_01', webm);
+  await editor.change('/api/save', saveBody(await editor.view(), { scn_01: 'Other words.' }));
+  const refused = await use(editor, 'scn_01', 1);
+  assert.equal(refused.status, 422);
+  assert.match(replyOf(refused).messages[0], /^Take 1 of scene 1 was recorded for other words/);
+  assert.equal(replyOf(await use(editor, 'scn_01', 1, true)).view.scenes[0].audio.state, 'recorded');
+});
+
+test('one recorded scene and the rest by the paid voice: the recording is never sent', async (t) => {
+  const folder = await freshJob();
+  const service = fakeElevenLabs(goodReply);
+  const editor = await openEditor(t, folder, { voice: { elevenLabsApiKey: FAKE_KEY, fetch: service.fetch } });
+  await editor.record('scn_01', webm);
+  await use(editor, 'scn_01', 1);
+  assert.equal(await trackStatus(folder), 'refused');
+  assert.equal(await sendPaid(editor), 1);
+  assert.equal(service.requests.length, 1);
+  assert.deepEqual((await editor.view()).scenes.map((scene) => scene.audio.state), ['recorded', 'matches', 'no_words']);
+  assert.equal(await trackStatus(folder), 'ready');
+
+  // Without the recording the scene is one to send, and the other scene is not.
+  assert.equal(replyOf(await clear(editor, 'scn_01')).view.scenes[0].audio.state, 'none');
+  assert.equal((await preview(editor)).sceneCount, 1);
+});
+
+test('a recording can take the place of paid audio, which comes back after clearing without being sent', async (t) => {
+  const folder = await freshJob();
+  const service = fakeElevenLabs(goodReply);
+  const editor = await openEditor(t, folder, { voice: { elevenLabsApiKey: FAKE_KEY, fetch: service.fetch } });
+  assert.equal(await sendPaid(editor), 2);
+  await editor.record('scn_01', webm);
+  assert.equal(replyOf(await use(editor, 'scn_01', 1)).view.scenes[0].audio.state, 'recorded');
+  assert.equal(await trackStatus(folder), 'ready');
+  const cleared = replyOf(await clear(editor, 'scn_01')).view.scenes;
+  assert.deepEqual([cleared[0].audio.state, cleared[1].audio.state, cleared[0].takes[0].inUse], ['none', 'matches', false]);
+  assert.equal((await preview(editor)).kind, 'complete');
+  assert.deepEqual((await editor.view()).scenes.map((scene) => scene.audio.state), ['matches', 'matches', 'no_words']);
+  assert.equal(service.requests.length, 2);
+});
+
+test('with silence for the rest, the video has all its audio', async (t) => {
+  const folder = await freshJob();
+  const editor = await openEditor(t, folder);
+  await editor.record('scn_01', webm);
+  await editor.change('/api/voice/free', { base_fingerprint: (await editor.view()).fingerprint, driver: 'silence' });
+  await finishRun(editor);
+  const { scenes } = replyOf(await use(editor, 'scn_01', 1)).view;
+  assert.deepEqual(scenes.map((scene: any) => scene.audio.state), ['recorded', 'silent', 'no_words']);
+  assert.equal(await trackStatus(folder), 'ready');
+});
+
+test('while audio is made, or another command holds the voice lock, no recording is changed', async (t) => {
+  const folder = await freshJob();
+  const service = fakeElevenLabs(neverAnswers);
+  const editor = await openEditor(t, folder, { voice: { elevenLabsApiKey: FAKE_KEY, fetch: service.fetch, lastReplyWaitMs: 50 } });
+  await editor.record('scn_01', webm);
+  await mkdir(join(folder, 'voice'), { recursive: true });
+  await writeFile(join(folder, 'voice/scn_02.wav'), toneWav(300, 1000));
+
+  await writeFile(join(folder, 'voice.lock'), '1\n');
+  for (const refused of [await use(editor, 'scn_01', 1), await clear(editor, 'scn_02')]) {
+    assert.equal(refused.status, 422);
+    assert.match(replyOf(refused).messages.join('\n'), /Another voice command.*\nThe recordings were not changed\.$/);
+  }
+  assert.deepEqual((await readdir(join(folder, 'voice'))).sort(), ['scn_02.wav', 'takes']);
+  await rm(join(folder, 'voice.lock'));
+
+  const { choice, digest } = await preview(editor);
+  assert.equal((await editor.change('/api/voice/send', { ...choice, digest })).status, 200);
+  for (const busy of [await editor.record('scn_01', webm), await use(editor, 'scn_01', 1), await clear(editor, 'scn_02')]) {
+    assert.deepEqual([busy.status, replyOf(busy).reason], [409, 'busy']);
+  }
+  await editor.server.close('SIGINT');
+  assert.deepEqual((await readdir(join(folder, 'voice/takes'), { recursive: true })).sort(), ['scn_01', 'scn_01/take-1.wav']);
+});
+
+test('a request of another shape, or for another plan, changes nothing', async (t) => {
+  const editor = await openEditor(t, await freshJob());
+  await editor.record('scn_01', webm);
+  const good = { base_fingerprint: (await editor.view()).fingerprint, scene_id: 'scn_01', take: 1, accept_other_words: false };
+  for (const body of [null, {}, { ...good, take: '1' }, { ...good, take: 0 }, { ...good, take: 1.5 }, { ...good, accept_other_words: undefined }, { ...good, file: '/' }]) {
+    assert.equal((await editor.change('/api/take/use', body)).status, 422, JSON.stringify(body));
+  }
+  assert.match(replyOf(await editor.change('/api/take/use', { ...good, take: 9 })).messages[0], /^Scene 1 has no take 9/);
+  for (const [path, body] of [['/api/take/use', good], ['/api/take/clear', { base_fingerprint: '', scene_id: 'scn_01' }]] as const) {
+    const conflict = await editor.change(path, { ...body, base_fingerprint: 'another' });
+    assert.deepEqual([conflict.status, replyOf(conflict).reason], [409, 'conflict']);
+  }
+  assert.equal((await editor.view()).scenes[0]?.audio.state, 'none');
+});
