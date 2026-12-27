@@ -102,7 +102,8 @@ async function handleFile(name: string, parts: CollectorParts): Promise<FileResu
 // another file, and one that always fails cannot hold up the others for ever.
 function inOrderOfTrying(newNames: readonly string[], memory: CollectorMemory): string[] {
   const neverFailed = newNames.filter((name) => !memory.failing.has(name));
-  return [...neverFailed, ...memory.failing.keys()];
+  const failedBefore = [...memory.failing.keys()].filter((name) => newNames.includes(name));
+  return [...neverFailed, ...failedBefore];
 }
 
 // Remembers that Langfuse failed this file, and moves it to the end of those that failed. Returns
