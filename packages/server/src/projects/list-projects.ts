@@ -46,7 +46,9 @@ const READABLE_PLAN = String.raw`replace(replace(newest.plan_body::text, '\\', '
 // The project that was changed last comes first.
 export function listProjects(services: ProjectServices, principal: Principal, page: Page): Promise<ProjectSummary[]> {
   const { limit, offset } = usablePage(page);
-  // The page is chosen first, so that only its own plans are read.
+  // The page is chosen first, so that only its own plans are read. OFFSET 0 skips nothing, but it
+  // keeps PostgreSQL from copying the expression into both places that use it, which would read
+  // each plan twice.
   return services.database.readSnapshot((sql) => sql.query<ProjectSummary>(
     `WITH page AS MATERIALIZED (
        SELECT workspace_id, id, name, head_version, updated_at FROM projects
@@ -58,7 +60,7 @@ export function listProjects(services: ProjectServices, principal: Principal, pa
        original.object_sha256 IS NOT NULL AS "hasOriginal"
      FROM page AS project
      ${JOIN_NEWEST_DECK_AND_ORIGINAL}
-     CROSS JOIN LATERAL (SELECT ${READABLE_PLAN} AS body) AS plan
+     CROSS JOIN LATERAL (SELECT ${READABLE_PLAN} AS body OFFSET 0) AS plan
      ORDER BY project.updated_at DESC, project.id`,
     [principal.workspaceId, limit, offset],
   ));
