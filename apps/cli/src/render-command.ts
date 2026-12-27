@@ -132,14 +132,41 @@ async function measurePictures(folder: string, deck: Deck, plan: VideoPlan): Pro
   return sizes;
 }
 
+function temporaryPathFor(path: string): string {
+  return `${path}.${randomBytes(6).toString('hex')}.tmp`;
+}
+
 // Written under a temporary name and renamed, so a reader never sees half a file.
 async function writeFileAtomically(path: string, content: string): Promise<void> {
-  const temporaryPath = `${path}.${randomBytes(6).toString('hex')}.tmp`;
+  const temporaryPath = temporaryPathFor(path);
   try {
     await writeFile(temporaryPath, content);
     await rename(temporaryPath, path);
   } finally {
     await rm(temporaryPath, { force: true });
+  }
+}
+
+// Puts the new manifest and caption files in place of everything an earlier render left. The new
+// files are first written in full under temporary names, so a full disk changes nothing. Then
+// every old file goes, the video first, and only then do the new files get their names. So
+// wherever this stops, no old video is left beside a new manifest.
+async function replaceEarlierRender(folder: string, newFiles: { name: string; content: string }[]): Promise<void> {
+  const staged = newFiles.map((file) => ({ ...file, temporaryPath: temporaryPathFor(join(folder, file.name)) }));
+  try {
+    for (const file of staged) {
+      await writeFile(file.temporaryPath, file.content);
+    }
+    for (const name of [VIDEO_FILE, REPORT_FILE, ...newFiles.map((file) => file.name)]) {
+      await rm(join(folder, name), { force: true });
+    }
+    for (const file of staged) {
+      await rename(file.temporaryPath, join(folder, file.name));
+    }
+  } finally {
+    for (const file of staged) {
+      await rm(file.temporaryPath, { force: true });
+    }
   }
 }
 
@@ -221,16 +248,16 @@ export async function runRenderCommand(argv: string[], io: CliIo, options: { too
 
   // The manifest and the caption files are correct without a video, so they are written first
   // and stay when the export fails. A video and report from an earlier render would not match
-  // them, so both are removed before the export starts: after a failed export neither is left.
+  // them, so both are removed first: after a failed export neither is left.
   // (A refused plan returned above, before anything was written or removed.)
   const manifestText = jsonText(manifest);
   const reportPath = join(folder, REPORT_FILE);
   try {
-    await writeFileAtomically(join(folder, MANIFEST_FILE), manifestText);
-    await writeFileAtomically(join(folder, 'captions.vtt'), toWebVtt(manifest));
-    await writeFileAtomically(join(folder, 'captions.srt'), toSrt(manifest));
-    await rm(join(folder, VIDEO_FILE), { force: true });
-    await rm(reportPath, { force: true });
+    await replaceEarlierRender(folder, [
+      { name: MANIFEST_FILE, content: manifestText },
+      { name: 'captions.vtt', content: toWebVtt(manifest) },
+      { name: 'captions.srt', content: toSrt(manifest) },
+    ]);
   } catch (error) {
     const code = fileErrorCode(error);
     if (code === null) throw error;

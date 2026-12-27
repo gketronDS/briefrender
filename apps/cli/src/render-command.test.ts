@@ -136,6 +136,23 @@ test('a failed rerun leaves no video.mp4 and no render-report.json from the earl
   assert.equal(manifest.watermark?.text, 'Second try');
 });
 
+// A folder named captions.vtt makes the writing fail part of the way through.
+test('a rerun that fails while writing leaves no old video beside a new manifest', async () => {
+  const folder = await freshJob();
+  const first = await render([folder, '--size', '720p']);
+  assert.equal(first.exitCode, 0, first.stderr);
+  const oldManifest = await readFile(join(folder, 'manifest.json'), 'utf8');
+  await rm(join(folder, 'captions.vtt'));
+  await mkdir(join(folder, 'captions.vtt'));
+  const rerun = await render([folder, '--size', '720p', '--watermark', 'Second try']);
+  assert.equal(rerun.exitCode, 1);
+  assert.match(rerun.stderr, /^Cannot write output: .+ \([A-Z_]+\)\n$/);
+  const files = await readdir(folder);
+  const manifestIsNew = files.includes('manifest.json') && (await readFile(join(folder, 'manifest.json'), 'utf8')) !== oldManifest;
+  assert.ok(!(manifestIsNew && files.includes('video.mp4')), files.join(', '));
+  assert.ok(files.every((name) => !name.endsWith('.tmp')), files.join(', '));
+});
+
 test('a refused rerun removes nothing', async () => {
   const folder = await freshJob();
   const first = await render([folder, '--size', '720p', '--no-burned-captions']);
