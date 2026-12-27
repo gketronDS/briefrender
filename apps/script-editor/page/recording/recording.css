@@ -12,6 +12,8 @@
   color: var(--text);
 }
 .prompter[open] { display: flex; flex-direction: column; }
+/* A wheel over the controls must not move the page behind. */
+:root:has(.prompter[open]) { overflow: hidden; }
 .prompter[data-text-size='1'] { --words-size: min(1.8rem, 6.5vw, 7vh); }
 .prompter[data-text-size='2'] { --words-size: min(2.4rem, 8vw, 8.5vh); }
 .prompter[data-text-size='3'] { --words-size: min(3.2rem, 9.5vw, 10vh); }
