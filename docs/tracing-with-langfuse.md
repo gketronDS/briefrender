@@ -90,7 +90,7 @@ To compare versions of a prompt, both observations also name the version of each
 
 For this a recorded plan run writes `trace-draft.json` into the output folder: the ids of its trace, the prompt versions, the time, and the scene ids with a fingerprint (a short hash) of each sentence. The fingerprints and scene ids never leave your computer. They hide the words, but someone who has the file can test whether a sentence they guess was in the draft. The next plan run replaces the file, or removes it when that run is not recorded. `trace-renders.json` holds the number of the last recorded render. If you delete `trace-draft.json`, or it is damaged or a link, `check` and `render` record nothing. A copy of the folder adds to the same trace.
 
-Both commands follow the choice made with `tracking on` or `off` when they are run. Unlike `plan`, they never stop because of tracking: where `plan` would refuse, they go on unrecorded and print one line that says why. Tracking changes neither their exit code nor `plan.json` or the video. Ctrl-C while the counts are being sent ends only the wait: the command had finished, and it keeps its own exit code. The counts may then be missing on the server.
+Both commands follow the choice made with `tracking on` or `off` when they are run. Unlike `plan`, they never stop because of tracking: where `plan` would refuse, they go on unrecorded and print one line that says why. Tracking changes neither their exit code nor `plan.json` or the video. Ctrl-C while the counts are being sent ends only the wait: the command had finished, and it keeps its own exit code. The counts may then be missing from the trace. With only a [trace storage](collecting-traces.md) set up, the counts are saved there instead of sent.
 
 ## What is not recorded
 
@@ -200,6 +200,8 @@ Once a run has started, tracking cannot make it fail, and it writes the same `pl
 The trace of this run could not be sent to http://localhost:3000 (HTTP 401). The run itself is not affected.
 The trace of this run is incomplete: 2 of its 16 records could not be sent to http://localhost:3000 (HTTP 400). The run itself is not affected.
 ```
+
+`check` and `render` add only counts, so their line begins "The counts of this check could not be" or "The counts of this render could not be".
 
 A record is one step or one request. `HTTP 401` means the server did not accept the keys. The other reasons in brackets:
 

@@ -241,7 +241,7 @@ This makes one audio file per scene with the `say` program of macOS, takes your 
 
 ## Render a video (pipeline step 3a)
 
-This turns a folder holding step 1's `deck.json` (with slide pictures) and step 2's `plan.json` into a video. It makes no model call, and it costs nothing. It makes no network call either, unless the plan run was recorded on your own tracking server: then it adds a few counts there (see [Tracking of plan runs](docs/tracing-with-langfuse.md#what-the-check-matched-and-how-much-was-changed)).
+This turns a folder holding step 1's `deck.json` (with slide pictures) and step 2's `plan.json` into a video. It makes no model call, and it costs nothing. It makes no network call either, unless the plan run was recorded and tracking is set up when you render: then it adds a few counts, and no text, on your own tracking server or in your trace storage, which can be a bucket (see [Tracking of plan runs](docs/tracing-with-langfuse.md#what-the-check-matched-and-how-much-was-changed)).
 
 ```
 npm run cli -- render <folder> [--size 1080p|720p] [--no-burned-captions] [--watermark <text>] [--no-voice]

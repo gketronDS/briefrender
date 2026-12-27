@@ -6,7 +6,7 @@ This is a word-matching check ported from the older pipeline. It does not compar
 npm run cli -- check <folder> [--strict]
 ```
 
-`check` reads `deck.json` and `plan.json` in the folder, compares the narration with the evidence, and writes the result into `plan.json` under `fact_check`. No model is asked and no text is sent over the network. If the plan run was recorded on your own tracking server, `check` adds its counts there; see [Tracking of plan runs](tracing-with-langfuse.md#what-the-check-matched-and-how-much-was-changed).
+`check` reads `deck.json` and `plan.json` in the folder, compares the narration with the evidence, and writes the result into `plan.json` under `fact_check`. No model is asked and no text is sent over the network. If the plan run was recorded and tracking is set up when you check, `check` adds its counts on your own tracking server or in your trace storage, which can be a bucket; see [Tracking of plan runs](tracing-with-langfuse.md#what-the-check-matched-and-how-much-was-changed).
 
 **What a pass means:** in the scenes that were compared, every sentence that was audited repeats words of the deck, and at least 70% of the facts of the featured tables and charts appear somewhere in the narration. **It does not mean that the narration is correct.** In a review of 23 wrong narrations, comparing them caught 3, lowered a count for 2, and left no trace of the other 18. The command fails 9 of the 23: those 3, and 6 where it had nothing to compare. The other 14 exit with code 0.
 
