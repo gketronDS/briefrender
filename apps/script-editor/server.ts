@@ -113,7 +113,7 @@ export async function startScriptServer(options: ScriptServerOptions): Promise<S
     }
     return () => void interruptListeners.delete(listener);
   }
-  const voiceContext: VoiceContext = { folder, environment: { ...options.voice, onInterrupt }, tools: options.tools, terminal: options.terminal };
+  const voiceContext: VoiceContext = { folder, environment: { ...options.voice, onInterrupt }, tools: options.tools, terminal: options.terminal, latestPreview: null };
 
   // The work that is going on, or null. It is set before anything is awaited, so of two requests
   // that arrive together only one gets to work: a double click cannot send twice.

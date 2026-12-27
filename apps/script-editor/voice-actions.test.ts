@@ -72,8 +72,8 @@ test('an approval sends once: a double click, a replay and another digest send n
   const send = { ...choice, digest: reply.digest };
 
   const wrong = await editor.change('/api/voice/send', { ...send, digest: '0'.repeat(64) });
-  assert.equal(wrong.status, 200);
-  assert.match((await finishedRun(editor)).lines[0] ?? '', /^The cost confirmation does not match/);
+  assert.equal(wrong.status, 422);
+  assert.match(wrong.text, /not the cost that was shown last/);
   assert.equal(service.requests.length, 0);
 
   const clicks = await Promise.all([1, 2, 3].map(() => editor.change('/api/voice/send', send)));
@@ -86,8 +86,7 @@ test('an approval sends once: a double click, a replay and another digest send n
   assert.equal((await editor.view()).voice.voice, 'voice123');
 
   const replay = await editor.change('/api/voice/send', send);
-  assert.equal(replay.status, 200);
-  assert.ok((await finishedRun(editor)).succeeded);
+  assert.equal(replay.status, 422);
   assert.equal(service.requests.length, 2);
 });
 
@@ -108,6 +107,26 @@ test('only the scene whose words changed is sent again', async (t) => {
   await editor.change('/api/voice/send', { ...second.choice, digest: second.reply.digest });
   await finishedRun(editor);
   assert.deepEqual(service.requests.slice(2).map((request) => request.text), ['Costs fall.']);
+});
+
+test('an approval counts only for the plan that was previewed, also when the same words would be sent', async (t) => {
+  const folder = await freshJob();
+  const service = fakeElevenLabs(goodReply);
+  const editor = await openEditor(t, folder, { voice: { elevenLabsApiKey: FAKE_KEY, fetch: service.fetch } });
+  const { choice, reply } = await preview(editor);
+  // Another length: the digest of what would be sent stays the same.
+  const path = join(folder, 'plan.json');
+  const plan = JSON.parse(await readFile(path, 'utf8'));
+  plan.scenes[0].duration += 1;
+  await writeFile(path, JSON.stringify(plan));
+  const { fingerprint } = await editor.view();
+  assert.notEqual(fingerprint, choice.base_fingerprint);
+
+  for (const [base_fingerprint, status] of [[choice.base_fingerprint, 409], [fingerprint, 422]] as const) {
+    const refused = await editor.change('/api/voice/send', { ...choice, base_fingerprint, digest: reply.digest });
+    assert.equal(refused.status, status, refused.text);
+  }
+  assert.equal(service.requests.length, 0);
 });
 
 test('without a key nothing is sent, and the key is in no answer, file or line', async (t) => {

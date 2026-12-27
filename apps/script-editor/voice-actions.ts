@@ -23,6 +23,8 @@ export interface VoiceContext {
   tools: VoiceTools | undefined;
   // Where the command's own lines also go while it makes audio, so they are not lost with the page.
   terminal: CliIo;
+  // The cost a person was shown last, and for which plan. Only that can be approved, and only once.
+  latestPreview: { digest: string; fingerprint: string } | null;
 }
 
 export interface FinishedRun {
@@ -69,6 +71,7 @@ export async function previewPaidVoice(context: VoiceContext, body: unknown): Pr
   if (otherPlan !== null) {
     return otherPlan;
   }
+  context.latestPreview = null;
   const previews: ShownPreview[] = [];
   const environment = { ...context.environment, onPreview: (shown: ShownPreview) => void previews.push(shown) };
   const { exitCode, lines } = await runCommand(context, paidOptions(read.value), { repeatOnTerminal: false }, environment);
@@ -80,6 +83,7 @@ export async function previewPaidVoice(context: VoiceContext, body: unknown): Pr
     return { ok: true, kind: 'complete', lines };
   }
   const { requests, maxCostUsd, digest } = shown.preview;
+  context.latestPreview = { digest, fingerprint: read.value.base_fingerprint };
   return { ok: true, kind: 'preview', lines: shown.lines, sceneCount: requests, maxCost: dollarsRoundedUp(maxCostUsd), digest };
 }
 
@@ -99,8 +103,17 @@ export async function preparePaidVoice(context: VoiceContext, body: unknown): Pr
   }
   const send: VoiceSendRequest = read.value;
   const otherPlan = await findOtherPlan(context.folder, send.base_fingerprint);
+  if (otherPlan !== null) {
+    return otherPlan;
+  }
+  const shown = context.latestPreview;
+  // The digest alone would not tell: it stays the same when the plan changes but these words do not.
+  if (shown === null || shown.digest !== send.digest || shown.fingerprint !== send.base_fingerprint) {
+    return refusal('refused', ['This is not the cost that was shown last, or it was approved before. Nothing was sent. Use “Show scenes and cost” again.']);
+  }
+  context.latestPreview = null;
   // The command compares the digest with what it would send now, and refuses any difference.
-  return otherPlan ?? readyRun(context, [...paidOptions(send), `--confirm-cost=${send.digest}`]);
+  return readyRun(context, [...paidOptions(send), `--confirm-cost=${send.digest}`]);
 }
 
 export async function prepareFreeVoice(context: VoiceContext, body: unknown, offered: readonly string[]): Promise<ReadyRun | Refusal> {
