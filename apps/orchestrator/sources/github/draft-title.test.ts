@@ -28,6 +28,8 @@ const titles: [title: string, plain: string][] = [
   // What is left of these could say something else, or nothing.
   ['feat: ✨ add refunds 👩🏽‍💻', 'Add refunds'],
   ['🇫🇷 French texts 1️⃣', 'French texts 1'],
+  ['Rename to Acme™', 'Rename to Acme™'],
+  ['Retry \u200b the call', 'Retry the call'],
   ['Use ✅ not ❌ for paid orders', NOT_SHOWN],
   ['日本語 API', NOT_SHOWN],
   ['Use ✓ not ✗ for paid orders', NOT_SHOWN],

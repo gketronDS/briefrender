@@ -15,7 +15,8 @@ const JOINERS = /[\p{Cf}\uFE0F\u20E3]/gu;
 
 // Emoji at the start or the end are decoration. In the middle they may carry meaning, as in
 // 'use ✅ not ❌'.
-const EMOJI = '[\\p{Extended_Pictographic}\\p{Emoji_Modifier}\\p{Regional_Indicator}]';
+// '™', '©' and '®' count as emoji in Unicode, but they are text here.
+const EMOJI = '(?![™©®])[\\p{Extended_Pictographic}\\p{Emoji_Modifier}\\p{Regional_Indicator}]';
 const OUTER_EMOJI = new RegExp(`^(?:${EMOJI}| )+|(?:${EMOJI}| )+$`, 'gu');
 
 const NO_USABLE_TITLE = 'A change whose title cannot be shown here';
@@ -26,7 +27,7 @@ const MAX_POINT_LENGTH = 90;
 // The title on one line, without the emoji around it. A title with anything else that no slide can
 // draw is not used at all: what is left without it could say something else.
 export function plainTitle(title: string): string {
-  const oneLine = title.normalize('NFC').replaceAll('`', '').replace(/[\p{Z}\p{Cc}]+/gu, ' ').replace(JOINERS, '');
+  const oneLine = title.normalize('NFC').replaceAll('`', '').replace(JOINERS, '').replace(/[\p{Z}\p{Cc}]+/gu, ' ');
   const whole = withoutOuterEmoji(oneLine).replace(/(?<!\.)\.$/, '');
   const afterDropped = whole.replace(DROPPED_KIND, '');
   const keptKind = KEPT_KIND.exec(afterDropped)?.[1];
