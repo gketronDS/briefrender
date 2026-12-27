@@ -1,0 +1,11 @@
+// Which version of which project: what a save answers, and what its receipt remembers.
+import { z } from 'zod';
+
+export const VersionRefSchema = z.object({
+  projectId: z.string(),
+  versionNumber: z.number().int(),
+  // A number alone is not enough: after a backup is restored, another version can have it.
+  versionId: z.string(),
+});
+
+export type VersionRef = z.output<typeof VersionRefSchema>;
