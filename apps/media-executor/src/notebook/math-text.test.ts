@@ -51,3 +51,10 @@ test('more of what real notebooks use', () => {
   assert.equal(plainMath('\\underbrace{a + b}_{\\text{bias}}'), '(a + b) [bias]');
   assert.equal(plainMath('\\mathbb E \\Big[ \\bar Y \\Big] \\tag{1}'), 'E [ bar(Y) ]');
 });
+
+test('an index of several signs is never taken for another power', () => {
+  assert.equal(plainMath('e^{2x}'), 'e^(2x)');
+  assert.equal(plainMath('x^{2n} + 10^{2.5}'), 'x^(2n) + 10^(2.5)');
+  assert.equal(plainMath('e^{x^{2}} + 10^{65}'), 'e^(x²) + 10^65');
+  assert.equal(plainMath('e^\\alpha\\beta'), 'e^α β');
+});

@@ -4,6 +4,7 @@
 
 import { withoutEntities } from './html-entities.ts';
 import { plainMath } from './math-text.ts';
+import { withRaisedSigns } from './raised-text.ts';
 
 export interface MarkdownSection {
   // Null for the text before the first heading.
@@ -50,6 +51,9 @@ function formulaAt(lines: string[], start: number): FormulaBlock | null {
   let rest = frame === undefined ? firstLine.slice(opening[0].length) : firstLine;
   for (let index = start; index < Math.min(lines.length, start + MAX_FORMULA_LINES); index += 1) {
     const line = index === start ? rest : (lines[index] ?? '');
+    if (index > start && line.trim() === '') {
+      return null; // Jupyter, too, ends a formula at an empty line
+    }
     const end = line.indexOf(closingMark);
     if (end !== -1) {
       const formula = [...typed, line.slice(0, end) + (frame === undefined ? '' : closingMark)].join('\n').trim();
@@ -112,6 +116,7 @@ export function markdownSections(source: string): MarkdownSection[] {
     if (formula !== null) {
       addText(formula.text, false);
       addText(plainText(formula.textAfter), false);
+      section.pictureCount += countPictures(formula.textAfter);
       resumeAt = formula.nextLine;
       isParagraphOpen = false;
       continue;
@@ -185,8 +190,7 @@ const PICTURE = /!\[[^[\]]*\](?:\([^()]*(?:\([^()]*\)[^()]*)?\)|\[[^[\]]*\])|<im
 const LINK = /\[([^[\]]*)\]\([^()]*\)/g;
 // Only tags that people use in notebooks, so that 'p<alpha and q>beta' stays as it is.
 const HTML_TAG =
-  /<!--[^<>]*-->|<\/?(?:a|b|i|u|p|s|br|hr|h[1-6]|em|strong|small|sub|sup|mark|code|pre|kbd|span|div|center|font|section|article|blockquote|details|summary|ul|ol|li|dl|dt|dd|table|thead|tbody|tfoot|tr|td|th|caption|figure|figcaption|script|style|iframe|video|audio|source|svg|button|input|label|form)(?:\s{1,5}[a-zA-Z:-]{1,40}\s{0,5}=[^<>]*)?\s{0,5}\/?>/gi;
-const RAISED = /<(sup|sub)>([^<>]*)<\/\1>/gi;
+  /<!--[^<>]*-->|<\/?(?:a|b|i|u|p|s|br|hr|h[1-6]|em|strong|small|sub|sup|mark|code|pre|kbd|span|div|center|font|section|article|blockquote|details|summary|ul|ol|li|dl|dt|dd|table|thead|tbody|tfoot|tr|td|th|caption|figure|figcaption|script|style|iframe|video|audio|source|svg|button|input|label|form)(?:\s{1,5}(?:[a-zA-Z:-]{1,40}\s{0,5}=|(?:open|hidden|controls|disabled|checked)(?=[\s/>]))[^<>]*)?\s{0,5}\/?>/gi;
 const INLINE_CODE = /`+([^`]*)`+/g;
 // Marks count only outside words, so 'total_sales_net' and '2**3' are left alone.
 const EMPHASIS = [
@@ -220,7 +224,7 @@ function plainText(line: string): string {
     return isMoney ? typed : hold('', plainMath(formula) ?? typed);
   });
   text = text.replace(ESCAPED_SIGN, hold);
-  text = text.replace(PICTURE, ' ').replace(LINK, '$1').replace(RAISED, (_match, tag: string, inner: string) => `${tag.toLowerCase() === 'sup' ? '^' : '_'}${inner} `).replace(HTML_TAG, ' ');
+  text = withRaisedSigns(text.replace(PICTURE, ' ').replace(LINK, '$1')).replace(HTML_TAG, ' ');
   for (const mark of EMPHASIS) {
     text = text.replace(mark, '$1');
   }

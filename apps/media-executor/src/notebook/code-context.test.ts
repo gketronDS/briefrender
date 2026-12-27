@@ -47,3 +47,10 @@ test('a secret is found however its value is written', () => {
 test('a text that the chart does not show as written is no label', () => {
   assert.deepEqual(chartLabels('plt.title("Accuracy: {}".format(a))\nplt.title("Loss %.2f" % loss)\nx()  # plt.title("old")\nplt.title("Run #1", size=3)'), ['Run #1']);
 });
+
+test('a secret is found behind a longer type, a bracket and a call', () => {
+  for (const code of ['db_password: str | None = "hunter2"', 'password = ("hunter2")', 'os.environ.setdefault("API_KEY", "hunter2")', "os.putenv('API_KEY', 'hunter2')"]) {
+    assert.doesNotMatch(withoutLongValues(code), /hunter2/, code);
+  }
+  assert.equal(withoutLongValues('columns = ["key", "value"]'), 'columns = ["key", "value"]');
+});

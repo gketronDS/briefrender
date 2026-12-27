@@ -41,8 +41,13 @@ const LEFT_OUT = '(long value left out)';
 // signs without a space is not needed to understand the code when it is in quotes or has a digit
 // in it. A long name such as `average_sales_by_region` stays.
 const LONG_RUN = /[^\s"'`,;()[\]{}]{20,}/g;
+// Any way to write a string in Python.
+const STRING = String.raw`[rbfu]{0,2}(?:"""[^"]*"""|'''[^']*'''|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*')`;
 // password = "…", {"api_key": "…"}: the value goes, however short it is.
-const NAMED_SECRET = /((?:key|token|secret|password|passwd|pwd)\w{0,20}["']?\]?\s{0,5}(?::\s{0,5}[\w.]{1,30}\s{0,5}=|[=:])\s{0,5})[rbfu]{0,2}(?:"""[^"]*"""|'''[^']*'''|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*')/gi;
+const SECRET_NAME = String.raw`(?:key|token|secret|password|passwd|pwd)\w{0,20}`;
+const NAMED_SECRET = new RegExp(String.raw`(${SECRET_NAME}["']?\]?\s{0,5}(?::[\w.| \[\],]{1,60}=|[=:])\s{0,5}\(?\s{0,5})${STRING}`, 'gi');
+// os.environ.setdefault("API_KEY", "…")
+const SECRET_IN_CALL = new RegExp(String.raw`((?:setdefault|putenv|setenv|getenv|get|set_key)\(\s{0,5}["']\w{0,60}${SECRET_NAME}["']\s{0,5},\s{0,5})${STRING}`, 'gi');
 // A setting of the session: `%env NAME=value`.
 const SESSION_SETTING = /^([ \t]{0,20}%(?:set_)?env[ \t]{1,5}\w{1,100}).*$/gm;
 
@@ -50,6 +55,7 @@ export function withoutLongValues(code: string): string {
   return code
     .replace(SESSION_SETTING, `$1 ${LEFT_OUT}`)
     .replace(NAMED_SECRET, `$1"${LEFT_OUT}"`)
+    .replace(SECRET_IN_CALL, `$1"${LEFT_OUT}"`)
     .replace(LONG_RUN, (run, offset: number, whole: string) => {
       const isBesideQuote = /["']/.test(`${whole.charAt(offset - 1)}${whole.charAt(offset + run.length)}`);
       return isBesideQuote || /\d/.test(run) ? LEFT_OUT : run;

@@ -190,3 +190,13 @@ test('a hostile number of things to name is refused, not a crash', () => {
   assert.equal(refusal([codeCell('x', 1, Array.from({ length: 200_000 }, () => ({ output_type: 'odd' })))]).code, 'too_large');
   assert.equal(refusal([markdownCell('# a\n'.repeat(500_000))]).code, 'too_large');
 });
+
+test('a chart saved only as HTML counts as a chart, so titles are no evidence', () => {
+  const { deck } = build([codeCell('plt.title("Revenue")\nfig.title("Losses")', 1, [shown({ 'text/html': '<div id="chart"></div>' }), CHART])]);
+  assert.deepEqual(Object.values(deck.elements).flatMap((element) => element.evidence), []);
+});
+
+test('the number of things to name is limited over all cells together', () => {
+  const outputs = Array.from({ length: 900 }, () => ({ output_type: 'odd' }));
+  assert.equal(refusal(Array.from({ length: 10 }, () => codeCell('x', 1, outputs))).code, 'too_large');
+});

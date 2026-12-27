@@ -13,7 +13,7 @@ export type ContentItem = { kind: 'picture'; png: Uint8Array } | { kind: 'text';
 export interface CellContent {
   items: ContentItem[];
   gaps: SourceGap[];
-  // All pictures that the cell shows, also those that cannot be used here.
+  // All pictures that the cell shows, also those that cannot be used here, and unread HTML.
   pictureCount: number;
 }
 
@@ -102,6 +102,9 @@ export function cellContent(cell: CodeCell): CellContent {
         addGap('text_beside_table_left_out', `the words beside a table in ${place} were left out`, true);
       }
       return;
+    }
+    if (html !== undefined) {
+      pictureCount += 1; // it may be a chart: scripts that draw one are saved as HTML
     }
     if (types.length > 0) {
       addGap('output_unsupported', `an output of ${place} cannot be read (${types.join(', ').slice(0, 120)}); save it as a picture or print it as text`);

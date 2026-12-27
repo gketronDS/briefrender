@@ -2,6 +2,7 @@
 // their result tables only as HTML. Nothing is opened as a page: the tags are cut away, scripts and
 // styles with them, and only the words in table cells are kept.
 import { withoutEntities } from './html-entities.ts';
+import { withRaisedSigns } from './raised-text.ts';
 
 export interface HtmlTables {
   tables: string[];
@@ -14,7 +15,7 @@ const PIECE = /<(\/?)([a-zA-Z][a-zA-Z0-9]*)(?![a-zA-Z0-9])([^<>]*)>|[^<]+|</g;
 const MAX_TABLES = 10;
 const MAX_ROWS = 10_000;
 // Tags that start a new line or block; other tags, such as 'b', stand inside a word.
-const BLOCK_TAGS = new Set(['br', 'p', 'div', 'li', 'ul', 'ol', 'hr']);
+const BLOCK_TAGS = new Set(['br', 'p', 'div', 'li', 'ul', 'ol', 'hr', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'pre', 'dl', 'dt', 'dd', 'blockquote']);
 const MAX_COLUMNS = 50;
 
 interface Cell {
@@ -50,7 +51,7 @@ export function htmlTables(html: string): HtmlTables {
     place = null;
   };
 
-  for (const [piece, slash, tagName, attributes = ''] of html.matchAll(PIECE)) {
+  for (const [piece, slash, tagName, attributes = ''] of withRaisedSigns(html).matchAll(PIECE)) {
     const tag = tagName?.toLowerCase();
     if (skipped !== null) {
       skipped = slash === '/' && tag === skipped ? null : skipped;
@@ -88,6 +89,7 @@ export function htmlTables(html: string): HtmlTables {
     } else if (open !== null && (tag === 'td' || tag === 'th')) {
       place = startCell(open, attributes) ? 'cell' : null;
     } else if (open !== null && place !== null && (tag === 'sup' || tag === 'sub')) {
+      // One that is never closed, or holds more than a sign.
       addWords(open, place, tag === 'sup' ? '^' : '_');
     }
   }

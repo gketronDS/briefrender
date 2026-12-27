@@ -85,3 +85,19 @@ test('code in one line with three marks is no fence, and code beside money is ke
   assert.deepEqual(paragraphsOf('```result = 5```\nnext'), ['result = 5 next']);
   assert.deepEqual(paragraphsOf('$5 for `basic`, and 10$'), ['$5 for basic, and 10$']);
 });
+
+test('a forgotten formula mark takes nothing that follows an empty line', () => {
+  const sections = markdownSections('$$\ny = 1\n\nRevenue rose 5%.\n# Costs\n![p](a.png)\n$$z=2$$');
+  assert.deepEqual(sections.map((section) => section.heading), [null, 'Costs']);
+  assert.equal(sections[0]?.paragraphs.at(-1), 'Revenue rose 5%.');
+  assert.deepEqual([sections[1]?.pictureCount, sections[1]?.paragraphs], [1, ['z=2']]);
+});
+
+test('a picture after a formula is counted', () => {
+  assert.equal(markdownSections('$$x=1$$ ![p](a.png)')[0]?.pictureCount, 1);
+});
+
+test('raised signs with other tags in or on them keep their place', () => {
+  assert.deepEqual(paragraphsOf('10<sup><b>6</b></sup> and 10<sup class="e">6</sup>5 and x<sup>a+b</sup>'), ['10^6 and 10^6 5 and x^(a+b)']);
+  assert.deepEqual(paragraphsOf('<details open>5</details>'), ['5']);
+});

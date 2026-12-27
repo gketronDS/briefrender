@@ -38,6 +38,7 @@ const SPACING = /\\[,;:!> ]|\\q?quad(?![A-Za-z])|\\hspace\*?\{[^{}]*\}|\\(?:tag|
 const INDEPENDENT = /\\perp\s*\\perp(?![A-Za-z])/g;
 // '10^65' means 10 to the power of 6, then a 5: without braces, one sign is raised.
 const SCRIPT_OF_ONE_SIGN = /([_^])([A-Za-z0-9])(?=[A-Za-z0-9])/g;
+const SCRIPT_OF_ONE_COMMAND = /([_^])(\\[A-Za-z]{1,30})(?=\\)/g;
 const SIZE_COMMAND = /\\(?:left|right|[bB]igg?[lr]?|displaystyle|textstyle|limits|nolimits|nonumber|notag)(?![A-Za-z])\.?/g;
 // Commands that only choose a kind of letter.
 const FONT = 'text|textbf|textit|textrm|mathrm|mathbf|mathbb|mathcal|mathit|operatorname|boldsymbol|bm';
@@ -61,7 +62,7 @@ export function plainMath(formula: string): string | null {
   // '\{' shows a brace, while '{' only groups; a sign that no text has holds its place.
   let text = formula.replace(/\\\{/g, '\ue002').replace(/\\\}/g, '\ue003');
   text = text.replace(LINE_BREAK, '; ').replace(FRAME, ' ').replace(SPACING, ' ').replace(SIZE_COMMAND, '').replace(INDEPENDENT, ' is independent of ');
-  text = text.replace(SCRIPT_OF_ONE_SIGN, '$1$2 ').replace(/\\([%$#_])/g, '$1');
+  text = text.replace(SCRIPT_OF_ONE_SIGN, '$1$2 ').replace(SCRIPT_OF_ONE_COMMAND, '$1$2 ').replace(/\\([%$#_])/g, '$1');
   text = text.replace(/\\([A-Za-z]+)/g, (command, name: string) => asWord(SIGNS.get(name) ?? command));
 
   // From the inside out: each round replaces the groups that hold no other group.
@@ -76,7 +77,7 @@ export function plainMath(formula: string): string | null {
       .replace(ROOT, (_match, inner: string) => `√(${inner.trim()})`)
       .replace(FRACTION, asFraction)
       .replace(SHORT_FRACTION, asFraction)
-      .replace(SCRIPT, (_match, sign: string, inner: string) => `${sign}${inBrackets(inner)} `);
+      .replace(SCRIPT, (_match, sign: string, inner: string) => `${sign}${asIndex(inner)} `);
     if (text === before) {
       break;
     }
@@ -88,7 +89,7 @@ export function plainMath(formula: string): string | null {
   if (/[\\{}]/.test(text)) {
     return null;
   }
-  text = text.replace(/\^([23])(?!\d)/g, (_match, digit: string) => (digit === '2' ? '²' : '³'));
+  text = text.replace(/\^([23])(?![\p{L}\d])/gu, (_match, digit: string) => (digit === '2' ? '²' : '³'));
   text = text.replaceAll('\ue002', '{').replaceAll('\ue003', '}');
   return tidied(text);
 }
@@ -115,6 +116,13 @@ function tidied(text: string): string {
     result += isJoined ? word : ` ${word}`;
   }
   return result.replace(/^[; ]+|[; ]+$/g, '');
+}
+
+// An index such as '2x' needs brackets too: 'e^2x' reads as e squared, times x.
+export function asIndex(inner: string): string {
+  const text = inBrackets(inner);
+  const isOneNumberOrName = /^\d+$/.test(text) || !/\d/.test(text);
+  return isOneNumberOrName || text.startsWith('(') ? text : `(${text})`;
 }
 
 // What a fraction or an index holds needs brackets once it is more than one name or number.

@@ -45,3 +45,8 @@ test('a long word after "<" takes no noticeable time, and tables past the tenth 
   const many = htmlTables('<table><tr><td>1</td></tr></table>'.repeat(11));
   assert.deepEqual([many.tables.length, many.hasOtherText], [10, true]);
 });
+
+test('raised signs stay apart from what follows, and blocks from each other', () => {
+  const cells = ['10<sup>6</sup>5', 'x<sup>a+b</sup>', '10<sup>6', '<h4>1</h4><h4>2</h4>', '<dt>3</dt><dd>4</dd>'];
+  assert.deepEqual(htmlTables(`<table><tr>${cells.map((cell) => `<td>${cell}</td>`).join('')}</tr></table>`).tables, ['10^6 5  x^(a+b)  10^6  1 2  3 4']);
+});

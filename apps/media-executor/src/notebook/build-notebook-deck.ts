@@ -118,10 +118,14 @@ class PartsBuilder {
   }
 
   addGap(cellNumber: number, code: string, reason: string): void {
-    if (this.gaps.length >= MAX_GAPS) {
+    this.#addGaps([{ place: `cell ${cellNumber}`, code, reason }]);
+  }
+
+  #addGaps(gaps: SourceGap[]): void {
+    if (this.gaps.length + gaps.length > MAX_GAPS) {
       throw new DeckReadError('too_large', `the notebook has more than ${MAX_GAPS} things that cannot be shown`);
     }
-    this.gaps.push({ place: `cell ${cellNumber}`, code, reason });
+    this.gaps.push(...gaps);
   }
 
   nameUnusedHeading(): void {
@@ -179,10 +183,10 @@ class PartsBuilder {
 
   addOutputs(cell: CodeCell, orderGap: SourceGap | undefined): void {
     if (orderGap !== undefined) {
-      this.gaps.push(orderGap);
+      this.#addGaps([orderGap]);
     }
     const { items, gaps, pictureCount } = cellContent(cell);
-    this.gaps.push(...gaps);
+    this.#addGaps(gaps);
     const sourceRef = { cell: cell.number, run: cell.runNumber };
     // The planner sees these notes beside the output, so that it does not state an old result as
     // a sure one, and knows what a bare number stands for.
