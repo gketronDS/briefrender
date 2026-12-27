@@ -116,7 +116,7 @@ export function clipNotSupplied(sceneId: string): VoiceIssue {
 }
 
 export function recordingTypeUnsupported(sceneId: string, file: string): VoiceIssue {
-  return sceneIssue('clip_unsupported', sceneId, `its recording ${shorten(file)} cannot be used; supply a file whose name ends in .wav, .m4a, .mp3 or .aiff, in small letters.`);
+  return sceneIssue('clip_unsupported', sceneId, `its recording ${shorten(file)} cannot be used; supply a .wav, .m4a, .mp3 or .aiff file named like voice/${sceneId}.wav, with the same capital and small letters.`);
 }
 
 export function severalClipsSupplied(sceneId: string, files: string[]): VoiceIssue {

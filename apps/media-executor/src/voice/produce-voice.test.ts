@@ -241,7 +241,7 @@ test('two clips for one scene are refused rather than chosen between', async () 
 });
 
 test('a recording of an unsupported type is named, not reported as missing', async () => {
-  for (const name of ['scn_01.ogg', 'scn_01.flac', 'scn_01.WAV']) {
+  for (const name of ['scn_01.ogg', 'scn_01.flac', 'scn_01.WAV', 'SCN_01.wav']) {
     const jobFolder = await newJob();
     await mkdir(join(jobFolder, 'voice'));
     await writeFile(join(jobFolder, 'voice', name), 'x');
@@ -252,7 +252,7 @@ test('a recording of an unsupported type is named, not reported as missing', asy
       {
         code: 'clip_unsupported',
         sceneId: 'scn_01',
-        message: `Scene "scn_01": its recording "voice/${name}" cannot be used; supply a file whose name ends in .wav, .m4a, .mp3 or .aiff, in small letters.`,
+        message: `Scene "scn_01": its recording "voice/${name}" cannot be used; supply a .wav, .m4a, .mp3 or .aiff file named like voice/scn_01.wav, with the same capital and small letters.`,
       },
     ]);
   }
