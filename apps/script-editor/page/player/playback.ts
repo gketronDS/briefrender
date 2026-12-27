@@ -6,7 +6,7 @@
 import type { RenderManifest } from '../../../../packages/contracts/src/render-manifest.ts';
 import type { PlayerVideo } from '../../script-types.ts';
 import type { Playback, PlaybackParts, SceneMedia } from './playback-parts.ts';
-import { cameraPictureAt, clipPartFrom, frameAtTime, frameOfPlace, placeOf, sceneIndexAt, timeOfFrame } from './player-clock.ts';
+import { cameraPictureAt, clipPartFrom, frameAtTime, frameOfPlace, placeOf, sceneIndexAt, secondsSinceFrame, timeOfFrame } from './player-clock.ts';
 import type { Place, RunningClock } from './player-clock.ts';
 import { makeSceneWindow } from './scene-window.ts';
 import { makeSoundStartWatch } from './sound-start.ts';
@@ -53,6 +53,19 @@ export function makePlayback<Slide, Clip>(parts: PlaybackParts<Slide, Clip>): Pl
     }
   }
 
+  // Tells the faces of the present scene and the next one where the sound is.
+  function leadFaces(manifest: RenderManifest): void {
+    const sceneIndex = sceneIndexAt(manifest, frame);
+    for (const index of [sceneIndex, sceneIndex + 1]) {
+      const scene = manifest.scenes[index];
+      const held = scenes.at(index);
+      if (scene !== undefined && held.state === 'ready') {
+        const soundAt = run === null ? null : secondsSinceFrame(run.clock, scene.first_frame, sound.heardTime());
+        held.media.face?.follow({ pictureIndex: cameraPictureAt(scene, frame), soundAt });
+      }
+    }
+  }
+
   function stopRun(): void {
     run = null;
     sound.stopAll();
@@ -93,6 +106,7 @@ export function makePlayback<Slide, Clip>(parts: PlaybackParts<Slide, Clip>): Pl
         stopPlaying();
         showNothing();
       }
+      leadFaces(manifest);
     }
     parts.onChange();
   }

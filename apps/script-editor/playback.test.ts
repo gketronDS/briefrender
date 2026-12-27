@@ -295,10 +295,30 @@ test('a frame is drawn again when only its camera picture is another one', async
   const { fake, one, two } = await openFaces();
   assert.deepEqual(fake.drawn, ['v1+face0:0']);
   fake.player.seek(10);
+  assert.deepEqual(one.wishes.at(-1), { pictureIndex: 10, soundAt: null });
   one.change(10);
   one.change(10);
   two.change(5);
   assert.deepEqual(fake.drawn, ['v1+face0:0', 'v1+face0:10', 'v1+face10:10']);
+  // The camera took no picture for the last frames.
+  fake.player.seek(29);
+  assert.equal(one.wishes.at(-1)?.pictureIndex, 19);
+});
+
+test('the faces of this scene and the next one are told where the sound is', async () => {
+  const { fake, one, two } = await openFaces();
+  fake.player.play();
+  fake.moveClock(0.12 + 0.51);
+  const soundIn = (face: typeof one) => [face.wishes.at(-1)?.pictureIndex, face.wishes.at(-1)?.soundAt?.toFixed(2)];
+  assert.deepEqual([soundIn(one), soundIn(two)], [[15, '0.51'], [0, '-0.49']]);
+  one.change(15);
+  assert.equal(fake.drawn.at(-1), 'v1+face0:15', 'the next picture of the screen draws it');
+  fake.moveClock(0.001);
+  assert.equal(fake.drawn.at(-1), 'v1+face15:15');
+  fake.moveClock(0.5);
+  assert.deepEqual([fake.drawn.at(-1), soundIn(two)], ['v2+face0:30', [0, '0.01']]);
+  fake.player.pause();
+  assert.deepEqual(two.wishes.at(-1), { pictureIndex: 0, soundAt: null });
 });
 
 test('a scene begins to load at the camera picture that it needs first', async () => {

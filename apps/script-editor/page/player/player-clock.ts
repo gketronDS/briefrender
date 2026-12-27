@@ -19,6 +19,11 @@ export function timeOfFrame(clock: RunningClock, frame: number): number {
   return clock.startedAt + (frame - clock.startFrame) / FPS;
 }
 
+// Where the sound is, in seconds from the start of this frame. Below 0 when it is still to come.
+export function secondsSinceFrame(clock: RunningClock, frame: number, time: number): number {
+  return time - timeOfFrame(clock, frame);
+}
+
 // Which camera picture belongs to a frame of the video. Before the scene it is the first one.
 export function cameraPictureAt(scene: Pick<ManifestScene, 'first_frame' | 'presenter'>, frame: number): number {
   const sceneFrame = Math.max(frame - scene.first_frame, 0);
