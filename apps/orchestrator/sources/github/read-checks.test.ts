@@ -93,8 +93,22 @@ test('refuses when GitHub lists fewer checks than it counts, or more than the li
   await assert.rejects(read({ [runsPath(HEAD_COMMIT)]: many }, notMerged), { code: 'too_many_checks' });
 });
 
-test('refuses a commit GitHub does not have, and a check with no usable name', async () => {
-  await assert.rejects(read({ [runsPath(HEAD_COMMIT)]: { status: 404 } }, notMerged), { code: 'commit_not_found' });
+test('a commit GitHub no longer has is marked, and the other commit is still read', async () => {
+  // 422 is what GitHub really answers here for a commit it does not have.
+  for (const status of [404, 422]) {
+    const { checks } = await read({ [runsPath(MERGE_COMMIT)]: { status }, [runsPath(HEAD_COMMIT)]: { json: { total_count: 1, check_runs: [passedRun] } } }, merged);
+    assert.deepEqual(checks.merge_commit, { commit: MERGE_COMMIT, summary: 'unavailable', unavailable_reason: 'commit_not_found', runs: [] });
+    assert.equal(checks.head_commit.summary, 'passed');
+  }
+});
+
+test('a missing permission or a used-up allowance is not taken for a missing commit', async () => {
+  await assert.rejects(read({ [runsPath(MERGE_COMMIT)]: { status: 403 } }, merged), { code: 'access_refused' });
+  const usedUp = { status: 403, headers: { 'x-ratelimit-remaining': '0' } };
+  await assert.rejects(read({ [runsPath(MERGE_COMMIT)]: usedUp }, merged), { code: 'allowance_used_up' });
+});
+
+test('refuses a check with no usable name', async () => {
   const nameless = { json: { total_count: 1, check_runs: [{ ...passedRun, name: 7 }] } };
   await assert.rejects(read({ [runsPath(HEAD_COMMIT)]: nameless }, notMerged), { code: 'unexpected_reply', message: /check_runs\.0\.name/ });
 });

@@ -60,17 +60,28 @@ export const CheckOutcomeSchema = z.enum([
 
 export const CheckRunSchema = z.looseObject({ name: BoundedTextSchema, outcome: CheckOutcomeSchema });
 
-// See check-summary.ts for the rule.
-export const ChecksSummarySchema = z.enum(['passed', 'failed', 'pending', 'none']);
+// See check-summary.ts for the rule. 'unavailable' does not come from the rule: it means that
+// the checks could not be read, so nothing is known about them.
+export const ChecksSummarySchema = z.enum(['passed', 'failed', 'pending', 'none', 'unavailable']);
 
 // The checks read at one commit.
 export const CommitChecksSchema = z
   .looseObject({
     commit: CommitIdSchema,
     summary: ChecksSummarySchema,
+    // Why the checks are 'unavailable'; absent otherwise. 'commit_not_found': GitHub no longer
+    // has the commit.
+    unavailable_reason: z.enum(['commit_not_found']).optional(),
     runs: z.array(CheckRunSchema).max(MAX_CHECK_RUNS * 2), // check runs and commit statuses together
   })
-  .refine((checks) => checks.summary === summarizeChecks(checks.runs), { path: ['summary'], message: 'does not follow from the runs' });
+  .refine((checks) => (checks.summary === 'unavailable') === (checks.unavailable_reason !== undefined), {
+    path: ['unavailable_reason'],
+    message: 'must be given for unavailable checks and only for them',
+  })
+  .refine((checks) => (checks.summary === 'unavailable' ? checks.runs.length === 0 : checks.summary === summarizeChecks(checks.runs)), {
+    path: ['summary'],
+    message: 'does not follow from the runs',
+  });
 
 // Kept apart, because they answer different questions: the merge commit is what was delivered,
 // and the head commit is where most projects run their tests, before the merge.

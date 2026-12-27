@@ -90,6 +90,17 @@ function branchList(pullRequests: PullRequestEvidence[]): string {
   return hiddenCount > 0 ? `${shown} and ${hiddenCount} more` : shown;
 }
 
+// Names the pull requests of any state with a commit GitHub no longer has, or null.
+function unavailableLine(pullRequests: PullRequestEvidence[]): string | null {
+  const isUnavailable = ({ checks }: PullRequestEvidence) => [checks.merge_commit, checks.head_commit].some((atCommit) => atCommit?.summary === 'unavailable');
+  const numbers = pullRequests.filter(isUnavailable).map((pullRequest) => pullRequest.number);
+  if (numbers.length === 0) {
+    return null;
+  }
+  const noun = numbers.length === 1 ? 'pull request' : 'pull requests';
+  return `Checks not known, because GitHub no longer has a commit of ${noun} ${numbers.join(', ')}`;
+}
+
 function summaryLines(evidence: RepositoryEvidence, requestCount: number): string[] {
   const pullRequests = evidence.pull_requests;
   const defaultBranch = evidence.repository.default_branch;
@@ -113,11 +124,13 @@ function summaryLines(evidence: RepositoryEvidence, requestCount: number): strin
   const reachUnknown = withAssessment('merged_reach_unknown');
   const reachedCount = mergedCount - elsewhere.length - reachUnknown.length;
   if (reachedCount > 0) {
+    const unavailableCount = count('delivered_checks_unavailable');
+    const notKnown = unavailableCount === 0 ? '' : `, ${unavailableCount} not known`;
     const ones = reachedCount === 1 ? 'one' : 'ones';
     lines.push(
       `Checks of the ${reachedCount} merged ${ones} that reached ${defaultBranch}: ${count('delivered_and_checked')} passed, ` +
         `${count('delivered_checked_before_merge')} passed only before merging, ${count('delivered_checks_failing')} failing, ` +
-        `${count('delivered_checks_pending')} pending, ${count('delivered_unchecked')} with no checks`,
+        `${count('delivered_checks_pending')} pending, ${count('delivered_unchecked')} with no checks${notKnown}`,
     );
   }
   if (elsewhere.length > 0) {
@@ -125,6 +138,10 @@ function summaryLines(evidence: RepositoryEvidence, requestCount: number): strin
   }
   if (reachUnknown.length > 0) {
     lines.push(`Merged elsewhere, not known whether the merge commit is in ${defaultBranch}: ${reachUnknown.length}, into ${branchList(reachUnknown)}`);
+  }
+  const unavailable = unavailableLine(pullRequests);
+  if (unavailable !== null) {
+    lines.push(unavailable);
   }
   lines.push(`Made ${requestCount} requests to GitHub`);
   return lines;

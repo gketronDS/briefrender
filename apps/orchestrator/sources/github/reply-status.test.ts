@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { repositoryNotFound } from './github-errors.ts';
+import { commitNotFound, repositoryNotFound } from './github-errors.ts';
 import { readAllowance, refusalForStatus } from './reply-status.ts';
 
 const REPOSITORY = { owner: 'example-org', name: 'example-repo' };
@@ -32,6 +32,12 @@ for (const [name, reply, code, sentence] of statusCases) {
     assert.match(refused.message, sentence);
   });
 }
+
+test('GitHub answers 422 for a commit it no longer has, which is a commit that is not found', () => {
+  const notFound = commitNotFound(REPOSITORY, 'a'.repeat(40));
+  assert.equal(refusalForStatus(new Response(null, { status: 422 }), { repository: REPOSITORY, hasToken: true, notFound }).code, 'commit_not_found');
+  assert.equal(refusal({ status: 422 }).code, 'unexpected_status');
+});
 
 test('without a token, a used-up allowance advises setting one', () => {
   assert.match(refusal({ status: 403, headers: usedUp }, false).message, /set GITHUB_TOKEN/);

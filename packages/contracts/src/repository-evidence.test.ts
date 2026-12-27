@@ -108,6 +108,15 @@ test('rejects pull requests that are repeated, out of order or too many', () => 
   rejected(Array.from({ length: MAX_PULL_REQUESTS + 1 }, (_, index) => index + 1));
 });
 
+test('checks that could not be read say why, and hold no runs', () => {
+  const unavailable = { summary: 'unavailable', unavailable_reason: 'commit_not_found' };
+  const withHead = (changes: object) => evidenceWith([{ ...mergedPullRequest(3), checks: headChecks(changes) }]);
+  assert.equal(parseRepositoryEvidence(withHead(unavailable)).pull_requests[0]?.checks.head_commit.unavailable_reason, 'commit_not_found');
+  for (const wrong of [{ summary: 'unavailable' }, { unavailable_reason: 'commit_not_found' }, { ...unavailable, runs: [{ name: 'a', outcome: 'success' }] }]) {
+    assert.throws(() => parseRepositoryEvidence(withHead(wrong)), /checks/);
+  }
+});
+
 test('rejects more checks in all than one file may hold', () => {
   const runs = Array.from({ length: 2_000 }, () => ({ name: 'test', outcome: 'success' }));
   const full = (number: number) => {

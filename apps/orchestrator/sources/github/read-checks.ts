@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { BoundedTextSchema, CountSchema, MAX_CHECK_RUNS } from '../../../../packages/contracts/src/repository-evidence.ts';
 import type { CheckRun, Checks, CommitChecks } from '../../../../packages/contracts/src/repository-evidence.ts';
 import type { GitHubClient } from './github-client.ts';
-import { checksIncomplete, commitNotFound, tooManyChecks } from './github-errors.ts';
+import { GitHubError, checksIncomplete, commitNotFound, tooManyChecks } from './github-errors.ts';
 import { keepLatestRuns } from './latest-check-runs.ts';
 import type { ListedCheckRun } from './latest-check-runs.ts';
 import { parseReply } from './parse-reply.ts';
@@ -103,10 +103,23 @@ async function readChecksAt(client: GitHubClient, commit: string): Promise<Commi
   return { commit, summary: summarizeChecks(runs), runs };
 }
 
+// A commit can be gone, for example after its branch was rewritten. That says nothing about
+// the other commits, so it is recorded; any other failure ends the collection.
+async function readChecksIfFound(client: GitHubClient, commit: string): Promise<CommitChecks> {
+  try {
+    return await readChecksAt(client, commit);
+  } catch (error) {
+    if (error instanceof GitHubError && error.code === 'commit_not_found') {
+      return { commit, summary: 'unavailable', unavailable_reason: 'commit_not_found', runs: [] };
+    }
+    throw error;
+  }
+}
+
 export async function readChecks(client: GitHubClient, commits: { head_commit: string; merge_commit: string | null }): Promise<Checks> {
   const { head_commit: headCommit, merge_commit: mergeCommit } = commits;
-  const atMerge = mergeCommit === null ? null : await readChecksAt(client, mergeCommit);
+  const atMerge = mergeCommit === null ? null : await readChecksIfFound(client, mergeCommit);
   // A merge can add no commit of its own; then there is no other commit to look at.
-  const atHead = atMerge !== null && mergeCommit === headCommit ? atMerge : await readChecksAt(client, headCommit);
+  const atHead = atMerge !== null && mergeCommit === headCommit ? atMerge : await readChecksIfFound(client, headCommit);
   return { merge_commit: atMerge, head_commit: atHead };
 }

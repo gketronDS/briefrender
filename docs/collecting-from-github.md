@@ -44,6 +44,9 @@ When the same check ran more than once at a commit, only its latest run counts; 
 | `pending` | none failed, but at least one has not finished, or ended with a result this command does not know |
 | `passed` | at least one succeeded, and the rest succeeded, were skipped, were neutral or were stale |
 | `none` | there are no checks, or all were skipped, neutral or stale |
+| `unavailable` | the checks could not be read, so nothing is known; `unavailable_reason` says why: `commit_not_found` means that GitHub no longer has the commit |
+
+A commit that is gone does not stop the run: the other pull requests are still read, and the command names the ones whose checks are not known. A missing permission or a used-up allowance does stop it.
 
 ## What each state means
 
@@ -57,6 +60,7 @@ When the same check ran more than once at a commit, only its latest run counts; 
 | `merged_reach_unknown` | merged into another branch, and GitHub could not say whether the default branch contains the merge commit | Merged into feature/part-1 on 12 March; whether its merge commit is in main is not known. |
 | `delivered_checks_failing` | in the default branch, but a check did not pass at one of the two commits, or at both | Merged on 12 March, but 1 of its 2 checks did not pass at the merged commit. |
 | `delivered_checks_pending` | in the default branch, but a check was not finished, or its result is not recognised | Merged on 12 March, but 1 of its 2 checks had no result yet at the merged commit. |
+| `delivered_checks_unavailable` | in the default branch, but GitHub no longer has one of the two commits, and no failure is known | Merged on 12 March, but GitHub no longer has the merged commit, so what its checks said is not known. |
 | `delivered_and_checked` | in the default branch, and the checks passed at the merge commit | Merged on 12 March; its 3 checks passed at the merged commit. |
 | `delivered_checked_before_merge` | in the default branch; the checks passed before the merge, and none gave a verdict on the merged result | Merged on 12 March; its 3 checks passed on the last commit before merging; none ran on the merged result. |
 | `delivered_unchecked` | in the default branch, and no check gave a verdict | Merged on 12 March; no checks were found for it. |

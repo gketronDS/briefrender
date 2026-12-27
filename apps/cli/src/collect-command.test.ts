@@ -94,6 +94,17 @@ test('counts merges that did not reach the default branch apart, and names their
   assert.ok(run.stdout.includes('\nMerged elsewhere, not known whether the merge commit is in main: 1, into "old"\n'), run.stdout);
 });
 
+test('goes on past a merge commit GitHub no longer has, and names the pull request', async () => {
+  const folder = join(scratch, 'gone');
+  const isGone = (path: string) => path.startsWith(`/commits/${commit('1')}/check-runs`);
+  const run = await collect(['github', REPOSITORY, '--out', folder], {}, (path) => (isGone(path) ? { status: 422 } : answer(path)));
+  assert.equal(run.exitCode, 0, run.stderr);
+  assert.match(run.stdout, /reached main: 0 passed, .* 1 with no checks, 1 not known\n/);
+  assert.ok(run.stdout.includes('\nChecks not known, because GitHub no longer has a commit of pull request 1\n'), run.stdout);
+  const evidence = parseRepositoryEvidence(JSON.parse(await readFile(join(folder, 'repository-evidence.json'), 'utf8')));
+  assert.deepEqual(evidence.pull_requests.map((each) => each.checks.merge_commit?.summary), ['unavailable', 'failed', 'pending', 'none', undefined, undefined]);
+});
+
 test('says so when only the newest were read: 30 with a token, and without one as many as always fit', async () => {
   const many = Array.from({ length: 31 }, (_, index) => pullRequestReply(index + 1));
   const run = await collect(['github', REPOSITORY, '--out', join(scratch, 'newest')], { GITHUB_TOKEN: TOKEN }, (path) => (path.startsWith('/pulls?') ? { json: many } : answer(path)));
