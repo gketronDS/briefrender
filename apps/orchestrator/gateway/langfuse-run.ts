@@ -15,6 +15,7 @@ import { AlwaysOnSampler, NodeTracerProvider } from '@opentelemetry/sdk-trace-no
 import type { ReadableSpan, Span, SpanExporter, SpanProcessor } from '@opentelemetry/sdk-trace-node';
 import { PlanError } from '../director/plan-errors.ts';
 import { CountingExporter, createLangfuseExporter } from './langfuse-exporter.ts';
+import { OPT_OUT_HINT } from './langfuse-setup.ts';
 import type { LangfuseSettings } from './langfuse-setup.ts';
 import { GatewayError } from './model-gateway.ts';
 import type { ModelGateway } from './model-gateway.ts';
@@ -22,7 +23,8 @@ import { SPAN_ATTRIBUTE, withTracing } from './tracing.ts';
 
 // What the plan command needs to trace its run.
 export interface RunTracing {
-  // Printed when the run starts: where the traces go, and whether they carry content.
+  // Printed when the run starts: where the traces go, whether they carry
+  // content, and how to turn tracking off.
   startLine: string;
   // For runDirector: shows the graph and its steps.
   callbacks: BaseCallbackHandler[];
@@ -128,7 +130,7 @@ export function startLangfuseRun(settings: LangfuseSettings, exporter?: SpanExpo
 
   const contentWords = settings.includeContent ? 'included' : 'not included';
   return {
-    startLine: `Tracing this run to ${settings.baseUrl} (prompt and reply text are ${contentWords}).`,
+    startLine: `Tracing this run to ${settings.baseUrl} (prompt and reply text are ${contentWords}). ${OPT_OUT_HINT}`,
     callbacks: [new StepHandler()],
     traceGateway: (gateway) =>
       withTracing(gateway, provider.getTracer(REQUEST_TRACER_NAME), {

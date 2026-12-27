@@ -26,7 +26,7 @@ import { createAnthropicGateway } from '../../orchestrator/gateway/anthropic-gat
 import { withBudgetGuard } from '../../orchestrator/gateway/budget-guard.ts';
 import type { BudgetGuardCount, BudgetGuardedGateway } from '../../orchestrator/gateway/budget-guard.ts';
 import type { RunTracing } from '../../orchestrator/gateway/langfuse-run.ts';
-import { readTracingSettings, startTracing } from '../../orchestrator/gateway/langfuse-setup.ts';
+import { NOT_RECORDED_LINE, readTracingSettings, startTracing } from '../../orchestrator/gateway/langfuse-setup.ts';
 import { GatewayError } from '../../orchestrator/gateway/model-gateway.ts';
 import type { ModelGateway } from '../../orchestrator/gateway/model-gateway.ts';
 import { PRICE_TABLE } from '../../orchestrator/gateway/model-prices.ts';
@@ -244,8 +244,12 @@ async function writeOutputFile(io: CliIo, path: string, value: unknown, how: 're
 
 // ── Tracing ──────────────────────────────────────────────────────────────────
 
-// Starts tracing this run and says so, or returns null when tracing is off.
+// Starts tracing this run and says so. Returns null when tracking is turned off (nothing is
+// printed) or not set up (one line says that nothing is recorded).
 async function startRunTracing(io: CliIo, environment: PlanEnvironment): Promise<RunTracing | null> {
+  if (readTracingSettings(environment.env).kind === 'not-set-up') {
+    io.stdout.write(`${NOT_RECORDED_LINE}\n`);
+  }
   const tracing = await startTracing(environment.env, environment.traceExporter);
   if (tracing !== null) {
     io.stdout.write(`${tracing.startLine}\n`);
@@ -266,7 +270,7 @@ async function runPreviewMode(args: PlanArguments, deck: Deck, settings: PlanSet
     io.stderr.write(`${preview}\n`);
     return EXIT_FAILED;
   }
-  printLines(io.stdout, formatPreview(preview, args.folder));
+  printLines(io.stdout, formatPreview(preview, args.folder, args.noTracking ? ['--no-tracking'] : []));
   return EXIT_OK;
 }
 
@@ -455,6 +459,11 @@ export async function runPlanCommand(argv: string[], io: CliIo, environment: Pla
   if (args === null) {
     io.stderr.write(`Usage: ${PLAN_USAGE_LINE}\n`);
     return EXIT_USAGE;
+  }
+
+  if (args.noTracking) {
+    // The flag means the same as the variable, for this one run.
+    environment = { ...environment, env: { ...environment.env, BRIEFRENDER_TRACKING: 'off' } };
   }
 
   const unpricedModel = firstUnpricedModel(args.models);

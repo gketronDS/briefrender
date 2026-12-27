@@ -27,7 +27,6 @@ import { MemoryTraceExporter } from './testing/memory-trace-exporter.ts';
 const PUBLIC_KEY = 'public-not-real';
 const SECRET_KEY = 'secret-not-real';
 const TRACED_ENV = {
-  BRIEFRENDER_TRACING: 'langfuse',
   LANGFUSE_BASE_URL: 'http://localhost:3000',
   LANGFUSE_PUBLIC_KEY: PUBLIC_KEY,
   LANGFUSE_SECRET_KEY: SECRET_KEY,
@@ -163,7 +162,7 @@ for (const deckName of ['charts', 'basic-shapes'] as const) {
     const exporter = new MemoryTraceExporter();
     const tracing = await start(exporter);
     const { gateway, texts } = recordingStandIn();
-    assert.equal(tracing.startLine, 'Tracing this run to http://localhost:3000 (prompt and reply text are not included).');
+    assert.equal(tracing.startLine, 'Tracing this run to http://localhost:3000 (prompt and reply text are not included). To run without tracking, add --no-tracking or set BRIEFRENDER_TRACKING=off.');
 
     await runTraced(deck, tracing, gateway);
     await flushTracing();
@@ -180,7 +179,7 @@ for (const deckName of ['charts', 'basic-shapes'] as const) {
     const exporter = new MemoryTraceExporter();
     const tracing = await start(exporter, { BRIEFRENDER_TRACE_CONTENT: '1' });
     const { gateway, texts } = recordingStandIn();
-    assert.equal(tracing.startLine, 'Tracing this run to http://localhost:3000 (prompt and reply text are included).');
+    assert.equal(tracing.startLine, 'Tracing this run to http://localhost:3000 (prompt and reply text are included). To run without tracking, add --no-tracking or set BRIEFRENDER_TRACKING=off.');
 
     await runTraced(deck, tracing, gateway);
     await flushTracing();
