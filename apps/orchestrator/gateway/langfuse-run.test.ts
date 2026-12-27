@@ -18,6 +18,7 @@ import { runDirector } from '../director/director-graph.ts';
 import { createFreeStandInGateway } from '../director/free-stand-in.ts';
 import { defaultPlanSettings } from '../director/plan-settings.ts';
 import { readInputDeck } from '../director/testing/reference-runs.ts';
+import { createLangfuseExporter } from './langfuse-exporter.ts';
 import { flushTracing, startTracing } from './langfuse-setup.ts';
 import type { RunTracing } from './langfuse-run.ts';
 import { GatewayError } from './model-gateway.ts';
@@ -370,7 +371,8 @@ test('the span limits in the environment do not cut attributes off', () => {
 
 // What the fake server does with each request: answer with this status, or fail with this
 // network error code before any answer.
-type FakeServer = { status: number } | { networkError: string };
+// The body is what a server that took everything answers, unless another one is given.
+type FakeServer = { status: number; body?: string } | { networkError: string };
 
 // Stands in for http.request, the one call the real exporter sends with, so that no
 // connection is opened. Returns the headers of every request made.
@@ -385,7 +387,7 @@ function fakeHttp(t: TestContext, server: FakeServer): Record<string, string>[] 
         request.emit('error', Object.assign(new Error('fake'), { code: server.networkError }));
         return;
       }
-      onResponse(Object.assign(Readable.from([Buffer.from('{}')]), { statusCode: server.status, headers: {} }));
+      onResponse(Object.assign(Readable.from([Buffer.from(server.body ?? '{}')]), { statusCode: server.status, headers: {} }));
     });
     return request;
   };
@@ -447,6 +449,58 @@ for (const { server, reason } of [
     assert.equal(await flushOneRequest(), incompleteTrace(1, 1, reason));
   });
 }
+
+// Every answer here has status 200, which alone does not mean that anything was recorded.
+for (const { name, body, lost, reason } of [
+  { name: 'two records rejected', body: '{"partialSuccess":{"rejectedSpans":2}}', lost: 2, reason: 'the server rejected them' },
+  // OTLP writes a 64-bit number as text.
+  { name: 'a count written as text', body: '{"partialSuccess":{"rejectedSpans":"2"}}', lost: 2, reason: 'the server rejected them' },
+  { name: 'more rejected than were sent', body: '{"partialSuccess":{"rejectedSpans":99}}', lost: 3, reason: 'the server rejected them' },
+  { name: 'a count that makes no sense', body: '{"partialSuccess":{"rejectedSpans":-1}}', lost: 3, reason: 'the server rejected them' },
+  { name: 'a web page', body: '<!doctype html><p>Another program</p>', lost: 3, reason: 'the answer was not one a Langfuse server gives' },
+  { name: 'JSON that is not an object', body: '"ok"', lost: 3, reason: 'the answer was not one a Langfuse server gives' },
+  { name: 'a list', body: '[]', lost: 3, reason: 'the answer was not one a Langfuse server gives' },
+  { name: 'nothing', body: '', lost: 3, reason: 'the answer was not one a Langfuse server gives' },
+]) {
+  test(`a server that answers 200 with ${name} is not taken to have recorded everything`, async (t) => {
+    fakeHttp(t, { status: 200, body });
+    const tracing = await startTracing(TRACED_ENV);
+    assert.ok(tracing !== null);
+    for (let sent = 0; sent < 3; sent += 1) {
+      await sendOneRequest(tracing);
+    }
+    assert.equal(await flushTracing(), incompleteTrace(lost, 3, reason));
+  });
+}
+
+for (const body of [
+  // The shape of Langfuse's own answer: the job it queued.
+  '{"name":"otel-ingestion-job","data":{"payload":{}},"id":"1"}',
+  '{"partialSuccess":{}}',
+  // A warning only: everything was accepted.
+  '{"partialSuccess":{"rejectedSpans":0,"errorMessage":"a warning"}}',
+]) {
+  test(`the answer ${body} means that everything arrived`, async (t) => {
+    fakeHttp(t, { status: 200, body });
+    assert.equal(await flushOneRequest(), null);
+  });
+}
+
+test('when two batches are on their way at once, each gets its own answer', async (t) => {
+  const bodies = ['{}', '{"partialSuccess":{"rejectedSpans":1}}', '{}'];
+  const server = {
+    status: 200,
+    get body() {
+      return bodies.shift()!;
+    },
+  };
+  fakeHttp(t, server);
+  const settings = { baseUrl: 'http://localhost:3000', publicKey: PUBLIC_KEY, secretKey: SECRET_KEY, includeContent: false };
+  const exporter = createLangfuseExporter(settings);
+  const sendBatch = () => new Promise<number>((resolve) => exporter.export([], (result) => resolve(result.code)));
+  // An empty batch has nothing to reject, so only the code says whose answer it was.
+  assert.deepEqual(await Promise.all([sendBatch(), sendBatch(), sendBatch()]), [0, 1, 0]);
+});
 
 // The certificate settings of the connection a traced run makes to an https server.
 async function certificatesUsed(t: TestContext): Promise<unknown[]> {

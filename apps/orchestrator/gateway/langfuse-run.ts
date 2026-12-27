@@ -14,7 +14,7 @@ import type { Context } from '@opentelemetry/api';
 import { AlwaysOnSampler, NodeTracerProvider } from '@opentelemetry/sdk-trace-node';
 import type { ReadableSpan, Span, SpanExporter, SpanProcessor } from '@opentelemetry/sdk-trace-node';
 import { PlanError } from '../director/plan-errors.ts';
-import { CountingExporter, createLangfuseExporter } from './langfuse-exporter.ts';
+import { CountingExporter, NotRecordedError, createLangfuseExporter } from './langfuse-exporter.ts';
 import { OPT_OUT_HINT } from './langfuse-setup.ts';
 import type { LangfuseSettings } from './langfuse-setup.ts';
 import { GatewayError } from './model-gateway.ts';
@@ -51,20 +51,6 @@ const VARIABLES_WITHOUT_AN_OPTION = [
   'OTEL_BSP_MAX_QUEUE_SIZE',
   // How long to wait for a batch; too short a time reports a delivered batch as lost.
   'OTEL_BSP_EXPORT_TIMEOUT',
-  // How batches are packed for another service.
-  'OTEL_EXPORTER_OTLP_COMPRESSION',
-  'OTEL_EXPORTER_OTLP_TRACES_COMPRESSION',
-  // Extra headers, often another service's key, that would go to the Langfuse server.
-  'OTEL_EXPORTER_OTLP_HEADERS',
-  'OTEL_EXPORTER_OTLP_TRACES_HEADERS',
-  // Another service's certificate files. A root certificate replaces the usual list, so an
-  // https Langfuse server would no longer be trusted. NODE_EXTRA_CA_CERTS still works.
-  'OTEL_EXPORTER_OTLP_CERTIFICATE',
-  'OTEL_EXPORTER_OTLP_TRACES_CERTIFICATE',
-  'OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE',
-  'OTEL_EXPORTER_OTLP_TRACES_CLIENT_CERTIFICATE',
-  'OTEL_EXPORTER_OTLP_CLIENT_KEY',
-  'OTEL_EXPORTER_OTLP_TRACES_CLIENT_KEY',
 ];
 
 // Names the spans made for model requests, which tells them apart from the step spans.
@@ -78,8 +64,7 @@ export function startLangfuseRun(settings: LangfuseSettings, exporter?: SpanExpo
   configureGlobalLogger({ level: LogLevel.ERROR });
 
   const runSpans = new RunSpanProcessor();
-  const createExporter = () => new CountingExporter(exporter ?? createLangfuseExporter(settings));
-  const countingExporter = withVariablesHidden(VARIABLES_WITHOUT_AN_OPTION, createExporter);
+  const countingExporter = new CountingExporter(exporter ?? createLangfuseExporter(settings));
   const createLangfuseProcessor = () =>
     new LangfuseSpanProcessor({
       baseUrl: settings.baseUrl,
@@ -190,6 +175,9 @@ const UNREACHABLE_CODES: readonly unknown[] = ['ECONNREFUSED', 'ENOTFOUND', 'EAI
 // none (a busy server that stayed busy, a batch over the size limit). Its message is not
 // shown: it can quote the server's answer.
 function whyNotSent(error: unknown): string {
+  if (error instanceof NotRecordedError) {
+    return error.reason === 'rejected' ? 'the server rejected them' : 'the answer was not one a Langfuse server gives';
+  }
   const code = error instanceof Error && 'code' in error ? error.code : undefined;
   if (typeof code === 'number') {
     return `HTTP ${code}`;
