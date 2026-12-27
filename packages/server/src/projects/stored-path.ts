@@ -23,3 +23,31 @@ export function comparablePath(path: string): string {
   // To capitals first: that turns the long s into an ordinary one.
   return visible.toUpperCase().toLowerCase().normalize('NFC');
 }
+
+// 'a' and 'a/b' for 'a/b/c.wav'.
+export function foldersOf(path: string): string[] {
+  const names = path.split('/').slice(0, -1);
+  return names.map((_, index) => names.slice(0, index + 1).join('/'));
+}
+
+// Two of these files that not every disk can hold beside each other: a Mac takes them for one
+// file, or one lies in a folder with the name of the other. Null when there are none.
+export function findClash(paths: readonly string[]): [string, string] | null {
+  const pathsByComparable = new Map<string, string>();
+  for (const path of paths) {
+    const sameFile = pathsByComparable.get(comparablePath(path));
+    if (sameFile !== undefined) {
+      return [sameFile, path];
+    }
+    pathsByComparable.set(comparablePath(path), path);
+  }
+  for (const [comparable, path] of pathsByComparable) {
+    for (const folder of foldersOf(comparable)) {
+      const fileInTheWay = pathsByComparable.get(folder);
+      if (fileInTheWay !== undefined) {
+        return [fileInTheWay, path];
+      }
+    }
+  }
+  return null;
+}

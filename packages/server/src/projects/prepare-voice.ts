@@ -8,7 +8,7 @@ import type { LocalFile } from './deck-files.ts';
 import { sha256Hex } from './document-text.ts';
 import { MAX_FILES, MAX_FILE_BYTES, Refused, readDocument, refusingWith } from './prepare-version.ts';
 import type { ProjectRefusal } from './refusals.ts';
-import { LONGEST_NAME_BYTES, LONGEST_PATH, hasTooLongName, isPathTooLong } from './stored-path.ts';
+import { LONGEST_NAME_BYTES, LONGEST_PATH, findClash, hasTooLongName, isPathTooLong } from './stored-path.ts';
 import { SOUND_MEDIA_TYPES } from './voice-media-type.ts';
 import { isSoundPath, isTimingPath } from './voice-paths.ts';
 
@@ -52,6 +52,9 @@ export function prepareVoice(input: VoiceInput): PrepareVoiceResult {
 
 function prepare({ voiceText, files }: VoiceInput): PreparedVoice {
   const { scenes } = readDocument('voice.json', parseText(voiceText), (raw) => VoiceSchema.parse(raw));
+  if (scenes.length === 0) {
+    throw new Refused('invalid_document', 'voice.json names no scenes, so there is no voice to save.');
+  }
   const listedTwice = refuseListedTwice(files);
   if (listedTwice !== null) {
     throw new Refused(listedTwice.code, listedTwice.message);
@@ -74,6 +77,7 @@ function prepare({ voiceText, files }: VoiceInput): PreparedVoice {
   if (chosen.size > MAX_FILES) {
     throw new Refused('too_many_files', `voice.json names ${chosen.size} files; at most ${MAX_FILES} can be saved.`);
   }
+  refuseClash([...chosen.keys()]);
   return { voiceText, voiceSha256: sha256Hex(voiceText), files: [...chosen.values()], leftOut: [...leftOut] };
 }
 
@@ -126,6 +130,14 @@ function refuseTooLong(path: string): void {
   }
   if (hasTooLongName(path)) {
     throw new Refused('unsafe_file_path', `voice.json names the file ${shownPath}, which has a name of more than ${LONGEST_NAME_BYTES} bytes, so no disk could take it.`);
+  }
+}
+
+function refuseClash(paths: string[]): void {
+  const clash = findClash(paths);
+  if (clash !== null) {
+    const [first, second] = clash.map((path) => quoted(path, LONG_TEXT));
+    throw new Refused('unsafe_file_path', `voice.json names the files ${first} and ${second}, which not every disk can hold beside each other.`);
   }
 }
 

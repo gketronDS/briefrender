@@ -71,6 +71,22 @@ test('a path or a name that is too long to be saved or copied out is refused', (
   assert.match(refusal(voiceJsonText([{ ...PAID_ENTRY, timing_file: times.path }]), [SOUND, times]), /^unsafe_file_path: .* more than 255 bytes/);
 });
 
+test('two files that some disk could not hold beside each other are refused', () => {
+  const pairs = [
+    ['voice/S1.wav', 'voice/s1.wav'],
+    ['voice/\u00e9.wav', 'voice/e\u0301.wav'],
+    ['voice/a.wav', 'voice/a.wav/b.wav'],
+    ['voice/A.wav/b.wav', 'voice/a.wav'],
+  ];
+  for (const paths of pairs) {
+    const files = paths.map((path) => localFile(path));
+    const message = refusal(voiceJsonText(files.map((file, index) => voiceEntry(`s${index}`, file))), files);
+    assert.match(message, /^unsafe_file_path: voice\.json names the files ".*" and ".*", which not every disk can hold beside each other\.$/);
+  }
+  const neighbours = ['voice/a.wav', 'voice/a.wav2.wav', 'voice/a/b.wav'].map((path) => localFile(path));
+  assert.equal(refusal(voiceJsonText(neighbours.map((file, index) => voiceEntry(`s${index}`, file))), neighbours), 'ready');
+});
+
 test('a sound file that is missing, changed or no sound is refused by name', () => {
   const text = voiceJsonText([PAID_ENTRY]);
   assert.equal(refusal(text, [TIMES]), 'file_missing: The file "voice/elevenlabs/s1-0a.mp3", which voice.json names, is missing.');
@@ -86,6 +102,7 @@ test('a voice.json that is not one is refused in one plain sentence', () => {
   assert.equal(refusal('{"format": NaN}'), 'invalid_document: voice.json is not valid JSON, so it cannot be saved.');
   assert.match(refusal('[]'), /^invalid_document: voice\.json does not hold a JSON object/);
   assert.match(refusal('{"format": "other", "scenes": []}'), /^invalid_document: voice\.json does not have the expected shape; .* "format"\.$/);
+  assert.equal(refusal(voiceJsonText([])), 'invalid_document: voice.json names no scenes, so there is no voice to save.');
   assert.match(refusal(voiceJsonText([{ ...PAID_ENTRY, sha256: 'x' }])), /"scenes\.0\.sha256"/);
   assert.match(refusal(`{"extra": ${'['.repeat(10_000)}${']'.repeat(10_000)}}`), /^invalid_document: voice\.json is nested/);
   assert.match(refusal(voiceJsonText([{ ...PAID_ENTRY, voice: 'x'.repeat(1_000_000) }])), /^too_large: voice\.json is larger than 1 MB/);
