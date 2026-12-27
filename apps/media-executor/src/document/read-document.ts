@@ -1,6 +1,7 @@
 // A document's bytes -> its source material (packages/contracts/src/source-material.ts): Word
 // files, web pages, Markdown and plain text. PowerPoint decks, PDFs and notebooks have readers of
 // their own. Nothing is fetched, no program is started, and nothing in the file is run.
+import { MAX_INTAKE_TEXT_BYTES } from '../../../../packages/contracts/src/intake-files.ts';
 import type { SourceMaterial } from '../../../../packages/contracts/src/source-material.ts';
 import { DeckReadError } from '../errors.ts';
 import { listZipEntryNames } from '../sniff.ts';
@@ -24,9 +25,6 @@ const FORMAT_OF_CONTENT_TYPE: ReadonlyMap<string, DocumentFormat> = new Map([
   ['text/markdown', 'markdown'], ['text/x-markdown', 'markdown'],
 ]);
 const HTML_START = /^\s{0,1000}(?:<\?xml[^>]{0,200}>\s{0,1000})?(?:<!--[^>]{0,2000}-->\s{0,1000})?<(?:!doctype\s{1,20}html|html|head|body)\b/i;
-
-// Text is a lot smaller than pictures; a file beyond this is a list of data and no document.
-export const MAX_TEXT_BYTES = 10_000_000;
 
 // `contentType` is what a site said, or '' for a dropped file. Null when it is no document.
 export async function documentFormat(bytes: Uint8Array, filename: string, contentType = ''): Promise<DocumentFormat | null> {
@@ -58,8 +56,8 @@ export async function readDocument(bytes: Uint8Array, format: DocumentFormat, or
   if (format === 'docx') {
     return blocksToMaterial(await readDocx(bytes), 'document', bytes, origin);
   }
-  if (bytes.length > MAX_TEXT_BYTES) {
-    throw new DeckReadError('too_large', `it holds more than ${MAX_TEXT_BYTES / 1_000_000} MB of text`);
+  if (bytes.length > MAX_INTAKE_TEXT_BYTES) {
+    throw new DeckReadError('too_large', `it holds more than ${MAX_INTAKE_TEXT_BYTES / 1_000_000} MB of text`);
   }
   const text = decodeText(bytes, format === 'html' ? pageCharset(bytes, contentType) : siteCharset(contentType));
   return blocksToMaterial(readText(text, format), format === 'html' ? 'web_page' : 'document', bytes, origin);

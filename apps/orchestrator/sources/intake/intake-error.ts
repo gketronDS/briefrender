@@ -17,6 +17,7 @@ export type IntakeErrorCode =
   | 'network_error'
   | 'unreadable_reply'
   | 'nothing_to_read'
+  | 'unreadable_file'
   | 'stopped';
 
 export class IntakeError extends Error {
