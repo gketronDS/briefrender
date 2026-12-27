@@ -1,0 +1,118 @@
+// Fills a folder with a new video: the source is read by `brief` or `decompose`, then `plan
+// --stand-in` writes the words. These are the commands a person could type, run in this process.
+// Nothing here can spend money: the only plan command it knows is the free one.
+import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import type { CliIo } from '../../cli/src/cli.ts';
+import { createJobFileList } from '../../script-editor/job-file-list.ts';
+import { readScriptView } from '../../script-editor/script-view.ts';
+import type { SourceKind } from '../client/source-kinds.ts';
+import { folderNameFor } from './add-video-folder.ts';
+import type { MakingStep } from './new-video-types.ts';
+import { sentenceWithoutFolder } from './problem-sentence.ts';
+import { writeVideoGoal } from './video-goal.ts';
+
+// Runs one command of the command line and gives its exit code. Whoever starts the app hands it in,
+// without any key: cli.ts imports the app, so the app cannot import it.
+export type RunCommand = (argv: string[], io: CliIo) => Promise<number>;
+
+export interface VideoSource {
+  kind: SourceKind;
+  fileName: string;
+  bytes: Uint8Array;
+}
+
+export interface VideoOrder {
+  source: VideoSource;
+  outcome: string;
+  runCommand: RunCommand;
+  onStep: (step: MakingStep) => void;
+  onNote: (note: string) => void;
+  // Whether the person has ended the app meanwhile.
+  isEnding: () => boolean;
+}
+
+// The video cannot be made. The messages are sentences for the page.
+export class MakingProblem extends Error {
+  readonly messages: string[];
+  constructor(messages: string[]) {
+    super(messages.join(' '));
+    this.messages = messages;
+  }
+}
+
+const NO_PICTURES_REASON = /^Slide images: unavailable \((\w+)\)/m;
+const MISSING_PROGRAMS: Record<string, string> = { soffice_missing: 'LibreOffice', pdftoppm_missing: 'pdftoppm (part of Poppler)' };
+// Printed by `plan` when it has decided which scenes there are.
+const SCENES_ARRANGED = 'Done: outline\n';
+
+async function run(order: VideoOrder, folder: string, argv: string[], onPrint?: (text: string) => void): Promise<string> {
+  let printed = '';
+  let problems = '';
+  const exitCode = await order.runCommand(argv, {
+    stdout: { write: (text) => ((printed += text), onPrint?.(text)) },
+    stderr: { write: (text) => (problems += text) },
+  });
+  if (exitCode !== 0) {
+    const lines = problems.split('\n').map((line) => sentenceWithoutFolder(line.trim(), folder));
+    throw new MakingProblem(lines.filter((line) => line !== ''));
+  }
+  return printed;
+}
+
+function noPicturesNote(printed: string): string | null {
+  const reason = NO_PICTURES_REASON.exec(printed)?.[1];
+  if (reason === undefined) {
+    return null;
+  }
+  const program = MISSING_PROGRAMS[reason];
+  const cause = program === undefined ? 'the slides could not be drawn' : `${program} was not found on this computer`;
+  const advice = program === undefined ? '' : ` Install it and make the video again to see the slides.`;
+  return `This video has no pictures of its slides, because ${cause}. Its words and captions are there.${advice}`;
+}
+
+// The file is written with its own name, which the deck keeps as its source, and taken away again.
+async function readSource(order: VideoOrder, folder: string): Promise<void> {
+  const { kind, fileName, bytes } = order.source;
+  const sourceFolder = join(folder, 'source');
+  const nameAlone = folderNameFor(fileName.replace(/\.[^.]*$/, ''));
+  const path = join(sourceFolder, `${nameAlone}${kind.extension}`);
+  await mkdir(sourceFolder);
+  await writeFile(path, bytes);
+  const command = kind.id === 'brief' ? 'brief' : 'decompose';
+  const printed = await run(order, folder, [command, path, '--out', folder]);
+  await rm(sourceFolder, { recursive: true });
+
+  const note = noPicturesNote(printed);
+  if (note === null) {
+    return;
+  }
+  // Ctrl-C in a terminal also ends LibreOffice. That is no reason to keep a video without slides.
+  if (order.isEnding()) {
+    throw new MakingProblem(['The app was ended before the slides were drawn.']);
+  }
+  order.onNote(note);
+}
+
+// The titles of the scenes, as the editor shows them. Read the way the editor does, so a video that
+// is called ready also opens.
+async function readSceneTitles(folder: string): Promise<string[]> {
+  const read = await readScriptView(folder, createJobFileList(folder, ''), { hasKey: false, freeDrivers: [] });
+  if (!('view' in read)) {
+    throw new MakingProblem(read.problems.map((problem) => sentenceWithoutFolder(problem, folder)));
+  }
+  return read.view.scenes.map((scene, index) => scene.title ?? `Scene ${index + 1}`);
+}
+
+export async function makeVideo(order: VideoOrder, folder: string): Promise<{ sceneTitles: string[] }> {
+  order.onStep('source');
+  await readSource(order, folder);
+  order.onStep('scenes');
+  await run(order, folder, ['plan', folder, '--stand-in'], (text) => {
+    if (text === SCENES_ARRANGED) {
+      order.onStep('words');
+    }
+  });
+  await writeVideoGoal(folder, order.outcome);
+  return { sceneTitles: await readSceneTitles(folder) };
+}
