@@ -13,7 +13,7 @@ import { measuredFaces } from '../../packages/render/src/slide/text-fit.ts';
 
 const PAGE_FOLDER = fileURLToPath(new URL('./page/', import.meta.url));
 const PAGE_SCRIPTS = ['leftover-text.ts', 'main.ts', 'make-element.ts', 'plan-changes.ts', 'press-guard.ts', 'scene-block.ts', 'scene-list.ts', 'server-calls.ts', 'slide-picture.ts', 'voice-panel.ts'];
-const PLAYER_SCRIPTS = ['frame-painter.ts', 'newest-answer.ts', 'playback.ts', 'player-clock.ts', 'player-elements.ts', 'player.ts', 'scene-media.ts', 'scene-window.ts', 'slide-canvas.ts', 'sound-start.ts', 'web-sound.ts'];
+const PLAYER_SCRIPTS = ['face-follower.ts', 'face-video.ts', 'frame-painter.ts', 'newest-answer.ts', 'playback.ts', 'player-clock.ts', 'player-elements.ts', 'player.ts', 'scene-media.ts', 'scene-window.ts', 'slide-canvas.ts', 'sound-start.ts', 'web-sound.ts'];
 // The code that decides what a frame of the video shows. The browser runs it too, under its path in
 // this repository, so that a page file imports it by the same relative path here and there. None of
 // it may import zod or a module of Node; page-files.test.ts checks that.

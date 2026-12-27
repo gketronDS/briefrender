@@ -1,9 +1,14 @@
 // Loads what one scene of the video needs: its slide, drawn and ready, and its sound. A picture or
 // a font that cannot be loaded fails the scene, because the frame would be wrong without it. A clip
-// that cannot be played does not: the scene is then silent and says so.
+// that cannot be played does not: the scene is then silent and says so. Nor does a camera video: the
+// scene is then shown without the face.
 import type { ManifestScene, RenderManifest } from '../../../../packages/contracts/src/render-manifest.ts';
+import { presenterPictureCount } from '../../../../packages/render/src/frame-at.ts';
+import { FPS } from '../../../../packages/render/src/frame-time.ts';
 import type { FileAddress, PlayerVideo } from '../../script-types.ts';
-import type { SceneMedia, SceneStart } from './playback-parts.ts';
+import { makeFaceFollower } from './face-follower.ts';
+import { openFaceVideo } from './face-video.ts';
+import type { SceneFace, SceneMedia, SceneStart } from './playback-parts.ts';
 import { drawSlideOnce, fontFamily } from './slide-canvas.ts';
 import { decodeClip } from './web-sound.ts';
 
@@ -88,12 +93,48 @@ async function loadSound(video: PlayerVideo, scene: ManifestScene, sceneNumber: 
   }
 }
 
+// Calls the action later, unless the function it gives is called first.
+function after(seconds: number, action: () => void): () => void {
+  const timer = setTimeout(action, seconds * 1000);
+  return () => clearTimeout(timer);
+}
+
+// Ends when the first picture that is needed can be drawn, or when it is known that none will come.
+// Never for a scene that is dropped meanwhile; nobody waits for that one.
+async function loadFace(video: PlayerVideo, scene: ManifestScene, sceneNumber: number, signal: AbortSignal, start: SceneStart<HTMLCanvasElement>): Promise<SceneFace<HTMLCanvasElement> | null> {
+  const { presenter } = scene;
+  if (presenter === undefined) {
+    return null;
+  }
+  const url = addressOf(video.presenters, presenter.path);
+  const size = { width: presenter.width_px, height: presenter.height_px };
+  return new Promise((resolve) => {
+    const face = makeFaceFollower<HTMLCanvasElement>({
+      sceneNumber,
+      lastPicture: presenterPictureCount(presenter, FPS) - 1,
+      openVideo: (events) => openFaceVideo(url, size, events),
+      isPageHidden: () => document.hidden,
+      after,
+      onChange: () => {
+        resolve(face);
+        start.onFaceChange();
+      },
+    });
+    signal.addEventListener('abort', face.close);
+    face.follow({ pictureIndex: start.pictureIndex, soundAt: null });
+  });
+}
+
 export async function loadSceneMedia(video: PlayerVideo, sceneIndex: number, signal: AbortSignal, start: SceneStart<HTMLCanvasElement>): Promise<SceneMedia<HTMLCanvasElement, AudioBuffer>> {
   const scene = video.manifest.scenes[sceneIndex];
   if (scene === undefined) {
     throw new Error(`the video has no scene ${sceneIndex + 1}`);
   }
   const sceneNumber = sceneIndex + 1;
-  const [slide, sound] = await Promise.all([start.knownSlide ?? loadSlide(video, scene, sceneNumber, signal), loadSound(video, scene, sceneNumber, signal)]);
-  return { slide, ...sound, face: null };
+  const [slide, sound, face] = await Promise.all([
+    start.knownSlide ?? loadSlide(video, scene, sceneNumber, signal),
+    loadSound(video, scene, sceneNumber, signal),
+    loadFace(video, scene, sceneNumber, signal, start),
+  ]);
+  return { slide, ...sound, face };
 }
