@@ -1,0 +1,62 @@
+name: Pull request size
+
+# "edited" is here because changing the base branch changes the size.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  measure:
+    name: Measure size
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      over_limit: ${{ steps.size.outputs.over_limit }}
+      headline: ${{ steps.size.outputs.headline }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          # The trial merge and its two parents: the base branch and the pull request.
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
+        with:
+          node-version: '24'
+      - id: size
+        run: node infra/pull-request-size/pull-request-size.ts
+
+  # This job may write to the pull request, so it never runs the pull request's own code.
+  # A fork's token cannot write, so a fork gets the measurement above but no label.
+  label:
+    name: ${{ needs.measure.outputs.headline }}
+    needs: measure
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+      issues: write # Creates the label the first time it is needed.
+    env:
+      GH_TOKEN: ${{ github.token }}
+      LABELS_PATH: repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/labels
+      LABEL: over 200 lines
+    steps:
+      - name: Add the label
+        if: needs.measure.outputs.over_limit == 'true'
+        run: gh api "$LABELS_PATH" -f "labels[]=$LABEL"
+      - name: Remove the label
+        if: needs.measure.outputs.over_limit == 'false'
+        # Removing a label that is not there is an error, so look first.
+        run: |
+          current=$(gh api "$LABELS_PATH?per_page=100" --jq '.[].name')
+          if grep -qxF "$LABEL" <<< "$current"; then
+            gh api -X DELETE "$LABELS_PATH/${LABEL// /%20}"
+          fi

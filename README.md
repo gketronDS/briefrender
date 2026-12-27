@@ -23,6 +23,10 @@ To run the same checks on your machine (install LibreOffice, poppler and FFmpeg 
 npm ci && npm run typecheck && npm run --if-present test:pipeline && npm run --if-present test:web && npm run test:demo
 ```
 
+### Size warning
+
+`.github/workflows/pull-request-size.yml` counts the added plus deleted lines of each pull request, with tests, generated files and lock files. Over 200, it adds the label `over 200 lines` and a warning. The check's page always lists the largest files. Binary files are not counted, and the check says how many there are. It never blocks a merge. A pull request from a fork gets the count but no label.
+
 ## Replay the reviewed FAC-103 batch
 
 Use Node 22.18+ and run `npm ci`. Extract `preview.json` from [preview run 46117830674](https://github.com/gketronDS/briefrender/actions/runs/46117830674) and `results.json` from the [collected scorecard](https://github.com/gketronDS/briefrender/actions/runs/46752888175) for batch `msgbatch_01NacvSDPHcQoSYWbN2dQKPe`. The replay checks both files against their reviewed SHA-256 digests.
