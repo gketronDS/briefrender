@@ -30,6 +30,7 @@ import { withBudgetGuard } from '../../orchestrator/gateway/budget-guard.ts';
 import type { BudgetGuardCount, BudgetGuardedGateway } from '../../orchestrator/gateway/budget-guard.ts';
 import type { RunTracing } from '../../orchestrator/gateway/langfuse-run.ts';
 import { NOT_RECORDED_LINE, readTracingSettings, startTracing } from '../../orchestrator/gateway/langfuse-setup.ts';
+import type { TracingDecision } from '../../orchestrator/gateway/langfuse-setup.ts';
 import { GatewayError } from '../../orchestrator/gateway/model-gateway.ts';
 import type { ModelGateway } from '../../orchestrator/gateway/model-gateway.ts';
 import { PRICE_TABLE } from '../../orchestrator/gateway/model-prices.ts';
@@ -61,6 +62,7 @@ import {
 } from './plan-files.ts';
 import type { ApprovedRun } from './plan-files.ts';
 import { withPlanLock } from './plan-lock.ts';
+import { readTrackingChoice } from './tracking-choice.ts';
 
 // The signals that interrupt a paid run.
 export type InterruptSignal = 'SIGINT' | 'SIGTERM' | 'SIGHUP';
@@ -103,7 +105,7 @@ const DIGEST_PATTERN = /^[0-9a-f]{64}$/;
 
 // The sentence that refuses this mode in this environment, or null when it may go on.
 // Tracing matters only where the LangGraph graph runs (the preview does not run it).
-function environmentRefusal(args: PlanArguments, env: PlanEnvironment['env']): string | null {
+function environmentRefusal(args: PlanArguments, env: PlanEnvironment['env'], tracing: TracingDecision): string | null {
   if (args.mode.kind === 'preview') {
     return null;
   }
@@ -111,7 +113,6 @@ function environmentRefusal(args: PlanArguments, env: PlanEnvironment['env']): s
   if (tracingVariable !== undefined) {
     return `LangSmith tracing is turned on (${tracingVariable}), which would send the deck's text to LangSmith. Unset it and run again.`;
   }
-  const tracing = readTracingSettings(env);
   if (tracing.kind === 'refused') {
     return tracing.refusal.message;
   }
@@ -252,11 +253,11 @@ function printFactProblems(deck: Deck, io: CliIo): void {
 
 // Starts tracing this run and says so. Returns null when tracking is turned off (nothing is
 // printed) or not set up (one line says that nothing is recorded).
-async function startRunTracing(io: CliIo, environment: PlanEnvironment): Promise<RunTracing | null> {
-  if (readTracingSettings(environment.env).kind === 'not-set-up') {
+async function startRunTracing(io: CliIo, decision: TracingDecision, exporter?: SpanExporter): Promise<RunTracing | null> {
+  if (decision.kind === 'not-set-up') {
     io.stdout.write(`${NOT_RECORDED_LINE}\n`);
   }
-  const tracing = await startTracing(environment.env, environment.traceExporter);
+  const tracing = await startTracing(decision, exporter);
   if (tracing !== null) {
     io.stdout.write(`${tracing.startLine}\n`);
   }
@@ -276,7 +277,7 @@ async function runPreviewMode(args: PlanArguments, deck: Deck, settings: PlanSet
     io.stderr.write(`${preview}\n`);
     return EXIT_FAILED;
   }
-  printLines(io.stdout, formatPreview(preview, args.folder, args.noTracking ? ['--no-tracking'] : []));
+  printLines(io.stdout, formatPreview(preview, args.folder));
   return EXIT_OK;
 }
 
@@ -286,9 +287,10 @@ async function runStandInMode(
   settings: PlanSettings,
   io: CliIo,
   environment: PlanEnvironment,
+  tracingDecision: TracingDecision,
 ): Promise<number> {
   const ledger = createUsageLedger();
-  const tracing = await startRunTracing(io, environment);
+  const tracing = await startRunTracing(io, tracingDecision, environment.traceExporter);
   const gateway = tracedGateway(withUsageLedger(createFreeStandInGateway(), ledger), tracing);
 
   let plan: VideoPlan;
@@ -328,6 +330,7 @@ async function runConfirmedMode(
   settings: PlanSettings,
   io: CliIo,
   environment: PlanEnvironment,
+  tracingDecision: TracingDecision,
 ): Promise<number> {
   // environmentRefusal has already checked that the key is set.
   const apiKey = environment.env.ANTHROPIC_API_KEY ?? '';
@@ -360,7 +363,7 @@ async function runConfirmedMode(
   // tracing, when it is on.
   const approved: ApprovedRun = { digest: preview.digest, maxRequests: preview.maxRequests, maxCostUsd: preview.maxCostUsd };
   const ledger = createUsageLedger();
-  const tracing = await startRunTracing(io, environment);
+  const tracing = await startRunTracing(io, tracingDecision, environment.traceExporter);
   const anthropic = createAnthropicGateway({ apiKey, fetch: environment.fetch });
   const guarded = withBudgetGuard(anthropic, { maxRequests: approved.maxRequests, maxCostUsd: approved.maxCostUsd });
   const cached = withReplyCache(guarded, join(args.folder, REPLY_CACHE_FOLDER));
@@ -462,15 +465,17 @@ function listenForInterruptions(guard: BudgetGuardedGateway, onInterrupt: PlanEn
 // ── The command ──────────────────────────────────────────────────────────────
 
 export async function runPlanCommand(argv: string[], io: CliIo, environment: PlanEnvironment): Promise<number> {
+  // An earlier version had this flag. Whoever still passes it wants no tracking, so they are told
+  // where that is chosen now, not only that the arguments are wrong.
+  if (argv.includes('--no-tracking')) {
+    io.stderr.write('--no-tracking is no longer used: turn tracking off for good with: npm run cli -- tracking off\n');
+    return EXIT_USAGE;
+  }
+
   const args = parsePlanArguments(argv);
   if (args === null) {
     io.stderr.write(`Usage: ${PLAN_USAGE_LINE}\n`);
     return EXIT_USAGE;
-  }
-
-  if (args.noTracking) {
-    // The flag means the same as the variable, for this one run.
-    environment = { ...environment, env: { ...environment.env, BRIEFRENDER_TRACKING: 'off' } };
   }
 
   const unpricedModel = firstUnpricedModel(args.models);
@@ -481,7 +486,9 @@ export async function runPlanCommand(argv: string[], io: CliIo, environment: Pla
     return EXIT_USAGE;
   }
 
-  const refusal = environmentRefusal(args, environment.env);
+  // Decided once, so the whole run follows the same choice.
+  const tracingDecision = readTracingSettings(environment.env, await readTrackingChoice(environment.env));
+  const refusal = environmentRefusal(args, environment.env, tracingDecision);
   if (refusal !== null) {
     io.stderr.write(`${refusal}\n`);
     return EXIT_FAILED;
@@ -511,8 +518,8 @@ export async function runPlanCommand(argv: string[], io: CliIo, environment: Pla
   // nothing, and held until everything is written.
   const locked = await withPlanLock(args.folder, () => {
     return mode.kind === 'stand-in'
-      ? runStandInMode(args, deck, settings, io, environment)
-      : runConfirmedMode(args, mode.digest, deck, settings, io, environment);
+      ? runStandInMode(args, deck, settings, io, environment, tracingDecision)
+      : runConfirmedMode(args, mode.digest, deck, settings, io, environment, tracingDecision);
   });
   if (!locked.ok) {
     io.stderr.write(`${locked.issue.message}\n`);
