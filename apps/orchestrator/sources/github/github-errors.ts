@@ -28,7 +28,10 @@ export type GitHubErrorCode =
   | 'too_many_pull_requests'
   | 'too_many_checks'
   | 'checks_incomplete'
-  | 'evidence_too_large';
+  | 'evidence_too_large'
+  | 'ref_not_found'
+  | 'folder_not_found'
+  | 'nothing_explains';
 
 export class GitHubError extends Error {
   readonly code: GitHubErrorCode;
@@ -192,4 +195,32 @@ export function checksIncomplete(commit: string): GitHubError {
 export function evidenceTooLarge(maxChecks: number, maxCharacters: number): GitHubError {
   const limits = `${maxChecks} checks or ${maxCharacters / 1_000_000} MB of text in all`;
   return new GitHubError('evidence_too_large', `The pull requests hold more than ${limits}, the most one file can hold; ask for fewer with --since or --pulls.`);
+}
+
+// --- reading a repository to explain it ----------------------------------------------------
+
+export function refNotFound(repository: RepositoryName): GitHubError {
+  return new GitHubError('ref_not_found', `${fullName(repository)} has no branch, tag or commit with that name that can be read.`);
+}
+
+export function folderNotFound(repository: RepositoryName): GitHubError {
+  return new GitHubError('folder_not_found', `${fullName(repository)} has no folder with that name, or it holds no files.`);
+}
+
+export function nothingExplains(repository: RepositoryName): GitHubError {
+  return new GitHubError('nothing_explains', `Nothing was found in ${fullName(repository)} that says what it is: no README, no description and no comments that explain it.`);
+}
+
+const TOKEN_ADVICE = ', or set GITHUB_TOKEN for a larger allowance';
+
+// The same refusals without the advice about pull requests, which only `collect` can follow.
+export function readingStopped(error: GitHubError, hasToken: boolean): GitHubError {
+  if (error.code === 'allowance_used_up' || error.code === 'allowance_too_small') {
+    const message = `GitHub allows no more requests for now, so the repository could not be read; try again in an hour${hasToken ? '' : TOKEN_ADVICE}.`;
+    return new GitHubError(error.code, message);
+  }
+  if (error.code === 'took_too_long') {
+    return new GitHubError(error.code, 'GitHub took too long to answer, so reading the repository was stopped; try again later.');
+  }
+  return error;
 }

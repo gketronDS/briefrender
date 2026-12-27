@@ -1,0 +1,67 @@
+// The comment at the top of a program, which often says in a few lines what it is for. The
+// program is only read as text.
+import { splitLines } from './markdown-blocks.ts';
+
+export interface LineSpan {
+  text: string;
+  // Counted from 1; both are part of the span.
+  firstLine: number;
+  lastLine: number;
+}
+
+const SKIPPED_FIRST_LINES = /^(?:#!|# -\*-|["']use \w+["'];?$|#\[|#!\[|\/\/go:|\/\/ ?@ts-|\/\* ?eslint)/;
+const LINE_COMMENT = /^\s*(?:\/\/|#(?!\[|include|define|pragma))/;
+const LEGAL_WORDS = /copyright|licen[cs]ed? under|spdx-|all rights reserved/i;
+const FEWEST_WORDS = 5;
+
+function endOfDelimited(lines: string[], start: number, opening: string, closing: string): number {
+  const firstLine = lines[start] ?? '';
+  const afterOpening = firstLine.slice(firstLine.indexOf(opening) + opening.length);
+  if (afterOpening.includes(closing)) {
+    return start + 1;
+  }
+  const end = lines.findIndex((line, index) => index > start && line.includes(closing));
+  return end === -1 ? lines.length : end + 1;
+}
+
+// The line after the comment that starts at `start`, or null when no comment starts there.
+function endOfComment(lines: string[], start: number): number | null {
+  const line = (lines[start] ?? '').trimStart();
+  if (line.startsWith('/*')) {
+    return endOfDelimited(lines, start, '/*', '*/');
+  }
+  for (const quotes of ['"""', "'''"]) {
+    if (line.startsWith(quotes)) {
+      return endOfDelimited(lines, start, quotes, quotes);
+    }
+  }
+  let end = start;
+  while (LINE_COMMENT.test(lines[end] ?? '')) {
+    end += 1;
+  }
+  return end === start ? null : end;
+}
+
+export function readOpeningComment(program: string): LineSpan | null {
+  const lines = splitLines(program);
+  let index = 0;
+  while (index < lines.length) {
+    const line = (lines[index] ?? '').trim();
+    if (line === '' || SKIPPED_FIRST_LINES.test(line)) {
+      index += 1;
+      continue;
+    }
+    const end = endOfComment(lines, index);
+    if (end === null) {
+      return null;
+    }
+    const text = lines.slice(index, end).join('\n');
+    const wordCount = text.match(/[\p{L}\p{N}]+/gu)?.length ?? 0;
+    // A legal notice often stands above the comment that explains.
+    if (!LEGAL_WORDS.test(text) && wordCount >= FEWEST_WORDS) {
+      return { text, firstLine: index + 1, lastLine: end };
+    }
+    index = end;
+  }
+  return null;
+}

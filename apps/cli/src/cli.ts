@@ -25,6 +25,7 @@ import { INSPECT_USAGE_LINE, runInspectCommand } from './inspect-command.ts';
 import { PLAN_USAGE_LINE } from './plan-arguments.ts';
 import { runPlanCommand } from './plan-command.ts';
 import type { PlanEnvironment } from './plan-command.ts';
+import { READ_USAGE_LINE, runReadCommand } from './read-command.ts';
 import { RENDER_USAGE_LINE, runRenderCommand } from './render-command.ts';
 import { SCRIPT_USAGE_LINE, runScriptCommand } from './script-command.ts';
 import { TRACKING_USAGE_LINE, runTrackingCommand } from './tracking-command.ts';
@@ -41,6 +42,7 @@ const DECOMPOSE_USAGE_LINE = 'Usage: npm run cli -- decompose <deck.pptx> --out 
 // In the order a user meets the commands.
 const USAGE_LINES = [
   DECOMPOSE_USAGE_LINE,
+  READ_USAGE_LINE,
   COLLECT_USAGE_LINE,
   DRAFT_USAGE_LINE,
   BRIEF_USAGE_LINE,
@@ -65,7 +67,7 @@ function usageText(): string {
 
 // Used when the caller passes no environment: no key and a fetch that refuses, so a
 // plan run started this way can preview or use the stand-in but never send anything,
-// and `collect` cannot reach GitHub.
+// and `collect` and `read` cannot reach GitHub.
 const NO_NETWORK_ENVIRONMENT: PlanEnvironment = {
   env: {},
   fetch: async () => {
@@ -156,6 +158,8 @@ export async function runCli(argv: string[], io: CliIo, planEnvironment?: PlanEn
       return runBriefCommand(commandArguments, io);
     case 'collect':
       return runCollectCommand(commandArguments, io, environment);
+    case 'read':
+      return runReadCommand(commandArguments, io, environment);
     case 'draft':
       return runDraftCommand(commandArguments, io);
     case 'facts':
