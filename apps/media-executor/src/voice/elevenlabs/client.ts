@@ -20,9 +20,13 @@ export interface SpeechRequest {
 }
 
 // `mayBeBilled` is false only when the service said no before making any sound.
-export type SpeechResult =
+type SpeechAnswer =
   | { status: 'received'; audio: Buffer; timing: CharacterTiming | null }
   | { status: 'failed'; mayBeBilled: boolean; reason: string };
+
+// `reportedCharacterCost` is what the service says the request cost, or null when it said nothing
+// that can be used. Its documentation does not name the unit, so it is not turned into dollars.
+export type SpeechResult = SpeechAnswer & { reportedCharacterCost: number | null };
 
 export interface SpeechClientOptions {
   apiKey: string;
@@ -41,7 +45,7 @@ const TimingSchema = z.object({
 // The times are checked apart: sound without usable times is still worth keeping.
 const ReplySchema = z.object({ audio_base64: z.string().min(1), alignment: z.unknown().optional() });
 
-function failed(mayBeBilled: boolean, reason: string): SpeechResult {
+function failed(mayBeBilled: boolean, reason: string): SpeechAnswer {
   return { status: 'failed', mayBeBilled, reason };
 }
 
@@ -70,6 +74,16 @@ function refusalReason(status: number): string {
   };
   const meaning = meanings[status];
   return `ElevenLabs answered HTTP ${status}${meaning === undefined ? '' : ` (${meaning})`}`;
+}
+
+// From elevenlabs.io/docs/api-reference/introduction, read 2026-12-27.
+const COST_HEADER = 'character-cost';
+// Digits only: no sign, exponent, space or second value.
+const PLAIN_NUMBER = /^\d{1,9}(\.\d{1,6})?$/;
+
+function readReportedCost(headers: Headers): number | null {
+  const text = headers.get(COST_HEADER) ?? '';
+  return PLAIN_NUMBER.test(text) ? Number(text) : null;
 }
 
 // The reply's text, or null when it is larger than allowed; reading stops there.
@@ -102,7 +116,7 @@ function looksLikeMp3(bytes: Buffer): boolean {
   return hasTag || hasFrame;
 }
 
-function readReply(text: string): SpeechResult {
+function readReply(text: string): SpeechAnswer {
   let raw: unknown;
   try {
     raw = JSON.parse(text);
@@ -134,6 +148,9 @@ export function createSpeechClient(options: SpeechClientOptions): SendSpeech {
     const timeout = new AbortController();
     const timer = setTimeout(() => timeout.abort(), timeoutMs);
     const signal = abandon === undefined ? timeout.signal : AbortSignal.any([timeout.signal, abandon]);
+    // Kept also when the rest of the reply never arrives.
+    let reportedCharacterCost: number | null = null;
+    const ended = (answer: SpeechAnswer): SpeechResult => ({ ...answer, reportedCharacterCost });
     try {
       const response = await options.fetch(url, {
         method: 'POST',
@@ -143,22 +160,23 @@ export function createSpeechClient(options: SpeechClientOptions): SendSpeech {
         redirect: 'manual',
         signal,
       });
+      reportedCharacterCost = readReportedCost(response.headers);
       if (response.status !== 200) {
         // The rest of the reply is not wanted; closing it frees the connection.
         await response.body?.cancel();
-        return failed(!wasRefusedBeforeSpeaking(response.status), refusalReason(response.status));
+        return ended(failed(!wasRefusedBeforeSpeaking(response.status), refusalReason(response.status)));
       }
       const text = await readBounded(response);
-      return text === null ? failed(true, 'the reply was too large') : readReply(text);
+      return ended(text === null ? failed(true, 'the reply was too large') : readReply(text));
     } catch {
       // The error's own text is not shown: Node repeats a header it cannot send, key included.
       if (abandon?.aborted === true) {
-        return failed(true, 'the run was interrupted before the reply arrived');
+        return ended(failed(true, 'the run was interrupted before the reply arrived'));
       }
       if (timeout.signal.aborted) {
-        return failed(true, `no reply arrived within ${timeoutMs / 1000} seconds`);
+        return ended(failed(true, `no reply arrived within ${timeoutMs / 1000} seconds`));
       }
-      return failed(true, 'the connection failed or broke off');
+      return ended(failed(true, 'the connection failed or broke off'));
     } finally {
       clearTimeout(timer);
     }
