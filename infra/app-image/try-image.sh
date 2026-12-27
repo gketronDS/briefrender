@@ -8,7 +8,13 @@ set -euo pipefail
 
 image="${1:-briefrender-app:local}"
 videos="$(mktemp -d)"
-trap 'rm -rf "$videos"' EXIT
+# The files belong to the user in the container, so only that user can delete them.
+clean_up() {
+  docker run --rm --user 12345:12345 --network none --volume "$videos:/videos" "$image" \
+    find /videos -mindepth 1 -delete || true
+  rm -rf "$videos"
+}
+trap clean_up EXIT
 # The user in the container is not the one who made this folder.
 chmod 777 "$videos"
 
