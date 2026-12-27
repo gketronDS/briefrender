@@ -420,11 +420,12 @@ export function makeTeleprompter(readScenes: () => TeleprompterScene[]): Telepro
     }
     cancelAnimationFrame(nextFrame);
     backToReady();
+    const lastSceneId = scene?.id ?? '';
     scene = null;
     // The plan may have lost the scene meanwhile, and the button with it.
-    const focusPlace = opener?.isConnected === true ? opener : findElement('status', HTMLElement);
+    const focusPlace = opener?.checkVisibility() === true ? opener : findElement('status', HTMLElement);
     focusPlace.focus();
-    tell((listener) => listener.closed?.());
+    tell((listener) => listener.closed?.(lastSceneId));
   }
 
   onClick(controls.main, pressMain);
@@ -434,8 +435,9 @@ export function makeTeleprompter(readScenes: () => TeleprompterScene[]): Telepro
   onClick(controls.close, askToClose);
   // After what the button itself does, because its own listener comes first.
   dialog.addEventListener('click', giveFocusToMain);
-  // Not on the dialog: a browser that gives a clicked button no focus leaves it on the body.
-  document.addEventListener('keydown', onKey);
+  // Not on the dialog: a browser that gives a clicked button no focus leaves it on the body. And
+  // before every other listener: Escape also closes the inspector, unless it was used up here.
+  document.addEventListener('keydown', onKey, { capture: true });
   dialog.addEventListener('cancel', (event) => {
     event.preventDefault();
     askToClose();

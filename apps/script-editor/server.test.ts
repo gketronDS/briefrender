@@ -133,14 +133,14 @@ test('the page code is served without its types, and loads only files of its own
       pending.push(new URL(imported as string, `${editor.origin}${path}`).pathname);
     }
   }
-  assert.equal(seen.size, 44);
+  assert.equal(seen.size, 50);
 });
 
 test('every style file that the page names is served', async (t) => {
   const editor = await openEditor(t, markerJob);
   const html = (await editor.send('GET', '/')).text;
   const styles = [...html.matchAll(/<link rel="stylesheet" href="([^"]+)">/g)].map(([, address]) => address as string);
-  assert.deepEqual(styles, ['/page/page.css', '/page/player/player.css', '/page/recording/recording.css']);
+  assert.deepEqual(styles, ['/page/page.css', '/page/layout.css', '/page/player/player.css', '/page/recording/recording.css']);
   for (const address of styles) {
     const answer = await editor.send('GET', address);
     assert.equal(answer.status, 200, address);
@@ -227,7 +227,7 @@ test('a save changes the words, times the scene again, and marks the audio', asy
   assert.deepEqual(reply.view.scenes[0].length, { seconds: 5, from: 'plan' });
   // The earlier audio can still be played.
   assert.equal((await editor.send('GET', reply.view.scenes[0].audio.clip.url)).status, 200);
-  assert.deepEqual(reply.notes, ['Scene 1: the audio in voice.json speaks the earlier words; record it again or use “Remake voice” below.']);
+  assert.deepEqual(reply.notes, ['Scene 1: the audio in voice.json speaks the earlier words; record it again or use “Remake voice” under “Narration”.']);
   const plan = await readPlan(folder);
   assert.deepEqual(plan.scenes.map((scene: any) => scene.narration.text).filter((_: string, index: number) => index !== 1), ['One two three four five six seven eight nine ten eleven twelve thirteen.', 'Now with words.']);
   // Unlike the marker job's own moves, these fill the new length.

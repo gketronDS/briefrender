@@ -12,3 +12,13 @@ node_modules/
 apps/web/demo/media/
 
 .scene-batches.sqlite*
+
+# Terraform: downloaded plug-ins, and settings and plans that name a real account.
+.terraform/
+*.tfstate*
+*.tfvars
+*.tfplan
+state.config
+
+# The version that `npm run try` keeps here; see docs/try-on-your-mac.md.
+/trying/

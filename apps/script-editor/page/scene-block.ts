@@ -3,10 +3,11 @@
 // everything around it is built again from each answer of the server.
 import type { AudioView, SceneCheckView, SceneView, SourceLine, SourcesView, SourceView } from '../script-types.ts';
 import { makeElement } from './make-element.ts';
-import { makeTakeList } from './recording/take-list.ts';
+import { makeTakeList, takeListOf } from './recording/take-list.ts';
 import type { TakeActions } from './recording/take-list.ts';
 import type { RecordableScene } from './recording/take-saver.ts';
 import type { TeleprompterScene } from './recording/teleprompter-types.ts';
+import { sceneName } from './scene-times.ts';
 import { makeSlidePicture } from './slide-picture.ts';
 
 // What the buttons of a scene ask of the page.
@@ -18,12 +19,17 @@ export interface SceneBlock {
   id: string;
   // How messages call it, such as 'Scene 2'.
   name(): string;
+  // With the title of its slide.
+  fullName(): string;
   root: HTMLElement;
   typedText(): string;
   hasUnsavedText(): boolean;
   // The scene as the teleprompter needs it, with the words of the text box.
   toPractise(): TeleprompterScene;
   toRecord(): RecordableScene;
+  focusTeleprompterButton(): void;
+  // Whether the plan got other words while there was unsaved text here, so that a save replaces them.
+  hidesOtherWords(): boolean;
   // Tells the block that this text is now in plan.json.
   markSaved(text: string): void;
   // Whether the text box has the focus.
@@ -166,6 +172,21 @@ function lengthText(length: SceneView['length']): string {
   return `In the video: ${seconds(length.seconds)}, ${length.from === 'audio' ? 'set by the audio' : 'as planned'}.`;
 }
 
+// A place whose content is built again only when it would show something else. So sound goes on
+// playing, and a link in it keeps the focus.
+function makeChangingPlace(className: string) {
+  const place = makeElement('div', className);
+  let shown = '';
+  function show(content: unknown, build: () => HTMLElement): void {
+    const contentNow = JSON.stringify(content);
+    if (contentNow !== shown) {
+      place.replaceChildren(build());
+      shown = contentNow;
+    }
+  }
+  return { place, show };
+}
+
 // ── The block ────────────────────────────────────────────────────────────────
 
 export function makeSceneBlock(
@@ -175,7 +196,7 @@ export function makeSceneBlock(
   onType: () => void,
   actions: SceneActions,
 ): SceneBlock {
-  const root = makeElement('article', 'card scene');
+  const root = makeElement('article', 'scene');
   const heading = makeElement('h2');
   const headingName = makeElement('span');
   heading.append(headingName, ' ', makeElement('span', 'quiet', first.shownId));
@@ -195,22 +216,29 @@ export function makeSceneBlock(
   const goneNote = makeElement('p', 'warning');
   goneNote.setAttribute('role', 'status');
 
-  const slidePlace = makeElement('div', 'slide-place');
+  // The classes `for-…` say in which part of the inspector each of these is shown; see layout.css.
+  const slide = makeChangingPlace('for-visual');
   const labelLine = makeElement('div', 'label-line');
   labelLine.append(label, unsavedTag);
-  const wordsPlace = makeElement('div', 'words');
+  const wordsPlace = makeElement('div', 'words for-narration');
   wordsPlace.append(labelLine, goneNote, box, wordCount, length, practiseButton, otherVersion);
   if (!first.canEdit) {
     box.readOnly = true;
     wordsPlace.append(makeElement('p', 'warning', 'These words cannot be changed here, because the id of this scene has a “/” in it.'));
   }
-  const parts = makeElement('div', 'parts');
-  root.append(heading, slidePlace, wordsPlace, parts);
+  const audio = makeChangingPlace('');
+  // A place of its own, so that a new take does not stop the scene's audio while it plays.
+  const takes = makeChangingPlace('');
+  const soundPlace = makeElement('div', 'for-narration');
+  soundPlace.append(audio.place, takes.place);
+  const check = makeChangingPlace('for-narration');
+  const sources = makeChangingPlace('for-visual');
+  root.append(heading, wordsPlace, soundPlace, check.place, slide.place, sources.place);
 
   let sceneNumber = firstNumber;
+  let title = first.title;
   // `idEnd` makes the ids of this block: no two blocks on the page may have the same.
   function showName(name: string, idEnd: string): void {
-    headingName.textContent = name;
     heading.id = `scene-${idEnd}`;
     root.setAttribute('aria-labelledby', heading.id);
     label.textContent = `Words of ${name.toLowerCase()}`;
@@ -221,17 +249,27 @@ export function makeSceneBlock(
     practiseButton.setAttribute('aria-label', `Teleprompter for ${name.toLowerCase()}`);
   }
 
+  let isGone = false;
+  const fullName = () => (isGone ? `Earlier scene ${sceneNumber}` : sceneName(sceneNumber, title));
+  function showHeading(): void {
+    headingName.textContent = fullName();
+  }
+
   function setNumber(newNumber: number): void {
     sceneNumber = newNumber;
+    isGone = false;
     showName(`Scene ${sceneNumber}`, String(sceneNumber));
+    showHeading();
     // Changed in place, so that sound goes on playing.
-    parts.querySelector('.scene-sound')?.setAttribute('aria-label', audioLabel(sceneNumber));
+    audio.place.querySelector('.scene-sound')?.setAttribute('aria-label', audioLabel(sceneNumber));
     goneNote.hidden = true;
     goneNote.textContent = '';
   }
 
   function markGone(): void {
+    isGone = true;
     showName(`Earlier scene ${sceneNumber}`, 'gone');
+    showHeading();
     goneNote.textContent = 'The plan no longer has this scene, so these words cannot be saved. When you leave this text box, what you have changed moves to the top of the page, where you can copy it.';
     goneNote.hidden = false;
   }
@@ -261,10 +299,15 @@ export function makeSceneBlock(
     otherVersion.hidden = false;
   }
 
+  function showTakes(scene: SceneView): void {
+    const list = takeListOf(scene);
+    takes.show(list, () => {
+      const isListOpen = takes.place.querySelector<HTMLDetailsElement>('.take-list')?.open ?? false;
+      return makeTakeList(list, isListOpen, actions);
+    });
+  }
+
   let shownScene = first;
-  // A slide or a player that has not changed is left alone, so that sound goes on playing.
-  let shownSlide = '';
-  let shownParts = '';
   function update(scene: SceneView): void {
     const planText = asTextBoxShowsIt(scene.narration);
     if (!hasUnsavedText()) {
@@ -275,20 +318,14 @@ export function makeSceneBlock(
     savedText = planText;
     shownScene = scene;
     length.textContent = lengthText(scene.length);
+    title = scene.title;
+    showHeading();
 
-    const slideNow = JSON.stringify([scene.slide, scene.slideText, sceneNumber]);
-    if (slideNow !== shownSlide) {
-      slidePlace.replaceChildren(makeSlidePicture(scene.slide, sceneNumber, scene.slideText));
-      shownSlide = slideNow;
-    }
-    const partsNow = JSON.stringify([scene.audio, scene.usesRecording, scene.takes, scene.canRecord, scene.sources, scene.check]);
-    if (partsNow !== shownParts) {
-      const audioPart = makeAudioPart(scene.audio, sceneNumber);
-      const isTakeListOpen = parts.querySelector<HTMLDetailsElement>('.take-list')?.open ?? false;
-      audioPart.append(...makeTakeList(scene, isTakeListOpen, actions));
-      parts.replaceChildren(audioPart, makeSourcesPart(scene.sources), makeCheckPart(scene.check));
-      shownParts = partsNow;
-    }
+    slide.show([scene.slide, scene.slideText, sceneNumber], () => makeSlidePicture(scene.slide, sceneNumber, scene.slideText));
+    audio.show(scene.audio, () => makeAudioPart(scene.audio, sceneNumber));
+    showTakes(scene);
+    check.show(scene.check, () => makeCheckPart(scene.check));
+    sources.show(scene.sources, () => makeSourcesPart(scene.sources));
     showTyped();
   }
 
@@ -301,11 +338,14 @@ export function makeSceneBlock(
   return {
     id: first.id,
     name: () => `Scene ${sceneNumber}`,
+    fullName,
     root,
     typedText: () => box.value,
     hasUnsavedText,
     toPractise: () => ({ id: first.id, name: `Scene ${sceneNumber}`, text: box.value, savedText, plannedSeconds: shownScene.plannedSeconds, wordsPerSecond }),
     toRecord: () => ({ isSaved: !hasUnsavedText(), canRecord: shownScene.canRecord, wordsSha256: shownScene.wordsSha256 }),
+    focusTeleprompterButton: () => practiseButton.focus(),
+    hidesOtherWords: () => !otherVersion.hidden,
     markSaved: (text) => {
       savedText = text;
       showTyped();

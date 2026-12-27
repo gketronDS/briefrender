@@ -50,6 +50,10 @@ export function describeFactSource(source: FactSource): SourceLine[] {
       return [sourceLine('Document', source.name), ...optionalLine('Where', source.locator)];
     case 'statement':
       return [sourceLine('Said by', source.by)];
+    case 'delivery_count': {
+      const states = source.states.map((state) => state.replaceAll('_', ' ')).join(', ');
+      return [sourceLine('Counted in', `the record of ${source.repository}, collected ${source.collected_at}`), sourceLine('Pull requests', `${source.pull_requests.length}: ${states}`)];
+    }
   }
 }
 

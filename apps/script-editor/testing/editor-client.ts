@@ -55,6 +55,11 @@ export async function openEditor(t: TestContext, folder: string, options: Editor
   assert.equal(started.status, 'listening', JSON.stringify(started));
   const { server } = started as Extract<typeof started, { status: 'listening' }>;
   t.after(() => server.close('SIGTERM'));
+  return connectEditor(server, '', () => printed);
+}
+
+// `prefix` stands before the addresses of one video in the web app. `send` leaves it to the test.
+export async function connectEditor(server: ScriptServer, prefix: string, terminal: () => string): Promise<EditorClient> {
   const { origin, port } = new URL(server.address);
 
   function send(method: string, path: string, headers: Record<string, string> = {}, body: string | Buffer = ''): Promise<Answer> {
@@ -70,10 +75,10 @@ export async function openEditor(t: TestContext, folder: string, options: Editor
     });
   }
 
-  const html = (await send('GET', '/')).text;
+  const html = (await send('GET', `${prefix}/`)).text;
   const token = /name="script-token" content="([0-9a-f]{64})"/.exec(html)?.[1] ?? assert.fail(html);
   async function view(): Promise<ScriptView> {
-    const reply = JSON.parse(Buffer.from((await send('GET', '/api/script')).text, 'latin1').toString('utf8')) as ViewReply;
+    const reply = JSON.parse(Buffer.from((await send('GET', `${prefix}/api/script`)).text, 'latin1').toString('utf8')) as ViewReply;
     assert.ok(reply.ok, JSON.stringify(reply));
     return reply.view;
   }
@@ -81,12 +86,12 @@ export async function openEditor(t: TestContext, folder: string, options: Editor
     server,
     origin,
     token,
-    terminal: () => printed,
+    terminal,
     send,
-    change: (path, body) => send('POST', path, { origin, 'x-script-token': token, 'content-type': 'application/json' }, JSON.stringify(body)),
+    change: (path, body) => send('POST', `${prefix}${path}`, { origin, 'x-script-token': token, 'content-type': 'application/json' }, JSON.stringify(body)),
     record: async (sceneId, body, change = {}) => {
       const headers = { origin, 'x-script-token': token, 'content-type': 'audio/webm;codecs=opus', 'x-take-scene': sceneId, 'x-take-plan': (await view()).fingerprint };
-      return send('POST', '/api/take', { ...headers, ...change }, body);
+      return send('POST', `${prefix}/api/take`, { ...headers, ...change }, body);
     },
     view,
   };

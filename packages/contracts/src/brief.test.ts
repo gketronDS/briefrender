@@ -50,6 +50,7 @@ test('every source kind is read, and a wrong field in one is refused', () => {
     { kind: 'file', path: 'src/a.ts', commit: SHA, lines: [3, 9] },
     { kind: 'document', name: 'Plan', locator: 'page 2' },
     { kind: 'statement', by: 'The team lead' },
+    { kind: 'delivery_count', repository: 'example-org/example.repo_1', collected_at: '2026-12-24T07:12:00Z', states: ['in_progress'], pull_requests: [] },
   ];
   for (const source of sources) {
     const brief = validBrief();
@@ -57,6 +58,19 @@ test('every source kind is read, and a wrong field in one is refused', () => {
     assert.equal(parseBrief(brief).status, 'valid', source.kind);
     brief.facts[0] = { id: 'f1', statement: 's', source: { ...source, extra: 1 } };
     assertOneIssue(brief, 'invalid_brief', /facts\.0\.source: unknown field "extra"/);
+  }
+});
+
+test('a counted source names a repository, a time, known states and at most 300 pull requests', () => {
+  const source = { kind: 'delivery_count', repository: 'a/b', collected_at: '2026-12-24T07:12:00Z', states: ['dropped'], pull_requests: [1] };
+  const wrong: [field: string, value: unknown][] = [
+    ['repository', 'b'], ['repository', 'a/b/c'], ['repository', 'a/b\u202e'], ['collected_at', '24 December'], ['states', []], ['states', ['done']],
+    ['pull_requests', [0]], ['pull_requests', Array.from({ length: 301 }, (_, index) => index + 1)],
+  ];
+  for (const [field, value] of wrong) {
+    const brief = validBrief();
+    brief.facts[0] = { id: 'f1', statement: 's', source: { ...source, [field]: value } };
+    assertOneIssue(brief, 'invalid_brief', new RegExp(`facts\\.0\\.source\\.${field}`));
   }
 });
 

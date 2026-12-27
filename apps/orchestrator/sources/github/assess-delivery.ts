@@ -1,23 +1,10 @@
 // What a pull request's recorded state allows anyone to say about it. A pure function of the
 // evidence: the pull request's own title or description never decides the answer.
+import type { DeliveryAssessment } from '../../../../packages/contracts/src/delivery-assessment.ts';
 import type { CheckOutcome, CommitChecks, PullRequestEvidence } from '../../../../packages/contracts/src/repository-evidence.ts';
 import { isFailedOutcome } from './summarize-checks.ts';
 
-export type DeliveryAssessment =
-  | 'delivered_and_checked'
-  // The checks passed on the pull request's own last commit; none settled the merged result.
-  | 'delivered_checked_before_merge'
-  | 'delivered_checks_failing'
-  // Still running, or ended with a result this version does not know.
-  | 'delivered_checks_pending'
-  // GitHub no longer has one of the commits, so its checks could not be read.
-  | 'delivered_checks_unavailable'
-  | 'delivered_unchecked'
-  // Merged into a branch that is not the default one, which does not contain the merge commit.
-  | 'merged_elsewhere'
-  | 'merged_reach_unknown'
-  | 'in_progress'
-  | 'dropped';
+export type { DeliveryAssessment } from '../../../../packages/contracts/src/delivery-assessment.ts';
 
 export interface Delivery {
   assessment: DeliveryAssessment;
@@ -33,7 +20,7 @@ export interface DeliveryContext {
   collectedAt: string;
 }
 
-const MONTHS = [
+export const MONTHS = [
   'January', 'February', 'March', 'April', 'May', 'June',
   'July', 'August', 'September', 'October', 'November', 'December',
 ];
@@ -124,14 +111,17 @@ function describeNothingAtMerge(atMerge: CommitChecks | null): string {
   return nothingRan ? 'none ran on the merged result' : 'none gave a verdict on the merged result';
 }
 
-// For a change that reached the default branch. The order matters: a failure at either commit
-// outweighs everything, then an unfinished check, then checks that could not be read, and only
-// then does a pass count.
+// For a change that reached the default branch. The order matters: a change that was undone is no
+// longer there, whatever its checks said. Then a failure at either commit outweighs the rest,
+// then an unfinished check, then checks that could not be read, and only then does a pass count.
 function assessDelivered(pullRequest: PullRequestEvidence, { collectedAt }: DeliveryContext): Delivery {
   const { merge_commit: atMerge, head_commit: atHead } = pullRequest.checks;
   const merged = `Merged${onDay(pullRequest.merged_at, collectedAt)}`;
   const commits = checkedCommits(pullRequest);
 
+  if (pullRequest.revert?.state === 'reverted') {
+    return { assessment: 'delivered_then_reverted', sentence: `${merged}, then reverted${onDay(pullRequest.revert.committed_at, collectedAt)}.` };
+  }
   const failed = describeProblem(commits, isFailedOutcome, 'did not pass');
   if (failed !== null) {
     return { assessment: 'delivered_checks_failing', sentence: `${merged}, but ${failed}.` };

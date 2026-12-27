@@ -1,5 +1,5 @@
-// The page itself: its HTML, its style, its code and the fonts of slides and captions. All of it is
-// read once when the server starts, under a fixed list of names.
+// The page itself: its HTML, its style, its code and the fonts of slides and captions. Each is read
+// once, under a fixed list of names. Only the HTML differs from one editor to another.
 //
 // The browser cannot run TypeScript, so Node removes the types, as it does for this program's own
 // files. It leaves white space in their place, so a line number in the browser is the one here.
@@ -12,10 +12,10 @@ import { DRAWING_FONT_FOLDER } from '../../packages/render/src/slide/drawing-fon
 import { measuredFaces } from '../../packages/render/src/slide/text-fit.ts';
 
 const PAGE_FOLDER = fileURLToPath(new URL('./page/', import.meta.url));
-const PAGE_SCRIPTS = ['leftover-text.ts', 'main.ts', 'make-element.ts', 'plan-changes.ts', 'press-guard.ts', 'scene-block.ts', 'scene-list.ts', 'server-calls.ts', 'slide-picture.ts', 'voice-panel.ts'];
+const PAGE_SCRIPTS = ['inspector.ts', 'leftover-text.ts', 'main.ts', 'make-element.ts', 'plan-changes.ts', 'press-guard.ts', 'scene-block.ts', 'scene-captions.ts', 'scene-list.ts', 'scene-selection.ts', 'scene-strip.ts', 'scene-times.ts', 'server-calls.ts', 'slide-picture.ts', 'voice-panel.ts', 'workbench.ts'];
 // The teleprompter and its recorder, in a folder of their own.
 const RECORDING_SCRIPTS = ['moving-words.ts', 'reading-lines.ts', 'reading-options.ts', 'reading-pace.ts', 'record-takes.ts', 'recorder-panel.ts', 'take-clock.ts', 'take-flow.ts', 'take-list.ts', 'take-result.ts', 'take-saver.ts', 'take-sentences.ts', 'teleprompter-controls.ts', 'teleprompter-keys.ts', 'teleprompter-notice.ts', 'teleprompter-settings.ts', 'teleprompter.ts', 'voice-recorder.ts'].map((name) => `recording/${name}`);
-const PAGE_STYLES = ['page.css', 'player/player.css', 'recording/recording.css'];
+const PAGE_STYLES = ['page.css', 'layout.css', 'player/player.css', 'recording/recording.css'];
 const PLAYER_SCRIPTS = ['frame-painter.ts', 'newest-answer.ts', 'playback.ts', 'player-clock.ts', 'player-elements.ts', 'player.ts', 'scene-media.ts', 'scene-window.ts', 'slide-canvas.ts', 'sound-start.ts', 'web-sound.ts'];
 // The code that decides what a frame of the video shows. The browser runs it too, under its path in
 // this repository, so that a page file imports it by the same relative path here and there. None of
@@ -29,6 +29,15 @@ const SHARED_SCRIPTS = [
   'packages/render/src/frame-time.ts',
 ];
 const TOKEN_PLACE = '{{token}}';
+const PREFIX_PLACE = '{{prefix}}';
+const ALL_VIDEOS_PLACE = '{{all-videos}}';
+const BACK_PLACE = '{{back}}';
+const ALL_VIDEOS_LINK = '<a class="button" href="/">All projects</a>';
+// The same link for a narrow window, which has no side panel.
+const BACK_LINK = '<a class="button back" href="/" aria-label="All projects">‹</a>';
+// The web app keeps this font. It has the same address there, so there is one copy of it.
+const TITLE_FONT = 'source-serif-4-latin-600-normal.woff2';
+const TITLE_FONT_FOLDER = fileURLToPath(new URL('../web/client/fonts/', import.meta.url));
 
 export interface PageFile {
   contentType: string;
@@ -56,27 +65,40 @@ function withoutTypes(source: string): string {
   }
 }
 
-// By address. `token` is what the page must send back with every change; see request-guard.ts.
-export async function loadPageFiles(token: string): Promise<ReadonlyMap<string, PageFile>> {
-  const files = new Map<string, PageFile>();
+export async function loadScript(path: string): Promise<PageFile> {
+  return { contentType: 'text/javascript; charset=utf-8', content: withoutTypes(await readFile(path, 'utf8')) };
+}
+
+// `token` is what the page must send back with every change; see request-guard.ts. `prefix` is what
+// it puts before the addresses it asks for: '' for the `script` command, which has only one video.
+export async function loadEditorHtml(token: string, prefix: string): Promise<PageFile> {
   const html = await readFile(join(PAGE_FOLDER, 'index.html'), 'utf8');
-  files.set('/', { contentType: 'text/html; charset=utf-8', content: html.replace(TOKEN_PLACE, token) });
+  const content = html
+    .replace(TOKEN_PLACE, token)
+    .replace(PREFIX_PLACE, prefix)
+    .replace(BACK_PLACE, prefix === '' ? '' : BACK_LINK)
+    .replace(ALL_VIDEOS_PLACE, prefix === '' ? '' : ALL_VIDEOS_LINK);
+  return { contentType: 'text/html; charset=utf-8', content };
+}
+
+// By address: everything that is the same for every video.
+export async function loadPageFiles(): Promise<ReadonlyMap<string, PageFile>> {
+  const files = new Map<string, PageFile>();
   for (const name of PAGE_STYLES) {
     files.set(`/page/${name}`, { contentType: 'text/css; charset=utf-8', content: await readFile(join(PAGE_FOLDER, name)) });
   }
   files.set('/page/icon.svg', { contentType: 'image/svg+xml', content: await readFile(join(PAGE_FOLDER, 'icon.svg')) });
   for (const name of [...PAGE_SCRIPTS, ...RECORDING_SCRIPTS, ...PLAYER_SCRIPTS.map((script) => `player/${script}`)]) {
-    const source = await readFile(join(PAGE_FOLDER, name), 'utf8');
-    files.set(`/page/${name}`, { contentType: 'text/javascript; charset=utf-8', content: withoutTypes(source) });
+    files.set(`/page/${name}`, await loadScript(join(PAGE_FOLDER, name)));
   }
   for (const path of SHARED_SCRIPTS) {
-    const source = await readFile(join(REPOSITORY, path), 'utf8');
-    files.set(`/${path}`, { contentType: 'text/javascript; charset=utf-8', content: withoutTypes(source) });
+    files.set(`/${path}`, await loadScript(join(REPOSITORY, path)));
   }
   const fontFiles = [basename(CAPTION_FONT_PATH), ...measuredFaces().map((face) => face.fileName)];
   for (const fileName of fontFiles) {
     const contentType = fileName.endsWith('.otf') ? 'font/otf' : 'font/ttf';
     files.set(fontAddress(fileName), { contentType, content: await readFile(join(DRAWING_FONT_FOLDER, fileName)) });
   }
+  files.set(`/app/fonts/${TITLE_FONT}`, { contentType: 'font/woff2', content: await readFile(join(TITLE_FONT_FOLDER, TITLE_FONT)) });
   return files;
 }

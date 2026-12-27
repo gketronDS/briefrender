@@ -1,6 +1,6 @@
 # Edit the script in a browser
 
-The script editor is one page about one job folder. It shows each scene with its slide, its words, what the words cite, its audio and its fact check. You change the words there instead of writing an ops file by hand.
+The script editor is one page about one job folder. It plays the video and shows its scenes; for each one you can open its words, its slide with what the words cite, its audio, its fact check and its captions. You change the words there instead of writing an ops file by hand.
 
 ```
 npm run cli -- script <folder> [--port <n>]
@@ -10,9 +10,23 @@ The folder must hold `deck.json` and `plan.json`; see [Plan a video](../README.m
 
 It costs nothing to open, edit, save and check. Only one button spends money, and it names the amount.
 
+## The page
+
+- **The header** has the name of the video, a line that says how the last thing went, "Check" and "Save".
+- **The video** with its slider, "Play", the place and the length.
+- **The tools** "Visual", "Narration" and "Captions" open one part of the selected scene in the inspector, at the right. "×", Escape or the same tool closes it.
+- **The scenes**, one card each, with the title of its slide and the time at which it starts. A deck that you uploaded does not say which text is a slide's title: the page takes the first line of its first text.
+- What the player has to say about the sound, and the result of the last check, stand below the scenes.
+
+One scene is selected: its card has a dark line and a red dot. Press a card to select its scene; the video goes to its start. While the inspector is closed, the selection follows the video. While it is open the selection stays, so nothing changes under your hands, and the card of the scene in the picture says "On screen". Close the inspector and the selection is where the video is.
+
+You can change several scenes before you save. Each card with changes says "Not saved", and Save saves them all. When something else changed the plan meanwhile, a card says "Changed elsewhere" where a save would replace those other words with yours.
+
+In a narrow window, such as a phone's, the inspector is a sheet from below that leaves the picture in sight, and there is no side panel.
+
 ## The video
 
-At the top of the page you can play the whole video, with its camera moves, captions and sound. No video file is made for this: the page draws every frame itself from the plan, the slides and the audio. So you can watch at once, also just after a save.
+You can play the whole video, with its camera moves, captions and sound. No video file is made for this: the page draws every frame itself from the plan, the slides and the audio. So you can watch at once, also just after a save.
 
 Press Play. "Previous scene" and "Next scene" jump to the start of a scene. The slider goes to any frame; with the keyboard, an arrow key moves it by one frame. When a scene is not loaded yet, it says "Loading…" and goes on by itself.
 
@@ -43,17 +57,26 @@ When `render` would refuse the video for another reason, such as a slide that wa
 
 ## What a scene shows
 
+Under "Visual":
+
 - **The slide.** For a deck, its picture. For a [brief](brief-to-deck.md), a drawing made of the same instructions and fonts as the video. It is the whole slide: without camera moves, captions or watermark.
-- **The words**, in a text box, with the number of words and about how long they take to speak. Below that is the scene's length in the video, which the audio sets when there is audio that fits.
-- **Audio.** "Matches the words" (a voice was given these words), "Silent" (silence, timed for these words), "Your recording" (the editor cannot hear what it says), "Out of date" (made for earlier words), "No audio", or "Cannot be used" with the reason. When there is a file, you can play it. The takes of the scene are listed there too; see [Record your voice](#record-your-voice).
 - **Sources.** The evidence the words cite, and for a brief the facts behind it with their sources. An address is a link only when it starts with `http://` or `https://`.
+
+Under "Narration":
+
+- **The words**, in a text box, with the number of words and about how long they take to speak. Below that is the scene's length in the video, which the audio sets when there is audio that fits.
+- **Audio.** "Matches the words" (a voice was given these words), "Silent" (silence, timed for these words), "Your recording" (the editor cannot hear what it says), "Out of date" (made for earlier words), "No audio", or "Cannot be used" with the reason. When there is a file, you can play it; it stops when you go to another scene or part. The takes of the scene are listed there too; see [Record your voice](#record-your-voice).
+- **"Teleprompter"**, to practise the words or to record them; see [below](#practise-with-the-teleprompter).
 - **Fact check.** What the check found for this scene, and what it did not compare.
+- **"Make voice"**, for the whole video; see [below](#make-or-remake-voice).
+
+Under "Captions": the lines that the player shows during the scene, with their times in the video, and what could not be shown as written. They are made from the saved words.
 
 ## Save
 
 Save writes every changed scene in one edit: all of them, or none. It does what `edit --reassemble` does (see [Edit a plan](editing-a-plan.md)), so lengths and camera moves are worked out again and `edit`'s notes are shown.
 
-The words keep their citations. The editor cannot tell whether a citation still backs what you wrote; look at the sources next to the text. To change citations, use `edit`.
+The words keep their citations. The editor cannot tell whether a citation still backs what you wrote; look at the sources under "Visual". To change citations, use `edit`.
 
 If `plan.json` was changed after the page read it, nothing is saved and your text stays on the page. "Load the current plan and keep my text" shows the new plan. Where the plan has other words for a scene you were changing, you see both; the next save replaces the plan's words with yours.
 
@@ -65,6 +88,8 @@ Check runs the `check` command on the saved words and writes the result into `pl
 
 ## Make or remake voice
 
+"Make voice" is under "Narration", but it is for the whole video, not only for the selected scene.
+
 For ElevenLabs, give the voice id and the model.
 
 1. "Show scenes and cost" sends nothing. It shows each scene that would be sent, its characters, the highest cost, and a warning for a scene that may have been billed before.
@@ -74,20 +99,20 @@ Only scenes without audio for these words, voice and model are sent. A scene wit
 
 The key comes from the environment of the terminal, in `ELEVENLABS_API_KEY`. The page never sees it and never asks for it. Without a key you can still see the cost, but there is no button to send.
 
-"Silence" and, on a Mac, "The voice of this Mac" are free. They replace the audio of **every** scene in `voice.json`, also ElevenLabs audio and your own recordings. The earlier files stay in the folder. To go back to a recording made here, press "Use this take" in the scene's Audio part. To go back to ElevenLabs audio, choose the same voice and model again: what was paid for is found and not sent.
+"Silence" and, on a Mac, "The voice of this Mac" are free. They replace the audio of **every** scene in `voice.json`, also ElevenLabs audio and your own recordings. The earlier files stay in the folder. To go back to a recording made here, press "Use this take" under "Narration". To go back to ElevenLabs audio, choose the same voice and model again: what was paid for is found and not sent.
 
-A run goes on when you close the page. Open the page again to see how it ended; the terminal shows it too.
+A run goes on when you close the page. Open the page again: the line in the header says whether it finished, and "Remake voice" shows the rest. The terminal shows it too.
 
 ## Practise with the teleprompter
 
-"Teleprompter" below the words of a scene opens them in large letters over the whole window. The line to read is near the top, close to the camera, between two arrows. "Start" counts down from 3; then the words move up at reading speed. The teleprompter shows what is in the text box, saved or not. While "Practise" is chosen it uses no microphone and records nothing. A scene without words has nothing to practise, so its button is off.
+"Teleprompter", under "Narration" below the words of a scene, opens them in large letters over the whole window. The line to read is near the top, close to the camera, between two arrows. "Start" counts down from 3; then the words move up at reading speed. The teleprompter shows what is in the text box, saved or not. While "Practise" is chosen it uses no microphone and records nothing. A scene without words has nothing to practise, so its button is off.
 
 | Key | Button | What it does |
 | --- | --- | --- |
 | Space | Start, Pause, Go on | Starts, pauses, goes on. During the countdown it cancels. |
 | ↑ and ↓ | + and − at the speed | 5 words a minute faster or slower, also while the words move |
 | ← and → | Earlier, Later | The scene before or after; scenes without words are passed over |
-| Esc | Close | Back to the page |
+| Esc | Close | Back to the page, which then shows the scene you read last |
 
 A button or slider that has the focus keeps the keys it uses itself: Space presses the button, and the arrows move the slider. After a click on a button with the mouse or a finger, the focus goes to the main button (Start, Pause, Go on), so Space then pauses or goes on and does not press the clicked button again.
 
@@ -108,7 +133,7 @@ Choose "Record my voice" in the teleprompter. Only then does the browser ask for
 2. After the last word the recording goes on, so that you can finish speaking. "Done" ends it, and then Space does too. It goes on for a quarter of a second after that, so that the last syllable is not cut off. The clock and "You took" count neither of these two moments.
 3. The take is saved and becomes the audio of the scene. You can listen to it, record again or go to the next scene. With "Go on to the next scene by itself", the next countdown begins only when the take is saved and used.
 
-**Every take is kept**, in `voice/takes/`. The Audio part of the scene lists them: play one, or press "Use this take". For a take made for earlier words the button says so. "Stop using my recording" takes the recording off the scene, and the take stays. The file `voice/<scene id>.wav` is the used take; see [Takes](voice.md#takes).
+**Every take is kept**, in `voice/takes/`. They are listed under "Narration", with the scene's audio: play one, or press "Use this take". For a take made for earlier words the button says so. "Stop using my recording" takes the recording off the scene, and the take stays. The file `voice/<scene id>.wav` is the used take; see [Takes](voice.md#takes).
 
 **A take you did not end yourself is saved, but not used**: when you close the teleprompter or go to another scene in the middle, when the microphone is unplugged, or at the longest time. The same goes for a take in which no sound, or hardly any, arrived, and for one that the browser did not finish. "Go on to the next scene by itself" stops there. The scene keeps the audio it had, and "Use this take" is there. Less than half a second is not kept. When you go to another tab, the recording pauses.
 
@@ -145,21 +170,26 @@ The player is in `page/player/`. `player-view.ts` answers `/api/player` with the
 
 The browser runs `frame-at.ts`, `camera.ts` and `frame-pixels.ts` from `packages/render/src` itself. So a change there changes the video and the player together. None of these files may import zod or a module of Node; a test follows the imports of every file that is served. What is drawn on a frame is a list of layers in `frame-painter.ts`; FFmpeg's list is in `ffmpeg/lower.ts`. A new layer belongs in both.
 
+The layout is in `page/layout.css`. `page/workbench.ts` joins the strip, the tools, the inspector and the scene blocks. `scene-selection.ts` alone decides which scene is selected, without the browser. The block of every scene stays on the page, and the ones that are not selected are hidden: that is where unsaved text lives. In the same way every part of the inspector stays on the page; the classes `for-visual`, `for-narration`, `for-captions` and `for-voice` say when it is shown. The page's title font is a file of the web app (`apps/web/client/fonts`), served for the `script` command too.
+
 The rest of the code is in `apps/script-editor`: `server.ts` joins the parts, `request-guard.ts` decides which requests are answered, `job-id.ts` tells a page of one job folder from a page of another, `plan-actions.ts` and `voice-actions.ts` call the code of the `edit`, `check` and `voice` commands, `take-actions.ts` saves and uses takes, `page-sentences.ts` puts the sentences of those commands in the words of the page, and `page/` is what the browser runs. There is no build step. Node removes the types from `page/*.ts` when the server starts, with `stripTypeScriptTypes`, which Node still calls experimental; `page-files.ts` is the only place that uses it.
 
-`npm run test:pipeline` tests the server and a few small parts of the page: which presses of the send button count (`page/press-guard.ts`), how a changed plan is described (`page/plan-changes.ts`), and the arithmetic, the keys and the remembered settings of the teleprompter (`reading-pace.ts`, `reading-lines.ts`, `teleprompter-keys.ts` and `teleprompter-settings.ts` in `page/recording/`), and the states, the time and the sentences of a recording (`take-flow.ts`, `take-clock.ts` and `take-sentences.ts` there), and the player except for its sound, its loading and its buttons. The rest of the page has no automatic test. After a change in `page/`, open it and try:
+`npm run test:pipeline` tests the server and some parts of the page: which scene is selected (`page/scene-selection.ts`), start times, the captions of a scene, which presses of the send button count (`page/press-guard.ts`), how a changed plan is described (`page/plan-changes.ts`), the arithmetic, the keys and the remembered settings of the teleprompter (`reading-pace.ts`, `reading-lines.ts`, `teleprompter-keys.ts` and `teleprompter-settings.ts` in `page/recording/`), the states, the time and the sentences of a recording (`take-flow.ts`, `take-clock.ts` and `take-sentences.ts` there), and the player except for its sound, its loading and its buttons. The rest of the page has no automatic test. After a change in `page/`, open it and try:
 
+- a press on a card, and playing across scenes, with the inspector open and closed; Escape;
+- unsaved text in three scenes, saved together;
+- a voice preview left with "Back to the narration" and opened again: a double tap must not send;
 - saving, a conflict, a check and a voice preview;
 - the send button with a double tap at phone width, a press begun before it turns on and held for 2 seconds, and Enter kept down;
 - changing the voice id while the cost is on its way;
 - the player with a brief and with a picture deck, with real sound: play to the end, jump while it plays, press Play and Pause quickly, hide the tab for a while, and compare a frame with the same frame of `video.mp4`;
 - a save and a voice run while the player plays, and its buttons during the voice run;
 - the player with audio for only some scenes, with `/api/player` blocked in the browser's tools, and with a clip blocked and then allowed again;
-- the player at phone width, with the keyboard alone, and in a dark page;
-- typing in a scene while another program removes a scene from `plan.json` during a voice run;
-- the teleprompter with keys only and with clicks only: start, pause, another speed while the words move, "Done", the end, the next scene by itself, and Esc, after which the focus is on the button that opened it;
+- the player at phone width, and with the keyboard alone;
+- typing in a scene while another program removes a scene from `plan.json` during a voice run, and then a slow press on a card;
+- the teleprompter with keys only and with clicks only: start, pause, another speed while the words move, "Done", the end, the next scene by itself, and Esc, after which the page shows the scene that was read last, with the focus on its “Teleprompter” button;
 - moving the words with a wheel, a mouse and a finger while they move, and a finger that rests on them: they wait, and go on from there;
-- the teleprompter at 360 px and 1440 px width, light and dark, with a phone on its side, and with reduced motion;
+- the teleprompter at 360 px and 1440 px width, with a phone on its side, and with reduced motion;
 - opening the teleprompter during a save or a voice run: its buttons stay on, and its clock shows the new length afterwards;
 - a click on “+” or “Throw it away”, then Space: the first pauses, the second throws nothing away;
 - in Safari: a click on a button of the teleprompter, then Space and the arrows;
