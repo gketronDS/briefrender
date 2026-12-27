@@ -19,6 +19,21 @@ export function findElement<ElementType extends HTMLElement>(id: string, type: n
   return element;
 }
 
+// A line that starts with two spaces belongs under the line before it, as in the commands' output.
 export function showLines(list: HTMLElement, lines: string[]): void {
-  list.replaceChildren(...lines.map((line) => makeElement('li', '', line)));
+  list.replaceChildren();
+  let innerList: HTMLElement | null = null;
+  for (const line of lines) {
+    const item = makeElement('li', '', line.trim());
+    if (!line.startsWith('  ') || list.lastElementChild === null) {
+      list.append(item);
+      innerList = null;
+      continue;
+    }
+    if (innerList === null) {
+      innerList = makeElement('ul');
+      list.lastElementChild.append(innerList);
+    }
+    innerList.append(item);
+  }
 }

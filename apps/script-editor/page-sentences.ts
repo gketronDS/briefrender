@@ -18,8 +18,9 @@ const QUOTED = '"(?:[^"\\\\]|\\\\.)*"';
 const SCENE_LIST = new RegExp(`([Ss])cene (${QUOTED}(?:, ${QUOTED})*)`, 'g');
 const LIST_ROW = new RegExp(`^  (${QUOTED})  `);
 
-function joined(numbers: number[]): string {
-  return numbers.length === 1 ? String(numbers[0]) : `${numbers.slice(0, -1).join(', ')} and ${numbers.at(-1)}`;
+// Without the first letter, which is a capital at the start of a sentence.
+function afterTheS(numbers: number[]): string {
+  return numbers.length === 1 ? `cene ${numbers[0]}` : `cenes ${numbers.slice(0, -1).join(', ')} and ${numbers.at(-1)}`;
 }
 
 export function sentencesForPage(sceneIds: string[]): (line: string) => string {
@@ -39,7 +40,7 @@ export function sentencesForPage(sceneIds: string[]): (line: string) => string {
 
   function sceneListForPage(whole: string, letter: string, list: string): string {
     const found = numbersOf(list.match(new RegExp(QUOTED, 'g')) ?? []);
-    return found === null ? whole : `${letter}cene${found.length === 1 ? '' : 's'} ${joined(found)}`;
+    return found === null ? whole : `${letter}${afterTheS(found)}`;
   }
 
   return (line) => {
@@ -48,7 +49,7 @@ export function sentencesForPage(sceneIds: string[]): (line: string) => string {
       .replace(LIST_ROW, (whole, id: string) => (numbers.has(id) ? `  Scene ${numbers.get(id)}: ` : whole))
       .replace(/\(([^()]+)\)/g, (whole, list: string) => {
         const found = numbersOf(list.split(', '));
-        return found === null ? whole : `(${found.join(', ')})`;
+        return found === null ? whole : `(s${afterTheS(found)})`;
       })
       .replace(/^Op \d+: /, '');
     return PAGE_ADVICE.reduce((text, [commandSays, pageSays]) => text.replace(commandSays, pageSays), withNumbers);

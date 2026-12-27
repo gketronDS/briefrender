@@ -7,6 +7,8 @@ import { makeSlidePicture } from './slide-picture.ts';
 
 export interface SceneBlock {
   id: string;
+  // How messages call it, such as 'Scene 2'.
+  name: string;
   root: HTMLElement;
   typedText(): string;
   hasUnsavedText(): boolean;
@@ -171,6 +173,10 @@ export function makeSceneBlock(first: SceneView, sceneNumber: number, wordsPerSe
   labelLine.append(label, unsavedTag);
   const wordsPlace = makeElement('div', 'words');
   wordsPlace.append(labelLine, box, wordCount, length, otherVersion);
+  if (!first.canEdit) {
+    box.readOnly = true;
+    wordsPlace.append(makeElement('p', 'warning', 'These words cannot be changed here, because the id of this scene has a “/” in it.'));
+  }
   const parts = makeElement('div', 'parts');
   root.append(heading, slidePlace, wordsPlace, parts);
 
@@ -231,6 +237,7 @@ export function makeSceneBlock(first: SceneView, sceneNumber: number, wordsPerSe
   update(first);
   return {
     id: first.id,
+    name: `Scene ${sceneNumber}`,
     root,
     typedText: () => box.value,
     hasUnsavedText,

@@ -10,7 +10,7 @@ test('a scene is called by its number, as on the page', () => {
   assert.equal(forPage('Warning: scene "a\\"b" was sent before.'), 'Warning: scene 3 was sent before.');
   assert.equal(forPage('Scene "scn_01", "scn_02" may have cost up to $1 more.'), 'Scenes 1 and 2 may have cost up to $1 more.');
   assert.equal(forPage('  "scn_02"  41 characters'), '  Scene 2: 41 characters');
-  assert.equal(forPage('Not compared: 2 of 3 scenes (scn_01, scn_02).'), 'Not compared: 2 of 3 scenes (1, 2).');
+  assert.equal(forPage('Not compared: 2 of 3 scenes (scn_01, scn_02).'), 'Not compared: 2 of 3 scenes (scenes 1 and 2).');
 });
 
 test('what is not the id of a scene stays as it is', () => {
