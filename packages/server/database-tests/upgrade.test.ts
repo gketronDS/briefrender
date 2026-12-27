@@ -7,6 +7,7 @@ import { migrate, readMigrations, schemaState } from '../src/db/migrate.ts';
 import { LOCAL_PRINCIPAL } from '../src/ports.ts';
 import { createProject } from '../src/projects/create-project.ts';
 import { getOriginal } from '../src/projects/get-original.ts';
+import { keepPaidClips } from '../src/projects/keep-paid-clips.ts';
 import { openProject } from '../src/projects/open-project.ts';
 import { recordVoiceTrack } from '../src/projects/record-voice-track.ts';
 import { insertProject } from '../src/testing/saved-rows.ts';
@@ -60,6 +61,8 @@ test('projects from before the voice tables stay as they were, and can be given 
   for (const place of [{ projectId, versionId }, { projectId: oldest, versionId: opened.project.version.versionId }]) {
     const outcome = await recordVoiceTrack(services, LOCAL_PRINCIPAL, { ...place, prepared: ann, replaces: null });
     assert.ok(outcome.status === 'committed' && outcome.value.number === 1, JSON.stringify(outcome));
+    const kept = await keepPaidClips(services, LOCAL_PRINCIPAL, { projectId: place.projectId, files: ann.files });
+    assert.ok(kept.status === 'committed' && kept.value.added === 2, JSON.stringify(kept));
     const withVoice = await openProject(services, LOCAL_PRINCIPAL, { projectId: place.projectId });
     assert.ok(withVoice.status === 'opened');
     assert.equal(withVoice.project.voice?.voiceText, ann.voiceText);

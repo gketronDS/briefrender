@@ -10,6 +10,7 @@ import { applyEdit } from '../src/projects/apply-edit.ts';
 import type { EditPlan } from '../src/projects/apply-edit.ts';
 import { createProject } from '../src/projects/create-project.ts';
 import { keepOriginal } from '../src/projects/keep-original.ts';
+import { keepPaidClips } from '../src/projects/keep-paid-clips.ts';
 import type { OriginalFile } from '../src/projects/original-file.ts';
 import type { PreparedVersion } from '../src/projects/prepare-version.ts';
 import type { PreparedVoice } from '../src/projects/prepare-voice.ts';
@@ -59,8 +60,9 @@ const OPERATIONS: Record<string, (services: ProjectServices) => Promise<Mutation
   keepOriginal: (services) => keepOriginal(services, LOCAL_PRINCIPAL, { projectId: version.projectId, original }),
   recordVoiceTrack: (services) => recordVoiceTrack(services, LOCAL_PRINCIPAL, {
     projectId: version.projectId, versionId: version.versionId, prepared: voice, replaces: null }),
+  keepPaidClips: (services) => keepPaidClips(services, LOCAL_PRINCIPAL, { projectId: version.projectId, files: voice.files }),
 };
-const rows = () => countRows(testDatabase.database, ['project_versions', 'project_originals', 'voice_tracks', 'voice_files', 'decks', 'objects', 'mutation_receipts']);
+const rows = () => countRows(testDatabase.database, ['project_versions', 'project_originals', 'voice_tracks', 'voice_files', 'paid_clips', 'decks', 'objects', 'mutation_receipts']);
 const withDatabase = (changes: Partial<Database>): ProjectServices => ({ ...sample.services, database: { ...testDatabase.database, ...changes } });
 
 const savesThenGoesSilent: Database['write'] = async (work) => {
@@ -93,7 +95,7 @@ for (const [name, run] of Object.entries(OPERATIONS)) {
   });
 }
 
-for (const name of ['saveVersion', 'keepOriginal', 'recordVoiceTrack']) {
+for (const name of ['saveVersion', 'keepOriginal', 'recordVoiceTrack', 'keepPaidClips']) {
   test(`${name}: a failed upload leaves no row`, async () => {
     const before = await rows();
     const failing = { ...sample.services.objects, putFile: async () => { throw new Error('disk full'); } };

@@ -9,6 +9,7 @@ import { openPgDatabase } from '../src/db/pg-database.ts';
 import type { MutationOutcome } from '../src/db/run-mutation.ts';
 import { LOCAL_PRINCIPAL } from '../src/ports.ts';
 import { createProject } from '../src/projects/create-project.ts';
+import { keepPaidClips } from '../src/projects/keep-paid-clips.ts';
 import { openProject } from '../src/projects/open-project.ts';
 import type { OpenedProject } from '../src/projects/open-project.ts';
 import type { PreparedVersion } from '../src/projects/prepare-version.ts';
@@ -201,6 +202,23 @@ for (const isolation of ['project_lock', 'serializable'] as const) {
     assert.deepEqual(outcomes.map(summaryOf), ['committed', 'committed']);
     const project = await open();
     assert.deepEqual([project.headVersion, project.voice?.number], [2, 1]);
+  });
+
+  history('two folders keep another file under one name at the same moment: both files are kept', async (services) => {
+    const together = { ...services, database: releasedTogether(services.database, 3) };
+    const path = 'voice/elevenlabs/s1-0a.mp3';
+    const mine = await writeLocalFile(sample.folder, path, randomUUID(), 'audio/mpeg');
+    // Its own folder, so that both files are there to be stored.
+    const theirs = await writeLocalFile(`${sample.folder}/theirs`, path, randomUUID(), 'audio/mpeg');
+    const outcomes = await Promise.all([mine, theirs, theirs].map((file) => (
+      keepPaidClips(together, LOCAL_PRINCIPAL, { projectId: first.projectId, files: [file] }))));
+    assert.deepEqual(outcomes.map(summaryOf), ['committed', 'committed', 'committed']);
+    const kept = await testDatabase.database.readSnapshot((sql) => sql.query<{ number: number; sha256: string }>(
+      'SELECT number, object_sha256 AS sha256 FROM paid_clips WHERE project_id = $1 ORDER BY number', [first.projectId]));
+    const hashes = kept.map((row) => row.sha256);
+    assert.deepEqual([kept.map((row) => row.number), new Set(hashes)], [kept.map((_, index) => index + 1), new Set([mine.sha256, theirs.sha256])]);
+    assert.ok(hashes.every((hash, index) => hash !== hashes[index + 1]), 'the newest file was kept again');
+    assert.equal((await open()).paidClips[0].object.sha256, hashes.at(-1));
   });
 
   history('a reader never sees half a save', async (services) => {
