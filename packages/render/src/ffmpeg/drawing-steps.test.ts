@@ -31,16 +31,16 @@ test('a drawn scene is made of filters, not of an input', () => {
     'drawbox=x=64:y=360:w=128:h=180:color=0xf2a33a:t=fill,' +
     String.raw`drawtext=fontfile=${font}:textfile=\'/t/scene-01-001.txt\':expansion=none:fontsize=72:fontcolor=0xffffff:x=64:y=216:y_align=baseline,` +
     String.raw`drawtext=fontfile=${font}:textfile=\'/t/scene-01-002.txt\':expansion=none:fontsize=36:fontcolor=0xffffff:x=640-text_w/2:y=324:y_align=baseline,` +
-    'setsar=1,format=yuv420p,split=2[c0_0][c0_1];';
+    'setsar=1,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=';
   assert.equal(graph.slice(0, expectedStart.length), expectedStart);
   assert.ok(graph.includes(';[0:v]scale='), 'the picture of the second scene is the first input');
 });
 
 test('the inputs are the scene pictures, then the logo once, however many scenes show it', () => {
   const manifest = threeScenes();
-  assert.deepEqual(inputPictures(manifest), [
-    { path: 'assets/b.png', place: 'scene scn_02' },
-    { path: 'assets/logo.png', place: 'the logo' },
+  assert.deepEqual(inputPictures(manifest).map(({ path, place, madeBy }) => ({ path, place, madeBy })), [
+    { path: 'assets/b.png', place: 'scene scn_02', madeBy: 'decompose' },
+    { path: 'assets/logo.png', place: 'the logo', madeBy: 'brief' },
   ]);
   const plan = lowerManifest(manifest, SIZE);
   assert.deepEqual(plan.picturePaths, ['assets/b.png', 'assets/logo.png']);

@@ -71,6 +71,24 @@ export async function decodeGrayFrames(videoPath: string, width: number, height:
   }
 }
 
+// A picture of one colour ('0xRRGGBB'), written as an ordinary RGB PNG.
+export async function writeColourPicture(path: string, width: number, height: number, colour: string): Promise<void> {
+  await runFfmpeg(['-y', '-f', 'lavfi', '-i', `color=${colour}:s=${width}x${height},format=rgb24`, '-frames:v', '1', `file:${path}`]);
+}
+
+// One frame as 8-bit RGB, converted with the HD rule (bt709), as a player does for a file tagged so.
+export async function decodeRgbFrame(videoPath: string, frameNumber: number): Promise<Uint8Array> {
+  const workDir = await mkdtemp(join(tmpdir(), 'briefrender-frames-'));
+  try {
+    const rawPath = join(workDir, 'frame.rgb');
+    const filters = `select='eq(n,${frameNumber})',scale=in_color_matrix=bt709:in_range=tv,format=gbrp,format=rgb24`;
+    await runFfmpeg(['-i', `file:${videoPath}`, '-vf', filters, '-frames:v', '1', '-f', 'rawvideo', `file:${rawPath}`]);
+    return new Uint8Array(await readFile(rawPath));
+  } finally {
+    await rm(workDir, { recursive: true, force: true });
+  }
+}
+
 interface Edges {
   left: number;
   right: number;

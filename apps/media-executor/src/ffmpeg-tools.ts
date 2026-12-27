@@ -26,10 +26,13 @@ export type ExportFailureCode =
   | 'font_mismatch'
   | 'picture_missing'
   | 'picture_outside_job_folder'
+  | 'picture_changed'
   | 'work_folder_failed'
   | 'ffmpeg_version_unreadable'
+  | 'ffmpeg_too_old'
   | 'ffmpeg_failed'
   | 'ffmpeg_timed_out'
+  | 'interrupted'
   | 'output_check_failed'
   | 'export_write_failed';
 
@@ -65,6 +68,8 @@ export function ffmpegRunFailure(run: Exclude<ProgramRun, { outcome: 'finished' 
       return exportFailure('ffmpeg_missing', FFMPEG_MISSING);
     case 'timed_out':
       return exportFailure('ffmpeg_timed_out', `FFmpeg did not finish within ${run.timeoutMs / 1000} seconds and was stopped.`);
+    case 'interrupted':
+      return exportFailure('interrupted', 'The export was interrupted.');
     case 'exited':
       return exportFailure('ffmpeg_failed', `FFmpeg stopped with exit code ${run.exitCode}: ${lastErrorLine(run.stderr)}.`);
     case 'signalled':
@@ -82,6 +87,20 @@ function parseBuild(versionOutput: string): FfmpegBuild {
   return { version: versionMatch?.[1] ?? 'unknown', configuration: configurationMatch?.[1]?.trim() ?? '' };
 }
 
+// The filters are used as FFmpeg 6.1 has them. Gives '<major>.<minor>' for a release before 6.1,
+// and null for a later one or a version with no release number (a build from git; see
+// graphFileOptionFor).
+export function tooOldRelease(version: string): string | null {
+  const match = /^n?(\d+)\.(\d+)/.exec(version);
+  if (match === null) {
+    return null;
+  }
+  const major = Number(match[1]);
+  const minor = Number(match[2]);
+  const isTooOld = major < 6 || (major === 6 && minor < 1);
+  return isTooOld ? `${major}.${minor}` : null;
+}
+
 // `ffmpeg -filters` lists one filter a line: ' T.C perspective  V->V  Change the video perspective.'
 function listedFilterNames(filtersOutput: string): Set<string> {
   const names = new Set<string>();
@@ -94,23 +113,27 @@ function listedFilterNames(filtersOutput: string): Set<string> {
   return names;
 }
 
-async function runFfmpegCheck(tools: FfmpegTools, args: string[]): Promise<{ output: string } | ExportFailure> {
-  const run = await runNativeProgram(tools.ffmpeg, args, { timeoutMs: TOOL_CHECK_TIMEOUT_MS });
+async function runFfmpegCheck(tools: FfmpegTools, args: string[], signal: AbortSignal | undefined): Promise<{ output: string } | ExportFailure> {
+  const run = await runNativeProgram(tools.ffmpeg, args, { timeoutMs: TOOL_CHECK_TIMEOUT_MS, signal });
   if (run.outcome !== 'finished') {
     return ffmpegRunFailure(run);
   }
   return { output: run.stdout };
 }
 
-// In this order: ffmpeg -version, the encoder, the filters, then ffprobe -version.
-export async function checkFfmpeg(tools: FfmpegTools, encoder: string): Promise<{ status: 'ready'; build: FfmpegBuild } | ExportFailure> {
-  const version = await runFfmpegCheck(tools, ['-hide_banner', '-version']);
+// In this order: ffmpeg -version (6.1 or later), the encoder, the filters, then ffprobe -version.
+export async function checkFfmpeg(tools: FfmpegTools, encoder: string, signal?: AbortSignal): Promise<{ status: 'ready'; build: FfmpegBuild } | ExportFailure> {
+  const version = await runFfmpegCheck(tools, ['-hide_banner', '-version'], signal);
   if ('status' in version) {
     return version;
   }
   const build = parseBuild(version.output);
+  const tooOld = tooOldRelease(build.version);
+  if (tooOld !== null) {
+    return exportFailure('ffmpeg_too_old', `The installed FFmpeg is version ${tooOld}, and this export needs 6.1 or later; install a newer FFmpeg.`);
+  }
 
-  const encoders = await runFfmpegCheck(tools, ['-hide_banner', '-encoders']);
+  const encoders = await runFfmpegCheck(tools, ['-hide_banner', '-encoders'], signal);
   if ('status' in encoders) {
     return encoders;
   }
@@ -119,7 +142,7 @@ export async function checkFfmpeg(tools: FfmpegTools, encoder: string): Promise<
     return exportFailure('encoder_missing', sentence);
   }
 
-  const filters = await runFfmpegCheck(tools, ['-hide_banner', '-filters']);
+  const filters = await runFfmpegCheck(tools, ['-hide_banner', '-filters'], signal);
   if ('status' in filters) {
     return filters;
   }
@@ -130,7 +153,7 @@ export async function checkFfmpeg(tools: FfmpegTools, encoder: string): Promise<
     return exportFailure('filter_missing', sentence);
   }
 
-  const probeVersion = await runNativeProgram(tools.ffprobe, ['-version'], { timeoutMs: TOOL_CHECK_TIMEOUT_MS });
+  const probeVersion = await runNativeProgram(tools.ffprobe, ['-version'], { timeoutMs: TOOL_CHECK_TIMEOUT_MS, signal });
   if (probeVersion.outcome === 'missing') {
     return exportFailure('ffprobe_missing', FFPROBE_MISSING);
   }
@@ -150,10 +173,25 @@ export interface VideoProbe {
   // Counted by decoding (-count_frames), not read from the header.
   frames: number;
   durationSeconds: number;
+  // The colour rule the file is tagged with: range, matrix, primaries, transfer. A missing tag
+  // is 'unknown', and a player then guesses.
+  colour: string;
+}
+
+interface ProbeColourJson {
+  color_range?: string;
+  color_space?: string;
+  color_primaries?: string;
+  color_transfer?: string;
+}
+
+function describeColour(stream: ProbeColourJson): string {
+  const tags = [stream.color_range, stream.color_space, stream.color_primaries, stream.color_transfer];
+  return tags.map((tag) => tag ?? 'unknown').join(' ');
 }
 
 interface ProbeJson {
-  streams?: { codec_name?: string; width?: number; height?: number; pix_fmt?: string; r_frame_rate?: string; nb_read_frames?: string }[];
+  streams?: ({ codec_name?: string; width?: number; height?: number; pix_fmt?: string; r_frame_rate?: string; nb_read_frames?: string } & ProbeColourJson)[];
   format?: { duration?: string };
 }
 
@@ -161,6 +199,7 @@ export async function probeVideo(
   videoPath: string,
   tools: FfmpegTools,
   timeoutMs: number,
+  signal?: AbortSignal,
 ): Promise<{ status: 'probed'; probe: VideoProbe } | { status: 'failed'; message: string }> {
   const args = [
     '-v',
@@ -169,12 +208,12 @@ export async function probeVideo(
     '-select_streams',
     'v:0',
     '-show_entries',
-    'stream=codec_name,width,height,pix_fmt,r_frame_rate,nb_read_frames:format=duration',
+    'stream=codec_name,width,height,pix_fmt,r_frame_rate,nb_read_frames,color_range,color_space,color_primaries,color_transfer:format=duration',
     '-of',
     'json',
     `file:${videoPath}`,
   ];
-  const run = await runNativeProgram(tools.ffprobe, args, { timeoutMs });
+  const run = await runNativeProgram(tools.ffprobe, args, { timeoutMs, signal });
   if (run.outcome !== 'finished') {
     return { status: 'failed', message: `ffprobe did not read the video (${run.outcome})` };
   }
@@ -196,6 +235,7 @@ export async function probeVideo(
     frameRate: stream.r_frame_rate ?? '',
     frames: Number(stream.nb_read_frames ?? 0),
     durationSeconds: Number(parsed.format?.duration ?? 0),
+    colour: describeColour(stream),
   };
   return { status: 'probed', probe };
 }

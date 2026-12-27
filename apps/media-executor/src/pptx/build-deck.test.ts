@@ -116,7 +116,7 @@ async function readImagePart(pptx: Uint8Array): Promise<Uint8Array> {
   return new Uint8Array(imageBytes);
 }
 
-test('missing parts and unclassifiable shapes: the notes are optional, the shape is skipped', async () => {
+test('missing or unparseable parts and unclassifiable shapes: the notes are optional, the shape is skipped', async () => {
   const charts = await readFixtureDeck('charts');
   const withoutChart = await build(await withPart(charts, 'ppt/charts/chart1.xml', null), 'edited.pptx');
   assert.deepEqual(
@@ -124,6 +124,15 @@ test('missing parts and unclassifiable shapes: the notes are optional, the shape
     [[1, 2, 'missing_part']],
   );
   assert.match(skippedShapes(withoutChart.deck)[0]?.reason ?? '', /^slide 1 shape 2: .*chart part is missing/);
+
+  // A chart part that cannot be parsed skips its chart; it does not refuse the deck.
+  const unclosedChartPart = (xml: string): string => xml.replace('</c:chartSpace>', '');
+  const withBrokenChart = await build(await withPartText(charts, 'ppt/charts/chart1.xml', unclosedChartPart), 'edited.pptx');
+  assert.deepEqual(
+    skippedShapes(withBrokenChart.deck).map((shape) => [shape.slide, shape.shape_index, shape.code]),
+    [[1, 2, 'invalid_xml']],
+  );
+  assert.match(skippedShapes(withBrokenChart.deck)[0]?.reason ?? '', /^slide 1 shape 2: .*Invalid XML in ppt\/charts\/chart1\.xml/);
 
   const basicShapes = await readFixtureDeck('basic-shapes');
   const withoutNotes = await build(await withPart(basicShapes, 'ppt/notesSlides/notesSlide1.xml', null), 'edited.pptx');
@@ -206,7 +215,7 @@ function withRelationship(relationshipXml: string): (xml: string) => string {
   return (xml) => xml.replace('</Relationships>', `${relationshipXml}</Relationships>`);
 }
 
-interface RefusedCase {
+interface BrokenDeckCase {
   name: string;
   edits: PartEdits;
   code: string;
@@ -219,7 +228,7 @@ interface RefusedCase {
   skippedCount?: number;
 }
 
-const BROKEN_DECK_CASES: RefusedCase[] = [
+const BROKEN_DECK_CASES: BrokenDeckCase[] = [
   {
     name: 'a slide with no p:spTree',
     edits: { [BASIC_SHAPES_SLIDE_2]: (xml) => xml.replaceAll('p:spTree>', 'p:spTreeX>') },
@@ -280,7 +289,9 @@ const BROKEN_DECK_CASES: RefusedCase[] = [
   },
   {
     name: 'ink (p:contentPart)',
-    edits: { [BASIC_SHAPES_SLIDE_2]: (xml) => xml.replace('<p:grpSpPr/>', '<p:grpSpPr/><p:contentPart r:id="rId2"/>') },
+    // The ink takes the place of the first shape (the text box), so the other
+    // shapes keep their positions and can be compared with the unbroken deck.
+    edits: { [BASIC_SHAPES_SLIDE_2]: (xml) => xml.replace(/<p:sp>.*?<\/p:sp>/, '<p:contentPart r:id="rId2"/>') },
     code: 'unsupported_content',
     message: /slide 2 shape 1: ink \(p:contentPart\)/,
   },
@@ -380,6 +391,21 @@ const BROKEN_DECK_CASES: RefusedCase[] = [
     message: /slide 2 shape 3: graphic frame has no a:graphicData@uri/,
   },
   {
+    name: 'a slide layout that is not well-formed XML',
+    edits: { [LAYOUT_1]: (xml) => xml.replace('</p:sldLayout>', '') },
+    code: 'invalid_xml',
+    message: /slide 1 shape 1: .*Invalid XML in ppt\/slideLayouts\/slideLayout1\.xml/,
+    // Slide 1's title and subtitle both inherit from the layout.
+    skippedCount: 2,
+  },
+  {
+    name: 'a slide part that is not well-formed XML',
+    edits: { [BASIC_SHAPES_SLIDE_2]: (xml) => xml.replace('</p:sld>', '') },
+    code: 'invalid_xml',
+    message: /Invalid XML in ppt\/slides\/slide2\.xml/,
+    refusesDeck: true,
+  },
+  {
     name: 'a notes slide placeholder type that does not exist',
     edits: { [NOTES_1]: (xml) => xml.replace('type="sldImg"', 'type="bogus"') },
     code: 'invalid_xml',
@@ -387,6 +413,28 @@ const BROKEN_DECK_CASES: RefusedCase[] = [
     refusesDeck: true,
   },
 ];
+
+// basic-shapes as committed, read once and shared by the cases below.
+let unbrokenBasicShapesDeck: Promise<BuiltDeck> | null = null;
+function unbrokenBasicShapes(): Promise<BuiltDeck> {
+  unbrokenBasicShapesDeck ??= readFixtureDeck('basic-shapes').then((bytes) => build(bytes, 'basic-shapes.pptx'));
+  return unbrokenBasicShapesDeck;
+}
+
+// A skipped shape must not disturb the rest of its slide: every element that
+// is not on a skipped shape is exactly as in the unbroken deck (same id, so
+// nothing was renumbered), and each slide lists the same elements less the
+// skipped ones.
+function assertOnlySkippedShapesChanged(built: BuiltDeck, unbroken: BuiltDeck): void {
+  const skippedIds = new Set(
+    skippedShapes(built.deck).map((shape) => `el_${shape.slide}_${shape.shape_index}`),
+  );
+  const keptElements = Object.entries(unbroken.deck.elements).filter(([id]) => !skippedIds.has(id));
+  assert.deepEqual(built.deck.elements, Object.fromEntries(keptElements));
+  const expectedElementIds = unbroken.deck.units.map((unit) => unit.element_ids.filter((id) => !skippedIds.has(id)));
+  const actualElementIds = built.deck.units.map((unit) => unit.element_ids);
+  assert.deepEqual(actualElementIds, expectedElementIds);
+}
 
 test('hand-broken decks that the reference refuses are refused here with a DeckReadError, or the broken shape is skipped', async (t) => {
   // One subtest per deck, so one failure does not hide the others.
@@ -407,6 +455,7 @@ test('hand-broken decks that the reference refuses are refused here with a DeckR
       assert.equal(skipped.length, brokenCase.skippedCount ?? 1, JSON.stringify(skipped));
       assert.equal(skipped[0]?.code, brokenCase.code);
       assert.match(skipped[0]?.reason ?? '', brokenCase.message);
+      assertOnlySkippedShapesChanged(built, await unbrokenBasicShapes());
     });
   }
 });

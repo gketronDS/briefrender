@@ -1,6 +1,7 @@
 // Real exports of slides that FFmpeg draws itself: the pixels are where the manifest says and
 // in its colours, text stays text, and the fonts are the pinned ones.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -23,14 +24,16 @@ const LOGO_PATH = 'assets/logo.png';
 const scratch = await mkdtemp(join(tmpdir(), 'drawn-export-test-'));
 after(() => rm(scratch, { recursive: true, force: true }));
 await mkdir(join(scratch, 'assets'));
-await writeFile(join(scratch, LOGO_PATH), pngOf(300, 90));
+const LOGO = pngOf(300, 90);
+const LOGO_SHA256 = createHash('sha256').update(LOGO).digest('hex');
+await writeFile(join(scratch, LOGO_PATH), LOGO);
 
 // Two drawn scenes, the logo on both, no captions.
 function twoDrawnScenes(): RenderManifest {
   const manifest = drawnRenderManifest();
   const first = manifest.scenes[0];
   assert.ok(first?.drawing !== undefined);
-  first.drawing.logo = { picture: { path: LOGO_PATH, sha256: 'd'.repeat(64), width_px: 300, height_px: 90 }, rect: { x: 0.8, y: 0.05, w: 0.1, h: 0.05 } };
+  first.drawing.logo = { picture: { path: LOGO_PATH, sha256: LOGO_SHA256, width_px: 300, height_px: 90 }, rect: { x: 0.8, y: 0.05, w: 0.1, h: 0.05 } };
   first.frame_count = 5;
   first.camera.segments = [{ scene_start_frame: 0, scene_end_frame: 5, from: { zoom: 1, x: 0, y: 0 }, to: { zoom: 1, x: 0, y: 0 } }];
   const second = { ...structuredClone(first), id: 'scn_02', first_frame: 5 };
@@ -75,7 +78,7 @@ test('a drawn slide has its colours, boxes, texts and logo in place, in every sc
 
 function assertColor(actual: number[], expected: number[]): void {
   for (const [channel, value] of expected.entries()) {
-    assert.ok(Math.abs((actual[channel] ?? 0) - value) <= 6, `${actual.join(',')} is not ${expected.join(',')}`);
+    assert.ok(Math.abs((actual[channel] ?? 0) - value) <= 3, `${actual.join(',')} is not ${expected.join(',')}`);
   }
 }
 
@@ -94,4 +97,12 @@ test('a missing logo stops the export', async () => {
   const failed = await exportOf(manifest, 'logo.mp4');
   assert.ok(failed.status === 'failed');
   assert.equal(failed.message, 'The picture assets/gone.png for the logo is missing from the job folder. No video was written.');
+});
+
+test('a logo that is not the one the manifest pins stops the export', async () => {
+  const manifest = twoDrawnScenes();
+  for (const scene of manifest.scenes) scene.drawing!.logo!.picture.sha256 = 'e'.repeat(64);
+  const failed = await exportOf(manifest, 'changed-logo.mp4');
+  assert.ok(failed.status === 'failed');
+  assert.equal(failed.message, 'The picture assets/logo.png for the logo is not the one deck.json names (its sha256 is different); run brief again. No video was written.');
 });

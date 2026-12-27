@@ -1,24 +1,14 @@
 // One decoded frame of a video as RGB, and small questions about it, for tests that check what
 // was drawn where.
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { runFfmpeg } from './markers.ts';
+import { decodeRgbFrame } from './markers.ts';
 import type { Pixels } from './png.ts';
 
 export async function decodeVideoFrame(videoPath: string, size: { width: number; height: number }, frameNumber: number): Promise<Pixels> {
-  const workDir = await mkdtemp(join(tmpdir(), 'briefrender-frame-'));
-  try {
-    const rawPath = join(workDir, 'frame.rgb');
-    await runFfmpeg(['-i', `file:${videoPath}`, '-vf', `select='eq(n,${frameNumber})'`, '-frames:v', '1', '-pix_fmt', 'rgb24', '-f', 'rawvideo', `file:${rawPath}`]);
-    const rgb = new Uint8Array(await readFile(rawPath));
-    if (rgb.length !== size.width * size.height * 3) {
-      throw new Error(`frame ${frameNumber} of ${videoPath} has ${rgb.length} bytes`);
-    }
-    return { ...size, rgb };
-  } finally {
-    await rm(workDir, { recursive: true, force: true });
+  const rgb = await decodeRgbFrame(videoPath, frameNumber);
+  if (rgb.length !== size.width * size.height * 3) {
+    throw new Error(`frame ${frameNumber} of ${videoPath} has ${rgb.length} bytes`);
   }
+  return { ...size, rgb };
 }
 
 export function pixelAt(picture: Pixels, x: number, y: number): number[] {

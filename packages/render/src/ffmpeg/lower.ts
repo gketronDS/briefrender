@@ -38,12 +38,30 @@ function cameraStep(segment: CameraSegment, size: Size): CameraStep {
   return { kind: 'move', frames, from: { ...segment.from }, to: { ...segment.to } };
 }
 
+export interface InputPicture {
+  path: string;
+  sha256: string;
+  // For messages: which scene shows it, or that it is the logo.
+  place: string;
+  // For messages: the command that makes the file again.
+  madeBy: 'decompose' | 'brief';
+}
+
 // The pictures FFmpeg reads, in the order of its inputs: each picture scene's own, then each
-// logo once, however many scenes show it. `place` is for messages.
-export function inputPictures(manifest: RenderManifest): { path: string; place: string }[] {
-  const scenePictures = manifest.scenes.flatMap((scene) => (scene.picture === undefined ? [] : [{ path: scene.picture.path, place: `scene ${scene.id}` }]));
-  const logoPaths = new Set(manifest.scenes.flatMap((scene) => scene.drawing?.logo?.picture.path ?? []));
-  return [...scenePictures, ...[...logoPaths].map((path) => ({ path, place: 'the logo' }))];
+// logo once, however many scenes show it.
+export function inputPictures(manifest: RenderManifest): InputPicture[] {
+  const pictures: InputPicture[] = [];
+  const logos = new Map<string, InputPicture>();
+  for (const scene of manifest.scenes) {
+    if (scene.picture !== undefined) {
+      pictures.push({ path: scene.picture.path, sha256: scene.picture.sha256, place: `scene ${scene.id}`, madeBy: 'decompose' });
+    }
+    const logo = scene.drawing?.logo?.picture;
+    if (logo !== undefined && !logos.has(logo.path)) {
+      logos.set(logo.path, { path: logo.path, sha256: logo.sha256, place: 'the logo', madeBy: 'brief' });
+    }
+  }
+  return [...pictures, ...logos.values()];
 }
 
 function lowerScenes(manifest: RenderManifest, size: Size, textFiles: TextFile[]): SceneSteps[] {

@@ -5,12 +5,13 @@ import type { InterruptSignal, PlanEnvironment } from './plan-command.ts';
 
 const INTERRUPT_SIGNALS: readonly InterruptSignal[] = ['SIGINT', 'SIGTERM', 'SIGHUP'];
 
-// Set when the plan command heard an interruption during a paid run.
+// Set when the plan command heard an interruption during a paid run, or the render command
+// during an export.
 let heardInterruption = false;
 
 // Listens for the three signals on the real process until the returned function is
 // called. While a listener is registered, Node does not end the process on these signals
-// by itself; the plan command removes it as soon as the paid run ends, normally or not.
+// by itself; the command removes it as soon as that work ends, normally or not.
 function onInterrupt(listener: (signal: InterruptSignal) => void): () => void {
   const handleSignal = (signal: InterruptSignal) => {
     if (!heardInterruption) {
