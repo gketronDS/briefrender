@@ -20,7 +20,7 @@ Turned off means that no Langfuse library is loaded, no connection is made and t
 
 For each model request: the stage, its label (an element or scene id such as `el_1_2` or `scn_02`), which gateway answered (`anthropic` or `free-stand-in`), the model, the output token limit, the tokens used, the cost in dollars, whether the reply came from the cache, whether it worked, the error code if it did not, and the start and end times. Element ids are sent as labels even when the text is not, so if you write a `deck.json` by hand, do not put words you want to keep private in its ids.
 
-For each step: its name, its times, the error code if it failed, and LangGraph's own labels for the step.
+For each step: its name, its times, the error code if it failed, and LangGraph's own labels for the step. Each record also names the program (`briefrender`) and the tracing libraries with their versions.
 
 A reply from the cache is shown with the tokens it used when it was first fetched, and a cost of 0. `--preview` sends nothing and is not recorded.
 
@@ -45,7 +45,7 @@ The folder `infra/langfuse` starts a Langfuse server on this machine with Docker
    node infra/langfuse/make-env.ts
    ```
 
-   It writes two files that Git ignores and only you can read: `infra/langfuse/.env` for the server and `infra/langfuse/.env.cli` for the `plan` command. It shows no secret. Treat both files like passwords.
+   It writes two files that Git ignores and only you can read: `infra/langfuse/.env` for the server and `infra/langfuse/.env.cli` for the `plan` command. It shows no secret. Treat both files like passwords. If your shell already has a variable with a name from `infra/langfuse/.env`, such as `POSTGRES_PASSWORD`, Docker Compose uses that value instead of the file's, so unset it first.
 3. Start the server. The first start downloads the images and takes a few minutes:
 
    ```
@@ -75,6 +75,14 @@ The server can be reached from this machine only, and its telemetry is off. Its 
 
 The compose file is based on Langfuse's own (version 4.105.0, MIT licence, see `infra/langfuse/LICENSE-langfuse`). Its first lines list what was changed.
 
+Every image has an exact version except MinIO, the file store. For MinIO Langfuse uses an image from Chainguard without naming a version, and this file does the same (`cgr.dev/chainguard/minio:latest`). Its registry could not be reached when this was written, so nobody has checked that the image can be downloaded, and no exact version could be filled in. Once the server works on your machine you can fix the version yourself. This prints the image's exact name, ending in `@sha256:…`:
+
+```
+docker image inspect --format '{{index .RepoDigests 0}}' cgr.dev/chainguard/minio:latest
+```
+
+Put that name in the `image:` line under `minio:` in `docker-compose.yml`.
+
 ### Use a server you already have
 
 Create a project and API keys in it, then set the three `LANGFUSE_…` variables below. If the server is on another machine, use an `https://` address: over `http://` the keys and the traces travel unencrypted. If its certificate comes from your own authority, name that authority's file in `NODE_EXTRA_CA_CERTS`. Use a current version of Langfuse, because traces are sent to its OpenTelemetry endpoint (`/api/public/otel`), which old versions do not have.
@@ -98,16 +106,24 @@ With no keys set, the run is not recorded and says so:
 Nothing is recorded about this run: no tracking server is set up. docs/tracing-with-langfuse.md shows how to set up your own. To turn tracking off, add --no-tracking or set BRIEFRENDER_TRACKING=off.
 ```
 
-A setup that was begun but cannot work is refused before anything is sent, with one sentence: one key without the other, an address that is not a plain `http://` or `https://` one, or an address in Langfuse's cloud.
+A setup that was begun but cannot work is refused before anything is sent, with one sentence: one key without the other, a key with a space or an invisible character in it, an address that is not a plain `http://` or `https://` one, or an address in Langfuse's cloud.
 
 Once a run has started, tracking cannot make it fail, and it writes the same `plan.json` as a run without tracking. Traces are sent while the run goes on and once more at the end. After Ctrl-C this last delivery happens only for a paid run, where what was still in progress is marked "The run ended before this finished."; a stand-in run stops at once, and what it had not sent yet is lost. If anything was lost, at any point of the run, the command prints one line at the end and exits as it would have:
 
 ```
 The trace of this run could not be sent to http://localhost:3000 (HTTP 401). The run itself is not affected.
-The trace of this run is incomplete: 2 of its 16 records could not be sent to http://localhost:3000 (HTTP 503). The run itself is not affected.
+The trace of this run is incomplete: 2 of its 16 records could not be sent to http://localhost:3000 (HTTP 400). The run itself is not affected.
 ```
 
-A record is one step or one request. `HTTP 401` means the server did not accept the keys. "The server could not be reached" means no connection was made; "the batch could not be delivered" means the server was there but did not take the traces. A server that does not answer holds up the end of the command for at most 10 seconds.
+A record is one step or one request. `HTTP 401` means the server did not accept the keys. The other reasons in brackets:
+
+- "The server could not be reached": no connection was made.
+- "The batch could not be delivered": the connection failed on the way, or the server stayed too busy to take the traces.
+- "The server rejected them": the server answered, and said that it did not keep these records.
+- "The answer was not one a Langfuse server gives": something else is listening at this address. A program that also answers in JSON cannot be told apart, so if a run is missing in Langfuse without such a line, check the address.
+- "No answer in time": see the next sentence.
+
+ A server that does not answer holds up the end of the command for at most 10 seconds.
 
 LangSmith is a different service, run by a third party. The command refuses to plan while a LangSmith tracing variable is set; Langfuse does not use those variables.
 

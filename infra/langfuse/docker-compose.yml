@@ -8,7 +8,7 @@
 # What was changed, and why:
 # - Every password must come from .env, which make-env.ts writes. Langfuse's file has default
 #   passwords; here a missing one stops `docker compose` before anything starts.
-# - Every image has an exact version, so the server changes only when this file does.
+# - Every image but MinIO's has an exact version, so it changes only when this file does.
 # - Only Langfuse itself is reachable from outside the containers, and only from this machine
 #   (127.0.0.1). The databases need no port of their own.
 # - Langfuse's telemetry is off.
@@ -92,9 +92,10 @@ services:
       start_period: 1s
 
   minio:
-    # Langfuse's file uses cgr.dev/chainguard/minio, which has no version tags. This is the
-    # image Langfuse used before that one, which has them.
-    image: docker.io/minio/minio:RELEASE.2025-09-07T16-13-09Z
+    # The image Langfuse's own file uses. That file names no version either, which means
+    # `latest`. Docker keeps the copy it downloaded first until you run `docker compose pull`.
+    # docs/tracing-with-langfuse.md shows how to fix the version.
+    image: cgr.dev/chainguard/minio:latest
     restart: always
     entrypoint: sh
     # Creates the 'langfuse' bucket before starting the service.

@@ -98,14 +98,17 @@ test('the script says what it did without showing a secret', async (t) => {
 });
 
 // Read as text: the repository has no YAML reader, and Docker is not needed for the tests.
-test('the compose file has exact versions, local ports only, and no secret with a default', async (t) => {
+test('the compose file has exact versions but for MinIO, local ports only, and no secret with a default', async (t) => {
   const compose = await readFile(COMPOSE_FILE, 'utf8');
   const yaml = compose.split('\n').filter((line) => !line.trim().startsWith('#')).join('\n');
 
   const images = [...yaml.matchAll(/^ {4}image: (.+)$/gm)].map((match) => match[1]!);
   assert.equal(images.length, 6);
-  for (const image of images) {
-    assert.match(image, /:(\d+\.\d+[.\d]*|RELEASE\.[-\dTZ]+)$/);
+  // The one image without versions, the same that Langfuse's own file uses.
+  const minioImage = 'cgr.dev/chainguard/minio:latest';
+  assert.ok(images.includes(minioImage));
+  for (const image of images.filter((name) => name !== minioImage)) {
+    assert.match(image, /:\d+\.\d+[.\d]*$/);
   }
 
   const ports = [...yaml.matchAll(/^ {4}ports:\n((?: {6}- .+\n)+)/gm)].map((match) => match[1]!.trim());
