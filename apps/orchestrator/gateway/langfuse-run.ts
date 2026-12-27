@@ -55,6 +55,14 @@ const VARIABLES_WITHOUT_AN_OPTION = [
   // Extra headers, often another service's key, that would go to the Langfuse server.
   'OTEL_EXPORTER_OTLP_HEADERS',
   'OTEL_EXPORTER_OTLP_TRACES_HEADERS',
+  // Another service's certificate files. A root certificate replaces the usual list, so an
+  // https Langfuse server would no longer be trusted. NODE_EXTRA_CA_CERTS still works.
+  'OTEL_EXPORTER_OTLP_CERTIFICATE',
+  'OTEL_EXPORTER_OTLP_TRACES_CERTIFICATE',
+  'OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE',
+  'OTEL_EXPORTER_OTLP_TRACES_CLIENT_CERTIFICATE',
+  'OTEL_EXPORTER_OTLP_CLIENT_KEY',
+  'OTEL_EXPORTER_OTLP_TRACES_CLIENT_KEY',
 ];
 
 // Names the spans made for model requests, which tells them apart from the step spans.

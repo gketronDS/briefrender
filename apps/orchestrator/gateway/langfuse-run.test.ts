@@ -2,8 +2,12 @@
 // spans are kept in memory instead of being sent; no test here opens a connection.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
+import https from 'node:https';
 import { syncBuiltinESMExports } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { PassThrough, Readable } from 'node:stream';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
@@ -369,8 +373,8 @@ function fakeHttp(t: TestContext, server: FakeServer): Record<string, string>[] 
 }
 
 // Traces one request with the real exporter and returns what flushTracing says.
-async function flushOneRequest(): Promise<string | null> {
-  const tracing = await startTracing(TRACED_ENV);
+async function flushOneRequest(env: Record<string, string> = TRACED_ENV): Promise<string | null> {
+  const tracing = await startTracing(env);
   assert.ok(tracing !== null);
   await tracing.traceGateway(createFreeStandInGateway()).sendText({
     stage: 'annotate',
@@ -420,5 +424,43 @@ for (const { server, reason } of [
       await flushOneRequest(),
       `The traces could not be sent to http://localhost:3000 (${reason}). The run itself is not affected.`,
     );
+  });
+}
+
+// The certificate settings of the connection a traced run makes to an https server.
+async function certificatesUsed(t: TestContext): Promise<unknown[]> {
+  const agents: https.Agent[] = [];
+  const refuseConnection = (_url: URL, options: https.RequestOptions) => {
+    agents.push(options.agent as https.Agent);
+    const request = Object.assign(new PassThrough(), { setTimeout: () => {} });
+    request.resume();
+    request.on('end', () => request.emit('error', Object.assign(new Error('fake'), { code: 'EPIPE' })));
+    return request;
+  };
+  const requestMock = t.mock.method(https, 'request', refuseConnection as never);
+  syncBuiltinESMExports();
+  t.after(() => {
+    requestMock.mock.restore();
+    syncBuiltinESMExports();
+  });
+  await flushOneRequest({ ...TRACED_ENV, LANGFUSE_BASE_URL: 'https://langfuse.example.com' });
+  assert.ok(agents.length > 0);
+  const { ca, cert, key } = agents[0]!.options;
+  return [ca, cert, key];
+}
+
+for (const signal of ['', 'TRACES_']) {
+  test(`another collector's OTEL_EXPORTER_OTLP_${signal}… certificates are not used for an https server`, async (t) => {
+    const folder = mkdtempSync(join(tmpdir(), 'briefrender-certificates-'));
+    t.after(() => rmSync(folder, { recursive: true }));
+    const file = join(folder, 'other-service.pem');
+    writeFileSync(file, 'not a certificate');
+    const names = ['CERTIFICATE', 'CLIENT_CERTIFICATE', 'CLIENT_KEY'].map((name) => `OTEL_EXPORTER_OTLP_${signal}${name}`);
+    for (const name of names) {
+      process.env[name] = file;
+    }
+    t.after(() => names.forEach((name) => delete process.env[name]));
+
+    assert.deepEqual(await certificatesUsed(t), [undefined, undefined, undefined]);
   });
 }
