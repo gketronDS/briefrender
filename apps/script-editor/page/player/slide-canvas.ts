@@ -14,6 +14,17 @@ export function fontFamily(fontFile: string): string {
 export function setFont(context: CanvasRenderingContext2D, fontFile: string, sizePx: number): void {
   context.font = `${sizePx}px "${fontFamily(fontFile)}"`;
   context.textBaseline = 'alphabetic';
+  // Letters set as close as the font wants, as FFmpeg does. Left to itself, Chrome does not always.
+  context.fontKerning = 'normal';
+}
+
+// One line of text. `x` is its left edge, its middle or its right edge. A line begins on a whole
+// pixel, as FFmpeg's does: half a pixel further along, every letter would look a little different.
+export function fillLine(context: CanvasRenderingContext2D, text: string, align: 'left' | 'center' | 'right', x: number, baselineY: number): void {
+  const partBeforeX = { left: 0, center: 0.5, right: 1 }[align];
+  const left = Math.floor(x - context.measureText(text).width * partBeforeX);
+  context.textAlign = 'left';
+  context.fillText(text, left, baselineY);
 }
 
 function fillFrame(context: CanvasRenderingContext2D, color: string): void {
@@ -30,9 +41,8 @@ function drawInstructions(context: CanvasRenderingContext2D, drawing: SlideDrawi
   }
   for (const line of pixels.texts) {
     setFont(context, line.fontFile, line.fontSizePx);
-    context.textAlign = line.align;
     context.fillStyle = line.color;
-    context.fillText(line.text, line.x, line.baselineY);
+    fillLine(context, line.text, line.align, line.x, line.baselineY);
   }
   if (pixels.logo !== null && logo !== null) {
     context.drawImage(logo, pixels.logo.x, pixels.logo.y, pixels.logo.width, pixels.logo.height);

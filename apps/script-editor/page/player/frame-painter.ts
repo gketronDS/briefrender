@@ -5,7 +5,7 @@ import { frameAt } from '../../../../packages/render/src/frame-at.ts';
 import type { FrameView } from '../../../../packages/render/src/frame-at.ts';
 import { captionPixels, watermarkPixels } from '../../../../packages/render/src/frame-pixels.ts';
 import type { PixelBox } from '../../../../packages/render/src/frame-pixels.ts';
-import { setFont, VIDEO_SIZE } from './slide-canvas.ts';
+import { fillLine, setFont, VIDEO_SIZE } from './slide-canvas.ts';
 
 interface FrameToPaint {
   context: CanvasRenderingContext2D;
@@ -38,10 +38,9 @@ function paintCaption({ context, manifest, view }: FrameToPaint): void {
   const caption = captionPixels(view.caption, VIDEO_SIZE);
   paintBand(context, caption.band, style.band_color, style.band_opacity);
   setFont(context, manifest.font.file_name, caption.fontSizePx);
-  context.textAlign = 'center';
   context.fillStyle = style.text_color;
   for (const line of caption.lines) {
-    context.fillText(line.text, line.centerX, line.baselineY);
+    fillLine(context, line.text, 'center', line.centerX, line.baselineY);
   }
 }
 
@@ -52,10 +51,9 @@ function paintWatermark({ context, manifest, view }: FrameToPaint): void {
   const watermark = watermarkPixels(view.watermark, VIDEO_SIZE);
   paintBand(context, watermark.band, '#000000', view.watermark.bandOpacity);
   setFont(context, manifest.font.file_name, watermark.fontSizePx);
-  context.textAlign = 'right';
   context.fillStyle = '#ffffff';
   context.globalAlpha = view.watermark.textOpacity;
-  context.fillText(view.watermark.text, watermark.rightX, watermark.baselineY);
+  fillLine(context, view.watermark.text, 'right', watermark.rightX, watermark.baselineY);
   context.globalAlpha = 1;
 }
 
