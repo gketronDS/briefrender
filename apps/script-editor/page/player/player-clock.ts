@@ -53,14 +53,22 @@ export function frameOfPlace(manifest: RenderManifest, place: Place): number {
   return scene.first_frame + Math.min(place.sceneFrame, scene.frame_count - 1);
 }
 
+export function lengthInSeconds(manifest: RenderManifest): number {
+  return Math.round(manifest.total_frames / FPS);
+}
+
+// The whole second that a frame belongs to. The last frame is at the full length.
+export function secondsAt(manifest: RenderManifest, frame: number): number {
+  const isLastFrame = frame === manifest.total_frames - 1;
+  return isLastFrame ? lengthInSeconds(manifest) : Math.floor(frame / FPS);
+}
+
 function timeText(seconds: number): string {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 }
 
-// 'Scene 2 of 7, 0:12 of 1:03'. The last frame is at the full length.
+// 'Scene 2 of 7, 0:12 of 1:03'.
 export function placeText(manifest: RenderManifest, frame: number): string {
   const scene = `Scene ${sceneIndexAt(manifest, frame) + 1} of ${manifest.scenes.length}`;
-  const totalSeconds = Math.round(manifest.total_frames / FPS);
-  const isLastFrame = frame === manifest.total_frames - 1;
-  return `${scene}, ${timeText(isLastFrame ? totalSeconds : Math.floor(frame / FPS))} of ${timeText(totalSeconds)}`;
+  return `${scene}, ${timeText(secondsAt(manifest, frame))} of ${timeText(lengthInSeconds(manifest))}`;
 }
