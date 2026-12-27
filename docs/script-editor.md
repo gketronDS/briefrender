@@ -1,6 +1,6 @@
 # Edit the script in a browser
 
-The script editor is one page about one job folder. It shows each scene with its slide, its words, what the words cite, its audio and its fact check. You change the words there instead of writing an ops file by hand.
+The script editor is one page about one job folder. It plays the video and shows its scenes; for each one you can open its words, its slide with what the words cite, its audio, its fact check and its captions. You change the words there instead of writing an ops file by hand.
 
 ```
 npm run cli -- script <folder> [--port <n>]
@@ -10,9 +10,23 @@ The folder must hold `deck.json` and `plan.json`; see [Plan a video](../README.m
 
 It costs nothing to open, edit, save and check. Only one button spends money, and it names the amount.
 
+## The page
+
+- **The header** has the name of the video, a line that says how the last thing went, "Check" and "Save".
+- **The video** with its slider, "Play", the place and the length.
+- **The tools** "Visual", "Narration" and "Captions" open one part of the selected scene in the inspector, at the right. "×", Escape or the same tool closes it.
+- **The scenes**, one card each, with the title of its slide and the time at which it starts. A deck that you uploaded does not say which text is a slide's title: the page takes the first line of its first text.
+- What the player has to say about the sound, and the result of the last check, stand below the scenes.
+
+One scene is selected: its card has a dark line and a red dot. Press a card to select its scene; the video goes to its start. While the inspector is closed, the selection follows the video. While it is open the selection stays, so nothing changes under your hands, and the card of the scene in the picture says "On screen". Close the inspector and the selection is where the video is.
+
+You can change several scenes before you save. Each card with changes says "Not saved", and Save saves them all.
+
+In a narrow window, such as a phone's, the inspector is a sheet from below that leaves the picture in sight, and there is no side panel.
+
 ## The video
 
-At the top of the page you can play the whole video, with its camera moves, captions and sound. No video file is made for this: the page draws every frame itself from the plan, the slides and the audio. So you can watch at once, also just after a save.
+You can play the whole video, with its camera moves, captions and sound. No video file is made for this: the page draws every frame itself from the plan, the slides and the audio. So you can watch at once, also just after a save.
 
 Press Play. "Previous scene" and "Next scene" jump to the start of a scene. The slider goes to any frame; with the keyboard, an arrow key moves it by one frame. When a scene is not loaded yet, it says "Loading…" and goes on by itself.
 
@@ -43,17 +57,25 @@ When `render` would refuse the video for another reason, such as a slide that wa
 
 ## What a scene shows
 
+Under "Visual":
+
 - **The slide.** For a deck, its picture. For a [brief](brief-to-deck.md), a drawing made of the same instructions and fonts as the video. It is the whole slide: without camera moves, captions or watermark.
-- **The words**, in a text box, with the number of words and about how long they take to speak. Below that is the scene's length in the video, which the audio sets when there is audio that fits.
-- **Audio.** "Matches the words" (a voice was given these words), "Silent" (silence, timed for these words), "Your recording" (the editor cannot hear what it says), "Out of date" (made for earlier words), "No audio", or "Cannot be used" with the reason. When there is a file, you can play it.
 - **Sources.** The evidence the words cite, and for a brief the facts behind it with their sources. An address is a link only when it starts with `http://` or `https://`.
+
+Under "Narration":
+
+- **The words**, in a text box, with the number of words and about how long they take to speak. Below that is the scene's length in the video, which the audio sets when there is audio that fits.
+- **Audio.** "Matches the words" (a voice was given these words), "Silent" (silence, timed for these words), "Your recording" (the editor cannot hear what it says), "Out of date" (made for earlier words), "No audio", or "Cannot be used" with the reason. When there is a file, you can play it; it stops when you go to another scene or part.
 - **Fact check.** What the check found for this scene, and what it did not compare.
+- **"Make voice"**, for the whole video; see [below](#make-or-remake-voice).
+
+Under "Captions": the lines that the player shows during the scene, with their times in the video, and what could not be shown as written. They are made from the saved words.
 
 ## Save
 
 Save writes every changed scene in one edit: all of them, or none. It does what `edit --reassemble` does (see [Edit a plan](editing-a-plan.md)), so lengths and camera moves are worked out again and `edit`'s notes are shown.
 
-The words keep their citations. The editor cannot tell whether a citation still backs what you wrote; look at the sources next to the text. To change citations, use `edit`.
+The words keep their citations. The editor cannot tell whether a citation still backs what you wrote; look at the sources under "Visual". To change citations, use `edit`.
 
 If `plan.json` was changed after the page read it, nothing is saved and your text stays on the page. "Load the current plan and keep my text" shows the new plan. Where the plan has other words for a scene you were changing, you see both; the next save replaces the plan's words with yours.
 
@@ -64,6 +86,8 @@ Text that is not saved exists only on the page. The browser asks before you leav
 Check runs the `check` command on the saved words and writes the result into `plan.json`. Like Save, it is refused when `plan.json` is not the plan on the page, or while another command changes it. It matches words and calls no model. **It does not verify numbers.** For a scene that cites evidence it does not compare the sentences at all; it only asks whether the facts of a table or chart are stated. Such a scene says "Not compared", also when the check as a whole passes. See [the fact check](fact-check.md).
 
 ## Make or remake voice
+
+"Make voice" is under "Narration", but it is for the whole video, not only for the selected scene.
 
 For ElevenLabs, give the voice id and the model.
 
@@ -76,7 +100,7 @@ The key comes from the environment of the terminal, in `ELEVENLABS_API_KEY`. The
 
 "Silence" and, on a Mac, "The voice of this Mac" are free. They replace the audio of **every** scene in `voice.json`, also ElevenLabs audio and your own recordings. The earlier files stay in the folder. To go back to ElevenLabs audio, choose the same voice and model again: what was paid for is found and not sent.
 
-A run goes on when you close the page. Open the page again to see how it ended; the terminal shows it too.
+A run goes on when you close the page. Open the page again: the line in the header says whether it finished, and "Remake voice" shows the rest. The terminal shows it too.
 
 ## Who can reach it
 
@@ -99,15 +123,20 @@ The player is in `page/player/`. `player-view.ts` answers `/api/player` with the
 
 The browser runs `frame-at.ts`, `camera.ts` and `frame-pixels.ts` from `packages/render/src` itself. So a change there changes the video and the player together. None of these files may import zod or a module of Node; a test follows the imports of every file that is served. What is drawn on a frame is a list of layers in `frame-painter.ts`; FFmpeg's list is in `ffmpeg/lower.ts`. A new layer belongs in both.
 
+The layout is in `page/layout.css`. `page/workbench.ts` joins the strip, the tools, the inspector and the scene blocks. `scene-selection.ts` alone decides which scene is selected, without the browser. The block of every scene stays on the page, and the ones that are not selected are hidden: that is where unsaved text lives. In the same way every part of the inspector stays on the page; the classes `for-visual`, `for-narration`, `for-captions` and `for-voice` say when it is shown. The page's title font is a file of the web app (`apps/web/client/fonts`), served for the `script` command too.
+
 The rest of the code is in `apps/script-editor`: `server.ts` joins the parts, `request-guard.ts` decides which requests are answered, `plan-actions.ts` and `voice-actions.ts` call the code of the `edit`, `check` and `voice` commands, `page-sentences.ts` puts the sentences of those commands in the words of the page, and `page/` is what the browser runs. There is no build step. Node removes the types from `page/*.ts` when the server starts, with `stripTypeScriptTypes`, which Node still calls experimental; `page-files.ts` is the only place that uses it.
 
-`npm run test:pipeline` tests the server and some parts of the page: which presses of the send button count (`page/press-guard.ts`), how a changed plan is described (`page/plan-changes.ts`), and the player except for its sound, its loading and its buttons. The rest of the page has no automatic test. After a change in `page/`, open it and try:
+`npm run test:pipeline` tests the server and some parts of the page: which scene is selected (`page/scene-selection.ts`), start times, the captions of a scene, which presses of the send button count (`page/press-guard.ts`), how a changed plan is described (`page/plan-changes.ts`), and the player except for its sound, its loading and its buttons. The rest of the page has no automatic test. After a change in `page/`, open it and try:
 
+- a press on a card, and playing across scenes, with the inspector open and closed; Escape;
+- unsaved text in three scenes, saved together;
+- a voice preview left with "Back to the narration" and opened again: a double tap must not send;
 - saving, a conflict, a check and a voice preview;
 - the send button with a double tap at phone width, a press begun before it turns on and held for 2 seconds, and Enter kept down;
 - changing the voice id while the cost is on its way;
 - the player with a brief and with a picture deck, with real sound: play to the end, jump while it plays, press Play and Pause quickly, hide the tab for a while, and compare a frame with the same frame of `video.mp4`;
 - a save and a voice run while the player plays, and its buttons during the voice run;
 - the player with audio for only some scenes, with `/api/player` blocked in the browser's tools, and with a clip blocked and then allowed again;
-- the player at phone width, with the keyboard alone, and in a dark page;
-- typing in a scene while another program removes a scene from `plan.json` during a voice run.
+- the player at phone width, and with the keyboard alone;
+- typing in a scene while another program removes a scene from `plan.json` during a voice run, and then a slow press on a card.

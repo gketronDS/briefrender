@@ -23,7 +23,7 @@ The deck and the plan of every video are read for the list, and its audio too, b
 
 ## Working on a video
 
-"Open video" shows the script editor. Everything in [its description](script-editor.md) holds here too. "All videos" goes back; the browser asks first when there is text that is not saved.
+"Open video" shows the script editor. Everything in [its description](script-editor.md) holds here too. "All projects", or "‹" in a narrow window, goes back; the browser asks first when there is text that is not saved.
 
 Each video does one piece of work at a time, but two videos can work at once. A voice run goes on when you leave the page or close the tab. Open the video again to see how it ended.
 
