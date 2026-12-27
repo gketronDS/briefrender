@@ -2,10 +2,10 @@
 // never through a symbolic link, and only a complete picture of a size that FFmpeg can hold.
 import { realpath } from 'node:fs/promises';
 import { join } from 'node:path';
-import { crc32 } from 'node:zlib';
 import { isPlainRelativePath } from '../../../../packages/contracts/src/brief.ts';
 import { MAX_PICTURE_SIDE_PX } from '../../../../packages/render/src/slide/draw-unit.ts';
 import { readPngSize } from '../slide-images.ts';
+import { isCompletePng } from './png-check.ts';
 import { fileErrorCode, readFileSafely, readingProblem } from './safe-file.ts';
 
 export interface PngPicture {
@@ -53,7 +53,7 @@ export async function loadPngInside(folder: string, path: string, limits: PngLim
     return refused('unreadable', readingProblem(reading, limits.sizeLimit));
   }
   const size = readPngSize(reading.bytes);
-  if (size === null || !isCompletePng(reading.bytes)) {
+  if (size === null) {
     return refused('not_png', 'is not a complete PNG picture');
   }
   const longestSide = Math.max(size.width, size.height);
@@ -61,32 +61,9 @@ export async function loadPngInside(folder: string, path: string, limits: PngLim
   if (shortestSide < 1 || longestSide > MAX_PICTURE_SIDE_PX) {
     return refused('not_png', `must be at least 1 and at most ${MAX_PICTURE_SIDE_PX} pixels on each side`);
   }
-  return { status: 'loaded', picture: { png: reading.bytes, widthPx: size.width, heightPx: size.height } };
-}
-
-const PNG_SIGNATURE_BYTES = 8;
-// Each chunk is a 4-byte length, a 4-byte type, the data and a 4-byte checksum.
-const CHUNK_OVERHEAD_BYTES = 12;
-
-// Walks the PNG's chunks: every checksum must match, there must be picture data, and the file
-// must end right after its IEND chunk. The picture data itself is not unpacked.
-function isCompletePng(bytes: Uint8Array): boolean {
-  const file = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  let hasPictureData = false;
-  let offset = PNG_SIGNATURE_BYTES;
-  while (offset + CHUNK_OVERHEAD_BYTES <= file.length) {
-    const dataLength = file.readUInt32BE(offset);
-    const checksumOffset = offset + 8 + dataLength;
-    if (checksumOffset + 4 > file.length) {
-      return false;
-    }
-    if (crc32(file.subarray(offset + 4, checksumOffset)) !== file.readUInt32BE(checksumOffset)) {
-      return false;
-    }
-    const type = file.toString('latin1', offset + 4, offset + 8);
-    offset = checksumOffset + 4;
-    if (type === 'IDAT') hasPictureData = true;
-    if (type === 'IEND') return hasPictureData && offset === file.length;
+  // Only now that the size is known to be small, because this unpacks the picture.
+  if (!isCompletePng(reading.bytes)) {
+    return refused('not_png', 'is not a complete PNG picture');
   }
-  return false;
+  return { status: 'loaded', picture: { png: reading.bytes, widthPx: size.width, heightPx: size.height } };
 }

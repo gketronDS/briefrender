@@ -236,7 +236,9 @@ export async function runBriefCommand(argv: string[], io: CliIo): Promise<number
   }
 
   // 5. The files. The pictures come first, so deck.json never names one that is not there.
-  const pictureFiles = made.logoFile === null ? made.pictureFiles : [made.logoFile, ...made.pictureFiles];
+  // The logo can be one of them.
+  const { logoFile } = made;
+  const pictureFiles = logoFile === null ? made.pictureFiles : [logoFile, ...made.pictureFiles.filter((file) => file.path !== logoFile.path)];
   const outputs: OutputFile[] = pictureFiles.map((file) => ({ path: join(args.folder, file.path), content: file.png }));
   const deckPath = join(args.folder, 'deck.json');
   const previousDeckPath = join(args.folder, 'deck.previous.json');
