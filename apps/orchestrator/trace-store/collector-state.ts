@@ -10,13 +10,19 @@ import { writeFileAtomically } from '../../media-executor/src/job-files.ts';
 import { tryToLock } from './collector-lock.ts';
 import { isTraceFileName, readAtMost } from './trace-store.ts';
 
-const FileOutcomeSchema = z.enum(['loaded', 'rejected', 'not-a-trace-file']);
+const FileOutcomeSchema = z.enum(['loaded', 'rejected', 'not-a-trace-file', 'no-answer']);
 export type FileOutcome = z.infer<typeof FileOutcomeSchema>;
 // By file name.
 export type HandledFiles = Map<string, FileOutcome>;
-// Files that Langfuse has not taken yet although it was asked, the one tried longest ago first.
-// The number says in how many rounds it failed such a file and yet took another one.
-export type FailingFiles = Map<string, number>;
+const FailingFileSchema = z.object({
+  // In how many rounds this file failed and yet another one did not.
+  failedAlone: z.int().min(0),
+  // How often it was sent without an answer. Each time may have recorded it.
+  unanswered: z.int().min(0),
+});
+export type FailingFile = z.infer<typeof FailingFileSchema>;
+// Files that could not be read or that Langfuse has not taken yet, the one tried longest ago first.
+export type FailingFiles = Map<string, FailingFile>;
 
 export interface CollectorMemory {
   handled: HandledFiles;
@@ -30,7 +36,7 @@ const StateFileSchema = z.object({
   store: z.string(),
   server: z.string(),
   files: z.array(z.tuple([TraceFileNameSchema, FileOutcomeSchema])),
-  failing: z.array(z.tuple([TraceFileNameSchema, z.int().min(0)])),
+  failing: z.array(z.tuple([TraceFileNameSchema, FailingFileSchema])),
 });
 
 // Room for about half a million names.

@@ -11,16 +11,22 @@ export type LoadOutcome =
   | { kind: 'rejected'; reason: string }
   | { kind: 'not-a-trace-file' }
   // Sent again in a later round. `mayBeTheFile`: Langfuse may be failing at this one file only.
-  | { kind: 'try-later'; cause: 'unavailable' | 'misconfigured'; mayBeTheFile: boolean; message: string };
+  | { kind: 'try-later'; cause: 'unavailable' | 'misconfigured'; mayBeTheFile: boolean; message: string }
+  // It was sent, or may have been, but Langfuse did not answer. It may have recorded the file.
+  | { kind: 'no-answer'; message: string };
 
 // Large files take the server a while. Too short a limit would give up on a file that then
 // arrives after all, and send it again.
 const POST_LIMIT_MS = 60_000;
+const HEALTH_LIMIT_MS = 10_000;
 const MAX_ANSWER_BYTES = 4 * 1024 * 1024;
 
 // The statuses that are about this one file. Any other refusal, such as wrong keys (401) or a
 // wrong address (404), would meet every file, so it must not mark one as rejected for good.
 const FILE_REFUSED_STATUSES: readonly number[] = [400, 413, 422];
+
+// What a proxy answers when the server behind it broke off or took too long.
+const PROXY_WITHOUT_ANSWER_STATUSES: readonly number[] = [502, 504];
 
 // Only what tells a trace file from any other JSON; Langfuse checks the rest.
 const SpanSchema = z.object({ traceId: z.string(), spanId: z.string() });
@@ -59,6 +65,9 @@ function outcomeOfStatus(status: number, server: string): LoadOutcome {
   if (status === 401 || status === 403) {
     return misconfigured(`Langfuse at ${server} did not accept the keys (HTTP ${status}).`);
   }
+  if (PROXY_WITHOUT_ANSWER_STATUSES.includes(status)) {
+    return { kind: 'no-answer', message: `Langfuse at ${server} cannot take traces right now (HTTP ${status}).` };
+  }
   if (status === 408 || status === 429 || status >= 500) {
     return unavailable(status >= 500, `Langfuse at ${server} cannot take traces right now (HTTP ${status}).`);
   }
@@ -72,6 +81,43 @@ function outcomeOfAnswer(answer: Uint8Array | 'too-large', spanCount: number, se
   }
   // The rest of the file was recorded, so sending it again would record that part twice.
   return problem === undefined ? { kind: 'loaded' } : { kind: 'rejected', reason: `${problem.lostCount} of its ${spanCount} records` };
+}
+
+// Whether fetch failed before there was a connection, so that nothing can have been sent. It wraps
+// the system's error, and one for each address when a host name has several.
+function wasNeverConnected(error: unknown): boolean {
+  if (!(error instanceof Error)) {
+    return false;
+  }
+  if (error instanceof AggregateError) {
+    return error.errors.length > 0 && error.errors.every(wasNeverConnected);
+  }
+  const syscall = 'syscall' in error ? error.syscall : undefined;
+  const code = 'code' in error ? error.code : undefined;
+  if (syscall === 'connect' || syscall === 'getaddrinfo' || code === 'UND_ERR_CONNECT_TIMEOUT') {
+    return true;
+  }
+  return error.cause !== undefined && wasNeverConnected(error.cause);
+}
+
+export function unreachableMessage(server: string): string {
+  return `Langfuse at ${server} could not be reached or did not answer.`;
+}
+
+// Whether the server is there at all, asked without sending a trace or a key. Any answer will do
+// that is not an error of its own.
+export async function serverAnswers(settings: LangfuseSettings, send: typeof fetch): Promise<boolean> {
+  try {
+    const response = await send(`${settings.baseUrl}/api/public/health`, {
+      method: 'GET',
+      redirect: 'manual',
+      signal: AbortSignal.timeout(HEALTH_LIMIT_MS),
+    });
+    await response.body?.cancel();
+    return response.status < 500;
+  } catch {
+    return false;
+  }
 }
 
 export async function loadTraceFile(bytes: Uint8Array, settings: LangfuseSettings, send: typeof fetch): Promise<LoadOutcome> {
@@ -96,9 +142,9 @@ export async function loadTraceFile(bytes: Uint8Array, settings: LangfuseSetting
     }
     const answer = response.body === null ? new Uint8Array() : await readAtMost(response.body, MAX_ANSWER_BYTES);
     return outcomeOfAnswer(answer, spanCount, server);
-  } catch {
+  } catch (error) {
     // The reason is not shown: fetch can quote a header in it.
-    // A file can also make a server break off or answer too late.
-    return unavailable(true, `Langfuse at ${server} could not be reached or did not answer.`);
+    const message = unreachableMessage(server);
+    return wasNeverConnected(error) ? unavailable(false, message) : { kind: 'no-answer', message };
   }
 }

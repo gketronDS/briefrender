@@ -2,11 +2,11 @@
 // into Langfuse.
 import { quoted } from '../../../packages/contracts/src/printable-text.ts';
 import type { LangfuseSettings } from '../gateway/langfuse-setup.ts';
-import type { CollectorMemory, CollectorState, FileOutcome } from './collector-state.ts';
-import { loadTraceFile } from './langfuse-loader.ts';
+import type { CollectorMemory, CollectorState, FailingFile, FileOutcome } from './collector-state.ts';
+import { loadTraceFile, serverAnswers, unreachableMessage } from './langfuse-loader.ts';
 import type { LoadOutcome } from './langfuse-loader.ts';
 import { MAX_TRACE_FILE_BYTES, TraceStoreError, isTraceFileName } from './trace-store.ts';
-import type { TraceStore } from './trace-store.ts';
+import type { TraceFileContent, TraceStore } from './trace-store.ts';
 
 export interface CollectorParts {
   store: TraceStore;
@@ -33,9 +33,11 @@ export interface RoundResult {
   problem: RoundProblem | null;
 }
 
-// In how many rounds Langfuse must fail a file and yet take another one, before the trouble is
-// taken to be the file and not the server.
+// In how many rounds a file must fail while another one does not, before the trouble is taken to
+// be the file and not the server or the storage.
 const ROUNDS_UNTIL_REPORTED = 3;
+// How often a file is sent without an answer. Langfuse may record it again each time.
+const MAX_UNANSWERED = 3;
 
 class StoppedError extends Error {}
 
@@ -69,9 +71,13 @@ function withoutExpired({ handled, failing }: CollectorMemory, namesInStore: Rea
 type FileResult =
   | { kind: 'handled'; outcome: FileOutcome; sentence: string | null }
   | { kind: 'gone' }
-  | { kind: 'problem'; mayBeTheFile: boolean; problem: RoundProblem };
+  // Something that would meet every file.
+  | { kind: 'problem'; problem: RoundProblem }
+  // `reportSentence` is for a file that keeps failing while others do not.
+  | { kind: 'failed'; wasUnanswered: boolean; problem: RoundProblem; reportSentence: string };
 
-function resultOfLoading(name: string, outcome: LoadOutcome): FileResult {
+function resultOfLoading(name: string, outcome: LoadOutcome, server: string): FileResult {
+  const reportSentence = `Langfuse at ${server} answers ${name} with an error every time, although it takes other files; it is left for last and tried again in every round.`;
   switch (outcome.kind) {
     case 'loaded':
       return { kind: 'handled', outcome: 'loaded', sentence: null };
@@ -79,13 +85,34 @@ function resultOfLoading(name: string, outcome: LoadOutcome): FileResult {
       return { kind: 'handled', outcome: 'rejected', sentence: `Langfuse rejected ${name} (${outcome.reason}); it is not sent again.` };
     case 'not-a-trace-file':
       return { kind: 'handled', outcome: 'not-a-trace-file', sentence: `${name} does not hold a trace; it is not read again.` };
-    case 'try-later':
-      return { kind: 'problem', mayBeTheFile: outcome.mayBeTheFile, problem: { cause: `langfuse-${outcome.cause}`, message: outcome.message } };
+    case 'try-later': {
+      const problem: RoundProblem = { cause: `langfuse-${outcome.cause}`, message: outcome.message };
+      return outcome.mayBeTheFile ? { kind: 'failed', wasUnanswered: false, problem, reportSentence } : { kind: 'problem', problem };
+    }
+    case 'no-answer':
+      return { kind: 'failed', wasUnanswered: true, problem: { cause: 'langfuse-unavailable', message: outcome.message }, reportSentence };
   }
 }
 
+// The storage has just listed its files, so a failure to read one may be about that file only.
+// An expired sign-in is not.
+function resultOfUnreadable(name: string, error: unknown): FileResult {
+  if (!(error instanceof TraceStoreError) || error.kind !== 'unavailable') throw error;
+  return {
+    kind: 'failed',
+    wasUnanswered: false,
+    problem: { cause: 'storage-unavailable', message: `The trace file ${name} could not be read. ${error.message}` },
+    reportSentence: `The trace file ${name} cannot be read, although others can; it is left for last and tried again in every round. ${error.message}`,
+  };
+}
+
 async function handleFile(name: string, parts: CollectorParts): Promise<FileResult> {
-  const content = await unlessStopped(parts.store.get(name, MAX_TRACE_FILE_BYTES), parts.stop);
+  let content: TraceFileContent;
+  try {
+    content = await unlessStopped(parts.store.get(name, MAX_TRACE_FILE_BYTES), parts.stop);
+  } catch (error) {
+    return resultOfUnreadable(name, error);
+  }
   switch (content.kind) {
     case 'missing':
       return { kind: 'gone' };
@@ -94,7 +121,7 @@ async function handleFile(name: string, parts: CollectorParts): Promise<FileResu
     case 'not-a-file':
       return { kind: 'handled', outcome: 'not-a-trace-file', sentence: `${name} is a link or something else that is not a plain file; it is not read again.` };
     case 'bytes':
-      return resultOfLoading(name, await loadTraceFile(content.bytes, parts.settings, parts.fetch));
+      return resultOfLoading(name, await loadTraceFile(content.bytes, parts.settings, parts.fetch), parts.settings.baseUrl);
   }
 }
 
@@ -106,18 +133,31 @@ function inOrderOfTrying(newNames: readonly string[], memory: CollectorMemory): 
   return [...neverFailed, ...failedBefore];
 }
 
-// Remembers that Langfuse failed this file, and moves it to the end of those that failed. Returns
-// in how many rounds that happened although Langfuse took another file.
-function rememberFailure(name: string, tookAnotherFile: boolean, memory: CollectorMemory): number {
-  const earlierCount = memory.failing.get(name) ?? 0;
-  const count = tookAnotherFile ? earlierCount + 1 : earlierCount;
+// Counts one more failure of this file and moves it to the end of those that failed.
+function rememberFailure(name: string, wasUnanswered: boolean, anotherWentWell: boolean, memory: CollectorMemory): FailingFile {
+  const earlier = memory.failing.get(name) ?? { failedAlone: 0, unanswered: 0 };
+  const failure = {
+    failedAlone: earlier.failedAlone + (anotherWentWell ? 1 : 0),
+    unanswered: earlier.unanswered + (wasUnanswered ? 1 : 0),
+  };
   memory.failing.delete(name);
-  memory.failing.set(name, count);
-  return count;
+  memory.failing.set(name, failure);
+  return failure;
 }
 
-function keepsFailingSentence(name: string, server: string): string {
-  return `Langfuse at ${server} answers ${name} with an error every time, although it takes other files; it is left for last and tried again in every round.`;
+function unansweredSentence(name: string, server: string): string {
+  return `Langfuse at ${server} was sent ${name} ${MAX_UNANSWERED} times without an answer and may have recorded it, so it is not sent again; docs/collecting-traces.md says how to load it if it is missing.`;
+}
+
+// After a file was sent without an answer, the server is first asked whether it is there. While it
+// is not, nothing is sent: that could only add copies, and use up the tries of files that are fine.
+async function findSilentServer(newNames: readonly string[], memory: CollectorMemory, parts: CollectorParts): Promise<RoundProblem | null> {
+  const someWereUnanswered = newNames.some((name) => (memory.failing.get(name)?.unanswered ?? 0) > 0);
+  if (!someWereUnanswered) {
+    return null;
+  }
+  const isThere = await unlessStopped(serverAnswers(parts.settings, parts.fetch), parts.stop);
+  return isThere ? null : { cause: 'langfuse-unavailable', message: unreachableMessage(parts.settings.baseUrl) };
 }
 
 // Loads what is new into `result`, and returns why it ended early, or null.
@@ -138,6 +178,11 @@ async function loadNewFiles(parts: CollectorParts, result: RoundResult): Promise
     await state.write(memory);
   }
 
+  const silentServer = await findSilentServer(newNames, memory, parts);
+  if (silentServer !== null) {
+    return silentServer;
+  }
+
   let tookAFile = false;
   for (const name of inOrderOfTrying(newNames, memory)) {
     const file = await handleFile(name, parts);
@@ -145,18 +190,27 @@ async function loadNewFiles(parts: CollectorParts, result: RoundResult): Promise
       continue;
     }
     if (file.kind === 'problem') {
-      if (!file.mayBeTheFile) {
-        return file.problem;
+      return file.problem;
+    }
+    if (file.kind === 'failed') {
+      const earlierCount = memory.failing.get(name)?.failedAlone ?? 0;
+      const failure = rememberFailure(name, file.wasUnanswered, tookAFile, memory);
+      const isGivenUp = failure.unanswered >= MAX_UNANSWERED;
+      if (isGivenUp) {
+        memory.handled.set(name, 'no-answer');
+        memory.failing.delete(name);
       }
-      const earlierCount = memory.failing.get(name) ?? 0;
-      const count = rememberFailure(name, tookAFile, memory);
       await state.write(memory);
-      if (count < ROUNDS_UNTIL_REPORTED) {
-        // It may well be the server, which should not be asked again and again.
+      if (isGivenUp) {
+        result.setAside.push(unansweredSentence(name, settings.baseUrl));
+        continue;
+      }
+      if (failure.failedAlone < ROUNDS_UNTIL_REPORTED) {
+        // It may well be the server or the storage, which should not be asked again and again.
         return file.problem;
       }
       if (earlierCount < ROUNDS_UNTIL_REPORTED) {
-        result.setAside.push(keepsFailingSentence(name, settings.baseUrl));
+        result.setAside.push(file.reportSentence);
       }
       continue;
     }

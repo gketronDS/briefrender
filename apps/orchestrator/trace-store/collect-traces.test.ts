@@ -1,4 +1,4 @@
-// A file that Langfuse answers with an error of its own, over several rounds.
+// Files that Langfuse or the storage fails at, over several rounds.
 import assert from 'node:assert/strict';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -8,7 +8,8 @@ import { collectOnce } from './collect-traces.ts';
 import { openCollectorState } from './collector-state.ts';
 import { createFolderStore } from './folder-store.ts';
 import { traceFileBytes } from './testing/trace-files.ts';
-import { newTraceFileName } from './trace-store.ts';
+import { TraceStoreError, newTraceFileName } from './trace-store.ts';
+import type { TraceStore } from './trace-store.ts';
 
 const scratch = await mkdtemp(join(tmpdir(), 'briefrender-collect-traces-test-'));
 after(() => rm(scratch, { recursive: true, force: true }));
@@ -20,6 +21,10 @@ const SETTINGS = { baseUrl: 'http://localhost:3000', publicKey: 'public-not-real
 async function setUp() {
   const folder = await mkdtemp(join(scratch, 'case-'));
   const langfuse = { failing: new Set<number>(), isDown: false, busyStatus: 500, asked: [] as number[] };
+  // Files that Langfuse records without an answer, and whether it is silent about everything.
+  const silence = { about: new Set<number>(), isTotal: false };
+  // Files that the storage lists but does not hand over, each with its error.
+  const unreadable = new Map<string, TraceStoreError>();
   const names: string[] = [];
 
   async function save(): Promise<number> {
@@ -30,8 +35,14 @@ async function setUp() {
     return number;
   }
   const answer: typeof fetch = async (_url, init) => {
+    if (init?.method !== 'POST') {
+      // The question whether the server is there at all.
+      if (silence.isTotal) throw new Error('no answer');
+      return new Response('{}');
+    }
     const number = Number(/"startTimeUnixNano":"(\d+)"/.exec(String(init?.body))?.[1]);
     langfuse.asked.push(number);
+    if (silence.isTotal || silence.about.has(number)) throw new Error('the connection broke');
     const fails = langfuse.isDown || langfuse.failing.has(number);
     return new Response('{}', { status: fails ? langfuse.busyStatus : 200 });
   };
@@ -39,11 +50,17 @@ async function setUp() {
   async function round() {
     langfuse.asked = [];
     const state = openCollectorState(join(scratch, 'state'), folder, SETTINGS.baseUrl);
-    const store = createFolderStore(folder);
+    const folderStore = createFolderStore(folder);
+    const get: TraceStore['get'] = async (name, maxBytes) => {
+      const error = unreadable.get(name);
+      if (error !== undefined) throw error;
+      return folderStore.get(name, maxBytes);
+    };
+    const store = { ...folderStore, get };
     const stop = new AbortController().signal;
     return state.whileLocked(() => collectOnce({ store, state, settings: SETTINGS, fetch: answer, stop }));
   }
-  return { folder, names, langfuse, save, round };
+  return { folder, names, langfuse, silence, unreadable, save, round };
 }
 
 test('files that always fail do not hold up the others, and each is reported once', async () => {
@@ -119,4 +136,74 @@ test('a file that failed and then left the storage is forgotten', async () => {
   assert.equal((await round()).loadedCount, 1);
   const state = await openCollectorState(join(scratch, 'state'), folder, SETTINGS.baseUrl).read();
   assert.deepEqual([[...state.handled.keys()], state.failing.size], [[names[1]], 0]);
+});
+
+test('a file that the storage does not hand over holds up nothing, and is reported once', async () => {
+  const { names, langfuse, unreadable, save, round } = await setUp();
+  for (let count = 0; count < 3; count += 1) await save();
+  const name = names[0]!;
+  unreadable.set(name, new TraceStoreError('unavailable', 'The storage says no.'));
+
+  const first = await round();
+  assert.deepEqual([first.loadedCount, first.problem], [0, { cause: 'storage-unavailable', message: `The trace file ${name} could not be read. The storage says no.` }]);
+  const second = await round();
+  assert.deepEqual([second.loadedCount, second.problem?.cause, langfuse.asked], [2, 'storage-unavailable', [2, 3]]);
+
+  const reports: string[] = [];
+  for (let count = 0; count < 6; count += 1) {
+    await save();
+    const result = await round();
+    assert.equal(result.loadedCount, 1);
+    reports.push(...result.setAside);
+  }
+  assert.deepEqual(reports, [`The trace file ${name} cannot be read, although others can; it is left for last and tried again in every round. The storage says no.`]);
+
+  unreadable.clear();
+  assert.equal((await round()).loadedCount, 1);
+});
+
+test('a sign-in that expires in the middle of a round is held against no file', async () => {
+  const { folder, names, unreadable, save, round } = await setUp();
+  await save();
+  await save();
+  unreadable.set(names[1]!, new TraceStoreError('signed-out', 'Sign in again.'));
+  for (const loadedCount of [1, 0, 0, 0]) {
+    const result = await round();
+    assert.deepEqual([result.loadedCount, result.setAside, result.problem], [loadedCount, [], { cause: 'storage-signed-out', message: 'Sign in again.' }]);
+  }
+  const state = await openCollectorState(join(scratch, 'state'), folder, SETTINGS.baseUrl).read();
+  assert.equal(state.failing.size, 0);
+});
+
+test('a file that Langfuse may have recorded without an answer is sent three times at most', async () => {
+  const { names, langfuse, silence, save, round } = await setUp();
+  silence.about.add(1);
+  await save();
+  await save();
+  const sent: number[] = [];
+  const reports: string[] = [];
+  for (let count = 0; count < 10; count += 1) {
+    const result = await round();
+    sent.push(...langfuse.asked);
+    reports.push(...result.setAside);
+  }
+  assert.deepEqual(sent, [1, 2, 1, 1]);
+  assert.deepEqual(reports, [
+    `Langfuse at http://localhost:3000 was sent ${names[0]} 3 times without an answer and may have recorded it, so it is not sent again; docs/collecting-traces.md says how to load it if it is missing.`,
+  ]);
+});
+
+test('while Langfuse says nothing at all, files are not sent again and again, and none is set aside', async () => {
+  const { langfuse, silence, save, round } = await setUp();
+  silence.isTotal = true;
+  for (let count = 0; count < 3; count += 1) await save();
+  const sent: number[] = [];
+  for (let count = 0; count < 10; count += 1) {
+    const result = await round();
+    sent.push(...langfuse.asked);
+    assert.deepEqual([result.setAside, result.problem?.cause], [[], 'langfuse-unavailable']);
+  }
+  assert.deepEqual(sent, [1]);
+  silence.isTotal = false;
+  assert.deepEqual([(await round()).loadedCount, langfuse.asked], [3, [2, 3, 1]]);
 });

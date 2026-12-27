@@ -119,7 +119,8 @@ test('while Langfuse is off or busy nothing is lost, and the round stops at the 
   const { langfuse, save, collect } = await setUp();
   await save(nameAt('2026-01-01T00:00:00Z'));
   await save(nameAt('2026-01-02T00:00:00Z'));
-  langfuse.answer = () => Promise.reject(new Error('refused'));
+  const refusedConnection = Object.assign(new Error('refused'), { code: 'ECONNREFUSED', syscall: 'connect' });
+  langfuse.answer = () => Promise.reject(new TypeError('fetch failed', { cause: refusedConnection }));
   const off = await collect();
   assert.equal(off.exitCode, 4);
   assert.equal(off.stderr, 'Langfuse at http://localhost:3000 could not be reached or did not answer.\n');
