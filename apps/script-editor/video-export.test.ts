@@ -149,3 +149,127 @@ test('a file that render made with other options is compared with the same optio
   const { file } = await download(await open(t, folder));
   assert.deepEqual([file?.hasCaptions, file?.isCurrent], [false, true]);
 });
+
+// ── One piece of work, and stopping it ───────────────────────────────────────
+
+test('of two requests one prepares; a save waits its turn, reading goes on, and Stop leaves no half file', async (t) => {
+  const folder = await copyOf(markerJob);
+  const editor = await open(t, folder, { tools: { ffmpeg: await waitingFfmpeg(t) } });
+  const view = await editor.view();
+  const body = { base_fingerprint: view.fingerprint, without_sound: false };
+  const answers = await Promise.all([1, 2].map(() => editor.change('/api/download/prepare', body)));
+  assert.deepEqual(answers.map((answer) => answer.status).sort(), [200, 409]);
+  await untilHalfWritten(folder);
+  assert.equal((await latestRun(editor)).state, 'running');
+
+  assert.equal((await editor.change('/api/save', saveBody(view, { scn_01: 'Too early.' }))).status, 409);
+  assert.equal((await editor.change('/api/voice/free', { base_fingerprint: view.fingerprint, driver: 'silence' })).status, 409);
+  assert.equal((await editor.view()).fingerprint, view.fingerprint);
+  assert.equal((await editor.send('GET', '/api/player')).status, 200);
+  assert.equal((await editor.send('GET', '/download/video.mp4')).status, 404);
+
+  assert.equal((await editor.change('/api/download/stop', {})).status, 200);
+  assert.deepEqual(await finishedRun(editor), { state: 'finished', result: 'stopped', lines: [] });
+  await assertNoHalfFile(folder);
+  assert.equal((await editor.change('/api/download/stop', {})).status, 422);
+  assert.equal((await editor.change('/api/save', saveBody(view, { scn_01: 'Now it can.' }))).status, 200);
+});
+
+test('a stop right after the start is heard', async (t) => {
+  const folder = await copyOf(finishedJob);
+  const editor = await open(t, folder, { tools: { ffmpeg: await waitingFfmpeg(t) } });
+  await prepare(editor);
+  await editor.change('/api/download/stop', {});
+  assert.equal((await finishedRun(editor)).result, 'stopped');
+});
+
+for (const [signal, exitCode] of [['SIGINT', 130], ['SIGTERM', 143]] as const) {
+  test(`${signal} in the terminal ends the video as render does`, { timeout: 30_000 }, async (t) => {
+    const folder = await copyOf(markerJob);
+    const editor = await open(t, folder, { tools: { ffmpeg: await waitingFfmpeg(t) } });
+    await prepare(editor);
+    await untilHalfWritten(folder);
+    assert.equal(await editor.server.close(signal), exitCode);
+    await assertNoHalfFile(folder);
+    assert.match(editor.terminal(), new RegExp(`Interrupted by ${signal}\\. No video was written\\.`));
+  });
+}
+
+// ── What goes wrong ──────────────────────────────────────────────────────────
+
+test('without FFmpeg, or without drawtext, the page says so and the earlier video stays', async (t) => {
+  const noDrawtext = await writeFakeFfmpeg('exit 1', 'case "$*" in *-filters*) "$REAL" "$@" | grep -v " drawtext " ;; *) exec "$REAL" "$@" ;; esac; exit 0');
+  t.after(() => rm(dirname(noDrawtext), { recursive: true, force: true }));
+  const cases: [string, RegExp][] = [
+    [join(scratch, 'no-such-ffmpeg'), /^FFmpeg was not found; install it/],
+    [noDrawtext, /lacks the filters drawtext .* install a full FFmpeg build/],
+  ];
+  for (const [ffmpeg, sentence] of cases) {
+    const editor = await open(t, await copyOf(finishedJob), { tools: { ffmpeg } });
+    await prepare(editor);
+    const run = await finishedRun(editor);
+    assert.equal(run.result, 'failed');
+    assert.match(run.lines[0] ?? '', sentence);
+    assert.equal((await download(editor)).file?.isCurrent, true);
+  }
+  assert.match(installAdvice('filter_missing', 'darwin').join(), /brew install ffmpeg-full/);
+  assert.deepEqual([installAdvice('filter_missing', 'linux'), installAdvice('ffmpeg_failed', 'darwin')], [[], []]);
+});
+
+test('a video, caption file or report that leads out of the folder is not sent', async (t) => {
+  for (const name of ['video.mp4', 'captions.srt', 'render-report.json']) {
+    const folder = await copyOf(finishedJob);
+    const editor = await open(t, folder);
+    const address = name === 'captions.srt' ? '/download/captions.srt' : '/download/video.mp4';
+    assert.equal((await editor.send('GET', address)).status, 200);
+    const outside = join(scratch, `outside-${name}`);
+    await rename(join(folder, name), outside);
+    await symlink(outside, join(folder, name));
+    assert.equal((await editor.send('GET', address)).status, 404, name);
+  }
+});
+
+test('a video that is not the one of the report is not offered', async (t) => {
+  const folder = await copyOf(finishedJob);
+  const editor = await open(t, folder);
+  await writeFile(join(folder, 'video.mp4'), 'something else');
+  assert.equal((await download(editor)).file, null);
+});
+
+test('another plan, another shape of request, or another sender prepares and stops nothing', async (t) => {
+  const folder = await copyOf(finishedJob);
+  const editor = await open(t, folder);
+  assert.equal((await editor.change('/api/download/prepare', { base_fingerprint: 'other', without_sound: false })).status, 409);
+  assert.equal((await editor.change('/api/download/prepare', { without_sound: false, size: '720p' })).status, 422);
+  const good = { origin: editor.origin, 'x-script-token': editor.token, 'content-type': 'application/json' };
+  const body = JSON.stringify({ base_fingerprint: (await editor.view()).fingerprint, without_sound: false });
+  const wrongHeaders: Record<string, string>[] = [{ origin: 'http://evil.example' }, { 'x-script-token': '0'.repeat(64) }, { host: 'evil.example' }];
+  for (const wrong of wrongHeaders) {
+    for (const path of ['/api/download/prepare', '/api/download/stop']) {
+      assert.equal((await editor.send('POST', path, { ...good, ...wrong }, body)).status, 403, path);
+    }
+  }
+  for (const path of ['/api/download', '/api/download/run', '/download/video.mp4', '/download/captions.srt']) {
+    assert.equal((await editor.send('GET', path, { host: 'evil.example' })).status, 403);
+  }
+  assert.deepEqual(await latestRun(editor), { state: 'none' });
+});
+
+test('the file has the name of the video, in a header that no name can break', () => {
+  assert.equal(attachmentHeader('/videos/week 12', '.mp4'), `attachment; filename="week 12.mp4"; filename*=UTF-8''week%2012.mp4`);
+  const strange = attachmentHeader('/videos/Q3 "é"\r\nx: (1)', '.mp4');
+  assert.equal(strange, `attachment; filename="Q3 -_---x- (1).mp4"; filename*=UTF-8''Q3%20-%C3%A9---x-%20%281%29.mp4`);
+});
+
+test('the earlier video and its report are unchanged until render has accepted the plan', async (t) => {
+  const folder = await copyOf(finishedJob);
+  const before = await readFile(join(folder, 'video.mp4'));
+  const editor = await open(t, folder);
+  await rm(join(folder, 'assets'), { recursive: true });
+  assert.equal((await download(editor)).next.state, 'refused');
+  await prepare(editor);
+  const run = await finishedRun(editor);
+  assert.equal(run.result, 'failed');
+  assert.match(run.lines.join('\n'), /Nothing was written/);
+  assert.deepEqual(await readFile(join(folder, 'video.mp4')), before);
+});
