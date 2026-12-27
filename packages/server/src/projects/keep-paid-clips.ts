@@ -1,0 +1,91 @@
+// Keeps the paid clips of a job folder with its project, whether or not a voice.json names them.
+// Opened elsewhere, the project then finds them again instead of paying a second time.
+import { z } from 'zod';
+import type { SqlRunner } from '../db/database.ts';
+import { readBeforeSaving } from '../db/read-before-saving.ts';
+import type { ReadResult } from '../db/read-before-saving.ts';
+import { isUuid, mutationIdFor, requestSha256, runMutation } from '../db/run-mutation.ts';
+import type { MutationOutcome, RequestIdentity } from '../db/run-mutation.ts';
+import type { Principal } from '../ports.ts';
+import { refuseListedTwice } from './deck-files.ts';
+import type { LocalFile } from './deck-files.ts';
+import { choosePaidClips } from './paid-clip-files.ts';
+import { clipsToAdd, insertPaidClips, readNewestPaidClips } from './paid-clip-rows.ts';
+import type { PaidClipRow } from './paid-clip-rows.ts';
+import { uploadFiles } from './project-services.ts';
+import type { ProjectServices } from './project-services.ts';
+import { projectNotFound } from './refusals.ts';
+import { normalizedId } from './version-ref.ts';
+
+const OPERATION = 'keepPaidClips';
+const KeptPaidClipsSchema = z.object({
+  projectId: z.string(),
+  // How many files were not kept before.
+  added: z.number().int(),
+  // See choosePaidClips: the caller names these to the person.
+  leftOut: z.array(z.string()),
+});
+
+export type KeptPaidClips = z.output<typeof KeptPaidClipsSchema>;
+
+export interface ClipsToKeep {
+  projectId: string;
+  // What the job folder holds; the paid clips are picked out. Hand them in also when there is no
+  // voice.json, or one that cannot be saved.
+  files: LocalFile[];
+  mutationId?: string;
+}
+
+// Makes no new version and no voice track, and can be repeated freely: a clip that is the newest
+// of its path already is not kept again. Throws an ObjectStoreError when a file cannot be stored;
+// nothing was saved then.
+export async function keepPaidClips(services: ProjectServices, principal: Principal, input: ClipsToKeep): Promise<MutationOutcome<KeptPaidClips>> {
+  const listedTwice = refuseListedTwice(input.files);
+  if (listedTwice !== null) {
+    return { status: 'refused', refusal: listedTwice };
+  }
+  const projectId = normalizedId(input.projectId);
+  const { clips, leftOut } = choosePaidClips(input.files);
+  const contents = JSON.stringify(clips.map((clip) => [clip.path, clip.sha256]));
+  const request: RequestIdentity<KeptPaidClips> = {
+    principal,
+    // Not made from the content, as other operations do. A clip can be edited and then put back:
+    // the third request has the content of the first, but must be carried out.
+    mutationId: input.mutationId ?? mutationIdFor(OPERATION, services.ids.newId()),
+    operation: OPERATION,
+    requestSha256: requestSha256(OPERATION, [projectId, contents, JSON.stringify(leftOut)]),
+    parseValue: (raw) => KeptPaidClipsSchema.parse(raw),
+  };
+  const before = await readBeforeSaving(services.database, request, (sql) => findPaidClips(sql, principal, projectId));
+  if (before.status === 'settled') {
+    return before.outcome;
+  }
+  const newClips = clipsToAdd(clips, before.found);
+  // An id that the caller chose must leave a receipt, so that it cannot be used for something else.
+  if (newClips.length === 0 && input.mutationId === undefined) {
+    return { status: 'committed', value: { projectId, added: 0, leftOut }, replayed: true };
+  }
+  const createdAt = services.clock.now();
+  await uploadFiles(services, principal, newClips);
+  return runMutation(services.database, services.clock, {
+    ...request,
+    lockProjectId: projectId,
+    work: async (sql) => {
+      // Read again under the lock. A clip that is added only now was kept before, so it is stored.
+      const newest = await readNewestPaidClips(sql, principal, projectId);
+      const added = clipsToAdd(clips, newest);
+      await insertPaidClips(sql, principal, { projectId, clips: added, newest, createdAt });
+      return { status: 'done', projectId, value: { projectId, added: added.length, leftOut } };
+    },
+  });
+}
+
+async function findPaidClips(sql: SqlRunner, principal: Principal, projectId: string): Promise<ReadResult<PaidClipRow[]>> {
+  const projects = isUuid(projectId)
+    ? await sql.query('SELECT id FROM projects WHERE workspace_id = $1 AND id = $2', [principal.workspaceId, projectId])
+    : [];
+  if (projects.length === 0) {
+    return { status: 'refused', refusal: projectNotFound() };
+  }
+  return { status: 'found', found: await readNewestPaidClips(sql, principal, projectId) };
+}
