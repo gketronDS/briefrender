@@ -46,11 +46,11 @@ export async function insertObjects(sql: SqlRunner, principal: Principal, files:
 // already there, and they are the same: a deck is named by the hash of its text.
 export async function insertDeck(sql: SqlRunner, principal: Principal, input: { projectId: string; prepared: PreparedVersion; createdAt: Date }): Promise<void> {
   const { projectId, prepared, createdAt } = input;
-  const { deckSha256, deckId, deckText, files } = prepared;
+  const { deckSha256, deckId, deckText, sourceSha256, files } = prepared;
   await sql.query(
-    `INSERT INTO decks (workspace_id, project_id, sha256, deck_id, body, created_at)
-     VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING`,
-    [principal.workspaceId, projectId, deckSha256, deckId, deckText, createdAt],
+    `INSERT INTO decks (workspace_id, project_id, sha256, deck_id, body, created_at, source_sha256)
+     VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING`,
+    [principal.workspaceId, projectId, deckSha256, deckId, deckText, createdAt, sourceSha256],
   );
   await insertObjects(sql, principal, files, createdAt);
   await sql.query(

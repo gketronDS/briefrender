@@ -1,5 +1,6 @@
 // The PowerPoint file a deck was read from, and the check that it really is that file.
 import { LONG_TEXT, quoted } from '../../../contracts/src/printable-text.ts';
+import { pptxSourceSha256 } from './deck-files.ts';
 import type { LocalFile } from './deck-files.ts';
 import { CANNOT_BE_STORED } from './names.ts';
 import { MAX_FILE_BYTES } from './prepare-version.ts';
@@ -26,7 +27,7 @@ export function checkOriginal(deckText: string, file: OriginalFile): OriginalChe
   if (source.format !== 'pptx') {
     return refused('original_mismatch', 'This deck was not read from a PowerPoint file, so no original can be saved with it.');
   }
-  if (source.sha256 !== file.sha256) {
+  if (pptxSourceSha256(source) !== file.sha256) {
     return refused('original_mismatch', `The file ${shownName} is not the PowerPoint file this deck was read from, so it was not saved.`);
   }
   if (file.sizeBytes > MAX_FILE_BYTES) {

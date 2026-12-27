@@ -8,6 +8,7 @@ import { mutationIdFor, requestSha256 } from '../db/run-mutation.ts';
 import type { MutationOutcome, RequestIdentity } from '../db/run-mutation.ts';
 import type { Principal } from '../ports.ts';
 import { commitNextVersion } from './commit-next-version.ts';
+import { pptxSourceSha256 } from './deck-files.ts';
 import { sha256Hex } from './document-text.ts';
 import { readExpectedVersion } from './expected-version.ts';
 import { prepareEditRequest, prepareNextPlan } from './prepare-version.ts';
@@ -65,7 +66,8 @@ export async function applyEdit(
   if (result.status === 'refused') {
     return refused(editRefused(result.issues.map((issue) => issue.message)));
   }
-  const next = prepareNextPlan({ deckText: expected.deckText, deckSha256: expected.deckSha256, deckId: deck.id }, result.plan);
+  const { deckText, deckSha256 } = expected;
+  const next = prepareNextPlan({ deckText, deckSha256, deckId: deck.id, sourceSha256: pptxSourceSha256(deck.source) }, result.plan);
   if (next.status === 'refused') {
     return next;
   }

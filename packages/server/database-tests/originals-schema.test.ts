@@ -51,6 +51,13 @@ test('another workspace can use neither the project nor the file', async () => {
   await assert.rejects(insertOriginal(OTHER_WORKSPACE, sha256, 'x.pptx'), { constraint: 'project_originals_workspace_id_object_sha256_fkey' });
 });
 
+test('a deck names the file it was read from by its hash, or names none', async () => {
+  const insertDeck = "INSERT INTO decks VALUES ($1, $2, $3, 'deck-1', '{}', now(), $4)";
+  await write(insertDeck, [WORKSPACE, projectId, '1'.repeat(64), 'f'.repeat(64)]);
+  await write(insertDeck, [WORKSPACE, projectId, '2'.repeat(64), null]);
+  await assert.rejects(write(insertDeck, [WORKSPACE, projectId, '3'.repeat(64), 'review.pptx']), { constraint: 'decks_source_sha256_check' });
+});
+
 test('a file name has 1 to 255 characters', async () => {
   const sha256 = await storedHash(WORKSPACE, 'e');
   for (const fileName of ['', 'x'.repeat(256)]) {

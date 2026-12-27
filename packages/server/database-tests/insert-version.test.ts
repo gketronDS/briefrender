@@ -50,6 +50,20 @@ test('a version keeps its texts exactly', async () => {
   }]);
 });
 
+test('a deck is stored with the hash of the PowerPoint file it was read from', async () => {
+  const sha256 = 'c'.repeat(64);
+  const sources = [{ format: 'pptx', sha256 }, { format: 'brief', sha256 }, { format: 'pptx' }, { format: 'pptx', sha256: 'C' }];
+  const stored = await Promise.all(sources.map(async (source) => {
+    const projectId = randomUUID();
+    const prepared = sampleVersion(sample.picture, { deck: { source } });
+    await testDatabase.database.write((sql) => insertFirstVersion(sql, projectId, prepared));
+    const [deck] = await testDatabase.database.readSnapshot((sql) => sql.query<{ source_sha256: string | null }>(
+      'SELECT source_sha256 FROM decks WHERE project_id = $1', [projectId]));
+    return deck.source_sha256;
+  }));
+  assert.deepEqual(stored, [sha256, null, null, null]);
+});
+
 test('the same picture in two projects is one object', async () => {
   const picture = await writeLocalFile(sample.folder, 'assets/shared.png', 'shared');
   for (const projectId of [randomUUID(), randomUUID()]) {

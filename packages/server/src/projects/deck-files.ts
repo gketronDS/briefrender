@@ -50,6 +50,13 @@ export function deckFileReferences(deck: Deck): FileReference[] {
   return [...references.values()];
 }
 
+// The hash of the PowerPoint file a deck was read from, or null when it names none. `source` is a
+// free record, so a stranger may have written anything there.
+export function pptxSourceSha256(source: Record<string, unknown>): string | null {
+  const { format, sha256 } = source;
+  return format === 'pptx' && typeof sha256 === 'string' && SHA256.test(sha256) ? sha256 : null;
+}
+
 // Null when every reference is safe and its file is there with the promised contents.
 export function checkDeckFiles(references: readonly FileReference[], files: readonly LocalFile[]): ProjectRefusal | null {
   const filesByPath = new Map(files.map((file) => [file.path, file]));

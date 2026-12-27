@@ -6,7 +6,7 @@ import type { Deck } from '../../../contracts/src/deck.ts';
 import { LONG_TEXT, quoted } from '../../../contracts/src/printable-text.ts';
 import { parseVideoPlan } from '../../../contracts/src/video-plan.ts';
 import type { VideoPlan } from '../../../contracts/src/video-plan.ts';
-import { checkDeckFiles, deckFileReferences } from './deck-files.ts';
+import { checkDeckFiles, deckFileReferences, pptxSourceSha256 } from './deck-files.ts';
 import type { LocalFile } from './deck-files.ts';
 import { documentText, documentTextBytes, sha256Hex, withoutFactCheck } from './document-text.ts';
 import { MAX_NESTING, isNestedTooDeeply } from './json-nesting.ts';
@@ -22,6 +22,8 @@ export interface PreparedVersion {
   deckText: string;
   deckSha256: string;
   deckId: string;
+  // The hash of the PowerPoint file the deck was read from; null when it was not read from one.
+  sourceSha256: string | null;
   // The plan's three values are null together, when there is no plan yet.
   planText: string | null;
   planSha256: string | null;
@@ -58,9 +60,9 @@ export function prepareVersion(input: VersionInput): PrepareResult {
 
 // A saved version with another plan. Its deck was checked when it was saved, and its files are
 // stored, so neither is asked for again.
-export function prepareNextPlan(saved: Pick<PreparedVersion, 'deckText' | 'deckSha256' | 'deckId'>, planJson: unknown): PrepareResult {
-  const { deckText, deckSha256, deckId } = saved;
-  return refusingWith(() => ({ deckText, deckSha256, deckId, ...preparePlan(planJson, deckId), files: [] }));
+export function prepareNextPlan(saved: Pick<PreparedVersion, 'deckText' | 'deckSha256' | 'deckId' | 'sourceSha256'>, planJson: unknown): PrepareResult {
+  const { deckText, deckSha256, deckId, sourceSha256 } = saved;
+  return refusingWith(() => ({ deckText, deckSha256, deckId, sourceSha256, ...preparePlan(planJson, deckId), files: [] }));
 }
 
 // The JSON text that is kept with an edited version: the edits as they came, and the one option
@@ -90,7 +92,8 @@ function prepare({ deckJson, planJson, files }: VersionInput): PreparedVersion {
   const plan = planJson === null ? NO_PLAN : preparePlan(planJson, deck.id);
   const deckFiles = chooseDeckFiles(deck, files);
   const deckText = boundedText('deck.json', deckJson);
-  return { deckText, deckSha256: sha256Hex(deckText), deckId: deck.id, ...plan, files: deckFiles };
+  const sourceSha256 = pptxSourceSha256(deck.source);
+  return { deckText, deckSha256: sha256Hex(deckText), deckId: deck.id, sourceSha256, ...plan, files: deckFiles };
 }
 
 function preparePlan(planJson: unknown, deckId: string): PreparedPlan {
