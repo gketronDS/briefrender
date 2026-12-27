@@ -19,6 +19,15 @@ test('what is not the id of a scene stays as it is', () => {
   }
 });
 
+test('brackets are a list of scenes only where the check lists scenes', () => {
+  const withShortIds = sentencesForPage(['s', '70%', 'free']);
+  for (const line of ['4 request(s), 41 characters', '7 of 10 (70%; 70% needed)', 'Silence (free)', '1 element (s)']) {
+    assert.equal(withShortIds(line), line);
+  }
+  assert.equal(withShortIds('Not compared: 1 of 3 scenes (s).'), 'Not compared: 1 of 3 scenes (scene 1).');
+  assert.equal(withShortIds('2 scenes that cite evidence (s, free).'), '2 scenes that cite evidence (scenes 1 and 3).');
+});
+
 test('advice for the command line becomes advice for the page', () => {
   assert.equal(forPage('It speaks the earlier words; run voice again.'), 'It speaks the earlier words; use “Remake voice” below.');
   assert.equal(forPage('Op 2: "x" is unknown.'), '"x" is unknown.');

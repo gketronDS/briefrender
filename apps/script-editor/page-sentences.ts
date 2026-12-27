@@ -17,6 +17,9 @@ const PAGE_ADVICE: [commandSays: string, pageSays: string][] = [
 const QUOTED = '"(?:[^"\\\\]|\\\\.)*"';
 const SCENE_LIST = new RegExp(`([Ss])cene (${QUOTED}(?:, ${QUOTED})*)`, 'g');
 const LIST_ROW = new RegExp(`^  (${QUOTED})  `);
+// The check lists scenes as '2 scenes (a, b)' and '2 scenes that cite evidence (a, b)'. Other brackets
+// are left alone: with a scene called 's', '4 request(s)' would name a scene.
+const LIST_IN_BRACKETS = /\b(scenes?|evidence) \(([^()]+)\)/g;
 
 // Without the first letter, which is a capital at the start of a sentence.
 function afterTheS(numbers: number[]): string {
@@ -47,9 +50,9 @@ export function sentencesForPage(sceneIds: string[]): (line: string) => string {
     const withNumbers = line
       .replace(SCENE_LIST, sceneListForPage)
       .replace(LIST_ROW, (whole, id: string) => (numbers.has(id) ? `  Scene ${numbers.get(id)}: ` : whole))
-      .replace(/\(([^()]+)\)/g, (whole, list: string) => {
+      .replace(LIST_IN_BRACKETS, (whole, before: string, list: string) => {
         const found = numbersOf(list.split(', '));
-        return found === null ? whole : `(s${afterTheS(found)})`;
+        return found === null ? whole : `${before} (s${afterTheS(found)})`;
       })
       .replace(/^Op \d+: /, '');
     return PAGE_ADVICE.reduce((text, [commandSays, pageSays]) => text.replace(commandSays, pageSays), withNumbers);
