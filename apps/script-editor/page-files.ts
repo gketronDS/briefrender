@@ -12,8 +12,8 @@ import { measuredFaces } from '../../packages/render/src/slide/text-fit.ts';
 
 const PAGE_FOLDER = fileURLToPath(new URL('./page/', import.meta.url));
 const PAGE_SCRIPTS = ['leftover-text.ts', 'main.ts', 'make-element.ts', 'plan-changes.ts', 'press-guard.ts', 'scene-block.ts', 'scene-list.ts', 'server-calls.ts', 'slide-picture.ts', 'voice-panel.ts'];
-// The teleprompter, in a folder of its own.
-const RECORDING_SCRIPTS = ['moving-words.ts', 'reading-lines.ts', 'reading-options.ts', 'reading-pace.ts', 'teleprompter-controls.ts', 'teleprompter-keys.ts', 'teleprompter-notice.ts', 'teleprompter-settings.ts', 'teleprompter.ts'].map((name) => `recording/${name}`);
+// The teleprompter and its recorder, in a folder of their own.
+const RECORDING_SCRIPTS = ['moving-words.ts', 'reading-lines.ts', 'reading-options.ts', 'reading-pace.ts', 'record-takes.ts', 'recorder-panel.ts', 'take-clock.ts', 'take-flow.ts', 'take-list.ts', 'take-result.ts', 'take-saver.ts', 'take-sentences.ts', 'teleprompter-controls.ts', 'teleprompter-keys.ts', 'teleprompter-notice.ts', 'teleprompter-settings.ts', 'teleprompter.ts', 'voice-recorder.ts'].map((name) => `recording/${name}`);
 const PAGE_STYLES = ['page.css', 'recording/recording.css'];
 const TOKEN_PLACE = '{{token}}';
 

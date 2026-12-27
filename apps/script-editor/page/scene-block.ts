@@ -3,8 +3,16 @@
 // everything around it is built again from each answer of the server.
 import type { AudioView, SceneCheckView, SceneView, SourceLine, SourcesView, SourceView } from '../script-types.ts';
 import { makeElement } from './make-element.ts';
+import { makeTakeList } from './recording/take-list.ts';
+import type { TakeActions } from './recording/take-list.ts';
+import type { RecordableScene } from './recording/take-saver.ts';
 import type { TeleprompterScene } from './recording/teleprompter-types.ts';
 import { makeSlidePicture } from './slide-picture.ts';
+
+// What the buttons of a scene ask of the page.
+export interface SceneActions extends TakeActions {
+  openTeleprompter(sceneId: string, opener: HTMLElement): void;
+}
 
 export interface SceneBlock {
   id: string;
@@ -15,6 +23,7 @@ export interface SceneBlock {
   hasUnsavedText(): boolean;
   // The scene as the teleprompter needs it, with the words of the text box.
   toPractise(): TeleprompterScene;
+  toRecord(): RecordableScene;
   // Tells the block that this text is now in plan.json.
   markSaved(text: string): void;
   // Whether the text box has the focus.
@@ -87,7 +96,7 @@ function makeAudioPart(audio: AudioView, sceneNumber: number): HTMLElement {
   if (audio.clip === null) {
     return part;
   }
-  const player = makeElement('audio');
+  const player = makeElement('audio', 'scene-sound');
   player.controls = true;
   player.preload = 'none';
   player.setAttribute('aria-label', audioLabel(sceneNumber));
@@ -164,7 +173,7 @@ export function makeSceneBlock(
   firstNumber: number,
   wordsPerSecond: number,
   onType: () => void,
-  openTeleprompter: (sceneId: string, opener: HTMLElement) => void,
+  actions: SceneActions,
 ): SceneBlock {
   const root = makeElement('article', 'card scene');
   const heading = makeElement('h2');
@@ -180,7 +189,7 @@ export function makeSceneBlock(
   // main.ts leaves this button alone when it turns the others off: it asks nothing of the server.
   const practiseButton = makeElement('button', 'open-prompter', 'Teleprompter');
   practiseButton.type = 'button';
-  practiseButton.addEventListener('click', () => openTeleprompter(first.id, practiseButton));
+  practiseButton.addEventListener('click', () => actions.openTeleprompter(first.id, practiseButton));
   const otherVersion = makeElement('div', 'warning');
   otherVersion.hidden = true;
   const goneNote = makeElement('p', 'warning');
@@ -216,7 +225,7 @@ export function makeSceneBlock(
     sceneNumber = newNumber;
     showName(`Scene ${sceneNumber}`, String(sceneNumber));
     // Changed in place, so that sound goes on playing.
-    parts.querySelector('audio')?.setAttribute('aria-label', audioLabel(sceneNumber));
+    parts.querySelector('.scene-sound')?.setAttribute('aria-label', audioLabel(sceneNumber));
     goneNote.hidden = true;
     goneNote.textContent = '';
   }
@@ -252,7 +261,7 @@ export function makeSceneBlock(
     otherVersion.hidden = false;
   }
 
-  let plannedSeconds: number | null = null;
+  let shownScene = first;
   // A slide or a player that has not changed is left alone, so that sound goes on playing.
   let shownSlide = '';
   let shownParts = '';
@@ -264,7 +273,7 @@ export function makeSceneBlock(
       showOtherVersion(planText);
     }
     savedText = planText;
-    plannedSeconds = scene.length?.seconds ?? null;
+    shownScene = scene;
     length.textContent = lengthText(scene.length);
 
     const slideNow = JSON.stringify([scene.slide, scene.slideText, sceneNumber]);
@@ -272,9 +281,12 @@ export function makeSceneBlock(
       slidePlace.replaceChildren(makeSlidePicture(scene.slide, sceneNumber, scene.slideText));
       shownSlide = slideNow;
     }
-    const partsNow = JSON.stringify([scene.audio, scene.sources, scene.check]);
+    const partsNow = JSON.stringify([scene.audio, scene.usesRecording, scene.takes, scene.canRecord, scene.sources, scene.check]);
     if (partsNow !== shownParts) {
-      parts.replaceChildren(makeAudioPart(scene.audio, sceneNumber), makeSourcesPart(scene.sources), makeCheckPart(scene.check));
+      const audioPart = makeAudioPart(scene.audio, sceneNumber);
+      const isTakeListOpen = parts.querySelector<HTMLDetailsElement>('.take-list')?.open ?? false;
+      audioPart.append(...makeTakeList(scene, isTakeListOpen, actions));
+      parts.replaceChildren(audioPart, makeSourcesPart(scene.sources), makeCheckPart(scene.check));
       shownParts = partsNow;
     }
     showTyped();
@@ -292,7 +304,8 @@ export function makeSceneBlock(
     root,
     typedText: () => box.value,
     hasUnsavedText,
-    toPractise: () => ({ id: first.id, name: `Scene ${sceneNumber}`, text: box.value, isSaved: !hasUnsavedText(), plannedSeconds, wordsPerSecond }),
+    toPractise: () => ({ id: first.id, name: `Scene ${sceneNumber}`, text: box.value, isSaved: !hasUnsavedText(), plannedSeconds: shownScene.plannedSeconds, wordsPerSecond }),
+    toRecord: () => ({ isSaved: !hasUnsavedText(), canRecord: shownScene.canRecord, wordsSha256: shownScene.wordsSha256 }),
     markSaved: (text) => {
       savedText = text;
       showTyped();

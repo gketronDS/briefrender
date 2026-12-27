@@ -4,9 +4,10 @@ import type { Refusal, ScriptView, ViewReply } from '../script-types.ts';
 import { makeLeftoverText } from './leftover-text.ts';
 import { findElement, makeElement, showLines } from './make-element.ts';
 import { changesInPlan } from './plan-changes.ts';
+import { recordTakes } from './recording/record-takes.ts';
 import { makeTeleprompter } from './recording/teleprompter.ts';
 import { makeSceneList } from './scene-list.ts';
-import { checkScenes, readScript, saveScenes } from './server-calls.ts';
+import { checkScenes, clearTake, readScript, saveScenes, useTake } from './server-calls.ts';
 import { makeVoicePanel } from './voice-panel.ts';
 
 const saveButton = findElement('save', HTMLButtonElement);
@@ -19,7 +20,7 @@ const checkResult = findElement('check-result', HTMLElement);
 const conflict = findElement('conflict', HTMLElement);
 const leftoverText = makeLeftoverText(showButtons);
 const teleprompter = makeTeleprompter(() => sceneList.toPractise());
-const sceneList = makeSceneList(showButtons, keepTextOfGoneScene, teleprompter.open);
+const sceneList = makeSceneList(showButtons, keepTextOfGoneScene, { openTeleprompter: teleprompter.open, useTake: putTakeInUse, stopUsingRecording });
 
 // The plan this page was loaded with or last saved. Its revision and fingerprint go back with a
 // save, so a plan that someone else changed is never written over unseen.
@@ -196,6 +197,45 @@ async function check(): Promise<void> {
   const fingerprint = currentView?.fingerprint ?? '';
   await work('Checking…', async () => showReply(await checkScenes({ base_fingerprint: fingerprint }), () => 'Checked. Read what was compared and what was not.'));
 }
+
+// ── Recordings ───────────────────────────────────────────────────────────────
+
+async function putTakeInUse(scene_id: string, take: number, accept_other_words: boolean): Promise<void> {
+  const base_fingerprint = currentView?.fingerprint ?? '';
+  await work('Putting the take in use…', async () => showReply(await useTake({ base_fingerprint, scene_id, take, accept_other_words }), () => `Take ${take} is the audio of its scene now.`));
+}
+
+async function stopUsingRecording(scene_id: string): Promise<void> {
+  const base_fingerprint = currentView?.fingerprint ?? '';
+  await work('Taking the recording off the scene…', async () => showReply(await clearTake({ base_fingerprint, scene_id }), () => 'The scene no longer uses your recording. It is kept as a take.'));
+}
+
+// For a take that waits to be saved, so nothing is said at the top of the page.
+async function loadPlanForTake(): Promise<Refusal | null> {
+  const reply = await readScript();
+  if (!reply.ok) {
+    return reply;
+  }
+  const isSameFolder = reply.view.folderName === currentView?.folderName;
+  if (!isSameFolder) {
+    return { ok: false, reason: 'refused', messages: ['The editor in the terminal now has another job folder, so the recording was not saved there. Download it, or start the editor with the earlier folder again.'] };
+  }
+  showView(reply.view);
+  showButtons();
+  return null;
+}
+
+recordTakes(teleprompter, {
+  fingerprint: () => currentView?.fingerprint ?? '',
+  sceneToRecord: (sceneId) => sceneList.toRecord(sceneId),
+  // Not through `work`: a take is saved also while the page is doing something else.
+  showView: (view) => {
+    showView(view);
+    showButtons();
+  },
+  loadPlan: loadPlanForTake,
+  say: (sentence) => (status.textContent = sentence),
+});
 
 const voicePanel = makeVoicePanel({
   work,

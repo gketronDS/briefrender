@@ -4,7 +4,8 @@
 import type { ScriptView } from '../script-types.ts';
 import { findElement } from './make-element.ts';
 import { makeSceneBlock } from './scene-block.ts';
-import type { SceneBlock } from './scene-block.ts';
+import type { SceneActions, SceneBlock } from './scene-block.ts';
+import type { RecordableScene } from './recording/take-saver.ts';
 import type { TeleprompterScene } from './recording/teleprompter-types.ts';
 
 export interface SceneList {
@@ -15,6 +16,8 @@ export interface SceneList {
   hasUnsavedGoneText(): boolean;
   // The scenes of the plan, with the words as they stand in the text boxes.
   toPractise(): TeleprompterScene[];
+  // Null when the plan has no such scene.
+  toRecord(sceneId: string): RecordableScene | null;
 }
 
 // Puts the blocks in this order without touching the one that has the focus.
@@ -52,7 +55,7 @@ function putInOrder(place: HTMLElement, blocks: SceneBlock[]): void {
 export function makeSceneList(
   onChange: () => void,
   keepText: (sceneName: string, text: string) => void,
-  openTeleprompter: (sceneId: string, opener: HTMLElement) => void,
+  actions: SceneActions,
 ): SceneList {
   const place = findElement('scenes', HTMLElement);
   let blocks: SceneBlock[] = [];
@@ -93,7 +96,7 @@ export function makeSceneList(
     blocks = view.scenes.map((scene, index) => {
       const block = earlierById.get(scene.id);
       if (block === undefined) {
-        return makeSceneBlock(scene, index + 1, view.wordsPerSecond, onChange, openTeleprompter);
+        return makeSceneBlock(scene, index + 1, view.wordsPerSecond, onChange, actions);
       }
       block.setNumber(index + 1);
       block.update(scene);
@@ -125,5 +128,6 @@ export function makeSceneList(
     unsavedBlocks: () => blocks.filter((block) => block.hasUnsavedText()),
     hasUnsavedGoneText: () => goneBlock !== null && goneBlock.hasUnsavedText(),
     toPractise: () => blocks.map((block) => block.toPractise()),
+    toRecord: (sceneId) => blocks.find((block) => block.id === sceneId)?.toRecord() ?? null,
   };
 }
