@@ -433,6 +433,93 @@ test('paid audio that cannot be used says that it was paid for and what can be d
   }
 });
 
+test('paid audio whose folder vanished or cannot be written is still saved, and used by the next run', async () => {
+  // The folder was deleted while the reply was on its way: it is made again and the run goes on.
+  const deleted = await freshJob();
+  const deleting = fakeElevenLabs(async (request, index) => {
+    if (index === 0) await rm(join(deleted, 'voice'), { recursive: true });
+    return goodReply(request);
+  });
+  const paid = await confirmed(deleted, deleting);
+  assert.equal(paid.exitCode, 0, paid.stderr);
+
+  // A file is in the folder's place: the job folder itself takes the audio, and the run stops.
+  const blocked = await freshJob();
+  const blocking = fakeElevenLabs(async (request) => {
+    await rm(join(blocked, 'voice'), { recursive: true });
+    await writeFile(join(blocked, 'voice'), 'in the way');
+    return goodReply(request);
+  });
+  const stopped = await confirmed(blocked, blocking);
+  assert.equal(stopped.exitCode, 1);
+  assert.equal(blocking.requests.length, 1);
+  const [file] = (await readdir(blocked)).filter((name) => name.endsWith('.mp3'));
+  assert.match(file ?? '', /^paid-voice-scn_01-[0-9a-f]{12}\.mp3$/);
+  assert.deepStrictEqual(await readFile(join(blocked, file ?? '')), mp3);
+  assert.ok(stopped.stderr.startsWith(`Scene "scn_01": its paid audio is safe in "${file}", because voice/elevenlabs/ could not be written (`), stopped.stderr);
+  assert.match(stopped.stderr, /\)\. Nothing more was sent\. Free some space or repair that folder, then run the command again; this scene is not sent again\.\n/);
+  const cost = await readJson(blocked, 'voice-cost.json');
+  assert.deepStrictEqual(cost.requests.map((request: any) => request.outcome), ['saved']);
+  assert.equal(cost.possible_further_cost_usd, 0);
+
+  await rm(join(blocked, 'voice'));
+  const rest = fakeElevenLabs(goodReply);
+  assert.equal((await confirmed(blocked, rest)).exitCode, 0);
+  assert.deepStrictEqual(rest.requests.map((request) => request.text), [NARRATIONS[1]]);
+  const track = await readJson(blocked, 'voice.json');
+  assert.deepStrictEqual([track.scenes[0].file, track.scenes[0].timing_file], [file, file?.replace('.mp3', '.json')]);
+  assert.doesNotMatch((await render(blocked)).stderr, /Note:/);
+});
+
+test('where the paid audio is gets said even when the cost record cannot be written any more', async () => {
+  const folder = await freshJob();
+  const service = fakeElevenLabs(async (request) => {
+    await rm(join(folder, 'voice'), { recursive: true });
+    await writeFile(join(folder, 'voice'), 'in the way');
+    await rm(join(folder, 'voice-cost.json'));
+    await mkdir(join(folder, 'voice-cost.json'));
+    return goodReply(request);
+  });
+  const stopped = await confirmed(folder, service);
+  assert.equal(stopped.exitCode, 1);
+  assert.match(stopped.stderr, /^Scene "scn_01": its paid audio is safe in "paid-voice-scn_01-\w+\.mp3".*\nCannot write to the job folder \(\w+\), so the run was stopped\./);
+});
+
+test('paid audio that fits nowhere is reported as lost', async () => {
+  // The name of the second place is known from a run beside this one.
+  const probe = await freshJob();
+  assert.equal((await confirmed(probe, fakeElevenLabs(goodReply))).exitCode, 0);
+  const secondPlace = `paid-voice-${(await readJson(probe, 'voice.json')).scenes[0].file.split('/')[2]}`;
+  const folder = await freshJob();
+  const service = fakeElevenLabs(async (request) => {
+    await rm(join(folder, 'voice'), { recursive: true });
+    await writeFile(join(folder, 'voice'), 'in the way');
+    // A file cannot be renamed over a folder.
+    await mkdir(join(folder, secondPlace));
+    return goodReply(request);
+  });
+  const lost = await confirmed(folder, service);
+  assert.equal(lost.exitCode, 1);
+  assert.match(lost.stderr, /^Scene "scn_01": no audio was saved: the audio arrived but could be written neither in voice\/elevenlabs\/ \(\w+\) nor in the job folder \(\w+\)\. It is not known whether this request was billed/);
+  assert.equal((await readJson(folder, 'voice-cost.json')).requests[0].outcome, 'uncertain');
+});
+
+test('audio whose record could not be written counts as saved', async () => {
+  const probe = await freshJob();
+  assert.equal((await confirmed(probe, fakeElevenLabs(goodReply))).exitCode, 0);
+  const recordFile = (await readJson(probe, 'voice.json')).scenes[0].timing_file;
+  const folder = await freshJob();
+  const service = fakeElevenLabs(async (request, index) => {
+    if (index === 0) await mkdir(join(folder, recordFile));
+    return goodReply(request);
+  });
+  const stopped = await confirmed(folder, service);
+  assert.equal(stopped.exitCode, 1);
+  assert.equal(service.requests.length, 1);
+  assert.match(stopped.stderr, /^Scene "scn_01": its paid audio is saved in "voice\/elevenlabs\/scn_01-\w+\.mp3", but the times of its words could not be \(\w+\), so its captions will follow the word count\. Nothing more was sent\./);
+  assert.ok((await voice(folder, service)).stdout.includes('Already saved, so not sent again: 1 scene(s).'));
+});
+
 test('what would be paid for and lost is refused before anything is sent', async () => {
   const service = fakeElevenLabs(goodReply);
   const long = await freshJob();

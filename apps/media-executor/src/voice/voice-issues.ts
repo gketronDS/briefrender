@@ -30,6 +30,7 @@ export type VoiceIssueCode =
   | 'say_failed'
   | 'clip_not_saved'
   | 'paid_clip_unusable'
+  | 'folder_not_writable'
   | 'own_recording_missing'
   | 'narration_too_long_to_speak'
   | 'speech_failed';
@@ -197,6 +198,24 @@ export function narrationTooLongToSpeak(sceneId: string, characters: number, max
     'narration_too_long_to_speak',
     sceneId,
     `its narration has ${characters} characters; more than ${maxCharacters} would last longer than the 120 seconds one scene may have. Shorten it.`,
+  );
+}
+
+export function clipSavedElsewhere(sceneId: string, file: string, reason: string): VoiceIssue {
+  return sceneIssue(
+    'folder_not_writable',
+    sceneId,
+    `its paid audio is safe in ${shorten(file)}, because voice/elevenlabs/ could not be written (${reason}). ` +
+      'Nothing more was sent. Free some space or repair that folder, then run the command again; this scene is not sent again.',
+  );
+}
+
+export function clipSavedWithoutRecord(sceneId: string, file: string, reason: string): VoiceIssue {
+  return sceneIssue(
+    'folder_not_writable',
+    sceneId,
+    `its paid audio is saved in ${shorten(file)}, but the times of its words could not be (${reason}), so its captions will follow the word count. ` +
+      'Nothing more was sent. Free some space, then run the command again; this scene is not sent again.',
   );
 }
 

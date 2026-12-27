@@ -182,6 +182,7 @@ async function sendWithRecord(args: ElevenLabsArguments, survey: VoiceSurvey, pr
         records = latest;
         await writeVoiceCost(folder, preview, latest, 'in_progress');
       },
+      report: (issue) => io.stderr.write(`${issue.message}\n`),
     });
     const outcomes: Record<PaidRunResult['status'], VoiceRunOutcome> = { finished: 'ok', failed: 'failed', interrupted: 'interrupted' };
     await writeVoiceCost(folder, preview, records, signal === null ? outcomes[result.status] : 'interrupted');
@@ -222,9 +223,6 @@ async function runPaid(args: ElevenLabsArguments, survey: VoiceSurvey, preview: 
     return exitCode;
   }
 
-  if (result.status === 'failed') {
-    io.stderr.write(`${result.issue.message}\n`);
-  }
   io.stderr.write('The voice track is not finished, and voice.json was not changed. Clips already saved are kept: run the command again without --confirm-cost to see what is left.\n');
   printLines(io.stdout, costLines(preview, records, costState));
   return signal === null ? EXIT_FAILED : INTERRUPTED_EXIT_CODES[signal];

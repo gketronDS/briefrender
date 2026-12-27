@@ -2,7 +2,7 @@
 // The first problem stops the run: nothing is ever sent twice, and what was saved stays.
 import { sceneEntry } from '../produce-voice.ts';
 import { savedClipDriver, saveClip } from './saved-clips.ts';
-import { speechFailed } from '../voice-issues.ts';
+import { clipSavedElsewhere, clipSavedWithoutRecord, speechFailed } from '../voice-issues.ts';
 import type { VoiceIssue } from '../voice-issues.ts';
 import type { SendSpeech, SpeechRequest } from './client.ts';
 import type { SpeechGuard } from './spending-guard.ts';
@@ -34,19 +34,12 @@ export interface PaidRun {
   // Called with every change, before a request is sent and after its answer, so that the cost
   // record on disk is right even if the program is killed.
   saveRecords: (records: readonly SpeechCallRecord[]) => Promise<void>;
+  // Told of the problem that stops the run, before anything else is written: it may say where
+  // paid audio is, and a full disk can make the next write fail.
+  report: (issue: VoiceIssue) => void;
 }
 
-export type PaidRunResult = { status: 'finished' } | { status: 'interrupted' } | { status: 'failed'; issue: VoiceIssue };
-
-async function saveOrExplain(run: PaidRun, sceneId: string, request: SpeechRequest, reply: { audio: Buffer; timing: Parameters<typeof saveClip>[4] }): Promise<string | null> {
-  try {
-    await saveClip(run.survey.work.realJobFolder, sceneId, request, reply.audio, reply.timing);
-    return null;
-  } catch (error) {
-    const code = error instanceof Error && 'code' in error ? String(error.code) : 'an unexpected error';
-    return `the audio arrived but could not be saved (${code})`;
-  }
-}
+export type PaidRunResult = { status: 'finished' } | { status: 'interrupted' } | { status: 'failed' };
 
 async function sendScene(run: PaidRun, { scene, text }: SceneToSend, record: SpeechCallRecord): Promise<VoiceIssue | null> {
   const request: SpeechRequest = { voice: run.voice, model: run.model, text };
@@ -56,14 +49,18 @@ async function sendScene(run: PaidRun, { scene, text }: SceneToSend, record: Spe
     record.reason = reply.reason;
     return speechFailed(scene.id, reply.reason, reply.mayBeBilled);
   }
-  const problem = await saveOrExplain(run, scene.id, request, reply);
-  if (problem !== null) {
+  const saved = await saveClip(run.survey.work.realJobFolder, scene.id, request, reply.audio, reply.timing);
+  if (saved.status === 'lost') {
     record.outcome = 'uncertain';
-    record.reason = problem;
-    return speechFailed(scene.id, problem, true);
+    record.reason = `the audio arrived but could be written neither in voice/elevenlabs/ (${saved.usualPlaceProblem}) nor in the job folder (${saved.secondPlaceProblem})`;
+    return speechFailed(scene.id, record.reason, true);
   }
   record.outcome = 'saved';
-  return null;
+  // The clip is safe, but the disk is in trouble: the next one might not be, so the run stops.
+  if (saved.usualPlaceProblem !== null) {
+    return clipSavedElsewhere(scene.id, saved.file, saved.usualPlaceProblem);
+  }
+  return saved.recordProblem === null ? null : clipSavedWithoutRecord(scene.id, saved.file, saved.recordProblem);
 }
 
 // Adds an entry to `survey.entries` for every scene whose clip was saved and can be used.
@@ -77,7 +74,8 @@ export async function sendApprovedScenes(run: PaidRun): Promise<PaidRunResult> {
     }
     const overApproval = guard.reserve(item.characters);
     if (overApproval !== null) {
-      return { status: 'failed', issue: speechFailed(item.scene.id, overApproval, false) };
+      run.report(speechFailed(item.scene.id, overApproval, false));
+      return { status: 'failed' };
     }
     const record: SpeechCallRecord = { sceneId: item.scene.id, characters: item.characters, outcome: 'waiting', reason: null };
     records.push(record);
@@ -90,13 +88,17 @@ export async function sendApprovedScenes(run: PaidRun): Promise<PaidRunResult> {
     }
 
     const issue = await sendScene(run, item, record);
+    if (issue !== null) {
+      run.report(issue);
+    }
     await run.saveRecords(records);
     if (issue !== null) {
-      return { status: 'failed', issue };
+      return { status: 'failed' };
     }
     const measured = await sceneEntry(item.scene, undefined, saved, survey.work);
     if ('issue' in measured) {
-      return { status: 'failed', issue: measured.issue };
+      run.report(measured.issue);
+      return { status: 'failed' };
     }
     survey.entries.set(item.scene.id, measured.entry);
   }
