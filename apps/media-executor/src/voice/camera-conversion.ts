@@ -28,6 +28,9 @@ const PROBE_TIMEOUT_MS = 30_000;
 // The times of 120 seconds at 60 pictures a second are about 80 kB.
 const MAX_TIMES_BYTES = 4_000_000;
 
+// Half a second of pictures.
+const KEY_PICTURE_EVERY = RENDER_FPS / 2;
+
 // What browsers record. FFmpeg knows hundreds of other codecs, and nothing here needs them.
 const CAMERA_CODECS: ReadonlySet<string> = new Set(['vp8', 'vp9', 'av1', 'h264', 'hevc']);
 // A little more than 4K. Decoding a larger picture takes too much memory.
@@ -175,8 +178,9 @@ function convertArgs(recordingPath: string, demuxer: RecordingDemuxer, mp4Path: 
     ...['-protocol_whitelist', 'file', '-f', demuxer, '-i', `file:${recordingPath}`],
     ...['-map', '0:v:0', '-map_metadata', '-1', '-vf', pictureFilters(plan), '-frames:v', String(plan.pictureCount)],
     // At most 5 Mb/s, so 120 seconds stay under MAX_CAMERA_FILE_BYTES. Without B-pictures the
-    // first picture is at 0 for every player, and one key picture a second lets a page jump.
-    ...['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-maxrate', '5M', '-bufsize', '10M', '-bf', '0', '-g', String(RENDER_FPS)],
+    // first picture is at 0 for every player. A page that jumps to a picture must decode from the
+    // key picture before it, so they are close together.
+    ...['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-maxrate', '5M', '-bufsize', '10M', '-bf', '0', '-g', String(KEY_PICTURE_EVERY)],
     ...['-movflags', '+faststart', '-f', 'mp4', `file:${mp4Path}`],
   ];
 }

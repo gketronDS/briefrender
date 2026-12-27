@@ -106,6 +106,16 @@ test('a colour stays the same colour, whatever rule the recording says it is sto
   }
 });
 
+test('there is a key picture every half second, so that a page finds any picture soon', async () => {
+  const { mp4Path } = await convertBoth(await camera());
+  const run = await runNativeProgram('ffprobe', ['-v', 'error', '-show_entries', 'packet=flags', '-of', 'csv=p=0', mp4Path], { timeoutMs: 10_000 });
+  assert.ok(run.outcome === 'finished');
+  const keyPictures = run.stdout.trim().split('\n').flatMap((flags, index) => (flags.startsWith('K') ? [index] : []));
+  assert.equal(keyPictures[0], 0);
+  const steps = keyPictures.slice(1).map((picture, index) => picture - (keyPictures[index] ?? 0));
+  assert.ok(steps.length >= 7 && steps.every((step) => step <= 15), keyPictures.join());
+});
+
 // `render` refuses a camera file with an uneven rate or another number of pictures than the
 // manifest says. What this module makes must pass, whatever its length.
 test('render takes the MP4 of a very short and of a very long recording', async () => {
