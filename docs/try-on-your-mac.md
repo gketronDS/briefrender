@@ -1,6 +1,6 @@
 # Try new versions on your Mac
 
-Leave one command running. When a fix is pushed, or a pull request is merged, the new version runs on your Mac about 15 seconds later. You only reload the page. A version that needs new packages takes longer.
+Leave one command running. It starts what Briefrender needs on your Mac and shows the page. When a fix is pushed, or a pull request is merged, the new version runs on your Mac about 15 seconds later. You only reload the page. A version that needs new packages takes longer.
 
 This was tested on Linux. **It has not been run on a Mac yet.**
 
@@ -31,9 +31,40 @@ npm run cli -- brief apps/media-executor/src/brief-deck/samples/week-of-pull-req
 npm run cli -- plan ~/briefrender-videos/first --stand-in
 ```
 
+Langfuse, which keeps a record of planning runs, is optional; everything else works without it. To have it, install [Docker Desktop](https://docs.docker.com/desktop/setup/install/mac-install/), open it once, and make Langfuse's passwords, once:
+
+```
+cd ~/briefrender-try
+node infra/langfuse/make-env.ts
+```
+
+If you already did this in another folder, copy `infra/langfuse/.env` and `infra/langfuse/.env.cli` from there instead: the databases keep their first passwords. [Tracking of plan runs](tracing-with-langfuse.md#set-up-your-own-server) says how much memory and disk Langfuse wants and how to sign in.
+
+## Start everything
+
+Each time you are at your computer, in a Terminal window where no key is set (see [keys](#keys)):
+
+```
+cd ~/briefrender-try && npm run local
+```
+
+This opens Docker if it is not running, starts Langfuse in it, and runs the page with [the loop](#the-loop) below. It uses the video folder `~/briefrender-videos/first`; for another one, type `npm run local -- <folder>`. The options of `try` work here too.
+
+- The page does not wait for Docker. The first start of Langfuse downloads it, which takes some minutes. The terminal says when it answers, at <http://localhost:3000>.
+- If Docker or Langfuse does not work, the terminal says so in a line, and the page runs anyway.
+- Ctrl-C ends the page only. Langfuse goes on in Docker, and starts again whenever Docker does, until you stop it:
+
+  ```
+  npm run local -- stop
+  ```
+
+  That keeps all data and leaves Docker itself open.
+
+Langfuse is started from your own files in `~/briefrender-try`, not from the tried version, so a push does not change what this command runs in Docker. Your `git pull` does.
+
 ## The loop
 
-Start it in a Terminal window where no key is set (see [keys](#keys)).
+The same without Docker:
 
 ```
 cd ~/briefrender-try
@@ -60,7 +91,7 @@ npm run cli -- render ~/briefrender-videos/first
 
 ## Try another branch
 
-Press Ctrl-C and start again with its name. Only that one branch is then followed, not `main`:
+Press Ctrl-C and start again with its name (`npm run local -- --branch <name>` works too). Only that one branch is then followed, not `main`:
 
 ```
 npm run try -- ~/briefrender-videos/first --branch <name>
@@ -87,7 +118,7 @@ The page itself does change your video folder when you save, as always. A new ve
 - **An earlier version:** ask Claude to push it, or follow a branch that has it. `--branch main` runs only what was merged.
 - **It stopped, or the Mac was restarted:** run the same command again. Only if it stopped hard (a crash, a power cut) during the very first start can the folder `trying` be half filled. The command then says that files in it were changed, or that a version is not running. If you made no changes there, delete `trying` and start again.
 - **It says the port is in use:** an earlier page may still be open. `lsof -nP -iTCP:4180 -sTCP:LISTEN` shows which program it is; end it with `kill <PID>`.
-- **A newer version of the command itself:** press Ctrl-C, then `git pull && npm ci` in `~/briefrender-try`. The loop updates only `trying`, not itself.
+- **A newer version of the command itself:** press Ctrl-C, then `git pull && npm ci && npm run local` in `~/briefrender-try`. The loop updates only `trying`, not itself.
 - **It says that your Git settings replace the address:** a setting such as `url.<address>.insteadOf` sends Git to another place. This shows only which files have such a setting:
 
   ```
@@ -95,8 +126,8 @@ The page itself does change your video folder when you save, as always. A new ve
   ```
 
   Open that file yourself and do not send its lines to anyone: such an address often has a GitHub token in it.
-- **Remove it all:** stop the command and delete `~/briefrender-try`. Your videos are in `~/briefrender-videos`.
+- **Remove it all:** stop the command. If you started Langfuse, also run `docker compose --project-directory infra/langfuse down --volumes`; this deletes its records. Then delete `~/briefrender-try`. Your videos are in `~/briefrender-videos`.
 
 ## For maintainers
 
-The code is in `infra/try-loop`: `try-command.ts` checks what the command needs and hears Ctrl-C, `try-loop.ts` decides what to do each round, `followed-branches.ts` and `tried-copy.ts` use Git, `install.ts` runs npm, and `page-process.ts` runs the page. Its tests use a local repository in place of GitHub. To try the loop by hand without GitHub, see `testing/try-local.ts`.
+`npm run local` is in `infra/local`: `services.ts` is the list of what runs in Docker, and `local-command.ts` runs the loop with it. The loop is in `infra/try-loop`: `try-command.ts` checks what the command needs and hears Ctrl-C, `try-loop.ts` decides what to do each round, `followed-branches.ts` and `tried-copy.ts` use Git, `install.ts` runs npm, and `page-process.ts` runs the page. The tests use a local repository in place of GitHub and a stand-in for Docker; no test starts a container. To try the loop by hand without GitHub, see `testing/try-local.ts`.

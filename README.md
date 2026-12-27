@@ -221,10 +221,14 @@ This prints the address of a page on your own computer. The page shows each scen
 ## Try new versions on your Mac (optional)
 
 ```
+npm run local -- [<folder>] [--branch <name>] [--port <n>]
+npm run local -- stop
 npm run try -- <folder> [--branch <name>] [--port <n>]
 ```
 
-This keeps the script editor running at the newest version of `main` or of the branch fixes are pushed to: a pushed fix runs on your computer about 15 seconds later. With `--branch` it follows that branch alone. It runs what is pushed without asking, so read [who can put code on your Mac this way](docs/try-on-your-mac.md#who-can-put-code-on-your-mac-this-way) first.
+`local` starts everything: Langfuse in Docker, if you have set it up, and the page. `stop` stops what runs in Docker and keeps its data. `try` is the page alone. See [the steps](docs/try-on-your-mac.md).
+
+Both keep the script editor running at the newest version of `main` or of the branch fixes are pushed to: a pushed fix runs on your computer about 15 seconds later. With `--branch` they follow that branch alone. They run what is pushed without asking, so read [who can put code on your Mac this way](docs/try-on-your-mac.md#who-can-put-code-on-your-mac-this-way) first.
 
 ## Check the narration against the deck (optional)
 
