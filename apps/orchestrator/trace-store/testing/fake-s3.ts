@@ -33,9 +33,13 @@ function listAnswer(objects: FakeS3['objects'], bucket: string, query: URLSearch
   const keys = allKeys.filter(isDirectlyInside).sort();
   const page = keys.slice(start, start + pageSize);
   const isTruncated = start + pageSize < keys.length;
-  const contents = page.map((key) => `<Contents><Key>${encodeURIComponent(key).replaceAll('%2F', '/')}</Key></Contents>`).join('');
+  // As S3 does: names are percent-encoded only when that was asked for.
+  const isEncoded = query.get('encoding-type') === 'url';
+  const shownKey = (key: string) => (isEncoded ? encodeURIComponent(key).replaceAll('%2F', '/') : key.replaceAll('&', '&amp;').replaceAll('<', '&lt;'));
+  const contents = page.map((key) => `<Contents><Key>${shownKey(key)}</Key></Contents>`).join('');
+  const encoding = isEncoded ? '<EncodingType>url</EncodingType>' : '';
   const next = isTruncated ? `<NextContinuationToken>${start + pageSize}</NextContinuationToken>` : '';
-  return `${xmlHeader}<ListBucketResult><EncodingType>url</EncodingType><IsTruncated>${isTruncated}</IsTruncated>${next}${contents}</ListBucketResult>`;
+  return `${xmlHeader}<ListBucketResult>${encoding}<IsTruncated>${isTruncated}</IsTruncated>${next}${contents}</ListBucketResult>`;
 }
 
 async function readBody(request: IncomingMessage): Promise<Buffer> {
