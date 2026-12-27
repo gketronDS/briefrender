@@ -201,3 +201,25 @@ test('accepts ordinary branch names and rejects one that could change a request 
     assert.ok(!BranchNameSchema.safeParse(name).success, name);
   }
 });
+
+test('a part names the pull requests that could not be read', () => {
+  const read = (changes: object) => parseRepositoryEvidence({ ...evidenceWith([mergedPullRequest(3)]), ...changes });
+  const part = { complete: false, incomplete_reason: 'request_limit', not_read: [5, 9] };
+  assert.deepEqual(read(part).not_read, [5, 9]);
+  assert.deepEqual(read({ ...part, selection: { kind: 'numbers', numbers: [3, 5, 9] } }).not_read, [5, 9]);
+  read({ ...part, selection: { kind: 'newest', count: 3 } });
+
+  const refused = [
+    { ...part, not_read: undefined },
+    { ...part, not_read: [] },
+    { ...part, not_read: [3] },
+    { ...part, not_read: [9, 5] },
+    { ...part, complete: true },
+    { ...part, complete: true, incomplete_reason: null },
+    { ...part, selection: { kind: 'numbers', numbers: [3, 5] } },
+    { ...part, selection: { kind: 'newest', count: 2 } },
+  ];
+  for (const changes of refused) {
+    assert.throws(() => read(changes), RepositoryEvidenceError, JSON.stringify(changes));
+  }
+});

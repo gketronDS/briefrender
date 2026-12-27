@@ -194,15 +194,32 @@ export function isInWindow(facts: DatedPullRequest, window: TimeWindow): boolean
   return isAfterStart && isBeforeEnd;
 }
 
-function matchesSelection(selection: Selection, listedNumbers: number[]): boolean {
+// `coveredNumbers` are the pull requests in the file and those it says it could not read.
+function matchesSelection(selection: Selection, coveredNumbers: number[]): boolean {
   if (selection.kind === 'newest') {
-    return listedNumbers.length <= selection.count;
+    return coveredNumbers.length <= selection.count;
   }
   if (selection.kind === 'numbers') {
     const named = new Set(selection.numbers);
-    return named.size === listedNumbers.length && listedNumbers.every((number) => named.has(number));
+    return named.size === coveredNumbers.length && coveredNumbers.every((number) => named.has(number));
   }
   return true;
+}
+
+interface EvidenceNumbers {
+  pull_requests: { number: number }[];
+  not_read?: number[];
+}
+
+function coveredNumbers(evidence: EvidenceNumbers): number[] {
+  const inFile = evidence.pull_requests.map((pullRequest) => pullRequest.number);
+  return [...inFile, ...(evidence.not_read ?? [])];
+}
+
+// Each number once and in order, and none that is in the file after all.
+function isListOfMissing({ pull_requests: pullRequests, not_read: notRead = [] }: EvidenceNumbers): boolean {
+  const inFile = new Set(pullRequests.map((pullRequest) => pullRequest.number));
+  return notRead.every((number, index) => number > (notRead[index - 1] ?? 0) && !inFile.has(number));
 }
 
 export const RepositoryEvidenceSchema = z
@@ -211,11 +228,16 @@ export const RepositoryEvidenceSchema = z
     repository: RepositorySchema,
     collected_at: TimestampSchema,
     selection: SelectionSchema,
-    // False when a limit cut the list short, with the reason beside it. True means nothing the
-    // selection covers was left out, not that these are all the repository's pull requests.
+    // False when a limit cut the list short, with the reason beside it. This is about the list
+    // only. True means that no pull request the selection covers was left out, not that these
+    // are all the repository's pull requests, and not that all their checks could be read: look
+    // for the summary 'unavailable' in each one's checks.
     complete: z.boolean(),
     // 'newest_limit': the repository has more pull requests than the selection's count.
-    incomplete_reason: z.enum(['newest_limit']).nullable(),
+    // 'request_limit': GitHub's limit on requests stopped the run; `not_read` says what is missing.
+    incomplete_reason: z.enum(['newest_limit', 'request_limit']).nullable(),
+    // The numbers the selection covers that could not be read. Only with 'request_limit'.
+    not_read: z.array(PullRequestNumberSchema).min(1).max(MAX_PULL_REQUESTS).optional(),
     // Sorted by number, each number once.
     pull_requests: z.array(PullRequestEvidenceSchema).max(MAX_PULL_REQUESTS),
   })
@@ -227,7 +249,15 @@ export const RepositoryEvidenceSchema = z
     path: ['incomplete_reason'],
     message: 'does not fit the selection',
   })
-  .refine((evidence) => matchesSelection(evidence.selection, evidence.pull_requests.map((pullRequest) => pullRequest.number)), {
+  .refine((evidence) => (evidence.incomplete_reason === 'request_limit') === (evidence.not_read !== undefined), {
+    path: ['not_read'],
+    message: 'must be given when the request limit stopped the run and only then',
+  })
+  .refine((evidence) => isListOfMissing(evidence), {
+    path: ['not_read'],
+    message: 'must be sorted, each number once, and name none that is in the file',
+  })
+  .refine((evidence) => matchesSelection(evidence.selection, coveredNumbers(evidence)), {
     path: ['selection'],
     message: 'does not fit the pull requests listed',
   })
