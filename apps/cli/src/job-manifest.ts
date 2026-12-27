@@ -75,6 +75,9 @@ export async function measurePictures(folder: string, deck: Deck, plan: VideoPla
 
 export interface JobManifestOptions extends CompileOptions {
   noVoice: boolean;
+  // With audio for some scenes only, the others are silent and keep their planned lengths.
+  // `render` never asks for this: it refuses, so that no video is half-voiced by accident.
+  useVoiceThatFits?: boolean;
 }
 
 // What `render` does when it is given no option.
@@ -85,6 +88,8 @@ export interface VoiceNotes {
   // Null when the video has no voice.
   sceneCount: number | null;
   captionNotes: string[];
+  // Why `render` refuses this voice. Never filled without `useVoiceThatFits`.
+  problems: string[];
   maybeDamaged: VoiceEntry[];
 }
 
@@ -109,10 +114,11 @@ export async function readJobManifest(folder: string, options: Readonly<JobManif
   const plan = planRead.value;
 
   const voice: VoiceTrack = options.noVoice ? { status: 'absent' } : await loadVoiceTrack(folder, plan);
-  if (voice.status === 'refused') {
-    return { status: 'voice_refused', problems: voice.issues.map((issue) => issue.message) };
+  const voiceProblems = voice.status === 'refused' ? voice.issues.map((issue) => issue.message) : [];
+  if (voice.status === 'refused' && options.useVoiceThatFits !== true) {
+    return { status: 'voice_refused', problems: voiceProblems };
   }
-  const clips = voice.status === 'ready' ? voice.clips : undefined;
+  const clips = voice.status === 'absent' ? undefined : voice.clips;
 
   const pictures = await measurePictures(folder, deck, plan);
   if (pictures.outside.length > 0) {
@@ -133,7 +139,8 @@ export async function readJobManifest(folder: string, options: Readonly<JobManif
   }
   const voiceNotes: VoiceNotes = {
     sceneCount: clips?.size ?? null,
-    captionNotes: [...(voice.status === 'ready' ? voice.timingNotes : []), ...compiled.captionNotes],
+    captionNotes: [...(voice.status === 'absent' ? [] : voice.timingNotes), ...compiled.captionNotes],
+    problems: voiceProblems,
     maybeDamaged: voice.status === 'ready' ? voice.maybeDamaged : [],
   };
   return { status: 'ready', manifest: compiled.manifest, voice: voiceNotes };

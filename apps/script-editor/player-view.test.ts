@@ -59,7 +59,7 @@ test('the digest is that of the manifest.json that render writes', async (t) => 
     const written = await readFile(join(folder, 'manifest.json'));
     assert.equal(video.digest, createHash('sha256').update(written).digest('hex'));
     assert.deepEqual(video.manifest, JSON.parse(written.toString('utf8')));
-    assert.equal(video.silentBecause, null);
+    assert.deepEqual(video.voiceProblems, []);
   }
 });
 
@@ -80,13 +80,40 @@ test('every picture, clip and font of the video has an address that is answered'
   }
 });
 
-test('a voice that is out of date gives a video without sound, and the reason', async (t) => {
-  const folder = await copyOf(markerJob, 'out-of-date');
-  await changeJson(join(folder, 'plan.json'), (plan) => (plan.scenes[1].narration.text = 'Other words.'));
+// The number of each scene that has sound.
+function scenesWithSound({ manifest }: PlayerVideo): number[] {
+  return manifest.scenes.flatMap((scene, index) => (scene.audio === undefined ? [] : [index + 1]));
+}
+
+test('scenes whose audio is missing or out of date are silent with planned lengths, the others play', async (t) => {
+  const folder = await copyOf(briefJob, 'partly-voiced');
+  const editor = await openEditor(t, folder);
+  // So that a planned length can be told from the length of the audio.
+  await changeJson(join(folder, 'voice.json'), (voice) => voice.scenes.forEach((entry: { duration_ms: number }) => (entry.duration_ms += 1000)));
+  const whole = await videoOf(editor);
+  await changeJson(join(folder, 'voice.json'), (voice) => voice.scenes.splice(1, 1));
+  await changeJson(join(folder, 'plan.json'), (plan) => (plan.scenes[2].narration.text = 'Other words.'));
+  const video = await videoOf(editor);
+  // Scene 7 has no words.
+  assert.deepEqual(scenesWithSound(whole), [1, 2, 3, 4, 5, 6]);
+  assert.deepEqual(scenesWithSound(video), [1, 4, 5, 6]);
+  assert.deepEqual(video.clips, whole.clips.filter((_, index) => index !== 1 && index !== 2));
+  assert.deepEqual(video.voiceProblems, [
+    'Scene 3: its narration has changed since its audio was made; use “Remake voice” below.',
+    'Scene 2: it has narration but no audio; use “Remake voice” below.',
+  ]);
+  // A scene lasts a little longer than its audio, here by 6 frames.
+  const shorterBy = whole.manifest.scenes.map((scene, index) => scene.frame_count - (video.manifest.scenes[index]?.frame_count ?? 0));
+  assert.deepEqual(shorterBy, [0, 36, 36, 0, 0, 0, 0]);
+});
+
+test('a voice.json that cannot be read makes every scene silent, and the reason is given', async (t) => {
+  const folder = await copyOf(markerJob, 'no-voice-file');
+  await writeFile(join(folder, 'voice.json'), '{');
   const video = await videoOf(await openEditor(t, folder));
   assert.equal(video.manifest.audio_track, undefined);
   assert.deepEqual(video.clips, []);
-  assert.deepEqual(video.silentBecause, ['Scene 2: its narration has changed since its audio was made; use “Remake voice” below.']);
+  assert.deepEqual(video.voiceProblems, ['voice.json is not a voice file (not valid JSON); use “Remake voice” below.']);
 });
 
 test('a video that render would refuse is refused with the same sentence', async (t) => {
@@ -105,7 +132,7 @@ test('a video that render would refuse is refused with the same sentence', async
 test('hostile text reaches the sentences only as escapes', async (t) => {
   const folder = await copyOf(markerJob, 'hostile');
   await changeJson(join(folder, 'plan.json'), (plan) => (plan.scenes[0].id = UNSAFE_TEXT));
-  const { silentBecause } = await videoOf(await openEditor(t, folder));
-  assert.ok(silentBecause !== null && silentBecause.length > 0);
-  assert.equal(findUnsafeCharacter(silentBecause.join('')), null);
+  const { voiceProblems } = await videoOf(await openEditor(t, folder));
+  assert.ok(voiceProblems.length > 0);
+  assert.equal(findUnsafeCharacter(voiceProblems.join('')), null);
 });

@@ -112,15 +112,17 @@ export interface FileAddress {
 }
 
 export interface PlayerVideo {
-  // What `render` would write as manifest.json now, and the digest of that file.
+  // What `render` would write as manifest.json now, and the digest of that file. With
+  // `voiceProblems`, `render` would write nothing.
   manifest: RenderManifest;
   digest: string;
   pictures: FileAddress[];
   clips: FileAddress[];
   fonts: FileAddress[];
   captionNotes: string[];
-  // Set when there is audio that `render` refuses. The video then has no sound and planned lengths.
-  silentBecause: string[] | null;
+  // Why `render` refuses the audio there is; empty when it does not. A scene without audio that
+  // fits is silent and has its planned length, and the others keep their sound.
+  voiceProblems: string[];
 }
 
 // ── Requests ─────────────────────────────────────────────────────────────────

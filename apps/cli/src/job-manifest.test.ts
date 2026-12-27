@@ -35,6 +35,7 @@ test('the text and the digest are those that render writes', async () => {
   assert.equal(await runCli(['voice', folder, '--driver', 'silence'], silentIo), 0);
   const { manifest, voice } = await readReady(folder);
   assert.equal(voice.sceneCount, 2);
+  assert.deepEqual(voice.problems, []);
   assert.equal(await runCli(['render', folder, '--size', '720p'], silentIo), 0);
   assert.equal(await readFile(join(folder, 'manifest.json'), 'utf8'), manifestText(manifest));
   const report = JSON.parse(await readFile(join(folder, 'render-report.json'), 'utf8'));
@@ -51,6 +52,11 @@ test('a voice that no longer fits is told apart from every other problem', async
   const refused = await readJobManifest(folder, RENDER_DEFAULTS);
   assert.ok(refused.status === 'voice_refused');
   assert.match(refused.problems.join(), /^Scene "scn_01": its narration has changed since its audio was made/);
+  const partly = await readJobManifest(folder, { ...RENDER_DEFAULTS, useVoiceThatFits: true });
+  assert.ok(partly.status === 'ready');
+  assert.deepEqual(partly.voice.problems, refused.problems);
+  // The last scene has no words.
+  assert.deepEqual(partly.manifest.scenes.map((scene) => scene.audio !== undefined), [false, true, false]);
   const silent = await readJobManifest(folder, { ...RENDER_DEFAULTS, noVoice: true });
   assert.ok(silent.status === 'ready');
   assert.equal(silent.voice.sceneCount, null);

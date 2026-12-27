@@ -26,11 +26,14 @@ Press Play. "Previous scene" and "Next scene" jump to the start of a scene. The 
 
 **It shows the saved words.** While you have text that is not saved, a note says so. After a save, a voice run or "Load the current plan", the player looks again. If the video is another one now, it pauses at the same place in the same scene. If it is the same, it plays on.
 
-**It has no sound** in these cases, and says so:
+**A scene has no sound** in these cases, and the page says so:
 
-- There is no audio yet.
-- The audio does not fit the words any more, or a file is missing or changed. The page gives the reasons and plays with the planned lengths. `render` refuses to make the video in this case, until you make the voice again or give it `--no-voice`.
-- The browser cannot play a scene's file; Chrome, for example, cannot play `.aiff`. Only that scene is silent, and the video does have its sound.
+- There is no audio yet, for this scene or for any.
+- The scene's audio does not fit the words any more, or its file is missing or changed.
+- `voice.json` itself cannot be read. Then no scene has sound.
+- The browser cannot play a scene's file; Chrome, for example, cannot play `.aiff`. That scene is silent here, but the video does have its sound.
+
+In the first three cases the scene has its planned length. The other scenes keep their sound, so you can watch while only some of them are recorded. `render` is stricter: when only some of the scenes with words have audio that fits, it refuses to make the video, until all of them have it or you give it `--no-voice`. The page names those scenes and the reasons.
 
 When `render` would refuse the video for another reason, such as a slide that was changed, there is no picture but the same message that `render` gives.
 
@@ -88,7 +91,7 @@ It does not protect against other people who are logged in to the same computer:
 
 ## For maintainers
 
-The player is in `page/player/`. `player-view.ts` answers `/api/player` with the manifest, compiled by the function that `render` uses (`apps/cli/src/job-manifest.ts`), and with its digest, the one that `render-report.json` names. In the page, `playback.ts` decides which frame is shown and which sound is started; `web-sound.ts`, `scene-media.ts` and `frame-painter.ts` are its hands. The clock of the sound decides the frame, never the number of pictures drawn. Only the present scene and the next one are kept decoded.
+The player is in `page/player/`. `player-view.ts` answers `/api/player` with the manifest, compiled by the function that `render` uses (`apps/cli/src/job-manifest.ts`), and with its digest, the one that `render-report.json` names. Where `render` refuses the voice, it asks that function for a manifest with the audio that does fit. In the page, `playback.ts` decides which frame is shown and which sound is started; `web-sound.ts`, `scene-media.ts` and `frame-painter.ts` are its hands. The clock of the sound decides the frame, never the number of pictures drawn. Only the present scene and the next one are kept decoded.
 
 The browser runs `frame-at.ts`, `camera.ts` and `frame-pixels.ts` from `packages/render/src` itself. So a change there changes the video and the player together. None of these files may import zod or a module of Node; a test follows the imports of every file that is served. What is drawn on a frame is a list of layers in `frame-painter.ts`; FFmpeg's list is in `ffmpeg/lower.ts`. A new layer belongs in both.
 

@@ -106,13 +106,14 @@ export function makePlayer(): Player {
   }
 
   function showSoundNotice(video: PlayerVideo): void {
-    if (video.silentBecause !== null) {
-      showNotice(
-        'This plays without sound and with the planned lengths, because the audio cannot be used:',
-        video.silentBecause,
-        'The render command refuses to make the video until the voice is made again, or until it is told --no-voice.',
-      );
-    } else if (video.manifest.audio_track === undefined) {
+    const isAllSilent = video.manifest.audio_track === undefined;
+    if (video.voiceProblems.length > 0) {
+      const sentence = isAllSilent
+        ? 'This plays without sound and with the planned lengths, because there is no audio that can be used:'
+        : 'The scenes named below play without sound and with their planned lengths. The others have their sound.';
+      const ending = 'The render command refuses to make the video until every scene has audio that fits, or until it is told --no-voice.';
+      showNotice(sentence, video.voiceProblems, ending);
+    } else if (isAllSilent) {
       showNotice('There is no audio yet, so this plays without sound and with the planned lengths. So does the video.', [], '');
     } else {
       parts.notice.hidden = true;
