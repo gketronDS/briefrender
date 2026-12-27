@@ -1,4 +1,4 @@
-// `npm run try`: keeps the script editor running at the newest commit of a branch.
+// `npm run try`: keeps the page running at the newest commit of a branch.
 // See docs/try-on-your-mac.md.
 import { TRY_SETTINGS } from './settings.ts';
 import { runTryCommand } from './try-command.ts';

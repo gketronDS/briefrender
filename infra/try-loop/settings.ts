@@ -1,4 +1,4 @@
-// What the commands `try` and `local` run with.
+// What the commands `try` and `on` run with.
 import { fileURLToPath } from 'node:url';
 import { npmInstallCommand } from './install.ts';
 import type { TrySettings } from './try-command.ts';

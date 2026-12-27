@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { access, chmod, mkdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { after, describe, test } from 'node:test';
 import { setTimeout as wait } from 'node:timers/promises';
 import { promisify } from 'node:util';
@@ -46,6 +46,56 @@ describe('npm run try', { concurrency: 6, timeout: 90_000 }, () => {
     assert.deepEqual(afterwards, before);
     assert.equal(await readFile(join(world.checkout, 'notes.txt'), 'utf8'), 'the user is writing here\n');
     assert.equal(await world.installCount(), 1);
+  });
+
+  test('runs the web app when the version has it, else the script editor, at the same address', async (t) => {
+    const world = await makeWorld(t);
+    const loop = world.start();
+    assert.equal((await world.pageIs('v1')).command, 'script');
+    await loop.says(`The page shows the video ${world.jobFolder}.`);
+
+    await world.pushFiles('page v2', { 'apps/cli/src/app-command.ts': '', 'apps/cli/src/main.ts': pageCode('v2') });
+    const app = await world.pageIs('v2');
+    assert.deepEqual([app.command, app.jobFolder], ['app', dirname(world.jobFolder)]);
+    await loop.says(`The page lists the videos in ${dirname(world.jobFolder)}; yours is first.`);
+
+    await git(world.author, 'rm', '--quiet', 'apps/cli/src/app-command.ts');
+    await world.pushPage('v3');
+    assert.equal((await world.pageIs('v3')).command, 'script');
+  });
+
+  test('says once per version that it brings newer commands, unless the user has them', async (t) => {
+    const world = await makeWorld(t);
+    const NEWER = 'These commands (on, off, try) have a newer version.';
+    const loop = world.start();
+    await world.pageIs('v1');
+    await world.pushFiles('page v2', { 'infra/local/x.ts': 'new', 'apps/cli/src/main.ts': pageCode('v2') });
+    await world.pageIs('v2');
+    await loop.says('Running ', 2);
+    await wait(SEVERAL_ROUNDS_MS);
+    assert.equal(loop.count(`${NEWER} When it is merged into main`), 1);
+    await loop.stop();
+
+    // The user pulled that, and has commits of their own, so the version is not newer than theirs.
+    await world.push('main');
+    await git(world.checkout, 'pull', '--quiet', world.github, 'main');
+    await writeFile(join(world.checkout, 'infra/local/x.ts'), 'newer still');
+    await git(world.checkout, 'commit', '--quiet', '-m', 'mine', 'infra/local/x.ts');
+    const again = world.start();
+    await world.pageIs('v2');
+    await again.says('Running ');
+    assert.equal(again.count(NEWER), 0);
+    // The same files by way of another commit, as after a squash merge.
+    await world.pushFiles('page v2b', { 'infra/local/x.ts': 'newer still', 'apps/cli/src/main.ts': pageCode('v2b') });
+    await world.pageIs('v2b');
+    await again.says('Running ', 2);
+    assert.equal(again.count(NEWER), 0);
+    await again.stop();
+
+    await world.pushFiles('page v3', { 'infra/try-loop/y.ts': 'new', 'apps/cli/src/main.ts': pageCode('v3') });
+    await world.push('main');
+    const onMain = world.start(['--branch', 'main']);
+    await onMain.says(`${NEWER} Get it with: npm run off, then git pull, then npm run on.`);
   });
 
   test('changed files hold the update until they are undone', async (t) => {

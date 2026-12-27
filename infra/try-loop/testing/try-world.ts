@@ -36,12 +36,15 @@ export function pageCode(version: string): string {
 import { writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
-const [, jobFolder, , port] = process.argv.slice(2);
-writeFileSync(join(jobFolder, 'page-environment.json'), JSON.stringify(process.env));
+// "script <job folder> --port <n>", or "app [<videos folder>] --port <n>".
+const [command, folder] = process.argv.slice(2);
+const port = process.argv.at(-1);
+const jobFolder = folder === '--port' ? null : folder;
+if (jobFolder !== null) writeFileSync(join(jobFolder, 'page-environment.json'), JSON.stringify(process.env));
 const server = createServer((request, response) => {
   if (request.url === '/crash') process.exit(3);
   response.setHeader('connection', 'close');
-  response.end(JSON.stringify({ version: '${version}', pid: process.pid, jobFolder }));
+  response.end(JSON.stringify({ version: '${version}', pid: process.pid, command, jobFolder }));
 });
 process.on('SIGTERM', () => process.exit(0));
 server.listen(Number(port), '127.0.0.1', () => console.log('page ${version} at http://127.0.0.1:' + port + '/'));
@@ -117,6 +120,13 @@ export class Loop {
   }
 }
 
+interface PageAnswer {
+  version: string;
+  pid: number;
+  command: string;
+  jobFolder: string | null;
+}
+
 export class World {
   readonly folder: string;
   readonly github: string;
@@ -125,7 +135,10 @@ export class World {
   readonly checkout: string;
   readonly trying: string;
   readonly jobFolder: string;
+  readonly home: string;
   port = 0;
+  // For tests that start something the world does not know of.
+  beforeRemove = async (): Promise<void> => {};
   private readonly loops: Loop[] = [];
 
   constructor(folder: string) {
@@ -135,6 +148,7 @@ export class World {
     this.checkout = join(folder, 'user checkout');
     this.trying = join(this.checkout, 'trying');
     this.jobFolder = join(folder, 'my videos', 'first');
+    this.home = join(folder, 'home');
   }
 
   async build(): Promise<void> {
@@ -146,9 +160,14 @@ export class World {
     await run('git', ['clone', '--quiet', '-b', 'main', this.github, this.checkout]);
     // The user is in the middle of something in their own checkout.
     await writeFile(join(this.checkout, 'notes.txt'), 'the user is writing here\n');
-    await mkdir(this.jobFolder, { recursive: true });
-    await writeFile(join(this.jobFolder, 'deck.json'), '{}');
-    await writeFile(join(this.jobFolder, 'plan.json'), '{}');
+    await mkdir(this.home);
+    await this.makeVideo(this.jobFolder);
+  }
+
+  async makeVideo(folder: string): Promise<void> {
+    await mkdir(folder, { recursive: true });
+    await writeFile(join(folder, 'deck.json'), '{}');
+    await writeFile(join(folder, 'plan.json'), '{}');
   }
 
   async commit(subject: string, files: Record<string, string>): Promise<string> {
@@ -189,22 +208,22 @@ export class World {
       ...moreSettings,
     };
     const argv = ['--disable-warning=ExperimentalWarning', entry, JSON.stringify(settings), ...args];
-    const child = spawn(process.execPath, argv, { env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(process.execPath, argv, { env: { ...process.env, HOME: this.home, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
     const loop = new Loop(child);
     this.loops.push(loop);
     return loop;
   }
 
-  async page(): Promise<{ version: string; pid: number; jobFolder: string } | null> {
+  async page(): Promise<PageAnswer | null> {
     try {
       const response = await fetch(`http://127.0.0.1:${this.port}/`);
-      return (await response.json()) as { version: string; pid: number; jobFolder: string };
+      return (await response.json()) as PageAnswer;
     } catch {
       return null;
     }
   }
 
-  async pageIs(version: string): Promise<{ version: string; pid: number; jobFolder: string }> {
+  async pageIs(version: string): Promise<PageAnswer> {
     return await until(`page ${version}; the loop said:\n${this.loops.at(-1)?.output}`, async () => {
       const page = await this.page();
       return page?.version === version ? page : null;
@@ -217,6 +236,7 @@ export class World {
   }
 
   async remove(): Promise<void> {
+    await this.beforeRemove();
     for (const loop of this.loops) {
       if (loop.child.exitCode === null && loop.child.signalCode === null) {
         // A page that does not end would hold up the tests; a Ctrl-C after the first signal ends it.

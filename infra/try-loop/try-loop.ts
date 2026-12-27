@@ -5,6 +5,10 @@ import { chooseVersion, fetchBranches, lookAtBranches } from './followed-branche
 import type { BranchHead, BranchLook, Version } from './followed-branches.ts';
 import { installIfNeeded } from './install.ts';
 import type { InstallCommand } from './install.ts';
+import type { LoopStatus } from './loop-lock.ts';
+import { findNewerCommands } from './newer-commands.ts';
+import { choosePageCommand } from './page-command.ts';
+import type { Videos } from './page-command.ts';
 import { startPage } from './page-process.ts';
 import type { Page } from './page-process.ts';
 import { Retry } from './retry.ts';
@@ -16,7 +20,7 @@ export interface TryLoopOptions {
   // Where the branches are fetched from.
   address: string;
   branches: string[];
-  jobFolder: string;
+  videos: Videos;
   port: number;
   intervalMs: number;
   installCommand: InstallCommand;
@@ -24,10 +28,13 @@ export interface TryLoopOptions {
   say: (line: string) => void;
   // Output of the page and of npm, passed through as it is.
   onOutput: (chunk: Buffer) => void;
+  // Called when the state of the page changes, for other commands to read.
+  onPage: (page: LoopStatus['page']) => void;
+  // How the user starts the loop again, as in "<restart> try this version again".
+  restart: string;
   stop: AbortSignal;
 }
 
-const WAITING = 'Waiting for the next push. Ctrl-C and the same command try this version again.';
 const MAX_INSTALL_RETRIES = 3;
 
 // Runs until `stop` fires; the result is then null. Any other result is the reason why the loop
@@ -60,6 +67,10 @@ class TryLoop {
   private lastReasonToWait = '';
   private lastCheckoutProblem = '';
   private lastLeftOut = '';
+  private lastShown = '';
+  // The version whose newer commands were last looked for.
+  private lastComparedCommit = '';
+  private isWaitingForVideo = false;
 
   constructor(options: TryLoopOptions) {
     this.options = options;
@@ -67,6 +78,7 @@ class TryLoop {
 
   async run(): Promise<string | null> {
     const problem = await this.begin();
+    this.notePage();
     if (problem !== null) {
       return problem;
     }
@@ -74,8 +86,15 @@ class TryLoop {
       // Ends early, with an error, when the loop is stopped.
       await wait(this.options.intervalMs, undefined, { signal: this.options.stop }).catch(() => undefined);
       await this.lookOnce();
+      this.notePage();
     }
     return null;
+  }
+
+  private notePage(): void {
+    if (!this.options.stop.aborted) {
+      this.options.onPage(this.page?.isRunning() ? 'running' : 'not running');
+    }
   }
 
   private async begin(): Promise<string | null> {
@@ -121,6 +140,9 @@ class TryLoop {
     if (look.status === 'found') {
       await this.bringUpToDate(look.heads);
       await this.repeatInstall();
+    }
+    if (this.isWaitingForVideo && !this.options.stop.aborted) {
+      await this.runWhatIsThere();
     }
   }
 
@@ -293,7 +315,7 @@ class TryLoop {
     }
     this.lastCheckoutProblem = problem;
     // The page has to be stopped for each try, so the tries get rarer.
-    const next = 'It is tried again by itself, less and less often, because each try restarts the page. Ctrl-C and the same command try it at once.';
+    const next = `It is tried again by itself, less and less often, because each try restarts the page. ${this.options.restart} try it at once.`;
     this.options.say(`Git could not put version ${target.slice(0, 7)} in place: ${problem} ${this.describePage()} ${next}`);
   }
 
@@ -327,13 +349,16 @@ class TryLoop {
 
   // Installs and starts the version that is in the folder, and says how that went.
   private async runWhatIsThere(): Promise<void> {
-    const { copy, stop, say, onOutput, jobFolder, port, installCommand } = this.options;
+    const { copy, stop, say, onOutput, videos, port, installCommand } = this.options;
+    const waiting = `Waiting for the next push. ${this.options.restart} try this version again.`;
     const found = await lookAtCopy(copy);
     if (found.status !== 'ours') {
       return;
     }
     this.handledCommit ??= found.commit;
     const name = await this.describeCommit(found.commit);
+    const wasWaitingForVideo = this.isWaitingForVideo;
+    this.isWaitingForVideo = false;
 
     const installProblem = await installIfNeeded({ folder: copy.path, command: installCommand, stop, say, onOutput });
     if (stop.aborted) {
@@ -342,21 +367,39 @@ class TryLoop {
     if (installProblem !== null) {
       this.installRetry.noteFailure();
       const isLastTry = this.installRetry.failures > MAX_INSTALL_RETRIES;
-      this.reportFailure(name, installProblem, isLastTry ? WAITING : 'The install is tried again by itself soon.');
+      this.reportFailure(name, installProblem, isLastTry ? waiting : 'The install is tried again by itself soon.');
       return;
     }
     this.installRetry.clear();
 
+    await this.reportNewerCommands(found.commit);
+    const chosen = await choosePageCommand(copy.path, videos);
+    if (!chosen.ok) {
+      // Looked for again in each round; said once.
+      if (!wasWaitingForVideo) {
+        chosen.problem.forEach(say);
+      }
+      this.isWaitingForVideo = true;
+      return;
+    }
+    if (chosen.shows !== this.lastShown) {
+      this.lastShown = chosen.shows;
+      say(chosen.shows);
+    }
+
     const isUpdate = this.page !== null;
-    const onUnexpectedEnd = () => say(`The page has ended by itself. The output above is what to send to Claude. ${WAITING}`);
-    const started = await startPage({ folder: copy.path, jobFolder, port, stop, say, onOutput, onUnexpectedEnd });
+    const onUnexpectedEnd = () => {
+      say(`The page has ended by itself. The output above is what to send to Claude. ${waiting}`);
+      this.notePage();
+    };
+    const started = await startPage({ folder: copy.path, command: chosen.args, port, stop, say, onOutput, onUnexpectedEnd });
     if (stop.aborted) {
       // Remembered so that `endPage` ends it.
       this.page = started.ok ? started.page : null;
       return;
     }
     if (!started.ok) {
-      this.reportFailure(name, started.problem, WAITING);
+      this.reportFailure(name, started.problem, waiting);
       return;
     }
     this.page = started.page;
@@ -364,11 +407,26 @@ class TryLoop {
     say(`Running ${name}, since ${timeOfDay(this.options.now())}.${reload}`);
   }
 
+  private async reportNewerCommands(commit: string): Promise<void> {
+    if (commit === this.lastComparedCommit) {
+      return;
+    }
+    this.lastComparedCommit = commit;
+    const { copy, say } = this.options;
+    const newer = await findNewerCommands(copy.root, commit, await readCopyBranch(copy));
+    if (newer !== null) {
+      say(newer);
+    }
+  }
+
   private reportFailure(name: string, problem: string, next: string): void {
     this.options.say(`${name} is not running: ${problem}. The output above is what to send to Claude. ${next}`);
   }
 
   async endPage(): Promise<void> {
+    if (this.page?.isRunning() && !this.options.stop.aborted) {
+      this.options.onPage('starting');
+    }
     await this.page?.end();
   }
 
