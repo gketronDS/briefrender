@@ -3,7 +3,7 @@
 import { LONG_TEXT, printableLine } from '../../../packages/contracts/src/printable-text.ts';
 import type { CliIo } from './cli.ts';
 import type { PlanEnvironment } from './plan-command.ts';
-import { doNotTrackIsSet, findSettings, readSettings, storeTrackingChoice } from './tracking-choice.ts';
+import { doNotTrackIsSet, findSettings, readSettings, storeTrackingChoice, unusableMessage } from './tracking-choice.ts';
 import type { SettingsPlace, TrackingWord } from './tracking-choice.ts';
 
 export const TRACKING_USAGE_LINE = 'Usage: npm run cli -- tracking [on|off|status]';
@@ -67,7 +67,7 @@ async function printStatus(place: SettingsPlace, doNotTrack: boolean, io: CliIo)
   }
   const settings = await readSettings(place.path);
   if (settings.kind === 'unusable') {
-    io.stderr.write(`${settings.message}\n`);
+    io.stderr.write(`${unusableMessage(settings)}\n`);
     return EXIT_FAILED;
   }
 

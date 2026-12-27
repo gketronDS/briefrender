@@ -27,8 +27,17 @@ const TrackingSchema = z.enum(['on', 'off']).optional();
 export type SettingsReading =
   // `tracking` is undefined when nothing was chosen yet.
   | { kind: 'read'; tracking: TrackingWord | undefined; fields: SettingsFields }
-  // `fields` holds what can still be kept when the file is written again.
-  | { kind: 'unusable'; message: string; fields: SettingsFields };
+  | UnusableSettings;
+
+export interface UnusableSettings {
+  kind: 'unusable';
+  // What is wrong and what to do about it, without a capital: other words come before it.
+  problem: string;
+  // Whether writing the file again can work. If not, `problem` says what to do first.
+  canBeReplaced: boolean;
+  // What can still be kept when the file is written again.
+  fields: SettingsFields;
+}
 
 // ── Where the choice is ──────────────────────────────────────────────────────
 
@@ -55,7 +64,7 @@ export async function findSettings(env: Environment): Promise<SettingsPlace> {
   const isInHome = !isAbsolute(env.XDG_CONFIG_HOME ?? '');
   const home = env.HOME ?? '';
   // A broken link is left to readSettings, which names it as the problem.
-  if (isInHome && (await isMissing(home)) && !(await isBehindBrokenLink(home))) {
+  if (isInHome && (await isMissing(home)) && (await findBrokenLink(home)) === null) {
     const folder = printableLine(home, LONG_TEXT);
     return { kind: 'no-home', problem: `HOME names a folder that does not exist (${folder}). Connect it, or set HOME to another folder, and run again.` };
   }
@@ -95,7 +104,7 @@ export async function readTrackingChoice(env: Environment): Promise<TrackingChoi
   }
   const settings = await readSettings(place.path);
   if (settings.kind === 'unusable') {
-    return { kind: 'unreadable', message: settings.message };
+    return { kind: 'unreadable', message: unusableMessage(settings) };
   }
   return { kind: settings.tracking ?? 'on' };
 }
@@ -105,29 +114,64 @@ export async function readTrackingChoice(env: Environment): Promise<TrackingChoi
 export async function readSettings(path: string): Promise<SettingsReading> {
   const reading = await readFileSafely(path, { maxBytes: MAX_SETTINGS_BYTES });
   if (reading.status === 'failed') {
-    if (reading.reason === 'not_a_file') return unusable(path, 'is not an ordinary file');
-    if (reading.reason === 'too_large') return unusable(path, `is larger than ${MAX_SETTINGS_BYTES / 1_000} KB`);
+    if (reading.reason === 'not_a_file') return notAFile(path);
+    if (reading.reason === 'too_large') return replaceable(path, `is larger than ${MAX_SETTINGS_BYTES / 1_000} KB`);
     const { errorCode } = reading.reason;
-    if (errorCode !== 'ENOENT') return unusable(path, `cannot be read (${errorCode})`);
-    if (await isBehindBrokenLink(path)) return unusable(path, 'cannot be read, because of a link that leads nowhere');
+    if (errorCode !== 'ENOENT') return notReadable(path, errorCode);
+    const brokenLink = await findBrokenLink(path);
+    if (brokenLink !== null) return behindBrokenLink(path, brokenLink);
     return { kind: 'read', tracking: undefined, fields: {} };
   }
 
   const fields = parseFields(reading.bytes);
   if (fields === null) {
-    return unusable(path, 'is not a JSON object');
+    return replaceable(path, 'is not a JSON object');
   }
   const tracking = TrackingSchema.safeParse(fields.tracking);
   if (!tracking.success) {
-    return unusable(path, 'has a "tracking" that is neither "on" nor "off"', fields);
+    return replaceable(path, 'has a "tracking" that is neither "on" nor "off"', fields);
   }
   return { kind: 'read', tracking: tracking.data, fields };
 }
 
-function unusable(path: string, problem: string, fields: SettingsFields = {}): SettingsReading {
+export function unusableMessage(settings: UnusableSettings): string {
+  return `Cannot tell whether you turned tracking off: ${settings.problem}`;
+}
+
+const CHOOSE_AGAIN = 'run: npm run cli -- tracking off (or on)';
+
+function replaceable(path: string, problem: string, fields: SettingsFields = {}): UnusableSettings {
   const file = printableLine(path, LONG_TEXT);
-  const message = `Cannot tell whether you turned tracking off: ${file} ${problem}. To write it again, run: npm run cli -- tracking off (or on)`;
-  return { kind: 'unusable', message, fields };
+  return { kind: 'unusable', problem: `${file} ${problem}. To write it again, ${CHOOSE_AGAIN}`, canBeReplaced: true, fields };
+}
+
+// `firstStep` is what the person must do before a choice can be stored.
+function notReplaceable(path: string, problem: string, firstStep: string): UnusableSettings {
+  const file = printableLine(path, LONG_TEXT);
+  return { kind: 'unusable', problem: `${file} ${problem}. ${firstStep}, then ${CHOOSE_AGAIN}`, canBeReplaced: false, fields: {} };
+}
+
+async function notAFile(path: string): Promise<UnusableSettings> {
+  // A link to a folder is not a folder itself, and can be replaced.
+  const status = await lstat(path).catch(() => null);
+  return status?.isDirectory() ? notReplaceable(path, 'is a folder, not a file', 'Move that folder away') : replaceable(path, 'is not an ordinary file');
+}
+
+async function notReadable(path: string, errorCode: string): Promise<UnusableSettings> {
+  const problem = `cannot be read (${errorCode})`;
+  // When even its status cannot be asked for, the trouble is in a folder above the file.
+  if (await exists(lstat(path))) {
+    return replaceable(path, problem);
+  }
+  return notReplaceable(path, problem, `Make sure that ${printableLine(dirname(path), LONG_TEXT)} is a folder you can open`);
+}
+
+function behindBrokenLink(path: string, link: string): UnusableSettings {
+  if (link === path) {
+    return replaceable(path, 'is a link that leads nowhere');
+  }
+  const problem = `cannot be read, because ${printableLine(link, LONG_TEXT)} is a link that leads nowhere`;
+  return notReplaceable(path, problem, 'Connect what it leads to, or remove that link');
 }
 
 function parseFields(bytes: Uint8Array): SettingsFields | null {
@@ -143,15 +187,15 @@ function parseFields(bytes: Uint8Array): SettingsFields | null {
 
 // "No such file" is also the answer when the file or any folder above it is a link to a place
 // that is gone, such as a disk that is not connected. So every folder up to the root is checked.
-async function isBehindBrokenLink(path: string): Promise<boolean> {
+async function findBrokenLink(path: string): Promise<string | null> {
   for (let place = path; place !== dirname(place); place = dirname(place)) {
     const placeExists = await exists(lstat(place));
     const targetExists = await exists(stat(place));
     if (placeExists && !targetExists) {
-      return true;
+      return place;
     }
   }
-  return false;
+  return null;
 }
 
 async function exists(status: Promise<unknown>): Promise<boolean> {
@@ -165,10 +209,15 @@ async function exists(status: Promise<unknown>): Promise<boolean> {
 
 export type StoreResult = { ok: true; replacedUnusableFile: boolean } | { ok: false; message: string };
 
-// Changes the one field and keeps the others. An unusable file is replaced: this is the command
-// its message names as the repair.
+const CANNOT_WRITE_ADVICE = 'Make sure that you may write in its folder and that the disk has space, then run the command again.';
+
+// Changes the one field and keeps the others. An unusable file is replaced where that can work:
+// this is the command its message names as the repair.
 export async function storeTrackingChoice(path: string, tracking: TrackingWord): Promise<StoreResult> {
   const earlier = await readSettings(path);
+  if (earlier.kind === 'unusable' && !earlier.canBeReplaced) {
+    return { ok: false, message: `Your choice was not stored: ${earlier.problem}` };
+  }
   const text = `${JSON.stringify({ ...earlier.fields, tracking }, null, 2)}\n`;
   const file = printableLine(path, LONG_TEXT);
   if (Buffer.byteLength(text) > MAX_SETTINGS_BYTES) {
@@ -181,7 +230,7 @@ export async function storeTrackingChoice(path: string, tracking: TrackingWord):
   } catch (error) {
     const fileError = fileSystemError(error);
     if (fileError === null) throw error;
-    return { ok: false, message: `Cannot write ${file} (${fileError.code}). Your choice was not stored.` };
+    return { ok: false, message: `Your choice was not stored: ${file} cannot be written (${fileError.code}). ${CANNOT_WRITE_ADVICE}` };
   }
   return { ok: true, replacedUnusableFile: earlier.kind === 'unusable' };
 }

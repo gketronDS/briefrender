@@ -112,7 +112,7 @@ test('a link to nothing is not the same as no file', async (t) => {
     await mkdir(dirname(linkPath), { recursive: true });
     await symlink(join(env.HOME!, 'gone'), linkPath);
     const choice = await readTrackingChoice(env);
-    assert.ok(choice.kind === 'unreadable' && choice.message.includes('a link that leads nowhere'), linkPath);
+    assert.ok(choice.kind === 'unreadable' && choice.message.includes('is a link that leads nowhere'), linkPath);
     await rm(linkPath);
   }
 });
@@ -124,8 +124,54 @@ test('a broken link higher up is found too, for HOME and for XDG_CONFIG_HOME', a
   const environments = [{ HOME: link }, { HOME: join(link, 'person') }, { ...env, XDG_CONFIG_HOME: join(link, 'disk', 'config') }];
   for (const environment of environments) {
     const choice = await readTrackingChoice(environment);
-    assert.ok(choice.kind === 'unreadable' && choice.message.includes('a link that leads nowhere'), JSON.stringify(environment));
+    assert.ok(choice.kind === 'unreadable' && choice.message.includes('is a link that leads nowhere'), JSON.stringify(environment));
   }
+});
+
+const CHOOSE_AGAIN = 'npm run cli -- tracking off (or on)';
+
+test('where storing a choice cannot help, the sentence says what to do first', async (t) => {
+  const { env, path } = await emptyHome(t);
+  const folder = dirname(path);
+  const configFolder = dirname(folder);
+  const gone = join(env.HOME!, 'gone');
+  const linkProblem = (link: string) => `${path} cannot be read, because ${link} is a link that leads nowhere. Connect what it leads to, or remove that link, then run: ${CHOOSE_AGAIN}`;
+  const cases: [problem: string, prepare: () => Promise<unknown>][] = [
+    [linkProblem(configFolder), () => symlink(gone, configFolder)],
+    [linkProblem(folder), () => mkdir(configFolder).then(() => symlink(gone, folder))],
+    [`${path} is a folder, not a file. Move that folder away, then run: ${CHOOSE_AGAIN}`, () => mkdir(path, { recursive: true })],
+    [
+      `${path} cannot be read (ENOTDIR). Make sure that ${folder} is a folder you can open, then run: ${CHOOSE_AGAIN}`,
+      () => mkdir(configFolder).then(() => writeFile(folder, 'a file')),
+    ],
+  ];
+  for (const [problem, prepare] of cases) {
+    await prepare();
+    assert.deepEqual(await readTrackingChoice(env), { kind: 'unreadable', message: `Cannot tell whether you turned tracking off: ${problem}` });
+    assert.deepEqual(await storeTrackingChoice(path, 'off'), { ok: false, message: `Your choice was not stored: ${problem}` });
+    await rm(configFolder, { recursive: true });
+  }
+});
+
+test('a broken link in the place of the file itself is replaced', async (t) => {
+  const { env, path } = await emptyHome(t);
+  await mkdir(dirname(path), { recursive: true });
+  await symlink(join(env.HOME!, 'gone'), path);
+  const choice = await readTrackingChoice(env);
+  assert.ok(choice.kind === 'unreadable' && choice.message.endsWith(`${path} is a link that leads nowhere. To write it again, run: ${CHOOSE_AGAIN}`));
+  assert.equal((await storeTrackingChoice(path, 'off')).ok, true);
+  assert.deepEqual(await readTrackingChoice(env), { kind: 'off' });
+});
+
+test('a failed write gives one sentence, and leaves no half-written file', { skip: process.getuid?.() === 0 && 'root may write everywhere' }, async (t) => {
+  const { path } = await homeWithSettings(t, '{"tracking": "on"}');
+  await chmod(dirname(path), 0o500);
+  t.after(() => chmod(dirname(path), 0o700));
+  assert.deepEqual(await storeTrackingChoice(path, 'off'), {
+    ok: false,
+    message: `Your choice was not stored: ${path} cannot be written (EACCES). Make sure that you may write in its folder and that the disk has space, then run the command again.`,
+  });
+  assert.deepEqual(await readdir(dirname(path)), ['settings.json']);
 });
 
 test('a pipe in the place of the file does not hold up the command', async (t) => {
@@ -146,16 +192,6 @@ test('a link is read through, but replaced when a choice is stored', async (t) =
   await storeTrackingChoice(path, 'on');
   assert.deepEqual(await readTrackingChoice(env), { kind: 'on' });
   assert.equal(await readFile(elsewhere, 'utf8'), '{"tracking": "off"}');
-});
-
-test('a choice that cannot be stored gives one sentence, and leaves no half-written file', async (t) => {
-  const { path } = await emptyHome(t);
-  await mkdir(path, { recursive: true });
-  assert.deepEqual(await storeTrackingChoice(path, 'off'), {
-    ok: false,
-    message: `Cannot write ${path} (EISDIR). Your choice was not stored.`,
-  });
-  assert.deepEqual(await readdir(dirname(path)), ['settings.json']);
 });
 
 test('without a home folder the choice is not known', async () => {

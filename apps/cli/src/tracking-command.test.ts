@@ -98,7 +98,7 @@ test('a choice that cannot be stored exits 1 and does not say that tracking is o
   const { env, path } = await emptyHome(t);
   await mkdir(path, { recursive: true });
   const run = await runTracking(['off'], env);
-  assert.deepEqual(run, { exitCode: 1, stdout: '', stderr: `Cannot write ${path} (EISDIR). Your choice was not stored.\n` });
+  assert.deepEqual(run, { exitCode: 1, stdout: '', stderr: `Your choice was not stored: ${path} is a folder, not a file. Move that folder away, then run: npm run cli -- tracking off (or on)\n` });
 });
 
 test('anything else prints the usage and stores nothing', async (t) => {
