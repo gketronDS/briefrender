@@ -15,7 +15,11 @@ export type DeckReadErrorCode =
   | 'unembedded_picture'
   | 'invalid_notebook'
   | 'notebook_not_run'
-  | 'nothing_to_show';
+  | 'nothing_to_show'
+  | 'invalid_pdf'
+  | 'locked_pdf'
+  | 'program_missing'
+  | 'program_failed';
 
 export class DeckReadError extends Error {
   readonly code: DeckReadErrorCode;
