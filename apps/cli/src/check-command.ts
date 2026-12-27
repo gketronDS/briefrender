@@ -16,7 +16,7 @@ import type { FactCheckLimitCode } from '../../orchestrator/director/fact-check-
 import { checkPlan } from '../../orchestrator/director/fact-check.ts';
 import { findRereadProblem, readInputFile, replaceTextFile } from './check-files.ts';
 import type { InputFileCode } from './check-files.ts';
-import { canBeAnswered, checkedScenes, resultLines, summarize } from './check-summary.ts';
+import { canBeAnswered, checkedScenes, findScenesCitingOnlyCode, onlyCodeLines, resultLines, summarize } from './check-summary.ts';
 import type { SceneCheck } from './check-summary.ts';
 import type { CliIo } from './cli.ts';
 import { fileSystemError, planJsonPath } from './plan-files.ts';
@@ -49,6 +49,8 @@ export interface CheckedPlan {
   report: NarrationFactCheck;
   scenes: SceneCheck[];
   summary: CheckSummary;
+  // Scenes whose narration cites code from a brief and nothing else.
+  scenesCitingOnlyCode: string[];
 }
 
 // argv is what follows 'check'. A blank folder or an unknown option is bad usage (null).
@@ -91,12 +93,13 @@ export async function runCheckCommand(argv: string[], io: CliIo, options: CheckO
     return EXIT_FAILED;
   }
 
-  const { plan, report, scenes, summary } = checked;
+  const { plan, report, scenes, summary, scenesCitingOnlyCode } = checked;
   const lines = [
     ...sceneTable(scenes),
     ...claimLines(plan, report.unsupported_claims),
     ...unstatedFactLines(report.questions),
     ...resultLines(scenes, summary),
+    ...onlyCodeLines(scenesCitingOnlyCode),
   ];
   for (const line of lines) {
     io.stdout.write(`${line}\n`);
@@ -189,7 +192,7 @@ export async function checkWithDeck(plan: VideoPlan, deck: Deck): Promise<Checke
   const scenes = checkedScenes(plan, report);
   const comparison = await compareEvidenceWithDeck(plan, deck);
   const summary = summarize(scenes, report, comparison);
-  return { plan, report, scenes, summary };
+  return { plan, report, scenes, summary, scenesCitingOnlyCode: findScenesCitingOnlyCode(plan, deck) };
 }
 
 function sceneTable(scenes: SceneCheck[]): string[] {

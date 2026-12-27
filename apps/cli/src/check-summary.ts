@@ -2,6 +2,7 @@
 // The report itself comes from checkPlan, unchanged. A scene that cites evidence and has no
 // question passes there without a single comparison, so the command must say it.
 import type { CheckFailure, CheckSummary, FactQuestion, NarrationFactCheck } from '../../../packages/contracts/src/fact-check.ts';
+import type { Deck } from '../../../packages/contracts/src/deck.ts';
 import { printableLine } from '../../../packages/contracts/src/printable-text.ts';
 import type { VideoPlan } from '../../../packages/contracts/src/video-plan.ts';
 import type { EvidenceComparison } from '../../orchestrator/director/evidence-comparison.ts';
@@ -98,6 +99,28 @@ export function resultLines(scenes: SceneCheck[], summary: CheckSummary): string
     lines.push(`Sentences not audited: ${countOf(askedOnly.length, 'scene')} that ${verb} evidence (${idList(askedOnly)}). A wrong number there shows only if it leaves a fact unstated.`);
   }
   return lines;
+}
+
+// The roles of a brief's code blocks. (Printed output in an uploaded deck has the same kind as
+// code, but no such role.)
+const CODE_ROLES: ReadonlySet<string> = new Set(['code', 'side_code']);
+
+// Code says what is written in a file. A sentence such as "the customer is charged once" needs
+// somebody who saw it, and word matching cannot tell the two apart, so a person must look.
+export function findScenesCitingOnlyCode(plan: VideoPlan, deck: Deck): string[] {
+  const codeElementIds = Object.values(deck.elements).filter((element) => CODE_ROLES.has(element.role ?? '')).map((element) => element.id);
+  // An evidence id is its element's id, a colon and the rest (spanId in annotate-chart.ts).
+  const isFromCode = (evidenceId: string): boolean => codeElementIds.some((elementId) => evidenceId.startsWith(`${elementId}:`));
+  const scenes = plan.scenes.filter(({ narration }) => narration.evidence_refs.length > 0 && narration.evidence_refs.every(isFromCode));
+  return scenes.map((scene) => scene.id);
+}
+
+export function onlyCodeLines(sceneIds: string[]): string[] {
+  if (sceneIds.length === 0) {
+    return [];
+  }
+  const verb = sceneIds.length === 1 ? 'cites' : 'cite';
+  return [`Only code cited: ${countOf(sceneIds.length, 'scene')} that ${verb} nothing but code (${idList(sceneIds)}). Code does not show what the app did, so read the narration there yourself.`];
 }
 
 function evidenceLines(summary: CheckSummary): string[] {

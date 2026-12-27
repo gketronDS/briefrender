@@ -520,3 +520,21 @@ test('takes a 100,000-letter token of evidence, unknown refs and odd scripts wit
   assert.ok(!run.stdout.includes('\u202e'));
   assert.ok(run.stdout.length < 5000);
 });
+
+test('names the scenes whose narration cites nothing but code', async () => {
+  const codeElement = (id: string, role?: string) => ({
+    id, kind: 'code_output', bbox: box, content_hash: 'h', text: 'pay();', ...(role === undefined ? {} : { role }),
+    evidence: [{ id: `${id}:code_output:0`, kind: 'code_output', text: 'pay();', locator: {} }],
+  });
+  const elements = { c: codeElement('c', 'side_code'), cc: codeElement('cc'), ...planElements() };
+  const scenes = [
+    { text: 'The customer is charged once.', refs: ['c:code_output:0'], id: 'code' },
+    { text: 'The customer is charged once.', refs: ['c:code_output:0', 'n:text:0'], id: 'both' },
+    // Printed output of an uploaded deck, whose id starts with the same letter.
+    { text: 'The customer is charged once.', refs: ['cc:code_output:0'], id: 'output' },
+    { text: 'Hello.', id: 'nothing' },
+  ];
+  const run = await check([await jobFolder(planJson(scenes, { elements }))]);
+  assert.match(run.stdout, /^Only code cited: 1 scene that cites nothing but code \(code\)\. Code does not show what the app did/m);
+  assert.doesNotMatch((await check([await jobFolder(planJson([SUPPORTED]))])).stdout, /Only code cited/);
+});

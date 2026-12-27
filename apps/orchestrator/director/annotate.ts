@@ -81,6 +81,7 @@ export async function annotateDeck(
     { kinds: new Set(['table']), annotate: (element) => annotateTable(element, gateway, settings) },
     { kinds: new Set(['text']), annotate: async (element) => annotateText(element) },
     { kinds: new Set(['code_output']), annotate: async (element) => annotateCodeOutput(element) },
+    { kinds: new Set(['image']), annotate: async (element) => annotateAppPicture(element) },
     { kinds: new Set(Object.keys(KIND_WEIGHTS)), annotate: async (element) => scoreFeaturability(element, factBacked.has(element.id)) },
   ];
 
@@ -174,6 +175,17 @@ function annotateText(element: VisualElement): VisualElement {
     locator: { sentence: sentenceIndex },
   }));
   return { ...element, evidence };
+}
+
+// Not in the reference, which reads nothing from a picture: a picture on a brief's slide comes
+// with a sentence that says what it shows. The kind is part of the span's id, so the model can
+// tell what somebody observed from what the code beside it says ('code_output').
+function annotateAppPicture(element: VisualElement): VisualElement {
+  if (element.role !== 'picture' || element.text === null) {
+    return element;
+  }
+  const span: EvidenceSpan = { id: spanId(element.id, 'observation', '0'), kind: 'observation', text: element.text, locator: {} };
+  return { ...element, evidence: [span] };
 }
 
 // The whole output, verbatim, as one span with an empty locator (the pydantic default).
