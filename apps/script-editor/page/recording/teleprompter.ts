@@ -1,0 +1,278 @@
+// The teleprompter: a dialog over the whole window that moves the words of a scene up at reading
+// speed. It knows nothing of a microphone. A recorder can listen to what happens here, and put its
+// own controls into `slot`.
+import { findElement, makeElement } from '../make-element.ts';
+import { makeMovingWords } from './moving-words.ts';
+import { makeReadingOptions } from './reading-options.ts';
+import { makeReadingPace, resultSentence } from './reading-pace.ts';
+import { makeTeleprompterControls, onClick, setAvailable } from './teleprompter-controls.ts';
+import { actionOfKey, focusedControl } from './teleprompter-keys.ts';
+import type { KeyAction } from './teleprompter-keys.ts';
+import { makeTeleprompterNotice } from './teleprompter-notice.ts';
+import type { RunEnd, Teleprompter, TeleprompterListener, TeleprompterScene } from './teleprompter-types.ts';
+
+type Phase = 'ready' | 'countdown' | 'running' | 'paused' | 'ended';
+
+const COUNTDOWN_SECONDS = 3;
+const MAIN_BUTTON_TEXTS: Record<Phase, string> = {
+  ready: 'Start',
+  countdown: 'Cancel',
+  running: 'Pause',
+  paused: 'Go on',
+  ended: 'Start again',
+};
+
+function hasWords(scene: TeleprompterScene): boolean {
+  return scene.text.trim() !== '';
+}
+
+function pauseSounds(): void {
+  document.querySelectorAll<HTMLMediaElement>('audio, video').forEach((player) => player.pause());
+}
+
+// `readScenes` gives the scenes as they are on the page at that moment, in the order of the plan.
+export function makeTeleprompter(readScenes: () => TeleprompterScene[]): Teleprompter {
+  const words = makeMovingWords();
+  const notice = makeTeleprompterNotice();
+  const controls = makeTeleprompterControls();
+  const dialog = makeElement('dialog', 'prompter');
+  dialog.setAttribute('aria-labelledby', controls.heading.id);
+  const stage = makeElement('div', 'prompter-stage');
+  stage.append(words.root, notice.root);
+  dialog.append(stage, controls.root);
+  document.body.append(dialog);
+
+  const listeners: TeleprompterListener[] = [];
+  // Null while the dialog is closed.
+  let scene: TeleprompterScene | null = null;
+  let opener: HTMLElement | null = null;
+  let phase: Phase = 'ready';
+  let wordCount = 0;
+  let pace = makeReadingPace(0, 0);
+  let countdownEndsAt = 0;
+  // Of the scene before, when the teleprompter went on by itself.
+  let earlierResult = '';
+  let nextFrame = 0;
+  const options = makeReadingOptions(controls, {
+    onSpeed: (wordsPerMinute) => pace.setWordsPerMinute(wordsPerMinute, performance.now()),
+    onTextSize: (size) => {
+      dialog.dataset.textSize = String(size);
+      words.measureAgain();
+    },
+  });
+
+  // ── The scene ──────────────────────────────────────────────────────────────
+
+  // The nearest scene with words in this direction.
+  function neighbour(step: -1 | 1): TeleprompterScene | null {
+    const scenes = readScenes();
+    const index = scenes.findIndex((candidate) => candidate.id === scene?.id);
+    const inThisDirection = step === 1 ? scenes.slice(index + 1) : scenes.slice(0, Math.max(index, 0)).reverse();
+    return inThisDirection.find(hasWords) ?? null;
+  }
+
+  function setPhase(newPhase: Phase): void {
+    phase = newPhase;
+    controls.main.textContent = MAIN_BUTTON_TEXTS[phase];
+    const isSpeaking = phase === 'running' || phase === 'paused';
+    if (!isSpeaking && document.activeElement === controls.done) {
+      // Otherwise Space would press a button that does nothing now.
+      controls.main.focus();
+    }
+    setAvailable(controls.done, isSpeaking);
+    dialog.dataset.phase = phase;
+  }
+
+  function showScene(newScene: TeleprompterScene): void {
+    scene = newScene;
+    controls.heading.textContent = scene.name;
+    wordCount = words.show(scene.text, `Words of ${scene.name.toLowerCase()}`);
+    pace = makeReadingPace(wordCount, options.wordsPerMinute());
+    setAvailable(controls.earlier, neighbour(-1) !== null);
+    setAvailable(controls.later, neighbour(1) !== null);
+    notice.hide();
+    setPhase('ready');
+  }
+
+  function goTo(step: -1 | 1): void {
+    const target = neighbour(step);
+    if (target !== null) {
+      endRun('left');
+      showScene(target);
+    }
+  }
+
+  // ── One run through the words ──────────────────────────────────────────────
+
+  function startCountdown(resultBefore = ''): void {
+    const now = performance.now();
+    // Where the person has put the words, or at the top after a run.
+    const startsAtTop = phase === 'ended' || pace.isAtEnd(now);
+    const position = startsAtTop ? 0 : pace.position(now);
+    pace = makeReadingPace(wordCount, options.wordsPerMinute());
+    pace.jumpTo(position, now);
+    words.moveTo(position);
+    earlierResult = resultBefore;
+    countdownEndsAt = now + COUNTDOWN_SECONDS * 1000;
+    setPhase('countdown');
+  }
+
+  function showCountdown(now: number): void {
+    const secondsLeft = Math.ceil((countdownEndsAt - now) / 1000);
+    if (secondsLeft > 0) {
+      notice.showCountdown(scene?.name ?? '', secondsLeft, earlierResult);
+      return;
+    }
+    notice.hide();
+    pace.run(now);
+    setPhase('running');
+    tell((listener) => scene !== null && listener.started?.(scene));
+  }
+
+  function backToReady(): void {
+    notice.hide();
+    setPhase('ready');
+  }
+
+  function pause(): void {
+    pace.pause(performance.now());
+    setPhase('paused');
+    tell((listener) => listener.paused?.());
+  }
+
+  function goOn(): void {
+    pace.run(performance.now());
+    setPhase('running');
+    tell((listener) => listener.resumed?.());
+  }
+
+  // Does nothing unless the person is in the middle of the words.
+  function endRun(end: RunEnd): void {
+    const endedScene = scene;
+    if (endedScene === null || (phase !== 'running' && phase !== 'paused')) {
+      return;
+    }
+    const now = performance.now();
+    pace.pause(now);
+    const spokenMs = pace.spokenMs(now);
+    setPhase('ended');
+    tell((listener) => listener.ended?.(endedScene, end, spokenMs));
+    if (end !== 'left') {
+      showResult(endedScene, resultSentence(spokenMs, endedScene.plannedSeconds, endedScene.isSaved));
+    }
+  }
+
+  function showResult(endedScene: TeleprompterScene, result: string): void {
+    const next = controls.goesOnByItself.checked ? neighbour(1) : null;
+    if (next === null) {
+      notice.showResult(endedScene.name, result);
+      return;
+    }
+    showScene(next);
+    startCountdown(`${endedScene.name}: ${result}`);
+  }
+
+  function pressMain(): void {
+    const actions: Record<Phase, () => void> = { ready: startCountdown, countdown: backToReady, running: pause, paused: goOn, ended: startCountdown };
+    actions[phase]();
+  }
+
+  function tell(call: (listener: TeleprompterListener) => void): void {
+    listeners.forEach(call);
+  }
+
+  // ── What happens all the time while the dialog is open ─────────────────────
+
+  function onFrame(): void {
+    const now = performance.now();
+    const positionByHand = words.positionByHand(now);
+    if (positionByHand !== null) {
+      pace.jumpTo(positionByHand, now);
+      if (phase === 'ended') {
+        // The next run starts where the person has put the words.
+        backToReady();
+      }
+    }
+    if (phase === 'countdown') {
+      showCountdown(now);
+    } else if (phase === 'running' && positionByHand === null) {
+      words.moveTo(pace.position(now));
+      if (pace.isAtEnd(now)) {
+        endRun('last_word');
+      }
+    }
+    controls.showClock(pace.spokenMs(performance.now()), scene?.plannedSeconds ?? null);
+    nextFrame = requestAnimationFrame(onFrame);
+  }
+
+  // ── Keys ───────────────────────────────────────────────────────────────────
+
+  const KEY_ACTIONS: Record<KeyAction, () => void> = {
+    main: pressMain,
+    faster: options.faster,
+    slower: options.slower,
+    earlier: () => goTo(-1),
+    later: () => goTo(1),
+  };
+
+  function onKey(event: KeyboardEvent): void {
+    const hasModifier = event.ctrlKey || event.altKey || event.metaKey;
+    const action = actionOfKey({ key: event.key, isRepeat: event.repeat, hasModifier }, focusedControl(event.target));
+    if (action === null) {
+      return;
+    }
+    // Space and the arrows would also scroll the words.
+    event.preventDefault();
+    if (action !== 'ignore') {
+      KEY_ACTIONS[action]();
+    }
+  }
+
+  // ── Opening and closing ────────────────────────────────────────────────────
+
+  function open(sceneId: string, newOpener: HTMLElement): void {
+    const firstScene = readScenes().find((candidate) => candidate.id === sceneId);
+    if (dialog.open || firstScene === undefined || !hasWords(firstScene)) {
+      return;
+    }
+    pauseSounds();
+    opener = newOpener;
+    options.show(firstScene.wordsPerSecond);
+    // Before the words are shown: the browser gives a closed dialog no place, so nothing could be
+    // measured.
+    dialog.showModal();
+    showScene(firstScene);
+    controls.main.focus();
+    nextFrame = requestAnimationFrame(onFrame);
+  }
+
+  // Also after Escape, which the browser turns into closing the dialog.
+  function onClose(): void {
+    cancelAnimationFrame(nextFrame);
+    endRun('left');
+    backToReady();
+    scene = null;
+    // The plan may have lost the scene meanwhile, and the button with it.
+    const focusPlace = opener?.isConnected === true ? opener : findElement('status', HTMLElement);
+    focusPlace.focus();
+    tell((listener) => listener.closed?.());
+  }
+
+  onClick(controls.main, pressMain);
+  onClick(controls.done, () => endRun('done'));
+  onClick(controls.earlier, KEY_ACTIONS.earlier);
+  onClick(controls.later, KEY_ACTIONS.later);
+  onClick(controls.close, () => dialog.close());
+  dialog.addEventListener('keydown', onKey);
+  dialog.addEventListener('close', onClose);
+  // Nobody reads words in a tab that is not on the screen.
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && phase === 'running') {
+      pause();
+    } else if (document.hidden && phase === 'countdown') {
+      backToReady();
+    }
+  });
+
+  return { open, slot: controls.slot, listen: (listener) => void listeners.push(listener) };
+}
