@@ -44,8 +44,8 @@ export interface ScriptServerOptions {
 export interface ScriptServer {
   address: string;
   // Ends the editor because of this signal: it answers no new request, tells a paid run to send
-  // nothing more, and waits for work that has begun. Gives the exit code of the voice run that was
-  // still going, or 0.
+  // nothing more, cuts off a recording that is still being sent, and waits for other work that has
+  // begun. Gives the exit code of the voice run that was still going, or 0.
   close(signal: InterruptSignal): Promise<number>;
 }
 
@@ -131,7 +131,8 @@ export async function startScriptServer(options: ScriptServerOptions): Promise<S
   let forPage = sentencesForPage([]);
   const voiceContext: VoiceContext = { folder, environment: { ...options.voice, onInterrupt }, tools: options.tools, terminal: options.terminal, forPage: (line) => forPage(line), latestPreview: null };
 
-  const takeContext: TakeContext = { folder, tools: options.tools, uploadsFolder: options.uploadsFolder ?? tmpdir() };
+  const ending = new AbortController();
+  const takeContext: TakeContext = { folder, tools: options.tools, uploadsFolder: options.uploadsFolder ?? tmpdir(), ending: ending.signal };
 
   // The work that is going on, or null. It is set before anything is awaited, so of two requests
   // that arrive together only one gets to work: a double click cannot send twice.
@@ -318,6 +319,7 @@ export async function startScriptServer(options: ScriptServerOptions): Promise<S
   const { port } = httpServer.address() as AddressInfo;
   async function close(signal: InterruptSignal): Promise<number> {
     endedBy = signal;
+    ending.abort();
     interruptListeners.forEach((listener) => listener(signal));
     httpServer.close();
     let exitCode = 0;

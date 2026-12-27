@@ -1,16 +1,20 @@
 // Recording on the page: what is sent, what is kept, and what is refused. The recordings are made
 // by FFmpeg in the formats that browsers write.
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { cp, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
-import { request as httpRequest } from 'node:http';
-import type { ClientRequest } from 'node:http';
+import { createServer, request as httpRequest } from 'node:http';
+import type { ClientRequest, IncomingMessage } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
+import type { TestContext } from 'node:test';
 import { runTestFfmpeg } from '../media-executor/src/testing/audio.ts';
 import { writeFakeFfmpeg } from '../media-executor/src/testing/fake-ffmpeg.ts';
 import { writeMarkerJob } from '../media-executor/src/testing/marker-job.ts';
 import { MAX_CLIP_BYTES } from '../media-executor/src/voice/voice-file.ts';
+import { saveBody as saveRequestBody } from './request-guard.ts';
 import type { SceneView } from './script-types.ts';
 import { openEditor, saveBody } from './testing/editor-client.ts';
 import type { Answer, EditorClient } from './testing/editor-client.ts';
@@ -129,6 +133,50 @@ test('an upload that breaks off saves nothing, and the editor goes on', async (t
   assert.equal(replyOf(answer).take, 1);
   assert.deepEqual(await uploadsLeft(), []);
   assert.equal(editor.terminal(), '');
+});
+
+// Sends a little of a recording again and again, as a very slow browser would.
+function trickle(t: TestContext, address: string, headers: Record<string, string>): { closed: Promise<unknown> } {
+  const upload = httpRequest(address, { method: 'POST', headers, agent: false });
+  const timer = setInterval(() => upload.write(webm.subarray(0, 20)), 20);
+  // Being cut off is an error for this side, and what these tests wait for.
+  upload.on('error', () => undefined);
+  const closed = new Promise((resolve) => upload.on('close', resolve));
+  void closed.then(() => clearInterval(timer));
+  // Also when the test fails before that.
+  t.signal.addEventListener('abort', () => upload.destroy());
+  return { closed };
+}
+
+test('ending the editor cuts off an upload that is still going on', { timeout: 20_000 }, async (t) => {
+  const folder = await freshJob();
+  const editor = await openEditor(t, folder, { uploadsFolder });
+  const headers = { origin: editor.origin, 'x-script-token': editor.token, 'content-type': 'audio/webm', 'x-take-scene': 'scn_01', 'x-take-plan': (await editor.view()).fingerprint };
+  const upload = trickle(t, `${editor.origin}/api/take`, headers);
+  while ((await uploadsLeft()).length === 0) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.equal(await editor.server.close('SIGINT'), 0);
+  await upload.closed;
+  assert.deepEqual(await uploadsLeft(), []);
+  assert.ok(!(await readdir(folder)).includes('takes.json'));
+  assert.equal(editor.terminal(), '');
+});
+
+test('an upload has a time limit for each pause and one for all of it', { timeout: 20_000 }, async (t) => {
+  const limits = [{ pauseMs: 60_000, totalMs: 300 }, { pauseMs: 5, totalMs: 60_000 }];
+  for (const [index, limit] of limits.entries()) {
+    const server = createServer();
+    t.after(() => server.closeAllConnections());
+    const asked = once(server, 'request') as Promise<[IncomingMessage]>;
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address() as AddressInfo;
+    const upload = trickle(t, `http://127.0.0.1:${port}/`, {});
+    const [request] = await asked;
+    await assert.rejects(saveRequestBody(request, join(scratch, `slow-${index}`), MAX_CLIP_BYTES, { limits: limit }));
+    await upload.closed;
+    server.close();
+  }
 });
 
 test('a scene that cannot be recorded is refused before its id is used as a path', async (t) => {

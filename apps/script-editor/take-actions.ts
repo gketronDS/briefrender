@@ -41,6 +41,8 @@ export interface TakeContext {
   folder: string;
   tools: EditorTools | undefined;
   uploadsFolder: string;
+  // Aborted when the editor ends: a recording that is still being sent is then cut off.
+  ending: AbortSignal;
 }
 
 function refused(message: string): Refusal {
@@ -96,7 +98,7 @@ async function receiveTake(context: TakeContext, request: IncomingMessage, scene
     return refused(takesRead.problem);
   }
   const uploadPath = join(workFolder, 'upload');
-  const received = await saveBody(request, uploadPath, MAX_CLIP_BYTES);
+  const received = await saveBody(request, uploadPath, MAX_CLIP_BYTES, { signal: context.ending });
   if ('status' in received) {
     return received;
   }

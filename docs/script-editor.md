@@ -6,7 +6,7 @@ The script editor is one page about one job folder. It shows each scene with its
 npm run cli -- script <folder> [--port <n>]
 ```
 
-The folder must hold `deck.json` and `plan.json`; see [Plan a video](../README.md#plan-a-video-pipeline-step-2). The command prints an address, by default `http://127.0.0.1:4180/`. Open it in a browser on the same computer; the command never opens one. `--port 0` takes any free port. Press Ctrl-C in the terminal to end the editor. Work that has begun is finished first, and a paid voice run sends nothing more.
+The folder must hold `deck.json` and `plan.json`; see [Plan a video](../README.md#plan-a-video-pipeline-step-2). The command prints an address, by default `http://127.0.0.1:4180/`. Open it in a browser on the same computer; the command never opens one. `--port 0` takes any free port. Press Ctrl-C in the terminal to end the editor. Work that has begun is finished first, and a paid voice run sends nothing more. A recording that the page is still sending is not waited for; it stays on the page.
 
 It costs nothing to open, edit, save and check. Only one button spends money, and it names the amount.
 

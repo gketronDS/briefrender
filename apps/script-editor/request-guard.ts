@@ -14,9 +14,14 @@ export const TOKEN_HEADER = 'x-script-token';
 // 60 narrations of 10,000 characters, written as JSON, fit well.
 export const MAX_REQUEST_BYTES = 4_000_000;
 
-// How long a recording's upload may stand still. It comes from this same computer, so this is long;
-// without a limit a browser that was put to sleep would keep the editor busy.
-const MAX_UPLOAD_PAUSE_MS = 20_000;
+// How long a recording's upload may stand still, and how long all of it may take. It comes from this
+// same computer, so both are long; without them a browser that was put to sleep, or one that sends
+// a little now and then, would keep the editor busy.
+interface UploadLimits {
+  pauseMs: number;
+  totalMs: number;
+}
+const UPLOAD_LIMITS: UploadLimits = { pauseMs: 20_000, totalMs: 120_000 };
 
 export const JSON_TYPES: readonly string[] = ['application/json'];
 // What browsers record.
@@ -76,10 +81,23 @@ export async function readJsonBody(request: IncomingMessage): Promise<{ value: u
 }
 
 // Writes the body to a new file piece by piece, so a large one is never held in memory. Gives its
-// size. Throws when the body breaks off; the caller removes the file.
-export async function saveBody(request: IncomingMessage, path: string, maxBytes: number): Promise<{ size: number } | GuardProblem> {
+// size. Throws when the body breaks off, takes too long, or is ended by `signal`; the caller removes
+// the file.
+export async function saveBody(request: IncomingMessage, path: string, maxBytes: number, options: { signal?: AbortSignal; limits?: UploadLimits } = {}): Promise<{ size: number } | GuardProblem> {
+  const { signal, limits = UPLOAD_LIMITS } = options;
   const file = await open(path, 'wx');
-  request.setTimeout(MAX_UPLOAD_PAUSE_MS, () => request.destroy());
+  // A recording that has arrived whole is still saved.
+  const cutOff = (): void => {
+    if (!request.complete) {
+      request.destroy();
+    }
+  };
+  request.setTimeout(limits.pauseMs, cutOff);
+  const totalTimer = setTimeout(cutOff, limits.totalMs);
+  signal?.addEventListener('abort', cutOff);
+  if (signal?.aborted === true) {
+    cutOff();
+  }
   let size = 0;
   try {
     // Not destroyed on an early end, as in readJsonBody.
@@ -99,6 +117,8 @@ export async function saveBody(request: IncomingMessage, path: string, maxBytes:
   } finally {
     // The answer may take longer than that to work out.
     request.setTimeout(0);
+    clearTimeout(totalTimer);
+    signal?.removeEventListener('abort', cutOff);
     await file.close();
   }
 }
