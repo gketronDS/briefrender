@@ -5,13 +5,15 @@
 // unplugged, the take that was being recorded still has to be saved.
 export interface Problem {
   lines: string[];
-  // plan.json is another plan now; it has to be loaded before anything can be saved.
-  isConflict: boolean;
+  // 'load_plan': plan.json is another plan now; it has to be loaded before the next try.
+  // 'only_download': no other try can succeed.
+  remedy: 'try_again' | 'load_plan' | 'only_download';
 }
 
 // 'done': the person said so. 'left': they closed the teleprompter or went to another scene. 'limit':
-// the longest take there can be. 'lost': no more sound came from the microphone.
-export type TakeEnd = 'done' | 'left' | 'limit' | 'lost';
+// the longest take there can be. 'lost': no more sound came from the microphone. 'cut_short': the
+// person said so, but the browser did not hand over the end.
+export type TakeEnd = 'done' | 'left' | 'limit' | 'lost' | 'cut_short';
 
 export interface SavedTake {
   number: number;
@@ -20,6 +22,8 @@ export interface SavedTake {
   // Where it can be heard. Null when its file is gone already.
   url: string | null;
   end: TakeEnd;
+  // No sound reached the page during the whole take, as with a microphone that is switched off.
+  isSilent: boolean;
   // False when the plan got other words for the scene while the take was made.
   isForTheseWords: boolean;
   notes: string[];
@@ -31,7 +35,8 @@ export type TakeState =
   | { kind: 'none' }
   | { kind: 'recording' }
   // Until the server has it, the recording is only in the memory of the page.
-  | { kind: 'saving' }
+  // 'isSlow': the editor has not answered for a while.
+  | { kind: 'saving'; isSlow: boolean }
   | { kind: 'unsaved'; problem: Problem }
   // From here on the take is a file of the job folder.
   | { kind: 'using'; saved: SavedTake }
@@ -52,6 +57,7 @@ export type FlowEvent =
   | { kind: 'recording_stopped' }
   | { kind: 'nothing_recorded'; why: 'too_short' | 'empty' }
   | { kind: 'save_began' }
+  | { kind: 'save_is_slow' }
   | { kind: 'save_failed'; problem: Problem }
   | { kind: 'saved'; saved: SavedTake }
   | { kind: 'use_began' }
@@ -75,6 +81,12 @@ export function isBusy({ take }: FlowState): boolean {
 
 export function mayRecord(state: FlowState): boolean {
   return state.microphone.kind === 'on' && !takeIsAtRisk(state) && !isBusy(state);
+}
+
+// The newest take is nearly always the wanted one, but not one that may be worse than what the scene
+// has: the person decides about that.
+export function mayUseByItself({ end, isSilent, isForTheseWords }: Pick<SavedTake, 'end' | 'isSilent' | 'isForTheseWords'>): boolean {
+  return end === 'done' && !isSilent && isForTheseWords;
 }
 
 // Whether the teleprompter may begin the next scene without being asked. Anything that the person
@@ -109,11 +121,13 @@ function nextTake(state: FlowState, event: FlowEvent): TakeState {
     case 'recording_began':
       return mayRecord(state) ? { kind: 'recording' } : take;
     case 'recording_stopped':
-      return take.kind === 'recording' ? { kind: 'saving' } : take;
+      return take.kind === 'recording' ? { kind: 'saving', isSlow: false } : take;
     case 'nothing_recorded':
       return take.kind === 'saving' ? { kind: 'nothing_kept', why: event.why } : take;
     case 'save_began':
-      return take.kind === 'unsaved' ? { kind: 'saving' } : take;
+      return take.kind === 'unsaved' ? { kind: 'saving', isSlow: false } : take;
+    case 'save_is_slow':
+      return take.kind === 'saving' ? { kind: 'saving', isSlow: true } : take;
     case 'save_failed':
       return take.kind === 'saving' ? { kind: 'unsaved', problem: event.problem } : take;
     case 'saved':

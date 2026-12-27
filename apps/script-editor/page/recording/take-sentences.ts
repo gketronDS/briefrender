@@ -62,32 +62,57 @@ export function statusSentence({ microphone, take }: FlowState, phase: Phase, wh
     case 'failed':
       return microphone.problem;
     case 'on':
-      return whyNot ?? 'The microphone is on. The recording begins when the words begin to move.';
+      return whyNot ?? 'The microphone is on. The recording begins just before the words begin to move.';
   }
 }
 
 // ── After a recording ────────────────────────────────────────────────────────
 
+// Why the recording is not saved. It is still only on the page.
 export function saveProblem(refusal: Refusal): Problem {
   switch (refusal.reason) {
     case 'busy':
-      return { lines: ['The editor is busy with something else, such as making a voice. The recording waits here. When that has ended, press “Try again”.'], isConflict: false };
+      return { lines: ['The editor is busy with something else, such as making a voice. The recording waits here. When that has ended, press “Try again”.'], remedy: 'try_again' };
     case 'conflict':
-      return { lines: ['plan.json has changed since this page read it. Load the current plan first; the text you have typed stays on the page.'], isConflict: true };
+      return { lines: ['plan.json has changed since this page read it. Load the current plan first; the text you have typed stays on the page.'], remedy: 'load_plan' };
     case 'refused':
     case 'no_answer':
-      return { lines: refusal.messages, isConflict: false };
+      return { lines: refusal.messages, remedy: 'try_again' };
   }
 }
+
+// Why the take is not used. It is saved, so there is nothing to lose any more.
+export function useProblem(refusal: Refusal): Problem {
+  switch (refusal.reason) {
+    case 'busy':
+      return { lines: ['The editor is busy with something else, such as making a voice. When that has ended, press “Use this take”.'], remedy: 'try_again' };
+    case 'conflict':
+      return { lines: ['plan.json has changed since this page read it. To load the current plan and use the take, press “Use this take”; the text you have typed stays on the page.'], remedy: 'load_plan' };
+    case 'no_answer':
+      return { lines: ['The editor does not answer. Was it ended in the terminal? Start it there again with the same port, then press “Use this take”.'], remedy: 'try_again' };
+    case 'refused':
+      return { lines: refusal.messages, remedy: 'try_again' };
+  }
+}
+
+export const SCENE_IS_GONE: Problem = {
+  lines: ['The plan no longer has this scene, so the recording cannot be saved in the job folder. Download it if you want to keep it.'],
+  remedy: 'only_download',
+};
+const SAVE_IS_SLOW = 'The editor has not answered yet. To be safe, you can download the recording now. If no answer comes within four minutes, you can try again.';
 
 const REASONS_NOT_USED: Record<TakeEnd, string> = {
   done: 'because it was not asked for',
   left: 'because it was broken off',
   limit: 'because it reached the longest time a scene can have and ended by itself',
   lost: 'because the microphone stopped',
+  cut_short: 'because the browser did not finish the recording and the end may be missing',
 };
 
-function reasonNotUsed({ end, isForTheseWords }: SavedTake): string {
+function reasonNotUsed({ end, isSilent, isForTheseWords }: SavedTake): string {
+  if (isSilent) {
+    return 'because no sound, or hardly any, arrived from the microphone';
+  }
   return isForTheseWords ? REASONS_NOT_USED[end] : 'because the plan has other words for this scene now';
 }
 
@@ -100,6 +125,9 @@ export function takeSentence(take: TakeState): string {
       empty: 'The browser gave no sound, so there is nothing to keep. Record the scene again.',
     };
     return sentences[take.why];
+  }
+  if (take.kind === 'saving' && take.isSlow) {
+    return SAVE_IS_SLOW;
   }
   if (take.kind !== 'saved') {
     return '';

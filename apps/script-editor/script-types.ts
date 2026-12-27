@@ -131,6 +131,8 @@ export interface VoiceSetupView {
 
 export interface ScriptView {
   folderName: string;
+  // Names the folder itself, also after a restart of the editor; see job-id.ts.
+  jobId: string;
   // Which plan this is; a save sends both back.
   revision: number;
   fingerprint: string;

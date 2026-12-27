@@ -1,9 +1,10 @@
 // Brings a recording to the server and puts it in use. Each step ends in an event of take-flow.ts;
 // nothing here is ever thrown away.
 import type { Refusal, ScriptView } from '../../script-types.ts';
-import { readTokenAgain, sendTake, useTake } from '../server-calls.ts';
+import { sendTake, useTake } from '../server-calls.ts';
+import { mayUseByItself } from './take-flow.ts';
 import type { FlowEvent, Problem, SavedTake, TakeEnd } from './take-flow.ts';
-import { saveProblem } from './take-sentences.ts';
+import { saveProblem, SCENE_IS_GONE, useProblem } from './take-sentences.ts';
 import type { TeleprompterScene } from './teleprompter-types.ts';
 import type { Recording } from './voice-recorder.ts';
 
@@ -30,10 +31,14 @@ export interface TakeRecorderHost {
 
 // The take that is being made or that was made last.
 export interface RecordedTake {
+  // The editor knows by it that a recording is sent a second time.
+  id: string;
   scene: TeleprompterScene;
   // Of the words on the screen when the recording began.
   wordsSha256: string;
   end: TakeEnd;
+  // Known when the recorder has stopped.
+  isSilent: boolean;
   // Null until the recorder has stopped.
   recording: Recording | null;
 }
@@ -45,9 +50,16 @@ export interface TakeSaver {
   useAgain(saved: SavedTake, problem: Problem | null): Promise<void>;
 }
 
+// Saving a take of two minutes lasts a few seconds.
+const SLOW_SAVE_MS = 10_000;
+
 export function makeTakeSaver(host: TakeRecorderHost, happen: (event: FlowEvent) => void): TakeSaver {
-  async function save({ scene, wordsSha256, end }: RecordedTake, recording: Recording): Promise<void> {
-    const reply = await sendTake({ ...recording, sceneId: scene.id, wordsSha256, fingerprint: host.fingerprint() });
+  async function save({ id, scene, wordsSha256, end, isSilent }: RecordedTake, recording: Recording): Promise<void> {
+    if (host.sceneToRecord(scene.id) === null) {
+      happen({ kind: 'save_failed', problem: SCENE_IS_GONE });
+      return;
+    }
+    const reply = await sendTake({ ...recording, id, sceneId: scene.id, wordsSha256, fingerprint: host.fingerprint() });
     if (!reply.ok) {
       happen({ kind: 'save_failed', problem: saveProblem(reply) });
       return;
@@ -60,13 +72,13 @@ export function makeTakeSaver(host: TakeRecorderHost, happen: (event: FlowEvent)
       sceneName: scene.name,
       url: takeNow?.url ?? null,
       end,
+      isSilent,
       isForTheseWords: takeNow?.forTheseWords ?? false,
       notes: reply.notes,
     };
     happen({ kind: 'saved', saved });
     host.showView(reply.view);
-    // The newest take is nearly always the wanted one, but not one that the person did not finish.
-    if (end === 'done' && saved.isForTheseWords) {
+    if (mayUseByItself(saved)) {
       happen({ kind: 'use_began' });
       await putInUse(saved);
     }
@@ -75,33 +87,44 @@ export function makeTakeSaver(host: TakeRecorderHost, happen: (event: FlowEvent)
   async function putInUse({ sceneId, number }: SavedTake): Promise<void> {
     const reply = await useTake({ base_fingerprint: host.fingerprint(), scene_id: sceneId, take: number, accept_other_words: false });
     if (!reply.ok) {
-      happen({ kind: 'use_failed', problem: saveProblem(reply) });
+      happen({ kind: 'use_failed', problem: useProblem(reply) });
       return;
     }
     host.showView(reply.view);
     happen({ kind: 'used' });
   }
 
-  // The editor may have been started again meanwhile, and the plan may be another one.
+  // The person must be able to keep the recording also when no answer comes.
+  async function noticeSlowness(work: Promise<void>): Promise<void> {
+    const timer = setTimeout(() => happen({ kind: 'save_is_slow' }), SLOW_SAVE_MS);
+    try {
+      await work;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  // Null when nothing stands in the way of another try.
   async function prepareAgain(problem: Problem | null): Promise<Refusal | null> {
-    await readTokenAgain();
-    return problem?.isConflict === true ? host.loadPlan() : null;
+    return problem?.remedy === 'load_plan' ? host.loadPlan() : null;
+  }
+
+  async function saveAgain(take: RecordedTake, problem: Problem): Promise<void> {
+    const refusal = await prepareAgain(problem);
+    if (refusal !== null || take.recording === null) {
+      happen({ kind: 'save_failed', problem: refusal === null ? problem : { ...saveProblem(refusal), remedy: problem.remedy } });
+      return;
+    }
+    await save(take, take.recording);
   }
 
   return {
-    save,
-    saveAgain: async (take, problem) => {
-      const refusal = await prepareAgain(problem);
-      if (refusal !== null || take.recording === null) {
-        happen({ kind: 'save_failed', problem: refusal === null ? problem : { ...saveProblem(refusal), isConflict: problem.isConflict } });
-        return;
-      }
-      await save(take, take.recording);
-    },
+    save: (take, recording) => noticeSlowness(save(take, recording)),
+    saveAgain: (take, problem) => noticeSlowness(saveAgain(take, problem)),
     useAgain: async (saved, problem) => {
       const refusal = await prepareAgain(problem);
       if (refusal !== null) {
-        happen({ kind: 'use_failed', problem: saveProblem(refusal) });
+        happen({ kind: 'use_failed', problem: useProblem(refusal) });
         return;
       }
       await putInUse(saved);

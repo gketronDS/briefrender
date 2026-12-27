@@ -33,6 +33,8 @@ const UploadHeadersSchema = z.object({
   // The words that were on the page when the recording began (wordsSha256 of the scene). The plan can
   // have other words by now. Without this header the present words count.
   'x-take-words': z.string().regex(/^[0-9a-f]{64}$/).optional(),
+  // Names this one recording. The page sends it again when the answer to the first try was lost.
+  'x-take-recording': z.uuid().optional(),
 });
 const ClearRequestSchema = z.strictObject({ base_fingerprint: fingerprint, scene_id: sceneId });
 const ChoiceRequestSchema = ClearRequestSchema.extend({ take: z.number().int().min(1), accept_other_words: z.boolean(), show_face: z.boolean().optional() });
@@ -49,6 +51,8 @@ export interface TakeContext {
   uploadsFolder: string;
   // Aborted when the editor ends: a recording that is still being sent is then cut off.
   ending: AbortSignal;
+  // What was saved in this run of the editor, by the id of the recording.
+  savedRecordings: Map<string, SavedTake>;
 }
 
 function refused(message: string): Refusal {
@@ -168,12 +172,21 @@ export async function saveTake(context: TakeContext, request: IncomingMessage): 
   if (noWords !== null) {
     return noWords;
   }
+  const recordingId = read.value['x-take-recording'];
+  const savedBefore = recordingId === undefined ? undefined : context.savedRecordings.get(recordingId);
+  if (savedBefore !== undefined) {
+    return savedBefore;
+  }
   const words = read.value['x-take-words'] ?? narrationSha256(shown.scene.narration.text);
   let workFolder: string | undefined;
   try {
     // Outside the job folder: a crash leaves nothing there that could be taken for a recording.
     workFolder = await mkdtemp(join(context.uploadsFolder, 'briefrender-take-'));
-    return await receiveTake(context, request, shown.scene, words, workFolder);
+    const saved = await receiveTake(context, request, shown.scene, words, workFolder);
+    if (recordingId !== undefined && 'take' in saved) {
+      context.savedRecordings.set(recordingId, saved);
+    }
+    return saved;
   } catch (error) {
     const brokeOff = request.destroyed && !request.complete;
     if (brokeOff) {

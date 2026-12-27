@@ -8,8 +8,8 @@ const after = (...events: FlowEvent[]): FlowState => events.reduce(nextState, FI
 const READY: FlowEvent[] = [{ kind: 'microphone_asked' }, { kind: 'microphone_opened' }];
 const RECORDING: FlowEvent[] = [...READY, { kind: 'recording_began' }];
 const STOPPED: FlowEvent[] = [...RECORDING, { kind: 'recording_stopped' }];
-const saved: SavedTake = { number: 3, sceneId: 'scn_01', sceneName: 'Scene 1', url: null, end: 'done', isForTheseWords: true, notes: [] };
-const problem = { lines: ['No.'], isConflict: false };
+const saved: SavedTake = { number: 3, sceneId: 'scn_01', sceneName: 'Scene 1', url: null, end: 'done', isSilent: false, isForTheseWords: true, notes: [] };
+const problem = { lines: ['No.'], remedy: 'try_again' as const };
 
 test('a take goes from the microphone to the audio of the scene', () => {
   assert.deepEqual([FIRST_STATE.microphone.kind, mayRecord(FIRST_STATE)], ['off', false]);
@@ -41,6 +41,18 @@ test('a take that is only on the page is at risk, and nothing replaces it', () =
   const saving = after(...STOPPED);
   assert.equal(nextState(saving, { kind: 'thrown_away' }), saving);
   assert.deepEqual(nextState(saving, { kind: 'nothing_recorded', why: 'too_short' }).take, { kind: 'nothing_kept', why: 'too_short' });
+});
+
+test('a save that takes long is still a save', () => {
+  const slow = after(...STOPPED, { kind: 'save_is_slow' });
+  assert.deepEqual(slow.take, { kind: 'saving', isSlow: true });
+  assert.ok(takeIsAtRisk(slow) && isBusy(slow) && !mayRecord(slow));
+  assert.equal(nextState(slow, { kind: 'saved', saved }).take.kind, 'saved');
+  // The next try begins without the notice, and one that comes too late changes nothing.
+  const again = nextState(nextState(slow, { kind: 'save_failed', problem }), { kind: 'save_began' });
+  assert.deepEqual(again.take, { kind: 'saving', isSlow: false });
+  const kept = nextState(slow, { kind: 'saved', saved });
+  assert.equal(nextState(kept, { kind: 'save_is_slow' }), kept);
 });
 
 test('a take that is saved but not used stops the run, and can be used later', () => {

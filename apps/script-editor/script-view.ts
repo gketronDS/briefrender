@@ -21,6 +21,7 @@ import { checkPlanFitsDeck } from '../orchestrator/director/plan-edits.ts';
 import { planFingerprint } from '../orchestrator/director/plan-fingerprint.ts';
 import type { JobFileList } from './job-file-list.ts';
 import { readPlanFaces } from './face-views.ts';
+import { jobIdOf } from './job-id.ts';
 import { readPlanAudio } from './scene-audio.ts';
 import { sentencesForPage } from './page-sentences.ts';
 import { NOT_CHECKED, sceneCheckView } from './scene-check.ts';
@@ -139,6 +140,7 @@ export async function readScriptView(folder: string, files: JobFileList, setup: 
   }
   const view: ScriptView = {
     folderName: printableSentence(basename(folder)),
+    jobId: jobIdOf(folder),
     revision: plan.revision,
     fingerprint: planFingerprint(plan),
     totalSeconds: scenes.reduce((sum, scene) => sum + (scene.length?.seconds ?? 0), 0),

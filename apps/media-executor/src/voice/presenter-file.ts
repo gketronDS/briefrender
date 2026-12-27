@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { LONG_TEXT, quoted } from '../../../../packages/contracts/src/printable-text.ts';
 import { MAX_PRESENTER_MS, ScenePresenterSchema } from '../../../../packages/contracts/src/render-manifest.ts';
 import type { VideoPlan } from '../../../../packages/contracts/src/video-plan.ts';
-import { isSafeRelativePath } from '../../../../packages/render/src/compile-manifest.ts';
+import { isSafeRelativePath } from '../../../../packages/contracts/src/safe-path.ts';
 import { PRESENTER_CORNERS, PRESENTER_SIZES } from '../../../../packages/render/src/presenter-layout.ts';
 import type { PresenterChoice, PresenterFace } from '../../../../packages/render/src/presenter-layout.ts';
 import { MAX_SCENES } from '../../../../packages/render/src/render-issues.ts';

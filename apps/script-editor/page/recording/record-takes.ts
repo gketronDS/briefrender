@@ -59,8 +59,13 @@ export function recordTakes(teleprompter: Teleprompter, host: TakeRecorderHost, 
   let phase: Phase = 'ready';
   let shownSceneId = '';
   let recorded: RecordedTake | null = null;
+  // The recorder begins before the words move. Until they do, there is no take: a countdown that is
+  // cancelled leaves nothing behind.
+  let isWarmingUp = false;
   let clock = makeTakeClock();
   let clockTimer: number | undefined;
+  // The highest point of the sound wave since the recording began.
+  let highestLevel = 0;
   // Saving a take or putting it in use, while that is going on.
   let inProgress: Promise<void> | null = null;
 
@@ -119,6 +124,10 @@ export function recordTakes(teleprompter: Teleprompter, host: TakeRecorderHost, 
         return;
       }
       wasHeard ||= level >= QUIETEST_VOICE;
+      if (phase !== 'paused') {
+        // What is said during a pause is not in the recording.
+        highestLevel = Math.max(highestLevel, level);
+      }
       // A person who has been heard once may be silent until the recording begins.
       const shouldSpeak = !wasHeard || (state.take.kind === 'recording' && phase !== 'paused');
       panel.showLevel(level, isSilent(shouldSpeak ? level : 1, performance.now()));
@@ -155,7 +164,8 @@ export function recordTakes(teleprompter: Teleprompter, host: TakeRecorderHost, 
     return isAllowed;
   }
 
-  function begin(scene: TeleprompterScene): boolean {
+  // Just before the words begin to move.
+  function prepare(scene: TeleprompterScene): boolean {
     if (state.microphone.kind === 'off') {
       return true;
     }
@@ -170,12 +180,36 @@ export function recordTakes(teleprompter: Teleprompter, host: TakeRecorderHost, 
       happen({ kind: 'microphone_failed', problem: cannotStart(error) });
       return false;
     }
-    recorded = { scene, wordsSha256: planScene.wordsSha256, end: 'done', recording: null };
+    recorded = { id: crypto.randomUUID(), scene, wordsSha256: planScene.wordsSha256, end: 'done', isSilent: false, recording: null };
+    highestLevel = 0;
+    isWarmingUp = true;
     clock = makeTakeClock();
     clock.run(performance.now());
+    return true;
+  }
+
+  function begin(scene: TeleprompterScene): boolean {
+    if (state.microphone.kind === 'off') {
+      return true;
+    }
+    // Other words in the plan end the countdown. If they ever did not, the take would be kept for
+    // words that nobody has read, so it is looked at once more.
+    const isForTheseWords = recorded?.wordsSha256 === host.sceneToRecord(scene.id)?.wordsSha256;
+    if (!isWarmingUp || !isForTheseWords || !mayStart(scene)) {
+      return false;
+    }
+    isWarmingUp = false;
     clockTimer = window.setInterval(lookAtClock, LOOK_AT_CLOCK_MS);
     happen({ kind: 'recording_began' });
     return true;
+  }
+
+  function stopWarmingUp(): void {
+    if (isWarmingUp) {
+      isWarmingUp = false;
+      recorder.discard();
+      recorded = null;
+    }
   }
 
   function lookAtClock(): void {
@@ -194,7 +228,7 @@ export function recordTakes(teleprompter: Teleprompter, host: TakeRecorderHost, 
     }
   }
 
-  function onRunEnded(runEnd: RunEnd): void {
+  function onRunEnded(runEnd: RunEnd, spokenMs: number): void {
     if (state.take.kind !== 'recording' || recorded === null) {
       return;
     }
@@ -205,7 +239,7 @@ export function recordTakes(teleprompter: Teleprompter, host: TakeRecorderHost, 
       recorded.end = 'left';
     }
     happen({ kind: 'recording_stopped' });
-    follow(finishTake(recorded));
+    follow(finishTake(recorded, spokenMs));
   }
 
   // ── Saving and using ───────────────────────────────────────────────────────
@@ -213,7 +247,7 @@ export function recordTakes(teleprompter: Teleprompter, host: TakeRecorderHost, 
   function follow(work: Promise<void>): void {
     const followed = work.catch((error: unknown) => {
       console.error(error);
-      const problem = { lines: ['The page failed because of an error in this program. Download the recording, so that it is not lost.'], isConflict: false };
+      const problem = { lines: ['The page failed because of an error in this program. Download the recording, so that it is not lost.'], remedy: 'try_again' as const };
       happen({ kind: 'save_failed', problem });
       happen({ kind: 'use_failed', problem });
     });
@@ -225,14 +259,19 @@ export function recordTakes(teleprompter: Teleprompter, host: TakeRecorderHost, 
     inProgress = thisWork;
   }
 
-  async function finishTake(take: RecordedTake): Promise<void> {
-    take.recording = await recorder.stop();
-    if (take.recording.sound.size === 0) {
+  async function finishTake(take: RecordedTake, spokenMs: number): Promise<void> {
+    const { recording, isWhole } = await recorder.stop(limits.tailMs);
+    take.recording = recording;
+    take.isSilent = highestLevel < QUIETEST_VOICE;
+    if (!isWhole && take.end === 'done') {
+      take.end = 'cut_short';
+    }
+    if (recording.sound.size === 0) {
       happen({ kind: 'nothing_recorded', why: 'empty' });
-    } else if (clock.ms(performance.now()) < limits.shortestMs) {
+    } else if (spokenMs < limits.shortestMs) {
       happen({ kind: 'nothing_recorded', why: 'too_short' });
     } else {
-      await saver.save(take, take.recording);
+      await saver.save(take, recording);
     }
   }
 
@@ -289,6 +328,7 @@ export function recordTakes(teleprompter: Teleprompter, host: TakeRecorderHost, 
 
   teleprompter.setGuard({
     mayStart,
+    prepare,
     begin,
     afterLastWord: () => (state.take.kind === 'recording' ? GO_ON_SPEAKING : null),
     mayLeave,
@@ -300,6 +340,9 @@ export function recordTakes(teleprompter: Teleprompter, host: TakeRecorderHost, 
     },
     phaseChanged: (newPhase) => {
       phase = newPhase;
+      if (newPhase === 'ready') {
+        stopWarmingUp();
+      }
       show();
     },
     planChanged: show,
@@ -311,7 +354,7 @@ export function recordTakes(teleprompter: Teleprompter, host: TakeRecorderHost, 
       recorder.resume();
       clock.run(performance.now());
     },
-    ended: (_scene, end) => onRunEnded(end),
+    ended: (_scene, end, spokenMs) => onRunEnded(end, spokenMs),
     closed: onClosed,
   });
   window.addEventListener('beforeunload', (event) => {

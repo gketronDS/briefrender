@@ -12,6 +12,10 @@ import { makeTeleprompterNotice } from './teleprompter-notice.ts';
 import type { Phase, RunEnd, Teleprompter, TeleprompterGuard, TeleprompterListener, TeleprompterScene } from './teleprompter-types.ts';
 
 const COUNTDOWN_SECONDS = 3;
+// How long before the first movement a recorder begins: many people speak a little too early.
+const PREPARE_MS = 300;
+// The second press of a double click on "Done", or of Space after the last word, must not begin anew.
+const HOLD_START_MS = 500;
 const MAIN_BUTTON_TEXTS: Record<Phase, string> = {
   ready: 'Start',
   countdown: 'Cancel',
@@ -47,6 +51,10 @@ export function makeTeleprompter(readScenes: () => TeleprompterScene[]): Telepro
   let wordCount = 0;
   let pace = makeReadingPace(0, 0);
   let countdownEndsAt = 0;
+  // Whether the guard was told that this countdown is nearly over.
+  let isPrepared = false;
+  // Of the last run that the person has not left.
+  let runEndedAt = -HOLD_START_MS;
   // Of the scene before, when the teleprompter goes on by itself. Empty from the end of the countdown.
   let earlierResult = '';
   // Counts what was asked for while the guard is still thinking: only the latest wish is followed.
@@ -186,10 +194,20 @@ export function makeTeleprompter(readScenes: () => TeleprompterScene[]): Telepro
     words.moveTo(position);
     earlierResult = resultBefore;
     countdownEndsAt = now + COUNTDOWN_SECONDS * 1000;
+    isPrepared = false;
     setPhase('countdown');
   }
 
   function showCountdown(now: number): void {
+    if (!isPrepared && countdownEndsAt - now <= PREPARE_MS) {
+      isPrepared = true;
+      // All of that time, also when the browser was late with this frame.
+      countdownEndsAt = now + PREPARE_MS;
+      if (scene === null || guard?.prepare(scene) === false) {
+        cancelCountdown();
+        return;
+      }
+    }
     const secondsLeft = Math.ceil((countdownEndsAt - now) / 1000);
     if (secondsLeft > 0) {
       notice.showCountdown(scene?.name ?? '', secondsLeft, earlierResult);
@@ -247,6 +265,7 @@ export function makeTeleprompter(readScenes: () => TeleprompterScene[]): Telepro
       notice.hide();
       return;
     }
+    runEndedAt = now;
     const result = resultSentence(spokenMs, endedScene.plannedSeconds, endedScene.text === endedScene.savedText);
     notice.showResult(endedScene.name, result);
     const goesOn = () => controls.goesOnByItself.checked && neighbour(1) !== null;
@@ -281,6 +300,9 @@ export function makeTeleprompter(readScenes: () => TeleprompterScene[]): Telepro
   }
 
   function pressMain(): void {
+    if (phase === 'ended' && performance.now() - runEndedAt < HOLD_START_MS) {
+      return;
+    }
     const actions: Record<Phase, () => void> = {
       ready: startCountdown,
       countdown: cancelCountdown,

@@ -8,7 +8,7 @@ import { makePlayer } from './player/player.ts';
 import { recordTakes } from './recording/record-takes.ts';
 import { makeTeleprompter } from './recording/teleprompter.ts';
 import { makeSceneList } from './scene-list.ts';
-import { checkScenes, clearTake, readScript, saveScenes, useTake } from './server-calls.ts';
+import { checkScenes, clearTake, isOfThisPage, readScript, readScriptSoon, saveScenes, useTake } from './server-calls.ts';
 import { makeVoicePanel } from './voice-panel.ts';
 
 const saveButton = findElement('save', HTMLButtonElement);
@@ -22,7 +22,7 @@ const conflict = findElement('conflict', HTMLElement);
 const leftoverText = makeLeftoverText(showButtons);
 const player = makePlayer();
 const teleprompter = makeTeleprompter(() => sceneList.toPractise());
-const sceneList = makeSceneList(showButtons, keepTextOfGoneScene, { openTeleprompter: teleprompter.open, useTake: putTakeInUse, stopUsingRecording });
+const sceneList = makeSceneList(showButtons, keepTextOfGoneScene, { openTeleprompter, useTake: putTakeInUse, stopUsingRecording });
 
 // The plan this page was loaded with or last saved. Its revision and fingerprint go back with a
 // save, so a plan that someone else changed is never written over unseen.
@@ -36,6 +36,13 @@ let isWorking = false;
 const BUTTONS_LEFT_ALONE = '#approve, #player button, dialog button, .open-prompter';
 
 const TEXT_WAS_MOVED = 'Some of your text is for a scene that is gone: it is at the top of the page.';
+
+// The teleprompter stops the page's audio elements itself, but the player's sound has no element. A
+// microphone would record it.
+function openTeleprompter(sceneId: string, opener: HTMLElement): void {
+  player.pause();
+  teleprompter.open(sceneId, opener);
+}
 
 // ── What the page shows ──────────────────────────────────────────────────────
 
@@ -218,12 +225,11 @@ async function stopUsingRecording(scene_id: string): Promise<void> {
 
 // For a take that waits to be saved, so nothing is said at the top of the page.
 async function loadPlanForTake(): Promise<Refusal | null> {
-  const reply = await readScript();
+  const reply = await readScriptSoon();
   if (!reply.ok) {
     return reply;
   }
-  const isSameFolder = reply.view.folderName === currentView?.folderName;
-  if (!isSameFolder) {
+  if (!isOfThisPage(reply.view)) {
     return { ok: false, reason: 'refused', messages: ['The editor in the terminal now has another job folder, so the recording was not saved there. Download it, or start the editor with the earlier folder again.'] };
   }
   showView(reply.view);

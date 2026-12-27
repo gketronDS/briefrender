@@ -7,7 +7,7 @@ import type { FileHandle } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { pipeline } from 'node:stream/promises';
 import { demuxerForClip } from '../../packages/render/src/ffmpeg/audio-steps.ts';
-import { isSafeRelativePath } from '../../packages/render/src/compile-manifest.ts';
+import { isSafeRelativePath } from '../../packages/contracts/src/safe-path.ts';
 import { resolveJobFile } from '../media-executor/src/job-files.ts';
 import { MAX_CAMERA_FILE_BYTES } from '../media-executor/src/voice/presenter-file.ts';
 import { MAX_CLIP_BYTES } from '../media-executor/src/voice/voice-file.ts';
