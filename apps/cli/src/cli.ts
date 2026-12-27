@@ -25,6 +25,7 @@ import { runPlanCommand } from './plan-command.ts';
 import type { PlanEnvironment } from './plan-command.ts';
 import { RENDER_USAGE_LINE, runRenderCommand } from './render-command.ts';
 import { SCRIPT_USAGE_LINE, runScriptCommand } from './script-command.ts';
+import { UPDATE_USAGE_LINE, runUpdateCommand } from './update-command.ts';
 import { VOICE_USAGE_LINE, runVoiceCommand } from './voice-command.ts';
 
 export interface CliIo {
@@ -42,6 +43,7 @@ const USAGE_LINES = [
   COLLECT_USAGE_LINE,
   PLAN_USAGE_LINE,
   EDIT_USAGE_LINE,
+  UPDATE_USAGE_LINE,
   INSPECT_USAGE_LINE,
   CHECK_USAGE_LINE,
   VOICE_USAGE_LINE,
@@ -155,6 +157,8 @@ export async function runCli(argv: string[], io: CliIo, planEnvironment?: PlanEn
       return runPlanCommand(argv, io, environment);
     case 'edit':
       return runEditCommand(commandArguments, io);
+    case 'update':
+      return runUpdateCommand(commandArguments, io);
     case 'inspect':
       return runInspectCommand(commandArguments, io);
     case 'check':
