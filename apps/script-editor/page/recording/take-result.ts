@@ -1,6 +1,6 @@
 // How it went with the last take: saved, not saved, or nothing kept, and what the person can do now.
 import { makeElement, showLines } from '../make-element.ts';
-import type { FlowState } from './take-flow.ts';
+import type { FlowState, Problem } from './take-flow.ts';
 import { takeSentence } from './take-sentences.ts';
 import { makeButton } from './teleprompter-controls.ts';
 
@@ -80,15 +80,17 @@ export function makeTakeResult(actions: TakeResultActions): TakeResult {
     message.hidden = sentence === '';
   }
 
-  function showUnsaved(lines: string[], isConflict: boolean): void {
+  function showUnsaved({ lines, remedy }: Problem): void {
     say('The recording is not saved yet. It is only on this page.', true);
     const reasons = makeElement('ul');
     showLines(reasons, lines);
-    const tryAgain = makeActionButton(isConflict ? 'Load the current plan and try again' : 'Try again', actions.tryAgain);
-    tryAgain.classList.add('primary');
+    const tryAgain = makeActionButton(remedy === 'load_plan' ? 'Load the current plan and try again' : 'Try again', actions.tryAgain);
     const download = makeActionButton('Download the recording', actions.download);
-    rest.replaceChildren(reasons, ...makeThrowAwayRows(actions, [tryAgain, download]));
-    tryAgain.focus();
+    const buttons = remedy === 'only_download' ? [download] : [tryAgain, download];
+    rest.replaceChildren(reasons, ...makeThrowAwayRows(actions, buttons));
+    const [best] = buttons;
+    best?.classList.add('primary');
+    best?.focus();
     root.scrollIntoView({ block: 'nearest' });
   }
 
@@ -133,12 +135,13 @@ export function makeTakeResult(actions: TakeResultActions): TakeResult {
     }
     shown = now;
     if (take.kind === 'unsaved') {
-      showUnsaved(take.problem.lines, take.problem.isConflict);
+      showUnsaved(take.problem);
     } else if (take.kind === 'saved') {
       showSaved(view, take);
     } else {
       say(takeSentence(take), true);
-      rest.replaceChildren();
+      const isSlowSave = take.kind === 'saving' && take.isSlow;
+      rest.replaceChildren(...(isSlowSave ? [makeRow(makeActionButton('Download the recording', actions.download))] : []));
     }
   }
 

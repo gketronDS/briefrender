@@ -5,8 +5,9 @@
 // unplugged, the take that was being recorded still has to be saved.
 export interface Problem {
   lines: string[];
-  // plan.json is another plan now; it has to be loaded before anything can be saved.
-  isConflict: boolean;
+  // 'load_plan': plan.json is another plan now; it has to be loaded before the next try.
+  // 'only_download': no other try can succeed.
+  remedy: 'try_again' | 'load_plan' | 'only_download';
 }
 
 // 'done': the person said so. 'left': they closed the teleprompter or went to another scene. 'limit':
@@ -31,7 +32,8 @@ export type TakeState =
   | { kind: 'none' }
   | { kind: 'recording' }
   // Until the server has it, the recording is only in the memory of the page.
-  | { kind: 'saving' }
+  // 'isSlow': the editor has not answered for a while.
+  | { kind: 'saving'; isSlow: boolean }
   | { kind: 'unsaved'; problem: Problem }
   // From here on the take is a file of the job folder.
   | { kind: 'using'; saved: SavedTake }
@@ -52,6 +54,7 @@ export type FlowEvent =
   | { kind: 'recording_stopped' }
   | { kind: 'nothing_recorded'; why: 'too_short' | 'empty' }
   | { kind: 'save_began' }
+  | { kind: 'save_is_slow' }
   | { kind: 'save_failed'; problem: Problem }
   | { kind: 'saved'; saved: SavedTake }
   | { kind: 'use_began' }
@@ -109,11 +112,13 @@ function nextTake(state: FlowState, event: FlowEvent): TakeState {
     case 'recording_began':
       return mayRecord(state) ? { kind: 'recording' } : take;
     case 'recording_stopped':
-      return take.kind === 'recording' ? { kind: 'saving' } : take;
+      return take.kind === 'recording' ? { kind: 'saving', isSlow: false } : take;
     case 'nothing_recorded':
       return take.kind === 'saving' ? { kind: 'nothing_kept', why: event.why } : take;
     case 'save_began':
-      return take.kind === 'unsaved' ? { kind: 'saving' } : take;
+      return take.kind === 'unsaved' ? { kind: 'saving', isSlow: false } : take;
+    case 'save_is_slow':
+      return take.kind === 'saving' ? { kind: 'saving', isSlow: true } : take;
     case 'save_failed':
       return take.kind === 'saving' ? { kind: 'unsaved', problem: event.problem } : take;
     case 'saved':

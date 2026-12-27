@@ -213,7 +213,7 @@ export function recordTakes(teleprompter: Teleprompter, host: TakeRecorderHost, 
   function follow(work: Promise<void>): void {
     const followed = work.catch((error: unknown) => {
       console.error(error);
-      const problem = { lines: ['The page failed because of an error in this program. Download the recording, so that it is not lost.'], isConflict: false };
+      const problem = { lines: ['The page failed because of an error in this program. Download the recording, so that it is not lost.'], remedy: 'try_again' as const };
       happen({ kind: 'save_failed', problem });
       happen({ kind: 'use_failed', problem });
     });
