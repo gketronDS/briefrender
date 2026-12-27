@@ -197,7 +197,7 @@ test('an unknown address or video is 404, and one that is gone has a page with a
   const editor = await app.open('one');
   const unknown = `/projects/${'0'.repeat(32)}`;
   const encoded = prefix.replace(/.$/, (last) => `%${last.charCodeAt(0).toString(16)}`);
-  const paths = [`${unknown}/`, `${unknown}/api/script`, prefix, '/projects/', '/projects//', '/projects/one/', '/projects/%2e%2e/', '/projects/%/', `${encoded}/`, `${prefix}/page/main.ts`, `${prefix}/plan.json`, `${prefix}/../../plan.json`, `${prefix}/${prefix}/`, '/app/', '/app/fonts/README.md', '/api/script', '/api/save'];
+  const paths = [`${unknown}/`, `${unknown}/api/script`, '/projects/', '/projects//', '/projects/one/', '/projects/%2e%2e/', '/projects/%/', `${encoded}/`, `${prefix}/page/main.ts`, `${prefix}/plan.json`, `${prefix}/../../plan.json`, `${prefix}/${prefix}/`, '/app/', '/app/fonts/README.md', '/api/script', '/api/save'];
   for (const path of paths) {
     assert.equal((await editor.send('GET', path)).status, 404, path);
   }
@@ -208,6 +208,50 @@ test('an unknown address or video is 404, and one that is gone has a page with a
   const gone = await app.get(`${prefix}/`);
   assert.equal(gone.status, 404);
   assert.match(await gone.text(), /cannot be opened[^]*href="\/"|href="\/"[^]*cannot be opened/);
+});
+
+test('the page in the place of an editor says why, as text, and gives the plan command', async (t) => {
+  const names = ['broken', 'no-plan', '<b>&"$\'{{reason}}'];
+  const app = await openApp(t, names);
+  await writeFile(join(app.root, 'broken', 'plan.json'), '{');
+  await rm(join(app.root, 'no-plan', 'plan.json'));
+  // The editor's sentence quotes the file, so this is HTML from a file.
+  const plan = JSON.parse(await readFile(join(markerJob, 'plan.json'), 'utf8'));
+  await writeFile(join(app.root, names[2] ?? '', 'plan.json'), JSON.stringify({ ...plan, deck_id: '<img src=x onerror="alert(1)">$&' }));
+  const pageOf = async (title: string) => {
+    const page = await app.get(`${await app.prefixOf(title)}/`);
+    assert.equal(page.status, 404);
+    assert.match(page.headers.get('content-security-policy') ?? '', /^default-src 'none'; script-src 'self'; /);
+    const text = await page.text();
+    assert.ok(text.includes('<h1>This video cannot be opened</h1>'));
+    assert.ok(!text.includes(scratch) || title === 'no-plan');
+    assert.doesNotMatch(text, /says why|\{\{/);
+    return text;
+  };
+  assert.match(await pageOf('broken'), /<p>Cannot read plan: plan\.json is not a video plan \([^<]+\)<\/p>/);
+  assert.match(await pageOf('no-plan'), /<p>No script yet[^<]+<\/p>\s*<code>npm run cli -- plan [^<]+ --stand-in<\/code>/);
+  const hostile = await pageOf(names[2] ?? '');
+  assert.ok(hostile.includes('&lt;img src=x onerror='), hostile);
+  assert.doesNotMatch(hostile, /<img/);
+
+  assert.match(await (await app.get(`/projects/${'0'.repeat(32)}/`)).text(), /<p>There is no video at this address\./);
+  const refused = await app.get(`${await app.prefixOf('broken')}/api/script`);
+  assert.equal(refused.status, 404);
+  assert.match(await refused.text(), /plan\.json is not a video plan/);
+});
+
+test('an address without its last slash leads to the one with it', async (t) => {
+  const app = await openApp(t, ['one']);
+  const editor = await app.open('one');
+  const prefix = await app.prefixOf('one');
+  const answer = await editor.send('GET', `${prefix}?from=mail`);
+  assert.deepEqual([answer.status, answer.headers.location], [302, `${prefix}/`]);
+  assert.match(await (await app.get(prefix)).text(), /<title>Script editor<\/title>/);
+  for (const path of ['/projects', '/projects/..', '/projects/%2e%2e', '/projects/a%2Fb', '/projects/a%0d%0ab', '/projects/a:b', '/projects//evil.example']) {
+    const other = await editor.send('GET', path);
+    assert.deepEqual([other.status, other.headers.location], [404, undefined], path);
+  }
+  assert.equal((await editor.send('POST', prefix)).status, 404);
 });
 
 test('a video that could not be opened opens once it is repaired', async (t) => {

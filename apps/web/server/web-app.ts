@@ -8,6 +8,7 @@ import { listenLocally, openFolderEditor, sendJson, sendPageFile, sendRefusal } 
 import type { Answer, FolderEditorOptions, FolderEditorStart, ScriptServerStart } from '../../script-editor/server.ts';
 import { loadListPageFiles, loadNotOpenedPage } from './list-page-files.ts';
 import type { FirstVideoAdvice, ProjectListReply } from './list-types.ts';
+import { sentenceWithoutFolder } from './problem-sentence.ts';
 import { ProjectStoreProblem } from './project-store.ts';
 import type { OpenProject, Principal, ProjectStore } from './project-store.ts';
 
@@ -23,8 +24,12 @@ export interface WebAppOptions extends Omit<FolderEditorOptions, 'folder' | 'pre
 export const LOCAL_PRINCIPAL: Principal = { workspaceId: 'local', actor: 'local' };
 
 const PROJECT_PATH = /^\/projects\/([^/]+)(\/.*)$/;
+// An address typed or copied without its last slash leads to the one with it. Only for a plain id, as
+// a hash or a UUID is: nothing else that is asked for becomes part of an address in the answer.
+const PROJECT_WITHOUT_SLASH = /^\/projects\/[\w-]+$/;
 const NOTHING_HERE = 'There is nothing at this address.';
-const NOT_OPENED: FolderEditorStart = { status: 'failed', messages: ['This video cannot be opened. The list of videos says why, if the video is still there.'] };
+const NO_SUCH_VIDEO = 'There is no video at this address. Perhaps it was renamed, moved or deleted.';
+const JUST_CHANGED = 'Its files changed while it was being opened. Reload this page to try again.';
 
 // The id in an address, or null when the page would write that id in another way. So each video has
 // exactly one address, and with it one editor.
@@ -45,7 +50,7 @@ export async function startWebApp(options: WebAppOptions): Promise<ScriptServerS
   const editors = new Map<string, Promise<FolderEditorStart>>();
   let isEnding = false;
 
-  // When the store itself cannot be read, the list says why; here it only means "not opened".
+  // When the store itself cannot be read, whyNotOpened hears of it again.
   async function findProject(id: string): Promise<OpenProject | null> {
     try {
       return await store.open(LOCAL_PRINCIPAL, id);
@@ -55,12 +60,28 @@ export async function startWebApp(options: WebAppOptions): Promise<ScriptServerS
     }
   }
 
+  // open() does not say why it gives nothing; the list does, for every video.
+  async function whyNotOpened(id: string): Promise<string> {
+    try {
+      const project = (await store.list(LOCAL_PRINCIPAL)).find((one) => one.id === id);
+      return project === undefined ? NO_SUCH_VIDEO : (project.problem ?? JUST_CHANGED);
+    } catch (error) {
+      if (!(error instanceof ProjectStoreProblem)) throw error;
+      return error.message;
+    }
+  }
+
   async function openEditor(id: string): Promise<FolderEditorStart> {
     const project = await findProject(id);
     if (project === null) {
-      return NOT_OPENED;
+      return { status: 'failed', messages: [await whyNotOpened(id)] };
     }
-    return openFolderEditor({ ...editorOptions, folder: project.folder, prefix: `/projects/${encodeURIComponent(id)}` });
+    const { folder } = project;
+    const opened = await openFolderEditor({ ...editorOptions, folder, prefix: `/projects/${encodeURIComponent(id)}` });
+    if (opened.status === 'ready') {
+      return opened;
+    }
+    return { status: 'failed', messages: opened.messages.map((message) => sentenceWithoutFolder(message, folder)) };
   }
 
   // The editor is noted before anything is awaited, so two requests that arrive together get the
@@ -97,13 +118,13 @@ export async function startWebApp(options: WebAppOptions): Promise<ScriptServerS
     const isPage = request.method === 'GET' && path === '/';
     // Looked up each time the page is opened, also when its editor is kept: the folder may be gone.
     if (isPage && (await findProject(id)) === null) {
-      return sendPageFile(response, 404, notOpenedPage);
+      return sendPageFile(response, 404, notOpenedPage([await whyNotOpened(id)]));
     }
     const opened = await editorOf(id);
     if (opened.status === 'ready') {
       return opened.editor.answer(request, response, path, host);
     }
-    return isPage ? sendPageFile(response, 404, notOpenedPage) : sendRefusal(response, 404, opened.messages.join(' '));
+    return isPage ? sendPageFile(response, 404, notOpenedPage(opened.messages)) : sendRefusal(response, 404, opened.messages.join(' '));
   }
 
   const answer: Answer = async (request, response, path, host) => {
@@ -111,6 +132,10 @@ export async function startWebApp(options: WebAppOptions): Promise<ScriptServerS
     const id = readId(writtenId);
     if (id !== null && editorPath !== '') {
       return answerProject(id, request, response, editorPath, host);
+    }
+    if (PROJECT_WITHOUT_SLASH.test(path) && request.method === 'GET') {
+      response.writeHead(302, { location: `${path}/` }).end();
+      return;
     }
     if (path === '/api/projects' && request.method === 'GET') {
       return answerList(response);
@@ -125,8 +150,8 @@ export async function startWebApp(options: WebAppOptions): Promise<ScriptServerS
   const { address, endAfter } = listening.listener;
 
   async function closeEditor(opening: Promise<FolderEditorStart>, signal: InterruptSignal): Promise<number> {
-    const opened = await opening.catch(() => NOT_OPENED);
-    return opened.status === 'ready' ? opened.editor.close(signal) : 0;
+    const opened = await opening.catch(() => null);
+    return opened?.status === 'ready' ? opened.editor.close(signal) : 0;
   }
 
   // All of them at once: each has to hear of the signal now, not when another has finished.
