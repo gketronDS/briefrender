@@ -48,8 +48,9 @@
     <div id="scenes"></div>
     <section id="voice" class="card" aria-labelledby="voice-heading" hidden>
       <h2 id="voice-heading" tabindex="-1">Make voice</h2>
-      <p>Only scenes whose audio is missing or out of date for the chosen voice are made. The others stay as they are.</p>
+      <p>Only scenes whose audio is missing or out of date for the chosen voice are made. The others stay as they are. To speak a scene yourself, use “Teleprompter” at its words.</p>
       <p id="voice-file-problem" class="warning" hidden></p>
+      <p id="takes-problem" class="warning" hidden></p>
       <fieldset id="voice-choices">
         <legend>Voice</legend>
         <label><input type="radio" name="driver" value="elevenlabs" checked> ElevenLabs (paid)</label>
@@ -69,11 +70,12 @@
             <select id="voice-model"></select>
           </div>
         </div>
+        <p class="quiet">A scene that uses your own recording keeps it, also when its words have changed. For a paid voice there, first press “Stop using my recording” in its Audio part.</p>
         <button id="preview" type="submit">Show scenes and cost</button>
         <p class="quiet">This sends nothing and costs nothing.</p>
       </form>
       <div id="free-voice" hidden>
-        <p>This replaces the audio of every scene that has words, also ElevenLabs audio and your own recordings. Those files stay in the folder, so you can go back to them without paying again.</p>
+        <p>This replaces the audio of every scene that has words, also ElevenLabs audio and your own recordings. Those files stay in the folder, so you can go back to them without paying again: to a recording made here with “Use this take” in the scene’s Audio part, to ElevenLabs audio with the same voice and model.</p>
         <button id="make-free" type="button">Make silent audio</button>
       </div>
       <div id="voice-problem" class="messages" role="alert" hidden>

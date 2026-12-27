@@ -41,7 +41,7 @@ function fittingAudio(driver: VoiceEntry['driver']): Pick<AudioView, 'state' | '
     case 'silence':
       return { state: 'silent', message: 'Silence, timed for these words. Nobody says them.' };
     case 'files':
-      return { state: 'recorded', message: 'You added this recording for these words. The editor cannot hear whether it says them.' };
+      return { state: 'recorded', message: 'This is your own recording, made for these words. The editor cannot hear whether it says them.' };
     default:
       return { state: 'matches', message: 'The audio was made from these words.' };
   }
@@ -52,7 +52,7 @@ function outdatedMessage(driver: VoiceEntry['driver']): string {
     case 'silence':
       return 'This silence was timed for earlier words of this scene.';
     case 'files':
-      return 'You added this recording for earlier words of this scene.';
+      return 'Your recording was made for earlier words of this scene.';
     default:
       return 'The audio speaks earlier words of this scene.';
   }
