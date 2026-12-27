@@ -2,6 +2,7 @@
 // voice.json, which records them for the render command. It never changes plan.json.
 // Only the elevenlabs driver uses the network and costs money, and only with --confirm-cost
 // (voice-elevenlabs.ts).
+import { realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { parseVideoPlan } from '../../../packages/contracts/src/video-plan.ts';
@@ -9,6 +10,7 @@ import type { VideoPlan } from '../../../packages/contracts/src/video-plan.ts';
 import { DEFAULT_SPEECH_MODEL } from '../../media-executor/src/voice/elevenlabs/prices.ts';
 import { driversForPaidScenes } from '../../media-executor/src/voice/elevenlabs/survey.ts';
 import { filesDriver } from '../../media-executor/src/voice/files-driver.ts';
+import { findRecordingsForOtherWords } from '../../media-executor/src/voice/other-words.ts';
 import { produceVoice } from '../../media-executor/src/voice/produce-voice.ts';
 import type { VoiceRunResult } from '../../media-executor/src/voice/produce-voice.ts';
 import { sayDriver } from '../../media-executor/src/voice/say-driver.ts';
@@ -138,6 +140,13 @@ export async function runVoiceCommand(argv: string[], io: CliIo, options: { tool
 
   let result: VoiceRunResult;
   try {
+    if (args.driver === 'files') {
+      const otherWords = await findRecordingsForOtherWords(await realpath(args.folder), plan);
+      if (otherWords.length > 0) {
+        printVoiceRefusal(io, otherWords);
+        return EXIT_FAILED;
+      }
+    }
     // A scene without a recording keeps the clip already paid for it.
     const sceneDrivers = args.driver === 'files' ? await driversForPaidScenes(args.folder, plan) : undefined;
     result = await produceVoice({ jobFolder: args.folder, plan, driver: chosen.driver, sceneDrivers, ffprobe: tools.ffprobe });

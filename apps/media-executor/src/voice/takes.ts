@@ -11,7 +11,7 @@ import { CLIP_EXTENSIONS } from '../../../../packages/render/src/ffmpeg/audio-st
 import { makeJobSubfolder, resolveJobFile, syncFolderToDisk, syncToDisk, writeFileAtomically } from '../job-files.ts';
 import { FILE_NAME_ID } from './produce-voice.ts';
 import { withTakesLock } from './takes-lock.ts';
-import { fileSha256 } from './voice-file.ts';
+import { fileSha256, narrationSha256 } from './voice-file.ts';
 
 export const TAKES_FILE = 'takes.json';
 const TAKES_FORMAT = 'briefrender-takes/1';
@@ -85,6 +85,14 @@ export async function readTakes(realJobFolder: string): Promise<{ takes: Take[] 
   const { takes } = parsed.data;
   const names = new Set(takes.map((take) => `${take.scene_id}/${take.number}`));
   return names.size === takes.length ? { takes } : unusable('a take is listed twice');
+}
+
+// Whether a recording of this scene is one of its takes, and none of the present words. The same sound
+// can be listed twice.
+export function isTakeOfOtherWords(takes: Take[], sceneId: string, narration: string, sha256: string): boolean {
+  const same = takes.filter((take) => take.scene_id === sceneId && take.sha256 === sha256);
+  const words = narrationSha256(narration);
+  return same.length > 0 && same.every((take) => take.narration_sha256 !== words);
 }
 
 export interface NewTake {

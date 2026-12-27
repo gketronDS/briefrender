@@ -34,6 +34,8 @@ export type VoiceIssueCode =
   | 'paid_clip_unusable'
   | 'folder_not_writable'
   | 'own_recording_missing'
+  | 'recording_for_other_words'
+  | 'takes_file_unusable'
   | 'narration_too_long_to_speak'
   | 'speech_failed';
 
@@ -207,6 +209,19 @@ export function ownRecordingMissing(sceneId: string, file: string): VoiceIssue {
     sceneId,
     `voice.json says that it uses your own recording ${shorten(file)}, which is not there; put it back, or delete voice.json to have this scene spoken (audio already paid for is kept).`,
   );
+}
+
+export function recordingForOtherWords(sceneId: string, file: string): VoiceIssue {
+  return sceneIssue(
+    'recording_for_other_words',
+    sceneId,
+    `its recording ${shorten(file)} was made for other words than the scene has now; record it again, or choose that take again on the script editor's page if it still fits.`,
+  );
+}
+
+// `problem` is the sentence of takes.ts.
+export function takesFileUnusable(problem: string): VoiceIssue {
+  return wholeRunIssue('takes_file_unusable', problem);
 }
 
 export function narrationTooLongToSpeak(sceneId: string, characters: number, maxCharacters: number): VoiceIssue {

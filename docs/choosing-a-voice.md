@@ -7,7 +7,7 @@
 | To test the timing only | `--driver silence` | free |
 | A natural voice without recording | `--driver elevenlabs` | paid, see below |
 
-You can mix your own recordings with ElevenLabs: record those scenes in the script editor, or put `voice/<scene id>.wav` (or `.m4a`, `.mp3`, `.aiff`) in the job folder for the scenes you speak yourself. Those scenes are never sent, and your files are never replaced.
+You can mix your own recordings with ElevenLabs: record those scenes in the script editor, or put `voice/<scene id>.wav` (or `.m4a`, `.mp3`, `.aiff`) in the job folder for the scenes you speak yourself. Those scenes are never sent, and the command never replaces your files. If a scene's words have changed since you recorded it in the editor, the command refuses until you record it again or choose the take again there; see [Takes](voice.md#takes).
 
 ## ElevenLabs
 

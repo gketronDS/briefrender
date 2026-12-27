@@ -8,6 +8,7 @@ import type { IncomingMessage } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
+import { runVoiceCommand } from '../cli/src/voice-command.ts';
 import { parseVideoPlan } from '../../packages/contracts/src/video-plan.ts';
 import { runTestFfmpeg, toneWav } from '../media-executor/src/testing/audio.ts';
 import { FAKE_KEY, fakeElevenLabs, neverAnswers, speechReply, toneMp3 } from '../media-executor/src/testing/fake-elevenlabs.ts';
@@ -15,7 +16,7 @@ import type { RecordedRequest } from '../media-executor/src/testing/fake-elevenl
 import { writeMarkerJob } from '../media-executor/src/testing/marker-job.ts';
 import { loadVoiceTrack } from '../media-executor/src/voice/voice-file.ts';
 import type { VoiceRunView } from './script-types.ts';
-import { openEditor, saveBody } from './testing/editor-client.ts';
+import { NO_NETWORK, openEditor, saveBody } from './testing/editor-client.ts';
 import type { Answer, EditorClient } from './testing/editor-client.ts';
 
 const scratch = await mkdtemp(join(tmpdir(), 'briefrender-take-use-'));
@@ -72,6 +73,14 @@ async function sendPaid(editor: EditorClient): Promise<number> {
 async function trackStatus(folder: string): Promise<string> {
   const plan = parseVideoPlan(JSON.parse(await readFile(join(folder, 'plan.json'), 'utf8')));
   return (await loadVoiceTrack(folder, plan)).status;
+}
+
+// The voice command as a person runs it in a terminal beside the page.
+async function terminalVoice(folder: string, fetch: typeof globalThis.fetch, options: string[]): Promise<{ exitCode: number; stderr: string }> {
+  let stderr = '';
+  const io = { stdout: { write: () => true }, stderr: { write: (text: string) => (stderr += text) } };
+  const exitCode = await runVoiceCommand([folder, ...options], io, { environment: { elevenLabsApiKey: FAKE_KEY, fetch } });
+  return { exitCode, stderr };
 }
 
 test('a take in use is the audio of its scene, and the page says which one it is', async (t) => {
@@ -150,6 +159,62 @@ test('one recorded scene and the rest by the paid voice: the recording is never 
   // Without the recording the scene is one to send, and the other scene is not.
   assert.equal(replyOf(await clear(editor, 'scn_01')).view.scenes[0].audio.state, 'none');
   assert.equal((await preview(editor)).sceneCount, 1);
+});
+
+test('a recording whose words have changed stops the paid voice until the person chooses it again', async (t) => {
+  const folder = await freshJob();
+  const service = fakeElevenLabs(goodReply);
+  const editor = await openEditor(t, folder, { voice: { elevenLabsApiKey: FAKE_KEY, fetch: service.fetch } });
+  await editor.record('scn_01', webm);
+  await use(editor, 'scn_01', 1);
+  const shownBefore = await preview(editor);
+  await editor.change('/api/save', saveBody(await editor.view(), { scn_01: 'Other words.' }));
+  const voiceFile = await readFile(join(folder, 'voice.json'), 'utf8');
+
+  // Neither the preview nor a run that was approved before the words changed.
+  const refused = await preview(editor);
+  assert.equal(refused.ok, false);
+  assert.match(refused.messages.join('\n'), /^Cannot make the voice track.*\n {2}Scene 1: its recording "voice\/scn_01\.wav" was made for other words than the scene has now; record it again, or choose that take again .*\nNothing was sent\.$/);
+  const command = await terminalVoice(folder, service.fetch, ['--driver', 'elevenlabs', '--voice', 'voice123', '--confirm-cost', shownBefore.digest]);
+  assert.equal(command.exitCode, 1);
+  assert.match(command.stderr, /"scn_01": its recording .* other words/);
+  assert.equal(service.requests.length, 0);
+  assert.equal(await readFile(join(folder, 'voice.json'), 'utf8'), voiceFile);
+  assert.equal((await editor.view()).scenes[0]?.audio.state, 'outdated');
+
+  // Accepted for the words as they are now, so from here on it is like any other recording.
+  assert.equal((await use(editor, 'scn_01', 1, true)).status, 200);
+  assert.equal(await sendPaid(editor), 1);
+  assert.equal(service.requests.length, 1);
+  assert.equal(await trackStatus(folder), 'ready');
+  assert.equal((await terminalVoice(folder, service.fetch, ['--driver', 'files'])).exitCode, 0);
+});
+
+test('the files driver takes only recordings that belong to the words, or that are no take', async (t) => {
+  const folder = await freshJob();
+  const editor = await openEditor(t, folder);
+  const filesRun = () => terminalVoice(folder, NO_NETWORK, ['--driver', 'files']);
+  await editor.record('scn_01', webm);
+  await use(editor, 'scn_01', 1);
+  await writeFile(join(folder, 'voice/scn_02.wav'), toneWav(300, 1000));
+  assert.equal((await filesRun()).exitCode, 0);
+
+  await editor.change('/api/save', saveBody(await editor.view(), { scn_01: 'Other words.', scn_02: 'Others too.' }));
+  const refused = await filesRun();
+  assert.equal(refused.exitCode, 1);
+  assert.match(refused.stderr, /"scn_01": its recording/);
+  assert.doesNotMatch(refused.stderr, /scn_02/);
+
+  // Without the list nobody can tell whether it is such a take.
+  const list = await readFile(join(folder, 'takes.json'), 'utf8');
+  await writeFile(join(folder, 'takes.json'), '{');
+  assert.match((await filesRun()).stderr, /takes\.json cannot be used/);
+  await writeFile(join(folder, 'takes.json'), list);
+
+  // A file that the person puts there is their own statement, as before.
+  await writeFile(join(folder, 'voice/scn_01.wav'), toneWav(500, 1000));
+  assert.equal((await filesRun()).exitCode, 0);
+  assert.equal(await trackStatus(folder), 'ready');
 });
 
 test('a recording can take the place of paid audio, which comes back after clearing without being sent', async (t) => {
