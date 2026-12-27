@@ -876,6 +876,29 @@ test('an output that is a link out of the folder is refused before anything is s
   });
 });
 
+test('a saved-replies folder one level down that is a link out of the job folder is refused too', async () => {
+  await withDeckFolder(async (folder) => {
+    const digest = await previewDigest(folder);
+    const outside = await mkdtemp(join(tmpdir(), 'briefrender-outside-'));
+    try {
+      await mkdir(join(folder, 'model-replies', '00'), { recursive: true });
+      const linkPath = join(folder, 'model-replies', 'a7');
+      const { fetch, requests } = createFakeAnthropicFetch(() => ({ status: 500 }));
+      for (const target of [outside, join(outside, 'nowhere')]) {
+        await symlink(target, linkPath);
+        const captured = captureIo();
+        assert.equal(await runPlanCommand(['plan', folder, '--confirm-cost', digest], captured.io, environment(KEY_ENV, fetch)), 1);
+        assert.ok(captured.stderr().startsWith(`Cannot write output: ${linkPath} is a link that leads outside the folder`), captured.stderr());
+        await rm(linkPath);
+      }
+      assert.equal(requests.length, 0);
+      assert.deepEqual(await readdir(outside), []);
+    } finally {
+      await rm(outside, { recursive: true, force: true });
+    }
+  });
+});
+
 test('plan.json is replaced whole, never written in place, and keeps its permissions', async () => {
   await withDeckFolder(async (folder) => {
     const planPath = join(folder, 'plan.json');

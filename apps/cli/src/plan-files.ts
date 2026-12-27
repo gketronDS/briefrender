@@ -1,7 +1,7 @@
 // The files the `plan` command writes into the deck's folder: plan.json and
 // plan-cost.json, and the check that the folder can hold them before a paid run.
 import { randomUUID } from 'node:crypto';
-import { appendFile, mkdir, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { findOutsideLink, writeFileAtomically } from '../../media-executor/src/job-files.ts';
 import type { BudgetGuardCount } from '../../orchestrator/gateway/budget-guard.ts';
@@ -121,8 +121,25 @@ const PAID_RUN_OUTPUTS = [...STAND_IN_OUTPUTS, 'plan-cost-history.jsonl', REPLY_
 
 // The path of an output that is a link out of the folder, or null. Looked for before the first
 // request, because a paid run must be able to keep what it pays for.
-export function findPlanOutputLink(folder: string, mode: 'stand-in' | 'confirm-cost'): Promise<string | null> {
-  return findOutsideLink(folder, mode === 'stand-in' ? STAND_IN_OUTPUTS : PAID_RUN_OUTPUTS);
+export async function findPlanOutputLink(folder: string, mode: 'stand-in' | 'confirm-cost'): Promise<string | null> {
+  if (mode === 'stand-in') {
+    return findOutsideLink(folder, STAND_IN_OUTPUTS);
+  }
+  // The folders inside the reply cache are looked at only once the cache itself is known to be
+  // no link out of the job folder.
+  return (await findOutsideLink(folder, PAID_RUN_OUTPUTS)) ?? findOutsideLink(folder, await replyFolders(folder));
+}
+
+// The reply cache keeps each reply in a folder named after the first two characters of its key.
+async function replyFolders(folder: string): Promise<string[]> {
+  try {
+    const names = await readdir(join(folder, REPLY_CACHE_FOLDER));
+    return names.filter((name) => /^[0-9a-f]{2}$/.test(name)).map((name) => join(REPLY_CACHE_FOLDER, name));
+  } catch (error) {
+    // No cache yet, or one that cannot be listed. findUnwritablePlace reports the second.
+    if (fileSystemError(error) === null) throw error;
+    return [];
+  }
 }
 
 export interface UnwritablePlace {
