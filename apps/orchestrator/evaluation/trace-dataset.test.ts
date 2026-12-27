@@ -1,17 +1,19 @@
 // What a traced evaluation sends: one trace per case, and text only where the case allows it.
 // The spans stay in memory, and the tests read the very JSON that would be sent to the server.
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { JsonTraceSerializer } from '@opentelemetry/otlp-transformer';
 import type { ReadableSpan } from '@opentelemetry/sdk-trace-node';
+import { runPlanCommand } from '../../cli/src/plan-command.ts';
 import { createFreeStandInGateway } from '../director/free-stand-in.ts';
 import { flushTracing, readTracingSettings, startEvaluationTracing, startTracing } from '../gateway/langfuse-setup.ts';
 import { GatewayError } from '../gateway/model-gateway.ts';
 import type { ModelGateway } from '../gateway/model-gateway.ts';
 import { MemoryTraceExporter } from '../gateway/testing/memory-trace-exporter.ts';
+import { deckOfCase } from './case-deck.ts';
 import type { EvaluationCase } from './case-schema.ts';
 import { loadDataset } from './load-dataset.ts';
 import type { Dataset } from './load-dataset.ts';
@@ -184,6 +186,23 @@ test('a permission of one case opens no other, and neither does something forced
   await flushTracing();
   const json = JSON.stringify(exporter.getFinishedSpans().map((span) => span.attributes));
   assert.ok(json.includes('annotate') && !json.includes('Zorbprompt'));
+});
+
+test('the plan command records no text, even for the deck of a made-up case', async () => {
+  const dataset = await loaded(caseWithWord('a', 'Zorbmade', 'made_up'));
+  const caseDeck = deckOfCase(dataset.cases[0]!);
+  assert.ok(caseDeck.status === 'made');
+  const folder = await mkdtemp(join(scratch, 'plan-'));
+  await writeFile(join(folder, 'deck.json'), JSON.stringify(caseDeck.deck));
+
+  const traceExporter = new MemoryTraceExporter();
+  const silent = { stdout: { write: () => true }, stderr: { write: () => true } };
+  const environment = { env: { ...KEYS, HOME: folder }, fetch: async () => assert.fail('nothing may be sent'), traceExporter };
+  assert.equal(await runPlanCommand(['plan', folder, '--stand-in'], silent, environment), 0);
+  assert.equal(await flushTracing(), null);
+
+  const json = new TextDecoder().decode(JsonTraceSerializer.serializeRequest(traceExporter.getFinishedSpans()));
+  assert.ok(json.includes('briefrender.narration') && !json.includes('Zorbmade'));
 });
 
 test('a plan run has no way to trace a case, for the compiler', async () => {
