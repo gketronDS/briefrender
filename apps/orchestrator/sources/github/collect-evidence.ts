@@ -22,7 +22,7 @@ import { readChecks } from './read-checks.ts';
 import { readPullRequest } from './read-pull-request.ts';
 import type { PullRequestFacts } from './read-pull-request.ts';
 import { readReachedDefaultBranch } from './read-reach.ts';
-import { mostRequestsForNumbers, mostRequestsForPullRequest } from './request-cost.ts';
+import { leastRequestsForNumbers, leastRequestsForPullRequest } from './request-cost.ts';
 
 // Each pull request is read with one request at a time, so this is also the number of
 // requests in flight.
@@ -74,8 +74,8 @@ interface Collected {
 
 async function collectListed(client: GitHubClient, defaultBranch: string, selection: ListSelection, withSizes: boolean): Promise<Collected> {
   const { pullRequests: listed, complete } = await listPullRequests(client, selection);
-  const requestsNeeded = listed.reduce((sum, facts) => sum + mostRequestsForPullRequest(facts, defaultBranch, withSizes), 0);
-  client.planRequests(requestsNeeded);
+  const leastNeeded = listed.reduce((sum, facts) => sum + leastRequestsForPullRequest(facts, defaultBranch, withSizes), 0);
+  client.requireAllowance(leastNeeded);
 
   const budget = createEvidenceBudget();
   const pullRequests = await mapWithLimit(listed, PULL_REQUESTS_AT_ONCE, async (facts) => {
@@ -90,7 +90,7 @@ async function collectListed(client: GitHubClient, defaultBranch: string, select
 }
 
 async function collectNumbers(client: GitHubClient, defaultBranch: string, numbers: number[]): Promise<Collected> {
-  client.planRequests(mostRequestsForNumbers(numbers.length));
+  client.requireAllowance(leastRequestsForNumbers(numbers.length));
   const budget = createEvidenceBudget();
   const pullRequests = await mapWithLimit(numbers, PULL_REQUESTS_AT_ONCE, async (number) => {
     const facts = await readPullRequest(client, number);

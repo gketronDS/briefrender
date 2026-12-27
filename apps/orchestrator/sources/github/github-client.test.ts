@@ -116,23 +116,12 @@ test('stop ends the requests in flight and refuses later ones', async () => {
   assert.equal(github.requests.length, 1);
 });
 
-test('a collection that needs more requests than GitHub still allows is refused before they are sent', async () => {
+test('a collection that certainly needs more requests than GitHub still allows is refused before they are sent', async () => {
   const { client } = clientFor({ json: [], headers: { 'x-ratelimit-remaining': '58', 'x-ratelimit-reset': '1775052300' } }, { token: null });
-  client.planRequests(1); // Nothing is known before the first reply.
+  client.requireAllowance(1_000); // Nothing is known before the first reply.
   await client.get('/pulls');
-  client.planRequests(58);
-  assert.throws(() => client.planRequests(2), { code: 'allowance_too_small', message: /can need up to 60 requests, but GitHub allows only 58 more until 2026-04-01 14:05 UTC/ });
-});
-
-test('a request found to be needed later is counted with the ones still planned', async () => {
-  let remaining = 10;
-  const github = createFakeGitHub(() => ({ json: [], headers: { 'x-ratelimit-remaining': String((remaining -= 1)) } }));
-  const client = createGitHubClient({ repository: REPOSITORY, fetch: github.fetch, token: TOKEN });
-  await client.get('/pulls');
-  client.planRequests(8);
-  await client.get('/pulls'); // 7 still planned, 8 left.
-  client.planRequests(1);
-  assert.throws(() => client.planRequests(1), { code: 'allowance_too_small', message: /up to 9 requests, but GitHub allows only 8 more/ });
+  client.requireAllowance(58);
+  assert.throws(() => client.requireAllowance(60), { code: 'allowance_too_small', message: /needs at least 60 more requests, but GitHub allows only 58 until 2026-04-01 14:05 UTC/ });
 });
 
 // The next three use the limits the command really runs with.

@@ -79,10 +79,6 @@ async function readAllPages<Listed>(
     if (expectedCount > MAX_CHECK_RUNS) {
       throw tooManyChecks(commit, MAX_CHECK_RUNS);
     }
-    if (page === 1 && expectedCount > CHECKS_PER_PAGE) {
-      // Only now is it known that this commit needs more requests than were planned for it.
-      client.planRequests(Math.ceil(expectedCount / CHECKS_PER_PAGE) - 1);
-    }
     const countBefore = found.size;
     for (const [key, item] of listed) {
       found.set(key, item);

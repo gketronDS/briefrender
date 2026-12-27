@@ -17,7 +17,7 @@ It writes `repository-evidence.json` into the folder (creating the folder if nee
 ## Which pull requests
 
 - `--since` and `--until` are days in UTC, and both are inside the window. Either can be left out. A merged pull request is placed by the time it was merged, one closed without merging by the time it was closed, and an open one by its latest update.
-- With no dates, it takes the 30 most recently updated pull requests. Without a token it takes the newest 11 (9 with `--sizes`), because more might not fit in the requests GitHub allows, and prints `No token: reading the newest 11`.
+- With no dates, it takes the 30 most recently updated pull requests. Without a token it takes the newest 8 (7 with `--sizes`), because more might not fit in the requests GitHub allows, and prints `No token: reading the newest 8`.
 - `--pulls 12,15` reads exactly those numbers instead. It cannot be combined with dates.
 - `--sizes` adds the changed files and the added and deleted lines. Pull requests named with `--pulls` always have them.
 
@@ -91,11 +91,12 @@ GitHub allows 60 requests an hour without a token. A run makes:
 - 1 request for the repository;
 - 1 for each page of 100 pull requests it looks through, and 1 more to find the end of the list (none of these with `--pulls`);
 - 4 for a merged pull request's checks (2 if the merge made no commit of its own, or GitHub names none), and 2 for any other's;
-- 1 more for one merged into a branch other than the default one, so at most 5 each;
-- 1 more for each pull request with `--sizes` or `--pulls`, so at most 6 each;
-- 1 more for every further 100 checks of one kind at a commit, and 1 more for a commit where GitHub Actions ran a check of the same name more than once. Only these cannot be counted beforehand.
+- 1 more for each commit where GitHub Actions ran a check of the same name more than once;
+- 1 more for one merged into a branch other than the default one, so at most 7 each;
+- 1 more for each pull request with `--sizes` or `--pulls`, so at most 8 each;
+- 1 more for every further 100 checks of one kind at a commit.
 
-Before it starts on the pull requests, the command compares the most they can need with what GitHub says is left, and stops with one sentence if that is too much. When a commit turns out to need more, it compares again, so it stops as soon as it is known that the rest will not fit. Without a token and with a full allowance, up to 9 numbers with `--pulls` always pass. The newest 30 need a token.
+Before it starts on the pull requests, the command compares the least they can need with what GitHub says is left, and stops with one sentence if even that does not fit. It is not stopped for requests it may not need. With a full allowance, up to 7 numbers with `--pulls` fit without a token, unless a commit has more than 100 checks of one kind. The newest 30 need a token.
 
 ## Limits
 
