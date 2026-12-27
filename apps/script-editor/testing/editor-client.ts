@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { request as httpRequest } from 'node:http';
 import type { TestContext } from 'node:test';
+import type { CliIo } from '../../cli/src/cli.ts';
 import type { OutcomeTracking } from '../../cli/src/outcome-recording.ts';
 import type { VoiceTools } from '../../cli/src/voice-command.ts';
 import type { VoiceEnvironment } from '../../cli/src/voice-elevenlabs.ts';
@@ -37,6 +38,8 @@ export interface EditorOptions {
   tools?: VoiceTools;
   hasSay?: boolean;
   tracking?: OutcomeTracking;
+  // Takes the place of the terminal that `terminal()` reads.
+  terminal?: CliIo;
 }
 
 export async function openEditor(t: TestContext, folder: string, options: EditorOptions = {}): Promise<EditorClient> {
@@ -49,7 +52,7 @@ export async function openEditor(t: TestContext, folder: string, options: Editor
     tools: options.tools,
     tracking: options.tracking,
     hasSay: options.hasSay ?? false,
-    terminal: { stdout: stream, stderr: stream },
+    terminal: options.terminal ?? { stdout: stream, stderr: stream },
   });
   assert.equal(started.status, 'listening', JSON.stringify(started));
   const { server } = started as Extract<typeof started, { status: 'listening' }>;

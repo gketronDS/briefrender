@@ -47,13 +47,26 @@ function onInterrupt(listener: (signal: InterruptSignal) => void): () => void {
 // GITHUB_TOKEN or GH_TOKEN.
 const io = { stdout: process.stdout, stderr: process.stderr };
 const planEnvironment: PlanEnvironment = { env: process.env, fetch: globalThis.fetch, onInterrupt };
-const exitCode = await runCli(process.argv.slice(2), io, planEnvironment);
-process.exitCode = exitCode;
+process.exitCode = await runCommand();
 
 const command = process.argv[2];
 
 const whatMayBeMissing = command === 'voice' ? 'the cost to be sent or saved, so it' : 'the counts to be sent or saved, so they';
 const STOPPED_SENDING = `Stopped waiting for ${whatMayBeMissing} may be missing from the trace. The command itself had finished.`;
+
+async function runCommand(): Promise<number> {
+  try {
+    return await runCli(process.argv.slice(2), io, planEnvironment);
+  } catch (error) {
+    // An error in this program. Node prints it and ends the process, so what was recorded, such as
+    // the cost of a voice run, is sent first.
+    const problem = await flushTracing();
+    if (problem !== null) {
+      process.stderr.write(`${problem}\n`);
+    }
+    throw error;
+  }
+}
 
 // Like flushTracing, but the next signal ends the wait. The process then ends below with the
 // command's own exit code.

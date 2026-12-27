@@ -8,7 +8,7 @@ import type { VoiceRequestFacts, VoiceRunFacts } from '../../orchestrator/gatewa
 import type { CliIo } from './cli.ts';
 import { readDraft } from './draft-record.ts';
 import type { DraftRecord } from './draft-record.ts';
-import { decideOutcomeTracing, recordAfterWork } from './outcome-recording.ts';
+import { decideOutcomeTracing, noteCodeVersion, recordAfterWork } from './outcome-recording.ts';
 import type { OutcomeTracing, OutcomeTracking } from './outcome-recording.ts';
 import { traceSessionId } from './trace-session.ts';
 import type { PaidVoiceRun } from './voice-elevenlabs.ts';
@@ -23,6 +23,7 @@ export interface VoiceRecording {
 // about to be spoken; a plan run may write another one meanwhile.
 export async function prepareVoiceRecording(folder: string, tracking: OutcomeTracking | undefined): Promise<VoiceRecording> {
   const tracing = await decideOutcomeTracing(tracking);
+  noteCodeVersion(tracing.decision);
   const draft = isRecorded(tracing.decision) ? await readDraft(folder) : null;
   return { folder, tracing, draft };
 }

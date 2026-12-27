@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import type { RequestListener } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -236,8 +236,9 @@ test('a request that never left is not counted, and one without a dealt-with ans
 // Loaded before main.ts. Its fetch answers like the fake above, `delayMs` after it was asked.
 const mp3Path = join(scratch, 'tone.mp3');
 await writeFile(mp3Path, mp3);
-async function fakeFetchModule(delayMs: number): Promise<string> {
-  const path = join(scratch, `fake-fetch-${delayMs}.ts`);
+// With `crashAfterwards`, the first line about the cost fails as an error in the program would.
+async function fakeFetchModule(delayMs: number, crashAfterwards: boolean): Promise<string> {
+  const path = join(scratch, `fake-fetch-${delayMs}-${crashAfterwards}.ts`);
   const fakeModule = new URL('../../media-executor/src/testing/fake-elevenlabs.ts', import.meta.url).href;
   await writeFile(path, `
     import { readFileSync } from 'node:fs';
@@ -248,12 +249,17 @@ async function fakeFetchModule(delayMs: number): Promise<string> {
       await new Promise((resolve) => setTimeout(resolve, ${delayMs}));
       return new Response(JSON.stringify(speechReply(text, mp3, 2)));
     }).fetch;
+    const write = process.stdout.write;
+    process.stdout.write = function (text, ...others) {
+      if (${crashAfterwards} && String(text).startsWith('Cost at')) throw new TypeError('made up');
+      return write.call(process.stdout, text, ...others);
+    };
   `);
   return path;
 }
 
-async function startProgram(t: TestContext, argv: string[], env: Record<string, string>, { delayMs = 0, refuseLibraries = false } = {}) {
-  const imports = ['--import', await fakeFetchModule(delayMs), ...(refuseLibraries ? ['--import', REFUSE_LANGFUSE] : [])];
+async function startProgram(t: TestContext, argv: string[], env: Record<string, string>, { delayMs = 0, refuseLibraries = false, crashAfterwards = false } = {}) {
+  const imports = ['--import', await fakeFetchModule(delayMs, crashAfterwards), ...(refuseLibraries ? ['--import', REFUSE_LANGFUSE] : [])];
   const child = spawn(process.execPath, [...imports, MAIN, ...argv], { env: { PATH: process.env.PATH, ELEVENLABS_API_KEY: FAKE_KEY, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
   t.after(() => child.kill('SIGKILL'));
   const printed = { stdout: '', stderr: '' };
@@ -333,6 +339,46 @@ test('after Ctrl-C during the paid run, what was sent is still recorded, and the
   const spans = JSON.parse(received).resourceSpans.flatMap((resource: any) => resource.scopeSpans).flatMap((scope: any) => scope.spans);
   assert.deepEqual(spans.map((span: any) => span.name).sort(), ['briefrender.voice', 'briefrender.voice_request']);
   assert.ok(received.includes('interrupted'));
+});
+
+// The attributes of every saved span, by name.
+async function savedSpans(store: string): Promise<{ name: string; attributes: Map<string, any> }[]> {
+  const spans: { name: string; attributes: Map<string, any> }[] = [];
+  for (const file of await readdir(store)) {
+    const { resourceSpans } = JSON.parse(await readFile(join(store, file), 'utf8'));
+    for (const span of resourceSpans.flatMap((resource: any) => resource.scopeSpans).flatMap((scope: any) => scope.spans)) {
+      spans.push({ name: span.name, attributes: new Map(span.attributes.map(({ key, value }: any) => [key, value.stringValue])) });
+    }
+  }
+  return spans;
+}
+
+test('an unexpected error after the requests does not lose the cost', { timeout: 60_000 }, async (t) => {
+  const folder = await freshJob({ drafted: true });
+  const store = join(scratch, 'store-crash');
+  const program = await startProgram(t, voiceArgv(folder, '--confirm-cost', await digestFor(folder)), { HOME, BRIEFRENDER_TRACE_STORE: store }, { crashAfterwards: true });
+  const { exitCode, stderr } = await program.ended();
+  assert.equal(exitCode, 1);
+  assert.match(stderr, /TypeError: made up/);
+  const names = (await savedSpans(store)).map((span) => span.name);
+  assert.deepEqual(names.sort(), ['briefrender.voice', 'briefrender.voice_request', 'briefrender.voice_request']);
+});
+
+test('the version of the code is the one from before the requests', { timeout: 60_000 }, async (t) => {
+  const folder = await freshJob({ drafted: true });
+  const store = join(scratch, 'store-version');
+  const programs = join(scratch, 'programs');
+  await mkdir(programs);
+  // Names another commit once the run has written its first file.
+  const [before, afterwards] = ['a'.repeat(40), 'b'.repeat(40)];
+  const git = `#!/bin/sh\nif [ -e '${join(folder, 'voice-cost.json')}' ]; then echo '# branch.oid ${afterwards}'; else echo '# branch.oid ${before}'; fi\n`;
+  await writeFile(join(programs, 'git'), git, { mode: 0o755 });
+  const env = { HOME, BRIEFRENDER_TRACE_STORE: store, PATH: `${programs}:${process.env.PATH}` };
+  const program = await startProgram(t, voiceArgv(folder, '--confirm-cost', await digestFor(folder)), env);
+  const { exitCode, stderr } = await program.ended();
+  assert.equal(exitCode, 0, stderr);
+  const versions = (await savedSpans(store)).map((span) => span.attributes.get('langfuse.version'));
+  assert.deepEqual(versions, [before, before, before]);
 });
 
 test('a reply that never came is recorded as uncertain', async () => {

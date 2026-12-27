@@ -334,6 +334,24 @@ test('a run that Ctrl-C ends together with the editor is still recorded', async 
   assert.deepEqual(traceExporter.getFinishedSpans().map((span) => span.name).sort(), ['briefrender.voice', 'briefrender.voice_request']);
 });
 
+test('a run that ends in an unexpected error is still recorded', async (t) => {
+  const traceExporter = new MemoryTraceExporter();
+  const service = fakeElevenLabs(goodReply);
+  const terminal = {
+    stdout: {
+      write: (text: string) => {
+        if (text.startsWith('Cost at')) throw new TypeError('made up');
+      },
+    },
+    stderr: { write: () => {} },
+  };
+  const editor = await openEditor(t, await freshJob(), { voice: { elevenLabsApiKey: FAKE_KEY, fetch: service.fetch }, tracking: { env: TRACKED, traceExporter }, terminal });
+  assert.equal((await sendPaid(editor)).succeeded, false);
+  await editor.server.close('SIGTERM');
+  const names = traceExporter.getFinishedSpans().map((span) => span.name);
+  assert.deepEqual(names.sort(), ['briefrender.voice', 'briefrender.voice_request', 'briefrender.voice_request']);
+});
+
 test('a preview, a free voice, a check and a save are not recorded', async (t) => {
   const traceExporter = new MemoryTraceExporter();
   const editor = await openEditor(t, await freshJob(), { voice: { elevenLabsApiKey: FAKE_KEY }, tracking: { env: TRACKED, traceExporter } });

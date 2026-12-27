@@ -403,6 +403,21 @@ for (const [command, exitCode, argvFor] of COMMANDS) {
   });
 }
 
+test('render: the version of the code is the one from before the video was made', async () => {
+  const folder = await draftedMarkerJob();
+  const store = newFolder();
+  const programs = newFolder();
+  await mkdir(programs);
+  const [before, afterwards] = ['a'.repeat(40), 'b'.repeat(40)];
+  const git = `#!/bin/sh\nif [ -e '${join(folder, 'video.mp4')}' ]; then echo '# branch.oid ${afterwards}'; else echo '# branch.oid ${before}'; fi\n`;
+  await writeFile(join(programs, 'git'), git, { mode: 0o755 });
+  const result = await runMain(render720(folder), { HOME, BRIEFRENDER_TRACE_STORE: store, PATH: `${programs}:${process.env.PATH}` });
+  assert.equal(result.exitCode, 0, result.stderr);
+  const [file = ''] = await readdir(store);
+  const saved = await readFile(join(store, file), 'utf8');
+  assert.ok(saved.includes(before) && !saved.includes(afterwards));
+});
+
 test('a draft counts as edited when an edit was saved or its words changed, and only then has a share', async () => {
   const plan = await readPlan(markerJob);
   const draftedAt = new Date('2026-01-01T00:00:00Z');

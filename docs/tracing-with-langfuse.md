@@ -45,7 +45,7 @@ On every record of a run: the environment, `stand-in` or `paid`, and a session i
 
 Each record also names the program (`briefrender`) and the tracing libraries with their versions.
 
-Langfuse's `version` field says which version of Briefrender's code ran: the git commit, with `-changed` after it when tracked files differed from that commit. It is missing where git or its data is not there, as in a zip download or a Docker image. Branch, tag, folder and user names are not recorded.
+Langfuse's `version` field says which version of Briefrender's code ran: the git commit, with `-changed` after it when tracked files differed from that commit. It is missing where git or its data is not there, as in a zip download or a Docker image. `check`, `render` and a paid voice run look it up before their work begins. Branch, tag, folder and user names are not recorded.
 
 A reply from the cache is shown with the tokens it used when it was first fetched, and a cost of 0. `--preview` sends nothing and is not recorded.
 

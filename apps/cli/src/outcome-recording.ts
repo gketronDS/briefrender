@@ -9,6 +9,7 @@ import { printableSentence } from '../../../packages/contracts/src/printable-tex
 import type { VideoPlan } from '../../../packages/contracts/src/video-plan.ts';
 import { compareWithDraft } from '../../orchestrator/director/draft-comparison.ts';
 import { splitSentences } from '../../orchestrator/director/python-text.ts';
+import { codeVersion } from '../../orchestrator/gateway/code-version.ts';
 import { OPT_OUT_HINT, findStoreRefusal, isRecorded, readTracingSettings, startTracing } from '../../orchestrator/gateway/langfuse-setup.ts';
 import type { TracingDecision, TracingRefusal } from '../../orchestrator/gateway/langfuse-setup.ts';
 import { COMMAND_OF_OUTCOME } from '../../orchestrator/gateway/outcome-facts.ts';
@@ -55,7 +56,19 @@ export async function decideOutcomeTracing(tracking: OutcomeTracking | undefined
 // not written by a recorded run.
 export async function readDraftToRecord(folder: string, { decision }: OutcomeTracing): Promise<DraftRecord | null> {
   const isSilent = decision.kind === 'off' || decision.kind === 'not-set-up';
-  return isSilent ? null : readDraft(folder);
+  const draft = isSilent ? null : await readDraft(folder);
+  if (draft !== null) {
+    noteCodeVersion(decision);
+  }
+  return draft;
+}
+
+// Called before a command's own work, which may take minutes: the files may change meanwhile, but
+// not the code that runs. startTracing gets the same answer later. Not waited for.
+export function noteCodeVersion(decision: TracingDecision): void {
+  if (isRecorded(decision)) {
+    void codeVersion();
+  }
 }
 
 export async function recordCheck(io: CliIo, tracing: OutcomeTracing, draft: DraftRecord | null, checked: CheckedPlan): Promise<void> {

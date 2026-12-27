@@ -109,7 +109,7 @@ function readyRun(context: VoiceContext, options: string[]): ReadyRun {
 }
 
 // The command line does this at its end, but the editor may stay open for days.
-async function sendTrace(terminal: CliIo): Promise<void> {
+export async function sendTrace(terminal: CliIo): Promise<void> {
   const problem = await flushTracing();
   if (problem !== null) {
     terminal.stderr.write(`${problem}\n`);

@@ -119,17 +119,17 @@ async function runPaidDriver(args: VoiceArguments, plan: VideoPlan, io: CliIo, o
   // One at most.
   const paidRuns: PaidVoiceRun[] = [];
   const environment = { ...(options.environment ?? NO_NETWORK), onPaidRun: (run: PaidVoiceRun) => void paidRuns.push(run) };
-  let exitCode: number;
   try {
-    exitCode = await runElevenLabsVoice(speech, plan, environment, io, options.tools?.ffprobe);
+    return await runElevenLabsVoice(speech, plan, environment, io, options.tools?.ffprobe);
   } catch (error) {
-    exitCode = cannotWrite(io, args.folder, error);
+    return cannotWrite(io, args.folder, error);
+  } finally {
+    // Also after an unexpected error, which cannotWrite throws again: the money is spent.
+    const [paidRun] = paidRuns;
+    if (recording !== null && paidRun !== undefined) {
+      await recordPaidVoice(io, recording, paidRun);
+    }
   }
-  const [paidRun] = paidRuns;
-  if (recording !== null && paidRun !== undefined) {
-    await recordPaidVoice(io, recording, paidRun);
-  }
-  return exitCode;
 }
 
 export interface VoiceCommandOptions {

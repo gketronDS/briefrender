@@ -23,7 +23,7 @@ import { findChangeProblem, findHostProblem, readJsonBody } from './request-guar
 import type { Refusal, ViewReply, VoiceRunView } from './script-types.ts';
 import { readScriptView } from './script-view.ts';
 import type { VoiceSetup } from './script-view.ts';
-import { prepareFreeVoice, preparePaidVoice, previewPaidVoice } from './voice-actions.ts';
+import { prepareFreeVoice, preparePaidVoice, previewPaidVoice, sendTrace } from './voice-actions.ts';
 import type { ReadyRun, VoiceContext } from './voice-actions.ts';
 
 export interface ScriptServerOptions {
@@ -177,6 +177,8 @@ export async function startScriptServer(options: ScriptServerOptions): Promise<S
       },
       (error: unknown) => {
         reportCrash(error);
+        // What was paid before the error is recorded all the same.
+        tracesSent = Promise.all([tracesSent, sendTrace(options.terminal)]);
         latestVoiceRun = { state: 'finished', succeeded: false, lines: ['The voice run stopped because of an error in this program; the terminal shows it. voice-cost.json lists what was sent.'] };
         return 1;
       },
