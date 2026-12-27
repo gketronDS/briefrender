@@ -31,6 +31,8 @@ export interface ProjectRefusal {
   // shows what changed. Every place is listed here; the sentence names only the first few.
   newest?: { number: number; id: string };
   changedPaths?: string[];
+  // With 'edit_refused': one sentence for each problem, when the rules of editing found any.
+  reasons?: string[];
 }
 
 // One sentence for an unknown id, a malformed id and another workspace's project, so the answer
@@ -57,6 +59,12 @@ export function staleVersion(newest: { number: number; id: string }, changedPath
   const shownChanges = hiddenCount > 0 ? `${shownPaths} and ${hiddenCount} more` : shownPaths;
   const message = `Not saved: the project is now at version ${newest.number} (changed: ${shownChanges}), and your copy started from version ${startedFrom}.`;
   return { code: 'stale_version', message, newest, changedPaths };
+}
+
+export function editRefused(reasons: string[]): ProjectRefusal {
+  const hiddenCount = reasons.length - 1;
+  const more = hiddenCount > 0 ? ` There ${hiddenCount === 1 ? 'is 1 more problem' : `are ${hiddenCount} more problems`}.` : '';
+  return { code: 'edit_refused', message: `The edit was refused: ${reasons[0] ?? 'no reason was given.'}${more}`, reasons };
 }
 
 // What JSON.stringify leaves as it is but nobody can see, or what reorders the text around it:

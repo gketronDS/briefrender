@@ -63,7 +63,17 @@ export function prepareNextPlan(saved: Pick<PreparedVersion, 'deckText' | 'deckS
   return refusingWith(() => ({ deckText, deckSha256, deckId, ...preparePlan(planJson, deckId), files: [] }));
 }
 
-function refusingWith(work: () => PreparedVersion): PrepareResult {
+// The JSON text that is kept with an edited version: the edits as they came, and the one option
+// that also decides their result.
+export function prepareEditRequest(edits: unknown, reassemble: boolean): { status: 'ready'; text: string } | { status: 'refused'; refusal: ProjectRefusal } {
+  const result = refusingWith(() => {
+    readDocument('The edit', edits, (json) => json); // Only for its checks: the rules of editing read it.
+    return boundedText('The edit', { edits, reassemble });
+  });
+  return result.status === 'refused' ? result : { status: 'ready', text: result.prepared };
+}
+
+function refusingWith<T>(work: () => T): { status: 'ready'; prepared: T } | { status: 'refused'; refusal: ProjectRefusal } {
   try {
     return { status: 'ready', prepared: work() };
   } catch (error) {
