@@ -1,7 +1,7 @@
 // Runs the render command in-process on a marker job folder, always at 720p to stay quick.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { cp, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { appendFile, cp, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -177,6 +177,25 @@ test('a refused rerun removes nothing', async () => {
   assert.equal(refused.exitCode, 1);
   assert.ok(refused.stderr.startsWith('Cannot render: 1 problem(s) found. Nothing was written.\n'), refused.stderr);
   assert.deepStrictEqual((await readdir(folder)).sort(), before);
+});
+
+// The old video could not be made again from the changed picture, so it must survive the refusal.
+test('a rerun with a changed picture is refused and keeps the earlier render', async () => {
+  const folder = await freshJob();
+  const first = await render([folder, '--size', '720p']);
+  assert.equal(first.exitCode, 0, first.stderr);
+  const before = (await readdir(folder)).sort();
+  const oldManifest = await readFile(join(folder, 'manifest.json'), 'utf8');
+  await appendFile(join(folder, MARKER_PICTURE_4X3), 'x');
+  const refused = await render([folder, '--size', '720p', '--watermark', 'Second try']);
+  assert.equal(refused.exitCode, 1);
+  assert.equal(
+    refused.stderr,
+    'Cannot render: 1 problem(s) found. Nothing was written.\n' +
+      `  The picture ${MARKER_PICTURE_4X3} for scene scn_02 is not the one deck.json names (its sha256 is different); run decompose again.\n`,
+  );
+  assert.deepStrictEqual((await readdir(folder)).sort(), before);
+  assert.equal(await readFile(join(folder, 'manifest.json'), 'utf8'), oldManifest);
 });
 
 test('a folder named video.mp4 in the way ends in one plain line, not a stack trace', async () => {

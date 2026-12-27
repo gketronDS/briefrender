@@ -19,7 +19,7 @@ import { DEFAULT_ENCODER_SETTINGS, OUTPUT_SIZES } from '../../../packages/render
 import type { OutputSizeName } from '../../../packages/render/src/ffmpeg/run-plan.ts';
 import { CAPTION_FONT_PATH, loadCaptionFontMetrics } from '../../../packages/render/src/font-metrics.ts';
 import { toSrt, toWebVtt } from '../../../packages/render/src/sidecars.ts';
-import { exportVideo } from '../../media-executor/src/ffmpeg-export.ts';
+import { exportVideo, findPictureProblem } from '../../media-executor/src/ffmpeg-export.ts';
 import type { ExportResult } from '../../media-executor/src/ffmpeg-export.ts';
 import type { FfmpegTools } from '../../media-executor/src/ffmpeg-tools.ts';
 import { findJobPicture } from '../../media-executor/src/job-picture.ts';
@@ -332,6 +332,13 @@ export async function runRenderCommand(argv: string[], io: CliIo, options: Rende
   const compiled = compileManifest({ deck, plan, pictureSizes: pictures.sizes, metrics, options: { burnedCaptions: args.burnedCaptions, watermarkText: args.watermarkText } });
   if (compiled.status === 'refused') {
     writeRefusal(io, compiled.issues.map((issue) => issue.message));
+    return EXIT_FAILED;
+  }
+  // Checked before anything is removed: the earlier video could not be made again from a picture
+  // that has changed.
+  const pictureProblem = await findPictureProblem(folder, compiled.manifest);
+  if (pictureProblem !== null) {
+    writeRefusal(io, [printable(pictureProblem)]);
     return EXIT_FAILED;
   }
 

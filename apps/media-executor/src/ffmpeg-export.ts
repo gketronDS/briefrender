@@ -98,9 +98,14 @@ async function sha256OfFile(path: string): Promise<string> {
   return hash.digest('hex');
 }
 
+interface PictureProblem {
+  code: 'picture_missing' | 'picture_outside_job_folder' | 'picture_changed';
+  sentence: string;
+}
+
 // Each scene's picture by its real path, which must be a file inside the job folder and hold
 // exactly the bytes the manifest pins. FFmpeg is then given the real paths checked here.
-async function resolvePictures(jobFolder: string, manifest: RenderManifest): Promise<{ paths: string[] } | ExportFailure> {
+async function resolvePictures(jobFolder: string, manifest: RenderManifest): Promise<{ paths: string[] } | { problem: PictureProblem }> {
   const paths: string[] = [];
   // Scenes often share a picture; each file is read once.
   const sha256ByPath = new Map<string, string>();
@@ -108,19 +113,36 @@ async function resolvePictures(jobFolder: string, manifest: RenderManifest): Pro
     const named = `The picture ${scene.picture.path} for scene ${scene.id}`;
     const found = await findJobPicture(jobFolder, scene.picture.path);
     if (found.status === 'missing') {
-      return exportFailure('picture_missing', `${named} is missing from the job folder.`);
+      return { problem: { code: 'picture_missing', sentence: `${named} is missing from the job folder.` } };
     }
     if (found.status === 'outside') {
-      return exportFailure('picture_outside_job_folder', `${named} leads outside the job folder; refusing to read it.`);
+      return { problem: { code: 'picture_outside_job_folder', sentence: `${named} leads outside the job folder; refusing to read it.` } };
     }
     const sha256 = sha256ByPath.get(found.realPath) ?? (await sha256OfFile(found.realPath));
     sha256ByPath.set(found.realPath, sha256);
     if (sha256 !== scene.picture.sha256) {
-      return exportFailure('picture_changed', `${named} is not the one deck.json names (its sha256 is different); run decompose again.`);
+      const sentence = `${named} is not the one deck.json names (its sha256 is different); run decompose again.`;
+      return { problem: { code: 'picture_changed', sentence } };
     }
     paths.push(found.realPath);
   }
   return { paths };
+}
+
+// The sentence that says which picture cannot be used, or null when all can. The render command
+// asks this before it removes an earlier video. The export checks again, because a picture can
+// change between the two.
+export async function findPictureProblem(jobFolder: string, manifest: RenderManifest): Promise<string | null> {
+  try {
+    const pictures = await resolvePictures(jobFolder, manifest);
+    return 'problem' in pictures ? pictures.problem.sentence : null;
+  } catch (error) {
+    const problem = asFileSystemError(error);
+    if (problem === null) {
+      throw error;
+    }
+    return `The pictures in the job folder could not be read (${problem.code}).`;
+  }
 }
 
 // The first way the file differs from what the manifest asks for, or null when it matches.
@@ -286,8 +308,8 @@ async function checkAndExport(request: ExportRequest, options: ExportOptions): P
     return fontProblem;
   }
   const pictures = await resolvePictures(request.jobFolder, request.manifest);
-  if ('status' in pictures) {
-    return pictures;
+  if ('problem' in pictures) {
+    return exportFailure(pictures.problem.code, pictures.problem.sentence);
   }
 
   let workDir: string;
