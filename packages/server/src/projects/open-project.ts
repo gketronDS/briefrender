@@ -1,5 +1,5 @@
-// Opens a saved project: its texts, and where each file of its deck is stored. The caller copies
-// the files with ObjectStore.getFile, which checks every hash.
+// Opens a saved project: its texts, and where each file of its deck and voice is stored. The
+// caller copies the files with ObjectStore.getFile, which checks every hash.
 import type { SqlRunner } from '../db/database.ts';
 import type { Principal, StoredObject } from '../ports.ts';
 import type { ProjectServices } from './project-services.ts';
@@ -7,6 +7,19 @@ import type { ProjectRefusal } from './refusals.ts';
 import { readSavedVersion } from './saved-version.ts';
 import { normalizedId } from './version-ref.ts';
 import type { VersionRef } from './version-ref.ts';
+
+export interface OpenedFile {
+  path: string;
+  object: StoredObject;
+}
+
+export interface OpenedVoice {
+  // What a later recordVoiceTrack says it replaces.
+  number: number;
+  // voice.json, byte for byte. Scenes whose text changed since are still in it.
+  voiceText: string;
+  files: OpenedFile[];
+}
 
 export interface OpenedProject {
   name: string;
@@ -16,12 +29,14 @@ export interface OpenedProject {
   hasOriginal: boolean;
   deckText: string;
   planText: string | null;
-  files: { path: string; object: StoredObject }[];
+  files: OpenedFile[];
+  // The project's newest voice track, whichever version is opened; null when there is none.
+  voice: OpenedVoice | null;
 }
 
 export type OpenResult = { status: 'opened'; project: OpenedProject } | { status: 'refused'; refusal: ProjectRefusal };
 
-interface DeckFileRow {
+interface FileRow {
   path: string;
   key: string;
   sha256: string;
@@ -42,13 +57,14 @@ export function openProject(services: ProjectServices, principal: Principal, inp
     }
     const { projectName, headVersion, hasOriginal, number, id, deckText, deckSha256, planText } = result.found;
     const files = await readDeckFiles(sql, principal, projectId, deckSha256);
+    const voice = await readNewestVoice(sql, principal, projectId);
     const version: VersionRef = { projectId, versionNumber: number, versionId: id };
-    return { status: 'opened', project: { name: projectName, version, headVersion, hasOriginal, deckText, planText, files } };
+    return { status: 'opened', project: { name: projectName, version, headVersion, hasOriginal, deckText, planText, files, voice } };
   });
 }
 
-async function readDeckFiles(sql: SqlRunner, principal: Principal, projectId: string, deckSha256: string): Promise<OpenedProject['files']> {
-  const rows = await sql.query<DeckFileRow>(
+async function readDeckFiles(sql: SqlRunner, principal: Principal, projectId: string, deckSha256: string): Promise<OpenedFile[]> {
+  const rows = await sql.query<FileRow>(
     `SELECT file.path, object.object_key AS key, object.sha256, object.size_bytes, object.media_type
      FROM deck_files AS file
      JOIN objects AS object ON object.workspace_id = file.workspace_id AND object.sha256 = file.object_sha256
@@ -56,6 +72,29 @@ async function readDeckFiles(sql: SqlRunner, principal: Principal, projectId: st
      ORDER BY file.path`,
     [principal.workspaceId, projectId, deckSha256],
   );
-  return rows.map(({ path, key, sha256, size_bytes: sizeBytes, media_type: mediaType }) => (
-    { path, object: { key, sha256, sizeBytes: Number(sizeBytes), mediaType } }));
+  return rows.map(openedFile);
+}
+
+async function readNewestVoice(sql: SqlRunner, principal: Principal, projectId: string): Promise<OpenedVoice | null> {
+  const [track] = await sql.query<{ number: number; voiceText: string }>(
+    `SELECT number, body::text AS "voiceText" FROM voice_tracks
+     WHERE workspace_id = $1 AND project_id = $2 ORDER BY number DESC LIMIT 1`,
+    [principal.workspaceId, projectId],
+  );
+  if (track === undefined) {
+    return null;
+  }
+  const rows = await sql.query<FileRow>(
+    `SELECT file.path, object.object_key AS key, object.sha256, object.size_bytes, object.media_type
+     FROM voice_files AS file
+     JOIN objects AS object ON object.workspace_id = file.workspace_id AND object.sha256 = file.object_sha256
+     WHERE file.workspace_id = $1 AND file.project_id = $2 AND file.voice_number = $3
+     ORDER BY file.path`,
+    [principal.workspaceId, projectId, track.number],
+  );
+  return { ...track, files: rows.map(openedFile) };
+}
+
+function openedFile({ path, key, sha256, size_bytes: sizeBytes, media_type: mediaType }: FileRow): OpenedFile {
+  return { path, object: { key, sha256, sizeBytes: Number(sizeBytes), mediaType } };
 }
