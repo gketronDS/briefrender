@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { lstat, opendir, realpath, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { printableSentence } from '../../../packages/contracts/src/printable-text.ts';
-import { isSafeRelativePath } from '../../../packages/render/src/compile-manifest.ts';
+import { isSafeRelativePath } from '../../../packages/contracts/src/safe-path.ts';
 import { readDeckFile } from '../../cli/src/edit-files.ts';
 import { fileSystemError } from '../../cli/src/plan-files.ts';
 import { resolveJobFile } from '../../media-executor/src/job-files.ts';
