@@ -35,6 +35,14 @@ test('a source is shown as text, with its address as a link', () => {
   ]);
 });
 
+test('a counted source names its record and its states in words', () => {
+  const lines = describeFactSource({ kind: 'delivery_count', repository: 'a/b', collected_at: '2026-12-24T07:12:00Z', states: ['merged_elsewhere', 'dropped'], pull_requests: [3, 5] });
+  assert.deepEqual(lines, [
+    { label: 'Counted in', text: 'the record of a/b, collected 2026-12-24T07:12:00Z', href: null },
+    { label: 'Pull requests', text: '2: merged elsewhere, dropped', href: null },
+  ]);
+});
+
 const base: SceneCheck = { sceneId: 's', citesEvidence: true, sentencesAudited: 0, unsupportedClaims: 0, questions: [], isCompared: false };
 const question = { question: 'What is EMEA?', expected: '120', answered: '', correct: false, span_id: 'x', scene_id: 's' };
 const emptyReport = { passed: true, unsupported_claims: [], questions: [] };

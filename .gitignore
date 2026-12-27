@@ -12,3 +12,6 @@ node_modules/
 apps/web/demo/media/
 
 .scene-batches.sqlite*
+
+# The version that `npm run try` keeps here; see docs/try-on-your-mac.md.
+/trying/
