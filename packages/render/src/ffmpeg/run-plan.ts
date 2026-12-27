@@ -23,6 +23,8 @@ export interface EncoderSettings {
 // Chosen by measurement on a 2-core machine (see the pull request): the filters, not the
 // encoder, take most of the time, so a slower preset buys nothing; crf 20 keeps slide text
 // crisp when zoomed; `stillimage` suits pictures that do not change between frames.
+// It is kept for a video with a moving face: there it gave the same file size as `film` or no
+// tune, and a difference too small to see (SSIM 0.978 against 0.980).
 export const DEFAULT_ENCODER_SETTINGS: EncoderSettings = {
   encoder: 'libx264',
   preset: 'veryfast',

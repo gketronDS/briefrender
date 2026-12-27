@@ -75,7 +75,7 @@ When a scene was recorded with a camera, `render` can show the speaker in a corn
 
 `render` refuses a `presenter.json` that is broken or names a scene that is not in the plan, and a camera file that is missing, changed, or outside the folder. Choose the take again, or delete `presenter.json` to show no faces. With no `presenter.json`, the video is exactly what it was.
 
-COST
+Faces cost time and memory. A 60-second 1080p video of 6 scenes with a face in each took 52 s instead of 33 s on 4 cores, and FFmpeg used 0.8 GB instead of 0.6 GB. Each scene with a face adds about 30 MB, so 60 of them used 4.7 GB instead of 2.9 GB.
 
 ## When render refuses
 
