@@ -32,9 +32,12 @@ export interface VoiceRecorder {
   start(): void;
   pause(): void;
   resume(): void;
+  // Ends a recording that nobody wants.
+  discard(): void;
+  // Goes on for `tailMs`, unless it is paused, and then stops.
   // Also after the recorder has ended by itself: whatever was recorded until then. `isWhole` is false
   // when the browser never said that it was finished: the last second may then be missing.
-  stop(): Promise<{ recording: Recording; isWhole: boolean }>;
+  stop(tailMs: number): Promise<{ recording: Recording; isWhole: boolean }>;
 }
 
 // The first one that the browser can record is taken. The server knows all three.
@@ -183,12 +186,26 @@ export function makeVoiceRecorder(onLost: () => void): VoiceRecorder {
     running = started;
   }
 
-  async function stop(): Promise<{ recording: Recording; isWhole: boolean }> {
+  function discard(): void {
+    if (running === null) {
+      return;
+    }
+    running.isAskedToStop = true;
+    if (running.recorder.state !== 'inactive') {
+      running.recorder.stop();
+    }
+    running = null;
+  }
+
+  async function stop(tailMs: number): Promise<{ recording: Recording; isWhole: boolean }> {
     if (running === null) {
       throw new Error('nothing was recorded');
     }
     const { recorder, format, pieces, whenStopped } = running;
     running.isAskedToStop = true;
+    if (recorder.state === 'recording') {
+      await new Promise((resolve) => setTimeout(resolve, tailMs));
+    }
     if (recorder.state !== 'inactive') {
       recorder.stop();
     }
@@ -213,6 +230,7 @@ export function makeVoiceRecorder(onLost: () => void): VoiceRecorder {
         running.recorder.resume();
       }
     },
+    discard,
     stop,
   };
 }

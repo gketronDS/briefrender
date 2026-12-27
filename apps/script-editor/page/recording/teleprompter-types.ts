@@ -40,6 +40,10 @@ export interface TeleprompterListener {
 export interface TeleprompterGuard {
   // Before the countdown. The guard shows the reason itself.
   mayStart(scene: TeleprompterScene): boolean;
+  // A moment before the countdown is over; for a recorder that has to run already when the words
+  // begin to move. Either `begin` follows, or the phase 'ready' when the countdown was cancelled.
+  // When this gives false, the countdown is cancelled.
+  prepare(scene: TeleprompterScene): boolean;
   // The countdown is over. When this gives false, the words do not begin to move.
   begin(scene: TeleprompterScene): boolean;
   // Null: the run ends with the last word. A sentence: it is shown, and the run goes on until the

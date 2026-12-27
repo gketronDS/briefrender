@@ -2,8 +2,11 @@
 // every time is the browser's performance.now().
 
 // In milliseconds. The server takes from 0.3 to 120 seconds, and what a browser records differs a
-// little from what the clock here has counted.
-export const TAKE_LIMITS = { shortestMs: 500, longestMs: 118_000, warnFromMs: 100_000 };
+// little from what the clock here has counted. `shortestMs` counts from the first movement of the
+// words, the others from the beginning of the recording. `tailMs` is how long the recording goes on
+// after the end of a take: a person presses "Done" with the last syllable, and a wireless microphone
+// is a little late.
+export const TAKE_LIMITS = { shortestMs: 500, longestMs: 118_000, warnFromMs: 100_000, tailMs: 250 };
 
 export type TakeLimits = typeof TAKE_LIMITS;
 
@@ -31,9 +34,10 @@ export function makeTakeClock(): TakeClock {
   };
 }
 
-// Null while there is time enough.
-export function secondsLeft(recordedMs: number, limits: Pick<TakeLimits, 'longestMs' | 'warnFromMs'>): number | null {
-  return recordedMs < limits.warnFromMs ? null : Math.max(0, Math.ceil((limits.longestMs - recordedMs) / 1000));
+// Null while there is time enough. The tail counts as if it were recorded already.
+export function secondsLeft(recordedMs: number, limits: Pick<TakeLimits, 'longestMs' | 'warnFromMs' | 'tailMs'>): number | null {
+  const wholeMs = recordedMs + limits.tailMs;
+  return wholeMs < limits.warnFromMs ? null : Math.max(0, Math.ceil((limits.longestMs - wholeMs) / 1000));
 }
 
 // Of the highest point of the sound wave, from 0 to 1. A quiet room stays below it.

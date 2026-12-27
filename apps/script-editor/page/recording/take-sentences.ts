@@ -62,7 +62,7 @@ export function statusSentence({ microphone, take }: FlowState, phase: Phase, wh
     case 'failed':
       return microphone.problem;
     case 'on':
-      return whyNot ?? 'The microphone is on. The recording begins when the words begin to move.';
+      return whyNot ?? 'The microphone is on. The recording begins just before the words begin to move.';
   }
 }
 

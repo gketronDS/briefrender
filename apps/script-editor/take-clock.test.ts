@@ -11,8 +11,9 @@ test('the clock of a take leaves the pauses out, and the remaining time shows ne
   assert.equal(clock.ms(60_000), 2_000);
   clock.run(60_000);
   assert.equal(clock.ms(61_000), 3_000);
-  const limits = { longestMs: 118_000, warnFromMs: 100_000 };
-  assert.deepEqual([0, 99_999, 100_000, 117_001, 118_000, 119_000].map((ms) => secondsLeft(ms, limits)), [null, null, 18, 1, 0, 0]);
+  // The quarter of a second that is recorded after the end belongs to the time.
+  const limits = { longestMs: 118_000, warnFromMs: 100_000, tailMs: 250 };
+  assert.deepEqual([0, 99_749, 99_750, 116_751, 117_750, 119_000].map((ms) => secondsLeft(ms, limits)), [null, null, 18, 1, 0, 0]);
 });
 
 test('silence is said only when it lasts, and sound ends it', () => {
