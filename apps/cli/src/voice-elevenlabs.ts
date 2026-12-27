@@ -11,6 +11,7 @@ import type { PaidRunResult, SpeechCallRecord } from '../../media-executor/src/v
 import { previewSpeech } from '../../media-executor/src/voice/elevenlabs/preview.ts';
 import type { VoicePreview } from '../../media-executor/src/voice/elevenlabs/preview.ts';
 import { SPEECH_PRICES, speechCostUsd, speechModel } from '../../media-executor/src/voice/elevenlabs/prices.ts';
+import type { SpeechModel } from '../../media-executor/src/voice/elevenlabs/prices.ts';
 import { prepareClipFolder } from '../../media-executor/src/voice/elevenlabs/saved-clips.ts';
 import { createSpeechGuard } from '../../media-executor/src/voice/elevenlabs/spending-guard.ts';
 import { surveyVoice } from '../../media-executor/src/voice/elevenlabs/survey.ts';
@@ -23,6 +24,7 @@ import type { InterruptSignal, PlanEnvironment } from './plan-command.ts';
 import { fileSystemError } from './plan-files.ts';
 import { charactersWithOutcome, costHistoryIsLink, keepRecordOfKilledRun, VOICE_COST_FILE, writeVoiceCost } from './voice-cost.ts';
 import type { VoiceRunOutcome } from './voice-cost.ts';
+import { withVoiceLock } from './voice-lock.ts';
 import { printVoiceRefusal, printVoiceTrack } from './voice-output.ts';
 
 const EXIT_OK = 0;
@@ -195,14 +197,9 @@ async function runPaid(args: ElevenLabsArguments, survey: VoiceSurvey, preview: 
   return signal === null ? EXIT_FAILED : INTERRUPTED_EXIT_CODES[signal];
 }
 
-export async function runElevenLabsVoice(args: ElevenLabsArguments, plan: VideoPlan, environment: VoiceEnvironment, io: CliIo, ffprobe = 'ffprobe'): Promise<number> {
-  const price = speechModel(args.model);
-  if (price === null) {
-    const known = Object.keys(SPEECH_PRICES.models).join(', ');
-    io.stderr.write(`No price is known for the ElevenLabs model ${quoted(args.model)}, so it cannot be used. Use one of: ${known}.\n`);
-    return EXIT_FAILED;
-  }
-  const surveyed = await surveyVoice({ jobFolder: await realpath(args.folder), plan, voice: args.voice, model: args.model, ffprobe });
+// Surveys the folder, then previews or sends. Runs while holding the folder's lock.
+async function surveyAndRun(args: ElevenLabsArguments, plan: VideoPlan, price: SpeechModel, environment: VoiceEnvironment, io: CliIo, realJobFolder: string, ffprobe: string): Promise<number> {
+  const surveyed = await surveyVoice({ jobFolder: realJobFolder, plan, voice: args.voice, model: args.model, ffprobe });
   if ('issues' in surveyed) {
     printVoiceRefusal(io, surveyed.issues);
     io.stderr.write('Nothing was sent.\n');
@@ -228,4 +225,20 @@ export async function runElevenLabsVoice(args: ElevenLabsArguments, plan: VideoP
     io.stderr.write(`Cannot write to the job folder (${problem.code}), so the run was stopped. Check ${VOICE_COST_FILE} for what was sent.\n`);
     return EXIT_FAILED;
   }
+}
+
+export async function runElevenLabsVoice(args: ElevenLabsArguments, plan: VideoPlan, environment: VoiceEnvironment, io: CliIo, ffprobe = 'ffprobe'): Promise<number> {
+  const price = speechModel(args.model);
+  if (price === null) {
+    const known = Object.keys(SPEECH_PRICES.models).join(', ');
+    io.stderr.write(`No price is known for the ElevenLabs model ${quoted(args.model)}, so it cannot be used. Use one of: ${known}.\n`);
+    return EXIT_FAILED;
+  }
+  const realJobFolder = await realpath(args.folder);
+  const locked = await withVoiceLock(realJobFolder, () => surveyAndRun(args, plan, price, environment, io, realJobFolder, ffprobe));
+  if (!locked.ok) {
+    io.stderr.write(`${locked.message}\n`);
+    return EXIT_FAILED;
+  }
+  return locked.value;
 }

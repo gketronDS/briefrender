@@ -154,6 +154,17 @@ test('a confirmed run saves the clips, the cost and voice.json; the next run cos
   assert.equal(service.requests.length, 2);
 });
 
+test('of two confirmed runs at the same moment only one sends anything', async () => {
+  const folder = await freshJob();
+  const digest = await digestFor(folder);
+  const service = fakeElevenLabs(goodReply);
+  const both = await Promise.all([1, 2].map(() => voice(folder, service, ['--confirm-cost', digest])));
+  assert.deepStrictEqual(both.map((one) => one.exitCode).sort(), [0, 1]);
+  assert.match(both.find((one) => one.exitCode === 1)?.stderr ?? '', /^Another voice command \(process \d+\) is working in this folder\. Nothing was sent\./);
+  assert.equal(service.requests.length, 2);
+  assert.ok(!(await readdir(folder)).includes('voice.lock'));
+});
+
 test('changed words send only their own scene again', async () => {
   const folder = await freshJob();
   const service = fakeElevenLabs(goodReply);
