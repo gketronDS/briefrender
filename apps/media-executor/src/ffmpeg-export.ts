@@ -4,18 +4,20 @@
 // only when it passed; whatever happens, no partial file and no temporary folder are left.
 import { createHash, randomBytes } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { performance } from 'node:perf_hooks';
-import type { RenderManifest } from '../../../packages/contracts/src/render-manifest.ts';
+import type { AudioTrack, RenderManifest } from '../../../packages/contracts/src/render-manifest.ts';
 import { buildFfmpegInvocation, graphFileOptionFor } from '../../../packages/render/src/ffmpeg/filter-graph.ts';
 import type { GraphFileOption } from '../../../packages/render/src/ffmpeg/filter-graph.ts';
 import { inputPictures, lowerManifest } from '../../../packages/render/src/ffmpeg/lower.ts';
 import type { EncoderSettings } from '../../../packages/render/src/ffmpeg/run-plan.ts';
+import { printable } from '../../../packages/render/src/render-issues.ts';
 import { DRAWING_FONT_FOLDER } from '../../../packages/render/src/slide/drawing-fonts.ts';
-import { checkFfmpeg, DEFAULT_FFMPEG_TOOLS, exportFailure, ffmpegRunFailure, probeVideo } from './ffmpeg-tools.ts';
-import type { ExportFailure, FfmpegBuild, FfmpegTools, VideoProbe } from './ffmpeg-tools.ts';
+import { checkFfmpeg, DEFAULT_FFMPEG_TOOLS, exportFailure, ffmpegRunFailure, probeAudio, probeVideo } from './ffmpeg-tools.ts';
+import type { AudioProbe, ExportFailure, FfmpegBuild, FfmpegTools, VideoProbe } from './ffmpeg-tools.ts';
+import { resolveJobFile } from './job-files.ts';
 import { findJobPicture } from './job-picture.ts';
 import { runNativeProgram } from './native-program.ts';
 
@@ -38,7 +40,8 @@ export interface ExportOptions {
 
 export type ExportResult =
   // `encoder` is the request's, as used for this video, so the build record cannot drift from it.
-  | { status: 'exported'; videoPath: string; encoder: EncoderSettings; build: FfmpegBuild; probe: VideoProbe; fileSizeBytes: number; wallClockMs: number }
+  // `audioProbe` is there only for a video with an audio track.
+  | { status: 'exported'; videoPath: string; encoder: EncoderSettings; build: FfmpegBuild; probe: VideoProbe; audioProbe?: AudioProbe; fileSizeBytes: number; wallClockMs: number }
   | ExportFailure;
 
 // The time limit grows with the video: 60 s plus 2 s per second of video (a 300 s video with
@@ -145,6 +148,27 @@ async function resolvePictures(jobFolder: string, manifest: RenderManifest): Pro
   return { paths };
 }
 
+// The clips of the scenes that have audio, in scene order (the order the lowering uses).
+async function resolveClips(jobFolder: string, manifest: RenderManifest): Promise<{ paths: string[] } | ExportFailure> {
+  const realJobFolder = await realpath(jobFolder);
+  const paths: string[] = [];
+  for (const scene of manifest.scenes) {
+    if (scene.audio === undefined) {
+      continue;
+    }
+    const clipName = `The audio ${printable(scene.audio.path)} for scene ${printable(scene.id)}`;
+    const resolved = await resolveJobFile(realJobFolder, scene.audio.path);
+    if (resolved === 'missing') {
+      return exportFailure('audio_missing', `${clipName} is missing from the job folder.`);
+    }
+    if (resolved === 'outside') {
+      return exportFailure('audio_outside_job_folder', `${clipName} leads outside the job folder; refusing to read it.`);
+    }
+    paths.push(resolved.path);
+  }
+  return { paths };
+}
+
 // The sentence that says which picture cannot be used, or null when all can. The render command
 // asks this before it removes an earlier video. The export checks again, because a picture can
 // change between the two.
@@ -178,12 +202,31 @@ function describeMismatch(probe: VideoProbe, manifest: RenderManifest, size: { w
   return `The exported video has ${mismatch[0]}, where the manifest asks for ${mismatch[1]}, so it was not kept.`;
 }
 
+// The same for the audio stream, whose length must equal the video's within one frame.
+function describeAudioMismatch(probe: AudioProbe, track: AudioTrack, totalFrames: number): string | null {
+  const videoSeconds = totalFrames / 30;
+  const lengthMatches = Math.abs(probe.durationSeconds - videoSeconds) <= 1 / 30;
+  const wantedLength = `${videoSeconds.toFixed(2)} s of audio`;
+  const checks: [actual: string, expected: string][] = [
+    [`${probe.codec} audio`, `${track.codec} audio`],
+    [`${probe.sampleRate} Hz audio`, `${track.sample_rate_hz} Hz audio`],
+    [`${probe.channels} audio channel(s)`, `${track.channels} audio channel(s)`],
+    [lengthMatches ? wantedLength : `${probe.durationSeconds.toFixed(2)} s of audio`, wantedLength],
+  ];
+  const mismatch = checks.find(([actual, expected]) => actual !== expected);
+  if (mismatch === undefined) {
+    return null;
+  }
+  return `The exported video has ${mismatch[0]}, where the manifest asks for ${mismatch[1]}, so it was not kept.`;
+}
+
 interface RunContext {
   request: ExportRequest;
   tools: FfmpegTools;
   build: FfmpegBuild;
   graphOption: GraphFileOption;
   picturePaths: string[];
+  clipPaths: string[];
   workDir: string;
   partialPath: string;
   timeoutMs: number;
@@ -196,6 +239,7 @@ async function runAndKeep(context: RunContext, startedAt: number): Promise<Expor
   const plan = lowerManifest(request.manifest, request.size, request.encoder);
   const paths = {
     picturePaths: context.picturePaths,
+    clipPaths: context.clipPaths,
     fontPath: request.fontPath,
     textDir: workDir,
     graphPath: join(workDir, 'graph.txt'),
@@ -220,11 +264,25 @@ async function runAndKeep(context: RunContext, startedAt: number): Promise<Expor
     return { status: 'failed', code: 'output_check_failed', message: mismatch };
   }
 
+  const audioTrack = request.manifest.audio_track;
+  let audioProbe: AudioProbe | undefined;
+  if (audioTrack !== undefined) {
+    const audioProbed = await probeAudio(partialPath, tools, probeTimeoutMs(request.manifest.total_frames), context.signal);
+    if (audioProbed.status === 'failed') {
+      return { status: 'failed', code: 'output_check_failed', message: `The exported video could not be checked (${audioProbed.message}), so it was not kept.` };
+    }
+    const audioMismatch = describeAudioMismatch(audioProbed.probe, audioTrack, request.manifest.total_frames);
+    if (audioMismatch !== null) {
+      return { status: 'failed', code: 'output_check_failed', message: audioMismatch };
+    }
+    audioProbe = audioProbed.probe;
+  }
+
   const videoPath = join(request.jobFolder, request.outputFileName);
   await rename(partialPath, videoPath);
   const fileSizeBytes = (await stat(videoPath)).size;
   const wallClockMs = performance.now() - startedAt;
-  return { status: 'exported', videoPath, encoder: request.encoder, build, probe: probed.probe, fileSizeBytes, wallClockMs };
+  return { status: 'exported', videoPath, encoder: request.encoder, build, probe: probed.probe, ...(audioProbe === undefined ? {} : { audioProbe }), fileSizeBytes, wallClockMs };
 }
 
 // A file-system error (a full disk, a folder where the video should go, a file that vanished)
@@ -311,7 +369,7 @@ async function checkAndExport(request: ExportRequest, options: ExportOptions): P
   const startedAt = performance.now();
   const tools: FfmpegTools = { ...DEFAULT_FFMPEG_TOOLS, ...options.tools };
 
-  const checked = await checkFfmpeg(tools, request.encoder.encoder, options.signal);
+  const checked = await checkFfmpeg(tools, request.encoder.encoder, { withAudio: request.manifest.audio_track !== undefined, signal: options.signal });
   if (checked.status === 'failed') {
     return checked;
   }
@@ -326,6 +384,10 @@ async function checkAndExport(request: ExportRequest, options: ExportOptions): P
   const pictures = await resolvePictures(request.jobFolder, request.manifest);
   if ('problem' in pictures) {
     return exportFailure(pictures.problem.code, pictures.problem.sentence);
+  }
+  const clips = await resolveClips(request.jobFolder, request.manifest);
+  if ('status' in clips) {
+    return clips;
   }
 
   let workDir: string;
@@ -342,6 +404,7 @@ async function checkAndExport(request: ExportRequest, options: ExportOptions): P
       build: checked.build,
       graphOption: graphOption.option,
       picturePaths: pictures.paths,
+      clipPaths: clips.paths,
       workDir,
       partialPath,
       timeoutMs: options.timeoutMs ?? exportTimeoutMs(request.manifest.total_frames),

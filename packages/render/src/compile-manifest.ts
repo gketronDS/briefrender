@@ -2,7 +2,7 @@
 // (the command measures the pictures and passes their sizes in) and changes neither input.
 // Every time is turned into whole frames here, once (D5); nothing downstream rounds again.
 import type { Deck, SourceUnit } from '../../contracts/src/deck.ts';
-import { parseRenderManifest, RENDER_MANIFEST_FORMAT } from '../../contracts/src/render-manifest.ts';
+import { MAX_SCENE_AUDIO_MS, parseRenderManifest, RENDER_MANIFEST_FORMAT } from '../../contracts/src/render-manifest.ts';
 import type { CameraSegment, Cue, Rect, RenderManifest, ScenePicture, SlideDrawing, Watermark } from '../../contracts/src/render-manifest.ts';
 import type { Scene, VideoPlan } from '../../contracts/src/video-plan.ts';
 import { cameraTimeline } from './camera.ts';
@@ -11,13 +11,14 @@ import { CAPTION_STYLE, cutSceneCues, normalizeCaptionText } from './captions.ts
 import type { SceneCue } from './captions.ts';
 import { manifestFontPin, textWidthEm, uncoveredCharacters } from './font-metrics.ts';
 import type { FontMetrics } from './font-metrics.ts';
-import { sceneFrameCount } from './frame-time.ts';
 import { fitPictureRect, slideBoxToFrame } from './picture-fit.ts';
 import * as issues from './render-issues.ts';
 import type { RenderIssue } from './render-issues.ts';
 import { drawingFonts, drawScene, isDrawnUnit, usableBrand } from './scene-drawing.ts';
 import type { UsableBrand } from './scene-drawing.ts';
 import type { FontFace } from './slide/text-fit.ts';
+import { AUDIO_TRACK, movesFitAudio, sceneTiming } from './scene-timing.ts';
+import type { SceneClip, SceneTiming } from './scene-timing.ts';
 
 // The reference's canvas colour (render_timeline.py:26), shown around a slide that is not 16:9.
 const CANVAS_COLOR = '#1a1a2e';
@@ -39,9 +40,12 @@ export interface CompileInput {
   pictureSizes: ReadonlyMap<string, PictureSize>;
   metrics: FontMetrics;
   options: CompileOptions;
+  // Measured and checked by the caller, by scene id. A scene with no clip is silent.
+  clips?: ReadonlyMap<string, SceneClip>;
 }
 
-export type CompileResult = { status: 'ready'; manifest: RenderManifest } | { status: 'refused'; issues: RenderIssue[] };
+// `captionNotes`: one sentence for each scene whose captions could not follow the spoken words.
+export type CompileResult = { status: 'ready'; manifest: RenderManifest; captionNotes: string[] } | { status: 'refused'; issues: RenderIssue[] };
 
 // What a scene shows, and where in the frame: a picture from the deck, or a drawing.
 interface Visual {
@@ -54,9 +58,11 @@ interface Visual {
 // One scene with everything decided, before it gets its place in the whole video.
 interface ResolvedScene extends Visual {
   scene: Scene;
-  frameCount: number;
+  timing: SceneTiming;
+  clip: SceneClip | undefined;
   segments: CameraSegment[];
   cues: SceneCue[];
+  wordTimingProblem?: string;
 }
 
 // True only for a relative POSIX path: not empty, no leading '/', no '\', no NUL, no ':'
@@ -107,12 +113,23 @@ function isUsablePictureSize(size: PictureSize): boolean {
   return widthIsUsable && heightIsUsable;
 }
 
-function hasUsableDuration(scene: Scene): boolean {
-  return Number.isFinite(scene.duration) && scene.duration > 0;
+// Stage 1a: no scene's audio is too long. Checked before the video's length, so one absurd
+// clip is named rather than reported as a video that is too long.
+function checkClipLengths(input: CompileInput): RenderIssue[] {
+  const found: RenderIssue[] = [];
+  for (const scene of input.plan.scenes) {
+    const clip = input.clips?.get(scene.id);
+    if (clip !== undefined && clip.durationMs > MAX_SCENE_AUDIO_MS) {
+      found.push(issues.audioTooLong(scene.id, clip.durationMs));
+    }
+  }
+  return found;
 }
 
-// Stage 1: bounds on the plan as given. When any is broken, nothing else is reported.
-function checkBounds(plan: VideoPlan): RenderIssue[] {
+// Stage 1b: bounds on the plan, with the audio's lengths in place of the estimates. When any
+// is broken, nothing else is reported.
+function checkBounds(input: CompileInput): RenderIssue[] {
+  const plan = input.plan;
   if (plan.scenes.length === 0) {
     return [issues.noScenes()];
   }
@@ -120,10 +137,9 @@ function checkBounds(plan: VideoPlan): RenderIssue[] {
   if (plan.scenes.length > issues.MAX_SCENES) {
     found.push(issues.tooManyScenes(plan.scenes.length));
   }
-  const plannedFrames = plan.scenes
-    .filter(hasUsableDuration)
-    .reduce((sum, scene) => sum + sceneFrameCount(scene.duration), 0);
-  if (plannedFrames > issues.MAX_TOTAL_FRAMES) {
+  // A scene with no usable length counts as nothing here; stage 3 reports it.
+  const totalFrames = plan.scenes.reduce((sum, scene) => sum + (sceneTiming(scene, input.clips?.get(scene.id))?.frameCount ?? 0), 0);
+  if (totalFrames > issues.MAX_TOTAL_FRAMES) {
     found.push(issues.tooLong());
   }
   return found;
@@ -185,22 +201,22 @@ function resolveBrand(input: CompileInput, unitsById: ReadonlyMap<string, Source
 
 // The plan's boxes are fractions of the slide; the camera works in fractions of the frame,
 // so each box is mapped through the picture's place in the frame first (D7).
-function sceneSegments(scene: Scene, pictureRect: Rect, frameCount: number): CameraSegment[] {
+function sceneSegments(scene: Scene, pictureRect: Rect, timing: SceneTiming): CameraSegment[] {
   const moves: TimedMove[] = scene.focus_order.map((move) => ({
     kind: move.kind,
     box: move.bbox === null ? null : slideBoxToFrame(move.bbox, pictureRect),
-    start: move.start,
-    duration: move.duration,
+    start: move.start * timing.moveScale,
+    duration: move.duration * timing.moveScale,
   }));
-  return cameraTimeline(moves, frameCount);
+  return cameraTimeline(moves, timing.frameCount);
 }
 
 // Stage 3b: the scene's caption cues. When captions are not drawn, the font need not cover them.
-function resolveCues(scene: Scene, frameCount: number, input: CompileInput, found: RenderIssue[]): SceneCue[] | null {
+function resolveCues(scene: Scene, frameCount: number, input: CompileInput, found: RenderIssue[]): Pick<ResolvedScene, 'cues' | 'wordTimingProblem'> | null {
   const drawn = input.options.burnedCaptions;
-  const result = cutSceneCues(scene.narration.text, frameCount, CAPTION_STYLE, input.metrics, { drawn });
+  const result = cutSceneCues(scene.narration.text, frameCount, CAPTION_STYLE, input.metrics, { drawn, words: input.clips?.get(scene.id)?.words });
   if (result.ok) {
-    return result.cues;
+    return { cues: result.cues, wordTimingProblem: result.wordTimingProblem };
   }
   const problem = result.problem;
   if (problem.code === 'uncovered_characters') {
@@ -219,8 +235,9 @@ function resolveScene(
   input: CompileInput,
   found: RenderIssue[],
 ): ResolvedScene | null {
-  const durationIsUsable = hasUsableDuration(scene);
-  if (!durationIsUsable) {
+  const clip = input.clips?.get(scene.id);
+  const timing = sceneTiming(scene, clip);
+  if (timing === null) {
     found.push(issues.sceneDurationInvalid(scene.id, scene.duration));
   }
   const unit = unitsById.get(scene.source_unit_id);
@@ -231,16 +248,19 @@ function resolveScene(
   if (unit !== undefined) {
     visual = isDrawnUnit(input.deck, unit) ? resolveDrawing(scene, unit, input, usable, found) : resolvePicture(scene, unit, input, found);
   }
-  if (!durationIsUsable) {
+  if (timing === null) {
     return null;
   }
-  const frameCount = sceneFrameCount(scene.duration);
-  const cues = resolveCues(scene, frameCount, input, found);
-  if (visual === null || cues === null) {
+  if (clip !== undefined && !movesFitAudio(scene, clip.durationMs)) {
+    found.push(issues.cameraTimesInvalid(scene.id));
     return null;
   }
-  const segments = sceneSegments(scene, visual.pictureRect, frameCount);
-  return { ...visual, scene, frameCount, segments, cues };
+  const captions = resolveCues(scene, timing.frameCount, input, found);
+  if (visual === null || captions === null) {
+    return null;
+  }
+  const segments = sceneSegments(scene, visual.pictureRect, timing);
+  return { ...visual, scene, timing, clip, segments, ...captions };
 }
 
 // Stage 4: the watermark, drawn in the pinned font in the bottom-right margin (D14); frameAt
@@ -277,16 +297,19 @@ function assembleManifest(input: CompileInput, resolved: ResolvedScene[], waterm
   const cues: Cue[] = [];
   let firstFrame = 0;
   for (const item of resolved) {
+    const frameCount = item.timing.frameCount;
+    const clip = item.clip;
     scenes.push({
       id: item.scene.id,
       source_unit_id: item.scene.source_unit_id,
       first_frame: firstFrame,
-      frame_count: item.frameCount,
-      // D4: the scene's length is the plan's reading-rate estimate (no audio exists yet).
-      timing_source: 'plan_estimate',
+      frame_count: frameCount,
+      timing_source: item.timing.source,
       ...item.shown,
       picture_rect: item.pictureRect,
       camera: { interpolation: 'linear', segments: item.segments },
+      // The key is left out, not set to undefined, so a silent video's manifest is unchanged.
+      ...(clip === undefined ? {} : { audio: { path: clip.path, sha256: clip.sha256, duration_ms: clip.durationMs } }),
     });
     for (const sceneCue of item.cues) {
       cues.push({
@@ -297,8 +320,9 @@ function assembleManifest(input: CompileInput, resolved: ResolvedScene[], waterm
         lines: sceneCue.lines,
       });
     }
-    firstFrame += item.frameCount;
+    firstFrame += frameCount;
   }
+  const someSceneHasAudio = resolved.some((item) => item.clip !== undefined);
   const fonts = drawingFonts(resolved.flatMap((item) => [...item.faces]));
   return {
     format: RENDER_MANIFEST_FORMAT,
@@ -315,11 +339,16 @@ function assembleManifest(input: CompileInput, resolved: ResolvedScene[], waterm
     scenes,
     captions: { burned_in: input.options.burnedCaptions, style: { ...CAPTION_STYLE }, cues },
     watermark,
+    ...(someSceneHasAudio ? { audio_track: { ...AUDIO_TRACK } } : {}),
   };
 }
 
 export function compileManifest(input: CompileInput): CompileResult {
-  const boundIssues = checkBounds(input.plan);
+  const clipIssues = checkClipLengths(input);
+  if (clipIssues.length > 0) {
+    return { status: 'refused', issues: clipIssues };
+  }
+  const boundIssues = checkBounds(input);
   if (boundIssues.length > 0) {
     return { status: 'refused', issues: boundIssues };
   }
@@ -354,7 +383,8 @@ export function compileManifest(input: CompileInput): CompileResult {
   }
   const manifest = assembleManifest(input, resolved, watermark);
   checkCompiledManifest(manifest);
-  return { status: 'ready', manifest };
+  const captionNotes = resolved.flatMap((item) => (item.wordTimingProblem === undefined ? [] : [issues.captionsNotByWord(item.scene.id, item.wordTimingProblem)]));
+  return { status: 'ready', manifest, captionNotes };
 }
 
 // A self-check before the manifest leaves this file: the full contract (the schema, which

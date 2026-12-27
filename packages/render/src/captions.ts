@@ -1,11 +1,14 @@
 // Caption cues, cut once from a scene's narration text (D10). The reference has no captions,
 // so these rules are new: at most 2 lines a cue; a line at most 42 characters and no wider
 // than 35 em in the pinned font; breaks between words; a line that ends a sentence ends its cue;
-// cues share the scene's frames by word count and fill it exactly.
+// cues share the scene's frames by word count and fill it exactly, unless the voice reported when
+// each word is spoken (captions-by-word.ts).
 import type { CaptionStyle, CueLine } from '../../contracts/src/render-manifest.ts';
+import { cueTimesFromWords } from './captions-by-word.ts';
 import { textWidthEm, uncoveredCharacters, undrawnTextWidthEm } from './font-metrics.ts';
 import type { FontMetrics } from './font-metrics.ts';
 import { roundHalfToEven } from './frame-time.ts';
+import type { SpokenWord } from './scene-timing.ts';
 
 export const CAPTION_STYLE: CaptionStyle = {
   // 2/45 of the frame height: 48 px at 1080p, 32 px at 720p.
@@ -44,12 +47,15 @@ export type CaptionProblem =
   | { code: 'uncovered_characters'; characters: string[] }
   | { code: 'narration_too_dense'; cueCount: number; frameCount: number };
 
-export type SceneCuesResult = { ok: true; cues: SceneCue[] } | { ok: false; problem: CaptionProblem };
+// `wordTimingProblem` is present when words were given but could not be used.
+export type SceneCuesResult = { ok: true; cues: SceneCue[]; wordTimingProblem?: string } | { ok: false; problem: CaptionProblem };
 
 export interface CutOptions {
   // False when the captions are kept only in the sidecar files: then no character needs to be
   // in the font, and a missing one is measured as one em.
   drawn: boolean;
+  // When each word is spoken; without them the cues share the scene by word count.
+  words?: readonly SpokenWord[];
 }
 
 // One unit of line filling: a word, or a piece of a word too long for one line.
@@ -151,13 +157,17 @@ function timeCues(groups: BuiltLine[][], frameCount: number, measureEm: MeasureE
   let tokensSoFar = 0;
   let startFrame = 0;
   for (const group of groups) {
-    tokensSoFar += group.reduce((sum, line) => sum + line.tokenCount, 0);
+    tokensSoFar += countTokens(group);
     const endFrame = roundHalfToEven((frameCount * tokensSoFar) / totalTokens);
     const lines = group.map((line) => ({ text: line.text, width_em: measureEm(line.text) }));
     cues.push({ startFrame, endFrame, lines });
     startFrame = endFrame;
   }
   return cues;
+}
+
+function countTokens(group: BuiltLine[]): number {
+  return group.reduce((sum, line) => sum + line.tokenCount, 0);
 }
 
 export function cutSceneCues(
@@ -181,11 +191,24 @@ export function cutSceneCues(
     ? (line) => textWidthEm(line, metrics)
     : (line) => undrawnTextWidthEm(line, metrics);
 
-  const tokens = toTokens(text.split(' '), style, measureEm);
+  const tokensByWord = text.split(' ').map((word) => toTokens([word], style, measureEm));
+  const tokens = tokensByWord.flat();
   const lines = fillLines(tokens, style, measureEm);
   const groups = groupIntoCues(lines, style);
-  const cues = timeCues(groups, frameCount, measureEm);
+  const sharedCues = timeCues(groups, frameCount, measureEm);
+  if (options.words !== undefined) {
+    const piecesPerWord = tokensByWord.map((pieces) => pieces.length);
+    const timed = cueTimesFromWords(options.words, piecesPerWord, groups.map(countTokens), frameCount);
+    if ('times' in timed) {
+      return { ok: true, cues: timed.times.map((times, index) => ({ ...times, lines: sharedCues[index]?.lines ?? [] })) };
+    }
+    const shared = resultOfSharing(sharedCues, frameCount);
+    return shared.ok ? { ...shared, wordTimingProblem: timed.problem } : shared;
+  }
+  return resultOfSharing(sharedCues, frameCount);
+}
 
+function resultOfSharing(cues: SceneCue[], frameCount: number): SceneCuesResult {
   const someCueHasNoFrames = cues.some((cue) => cue.endFrame <= cue.startFrame);
   if (someCueHasNoFrames) {
     return { ok: false, problem: { code: 'narration_too_dense', cueCount: cues.length, frameCount } };

@@ -18,6 +18,7 @@ import { PLAN_USAGE_LINE } from './plan-arguments.ts';
 import { runPlanCommand } from './plan-command.ts';
 import type { PlanEnvironment } from './plan-command.ts';
 import { RENDER_USAGE_LINE, runRenderCommand } from './render-command.ts';
+import { VOICE_USAGE_LINE, runVoiceCommand } from './voice-command.ts';
 
 export interface CliIo {
   stdout: { write(text: string): unknown };
@@ -28,7 +29,8 @@ export interface CliIo {
 const USAGE_LINE = 'Usage: npm run cli -- decompose <deck.pptx> --out <folder> [--skip-slide-images]';
 const BRIEF_USAGE_WITHOUT_PREFIX = BRIEF_USAGE_LINE.slice('Usage: '.length);
 const RENDER_USAGE_WITHOUT_PREFIX = RENDER_USAGE_LINE.slice('Usage: '.length);
-const USAGE_TEXT = `${USAGE_LINE}\n       ${BRIEF_USAGE_WITHOUT_PREFIX}\n       ${PLAN_USAGE_LINE}\n       ${RENDER_USAGE_WITHOUT_PREFIX}\n`;
+const VOICE_USAGE_WITHOUT_PREFIX = VOICE_USAGE_LINE.slice('Usage: '.length);
+const USAGE_TEXT = `${USAGE_LINE}\n       ${BRIEF_USAGE_WITHOUT_PREFIX}\n       ${PLAN_USAGE_LINE}\n       ${VOICE_USAGE_WITHOUT_PREFIX}\n       ${RENDER_USAGE_WITHOUT_PREFIX}\n`;
 
 // Used when the caller passes no environment: no key and a fetch that refuses, so a
 // plan run started this way can preview or use the stand-in but never send anything.
@@ -123,6 +125,12 @@ export async function runCli(argv: string[], io: CliIo, planEnvironment?: PlanEn
   }
   if (argv[0] === 'render') {
     return runRenderCommand(argv.slice(1), io, { onInterrupt: planEnvironment?.onInterrupt });
+  }
+
+  if (argv[0] === 'voice') {
+    // The voice command gets its own key and nothing else of the environment.
+    const { env, fetch, onInterrupt } = planEnvironment ?? NO_NETWORK_ENVIRONMENT;
+    return runVoiceCommand(argv.slice(1), io, { environment: { elevenLabsApiKey: env.ELEVENLABS_API_KEY, fetch, onInterrupt } });
   }
 
   const args = parseDecomposeArguments(argv);

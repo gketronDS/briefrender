@@ -1,6 +1,7 @@
 // Why a plan cannot be rendered: one typed issue per problem, each with one plain sentence
 // that says what is wrong and what to do. The compiler collects them; the command prints them.
 import { printableLine, quoted } from '../../contracts/src/printable-text.ts';
+import { MAX_SCENE_AUDIO_MS } from '../../contracts/src/render-manifest.ts';
 import { describeCharacters } from './font-metrics.ts';
 import type { DrawProblem } from './slide/draw-unit.ts';
 
@@ -19,6 +20,8 @@ export type RenderIssueCode =
   | 'too_many_scenes'
   | 'too_long'
   | 'too_complex'
+  | 'audio_too_long'
+  | 'camera_times_invalid'
   | 'deck_mismatch'
   | 'duplicate_scene_id'
   | 'scene_duration_invalid'
@@ -44,7 +47,7 @@ const SPLIT_ADVICE = 'Split the deck into smaller decks.';
 
 // Text taken from an input file, shown exactly and on one line: JSON.stringify adds quotes and
 // writes a line break, a quote or a control character as an escape.
-function printable(text: string): string {
+export function printable(text: string): string {
   return JSON.stringify(text);
 }
 
@@ -66,6 +69,21 @@ export function tooLong(): RenderIssue {
 export function tooComplex(segmentCount: number): RenderIssue {
   const message = `The plan has ${segmentCount} camera segments in all; at most ${MAX_CAMERA_SEGMENTS} can be rendered in one video. Shorten the plan.`;
   return { code: 'too_complex', sceneId: null, message };
+}
+
+// `durationMs` is null when the audio is known only to be over the limit.
+export function audioTooLong(sceneId: string, durationMs: number | null): RenderIssue {
+  const maxSeconds = MAX_SCENE_AUDIO_MS / 1000;
+  const length = durationMs === null ? `more than ${maxSeconds}` : String(durationMs / 1000);
+  const message =
+    `The audio of scene ${printable(sceneId)} lasts ${length} seconds; ` +
+    `one scene's audio can last at most ${maxSeconds} seconds. Shorten its narration.`;
+  return { code: 'audio_too_long', sceneId, message };
+}
+
+export function cameraTimesInvalid(sceneId: string): RenderIssue {
+  const message = `Scene ${printable(sceneId)} has a planned length or camera times that cannot be fitted to its audio; run the plan step again.`;
+  return { code: 'camera_times_invalid', sceneId, message };
 }
 
 export function deckMismatch(planDeckId: string, deckId: string): RenderIssue {
@@ -150,6 +168,12 @@ export function narrationTooDense(sceneId: string, cueCount: number, frameCount:
     `Scene ${sceneId}: the narration needs ${cueCount} caption cues but the scene has only ${frameCount} frames; ` +
     'shorten the narration or lengthen the scene.';
   return { code: 'narration_too_dense', sceneId, message };
+}
+
+// Not a refusal: the captions are then timed by word count. Shared by the check of the word
+// times (in the media executor) and the compiler.
+export function captionsNotByWord(sceneId: string, reason: string): string {
+  return `Note: scene ${quoted(sceneId)}: its captions are timed by word count, because the word times of its audio cannot be used (${reason}).`;
 }
 
 export function watermarkTooLong(): RenderIssue {
