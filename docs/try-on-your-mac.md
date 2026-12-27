@@ -77,7 +77,7 @@ The page is not given keys such as `ANTHROPIC_API_KEY` and `ELEVENLABS_API_KEY`,
 ## What it never does
 
 - It never changes your own files in `~/briefrender-try` or switches its branch. The tried version is in the folder `trying` inside it.
-- It never overwrites changes you made in `trying`. It then says which files they are and waits. Undo the changes, or copy what you want to keep and delete the folder `trying`; the update follows by itself.
+- It never overwrites changes you made in `trying`. It then says which files they are and waits. Undo the changes, or copy what you want to keep and delete the folder `trying`; the update follows by itself. If you made a commit there, first run `git branch <name>` in `trying`: copying the folder does not keep a commit, a branch does.
 - It never opens the browser, reloads the page or pushes anything.
 
 The page itself does change your video folder when you save, as always. A new version can have faults, so try it on a copy of a video that matters.
@@ -85,10 +85,16 @@ The page itself does change your video folder when you save, as always. A new ve
 ## Go back, or go on after it stops
 
 - **An earlier version:** ask Claude to push it, or follow a branch that has it. `--branch main` runs only what was merged.
-- **It stopped, or the Mac was restarted:** run the same command again. Nothing needs to be cleaned up first.
+- **It stopped, or the Mac was restarted:** run the same command again. Only if it stopped hard (a crash, a power cut) during the very first start can the folder `trying` be half filled. The command then says that files in it were changed, or that a version is not running. If you made no changes there, delete `trying` and start again.
 - **It says the port is in use:** an earlier page may still be open. `lsof -nP -iTCP:4180 -sTCP:LISTEN` shows which program it is; end it with `kill <PID>`.
 - **A newer version of the command itself:** press Ctrl-C, then `git pull && npm ci` in `~/briefrender-try`. The loop updates only `trying`, not itself.
-- **It says that your Git settings replace the address:** a setting such as `url.<address>.insteadOf` sends Git to another place. `git config --show-origin --get-regexp '^url\.'` shows where it is set.
+- **It says that your Git settings replace the address:** a setting such as `url.<address>.insteadOf` sends Git to another place. This shows only which files have such a setting:
+
+  ```
+  git config --show-origin --get-regexp '^url\.' | cut -f1
+  ```
+
+  Open that file yourself and do not send its lines to anyone: such an address often has a GitHub token in it.
 - **Remove it all:** stop the command and delete `~/briefrender-try`. Your videos are in `~/briefrender-videos`.
 
 ## For maintainers

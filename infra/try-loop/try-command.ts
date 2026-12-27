@@ -116,8 +116,8 @@ async function runUntilStopped(argv: string[], settings: TrySettings, stop: Abor
   }
   const realAddress = await readRealAddress(settings.checkoutRoot, settings.address);
   if (realAddress !== settings.address) {
-    const shownAddress = printableLine(realAddress, { maxLength: 300 });
-    return failed(`your Git settings replace the address ${settings.address} with "${shownAddress}" (a setting such as url.<address>.insteadOf); code from another place is not run.`);
+    // The other address is not shown: a GitHub token is often kept in it.
+    return failed(`your Git settings send the address ${settings.address} to another place (a setting such as url.<address>.insteadOf); code from another place is not run. docs/try-on-your-mac.md shows how to find the setting.`);
   }
   const jobProblem = await findJobProblem(args.jobFolder);
   if (jobProblem !== null) {
