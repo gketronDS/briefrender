@@ -21,7 +21,7 @@ const scratch = await mkdtemp(join(tmpdir(), 'briefrender-new-video-'));
 after(() => rm(scratch, { recursive: true, force: true }));
 const sample = await loadSampleBrief();
 const quiet = { stdout: { write: () => true }, stderr: { write: () => true } };
-const WORDS = { title: 'Mine', outcome: 'Do it.', fileName: 'a.json' as string | null };
+const WORDS = { title: 'Mine', fileName: 'a.json' as string | null };
 
 interface TestApp {
   root: string;
@@ -84,7 +84,7 @@ function heldCommands(): { runCommand: RunCommand; letGo: () => void; hasBegun: 
 
 // ── What is made ─────────────────────────────────────────────────────────────
 
-test('a brief, a PowerPoint and the sample each become a video that opens; the folder is made for them', async (t) => {
+test('a brief and the sample become a video that opens, a PowerPoint a draft; the folder is made for them', async (t) => {
   const app = await openApp(t);
   assert.deepEqual(await app.view(), { state: 'none' });
   await assert.rejects(access(app.root), /ENOENT/);
@@ -96,6 +96,11 @@ test('a brief, a PowerPoint and the sample each become a video that opens; the f
     const made = await app.ended();
     assert.ok(made.state === 'ready', JSON.stringify(made));
     assert.equal(made.title, title);
+    assert.equal(made.made, bytes === deck ? 'draft' : 'video');
+    if (made.made === 'draft') {
+      assert.ok(!(await readdir(join(app.root, title))).includes('plan.json'));
+      continue;
+    }
     assert.ok(made.sceneTitles.length >= 3);
     assert.equal((await fetch(new URL(`/projects/${made.projectId}/`, app.server.address))).status, 200);
   }
@@ -108,7 +113,7 @@ test('a broken file says why, and leaves nothing behind', async (t) => {
     assert.equal((await app.send({ ...WORDS, fileName }, Buffer.from(bytes))).status, 202);
     const failed = await app.ended();
     assert.ok(failed.state === 'failed');
-    assert.deepEqual([failed.step, failed.title, failed.outcome, failed.sourceName], ['source', 'Mine', 'Do it.', fileName]);
+    assert.deepEqual([failed.step, failed.title, failed.sourceName], ['source', 'Mine', fileName]);
     assert.match(failed.messages.join(' '), reason);
     assert.ok(!failed.messages.join(' ').includes(scratch));
     assert.deepEqual(await readdir(app.root), []);
@@ -140,7 +145,7 @@ test('another kind of file and bad words are refused before anything is made', a
     assert.equal(answer.status, 422, fileName);
     assert.match(answer.text, /not a PowerPoint \(\.pptx\) or a brief \(\.json\)/);
   }
-  for (const words of [null, {}, { ...WORDS, title: ' ' }, { ...WORDS, title: 'x'.repeat(81) }, { ...WORDS, outcome: '' }, { ...WORDS, outcome: 'x'.repeat(501) }, { ...WORDS, more: 1 }]) {
+  for (const words of [null, {}, { ...WORDS, title: ' ' }, { ...WORDS, title: 'x'.repeat(81) }, { ...WORDS, outcome: 'x' }, { ...WORDS, more: 1 }]) {
     assert.equal((await app.send(words)).status, 400, JSON.stringify(words));
   }
   assert.equal((await app.send(WORDS, sample.bytes, { 'x-new-video': '%' })).status, 400);

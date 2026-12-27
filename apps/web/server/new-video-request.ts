@@ -9,7 +9,6 @@ import type { SourceKind } from '../client/source-kinds.ts';
 import type { VideoSource } from './make-video.ts';
 import { MAX_TITLE_LENGTH, NEW_VIDEO_HEADER } from './new-video-types.ts';
 import type { NewVideoWords } from './new-video-types.ts';
-import { ViewerOutcomeSchema } from './video-goal.ts';
 
 export interface RequestProblem {
   status: number;
@@ -21,7 +20,6 @@ const NOT_JSON = 415;
 
 const NewVideoWordsSchema = z.strictObject({
   title: z.string().trim().min(1).max(MAX_TITLE_LENGTH),
-  outcome: ViewerOutcomeSchema,
   fileName: z.string().min(1).max(1_000).nullable(),
 });
 
@@ -40,7 +38,7 @@ export function readWords(request: IncomingMessage): NewVideoWords | RequestProb
   try {
     return NewVideoWordsSchema.parse(JSON.parse(decodeURIComponent(String(written))));
   } catch {
-    return { status: 400, message: 'The name of the video or the viewer outcome is missing or too long. Nothing was made.' };
+    return { status: 400, message: 'The name of the video is missing or too long. Nothing was made.' };
   }
 }
 

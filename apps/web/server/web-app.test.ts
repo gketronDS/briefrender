@@ -211,27 +211,25 @@ test('an unknown address or video is 404, and one that is gone has a page with a
   assert.match(await gone.text(), /cannot be opened[^]*href="\/"|href="\/"[^]*cannot be opened/);
 });
 
-test('the page in the place of an editor says why, as text, and gives the plan command', async (t) => {
-  const names = ['broken', 'no-plan', '<b>&"$\'{{reason}}'];
+test('the page in the place of an editor says why, as text', async (t) => {
+  const names = ['broken', '<b>&"$\'{{reason}}'];
   const app = await openApp(t, names);
   await writeFile(join(app.root, 'broken', 'plan.json'), '{');
-  await rm(join(app.root, 'no-plan', 'plan.json'));
   // The editor's sentence quotes the file, so this is HTML from a file.
   const plan = JSON.parse(await readFile(join(markerJob, 'plan.json'), 'utf8'));
-  await writeFile(join(app.root, names[2] ?? '', 'plan.json'), JSON.stringify({ ...plan, deck_id: '<img src=x onerror="alert(1)">$&' }));
+  await writeFile(join(app.root, names[1] ?? '', 'plan.json'), JSON.stringify({ ...plan, deck_id: '<img src=x onerror="alert(1)">$&' }));
   const pageOf = async (title: string) => {
     const page = await app.get(`${await app.prefixOf(title)}/`);
     assert.equal(page.status, 404);
     assert.match(page.headers.get('content-security-policy') ?? '', /^default-src 'none'; script-src 'self'; /);
     const text = await page.text();
     assert.ok(text.includes('<h1>This video cannot be opened</h1>'));
-    assert.ok(!text.includes(scratch) || title === 'no-plan');
+    assert.ok(!text.includes(scratch));
     assert.doesNotMatch(text, /says why|\{\{/);
     return text;
   };
   assert.match(await pageOf('broken'), /<p>Cannot read plan: plan\.json is not a video plan \([^<]+\)<\/p>/);
-  assert.match(await pageOf('no-plan'), /<p>No script yet[^<]+<\/p>\s*<code>npm run cli -- plan [^<]+ --stand-in<\/code>/);
-  const hostile = await pageOf(names[2] ?? '');
+  const hostile = await pageOf(names[1] ?? '');
   assert.ok(hostile.includes('&lt;img src=x onerror='), hostile);
   assert.doesNotMatch(hostile, /<img/);
 
