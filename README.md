@@ -44,10 +44,10 @@ If you have no deck, write a brief instead: a JSON file of facts, each with its 
 ## Collect what a GitHub repository delivered (optional)
 
 ```
-npm run cli -- collect github <owner>/<repo> --out <folder> [--since <date>] [--until <date>] [--pulls <n,n,...>] [--sizes]
+npm run cli -- collect github <owner>/<repo> --out <folder> [--since <date>] [--until <date>] [--pulls <n,n,...>]
 ```
 
-This writes a repository's pull requests to `repository-evidence.json`, with the state of each: merged or not, and whether its checks passed. It only reads from GitHub. The next two sections use it: `draft` makes a brief from it, and `facts` compares a brief with it. A public repository needs no token, but without one GitHub allows few requests. See [Collecting from GitHub](docs/collecting-from-github.md).
+This writes a repository's pull requests to `repository-evidence.json`, with the state of each: merged or not, whether its checks passed, and for a merged one whether it was released or reverted since. It only reads from GitHub. The next two sections use it: `draft` makes a brief from it, and `facts` compares a brief with it. A public repository needs no token, but without one GitHub allows few requests. See [Collecting from GitHub](docs/collecting-from-github.md).
 
 ## Draft a client update from that record (optional)
 
@@ -239,6 +239,14 @@ npm run cli -- script <folder> [--port <n>]
 ```
 
 This prints the address of a page on your own computer. The page shows each scene with its slide, words, sources, audio and fact check. You can change the words, save, check, and remake the voice; a paid voice first shows its highest cost and is sent only after a second click. See [the script editor](docs/script-editor.md).
+
+## Open all your videos in a browser (optional)
+
+```
+npm run cli -- app [<videos folder>] [--port <n>]
+```
+
+This prints the address of a page on your own computer, by default `http://127.0.0.1:4181/`. It lists the videos in the folder, by default `briefrender-videos` in your home folder, and opens each one in the script editor. See [the web app](docs/web-app.md).
 
 ## Try new versions on your Mac (optional)
 

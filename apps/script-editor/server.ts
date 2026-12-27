@@ -1,6 +1,8 @@
 // The script editor's server: one page about one job folder, for the person at this computer.
 // request-guard.ts says which requests are answered, plan-actions.ts and voice-actions.ts do the
 // work. This file joins them and makes sure that only one piece of work runs at a time.
+// It has two parts: `openFolderEditor` answers for one folder, `listenLocally` holds the port. The
+// `script` command uses one of each, the web app (apps/web/server) one port for many folders.
 // See docs/script-editor.md.
 import { randomBytes } from 'node:crypto';
 import { realpath } from 'node:fs/promises';
@@ -15,7 +17,8 @@ import { fileSystemError } from '../cli/src/plan-files.ts';
 import type { VoiceTools } from '../cli/src/voice-command.ts';
 import type { VoiceEnvironment } from '../cli/src/voice-elevenlabs.ts';
 import { createJobFileList } from './job-file-list.ts';
-import { loadPageFiles } from './page-files.ts';
+import { loadEditorHtml, loadPageFiles } from './page-files.ts';
+import type { PageFile } from './page-files.ts';
 import { sentencesForPage } from './page-sentences.ts';
 import { checkNarration, refusal, saveNarration } from './plan-actions.ts';
 import { readPlayerVideo } from './player-view.ts';
@@ -26,10 +29,11 @@ import type { VoiceSetup } from './script-view.ts';
 import { prepareFreeVoice, preparePaidVoice, previewPaidVoice, sendTrace } from './voice-actions.ts';
 import type { ReadyRun, VoiceContext } from './voice-actions.ts';
 
-export interface ScriptServerOptions {
+export interface FolderEditorOptions {
   folder: string;
-  // 0 takes any free port.
-  port: number;
+  // What stands before every address of this editor, such as '/projects/1f2e'. '' for the only
+  // editor of a server.
+  prefix: string;
   voice: Omit<VoiceEnvironment, 'onInterrupt' | 'onPreview'>;
   terminal: CliIo;
   // Left out, nothing is recorded.
@@ -38,7 +42,35 @@ export interface ScriptServerOptions {
   tools?: VoiceTools;
   // Whether this computer has the `say` program of macOS.
   hasSay: boolean;
+  // Saves the changed words. Left out, they go into the folder's plan.json.
+  save?: SaveWords;
 }
+
+export interface SavedWords {
+  notes: string[];
+  // Anything else goes to the page as it is, beside the new view. `ok`, `view` and `notes` are taken.
+  [extra: string]: unknown;
+}
+
+// `body` is what the page sent, not checked yet; see SaveRequest in script-types.ts.
+export type SaveWords = (body: unknown) => Promise<SavedWords | Refusal>;
+
+export interface ScriptServerOptions extends Omit<FolderEditorOptions, 'prefix' | 'save'> {
+  // 0 takes any free port.
+  port: number;
+}
+
+// `path` is without the query, and for an editor also without its prefix. `host` is the only Host
+// that is answered; it was compared already.
+export type Answer = (request: IncomingMessage, response: ServerResponse, path: string, host: string) => Promise<void>;
+
+export interface FolderEditor {
+  answer: Answer;
+  // As ScriptServer.close, for this folder.
+  close(signal: InterruptSignal): Promise<number>;
+}
+
+export type FolderEditorStart = { status: 'ready'; editor: FolderEditor } | { status: 'failed'; messages: string[] };
 
 export interface ScriptServer {
   address: string;
@@ -78,12 +110,16 @@ const SECURITY_HEADERS = {
   'cache-control': 'no-store',
 } as const;
 
-function sendJson(response: ServerResponse, status: number, value: unknown): void {
+export function sendJson(response: ServerResponse, status: number, value: unknown): void {
   response.writeHead(status, { 'content-type': 'application/json; charset=utf-8' }).end(JSON.stringify(value));
 }
 
-function sendRefusal(response: ServerResponse, status: number, message: string): void {
+export function sendRefusal(response: ServerResponse, status: number, message: string): void {
   sendJson(response, status, refusal('refused', [message]));
+}
+
+export function sendPageFile(response: ServerResponse, status: number, file: PageFile): void {
+  response.writeHead(status, { 'content-type': file.contentType }).end(file.content);
 }
 
 // 409 for a conflict or other running work, 422 for anything else that was refused.
@@ -94,7 +130,16 @@ function sendReply(response: ServerResponse, reply: { ok: true } | Refusal): voi
 
 const BUSY = refusal('busy', ['The editor is still working on something else. Wait for it to end, then try again. Nothing was done.']);
 
-export async function startScriptServer(options: ScriptServerOptions): Promise<ScriptServerStart> {
+function isRefusal(done: SavedWords | Refusal): done is Refusal {
+  return done.ok === false;
+}
+
+function reportCrash(terminal: CliIo, error: unknown): void {
+  const detail = error instanceof Error ? (error.stack ?? error.message) : String(error);
+  terminal.stderr.write(`${detail.split('\n').map(printableSentence).join('\n')}\n`);
+}
+
+export async function openFolderEditor(options: FolderEditorOptions): Promise<FolderEditorStart> {
   let folder: string;
   try {
     folder = await realpath(options.folder);
@@ -102,9 +147,11 @@ export async function startScriptServer(options: ScriptServerOptions): Promise<S
     return { status: 'failed', messages: [`Cannot open the job folder: ${printableSentence(options.folder)} (${fileSystemError(error)?.code ?? 'unreadable'})`] };
   }
   const token = randomBytes(32).toString('hex');
-  const jobFiles = createJobFileList(folder);
-  const pageFiles = await loadPageFiles(token);
+  const jobFiles = createJobFileList(folder, options.prefix);
+  const html = await loadEditorHtml(token, options.prefix);
   const voiceSetup: VoiceSetup = { hasKey: (options.voice.elevenLabsApiKey ?? '') !== '', freeDrivers: options.hasSay ? ['say', 'silence'] : ['silence'] };
+
+  const save: SaveWords = options.save ?? ((body) => saveNarration(folder, body));
 
   // Why the editor is ending, once it is. The program's own signal handler belongs to whoever
   // started the server, so the voice command hears of a signal through these two. A run that starts
@@ -156,9 +203,14 @@ export async function startScriptServer(options: ScriptServerOptions): Promise<S
     return { ok: true, view: read.view, notes: notes.map(forPage) };
   }
 
-  async function changePlan(change: () => Promise<{ notes: string[] } | Refusal>): Promise<ViewReply> {
+  async function changePlan(change: () => Promise<SavedWords | Refusal>): Promise<ViewReply> {
     const done = await change();
-    return 'ok' in done ? { ...done, messages: done.messages.map(forPage) } : currentView(done.notes);
+    if (isRefusal(done)) {
+      return { ...done, messages: done.messages.map(forPage) };
+    }
+    const { notes, ...extra } = done;
+    const reply = await currentView(notes);
+    return reply.ok ? { ...extra, ...reply } : reply;
   }
 
   // Starts the run and answers at once: it can last minutes, and a browser gives up on a request
@@ -176,7 +228,7 @@ export async function startScriptServer(options: ScriptServerOptions): Promise<S
         return exitCode;
       },
       (error: unknown) => {
-        reportCrash(error);
+        reportCrash(options.terminal, error);
         // What was paid before the error is recorded all the same.
         tracesSent = Promise.all([tracesSent, sendTrace(options.terminal)]);
         latestVoiceRun = { state: 'finished', succeeded: false, lines: ['The voice run stopped because of an error in this program; the terminal shows it. voice-cost.json lists what was sent.'] };
@@ -192,14 +244,9 @@ export async function startScriptServer(options: ScriptServerOptions): Promise<S
     return { ok: true };
   }
 
-  function reportCrash(error: unknown): void {
-    const detail = error instanceof Error ? (error.stack ?? error.message) : String(error);
-    options.terminal.stderr.write(`${detail.split('\n').map(printableSentence).join('\n')}\n`);
-  }
-
   type ChangeReply = { ok: true } | Refusal;
   const changes: ReadonlyMap<string, (body: unknown) => Promise<ChangeReply>> = new Map([
-    ['/api/save', (body: unknown) => changePlan(() => saveNarration(folder, body))],
+    ['/api/save', (body: unknown) => changePlan(() => save(body))],
     ['/api/check', (body: unknown) => changePlan(() => checkNarration(folder, body))],
     ['/api/voice/preview', (body: unknown) => previewPaidVoice(voiceContext, body)],
     ['/api/voice/send', (body: unknown) => startVoiceRun(() => preparePaidVoice(voiceContext, body))],
@@ -207,9 +254,8 @@ export async function startScriptServer(options: ScriptServerOptions): Promise<S
   ]);
 
   async function answerRead(request: IncomingMessage, response: ServerResponse, path: string): Promise<void> {
-    const pageFile = pageFiles.get(path);
-    if (pageFile !== undefined) {
-      response.writeHead(200, { 'content-type': pageFile.contentType }).end(pageFile.content);
+    if (path === '/') {
+      sendPageFile(response, 200, html);
     } else if (path === '/api/script') {
       sendReply(response, await currentView([]));
     } else if (path === '/api/player') {
@@ -238,6 +284,58 @@ export async function startScriptServer(options: ScriptServerOptions): Promise<S
     sendReply(response, await alone(() => change(body.value)));
   }
 
+  const answer: Answer = async (request, response, path, host) => {
+    if (request.method === 'GET') {
+      return answerRead(request, response, path);
+    }
+    if (request.method === 'POST') {
+      return answerChange(request, response, path, host);
+    }
+    sendRefusal(response, 405, 'The editor answers only GET and POST.');
+  };
+
+  // Read once before the page is offered, so that a folder it cannot show is refused here.
+  const firstView = await currentView([]);
+  if (!firstView.ok) {
+    return { status: 'failed', messages: firstView.messages };
+  }
+
+  async function close(signal: InterruptSignal): Promise<number> {
+    endedBy = signal;
+    interruptListeners.forEach((listener) => listener(signal));
+    let exitCode = 0;
+    // Again after the first: a request that was accepted may just have started a voice run.
+    while (currentWork !== null) {
+      const voiceRun = runningExitCode;
+      await (currentWork as Promise<unknown>).catch(() => undefined);
+      exitCode = (await voiceRun) ?? exitCode;
+      // Lets the work's own `finally` take it off.
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    await tracesSent;
+    return exitCode;
+  }
+  return { status: 'ready', editor: { answer, close } };
+}
+
+export interface ListenOptions {
+  // 0 takes any free port.
+  port: number;
+  terminal: CliIo;
+  // By address: what is the same for everyone who asks. Everything else goes to `answer`.
+  files: ReadonlyMap<string, PageFile>;
+  answer: Answer;
+}
+
+export interface LocalListener {
+  address: string;
+  // Takes no new connection from now on, and cuts the open ones when `work` has ended.
+  endAfter(work: Promise<number>): Promise<number>;
+}
+
+// Listens on this computer only. What holds for every address is decided here: the security
+// headers, and that no other Host is answered.
+export async function listenLocally(options: ListenOptions): Promise<{ status: 'listening'; listener: LocalListener } | { status: 'failed'; messages: string[] }> {
   async function answer(request: IncomingMessage, response: ServerResponse): Promise<void> {
     for (const [name, value] of Object.entries(SECURITY_HEADERS)) {
       response.setHeader(name, value);
@@ -249,13 +347,8 @@ export async function startScriptServer(options: ScriptServerOptions): Promise<S
       return sendRefusal(response, hostProblem.status, hostProblem.message);
     }
     const path = (request.url ?? '').split('?', 1)[0] ?? '';
-    if (request.method === 'GET') {
-      return answerRead(request, response, path);
-    }
-    if (request.method === 'POST') {
-      return answerChange(request, response, path, host);
-    }
-    sendRefusal(response, 405, 'The editor answers only GET and POST.');
+    const file = request.method === 'GET' ? options.files.get(path) : undefined;
+    return file === undefined ? options.answer(request, response, path, host) : sendPageFile(response, 200, file);
   }
 
   const httpServer = createServer((request, response) => {
@@ -264,7 +357,7 @@ export async function startScriptServer(options: ScriptServerOptions): Promise<S
       if (request.destroyed && !request.complete) {
         return;
       }
-      reportCrash(error);
+      reportCrash(options.terminal, error);
       if (response.headersSent) {
         response.destroy();
       } else {
@@ -273,11 +366,6 @@ export async function startScriptServer(options: ScriptServerOptions): Promise<S
     });
   });
 
-  // Read once before the page is offered, so that a folder it cannot show is refused here.
-  const firstView = await currentView([]);
-  if (!firstView.ok) {
-    return { status: 'failed', messages: firstView.messages };
-  }
   const listenProblem = await new Promise<string | null>((resolve) => {
     httpServer.once('error', (error: NodeJS.ErrnoException) => resolve(error.code ?? error.message));
     httpServer.listen(options.port, '127.0.0.1', () => resolve(null));
@@ -288,22 +376,25 @@ export async function startScriptServer(options: ScriptServerOptions): Promise<S
   }
 
   const { port } = httpServer.address() as AddressInfo;
-  async function close(signal: InterruptSignal): Promise<number> {
-    endedBy = signal;
-    interruptListeners.forEach((listener) => listener(signal));
+  async function endAfter(work: Promise<number>): Promise<number> {
     httpServer.close();
-    let exitCode = 0;
-    // Again after the first: a request that was accepted may just have started a voice run.
-    while (currentWork !== null) {
-      const voiceRun = runningExitCode;
-      await (currentWork as Promise<unknown>).catch(() => undefined);
-      exitCode = (await voiceRun) ?? exitCode;
-      // Lets the work's own `finally` take it off.
-      await new Promise((resolve) => setImmediate(resolve));
-    }
+    const exitCode = await work;
     httpServer.closeAllConnections();
-    await tracesSent;
     return exitCode;
   }
-  return { status: 'listening', server: { address: `http://127.0.0.1:${port}/`, close } };
+  return { status: 'listening', listener: { address: `http://127.0.0.1:${port}/`, endAfter } };
+}
+
+export async function startScriptServer(options: ScriptServerOptions): Promise<ScriptServerStart> {
+  const opened = await openFolderEditor({ ...options, prefix: '' });
+  if (opened.status === 'failed') {
+    return opened;
+  }
+  const { answer, close } = opened.editor;
+  const listening = await listenLocally({ port: options.port, terminal: options.terminal, files: await loadPageFiles(), answer });
+  if (listening.status === 'failed') {
+    return listening;
+  }
+  const { address, endAfter } = listening.listener;
+  return { status: 'listening', server: { address, close: (signal) => endAfter(close(signal)) } };
 }
