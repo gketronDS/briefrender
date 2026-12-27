@@ -32,7 +32,7 @@ test('another file is refused in one sentence', () => {
 });
 
 test('a deck that was not read from PowerPoint takes no original', () => {
-  for (const source of [{ format: 'brief', sha256: HASH }, { sha256: HASH }]) {
+  for (const source of [{ format: 'brief', sha256: HASH }, { sha256: HASH }, undefined, null]) {
     assert.equal(check(source), 'original_mismatch: This deck was not read from a PowerPoint file, so no original can be saved with it.');
   }
 });

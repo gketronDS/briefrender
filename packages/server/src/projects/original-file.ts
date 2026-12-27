@@ -23,7 +23,9 @@ export function checkOriginal(deckText: string, file: OriginalFile): OriginalChe
   if (!isUsableFileName(file.fileName)) {
     return refused('invalid_name', `The file name ${shownName} cannot be saved: it must be a plain name of 1 to ${LONGEST_FILE_NAME} characters.`);
   }
-  const { source } = JSON.parse(deckText) as { source: Record<string, unknown> };
+  // An earlier contract may have accepted a deck without a source, so that is no error here.
+  const deck = JSON.parse(deckText) as { source?: Record<string, unknown> | null };
+  const source = deck.source ?? {};
   if (source.format !== 'pptx') {
     return refused('original_mismatch', 'This deck was not read from a PowerPoint file, so no original can be saved with it.');
   }
