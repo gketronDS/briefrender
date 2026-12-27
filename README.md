@@ -234,6 +234,14 @@ npm run cli -- script <folder> [--port <n>]
 
 This prints the address of a page on your own computer. The page shows each scene with its slide, words, sources, audio and fact check. You can change the words, save, check, and remake the voice; a paid voice first shows its highest cost and is sent only after a second click. See [the script editor](docs/script-editor.md).
 
+## Try new versions on your Mac (optional)
+
+```
+npm run try -- <folder> [--branch <name>] [--port <n>]
+```
+
+This keeps the script editor running at the newest version of `main` or of the branch fixes are pushed to: a pushed fix runs on your computer about 15 seconds later. With `--branch` it follows that branch alone. It runs what is pushed without asking, so read [who can put code on your Mac this way](docs/try-on-your-mac.md#who-can-put-code-on-your-mac-this-way) first.
+
 ## Check the narration against the deck (optional)
 
 ```
@@ -282,7 +290,7 @@ A slide made from a brief has no picture. FFmpeg draws it from the instructions 
 
 Captions and the watermark use one committed font, Inter SemiBold (SIL Open Font License; see `packages/render/fonts/README.md`). There is no fallback font: drawn text with a character Inter lacks (an emoji, CJK) is refused, naming the characters (the first 10, then how many more). With `--no-burned-captions` the narration is not drawn, so it is not checked.
 
-You need FFmpeg 6.1 or later (`ffmpeg` and `ffprobe` on PATH) built with `libx264` and the filters `scale`, `pad`, `setsar`, `format`, `setparams`, `perspective`, `loop`, `settb`, `setpts`, `fps`, `trim`, `concat`, `drawbox`, `drawtext`, `color` and `overlay` (`sudo apt-get install ffmpeg`, or `brew install ffmpeg`). A video with sound also needs the `aac` encoder and the filters `anullsrc`, `aresample`, `aformat`, `asetpts`, `apad` and `atrim`. Nothing else is used in its place: a missing tool, encoder or filter, or an FFmpeg older than 6.1, is reported by name. The tests that export video need FFmpeg too, and fail with a plain sentence when it is absent.
+You need FFmpeg 6.1 or later (`ffmpeg` and `ffprobe` on PATH) built with `libx264` and the filters `scale`, `pad`, `setsar`, `format`, `setparams`, `perspective`, `loop`, `settb`, `setpts`, `fps`, `trim`, `concat`, `drawbox`, `drawtext`, `color` and `overlay` (`sudo apt-get install ffmpeg`; on a Mac `brew install ffmpeg@6` and [put it on your PATH](docs/try-on-your-mac.md#set-up-once), because plain `brew install ffmpeg` no longer has `drawtext`). A video with sound also needs the `aac` encoder and the filters `anullsrc`, `aresample`, `aformat`, `asetpts`, `apad` and `atrim`. Nothing else is used in its place: a missing tool, encoder or filter, or an FFmpeg older than 6.1, is reported by name. The tests that export video need FFmpeg too, and fail with a plain sentence when it is absent.
 
 FFmpeg and ffprobe are started with `PATH` as their only environment variable, so a provider key set for the `plan` step is not handed to a program that reads the slide pictures. On Linux a program run by the same user can still normally read it from `/proc` while the command runs, so this lowers the risk and does not remove it.
 
