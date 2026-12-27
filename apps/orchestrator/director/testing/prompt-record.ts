@@ -15,6 +15,7 @@ import {
   NARRATION_RETRY_SUFFIX_TEMPLATE,
 } from '../narrate.ts';
 import { OUTLINE_PROMPT_ID, OUTLINE_PROMPT_TEMPLATE, OUTLINE_PROMPT_VERSION } from '../outline.ts';
+import { STORY_PROMPTS } from '../../story/story-prompts.ts';
 import type { ReleasedPrompt } from '../released-prompts.ts';
 
 export interface PromptWords {
@@ -33,6 +34,7 @@ export const CURRENT_PROMPTS: readonly PromptWords[] = [
     version: NARRATION_PROMPT_VERSION,
     templates: [NARRATION_PROMPT_TEMPLATE, NARRATION_RETRY_SUFFIX_TEMPLATE],
   },
+  ...STORY_PROMPTS,
 ];
 
 // The templates are joined with a character no prompt has, so moving words from the end of
