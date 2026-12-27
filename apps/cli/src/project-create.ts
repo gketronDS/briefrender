@@ -10,7 +10,7 @@ import { prepareFolder } from './project-folder.ts';
 import { readProjectLink, tryToLink } from './project-link.ts';
 import { readOriginal } from './project-original.ts';
 import { reportOutcome, withJobFolder } from './project-outcome.ts';
-import type { NotKnown } from './project-outcome.ts';
+import type { LeftLock, NotKnown } from './project-outcome.ts';
 import { refusalForError, refused } from './project-refusal.ts';
 import type { Refused } from './project-refusal.ts';
 import { readOriginalState, storeMissingFiles } from './stored-files.ts';
@@ -37,7 +37,7 @@ export interface ProjectToCreate {
   originalPath: string | null;
 }
 
-export async function createFromFolder(services: ProjectServices, principal: Principal, input: ProjectToCreate): Promise<CreatedProject | Refused | NotKnown> {
+export async function createFromFolder(services: ProjectServices, principal: Principal, input: ProjectToCreate): Promise<(CreatedProject | Refused | NotKnown) & LeftLock> {
   return withJobFolder(input.folder, async () => {
     try {
       return await createFromLockedFolder(services, principal, input);

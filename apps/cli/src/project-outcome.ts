@@ -1,7 +1,7 @@
 // What a save says to whoever asked for it: saved, not saved, or not known.
 import { stat } from 'node:fs/promises';
 import type { MutationOutcome } from '../../../packages/server/src/db/run-mutation.ts';
-import { withPlanLock } from './plan-lock.ts';
+import { planLockPath, withPlanLock } from './plan-lock.ts';
 import { fileSystemError } from './plan-files.ts';
 import { refused } from './project-refusal.ts';
 import type { Refused } from './project-refusal.ts';
@@ -37,14 +37,32 @@ export function reportOutcome<Value>(outcome: MutationOutcome<Value>): { status:
   }
 }
 
+// Set when the work is done but its lock file could not be removed, as in a folder that has
+// become read-only meanwhile. The answer of the work counts all the same.
+export interface LeftLock {
+  lockProblem?: string;
+}
+
 // Runs `work` while no other command can change the plan in the folder.
-export async function withJobFolder<T>(folder: string, work: () => Promise<T>): Promise<T | Refused> {
+export async function withJobFolder<T extends object>(folder: string, work: () => Promise<T>): Promise<(T | Refused) & LeftLock> {
   const problem = await folderProblem(folder);
   if (problem !== null) {
     return problem;
   }
-  const locked = await withPlanLock(folder, work);
-  return locked.ok ? locked.value : { status: 'refused', refusal: locked.issue };
+  let finished: T | null = null;
+  try {
+    const locked = await withPlanLock(folder, async () => {
+      finished = await work();
+      return finished;
+    });
+    return locked.ok ? locked.value : { status: 'refused', refusal: locked.issue };
+  } catch (error) {
+    // Only removing the lock can fail once the work has finished.
+    const fileError = fileSystemError(error);
+    if (finished === null || fileError === null) throw error;
+    const lockProblem = `${planLockPath(folder)} could not be removed (${fileError.code}); delete that file before the next command.`;
+    return { ...(finished as T), lockProblem };
+  }
 }
 
 export async function folderProblem(folder: string): Promise<Refused | null> {

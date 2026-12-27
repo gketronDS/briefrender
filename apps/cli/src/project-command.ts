@@ -13,7 +13,7 @@ import { readProjectLink } from './project-link.ts';
 import { listLines, versionLines } from './project-list.ts';
 import { openIntoFolder } from './project-open.ts';
 import { addOriginal } from './project-original.ts';
-import { EXIT_FAILED, EXIT_OK, messageOf, missingLines, notKeptLines, originalAdvice, printFailure, printLines, printNothingNow, printUnsaved, reasonOf, storedAgainLines } from './project-output.ts';
+import { EXIT_FAILED, EXIT_OK, messageOf, missingLines, notKeptLines, originalAdvice, printFailure, printLeftLock, printLines, printNothingNow, printUnsaved, reasonOf, storedAgainLines } from './project-output.ts';
 import { refusalForError, refused } from './project-refusal.ts';
 import { saveFolder } from './project-save.ts';
 import { connectProjects, migrateProjects, readProjectSettings } from './project-services.ts';
@@ -84,6 +84,7 @@ async function runMigrate(io: CliIo, settings: ProjectSettings, options: Connect
 async function runCreate(args: ArgumentsOf<'create'>, io: CliIo, services: ProjectServices): Promise<number> {
   const { folder } = args;
   const result = await createFromFolder(services, LOCAL_PRINCIPAL, args);
+  printLeftLock(io, result);
   if (result.status !== 'created') {
     return printNothingNow(io, result);
   }
@@ -113,6 +114,7 @@ async function runOpen(args: ArgumentsOf<'open'>, io: CliIo, services: ProjectSe
 
 async function runSave({ folder, originalPath }: ArgumentsOf<'save'>, io: CliIo, services: ProjectServices): Promise<number> {
   const result = await saveFolder(services, LOCAL_PRINCIPAL, folder);
+  printLeftLock(io, result);
   if (result.status === 'refused' || result.status === 'unknown') {
     printUnsaved(io, result);
     if (result.status === 'refused' && result.refusal.code === 'stale_version') {

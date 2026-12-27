@@ -2,7 +2,7 @@
 import { quoted } from '../../../packages/contracts/src/printable-text.ts';
 import type { CliIo } from './cli.ts';
 import { EARLIER_TRY_NOT_KNOWN, UNAVAILABLE } from './project-outcome.ts';
-import type { FailedSave, NotKnown } from './project-outcome.ts';
+import type { FailedSave, LeftLock, NotKnown } from './project-outcome.ts';
 import type { Refused } from './project-refusal.ts';
 import type { NotKept } from './unstored-files.ts';
 
@@ -12,6 +12,10 @@ const SHOWN_PLACES = 5;
 
 export function printLines(stream: CliIo['stdout'], lines: readonly string[]): void {
   stream.write(lines.map((line) => `${line}\n`).join(''));
+}
+
+export function printLeftLock(io: CliIo, { lockProblem }: LeftLock): void {
+  printLines(io.stderr, lockProblem === undefined ? [] : [lockProblem]);
 }
 
 export function printFailure(io: CliIo, failure: Refused | NotKnown): number {

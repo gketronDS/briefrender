@@ -7,7 +7,7 @@ import type { NextVersionRef } from '../../../packages/server/src/projects/versi
 import { readProjectLink, tryToLink } from './project-link.ts';
 import type { ProjectLink } from './project-link.ts';
 import { reportOutcome, withJobFolder } from './project-outcome.ts';
-import type { EarlierSave, FailedSave, NotKnown } from './project-outcome.ts';
+import type { EarlierSave, FailedSave, LeftLock, NotKnown } from './project-outcome.ts';
 import { refusalForError } from './project-refusal.ts';
 import type { Refused } from './project-refusal.ts';
 import { compareWithProject, readSettledLink, writeLink } from './project-status.ts';
@@ -23,7 +23,7 @@ export type SavedFolder =
   | { status: 'unchanged'; projectId: string; versionNumber: number; headVersion: number; storedAgain: string[]; notKept: NotKept };
 
 // Changes no file but project.json, and that only when something was saved or is not known.
-export async function saveFolder(services: ProjectServices, principal: Principal, folder: string): Promise<SavedFolder | FailedSave> {
+export async function saveFolder(services: ProjectServices, principal: Principal, folder: string): Promise<(SavedFolder | FailedSave) & LeftLock> {
   const result = await withJobFolder(folder, () => saveLockedFolder(services, principal, folder));
   const wasNeverLocked = result.status === 'refused' && !('earlierSave' in result);
   return wasNeverLocked ? { ...result, earlierSave: await notedSave(folder) } : result;

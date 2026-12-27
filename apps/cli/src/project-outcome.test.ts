@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -20,14 +20,31 @@ test('only a committed request is called saved, and a silent database is not cal
 });
 
 test('a folder is worked on by one command at a time', async () => {
-  assert.equal(await withJobFolder(folder, async () => 'done'), 'done');
+  assert.deepEqual(await withJobFolder(folder, async () => ({ status: 'done' })), { status: 'done' });
   await writeFile(planLockPath(folder), '1\n');
-  const refusal = await withJobFolder<unknown>(folder, () => assert.fail('it ran'));
+  const refusal = await withJobFolder<object>(folder, () => assert.fail('it ran'));
   assert.equal((refusal as { refusal: { code: string } }).refusal.code, 'plan_locked');
+});
+
+test('a lock that cannot be removed is a warning beside the answer', async () => {
+  const lockPath = planLockPath(folder);
+  await rm(lockPath, { force: true });
+  // A folder in its place cannot be removed as a file, as nothing can in a read-only folder.
+  const replaceLock = async () => {
+    await rm(lockPath);
+    await mkdir(lockPath);
+  };
+  const result = await withJobFolder(folder, async () => {
+    await replaceLock();
+    return { status: 'done' };
+  });
+  await rm(lockPath, { recursive: true });
+  assert.equal(result.status, 'done');
+  assert.match(result.lockProblem ?? '', /plan\.json\.lock could not be removed \(\w+\); delete that file before the next command\.$/);
 });
 
 test('a folder that is not there is one sentence', async () => {
   const missing = join(folder, 'missing');
   const message = `Cannot open the job folder: ${missing} (ENOENT).`;
-  assert.deepEqual(await withJobFolder(missing, async () => 1), { status: 'refused', refusal: { code: 'file_missing', message } });
+  assert.deepEqual(await withJobFolder(missing, async () => ({})), { status: 'refused', refusal: { code: 'file_missing', message } });
 });

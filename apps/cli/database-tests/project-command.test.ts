@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { rm, writeFile } from 'node:fs/promises';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout } from 'node:timers/promises';
@@ -140,6 +140,21 @@ test('a database that keeps the person waiting is named on stderr', async () => 
     ...database, readSnapshot: (work) => database.readSnapshot(async (sql) => { await setTimeout(50); return work(sql); }),
   }) });
   assert.deepEqual([waiting.exitCode, waiting.stderr], [0, 'Waiting for the database ...\n']);
+});
+
+test('a lock that cannot be removed does not hide that the folder is saved', async () => {
+  await changePlan(job.folder, 'Second');
+  const lockPath = join(job.folder, 'plan.json.lock');
+  const saved = await run(['save', job.folder], { wrapDatabase: (database) => ({
+    ...database,
+    write: async (work) => {
+      await rm(lockPath);
+      await mkdir(lockPath);
+      return database.write(work);
+    },
+  }) });
+  assert.deepEqual([saved.exitCode, saved.stdout], [0, `Saved as version 2.\n${ORIGINAL_ADVICE}`]);
+  assert.match(saved.stderr, /^JOB\/plan\.json\.lock could not be removed /);
 });
 
 test('open says which version it wrote, and which is newest', async () => {
