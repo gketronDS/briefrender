@@ -14,6 +14,9 @@ export interface CameraPicture {
   heightPx: number;
   pictureCount: number;
   mayBeDamaged: boolean;
+  // The longest time for which one picture is held, because the recording has no other. Null when
+  // that could not be found out.
+  longestStillMs: number | null;
 }
 
 // `noPicture`: the recording itself holds none that can be used, so trying again cannot help.
@@ -22,6 +25,8 @@ export type ConvertedPicture = CameraPicture | { noPicture: true } | { problem: 
 // 120 seconds of a noisy 1280x720 picture took 27 s on 4 busy cores.
 const CONVERT_TIMEOUT_MS = 240_000;
 const PROBE_TIMEOUT_MS = 30_000;
+// The times of 120 seconds at 60 pictures a second are about 80 kB.
+const MAX_TIMES_BYTES = 4_000_000;
 
 // What browsers record. FFmpeg knows hundreds of other codecs, and nothing here needs them.
 const CAMERA_CODECS: ReadonlySet<string> = new Set(['vp8', 'vp9', 'av1', 'h264', 'hevc']);
@@ -53,6 +58,39 @@ async function describePicture(path: string, demuxer: RecordingDemuxer, ffprobe:
   } catch {
     return null;
   }
+}
+
+interface PictureTimes {
+  packets?: { pts_time?: string }[];
+  format?: { start_time?: string };
+}
+
+// The longest stretch of the take in which no new picture comes: before the first one, after the
+// last one, or between two. The pictures are only listed and not decoded.
+export async function longestStillMs(path: string, demuxer: RecordingDemuxer, durationMs: number, ffprobe: string): Promise<number | null> {
+  const wanted = ['-select_streams', 'v:0', '-show_entries', 'packet=pts_time:format=start_time'];
+  const input = ['-protocol_whitelist', 'file', '-f', demuxer, '-i', `file:${path}`];
+  const run = await runNativeProgram(ffprobe, ['-v', 'error', ...wanted, '-of', 'json=compact=1', ...input], { timeoutMs: PROBE_TIMEOUT_MS, maxStdoutBytes: MAX_TIMES_BYTES });
+  if (run.outcome !== 'finished') {
+    return null;
+  }
+  let printed: PictureTimes;
+  try {
+    printed = JSON.parse(run.stdout) as PictureTimes;
+  } catch {
+    return null;
+  }
+  // FFmpeg counts from the first moment of sound or picture, and so does the take.
+  const startSeconds = Number(printed.format?.start_time ?? 0);
+  const times = (printed.packets ?? []).map(({ pts_time: seconds }) => (Number(seconds) - startSeconds) * 1000);
+  const timesInTake = times.filter((time) => time > 0 && time < durationMs).sort((one, other) => one - other);
+  let longest = 0;
+  let previous = 0;
+  for (const time of [...timesInTake, durationMs]) {
+    longest = Math.max(longest, time - previous);
+    previous = time;
+  }
+  return Math.round(longest);
 }
 
 function evenAtMost(length: number): number {
@@ -197,5 +235,6 @@ export async function convertCameraPicture(recordingPath: string, demuxer: Recor
   if ((await stat(mp4Path)).size > MAX_CAMERA_FILE_BYTES) {
     return { problem: `The picture of the recording is larger than ${MAX_CAMERA_FILE_BYTES / 1_000_000} MB, so nothing was saved. Record a shorter one, or without the camera.` };
   }
-  return { ...size, pictureCount: plan.pictureCount, mayBeDamaged: run.stderr.trim() !== '' };
+  const stillMs = await longestStillMs(recordingPath, demuxer, durationMs, tools.ffprobe);
+  return { ...size, pictureCount: plan.pictureCount, mayBeDamaged: run.stderr.trim() !== '', longestStillMs: stillMs };
 }

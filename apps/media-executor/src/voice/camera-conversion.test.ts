@@ -11,7 +11,7 @@ import { loudnessByFrame, runTestFfmpeg } from '../testing/audio.ts';
 import { brightnessByPicture, changesOf, middleColour, writeCameraRecording, writeFlatColour } from '../testing/camera-recording.ts';
 import type { CameraRecordingOptions } from '../testing/camera-recording.ts';
 import { writeFakeFfmpeg } from '../testing/fake-ffmpeg.ts';
-import { cameraSize, convertCameraPicture } from './camera-conversion.ts';
+import { cameraSize, convertCameraPicture, longestStillMs } from './camera-conversion.ts';
 import type { ConvertedPicture } from './camera-conversion.ts';
 import { convertRecording } from './take-conversion.ts';
 import type { RecordingDemuxer } from './take-conversion.ts';
@@ -180,6 +180,22 @@ test('times that jump by hours are refused as too long, and do not fill the memo
   const picture = await convertCameraPicture(recording, 'matroska', newPath(), 2000, tools);
   assertConverted(picture);
   assert.equal(picture.pictureCount, 60);
+});
+
+test('it says how long the picture stands still because the recording has none for that time', async () => {
+  // The picture is 4 seconds long in each; the sound is longer or shorter than that.
+  const cases: [string, CameraRecordingOptions, number, number][] = [
+    ['all there', {}, 4000, 33],
+    ['it stops early', {}, 7000, 3033],
+    ['it starts late', { pictureDelaySeconds: 2 }, 4000, 2000],
+    ['it comes after the sound has ended', { pictureDelaySeconds: 6 }, 4000, 4000],
+    ['it has a hole', { jump: { seconds: 3, streams: 'both' } }, 7000, 3033],
+  ];
+  for (const [name, options, durationMs, expected] of cases) {
+    const found = await longestStillMs(await camera(options), 'matroska', durationMs, tools.ffprobe);
+    assert.ok(found !== null && Math.abs(found - expected) <= 40, `${name}: ${found} and not ${expected}`);
+  }
+  assert.equal(await longestStillMs(join(scratch, 'none'), 'matroska', 1000, tools.ffprobe), null);
 });
 
 test('a recording without a picture that can be read says so; when FFmpeg fails, the recording is not blamed', async () => {

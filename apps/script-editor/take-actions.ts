@@ -102,6 +102,18 @@ export const MAX_CAMERA_UPLOAD_BYTES = 300_000_000;
 
 const DAMAGE_NOTE = 'Part of the recording could not be read, so some sound may be missing. Listen to the take to its end.';
 
+// A shorter one is hardly seen, and a camera can take that long to start.
+const NOTICEABLE_STILL_MS = 1_000;
+
+function stillPictureNotes(longestStillMs: number | null): string[] {
+  if (longestStillMs === null || longestStillMs <= NOTICEABLE_STILL_MS) {
+    return [];
+  }
+  const seconds = Math.round(longestStillMs / 1000);
+  const time = seconds === 1 ? 'a second' : `${seconds} seconds`;
+  return [`For about ${time} the camera gave no picture, so your face stands still there. Look at the take to its end.`];
+}
+
 const PICTURE_DAMAGE_NOTE = 'Part of the picture could not be read. Look at the take to its end.';
 const NO_PICTURE_NOTE = 'No picture in the recording could be used, so only its sound was saved.';
 
@@ -146,7 +158,7 @@ async function receiveTake(context: TakeContext, request: IncomingMessage, scene
     } else {
       const { widthPx, heightPx, pictureCount } = picture;
       video = { sourcePath: mp4Path, widthPx, heightPx, pictureCount };
-      notes.push(...(picture.mayBeDamaged ? [PICTURE_DAMAGE_NOTE] : []));
+      notes.push(...(picture.mayBeDamaged ? [PICTURE_DAMAGE_NOTE] : []), ...stillPictureNotes(picture.longestStillMs));
     }
   }
   const newTake = { sceneId: scene.id, sourcePath: wavPath, extension: '.wav', durationMs: converted.durationMs, narrationSha256: words, origin: 'recorded', maybeDamaged: converted.mayBeDamaged, video } as const;

@@ -98,6 +98,17 @@ test('a camera upload without a usable picture is kept as sound, and one without
   assert.equal((await readdir(join(folder, 'voice/takes/scn_01'))).length, 2);
 });
 
+test('a picture that stops long before the sound is kept, with a note', async (t) => {
+  const editor = await openEditor(t, await freshJob());
+  const whole = await editor.record('scn_01', camera, CAMERA_TYPE);
+  assert.deepEqual(replyOf(whole).notes, []);
+  const shortPicture = join(scratch, 'short-picture.webm');
+  await runTestFfmpeg(['-t', '1', '-i', `file:${cameraPath}`, '-i', `file:${cameraPath}`, '-map', '0:v', '-map', '1:a', '-c', 'copy', `file:${shortPicture}`]);
+  const saved = await editor.record('scn_01', await readFile(shortPicture), CAMERA_TYPE);
+  assert.deepEqual(replyOf(saved).notes, ['For about 3 seconds the camera gave no picture, so your face stands still there. Look at the take to its end.']);
+  assert.notEqual(firstScene(saved).takes[1]?.video, null);
+});
+
 test('when only the picture fails for a reason of this computer, nothing is saved and the person is told', async (t) => {
   const folder = await freshJob();
   const ffmpeg = await writeFakeFfmpeg('case "$last" in *.mp4) echo "No space left on device" >&2; exit 228 ;; esac\nexec "$REAL" "$@"');
