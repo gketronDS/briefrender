@@ -141,7 +141,10 @@ test('a take of other words is used only when the person accepts that', async (t
   const refused = await use(editor, 'scn_01', 1);
   assert.equal(refused.status, 422);
   assert.match(replyOf(refused).messages[0], /^Take 1 of scene 1 was recorded for other words/);
-  assert.equal(replyOf(await use(editor, 'scn_01', 1, true)).view.scenes[0].audio.state, 'recorded');
+  const { audio } = replyOf(await use(editor, 'scn_01', 1, true)).view.scenes[0];
+  assert.deepEqual([audio.state, audio.message], ['recorded', 'This is your own recording. It was made for other words, and you chose to use it for these.']);
+  await editor.record('scn_01', webm);
+  assert.match(replyOf(await use(editor, 'scn_01', 2)).view.scenes[0].audio.message, /made for these words/);
 });
 
 test('one recorded scene and the rest by the paid voice: the recording is never sent', async (t) => {

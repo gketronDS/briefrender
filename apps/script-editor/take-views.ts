@@ -2,7 +2,7 @@
 import type { Scene, VideoPlan } from '../../packages/contracts/src/video-plan.ts';
 import { resolveJobFile } from '../media-executor/src/job-files.ts';
 import { canNameFiles } from '../media-executor/src/voice/produce-voice.ts';
-import { readTakes } from '../media-executor/src/voice/takes.ts';
+import { isTakeOfOtherWords, readTakes } from '../media-executor/src/voice/takes.ts';
 import type { Take } from '../media-executor/src/voice/takes.ts';
 import { hasNarration, inspectClip, narrationSha256 } from '../media-executor/src/voice/voice-file.ts';
 import type { VoiceEntry } from '../media-executor/src/voice/voice-file.ts';
@@ -30,6 +30,8 @@ export interface PlanTakes {
   // Set when takes.json cannot be used; no scene then has takes to show.
   problem: string | null;
   takesOf(scene: Scene, entry: VoiceEntry | undefined, isChecked: boolean): Promise<TakeView[]>;
+  // Whether the recording with this hash is a take that was made only for other words.
+  isOfOtherWords(scene: Scene, sha256: string): boolean;
 }
 
 // A take whose file is gone is left out. Its content is checked only when it is used: reading
@@ -63,5 +65,8 @@ export async function readPlanTakes(realJobFolder: string, files: JobFileList): 
     }
     return views;
   }
-  return { problem, takesOf };
+  function isOfOtherWords(scene: Scene, sha256: string): boolean {
+    return isTakeOfOtherWords(takes, scene.id, scene.narration.text, sha256);
+  }
+  return { problem, takesOf, isOfOtherWords };
 }

@@ -8,6 +8,7 @@ import { checkEntry, hasNarration, readVoiceEntries } from '../media-executor/sr
 import type { VoiceEntry } from '../media-executor/src/voice/voice-file.ts';
 import type { JobFileList } from './job-file-list.ts';
 import type { AudioView } from './script-types.ts';
+import type { PlanTakes } from './take-views.ts';
 
 export interface SceneAudio {
   view: AudioView;
@@ -36,11 +37,14 @@ function madeBy(entry: VoiceEntry): string {
 }
 
 // What audio made for the present words is. Only a voice that was given the words is said to match.
-function fittingAudio(driver: VoiceEntry['driver']): Pick<AudioView, 'state' | 'message'> {
-  switch (driver) {
+function fittingAudio(entry: VoiceEntry, wasMadeForOtherWords: boolean): Pick<AudioView, 'state' | 'message'> {
+  switch (entry.driver) {
     case 'silence':
       return { state: 'silent', message: 'Silence, timed for these words. Nobody says them.' };
     case 'files':
+      if (wasMadeForOtherWords) {
+        return { state: 'recorded', message: 'This is your own recording. It was made for other words, and you chose to use it for these.' };
+      }
       return { state: 'recorded', message: 'This is your own recording, made for these words. The editor cannot hear whether it says them.' };
     default:
       return { state: 'matches', message: 'The audio was made from these words.' };
@@ -72,7 +76,8 @@ function withoutEntry(scene: Scene): AudioView {
   return { state: 'none', message: 'No audio yet.', clip: null };
 }
 
-export async function readPlanAudio(realJobFolder: string, plan: VideoPlan, files: JobFileList): Promise<PlanAudio> {
+// `isOfOtherWords` says whether a recording is a take that was made for other words.
+export async function readPlanAudio(realJobFolder: string, plan: VideoPlan, files: JobFileList, isOfOtherWords: PlanTakes['isOfOtherWords']): Promise<PlanAudio> {
   const read = await readVoiceEntries(realJobFolder);
   const problem = read !== null && 'issue' in read ? read.issue.message : null;
   const entries = read !== null && 'entries' in read ? read.entries : [];
@@ -88,7 +93,7 @@ export async function readPlanAudio(realJobFolder: string, plan: VideoPlan, file
     const checked = await checkEntry(entry, realJobFolder, narrations);
     if ('clip' in checked) {
       const damage = entry.maybe_damaged === true ? ' The file may be damaged: listen to it to the end.' : '';
-      const { state, message } = fittingAudio(entry.driver);
+      const { state, message } = fittingAudio(entry, isOfOtherWords(scene, entry.sha256));
       return { view: { state, message: `${message}${damage}`, clip }, clip: checked.clip };
     }
     if (checked.issue.code === 'narration_changed') {

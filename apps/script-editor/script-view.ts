@@ -106,8 +106,8 @@ export async function readScriptView(folder: string, files: JobFileList, setup: 
   const pictures = await measurePictures(folder, deck, plan);
   const slideOf = slideReader({ deck, pictureSizes: pictures.sizes, files });
   const sourcesOf = sourceReader(deck);
-  const planAudio = await readPlanAudio(folder, plan, files);
   const planTakes = await readPlanTakes(folder, files);
+  const planAudio = await readPlanAudio(folder, plan, files, planTakes.isOfOtherWords);
   const check = await readCheck(plan, deck);
 
   const forPage = sentencesForPage(plan.scenes.map((scene) => scene.id));
