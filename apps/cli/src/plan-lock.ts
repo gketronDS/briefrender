@@ -1,7 +1,7 @@
 // One command at a time may change plan.json. A command that reads the plan, works, and then
 // replaces it runs inside `withPlanLock`; a second one is refused, so neither can overwrite
 // the other's result. The lock is a file next to plan.json that only one process can create.
-import { rmSync, writeFileSync } from 'node:fs';
+import { closeSync, lstatSync, openSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileSystemError } from './plan-files.ts';
 
@@ -19,16 +19,49 @@ export function planLockPath(folder: string): string {
 
 // The flag 'wx' creates the file or fails when it exists, in one step of the file system. The
 // process id inside is only for a person who finds the file.
+function writeLockFile(path: string): void {
+  // A failure here means that the lock is not ours, so whatever is there stays.
+  const lockFile = openSync(path, 'wx');
+  try {
+    writeFileSync(lockFile, `${process.pid}\n`);
+  } catch (error) {
+    // On a full disk the file is created but nothing fits into it. Left behind, it would block
+    // every later command.
+    rmSync(path, { force: true });
+    throw error;
+  } finally {
+    closeSync(lockFile);
+  }
+}
+
+// False for an empty file, a folder, a link or anything else this module never leaves in place
+// of a lock. Only its kind and size are looked at, never what it says.
+function looksLikeLock(path: string): boolean {
+  try {
+    const status = lstatSync(path);
+    return status.isFile() && status.size > 0;
+  } catch {
+    // The command that held it has just ended.
+    return true;
+  }
+}
+
+function lockedIssue(path: string): PlanLockIssue {
+  const message = looksLikeLock(path)
+    ? `Another command is changing plan.json (${path} exists); wait for it to end, or delete that file if no command is running.`
+    : `Cannot lock plan.json: ${path} exists but is not a complete lock file, perhaps from a command that ran on a full disk; delete it if no command is running, then run again.`;
+  return { code: 'plan_locked', message };
+}
+
 function createLockFile(path: string): PlanLockIssue | null {
   try {
-    writeFileSync(path, `${process.pid}\n`, { flag: 'wx' });
+    writeLockFile(path);
     return null;
   } catch (error) {
     const fileError = fileSystemError(error);
     if (fileError === null) throw error;
     if (fileError.code === 'EEXIST') {
-      const message = `Another command is changing plan.json (${path} exists); wait for it to end, or delete that file if no command is running.`;
-      return { code: 'plan_locked', message };
+      return lockedIssue(path);
     }
     return { code: 'plan_not_lockable', message: `Cannot lock plan.json: ${path} (${fileError.code})` };
   }

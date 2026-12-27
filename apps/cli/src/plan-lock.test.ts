@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import fs from 'node:fs';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -40,6 +42,36 @@ test('a folder that cannot hold the lock is refused', async () => {
   const missing = join(folder, 'none');
   const locked = await withPlanLock(missing, async () => 'ran');
   assert.deepEqual(locked, { ok: false, issue: { code: 'plan_not_lockable', message: `Cannot lock plan.json: ${join(missing, 'plan.json.lock')} (ENOENT)` } });
+});
+
+test('a lock that cannot be written, as on a full disk, is not left behind', async (t) => {
+  // The file is created and then the write into it fails.
+  t.mock.method(fs, 'writeFileSync', (target: string | number) => {
+    if (typeof target === 'string') {
+      fs.closeSync(fs.openSync(target, 'wx'));
+    }
+    throw Object.assign(new Error('no space'), { code: 'ENOSPC' });
+  });
+  syncBuiltinESMExports();
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+  const locked = await withPlanLock(folder, async () => 'ran');
+  assert.deepEqual(locked, { ok: false, issue: { code: 'plan_not_lockable', message: `Cannot lock plan.json: ${lockPath} (ENOSPC)` } });
+  assert.deepEqual(await readdir(folder), []);
+});
+
+test('an empty lock, or one that is no file, says what to do and is not removed', async () => {
+  const message = `Cannot lock plan.json: ${lockPath} exists but is not a complete lock file, perhaps from a command that ran on a full disk; delete it if no command is running, then run again.`;
+  const makers = [() => writeFile(lockPath, ''), () => mkdir(lockPath)];
+  for (const makeLock of makers) {
+    await makeLock();
+    const locked = await withPlanLock(folder, async () => 'ran');
+    assert.deepEqual(locked, { ok: false, issue: { code: 'plan_locked', message } });
+    assert.deepEqual(await readdir(folder), ['plan.json.lock']);
+    await rm(lockPath, { recursive: true });
+  }
 });
 
 // ── Real processes ───────────────────────────────────────────────────────────
