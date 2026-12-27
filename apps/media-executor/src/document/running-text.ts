@@ -65,18 +65,26 @@ export function shiftedText(before: string, shift: Shift, typed: string): string
   if (isFootnoteMark(before, text)) {
     return '';
   }
-  // '1st' and 'Brand™' read well as they are; anything with a digit or a sign does not.
-  return text === '' || /^[\p{L}™®©]+$/u.test(text) ? typed : `^${text}`;
+  const isOrdinal = /\d$/.test(before) && /^(?:st|nd|rd|th|er|re|ère|ème)$/i.test(text);
+  // '1st' and 'Brand™' read well as they are.
+  if (text === '' || isOrdinal || /^(?:[™®©℠]|TM|SM)$/.test(text)) {
+    return typed;
+  }
+  // A small label such as 'new' is a word of its own, but the 'n' of '2ⁿ' is a power.
+  return /^\p{L}{3,}/u.test(text) ? ` ${text}` : `^${text}`;
 }
 
+// Behind these a small raised number belongs to the unit: '40 feet²'.
+const LONG_UNIT = /(?:feet|foot|inch|inches|yards?|miles?|met(?:er|re)s?)$/i;
+
 // '[3]', '*' or a small number behind a word or a full stop: 'revenue¹', 'last year.²'. Behind a
-// number, a short unit or a symbol, or behind a word that counts something, it is a power: '10⁶',
+// number, a short word or a symbol, or behind a unit, it is a power: '10⁶',
 // 'm²', 'x²', '40 feet²'.
 function isFootnoteMark(before: string, text: string): boolean {
   if (/^(?:\[[^\]]{1,10}\]|[*†‡]{1,3})$/.test(text)) {
     return true;
   }
   const isSmallNumber = /^\d{1,3}(?:\s?[,–-]\s?\d{1,3})*$/.test(text);
-  const followsWord = /\p{L}{4}$/u.test(before) && !/\d\s?\p{L}+$/u.test(before);
+  const followsWord = /\p{L}{4}$/u.test(before) && !LONG_UNIT.test(before);
   return isSmallNumber && (followsWord || /[.,;:!?"”’»]$/u.test(before.trimEnd()));
 }

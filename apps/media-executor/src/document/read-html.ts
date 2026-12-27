@@ -8,7 +8,7 @@ import { HiddenPart } from './hidden-part.ts';
 import { htmlPieces } from './html-pieces.ts';
 import type { HtmlPiece } from './html-pieces.ts';
 import { PageTable } from './page-table.ts';
-import { RunningText, shiftedText } from './running-text.ts';
+import { RunningText } from './running-text.ts';
 import type { Shift } from './running-text.ts';
 import { tidyBlanks } from './tidy-blanks.ts';
 
@@ -27,6 +27,8 @@ const HEADING = /^h([1-6])$/;
 const HIDING_STYLE = /(?:display\s{0,5}:\s{0,5}none|visibility\s{0,5}:\s{0,5}hidden)/i;
 // The sign that many sites put after a heading, with a link to it.
 const HEADING_LINK = /^[\s#¶§🔗\u200b]*$/u;
+// What a button in a heading does, where it is not the heading itself.
+const BUTTON_COMMAND = /^\s*(?:copy|copied|share|edit|link|permalink|save|expand|collapse|close|menu)(?:\s(?:this|the|a|link|url|section|page|code|anchor|to|clipboard)){0,4}\s*$/i;
 // A main part with fewer characters is taken for a wrong mark, and the whole page is used.
 const ENOUGH_CHARACTERS = 200;
 // Tables inside tables. Deeper ones are read as if they were not there.
@@ -50,6 +52,8 @@ class PageReader {
   #documentTitle = '';
   #isInTitle = false;
   #hidden: HiddenPart | null = null;
+  // How many of each tag were opened and not closed.
+  readonly #openTags = new Map<string, number>();
   #mainDepth = 0;
   #preDepth = 0;
   // <code> tags that are open inside <pre>.
@@ -61,8 +65,8 @@ class PageReader {
   // The words since the last block ended, and what they are.
   readonly #words = new RunningText();
   #heading: { level: number; anchor?: string } | null = null;
-  // The words of a link inside a heading, until it is known whether they are only a sign.
-  #headingLink: string | null = null;
+  // The words of a link or button inside a heading, until it is known whether they belong to it.
+  #headingPart: RunningText | null = null;
   #shift: Shift | null = null;
   // '• ', or the number of a step.
   #itemMark: string | null = null;
@@ -99,12 +103,11 @@ class PageReader {
   }
 
   #say(text: string): void {
-    if (this.#headingLink !== null) {
-      this.#headingLink += this.#shift === null ? text : shiftedText(this.#headingLink, this.#shift, text);
-    } else if (this.#shift !== null) {
-      this.#words.addShifted(this.#shift, text);
+    const words = this.#headingPart ?? this.#words;
+    if (this.#shift !== null) {
+      words.addShifted(this.#shift, text);
     } else {
-      this.#words.add(text);
+      words.add(text);
     }
   }
 
@@ -124,8 +127,11 @@ class PageReader {
         this.#say(' ');
       }
       const hasNoContent = NO_CLOSING_TAG.has(tag) || (piece.closesItself && (tag === 'svg' || tag === 'math'));
-      this.#hidden = hasNoContent ? null : new HiddenPart(tag);
+      this.#hidden = hasNoContent ? null : new HiddenPart(tag, INLINE, this.#openTags);
       return;
+    }
+    if (!NO_CLOSING_TAG.has(tag)) {
+      this.#openTags.set(tag, (this.#openTags.get(tag) ?? 0) + 1);
     }
     if (tag === 'title') {
       this.#isInTitle = true;
@@ -153,9 +159,9 @@ class PageReader {
   #openInline(tag: string): void {
     if (tag === 'code' && this.#preDepth > 0) {
       this.#codeDepth += 1;
-    } else if (tag === 'a' && this.#heading !== null) {
-      this.#endHeadingLink();
-      this.#headingLink = '';
+    } else if ((tag === 'a' || tag === 'button') && this.#heading !== null) {
+      this.#endHeadingPart();
+      this.#headingPart = new RunningText();
     } else if (tag === 'sup' || tag === 'sub') {
       this.#shift = tag === 'sup' ? 'raised' : 'lowered';
     }
@@ -164,18 +170,18 @@ class PageReader {
   #closeInline(tag: string): void {
     if (tag === 'code') {
       this.#codeDepth = Math.max(0, this.#codeDepth - 1);
-    } else if (tag === 'a') {
-      this.#endHeadingLink();
+    } else if (tag === 'a' || tag === 'button') {
+      this.#endHeadingPart();
     } else if (tag === 'sup' || tag === 'sub') {
       this.#shift = null;
     }
   }
 
-  #endHeadingLink(): void {
-    const text = this.#headingLink;
-    this.#headingLink = null;
-    if (text !== null && !HEADING_LINK.test(text)) {
-      this.#say(text);
+  #endHeadingPart(): void {
+    const text = this.#headingPart?.take() ?? '';
+    this.#headingPart = null;
+    if (!HEADING_LINK.test(text) && !BUTTON_COMMAND.test(text)) {
+      this.#words.add(text);
     }
   }
 
@@ -220,6 +226,7 @@ class PageReader {
   }
 
   #close(tag: string): void {
+    this.#openTags.set(tag, Math.max(0, (this.#openTags.get(tag) ?? 0) - 1));
     if (tag === 'title') {
       this.#isInTitle = false;
       return;
@@ -262,7 +269,7 @@ class PageReader {
 
   // The words so far become a heading or a block.
   #endBlock(): void {
-    this.#endHeadingLink();
+    this.#endHeadingPart();
     this.#shift = null;
     const words = this.#words.take();
     if (this.#preDepth > 0) {

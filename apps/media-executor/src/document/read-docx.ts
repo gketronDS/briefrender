@@ -21,14 +21,18 @@ const WORD_NAMESPACES: ReadonlySet<string> = new Set([
 const DEFAULT_BODY_PART = 'word/document.xml';
 const HEADER_OR_FOOTER = /^word\/(?:header|footer)\d*\.xml$/;
 const COMMENTS_PART = 'word/comments.xml';
-// Everything else in the file, such as its pictures and fonts, is never unpacked.
-const WANTED_PART = /^(?:_rels\/\.rels|docProps\/core\.xml|word\/(?:document\d*|styles|comments|header\d*|footer\d*)\.xml)$/;
+const PACKAGE_RELATIONSHIPS = '_rels/.rels';
+// Read besides the body. Everything else in the file, such as its pictures, is never unpacked.
+const WANTED_PART = /^(?:docProps\/core\.xml|word\/(?:styles|comments|header\d*|footer\d*)\.xml)$/;
 // All wanted parts together. Reading XML takes about 70 times its size in memory; a book of a
 // thousand pages has about this much.
 const MAX_XML_BYTES = 12_000_000;
 // Containers whose text is not part of the page's running text.
 const LEFT_OUT: ReadonlySet<string> = new Set(['del', 'moveFrom', 'Fallback', 'txbxContent', 'pPr', 'rPr', 'sdtPr', 'tblPr', 'trPr', 'tcPr']);
 const MAX_STYLE_STEPS = 20;
+// Node.nodeType values.
+const TEXT_NODE = 3;
+const CDATA_SECTION_NODE = 4;
 
 interface ParagraphStyle {
   // The outline level it gives: 1 for 'heading 1'; null for body text.
@@ -51,8 +55,9 @@ interface LeftOutCounts {
 }
 
 export async function readDocx(bytes: Uint8Array): Promise<ReadBlocks> {
-  const pkg = await openPptxPackage(bytes, { isWanted: (name) => WANTED_PART.test(name), maxBytes: MAX_XML_BYTES });
-  const bodyPart = bodyPartName(pkg);
+  const relationships = await openPptxPackage(bytes, { isWanted: (name) => name === PACKAGE_RELATIONSHIPS, maxBytes: MAX_XML_BYTES });
+  const bodyPart = bodyPartName(relationships);
+  const pkg = await openPptxPackage(bytes, { isWanted: (name) => name === bodyPart || WANTED_PART.test(name), maxBytes: MAX_XML_BYTES });
   if (!pkg.parts.has(bodyPart)) {
     throw new DeckReadError('missing_part', `Missing part ${bodyPart}`);
   }
@@ -111,10 +116,10 @@ function aroundThePageGap(pkg: PptxPackage): MaterialGap[] {
 }
 
 function bodyPartName(pkg: PptxPackage): string {
-  if (!pkg.parts.has('_rels/.rels')) {
+  if (!pkg.parts.has(PACKAGE_RELATIONSHIPS)) {
     return DEFAULT_BODY_PART;
   }
-  const relationships = allDescendantElements(parseXmlPart(pkg, '_rels/.rels').documentElement as Element);
+  const relationships = allDescendantElements(parseXmlPart(pkg, PACKAGE_RELATIONSHIPS).documentElement as Element);
   const target = relationships.find((element) => element.getAttribute('Type')?.endsWith('/officeDocument'))?.getAttribute('Target');
   return target ? posix.normalize(target.replace(/^\/+/, '')) : DEFAULT_BODY_PART;
 }
@@ -201,6 +206,16 @@ function paragraphText(paragraph: Element, styles: Styles, counts: LeftOutCounts
   return words.take().trim();
 }
 
+// Without the text of elements inside it: Word writes none there, and a hostile file that nests
+// thousands would otherwise give the same words again and again.
+function ownText(element: Element): string {
+  let text = '';
+  for (let node = element.firstChild; node !== null; node = node.nextSibling) {
+    text += node.nodeType === TEXT_NODE || node.nodeType === CDATA_SECTION_NODE ? (node.nodeValue ?? '') : '';
+  }
+  return text;
+}
+
 // The words of a run, which is a piece of a paragraph that looks the same throughout.
 function addRun(run: Element, words: RunningText, isHiddenByStyle: boolean, styles: Styles, counts: LeftOutCounts): 'enter' | 'pass' {
   const properties = child(run, 'rPr');
@@ -211,7 +226,7 @@ function addRun(run: Element, words: RunningText, isHiddenByStyle: boolean, styl
   const position = wordAttribute(child(properties, 'vertAlign'), 'val');
   for (const element of allChildElements(run)) {
     if (isWord(element, 't')) {
-      const text = element.textContent ?? '';
+      const text = ownText(element);
       if (position === 'superscript' || position === 'subscript') {
         words.addShifted(position === 'superscript' ? 'raised' : 'lowered', text);
       } else {

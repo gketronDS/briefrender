@@ -34,8 +34,14 @@ export class HiddenPart {
   // How many of each tag are open, the part's own included.
   readonly #open = new Map<string, number>();
 
-  constructor(tag: string) {
+  readonly #inlineTags: ReadonlySet<string>;
+  readonly #openAround: ReadonlyMap<string, number>;
+
+  // `openAround` counts the tags that were open when the part began.
+  constructor(tag: string, inlineTags: ReadonlySet<string>, openAround: ReadonlyMap<string, number>) {
     this.#tag = tag;
+    this.#inlineTags = inlineTags;
+    this.#openAround = openAround;
     this.#open.set(tag, 1);
   }
 
@@ -59,10 +65,18 @@ export class HiddenPart {
     const openCount = this.#count(tag);
     if (openCount === 0) {
       // It closes something that was open before the hidden part began.
-      return rule?.parents.has(tag) ? 'ended before' : 'inside';
+      const closesParent = rule === undefined ? this.#closesAround(tag) : rule.parents.has(tag);
+      return closesParent ? 'ended before' : 'inside';
     }
     this.#open.set(tag, openCount - 1);
     return tag === this.#tag && openCount === 1 ? 'ended' : 'inside';
+  }
+
+  // '<section><div hidden>x</section>' ends the hidden part although its own tag stays open.
+  #closesAround(tag: string): boolean {
+    // Any other block has already ended an open <p>, which rarely has a closing tag.
+    const isEndedParagraph = tag === 'p' && !this.#inlineTags.has(this.#tag);
+    return !this.#inlineTags.has(tag) && !isEndedParagraph && (this.#openAround.get(tag) ?? 0) > 0;
   }
 
   #count(tag: string): number {

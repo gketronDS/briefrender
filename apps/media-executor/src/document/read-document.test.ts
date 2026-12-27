@@ -110,6 +110,8 @@ test('a hidden part of a page ends where HTML ends it, and the rest is kept', as
     ['<ul><li hidden>No<ul><li>No</ul><li>Yes</ul>', ['list [] • Yes']],
     ['<ul><li hidden>No</ul>Yes', ['text [] Yes']],
     ['<table><tr><th>A<th>B<tr><td hidden>No<td>Yes<td>1<tr hidden><td>No<tr><td>x<td>2</table>', ['table [] A | B\nYes | 1\nx | 2']],
+    ['<p>One <span hidden>No</p>Yes', ['text [] One\n\nYes']],
+    ['<section><div hidden>No</section>Yes', ['text [] Yes']],
     ['<svg/>Yes<math/>', ['text [] Yes']],
     ['<div hidden><svg/><div>No</div>No</div>Yes', ['text [] Yes']],
     ['<form action="x"><h1>T</h1><p>Yes</p><button>Send</button></form>', ['text [T] Yes']],
@@ -120,8 +122,8 @@ test('a hidden part of a page ends where HTML ends it, and the rest is kept', as
 });
 
 test('raised signs never make another number, in any format', async () => {
-  const words = 'About 10^6 users on 40 m^2, 1st in revenue last year. H2O';
-  const page = 'About 10<sup>6</sup> users on 40 m<sup>2</sup>, 1<sup>st</sup> in revenue<sup><a href="#f1">1</a></sup> last year.<sup>[2]</sup> H<sub>2</sub>O';
+  const words = 'About 10^6 users on 40 m^2, 1st in 2023 revenue last year. H2O';
+  const page = 'About 10<sup>6</sup> users on 40 m<sup>2</sup>, 1<sup>st</sup> in 2023 revenue<sup><a href="#f1">1</a></sup> last year.<sup>[2]</sup> H<sub>2</sub>O';
   assert.deepEqual(shape((await read(`<p>${page}</p>`, 'html')).passages), [`text [] ${words}`]);
   assert.deepEqual(shape((await read(`${page}`, 'markdown')).passages), [`text [] ${words}`]);
 
@@ -129,9 +131,14 @@ test('raised signs never make another number, in any format', async () => {
     `<w:r>${position === undefined ? '' : `<w:rPr><w:vertAlign w:val="${position}"/></w:rPr>`}<w:t xml:space="preserve">${text}</w:t></w:r>`;
   const runs = [
     run('About 10'), run('6', 'superscript'), run(' users on 40 m'), run('2', 'superscript'), run(', 1'), run('s', 'superscript'), run('t', 'superscript'),
-    run(' in revenue'), run('1', 'superscript'), run(' last year.'), run('2', 'superscript'), run(' H'), run('2', 'subscript'), run('O'),
+    run(' in 2023 revenue'), run('1', 'superscript'), run(' last year.'), run('2', 'superscript'), run(' H'), run('2', 'subscript'), run('O'),
   ];
   assert.deepEqual(shape((await read(makeDocx(`<w:p>${runs.join('')}</w:p>`), 'docx')).passages), [`text [] ${words}`]);
+});
+
+test('raised letters are powers, ordinals or small labels', async () => {
+  const page = '<p>2<sup>n</sup>, O(n<sup>k</sup>), 40 feet<sup>2</sup>, Brand<sup>TM</sup>, Gateway<sup>new</sup></p>';
+  assert.deepEqual(shape((await read(page, 'html')).passages), ['text [] 2^n, O(n^k), 40 feet^2, BrandTM, Gateway new']);
 });
 
 test('a blank that groups the digits of a number stays', async () => {
@@ -158,6 +165,16 @@ test('a page: tables that only arrange it, tables inside tables, and formulas', 
   assert.deepEqual(material.gaps.map((gap) => gap.code), ['formulas_left_out']);
 });
 
+test('a page: data tables stay tables, also with headings or code in their cells', async () => {
+  const prices = '<table><tr><th>Plan<th><h3>Basic</h3><th><h3>Pro</h3><tr><td>Price<td>$5<td>$9</table>';
+  const options = '<table><tr><th>Name<th>Example<tr><td>port<td><pre>a: 1\nb: 2</pre></table>';
+  assert.deepEqual(shape((await read(prices + options, 'html')).passages), ['table [] Plan | Basic | Pro\nPrice | $5 | $9', 'table [] Name | Example\nport | a: 1 b: 2']);
+});
+
+test('a page: a button that does something is no part of the heading', async () => {
+  assert.deepEqual(shape((await read('<h2>Install <button>Copy link</button></h2><p>x</p>', 'html')).passages), ['text [Install] x']);
+});
+
 test('a page without a main part keeps its header, but not its footer', async () => {
   assert.deepEqual(shape((await read('<header><h1>Plans</h1></header><p>Two.</p><aside>Note.</aside><footer>Imprint</footer>', 'html')).passages), ['text [Plans] Two.\n\nNote.']);
 });
@@ -171,6 +188,20 @@ test('Markdown: code in quotations and in sentences', async () => {
   const quoted = ['> ```sh', '> npm ci', '> ```', '> Then wait.', '', '> ```', '> npm start', 'Done.'];
   assert.deepEqual(shape((await read(quoted.join('\n'), 'markdown')).passages), ['code [] npm ci', 'text [] Then wait.', 'code [] npm start', 'text [] Done.']);
   assert.deepEqual(shape((await read('```npm ci```\n\nThen wait.', 'markdown')).passages), ['text [] npm ci\n\nThen wait.']);
+});
+
+test('Markdown: shown code keeps its comments, and hidden ones go wherever code ends', async () => {
+  const cases: [string[], string[]][] = [
+    [['Include it:', '', '    <script src="a.js"></script>'], ['text [] Include it:', 'code [] <script src="a.js"></script>']],
+    [['Write ``<!-- more -->`` to cut, and `x` after'], ['text [] Write <!-- more --> to cut, and x after']],
+    [['> ```', '> code', '', 'Public <!-- internal --> text'], ['code [] code', 'text [] Public text']],
+    [['~~~', '<!-- a -->', '~~~js', '<!-- b -->', '~~~', '<!-- c -->', 'x'], ['code [] <!-- a -->\n~~~js\n<!-- b -->', 'text [] x']],
+    [['- ```js', '  run()', '  ```', '- Then <!-- d --> wait'], ['code [] run()', 'list [] • Then wait']],
+    [['Not a digit: [^a-z] here'], ['text [] Not a digit: [^a-z] here']],
+  ];
+  for (const [lines, expected] of cases) {
+    assert.deepEqual(shape((await read(lines.join('\n'), 'markdown')).passages), expected, lines.join('\n'));
+  }
 });
 
 test('Markdown: headings as HTML, numbers, footnotes, notes and thin table rows', async () => {
@@ -245,10 +276,17 @@ test('Word: a second title, body text, hidden styles, shifted rows and things le
   assert.deepEqual(material.gaps.map((gap) => gap.code), ['symbols_left_out', 'margins_left_out']);
 });
 
+test('Word: the body is found by the name that the file gives it', async () => {
+  const relationships = '<Relationships><Relationship Type="http://x/officeDocument" Target="word/main.xml"/></Relationships>';
+  const body = '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Yes</w:t></w:r></w:p></w:body></w:document>';
+  const file = makeDocx(paragraph('No'), [{ name: '_rels/.rels', data: relationships }, { name: 'word/main.xml', data: body }]);
+  assert.deepEqual(shape((await read(file, 'docx')).passages), ['text [] Yes']);
+});
+
 test('Word: hostile files are refused or read in little time, and pictures are not unpacked', async () => {
   const styles = Array.from({ length: 20_000 }, (_, index) => `<w:style w:styleId="s${index}"><w:basedOn w:val="s0"/>${index === 0 ? '<w:x/>'.repeat(20_000) : ''}</w:style>`).join('');
   const files: Uint8Array[] = [
-    makeDocx(`<w:p><w:r>${'<w:t>'.repeat(2_000)}x${'</w:t>'.repeat(2_000)}</w:r></w:p>`),
+    makeDocx(`<w:p><w:r><w:t>x${'<w:t>'.repeat(2_000)}${'</w:t>'.repeat(2_000)}</w:t></w:r></w:p>`),
     makeDocx(paragraph('x'), [], `<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">${styles}</w:styles>`),
     makeDocx(paragraph('x'), [{ name: 'word/media/a.png', data: 'x'.repeat(20_000_000) }]),
   ];
@@ -257,6 +295,10 @@ test('Word: hostile files are refused or read in little time, and pictures are n
     assert.deepEqual(shape((await read(file, 'docx')).passages), ['text [] x']);
     assert.ok(performance.now() - start < 5_000);
   }
+  const nestedRuns = `<w:p>${'<w:r><w:t>a'.repeat(3_000)}${'</w:t></w:r>'.repeat(3_000)}</w:p>`;
+  const start = performance.now();
+  assert.equal((await read(makeDocx(nestedRuns), 'docx')).passages[0]?.text, 'a'.repeat(3_000));
+  assert.ok(performance.now() - start < 2_000);
   await assert.rejects(read(makeDocx(paragraph('x'.repeat(12_000_000))), 'docx'), (error) => error instanceof DeckReadError && error.code === 'too_large');
 });
 
@@ -284,7 +326,8 @@ test('hostile files are read in little time', async () => {
   const inputs: [string, DocumentFormat][] = [
     ...['# ', '#', '-', '|-', '`', '*a ', '_a ', '[x](', '![', '<a ', '&', '\\', '<!--', '| a\n|-|\n', ' \n', '- a\n', '• '].map((piece): [string, DocumentFormat] => [`x ${many(piece)}x`, 'markdown']),
     ...['<', '<a ', '<a "', '<!--', '<script>', '<table>', '<tr>', '<td>', '<div>', '<li>', '</', '<h1>', '&#', '<table><tr><td rowspan=1000 colspan=1000>'].map((piece): [string, DocumentFormat] => [`x${many(piece)}`, 'html']),
-    [many('\n '), 'text'], [`a${many('\n')}b`, 'text'],
+    [many('\n '), 'text'], [`a${many('\n').repeat(6)}b`, 'text'], [`${' '.repeat(800_000)}${many('<!---->')}`, 'markdown'],
+    [`<h1><a>${many('x<sup>1')}`, 'html'], [`<h1><a>${many('x<sup>1</sup>')}`, 'html'], [many('`<!--``'), 'markdown'],
     ...['`<!--', '> ', '<sup>1</sup>', '1. ', '<script>', '[^1]'].map((piece): [string, DocumentFormat] => [`x ${many(piece)}`, 'markdown']),
     ...['a<sup>1</sup>', '<li hidden>', '<table><tr><td>', '<h1><a>x', '<ol><li>'].map((piece): [string, DocumentFormat] => [many(piece), 'html']),
     [`<table><tr><td rowspan=1000>${'x'.repeat(1_000_000)}${'<tr><td>y'.repeat(5_000)}</table>`, 'html'],

@@ -1,70 +1,57 @@
-// Takes out of a Markdown file what nobody sees who reads it: comments, and scripts and styles
-// written as HTML. Code blocks and `code` in a sentence keep theirs, because there it is shown.
-const FENCE_LINE = /^[\s>]*(`{3,}(?=[^`]*$)|~{3,})/;
+// Takes out of the lines of a Markdown file what nobody sees who reads it: comments, and scripts
+// and styles written as HTML. The reader gives it every line that is not code; what stands between
+// ` signs in a sentence is shown, so it stays.
 const HIDDEN_START = /<!--|<(script|style)\b/gi;
+const ENDS = ['-->', '</script', '</style'];
 
-export function withoutHiddenText(lines: readonly string[]): string[] {
-  const kept: string[] = [];
-  const lastLineWith = lastLines(lines);
-  // The marks that opened a block of code.
-  let fence: string | null = null;
+export class HiddenText {
+  // For each ending, the number of the last line that holds it: whether a hidden text ends at all.
+  readonly #lastLineWith: ReadonlyMap<string, number>;
   // What ends the hidden text that is still open.
-  let hiddenUntil: string | null = null;
-  for (const [index, line] of lines.entries()) {
-    const marks: string | undefined = hiddenUntil === null ? FENCE_LINE.exec(line)?.[1] : undefined;
-    if (fence !== null || marks !== undefined) {
-      const closes: boolean = fence !== null && marks?.startsWith(fence) === true;
-      fence = closes ? null : (fence ?? marks ?? null);
-      kept.push(line);
-      continue;
-    }
-    const cut = withoutHiddenIn(line, hiddenUntil, (end) => (lastLineWith.get(end) ?? -1) > index);
-    hiddenUntil = cut.hiddenUntil;
-    kept.push(cut.shown);
+  #openUntil: string | null = null;
+
+  constructor(lines: readonly string[]) {
+    this.#lastLineWith = new Map(ENDS.map((end) => [end, lines.findLastIndex((line) => line.toLowerCase().includes(end))]));
   }
-  return kept;
-}
 
-const ENDS = ['-->', '</script', '</style'] as const;
+  get isOpen(): boolean {
+    return this.#openUntil !== null;
+  }
 
-// The number of the last line that holds each ending, to know whether a hidden text ends at all.
-function lastLines(lines: readonly string[]): Map<string, number> {
-  return new Map(ENDS.map((end) => [end, lines.findLastIndex((line) => line.toLowerCase().includes(end))]));
-}
-
-function withoutHiddenIn(line: string, openUntil: string | null, endsLater: (end: string) => boolean): { shown: string; hiddenUntil: string | null } {
-  const lowered = line.replace(/[A-Z]+/g, (letters) => letters.toLowerCase());
-  let shown = '';
-  let position = 0;
-  let hiddenUntil = openUntil;
-  const isInCode = codeCheck(line);
-  while (true) {
-    if (hiddenUntil !== null) {
-      const end = lowered.indexOf(hiddenUntil, position);
-      if (end === -1) {
-        return { shown, hiddenUntil };
+  shownOf(line: string, index: number): string {
+    // Only A to Z are changed, so every place in it is the same place in `line`.
+    const lowered = line.replace(/[A-Z]+/g, (letters) => letters.toLowerCase());
+    const firstWord = line.search(/\S/);
+    const isInCode = codeCheck(line);
+    let shown = '';
+    let position = 0;
+    while (true) {
+      if (this.#openUntil !== null) {
+        const end = lowered.indexOf(this.#openUntil, position);
+        if (end === -1) {
+          return shown;
+        }
+        position = this.#openUntil === '-->' ? end + 3 : endOfTag(line, end);
+        this.#openUntil = null;
       }
-      position = hiddenUntil === '-->' ? end + 3 : endOfTag(line, end);
-      hiddenUntil = null;
+      HIDDEN_START.lastIndex = position;
+      let start = HIDDEN_START.exec(line);
+      while (start !== null && isInCode(start.index)) {
+        start = HIDDEN_START.exec(line);
+      }
+      if (start === null) {
+        return shown + line.slice(position);
+      }
+      const until = start[1] === undefined ? '-->' : `</${start[1].toLowerCase()}`;
+      const ends = lowered.includes(until, start.index) || (this.#lastLineWith.get(until) ?? -1) > index;
+      if (!ends && start.index > firstWord) {
+        // Such as 'a <!-- that nobody closed', which is shown as it was typed.
+        return shown + line.slice(position);
+      }
+      shown += line.slice(position, start.index);
+      position = start.index + start[0].length;
+      this.#openUntil = until;
     }
-    HIDDEN_START.lastIndex = position;
-    let start = HIDDEN_START.exec(line);
-    while (start !== null && isInCode(start.index)) {
-      start = HIDDEN_START.exec(line);
-    }
-    if (start === null) {
-      return { shown: shown + line.slice(position), hiddenUntil: null };
-    }
-    const until = start[1] === undefined ? '-->' : `</${start[1].toLowerCase()}`;
-    const startsLine = line.slice(0, start.index).trim() === '';
-    const ends = lowered.includes(until, start.index) || endsLater(until);
-    if (!ends && !startsLine) {
-      // Such as 'a <!-- that nobody closed', which is shown as it was typed.
-      return { shown: shown + line.slice(position), hiddenUntil: null };
-    }
-    shown += line.slice(position, start.index);
-    position = start.index + start[0].length;
-    hiddenUntil = until;
   }
 }
 
@@ -73,16 +60,33 @@ function endOfTag(line: string, from: number): number {
   return end === -1 ? line.length : end + 1;
 }
 
-// Whether a place in the line stands between two `. It is asked from left to right, so it counts
-// on from the last place; counting from the start each time would take too long in a hostile line.
+// Whether a place in the line is code. As many ` signs as open code close it, so that
+// '``a ` b``' is one piece. The places must be asked from left to right.
 function codeCheck(line: string): (position: number) => boolean {
-  const lastSign = line.lastIndexOf('`');
-  let counted = 0;
-  let isOpen = false;
+  const spans = codeSpans(line);
+  let next = 0;
   return (position) => {
-    for (; counted < position; counted += 1) {
-      isOpen = line.charAt(counted) === '`' ? !isOpen : isOpen;
+    while ((spans[next]?.end ?? Infinity) <= position) {
+      next += 1;
     }
-    return isOpen && lastSign > position;
+    return (spans[next]?.start ?? Infinity) <= position;
   };
+}
+
+function codeSpans(line: string): { start: number; end: number }[] {
+  const marks = [...line.matchAll(/`+/g)].map((match) => ({ start: match.index, length: match[0].length }));
+  const lastOfLength = new Map(marks.map((mark, index) => [mark.length, index]));
+  const spans: { start: number; end: number }[] = [];
+  for (let index = 0; index < marks.length; index += 1) {
+    const opening = marks[index];
+    if (opening === undefined || (lastOfLength.get(opening.length) ?? index) === index) {
+      continue;
+    }
+    index += 1;
+    while (marks[index]?.length !== opening.length) {
+      index += 1;
+    }
+    spans.push({ start: opening.start, end: (marks[index]?.start ?? line.length) + opening.length });
+  }
+  return spans;
 }

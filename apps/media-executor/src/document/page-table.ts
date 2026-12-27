@@ -1,6 +1,6 @@
 // One table of a web page while it is read. Many tables hold data, but some only arrange the page:
-// those with a single row or column, or with headings, code or other tables in their cells. Of
-// these the cells' contents are kept one after another, as if there were no table.
+// those with a single row or column, with other tables in their cells, or with a heading and its
+// text in one cell. Of these the cells' contents are kept one after another, as if there were no table.
 import type { Block } from './blocks.ts';
 import { TableGrid } from './table-grid.ts';
 
@@ -38,9 +38,9 @@ export class PageTable {
   }
 
   finished(): { blocks: Block[]; isCut: boolean } {
-    const contents = this.#rows.flat().flatMap((cell) => cell.blocks);
-    const onlyArranges = contents.some((block) => block.kind === 'heading' || block.kind === 'table' || (block.kind === 'code' && block.text.includes('\n')));
-    if (onlyArranges) {
+    const cells = this.#rows.flat();
+    const contents = cells.flatMap((cell) => cell.blocks);
+    if (cells.some(arrangesPage)) {
       return { blocks: contents, isCut: false };
     }
     const grid = new TableGrid();
@@ -54,6 +54,11 @@ export class PageTable {
     const isRealTable = rows.length >= 2 && (rows[0]?.length ?? 0) >= 2;
     return isRealTable ? { blocks: [{ kind: 'table', rows }], isCut: grid.isCut } : { blocks: contents, isCut: false };
   }
+}
+
+function arrangesPage({ blocks }: PageCell): boolean {
+  const hasHeadedText = blocks.length > 1 && blocks.some((block) => block.kind === 'heading');
+  return hasHeadedText || blocks.some((block) => block.kind === 'table');
 }
 
 function textOf(block: Block): string {

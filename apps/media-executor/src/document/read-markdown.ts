@@ -4,7 +4,7 @@
 import { cutTablesGap, leftOutGap } from './blocks.ts';
 import type { Block, ReadBlocks } from './blocks.ts';
 import { withoutEntities } from './html-entities.ts';
-import { withoutHiddenText } from './markdown-hidden-text.ts';
+import { HiddenText } from './markdown-hidden-text.ts';
 import { shiftedText } from './running-text.ts';
 import { TableGrid } from './table-grid.ts';
 import { tidyBlanks } from './tidy-blanks.ts';
@@ -22,7 +22,7 @@ const INDENTED_CODE = /^(?: {4}|\t)/;
 // '[name]: https://a.b "Title"' only serves other links. '[Note]: this costs more' is a sentence.
 const LINK_TARGET = /^ {0,3}\[[^\]^][^\]]*\]:\s*\S+(?:\s+(?:"[^"]*"|'[^']*'|\([^()]*\)))?\s*$/;
 // The words of a footnote stand behind its mark: '[^1]: Before taxes.'
-const FOOTNOTE = /^ {0,3}\[\^[^\]]{1,60}\]:\s*/;
+const FOOTNOTE = /^ {0,3}\[\^([^\]]{1,60})\]:\s*/;
 
 // The line of a table that stands under its names: '| --- | :-: |'.
 function isTableRule(line: string): boolean {
@@ -43,12 +43,15 @@ interface OpenFence {
 }
 
 export function readMarkdown(source: string): ReadBlocks {
-  const reader = new MarkdownReader(withoutFrontMatter(source.replace(/\r\n?/g, '\n').split('\n')));
-  return reader.read();
+  return new MarkdownReader(withoutFrontMatter(source.replace(/\r\n?/g, '\n').split('\n'))).read();
 }
 
 class MarkdownReader {
   readonly #lines: string[];
+  readonly #hidden: HiddenText;
+  // The names of the footnotes that have words; only these are marks where they stand in a text.
+  readonly #footnotes: ReadonlySet<string>;
+  #previousIsBlank = true;
   readonly #blocks: Block[] = [];
   #title: string | null = null;
   #pictureCount = 0;
@@ -58,15 +61,22 @@ class MarkdownReader {
   #fence: OpenFence | null = null;
   readonly #steps = new StepNumbers();
 
-  constructor(typedLines: string[]) {
-    this.#lines = withoutHiddenText(typedLines);
+  constructor(lines: string[]) {
+    this.#lines = lines;
+    this.#hidden = new HiddenText(lines);
+    this.#footnotes = new Set(lines.flatMap((line) => FOOTNOTE.exec(line)?.[1] ?? []));
   }
 
   read(): ReadBlocks {
     for (const [index, line] of this.#lines.entries()) {
-      if (this.#fence === null || !this.#takeCode(this.#fence, line)) {
-        this.#takeLine(index, withoutQuoteMarks(line));
+      if (this.#fence !== null && this.#takeCode(this.#fence, line)) {
+        this.#previousIsBlank = false;
+        continue;
       }
+      const isCode = !this.#hidden.isOpen && this.#isIndentedCode(withoutQuoteMarks(line));
+      const shown = isCode ? line : this.#hidden.shownOf(line, index);
+      this.#takeLine(shown, withoutQuoteMarks(this.#lines[index + 1] ?? ''));
+      this.#previousIsBlank = withoutQuoteMarks(shown).trim() === '';
     }
     this.#close();
     const gaps = [...leftOutGap(this.#pictureCount, 'picture', 'pictures', 'pictures_left_out'), ...cutTablesGap(this.#cutTableCount)];
@@ -92,17 +102,26 @@ class MarkdownReader {
     return true;
   }
 
-  #takeLine(index: number, line: string): void {
-    const typed = this.#lines[index] ?? '';
-    const [, indent = '', marks] = FENCE.exec(line) ?? [];
-    if (marks !== undefined) {
+  // Lines that stand four blanks in show code, unless they go on with a paragraph or a list.
+  #isIndentedCode(line: string): boolean {
+    const isInList = this.#open?.kind === 'list';
+    return INDENTED_CODE.test(line) && line.trim() !== '' && !isInList && (this.#previousIsBlank || this.#open?.kind === 'code');
+  }
+
+  #takeLine(typed: string, nextLine: string): void {
+    const line = withoutQuoteMarks(typed);
+    // A block of code can begin right behind the mark of a list item.
+    const [, itemIndent = '', , itemWords] = LIST_ITEM.exec(line) ?? [];
+    const isItemWithCode = itemWords !== undefined && FENCE.test(itemWords);
+    const [, indent = '', marks] = FENCE.exec(isItemWithCode ? itemWords : line) ?? [];
+    if (marks !== undefined && (isItemWithCode || !this.#isIndentedCode(line))) {
       this.#close();
-      this.#fence = { marks, indent: indent.length, quoteDepth: splitQuoteMarks(typed, Infinity).depth };
+      const itemWidth = isItemWithCode ? itemIndent.length + 2 : 0;
+      this.#fence = { marks, indent: indent.length + itemWidth, quoteDepth: splitQuoteMarks(typed, Infinity).depth };
       return;
     }
     const open = this.#open;
-    const previousIsBlank = withoutQuoteMarks(this.#lines[index - 1] ?? '').trim() === '';
-    const underline = open?.kind === 'text' && !previousIsBlank ? UNDERLINE.exec(line)?.[1] : undefined;
+    const underline = open?.kind === 'text' && !this.#previousIsBlank ? UNDERLINE.exec(line)?.[1] : undefined;
     if (underline !== undefined && open !== null) {
       this.#open = null;
       this.#addHeading(underline.startsWith('=') ? 1 : 2, open.lines.join(' '));
@@ -130,10 +149,10 @@ class MarkdownReader {
       this.#add('text', line.replace(FOOTNOTE, ''));
       return;
     }
-    this.#takeWords(line, withoutQuoteMarks(this.#lines[index + 1] ?? ''), previousIsBlank);
+    this.#takeWords(line, nextLine);
   }
 
-  #takeWords(line: string, nextLine: string, previousIsBlank: boolean): void {
+  #takeWords(line: string, nextLine: string): void {
     const open = this.#open;
     const startsTable = line.includes('|') && nextLine.includes('|') && isTableRule(nextLine);
     if (startsTable || (open?.kind === 'table' && line.includes('|'))) {
@@ -142,14 +161,14 @@ class MarkdownReader {
     }
     const item = LIST_ITEM.exec(line);
     // In the middle of a paragraph, '2019. We grew' is the end of a sentence and the next one.
-    const isMidSentence = open?.kind === 'text' && !previousIsBlank && item?.[2] !== undefined && item[2] !== '1';
+    const isMidSentence = open?.kind === 'text' && !this.#previousIsBlank && item?.[2] !== undefined && item[2] !== '1';
     if (item !== null && !isMidSentence) {
       const mark = item[2] === undefined ? '•' : `${this.#steps.next((item[1] ?? '').length, item[2])}.`;
       this.#add('list', `${mark} ${item[3] ?? ''}`);
-    } else if (open?.kind === 'list' && (!previousIsBlank || /^\s{2,}/.test(line))) {
+    } else if (open?.kind === 'list' && (!this.#previousIsBlank || /^\s{2,}/.test(line))) {
       // The rest of the item above.
       open.lines[open.lines.length - 1] += ` ${line.trim()}`;
-    } else if (INDENTED_CODE.test(line) && (previousIsBlank || open?.kind === 'code')) {
+    } else if (this.#isIndentedCode(line)) {
       this.#add('code', line.replace(INDENTED_CODE, ''));
     } else {
       this.#steps.startAgain();
@@ -181,7 +200,7 @@ class MarkdownReader {
         break;
       case 'list':
         this.#pictureCount += open.lines.reduce((count, item) => count + countPictures(item), 0);
-        this.#blocks.push({ kind: 'list', text: open.lines.map(inlineText).filter((item) => item !== '').join('\n') });
+        this.#blocks.push({ kind: 'list', text: open.lines.map((item) => this.#wordsOf(item)).filter((item) => item !== '').join('\n') });
         break;
     }
   }
@@ -194,13 +213,17 @@ class MarkdownReader {
       return;
     }
     this.#pictureCount += countPictures(typed);
-    this.#blocks.push({ kind: 'text', text: inlineText(typed) });
+    this.#blocks.push({ kind: 'text', text: this.#wordsOf(typed) });
+  }
+
+  #wordsOf(typed: string): string {
+    return inlineText(typed, this.#footnotes);
   }
 
   #addHeading(level: number, typed: string): void {
     this.#steps.startAgain();
     this.#pictureCount += countPictures(typed);
-    const text = inlineText(typed);
+    const text = this.#wordsOf(typed);
     this.#title ??= level === 1 && text !== '' ? text : null;
     this.#blocks.push({ kind: 'heading', level, text });
   }
@@ -212,7 +235,7 @@ class MarkdownReader {
       this.#pictureCount += countPictures(line);
       grid.startRow();
       for (const cell of tableCells(line)) {
-        grid.addCell(cell);
+        grid.addCell(this.#wordsOf(cell));
       }
     }
     this.#cutTableCount += grid.isCut ? 1 : 0;
@@ -287,7 +310,7 @@ function withoutEndMarks(heading: string): string {
 
 function tableCells(line: string): string[] {
   const inner = line.trim().replace(/^\|/, '').replace(/(?<!\\)\|$/, '');
-  return inner.split(/(?<!\\)\|/).map(inlineText);
+  return inner.split(/(?<!\\)\|/);
 }
 
 // In every pattern below the repeated part cannot hold the sign that starts it, so a hostile line
@@ -298,7 +321,7 @@ const WEB_LINK = /<(https?:\/\/[^<>\s]+)>/g;
 // A letter must follow at once, so 'a < b and c > d' stays as it is.
 // Raised and lowered signs, also as a link to a footnote.
 const SHIFTED = /<(sup|sub)\b[^<>]{0,300}>(?:<a\b[^<>]{0,500}>)?([^<>]{0,100})(?:<\/a>)?<\/su[pb]>/gi;
-const FOOTNOTE_MARK = /\[\^[^[\]\s]{1,60}\]/g;
+const FOOTNOTE_MARK = /\[\^([^[\]]{1,60})\]/g;
 const HTML_TAG = /<\/?[a-z][a-z0-9-]*(?:\s[^<>]*)?\/?>/gi;
 const INLINE_CODE = /`+([^`]*)`+/g;
 // Marks count only outside words, so 'total_sales_net' and '2**3' are left alone.
@@ -320,12 +343,12 @@ function writeShifted(_match: string, tag: string, typed: string, position: numb
   return shiftedText(whole.slice(Math.max(0, position - 60), position), tag.toLowerCase() === 'sup' ? 'raised' : 'lowered', typed);
 }
 
-export function inlineText(line: string): string {
+function inlineText(line: string, footnotes: ReadonlySet<string>): string {
   const held: string[] = [];
   const hold = (_match: string, typed: string): string => `\ue000${held.push(typed) - 1}\ue001`;
   let text = line.replace(/[\ue000\ue001]/g, '').replace(INLINE_CODE, hold).replace(ESCAPED_SIGN, hold);
   // Pictures first: a badge is a picture inside a link.
-  text = text.replace(PICTURE, '').replace(LINK, '$1').replace(FOOTNOTE_MARK, '').replace(WEB_LINK, hold);
+  text = text.replace(PICTURE, '').replace(LINK, '$1').replace(FOOTNOTE_MARK, (mark, name: string) => (footnotes.has(name) ? '' : mark)).replace(WEB_LINK, hold);
   text = text.replace(SHIFTED, writeShifted).replace(HTML_TAG, ' ');
   for (const mark of EMPHASIS) {
     text = text.replace(mark, '$1');
