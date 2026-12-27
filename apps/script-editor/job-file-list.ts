@@ -1,6 +1,6 @@
-// The files of the job folder that the page may load: only those that deck.json, voice.json or
-// takes.json name, each under an address made from a hash. No path ever comes from a request, so a request
-// cannot ask for another file.
+// The files of the job folder that the page may load: only those that deck.json, voice.json,
+// takes.json or presenter.json name, each under an address made from a hash. No path ever comes from a
+// request, so a request cannot ask for another file.
 import { createHash } from 'node:crypto';
 import { open } from 'node:fs/promises';
 import type { FileHandle } from 'node:fs/promises';
@@ -107,7 +107,7 @@ async function sendFile(request: IncomingMessage, response: ServerResponse, path
   }
 }
 
-// A browser asks for a part of an audio file to jump within it. Only a single range is
+// A browser asks for a part of an audio or video file to jump within it. Only a single range is
 // understood; for anything else the whole file is sent, which HTTP allows.
 export function requestedRange(header: string | undefined, size: number): { start: number; end: number } | 'unsatisfiable' | null {
   const match = /^bytes=(\d{0,15})-(\d{0,15})$/.exec(header ?? '');

@@ -1,6 +1,7 @@
 // The player's arithmetic, without anything of the browser. The sound's clock decides which frame
 // is shown: nobody hears a dropped picture, but everybody hears sound that stops or jumps.
 import type { ManifestScene, RenderManifest } from '../../../../packages/contracts/src/render-manifest.ts';
+import { presenterView } from '../../../../packages/render/src/frame-at.ts';
 import { FPS } from '../../../../packages/render/src/frame-time.ts';
 
 export interface RunningClock {
@@ -16,6 +17,17 @@ export function frameAtTime(clock: RunningClock, time: number): number {
 
 export function timeOfFrame(clock: RunningClock, frame: number): number {
   return clock.startedAt + (frame - clock.startFrame) / FPS;
+}
+
+// Where the sound is, in seconds from the start of this frame. Below 0 when it is still to come.
+export function secondsSinceFrame(clock: RunningClock, frame: number, time: number): number {
+  return time - timeOfFrame(clock, frame);
+}
+
+// Which camera picture belongs to a frame of the video. Before the scene it is the first one.
+export function cameraPictureAt(scene: Pick<ManifestScene, 'first_frame' | 'presenter'>, frame: number): number {
+  const sceneFrame = Math.max(frame - scene.first_frame, 0);
+  return scene.presenter === undefined ? 0 : presenterView(scene.presenter, sceneFrame, FPS).pictureIndex;
 }
 
 // Scenes are back to back, so the last one that has begun holds the frame.

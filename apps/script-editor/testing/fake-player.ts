@@ -1,19 +1,36 @@
 // A player without a browser: its clock, its loads and its canvas are moved by the test.
 import type { RenderManifest } from '../../../packages/contracts/src/render-manifest.ts';
-import type { SceneMedia } from '../page/player/playback-parts.ts';
+import type { FaceWish, SceneFace, SceneMedia } from '../page/player/playback-parts.ts';
 import { makePlayback } from '../page/player/playback.ts';
 import type { PlayerVideo } from '../script-types.ts';
 
-// Each scene as [id, frames]. Every scene has a clip of its own length.
-export function videoOf(digest: string, lengths: [string, number][]): PlayerVideo {
+// Each scene as [id, frames, camera pictures]. Every scene has a clip of its own length.
+export function videoOf(digest: string, lengths: [string, number, number?][]): PlayerVideo {
   let firstFrame = 0;
-  const scenes = lengths.map(([id, frameCount]) => {
-    const scene = { id, first_frame: firstFrame, frame_count: frameCount, audio: { path: `${id}.wav`, sha256: '', duration_ms: (frameCount * 1000) / 30 } };
+  const scenes = lengths.map(([id, frameCount, pictureCount]) => {
+    const presenter = pictureCount === undefined ? undefined : { path: `${id}.mp4`, duration_ms: (pictureCount * 1000) / 30 };
+    const scene = { id, first_frame: firstFrame, frame_count: frameCount, audio: { path: `${id}.wav`, sha256: '', duration_ms: (frameCount * 1000) / 30 }, presenter };
     firstFrame += frameCount;
     return scene;
   });
   const manifest = { scenes, total_frames: firstFrame } as unknown as RenderManifest;
-  return { manifest, digest, pictures: [], clips: [], fonts: [], captionNotes: [], voiceProblems: [] };
+  return { manifest, digest, pictures: [], clips: [], presenters: [], fonts: [], captionNotes: [], facelessNotes: [], voiceProblems: [] };
+}
+
+// A face that shows what the test says.
+export function makeStageFace(onFaceChange: () => void) {
+  const wishes: FaceWish[] = [];
+  const now: { shown: number | null; problem: ReturnType<SceneFace<string>['problem']> } = { shown: null, problem: null };
+  const face: SceneFace<string> = {
+    follow: (wish) => wishes.push(wish),
+    shown: () => (now.shown === null ? null : { index: now.shown, picture: `face${now.shown}` }),
+    problem: () => now.problem,
+  };
+  function change(shown: number | null, problem: typeof now.problem = null): void {
+    Object.assign(now, { shown, problem });
+    onFaceChange();
+  }
+  return { face, wishes, change };
 }
 
 interface Load {
@@ -21,6 +38,9 @@ interface Load {
   sceneIndex: number;
   // The slide of an earlier load of this scene.
   knownSlide: string | null;
+  // The first camera picture that is needed.
+  pictureIndex: number;
+  onFaceChange: () => void;
   isAborted: () => boolean;
   finish: (media?: Partial<SceneMedia<string, string>>) => Promise<void>;
   fail: (sentence: string) => Promise<void>;
@@ -37,7 +57,7 @@ export function makeFakePlayer() {
   // 'clip@time+offset' for every sound that was started and not stopped.
   let sounds: string[] = [];
   const sound: { failure: Error | null } = { failure: null };
-  // 'slide:frame', or 'nothing' for a cleared canvas.
+  // 'slide:frame', 'slide+face:frame', or 'nothing' for a cleared canvas.
   const drawn: string[] = [];
   const player = makePlayback<string, string>({
     sound: {
@@ -52,19 +72,19 @@ export function makeFakePlayer() {
       start: (clip, at, part) => sounds.push(`${clip}@${at.toFixed(2)}+${part.offset.toFixed(2)}`),
       stopAll: () => (sounds = []),
     },
-    loadScene: (video, sceneIndex, signal, knownSlide) =>
+    loadScene: (video, sceneIndex, signal, start) =>
       new Promise((resolve, reject) => {
         const name = `${video.digest}${sceneIndex + 1}`;
         loads.push({
           digest: video.digest,
           sceneIndex,
-          knownSlide,
+          ...start,
           isAborted: () => signal.aborted,
-          finish: (media) => (resolve({ slide: name, clip: name, soundProblem: null, isClipMissing: false, ...media }), settle()),
+          finish: (media) => (resolve({ slide: name, clip: name, soundProblem: null, isClipMissing: false, face: null, ...media }), settle()),
           fail: (sentence) => (reject(new Error(sentence)), settle()),
         });
       }),
-    drawFrame: (_manifest, frame, slide) => drawn.push(`${slide}:${frame}`),
+    drawFrame: (_manifest, frame, slide, face) => drawn.push(`${face === null ? slide : `${slide}+${face}`}:${frame}`),
     clearFrame: () => drawn.push('nothing'),
     wallTime: () => wall.time,
     onChange: () => undefined,

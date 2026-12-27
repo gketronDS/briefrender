@@ -16,7 +16,7 @@ const PAGE_SCRIPTS = ['leftover-text.ts', 'main.ts', 'make-element.ts', 'plan-ch
 // The teleprompter and its recorder, in a folder of their own.
 const RECORDING_SCRIPTS = ['face-look.ts', 'face-preview.ts', 'face-sentences.ts', 'face-setting.ts', 'moving-words.ts', 'reading-lines.ts', 'reading-options.ts', 'reading-pace.ts', 'record-takes.ts', 'recorder-panel.ts', 'recording-formats.ts', 'remembered-devices.ts', 'take-clock.ts', 'take-flow.ts', 'take-list.ts', 'take-player.ts', 'take-result.ts', 'take-saver.ts', 'take-sentences.ts', 'teleprompter-controls.ts', 'teleprompter-keys.ts', 'teleprompter-notice.ts', 'teleprompter-settings.ts', 'teleprompter.ts', 'voice-recorder.ts'].map((name) => `recording/${name}`);
 const PAGE_STYLES = ['page.css', 'player/player.css', 'recording/recording.css'];
-const PLAYER_SCRIPTS = ['frame-painter.ts', 'newest-answer.ts', 'playback.ts', 'player-clock.ts', 'player-elements.ts', 'player.ts', 'scene-media.ts', 'scene-window.ts', 'slide-canvas.ts', 'sound-start.ts', 'web-sound.ts'];
+const PLAYER_SCRIPTS = ['face-follower.ts', 'face-video.ts', 'frame-painter.ts', 'newest-answer.ts', 'playback.ts', 'player-clock.ts', 'player-elements.ts', 'player.ts', 'scene-media.ts', 'scene-window.ts', 'slide-canvas.ts', 'sound-start.ts', 'web-sound.ts'];
 // The code that decides what a frame of the video shows. The browser runs it too, under its path in
 // this repository, so that a page file imports it by the same relative path here and there. None of
 // it may import zod or a module of Node; page-files.test.ts checks that.

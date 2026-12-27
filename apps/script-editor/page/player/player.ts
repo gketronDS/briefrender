@@ -52,7 +52,7 @@ function statusSentence(state: PlaybackState): string {
   if (state.isLoading) {
     return 'Loading…';
   }
-  return state.soundProblem ?? '';
+  return [state.soundProblem, state.faceProblem].filter((problem) => problem !== null).join(' ');
 }
 
 export function makePlayer(): Player {
@@ -65,7 +65,7 @@ export function makePlayer(): Player {
   const playback = makePlayback({
     sound: makeWebSound(),
     loadScene: loadSceneMedia,
-    drawFrame: (manifest, frame, slide: HTMLCanvasElement) => paintFrame(context, manifest, frame, slide),
+    drawFrame: (manifest, frame, slide: HTMLCanvasElement, face) => paintFrame(context, manifest, frame, slide, face),
     clearFrame: () => context.clearRect(0, 0, canvas.width, canvas.height),
     wallTime: () => performance.now() / 1000,
     onChange: () => showState(playback.state()),
@@ -151,8 +151,8 @@ export function makePlayer(): Player {
     parts.outdatedNote.hidden = true;
     const hadFocus = parts.stage.contains(document.activeElement);
     playback.setVideo(reply.ok ? reply.video : null);
-    showLines(parts.captionNotes, reply.ok ? reply.video.captionNotes : []);
-    parts.captionNotes.hidden = parts.captionNotes.childElementCount === 0;
+    showLines(parts.sceneNotes, reply.ok ? [...reply.video.facelessNotes, ...reply.video.captionNotes] : []);
+    parts.sceneNotes.hidden = parts.sceneNotes.childElementCount === 0;
     if (reply.ok) {
       showSoundNotice(reply.video);
       return;

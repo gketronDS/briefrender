@@ -49,7 +49,7 @@ export function makePlayerElements() {
   // Everything that needs a video.
   const stage = makeElement('div', 'player-stage');
   stage.append(canvas, slider, place, buttons, status);
-  const captionNotes = makeElement('ul', 'quiet');
+  const sceneNotes = makeElement('ul', 'quiet');
   notice.hidden = true;
   outdatedNote.hidden = true;
   stage.hidden = true;
@@ -57,6 +57,6 @@ export function makePlayerElements() {
   heading.id = 'player-heading';
   const top = makeElement('div', 'player-top');
   top.append(heading, unsavedNote);
-  section.append(top, outdatedNote, notice, stage, captionNotes);
-  return { unsavedNote, outdatedNote, notice, stage, canvas, slider, place, previousButton, playButton, nextButton, status, captionNotes };
+  section.append(top, outdatedNote, notice, stage, sceneNotes);
+  return { unsavedNote, outdatedNote, notice, stage, canvas, slider, place, previousButton, playButton, nextButton, status, sceneNotes };
 }

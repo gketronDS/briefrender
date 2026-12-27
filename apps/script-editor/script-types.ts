@@ -162,8 +162,12 @@ export interface PlayerVideo {
   digest: string;
   pictures: FileAddress[];
   clips: FileAddress[];
+  // The camera files of the scenes that show their speaker.
+  presenters: FileAddress[];
   fonts: FileAddress[];
   captionNotes: string[];
+  // One sentence for each scene that has a camera file but is shown without the face, as in the video.
+  facelessNotes: string[];
   // Why `render` refuses the audio there is; empty when it does not. A scene without audio that
   // fits is silent and has its planned length, and the others keep their sound.
   voiceProblems: string[];

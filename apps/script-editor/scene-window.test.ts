@@ -55,6 +55,7 @@ test('a load that failed says why, and is tried again only when asked', async ()
   scenes.keep([0]);
   assert.deepEqual(scenes.at(0), { state: 'failed', problem: 'The picture could not be loaded.' });
   assert.equal(loads.length, 1);
+  assert.equal(loads[0]?.signal.aborted, true, 'what it had begun is ended');
   scenes.forgetFailed();
   scenes.keep([0]);
   assert.equal(loads.length, 2);
@@ -68,5 +69,6 @@ test('a loaded scene that lacks something is loaded again, and the new load gets
   await settle();
   scenes.reload((media) => media === 'half');
   assert.deepEqual(loads.map((load) => [load.sceneIndex, load.earlier]), [[0, null], [1, null], [1, 'half']]);
+  assert.deepEqual(loads.map((load) => load.signal.aborted), [false, true, false]);
   assert.deepEqual([scenes.at(0).state, scenes.at(1).state], ['ready', 'loading']);
 });
