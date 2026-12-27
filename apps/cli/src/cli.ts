@@ -160,7 +160,7 @@ export async function runCli(argv: string[], io: CliIo, planEnvironment?: PlanEn
     case 'inspect':
       return runInspectCommand(commandArguments, io);
     case 'check':
-      return runCheckCommand(commandArguments, io);
+      return runCheckCommand(commandArguments, io, { tracking: environment });
     case 'voice':
       // The voice command gets its own key and nothing else of the environment.
       return runVoiceCommand(commandArguments, io, {
@@ -169,7 +169,7 @@ export async function runCli(argv: string[], io: CliIo, planEnvironment?: PlanEn
     case 'script':
       return runScriptCommand(commandArguments, io, environment);
     case 'render':
-      return runRenderCommand(commandArguments, io, { onInterrupt: environment.onInterrupt });
+      return runRenderCommand(commandArguments, io, { onInterrupt: environment.onInterrupt, tracking: environment });
     case 'tracking':
       return runTrackingCommand(commandArguments, io, environment.env);
   }

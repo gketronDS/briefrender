@@ -1,0 +1,133 @@
+// Records whether a draft was any good, on the trace of the plan run that wrote it: `check` adds
+// what the fact check found, `render` how much of the narration a person changed. Counts only.
+//
+// The choice about tracking is the same one `plan` follows, but here nothing about tracking may
+// stop the command, change its exit code or its files. So nothing in this file throws, and a
+// setting that would stop a plan run costs one line. main.ts sends what was recorded.
+import type { SpanExporter } from '@opentelemetry/sdk-trace-node';
+import type { VideoPlan } from '../../../packages/contracts/src/video-plan.ts';
+import { compareWithDraft } from '../../orchestrator/director/draft-comparison.ts';
+import { OPT_OUT_HINT, readTracingSettings, startTracing } from '../../orchestrator/gateway/langfuse-setup.ts';
+import type { TracingDecision } from '../../orchestrator/gateway/langfuse-setup.ts';
+import type { OutcomeFacts, OutcomeName } from '../../orchestrator/gateway/outcome-facts.ts';
+import type { CheckedPlan } from './check-command.ts';
+import type { CliIo } from './cli.ts';
+import { nextRenderNumber, readDraft } from './draft-record.ts';
+import type { DraftRecord } from './draft-record.ts';
+import { readTrackingChoice } from './tracking-choice.ts';
+
+export interface OutcomeTracking {
+  env: Readonly<Record<string, string | undefined>>;
+  // As in PlanEnvironment: only tests set it.
+  traceExporter?: SpanExporter;
+}
+
+export interface OutcomeTracing {
+  decision: TracingDecision;
+  exporter: SpanExporter | undefined;
+}
+
+const NOT_TRACED: OutcomeTracing = { decision: { kind: 'off' }, exporter: undefined };
+
+// Called before the command writes anything.
+export async function decideOutcomeTracing(tracking: OutcomeTracking | undefined): Promise<OutcomeTracing> {
+  if (tracking === undefined) {
+    return NOT_TRACED;
+  }
+  try {
+    const choice = await readTrackingChoice(tracking.env);
+    return { decision: readTracingSettings(tracking.env, choice), exporter: tracking.traceExporter };
+  } catch {
+    return NOT_TRACED;
+  }
+}
+
+// Null when there is nothing to record or to say: tracking is off or not set up, or the plan was
+// not written by a recorded run.
+export async function readDraftToRecord(folder: string, { decision }: OutcomeTracing): Promise<DraftRecord | null> {
+  const isSilent = decision.kind === 'off' || decision.kind === 'not-set-up';
+  return isSilent ? null : readDraft(folder);
+}
+
+export async function recordCheck(io: CliIo, tracing: OutcomeTracing, draft: DraftRecord | null, checked: CheckedPlan): Promise<void> {
+  await recordOutcome(io, tracing, draft, 'briefrender.check', async () => checkFacts(checked));
+}
+
+function checkFacts({ plan, report, summary }: CheckedPlan): OutcomeFacts<'briefrender.check'> {
+  const unsupportedCount = report.unsupported_claims.length;
+  return {
+    plan_revision: plan.revision,
+    failures: summary.failures.length,
+    scenes: summary.scenes,
+    scenes_compared: summary.scenes_compared,
+    scenes_not_compared: summary.scenes_not_compared.length,
+    sentences_audited: summary.sentences_audited,
+    supported_claims: summary.sentences_audited - unsupportedCount,
+    unsupported_claims: unsupportedCount,
+    questions_asked: summary.questions_asked,
+    questions_answered: summary.questions_answered,
+    questions_unanswerable: summary.questions_unanswerable,
+    elements_differing: summary.elements_differing.length,
+    elements_not_compared: summary.elements_not_compared.length,
+  };
+}
+
+// `plan` is the plan that was rendered, and `draft` was read before it.
+export async function recordResult(io: CliIo, tracing: OutcomeTracing, draft: DraftRecord | null, plan: VideoPlan, folder: string): Promise<void> {
+  if (draft === null) {
+    return;
+  }
+  // A render takes a while. If a plan run wrote another draft since, nobody can tell which of
+  // the two this plan came from.
+  const draftNow = await readDraft(folder);
+  if (draftNow?.planTrace.traceId !== draft.planTrace.traceId) {
+    return;
+  }
+  await recordOutcome(io, tracing, draft, 'briefrender.result', async () => {
+    const renderNumber = await nextRenderNumber(folder, draft.planTrace.traceId);
+    return resultFacts(draft, plan, renderNumber, new Date());
+  });
+}
+
+export function resultFacts(draft: DraftRecord, plan: VideoPlan, renderNumber: number, renderedAt: Date): OutcomeFacts<'briefrender.result'> {
+  const timesEdited = plan.revision - draft.revision;
+  const secondsSinceDraft = Math.round((renderedAt.getTime() - draft.draftedAt.getTime()) / 1000);
+  return {
+    render_number: renderNumber,
+    plan_revision: plan.revision,
+    // Both are left out when they cannot be true: a plan.json put back by hand, a changed clock.
+    ...(timesEdited >= 0 ? { times_edited: timesEdited } : {}),
+    ...(secondsSinceDraft >= 0 ? { seconds_since_draft: secondsSinceDraft } : {}),
+    ...compareWithDraft(draft.scenes, plan),
+  };
+}
+
+const COMMAND_OF_OUTCOME: Record<OutcomeName, string> = { 'briefrender.check': 'check', 'briefrender.result': 'render' };
+
+async function recordOutcome<Name extends OutcomeName>(
+  io: CliIo,
+  { decision, exporter }: OutcomeTracing,
+  draft: DraftRecord | null,
+  name: Name,
+  countFacts: () => Promise<OutcomeFacts<Name>>,
+): Promise<void> {
+  if (draft === null) {
+    return;
+  }
+  const command = COMMAND_OF_OUTCOME[name];
+  if (decision.kind === 'refused') {
+    io.stderr.write(`This ${command} is not recorded. ${decision.refusal.message}\n`);
+    return;
+  }
+  if (decision.kind !== 'on') {
+    return;
+  }
+  try {
+    const facts = await countFacts();
+    const run = await startTracing(decision, exporter, draft.planTrace);
+    run?.recordOutcome(draft.planTrace, name, facts);
+    io.stdout.write(`Adding counts of this ${command}, and no text, to the trace of its plan run at ${decision.settings.baseUrl}. ${OPT_OUT_HINT}\n`);
+  } catch {
+    io.stderr.write(`This ${command} is not recorded: tracing could not be started.\n`);
+  }
+}
