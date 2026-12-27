@@ -2,6 +2,7 @@
 // configurable; these defaults are the plan's choices and are shown in every preview.
 import type { Deck } from '../../../packages/contracts/src/deck.ts';
 import { readDeckFacts } from '../../../packages/contracts/src/drawn-deck.ts';
+import { citableElementIds } from '../../../packages/contracts/src/source-gaps.ts';
 
 export interface StageSettings {
   model: string;
@@ -15,8 +16,8 @@ export interface PlanSettings {
   jobId: string;
   // How many scene narration requests may be in flight at once.
   narrationConcurrency: number;
-  // The elements that show a recorded fact, which narration must be able to cite. Absent when
-  // the deck cites none. It is a setting because it changes what a run sends: the preview then
+  // The elements that show a recorded fact, or that the reader of a document marked citable:
+  // narration must be able to cite them. Absent when the deck has none. It is a setting because it changes what a run sends: the preview then
   // counts it, and the digest the owner confirms covers it.
   factBackedElementIds?: string[];
 }
@@ -39,7 +40,7 @@ export const DEFAULT_STAGE_MODELS: DefaultStageModels = Object.freeze({
 
 // New objects each call (copies of the defaults), which the caller may change.
 export function defaultPlanSettings(deck: Deck): PlanSettings {
-  const factBackedElementIds = [...readDeckFacts(deck).factIdsByElementId.keys()];
+  const factBackedElementIds = [...new Set([...readDeckFacts(deck).factIdsByElementId.keys(), ...citableElementIds(deck)])];
   return {
     annotate: { ...DEFAULT_STAGE_MODELS.annotate },
     outline: { ...DEFAULT_STAGE_MODELS.outline },
