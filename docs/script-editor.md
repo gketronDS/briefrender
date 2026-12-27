@@ -18,7 +18,7 @@ Press Play. "Previous scene" and "Next scene" jump to the start of a scene. The 
 
 **What is the same as in the file that `render` makes** (without any option): every word, its place, the camera, the captions, and the frame on which each thing happens. Both use the same instructions and the same code to place them.
 
-The speaker's face too is in the same place and shows the same camera picture on each frame when the video stands still. While it plays, the face follows the sound and can be one picture early or late, for a moment after a jump or on a busy computer a little more.
+The speaker's face too is in the same place and shows the same camera picture on each frame when the video stands still. While it plays, the face follows the sound and can be one picture early or late, for a moment after a jump or on a busy computer a little more. When you move the slider, the new slide can be there up to a second before its face.
 
 **What is not the same:**
 
@@ -43,7 +43,7 @@ In the first three cases the scene has its planned length. The other scenes keep
 **A scene has no face** although it was recorded with a camera in these cases, and the page says so:
 
 - Its audio is not the sound recorded with the camera, so the lips would not match. The video has no face there either.
-- The camera file could not be loaded, or has not answered for 5 seconds. Play asks for it again.
+- The camera file could not be loaded, or its picture has not come for 5 seconds. Play asks for it again.
 - The browser cannot play the file. The video does have the face.
 
 When a scene's file could not be fetched, that scene is silent too; Play asks for it again. When the browser does not start the sound at all, the video stops after a few seconds and says so, because the picture follows the sound.
