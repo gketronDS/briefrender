@@ -1,4 +1,4 @@
-// What the teleprompter is given, and what it tells a recorder. Types only.
+// What the teleprompter is given, what it tells a recorder, and what it asks one. Types only.
 export interface TeleprompterScene {
   id: string;
   // Such as 'Scene 2'.
@@ -13,11 +13,17 @@ export interface TeleprompterScene {
 }
 
 // 'last_word': the words are over. 'done': the person pressed Done. 'left': the person closed the
-// teleprompter or went to another scene in the middle.
-export type RunEnd = 'last_word' | 'done' | 'left';
+// teleprompter or went to another scene in the middle. 'stopped': by `stop`, not by the person.
+export type RunEnd = 'last_word' | 'done' | 'left' | 'stopped';
+
+// 'after_words': the words are over, but the person may still be speaking; see `afterLastWord`.
+export type Phase = 'ready' | 'countdown' | 'running' | 'after_words' | 'paused' | 'ended';
 
 // Every `started` is followed by exactly one `ended`, and that comes before `closed`.
 export interface TeleprompterListener {
+  // Another scene is on the screen, or the same one with other words.
+  shown?(scene: TeleprompterScene): void;
+  phaseChanged?(phase: Phase): void;
   // The countdown is over and the words begin to move.
   started?(scene: TeleprompterScene): void;
   paused?(): void;
@@ -26,9 +32,32 @@ export interface TeleprompterListener {
   closed?(): void;
 }
 
+// Asked before the teleprompter does something that a recorder may have to hold back. Without a
+// guard, nothing is.
+export interface TeleprompterGuard {
+  // Before the countdown. The guard shows the reason itself.
+  mayStart(scene: TeleprompterScene): boolean;
+  // The countdown is over. When this gives false, the words do not begin to move.
+  begin(scene: TeleprompterScene): boolean;
+  // Null: the run ends with the last word. A sentence: it is shown, and the run goes on until the
+  // person ends it.
+  afterLastWord(): string | null;
+  // After a run, before another scene is shown or the dialog closes. `byItself`: the teleprompter
+  // wants to go on without being asked.
+  mayLeave(byItself: boolean): boolean | Promise<boolean>;
+}
+
 export interface Teleprompter {
   // `opener` gets the focus back in the end.
   open(sceneId: string, opener: HTMLElement): void;
   slot: HTMLElement;
   listen(listener: TeleprompterListener): void;
+  setGuard(guard: TeleprompterGuard): void;
+  // Begins with the countdown.
+  start(): void;
+  stop(): void;
+  hasNext(): boolean;
+  goToNext(): void;
+  // Puts the focus where every key of the teleprompter works.
+  focus(): void;
 }
