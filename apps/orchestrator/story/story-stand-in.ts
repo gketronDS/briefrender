@@ -4,9 +4,10 @@
 //
 // It reads only the prompt, as a model would. The prompt's tags are real: a source cannot fake
 // one (neutralizePromptTags).
-import { fitsAsHeading, fitsAsPoint } from '../../../packages/render/src/slide/layout.ts';
+import { fitsAsPoint } from '../../../packages/render/src/slide/layout.ts';
 import { ZERO_USAGE } from '../gateway/model-gateway.ts';
 import type { JsonRequest, ModelGateway, ModelReply } from '../gateway/model-gateway.ts';
+import { slideTextProblem } from './check-proposal.ts';
 import { onOneLine } from './find-quote.ts';
 import { shortened } from './short-text.ts';
 import { MAX_SELECTED_PASSAGES } from './story-limits.ts';
@@ -76,13 +77,16 @@ function copiedPoint(passage: PromptPassage): StoryProposeReply['points'] {
   const innerHeading = shortened(passage.section.split(' / ').at(-1) ?? '', MAX_HEADING_CHARACTERS);
   const headings = [innerHeading, shortened(passage.place, MAX_HEADING_CHARACTERS)];
   // A number in a heading would need a quote, so such a heading is not used.
-  const heading = headings.find((text) => text !== '' && !/\d/.test(text) && fitsAsHeading(text)) ?? 'From the source';
+  const heading = headings.find((text) => !/\d/.test(text) && slideTextProblem('heading', text) === null) ?? 'From the source';
   return [{ heading, statements: [{ text: shortenedAtWord(sentence), quotes: [{ passage_id: passage.id, quote: sentence }] }] }];
 }
 
 function firstUsableSentence(text: string): string | null {
   const sentences = onOneLine(text).split(/(?<=[.!?])\s+/);
-  return sentences.find((sentence) => sentence.length >= 20 && sentence.length <= 280 && fitsAsPoint(shortenedAtWord(sentence))) ?? null;
+  const usable = sentences.filter((sentence) => sentence.length >= 20 && sentence.length <= 280 && fitsAsPoint(shortenedAtWord(sentence)));
+  // Plain statements read better than questions, diagram code and sentences that were cut short.
+  const isPlain = (sentence: string) => sentence.length <= MAX_STATEMENT_CHARACTERS && /^\p{Lu}[^{}<>|\\]*[.!]$/u.test(sentence);
+  return usable.find(isPlain) ?? usable[0] ?? null;
 }
 
 function shortenedAtWord(sentence: string): string {
