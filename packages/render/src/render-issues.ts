@@ -1,6 +1,8 @@
 // Why a plan cannot be rendered: one typed issue per problem, each with one plain sentence
 // that says what is wrong and what to do. The compiler collects them; the command prints them.
+import { printableLine, quoted } from '../../contracts/src/printable-text.ts';
 import { describeCharacters } from './font-metrics.ts';
+import type { DrawProblem } from './slide/draw-unit.ts';
 
 // Bounds (D20). A longer or busier video is refused before any work starts, so a mistaken
 // input cannot tie up the machine. Step 2 already caps a plan at 300 seconds.
@@ -22,6 +24,9 @@ export type RenderIssueCode =
   | 'missing_slide_picture'
   | 'unsafe_picture_path'
   | 'picture_unreadable'
+  | 'unsupported_font'
+  | 'logo_unreadable'
+  | 'element_not_drawable'
   | 'uncovered_characters'
   | 'narration_too_dense'
   | 'watermark_too_long';
@@ -97,6 +102,26 @@ export function unsafePicturePath(sceneId: string, unitId: string, path: string)
 export function pictureUnreadable(sceneId: string, unitId: string, path: string): RenderIssue {
   const message = `The picture of slide ${unitId} (${path}) is missing or is not a PNG file; run decompose again.`;
   return { code: 'picture_unreadable', sceneId, message };
+}
+
+export function unsupportedSlideFont(fontFamily: string): RenderIssue {
+  const message = `The brand in deck.json names the font ${quoted(fontFamily)}, which slides cannot be drawn with; run the brief step again.`;
+  return { code: 'unsupported_font', sceneId: null, message };
+}
+
+export function logoUnreadable(path: string, maxSidePx: number): RenderIssue {
+  const message = `The logo ${quoted(path)} is missing, is not a PNG file, or is more than ${maxSidePx} pixels on a side; run the brief step again.`;
+  return { code: 'logo_unreadable', sceneId: null, message };
+}
+
+export function undefinedElement(sceneId: string, elementId: string): RenderIssue {
+  const message = `Scene ${printableLine(sceneId)} shows the element ${quoted(elementId)}, which deck.json does not define.`;
+  return { code: 'element_not_drawable', sceneId, message };
+}
+
+export function elementNotDrawable(sceneId: string, problem: DrawProblem): RenderIssue {
+  const message = `Scene ${printableLine(sceneId)}, ${problem.name} (element ${quoted(problem.elementId)}) ${problem.problem}`;
+  return { code: 'element_not_drawable', sceneId, message };
 }
 
 // Captions are drawn by default; the flag that keeps them in the sidecar files only also

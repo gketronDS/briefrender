@@ -62,6 +62,14 @@ const CONTENT_WIDTH = SLIDE_WIDTH_PT - 2 * MARGIN;
 // The logo's corner is kept free on every slide, with or without a logo, so adding a logo
 // to a brand never makes a brief that fitted stop fitting.
 export const LOGO_BOX: Box = { x: SLIDE_WIDTH_PT - MARGIN - 112, y: 28, width: 112, height: 48 };
+
+// The logo keeps its proportions, as large as its corner allows, against the corner's top right.
+export function logoBox(widthPx: number, heightPx: number): Box {
+  const scale = Math.min(LOGO_BOX.width / widthPx, LOGO_BOX.height / heightPx);
+  const width = widthPx * scale;
+  return { x: LOGO_BOX.x + LOGO_BOX.width - width, y: LOGO_BOX.y, width, height: heightPx * scale };
+}
+
 const HEADING_WIDTH = LOGO_BOX.x - MARGIN - 24;
 // Just below the heading's box. It cannot move down: a code panel needs the height for 12 lines.
 const CONTENT_TOP = 162;
