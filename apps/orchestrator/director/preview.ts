@@ -289,17 +289,23 @@ function shellWord(text: string): string {
   return `'${escapedQuotes}'`;
 }
 
-function runCommand(preview: RunPreview, deckFolder: string): string {
+function runCommand(preview: RunPreview, deckFolder: string, extraFlags: string[]): string {
   const parts = [`To run it: npm run cli -- plan ${shellWord(deckFolder)} --confirm-cost ${preview.digest}`];
   for (const stage of preview.stages) {
     if (stage.model !== DEFAULT_STAGE_MODELS[stage.stage].model) {
       parts.push(`--${stage.stage}-model ${stage.model}`);
     }
   }
-  return parts.join(' ');
+  return [...parts, ...extraFlags].join(' ');
 }
 
-export function formatPreview(preview: RunPreview, deckFolder: string, table: PriceTable = PRICE_TABLE): string[] {
+// `extraFlags` are flags of the preview that the run needs too but the digest does not cover.
+export function formatPreview(
+  preview: RunPreview,
+  deckFolder: string,
+  extraFlags: string[] = [],
+  table: PriceTable = PRICE_TABLE,
+): string[] {
   return [
     `Plan preview for ${preview.deckId} (${preview.unitCount} slides, ${preview.elementCount} elements). Nothing has been sent.`,
     TABLE_HEADER,
@@ -309,7 +315,7 @@ export function formatPreview(preview: RunPreview, deckFolder: string, table: Pr
     '"At most" counts one token per byte and every reply at full length. A run is stopped before it can cost more.',
     'Narration requests depend on the outline, so they are bounded, not listed.',
     `Prices: ${table.source}.`,
-    runCommand(preview, deckFolder),
+    runCommand(preview, deckFolder, extraFlags),
     `Digest: ${preview.digest}`,
   ];
 }
