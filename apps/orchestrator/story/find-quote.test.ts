@@ -22,6 +22,11 @@ test('a part of a word or number is not a quote', () => {
     ['a change of 12', 'It was a change of 12.5 points.'],
     ['a change of 12', 'It was a change of 12% there.'],
     ['a change of 12', 'It was a change of 12,000 there.'],
+    ['250 users', 'It has 1 250 users.'],
+    ['costs $5', 'It costs $5 million.'],
+    ['$5 million', 'Profit was -$5 million.'],
+    ['5%', 'It rose .5% in May.'],
+    ['a change of 12', 'It was a change of 12 % there.'],
     ['safe to use', 'It is unsafe to use.'],
   ] as const;
   for (const [quote, passage] of cases) {
