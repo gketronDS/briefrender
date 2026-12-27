@@ -36,6 +36,8 @@ For a merged pull request it also records whether the change reached the reposit
 
 Checks are GitHub's check runs and the older commit statuses together. For a merged pull request they are read at two commits and recorded apart: `checks.merge_commit`, the merged result, and `checks.head_commit`, the last commit of the pull request's own branch, where most projects run their tests. For any other pull request only `checks.head_commit` is read.
 
+When the same check ran more than once at a commit, only its latest run counts; a later run that was skipped gave no result and does not replace an earlier one. The same check means the same name from the same app and, for GitHub Actions, the same workflow started by the same event. Two workflows that use one name are two checks. If GitHub does not say which workflow a run belongs to, every run counts.
+
 | `summary` at a commit | Meaning |
 | --- | --- |
 | `failed` | at least one check failed, ended in an error, timed out, was cancelled, could not start or needs someone to act |
@@ -73,7 +75,7 @@ A branch name in a sentence is shown as GitHub gave it. Escape it before printin
 
 ## Giving it a token
 
-A public repository can be read without a token. A private one needs a token that may read the repository's contents, pull requests, checks and commit statuses. Put it in the environment as `GITHUB_TOKEN`; `GH_TOKEN` is used if that one is not set. The token is sent only to `https://api.github.com`. It is never printed and never written to a file.
+A public repository can be read without a token. A private one needs a token that may read the repository's contents, pull requests, checks and commit statuses. If it may also read Actions, a second run of a workflow can be told from another check with the same name. Put it in the environment as `GITHUB_TOKEN`; `GH_TOKEN` is used if that one is not set. The token is sent only to `https://api.github.com`. It is never printed and never written to a file.
 
 ## How many requests it costs
 
@@ -84,7 +86,7 @@ GitHub allows 60 requests an hour without a token. A run makes:
 - 4 for a merged pull request's checks (2 if the merge made no commit of its own, or GitHub names none), and 2 for any other's;
 - 1 more for one merged into a branch other than the default one, so at most 5 each;
 - 1 more for each pull request with `--sizes` or `--pulls`, so at most 6 each;
-- 1 more for every further 100 checks of one kind at a commit. Only this one cannot be counted beforehand.
+- 1 more for every further 100 checks of one kind at a commit, and 1 more for a commit where GitHub Actions ran a check of the same name more than once. Only these cannot be counted beforehand.
 
 Before it starts on the pull requests, the command compares the most they can need with what GitHub says is left, and stops with one sentence if that is too much. Without a token and with a full allowance, up to 9 numbers with `--pulls` always pass. The newest 30 need a token.
 

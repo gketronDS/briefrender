@@ -38,6 +38,24 @@ export class GitHubError extends Error {
   }
 }
 
+// Failures of one question whose answer can be left open, after which it is "not known". A
+// comparison also lists changed files, so it can be too large or too slow for GitHub. Any
+// other failure (no allowance left, a rejected token, no network) would end the next request
+// too, so it ends the collection.
+const ABOUT_ONE_QUESTION: ReadonlySet<GitHubErrorCode> = new Set<GitHubErrorCode>([
+  'reply_too_large',
+  'request_timed_out',
+  'access_refused',
+  'commit_not_found',
+  'github_unavailable',
+  'unexpected_status',
+  'unexpected_reply',
+]);
+
+export function isAboutOneQuestion(error: unknown): boolean {
+  return error instanceof GitHubError && ABOUT_ONE_QUESTION.has(error.code);
+}
+
 function fullName(repository: RepositoryName): string {
   return `${repository.owner}/${repository.name}`;
 }

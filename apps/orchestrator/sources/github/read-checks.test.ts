@@ -98,3 +98,59 @@ test('refuses a commit GitHub does not have, and a check with no usable name', a
   const nameless = { json: { total_count: 1, check_runs: [{ ...passedRun, name: 7 }] } };
   await assert.rejects(read({ [runsPath(HEAD_COMMIT)]: nameless }, notMerged), { code: 'unexpected_reply', message: /check_runs\.0\.name/ });
 });
+
+// The next tests use the shape of real replies: GitHub's filter=latest drops an earlier
+// attempt inside one check suite, but lists the runs of every other suite of the commit.
+const ACTIONS = { id: 15_368, slug: 'github-actions' };
+const OTHER_APP = { id: 77, slug: 'example-ci' };
+const runOf = (id: number, conclusion: string | null, suite: number, app: object | null = ACTIONS, name = 'test') => ({
+  id, name, status: conclusion === null ? 'in_progress' : 'completed', conclusion, app, check_suite: { id: suite },
+});
+const workflowsPath = `/actions/runs?head_sha=${HEAD_COMMIT}&per_page=100`;
+const workflowRun = (suite: number, workflow_id = 5, event = 'pull_request') => ({ check_suite_id: suite, workflow_id, event });
+
+async function outcomesAtHead(check_runs: object[], workflows: FakeReply = { json: { workflow_runs: [] } }) {
+  const listed = { json: { total_count: check_runs.length, check_runs } };
+  const { checks, paths } = await read({ [runsPath(HEAD_COMMIT)]: listed, [workflowsPath]: workflows }, notMerged);
+  return { outcomes: checks.head_commit.runs.map((run) => run.outcome), summary: checks.head_commit.summary, paths };
+}
+
+test('only the latest run of the same workflow counts, in whatever order they are listed', async () => {
+  const workflows = { json: { workflow_runs: [workflowRun(20), workflowRun(10)] } };
+  const failedThenPassed = [runOf(2, 'success', 20), runOf(1, 'failure', 10)];
+  for (const listed of [failedThenPassed, failedThenPassed.toReversed()]) {
+    const { outcomes, summary } = await outcomesAtHead(listed, workflows);
+    assert.deepEqual([outcomes, summary], [['success'], 'passed']);
+  }
+  assert.deepEqual((await outcomesAtHead([runOf(2, 'failure', 20), runOf(1, 'success', 10)], workflows)).summary, 'failed');
+  assert.deepEqual((await outcomesAtHead([runOf(2, null, 20), runOf(1, 'success', 10)], workflows)).summary, 'pending');
+});
+
+test('a later run that was skipped does not hide the result of an earlier one', async () => {
+  const workflows = { json: { workflow_runs: [workflowRun(20), workflowRun(10)] } };
+  assert.deepEqual((await outcomesAtHead([runOf(2, 'skipped', 20), runOf(1, 'failure', 10)], workflows)).outcomes, ['failure']);
+  assert.deepEqual((await outcomesAtHead([runOf(2, 'skipped', 20), runOf(1, 'skipped', 10)], workflows)).outcomes, ['skipped']);
+});
+
+test('checks with the same name from another workflow, event, app or job stay separate', async () => {
+  const listed = [runOf(2, 'success', 20), runOf(1, 'failure', 10)];
+  for (const other of [workflowRun(10, 6), workflowRun(10, 5, 'push')]) {
+    assert.deepEqual((await outcomesAtHead(listed, { json: { workflow_runs: [workflowRun(20), other] } })).summary, 'failed');
+  }
+  const otherApp = await outcomesAtHead([runOf(2, 'success', 20), runOf(1, 'failure', 10, OTHER_APP)]);
+  assert.deepEqual([otherApp.summary, otherApp.paths.includes(workflowsPath)], ['failed', false]);
+  // Inside one suite GitHub has already dropped the earlier attempts, so these are two jobs.
+  assert.equal((await outcomesAtHead([runOf(2, 'success', 10), runOf(1, 'failure', 10)])).summary, 'failed');
+  assert.equal((await outcomesAtHead([runOf(2, 'success', 20, null), runOf(1, 'failure', 10, null)])).summary, 'failed');
+});
+
+test('another app has no workflows, so its latest suite counts without a further request', async () => {
+  const { summary, paths } = await outcomesAtHead([runOf(2, 'success', 20, OTHER_APP), runOf(1, 'failure', 10, OTHER_APP)]);
+  assert.deepEqual([summary, paths.includes(workflowsPath)], ['passed', false]);
+});
+
+test('when the workflows cannot be read every run counts, but a used-up allowance still stops', async () => {
+  const listed = [runOf(2, 'success', 20), runOf(1, 'failure', 10)];
+  assert.equal((await outcomesAtHead(listed, { status: 403 })).summary, 'failed');
+  await assert.rejects(outcomesAtHead(listed, { status: 403, headers: { 'x-ratelimit-remaining': '0' } }), { code: 'allowance_used_up' });
+});

@@ -1,6 +1,7 @@
 // How many requests a collection can need, so that one that cannot finish inside GitHub's
-// hourly allowance is refused before it uses the allowance up. The one thing not counted is
-// a commit with more than 100 checks of one kind, which takes a request for each 100.
+// hourly allowance is refused before it uses the allowance up. Two things show only later and
+// are not counted: a commit with more than 100 checks of one kind takes a request for each
+// 100, and one where a check ran more than once can take a request for its workflows.
 import type { PullRequestFacts } from './read-pull-request.ts';
 
 // Check runs and commit statuses.
