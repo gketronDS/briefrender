@@ -58,7 +58,9 @@ export type VoiceTrack =
   // `maybeDamaged` holds the entries to warn about, `timingNotes` a sentence for each clip
   // whose word times cannot be used.
   | { status: 'ready'; clips: Map<string, SceneClip>; maybeDamaged: VoiceEntry[]; timingNotes: string[] }
-  | { status: 'refused'; issues: VoiceIssue[] };
+  // `clips` and `timingNotes` are about the entries that do fit: `render` makes no video from them,
+  // but the script editor's player shows how far a half-recorded job has come.
+  | { status: 'refused'; issues: VoiceIssue[]; clips: Map<string, SceneClip>; timingNotes: string[] };
 
 export function voiceFileText(entries: VoiceEntry[]): string {
   return JSON.stringify({ format: VOICE_FILE_FORMAT, scenes: entries }, null, 2) + '\n';
@@ -203,7 +205,7 @@ export async function loadVoiceTrack(jobFolder: string, plan: VideoPlan): Promis
     return { status: 'absent' };
   }
   if ('issue' in read) {
-    return { status: 'refused', issues: [read.issue] };
+    return { status: 'refused', issues: [read.issue], clips: new Map(), timingNotes: [] };
   }
   const realJobFolder = await realpath(jobFolder);
   const narrations = new Map(plan.scenes.map((scene) => [scene.id, scene.narration.text]));
@@ -229,7 +231,7 @@ export async function loadVoiceTrack(jobFolder: string, plan: VideoPlan): Promis
     }
   }
   if (found.length > 0) {
-    return { status: 'refused', issues: found };
+    return { status: 'refused', issues: found, clips, timingNotes };
   }
   return { status: 'ready', clips, maybeDamaged: read.entries.filter((entry) => entry.maybe_damaged === true), timingNotes };
 }
