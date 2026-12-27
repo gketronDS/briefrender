@@ -17,7 +17,8 @@ export const ORIGINAL_MEDIA_TYPE = 'application/vnd.openxmlformats-officedocumen
 const LONGEST_FILE_NAME = 255;
 // A saved file name never changes and goes into the header of a download. There a line break could
 // begin another header, and a mark that turns the direction of text could hide the real ending.
-const CONTROL_OR_FORMAT = /[\p{Cc}\p{Cf}]/u;
+// Two format characters are fine: the joiners, which Persian words and many emoji are written with.
+const CONTROL_OR_FORMAT = /(?![\u200c\u200d])[\p{Cc}\p{Cf}]/u;
 
 // `deckText` is the saved text of a deck that was checked before. The deck names the hash of the
 // file it was read from, and that decides: a name or an ending proves nothing.

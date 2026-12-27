@@ -49,7 +49,7 @@ test('a file name takes no control or format character, because it goes into a d
     const message = check(POWERPOINT, { fileName: `a${character}b.pptx` });
     assert.match(message, /^invalid_name: The file name "a\\.+b\.pptx" cannot be saved: /);
   }
-  for (const fileName of ['会議 é.pptx', '😀 (1).pptx']) {
+  for (const fileName of ['会議 é.pptx', '😀 (1).pptx', 'می\u200cخواهم.pptx', '👨\u200d👩\u200d👧.pptx']) {
     assert.equal(check(POWERPOINT, { fileName }), 'accepted');
   }
 });
