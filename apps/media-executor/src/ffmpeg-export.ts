@@ -8,12 +8,12 @@ import { mkdtemp, readdir, readFile, realpath, rename, rm, stat, writeFile } fro
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { performance } from 'node:perf_hooks';
+import { LONG_TEXT, printableLine, quoted } from '../../../packages/contracts/src/printable-text.ts';
 import type { AudioTrack, RenderManifest } from '../../../packages/contracts/src/render-manifest.ts';
 import { buildFfmpegInvocation, graphFileOptionFor } from '../../../packages/render/src/ffmpeg/filter-graph.ts';
 import type { GraphFileOption } from '../../../packages/render/src/ffmpeg/filter-graph.ts';
 import { inputPictures, lowerManifest } from '../../../packages/render/src/ffmpeg/lower.ts';
 import type { EncoderSettings } from '../../../packages/render/src/ffmpeg/run-plan.ts';
-import { printable } from '../../../packages/render/src/render-issues.ts';
 import { DRAWING_FONT_FOLDER } from '../../../packages/render/src/slide/drawing-fonts.ts';
 import { checkFfmpeg, DEFAULT_FFMPEG_TOOLS, exportFailure, ffmpegRunFailure, probeAudio, probeVideo } from './ffmpeg-tools.ts';
 import type { AudioProbe, ExportFailure, FfmpegBuild, FfmpegTools, VideoProbe } from './ffmpeg-tools.ts';
@@ -129,7 +129,7 @@ async function resolvePictures(jobFolder: string, manifest: RenderManifest): Pro
   // Scenes often share a picture; each file is read once.
   const sha256ByPath = new Map<string, string>();
   for (const picture of inputPictures(manifest)) {
-    const named = `The picture ${picture.path} for ${picture.place}`;
+    const named = `The picture ${printableLine(picture.path, LONG_TEXT)} for ${picture.place}`;
     const found = await findJobPicture(jobFolder, picture.path);
     if (found.status === 'missing') {
       return { problem: { code: 'picture_missing', sentence: `${named} is missing from the job folder.` } };
@@ -156,7 +156,7 @@ async function resolveClips(jobFolder: string, manifest: RenderManifest): Promis
     if (scene.audio === undefined) {
       continue;
     }
-    const clipName = `The audio ${printable(scene.audio.path)} for scene ${printable(scene.id)}`;
+    const clipName = `The audio ${quoted(scene.audio.path, LONG_TEXT)} for scene ${quoted(scene.id)}`;
     const resolved = await resolveJobFile(realJobFolder, scene.audio.path);
     if (resolved === 'missing') {
       return exportFailure('audio_missing', `${clipName} is missing from the job folder.`);

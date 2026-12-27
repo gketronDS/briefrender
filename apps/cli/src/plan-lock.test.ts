@@ -3,10 +3,10 @@ import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import fs from 'node:fs';
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { syncBuiltinESMExports } from 'node:module';
 import { after, test } from 'node:test';
 import type { TestContext } from 'node:test';
 import { parseVideoPlan } from '../../../packages/contracts/src/video-plan.ts';
@@ -45,22 +45,49 @@ test('a folder that cannot hold the lock is refused', async () => {
   assert.deepEqual(locked, { ok: false, issue: { code: 'plan_not_lockable', message: `Cannot lock plan.json: ${join(missing, 'plan.json.lock')} (ENOENT)` } });
 });
 
-// A full disk creates the file and then refuses its first byte. Left behind, the empty file
-// would block every later command although none is running.
-test('a lock that cannot be written is removed again, and the next command can run', async (t) => {
-  const diskFull = Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' });
-  const failingWrite = t.mock.method(fs, 'writeSync', () => {
-    throw diskFull;
+test('a lock that cannot be written, as on a full disk, is not left behind', async (t) => {
+  // The file is created and then the write into it fails.
+  t.mock.method(fs, 'writeFileSync', (target: string | number) => {
+    if (typeof target === 'string') {
+      fs.closeSync(fs.openSync(target, 'wx'));
+    }
+    throw Object.assign(new Error('no space'), { code: 'ENOSPC' });
   });
-  // Makes the change visible to modules that import writeSync by name.
   syncBuiltinESMExports();
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
   const locked = await withPlanLock(folder, async () => 'ran');
-  failingWrite.mock.restore();
-  syncBuiltinESMExports();
-
   assert.deepEqual(locked, { ok: false, issue: { code: 'plan_not_lockable', message: `Cannot lock plan.json: ${lockPath} (ENOSPC)` } });
   assert.deepEqual(await readdir(folder), []);
-  assert.deepEqual(await withPlanLock(folder, async () => 'ran'), { ok: true, value: 'ran' });
+});
+
+test('an empty lock, or one that is no file, says what to do and is not removed', async () => {
+  const message = `Cannot lock plan.json: ${lockPath} exists but is not a complete lock file, perhaps from a command that ran on a full disk; delete it if no command is running, then run again.`;
+  const makers = [() => writeFile(lockPath, ''), () => mkdir(lockPath)];
+  for (const makeLock of makers) {
+    await makeLock();
+    const locked = await withPlanLock(folder, async () => 'ran');
+    assert.deepEqual(locked, { ok: false, issue: { code: 'plan_locked', message } });
+    assert.deepEqual(await readdir(folder), ['plan.json.lock']);
+    await rm(lockPath, { recursive: true });
+  }
+});
+
+test('a lock that another command is just creating is reported as a running command', async () => {
+  const message = `Another command is changing plan.json (${lockPath} exists); wait for it to end, or delete that file if no command is running.`;
+  // The other command has created the file but not yet written into it.
+  const nextSteps = [() => fs.writeFileSync(lockPath, '1234\n'), () => fs.rmSync(lockPath)];
+  for (const nextStep of nextSteps) {
+    fs.writeFileSync(lockPath, '');
+    // The call looks at the file before it returns its promise, so it always sees it empty. The
+    // next step follows without an await, so it always comes before a second look.
+    const refusal = withPlanLock(folder, async () => 'ran');
+    nextStep();
+    assert.deepEqual(await refusal, { ok: false, issue: { code: 'plan_locked', message } });
+    await rm(lockPath, { force: true });
+  }
 });
 
 // ── Real processes ───────────────────────────────────────────────────────────

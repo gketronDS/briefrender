@@ -9,12 +9,13 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { SpanExporter } from '@opentelemetry/sdk-trace-node';
-import * as z from 'zod';
 import { parseDeck } from '../../../packages/contracts/src/deck.ts';
 import { readDeckFacts } from '../../../packages/contracts/src/drawn-deck.ts';
 import type { Deck } from '../../../packages/contracts/src/deck.ts';
+import { printableSentence } from '../../../packages/contracts/src/printable-text.ts';
 import { planNotes } from '../../../packages/contracts/src/video-plan.ts';
 import type { VideoPlan } from '../../../packages/contracts/src/video-plan.ts';
+import { outsideLinkRefusal } from '../../media-executor/src/job-files.ts';
 import { runDirector, tracingVariablesSet } from '../../orchestrator/director/director-graph.ts';
 import type { DirectorStep } from '../../orchestrator/director/director-graph.ts';
 import { FREE_STAND_IN_NOTE, createFreeStandInGateway } from '../../orchestrator/director/free-stand-in.ts';
@@ -23,6 +24,7 @@ import { defaultPlanSettings } from '../../orchestrator/director/plan-settings.t
 import type { PlanSettings } from '../../orchestrator/director/plan-settings.ts';
 import { formatPreview, previewPlanRun } from '../../orchestrator/director/preview.ts';
 import type { RunPreview } from '../../orchestrator/director/preview.ts';
+import { withSomethingToSay } from '../../orchestrator/director/stand-in-words.ts';
 import { createAnthropicGateway } from '../../orchestrator/gateway/anthropic-gateway.ts';
 import { withBudgetGuard } from '../../orchestrator/gateway/budget-guard.ts';
 import type { BudgetGuardCount, BudgetGuardedGateway } from '../../orchestrator/gateway/budget-guard.ts';
@@ -41,6 +43,7 @@ import {
 } from '../../orchestrator/gateway/usage-ledger.ts';
 import type { ModelCallRecord } from '../../orchestrator/gateway/usage-ledger.ts';
 import type { CliIo } from './cli.ts';
+import { firstProblem } from './input-problem.ts';
 import { PLAN_USAGE_LINE, firstUnpricedModel, parsePlanArguments } from './plan-arguments.ts';
 import type { PlanArguments } from './plan-arguments.ts';
 import {
@@ -48,6 +51,7 @@ import {
   appendJsonLine,
   costFileJson,
   fileSystemError,
+  findPlanOutputLink,
   findUnwritablePlace,
   planCostHistoryPath,
   planCostJsonPath,
@@ -56,6 +60,7 @@ import {
   writeJsonFile,
 } from './plan-files.ts';
 import type { ApprovedRun } from './plan-files.ts';
+import { withPlanLock } from './plan-lock.ts';
 
 // The signals that interrupt a paid run.
 export type InterruptSignal = 'SIGINT' | 'SIGTERM' | 'SIGHUP';
@@ -142,20 +147,8 @@ async function readDeckFolder(folder: string): Promise<Deck | string> {
   try {
     return parseDeck(JSON.parse(deckText));
   } catch (error) {
-    return `Cannot read deck: ${deckPath} is not a deck (${whyNotADeck(error)})`;
+    return `Cannot read deck: ${deckPath} is not a deck (${firstProblem(error)})`;
   }
-}
-
-function whyNotADeck(error: unknown): string {
-  if (error instanceof z.ZodError) {
-    const firstIssue = error.issues[0];
-    const issuePath = firstIssue?.path.join('.') ?? '';
-    return `${issuePath === '' ? '(top level)' : issuePath}: ${firstIssue?.message ?? 'invalid'}`;
-  }
-  if (error instanceof SyntaxError) {
-    return 'not valid JSON';
-  }
-  return error instanceof Error ? error.message : 'unreadable';
 }
 
 function settingsFor(deck: Deck, args: PlanArguments): PlanSettings {
@@ -166,9 +159,9 @@ function settingsFor(deck: Deck, args: PlanArguments): PlanSettings {
   return settings;
 }
 
-// An error's message only (see the top of this file).
+// An error's message only (see the top of this file). It can come from a library.
 function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : 'an unexpected error';
+  return error instanceof Error ? printableSentence(error.message) : 'an unexpected error';
 }
 
 // The preview, or the plain sentence that refuses the deck (too large, unsafe, unsupported).
@@ -300,7 +293,8 @@ async function runStandInMode(
 
   let plan: VideoPlan;
   try {
-    plan = await runDirector(deck, gateway, settings, printStepDone(io), tracing?.callbacks);
+    const standInSettings = await withSomethingToSay(deck, settings);
+    plan = await runDirector(deck, gateway, standInSettings, printStepDone(io), tracing?.callbacks);
   } catch (error) {
     io.stderr.write(`Plan failed: ${messageOf(error)}\n`);
     return EXIT_FAILED;
@@ -505,8 +499,24 @@ export async function runPlanCommand(argv: string[], io: CliIo, environment: Pla
   if (args.mode.kind === 'preview') {
     return runPreviewMode(args, deck, settings, io);
   }
-  if (args.mode.kind === 'stand-in') {
-    return runStandInMode(args, deck, settings, io, environment);
+
+  // Both other modes write into the folder. Each refusal here comes before the first request.
+  const { mode } = args;
+  const outsideLink = await findPlanOutputLink(args.folder, mode.kind);
+  if (outsideLink !== null) {
+    io.stderr.write(`${outsideLinkRefusal(outsideLink, 'sent or written')}\n`);
+    return EXIT_FAILED;
   }
-  return runConfirmedMode(args, args.mode.digest, deck, settings, io, environment);
+  // The lock is taken before the first request, so a run is refused while it still costs
+  // nothing, and held until everything is written.
+  const locked = await withPlanLock(args.folder, () => {
+    return mode.kind === 'stand-in'
+      ? runStandInMode(args, deck, settings, io, environment)
+      : runConfirmedMode(args, mode.digest, deck, settings, io, environment);
+  });
+  if (!locked.ok) {
+    io.stderr.write(`${locked.issue.message}\n`);
+    return EXIT_FAILED;
+  }
+  return locked.value;
 }

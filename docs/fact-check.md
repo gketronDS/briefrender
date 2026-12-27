@@ -1,5 +1,7 @@
 # The fact check
 
+This is a word-matching check ported from the older pipeline. It does not compare the sentences of a scene that cites evidence. So on a plan whose scenes all cite evidence, and show no table or chart it can ask about, it compares nothing, says so and exits with 1; that is expected until the number audit is added.
+
 ```bash
 npm run cli -- check <folder> [--strict]
 ```

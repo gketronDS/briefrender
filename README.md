@@ -29,6 +29,22 @@ Use Node 22.18+ and run `npm ci`. Extract `preview.json` from [preview run 46117
 
 Run `npm run demo:scene -- /path/to/preview.json /path/to/results.json` and open <http://localhost:4173/scene#batch-replay>. Choose the proposal, the evidence request or the deliberate mismatch. Expand the details to inspect the stored request and trial IDs. Replay uses the downloaded replies and needs no API key.
 
+## Start from a brief (no deck needed)
+
+```
+npm run cli -- brief <brief.json> --out <folder> [--brand <brand.json>]
+```
+
+If you have no deck, write a brief instead: a JSON file of facts, each with its source, and the slides that use them. This command turns it into a job folder that `plan` and `render` read, in the place of `decompose`. No `.pptx` is made at any point: the slides are drawn when the video is rendered, and the narration can cite the facts. It needs no key and no network. See [From a brief to a video](docs/brief-to-deck.md).
+
+## Collect what a GitHub repository delivered (optional)
+
+```
+npm run cli -- collect github <owner>/<repo> --out <folder> [--since <date>] [--until <date>] [--pulls <n,n,...>] [--sizes]
+```
+
+This writes a repository's pull requests to `repository-evidence.json`, with the state of each: merged or not, and whether its checks passed. It only reads from GitHub. No other command reads the file yet. A public repository needs no token, but without one GitHub allows few requests. See [Collecting from GitHub](docs/collecting-from-github.md).
+
 ## Decompose a deck (pipeline step 1)
 
 This turns a PowerPoint deck (`.pptx`) into a `deck.json` file that lists its slides and the pictures, charts, tables and text on them. Only `.pptx` files work for now.
@@ -62,7 +78,7 @@ The other shapes keep their ids (`el_<slide>_<shape number>`) and their order. T
 
 ### Only use it on decks you trust, for now
 
-Nothing named inside the deck reaches a command line, but LibreOffice opens the deck as it is. A deck's own content, such as a picture linked to a file instead of embedded, can make LibreOffice read local files from this machine into the slide pictures, and possibly reach the network. LibreOffice is started with links to outside content blocked and macros turned off, which narrows this but does not remove it. LibreOffice and pdftoppm are started with only `PATH`, `TMPDIR` and a home folder of their own, not with the environment the command was started with, so a key in that environment is not handed to them. It is still not out of reach: they run as the same user, and on Linux such a program can normally read the environment of the command that started it from `/proc`. Do not have a key set when you run `decompose` on a deck you do not trust. Text from the deck that the command prints (skip reasons, refusal messages) has its control characters shown as `\u{..}`, so a deck cannot colour the terminal or add lines of its own. A run of spaces in a skip reason is printed as one space, so that padding cannot push the rest onto a new line of the terminal. This step is not a sandbox; putting one around LibreOffice belongs to a later step.
+Nothing named inside the deck reaches a command line, but LibreOffice opens the deck as it is. A deck's own content, such as a picture linked to a file instead of embedded, can make LibreOffice read local files from this machine into the slide pictures, and possibly reach the network. LibreOffice is started with links to outside content blocked and macros turned off, which narrows this but does not remove it. LibreOffice and pdftoppm are started with only `PATH`, `TMPDIR` and a home folder of their own, not with the environment the command was started with, so a key in that environment is not handed to them. It is still not out of reach: they run as the same user, and on Linux such a program can normally read the environment of the command that started it from `/proc`. Do not have a key set when you run `decompose` on a deck you do not trust. Text from the deck that the command prints (skip reasons, refusal messages) has its control characters shown as `\uXXXX`, so a deck cannot colour the terminal or add lines of its own. A run of spaces in a skip reason is printed as one space, so that padding cannot push the rest onto a new line of the terminal. This step is not a sandbox; putting one around LibreOffice belongs to a later step.
 
 ### Checks
 
@@ -98,7 +114,7 @@ Preview: count the requests, estimate the cost and print the digest. It sends no
 npm run cli -- plan path/to/output-folder --preview
 ```
 
-Free stand-in: write a complete `plan.json` without a model, a key or the network. Its outline and narration are mechanical (one scene per slide, sentences that repeat the slide's text) and the plan's notes say `Written by the free stand-in, not by a model.` Use it to check that a deck goes through and to work on later steps for free.
+Free stand-in: write a complete `plan.json` without a model, a key or the network. Its outline and narration are mechanical (one scene per slide, sentences that repeat the slide's text without the characters the captions cannot draw, and no words for a slide with no text to cite; at least one slide is narrated when any slide has text to cite) and the plan's notes say `Written by the free stand-in, not by a model.` Use it to check that a deck goes through and to work on later steps for free.
 
 ```
 npm run cli -- plan path/to/output-folder --stand-in
@@ -111,6 +127,7 @@ npm run cli -- plan path/to/output-folder --confirm-cost <digest from the previe
 ```
 
 A real run prints a line as each step finishes, the plan's scene count and length, where it wrote `plan.json`, and a cost table per stage with the total spent and the most that was approved.
+
 
 ### Which model each stage uses
 
@@ -184,12 +201,40 @@ The 400-character cut on the analysis digest is another copied reference behavio
 - Pictures of charts are refused: reading them is not built yet.
 - LangGraph is used only to run the steps in order and report progress.
 
+## Look at a plan and edit it (optional)
+
+```
+npm run cli -- inspect <folder> [--json]
+npm run cli -- edit <folder> --ops <file.json> [--reassemble]
+```
+
+`inspect` lists the slides, elements, evidence and scenes in a job folder, and writes nothing. `edit` applies a list of changes to `plan.json`, all of them or none. With `--reassemble` it also works out the changed scenes' length and camera moves again. Neither calls a model. See [Edit a plan](docs/editing-a-plan.md).
+
+## Check the narration against the deck (optional)
+
+```
+npm run cli -- check <folder> [--strict]
+```
+
+This compares the narration in `plan.json` with the deck's evidence by matching words and numbers, prints what it found, and records the result in `plan.json` under `fact_check`. It calls no model. It does not prove that the narration is correct: many wrong sentences pass, and a good plan for a large table can fail. See [The fact check](docs/fact-check.md) for what it can and cannot find.
+
+It is a word-matching check ported from the older pipeline, and it does not compare the sentences of a scene that cites evidence. So on a plan whose scenes all cite evidence, and show no table or chart it can ask about, it compares nothing, says so and exits with 1. That is expected until the number audit is added.
+
+## Give the video a voice (optional)
+
+```
+npm run cli -- voice <folder> --driver say|files|silence [--voice <name>]
+npm run cli -- voice <folder> --driver elevenlabs --voice <voice id> [--model <id>] [--confirm-cost <digest>]
+```
+
+This makes one audio file per scene with the `say` program of macOS, takes your own recordings (`files`), or writes silence to try the audio path. It records them in `voice.json`, and `render` then times the scenes from the audio and adds it to the video. Those three make no network call and cost nothing. `elevenlabs` makes the voice with ElevenLabs, which costs money: without `--confirm-cost` it only shows what would be sent and what it would cost, and the captions follow the words as they are spoken. See [A voice for the video](docs/voice.md).
+
 ## Render a video (pipeline step 3a)
 
 This turns a folder holding step 1's `deck.json` (with slide pictures) and step 2's `plan.json` into a video. It makes no model call and no network call, and it costs nothing.
 
 ```
-npm run cli -- render <folder> [--size 1080p|720p] [--no-burned-captions] [--watermark <text>]
+npm run cli -- render <folder> [--size 1080p|720p] [--no-burned-captions] [--watermark <text>] [--no-voice]
 ```
 
 For example, from a deck to a video with the free stand-in plan:
@@ -200,14 +245,14 @@ npm run cli -- plan path/to/job --stand-in
 npm run cli -- render path/to/job
 ```
 
-It writes into the same folder, and never changes `deck.json` or `plan.json`:
+It writes into the same folder, and never changes `deck.json`, `plan.json` or `voice.json`:
 
 - `manifest.json`: everything the video shows, decided once in whole frames at 30 frames a second: each scene's first frame and frame count, its slide picture and where it sits in the frame, its camera segments (a start and an end view, in a straight line), and the caption cues with their exact line breaks and frames. The export reads only this file; the browser preview will read the same file through the same frame function.
 - `captions.vtt` and `captions.srt`: the same cues as sidecar files.
-- `video.mp4`: H.264, `yuv420p`, bt709 colours in limited range (and tagged so), 30 frames a second, 1920x1080 (or 1280x720 with `--size 720p`), index at the front for web playback, no audio track. Made by exactly one FFmpeg run, then checked with ffprobe (frame count, size, rate, codec, pixel format, colour tags) before it is kept.
+- `video.mp4`: H.264, `yuv420p`, bt709 colours in limited range (and tagged so), 30 frames a second, 1920x1080 (or 1280x720 with `--size 720p`), index at the front for web playback, with an AAC audio track when the folder has a `voice.json` (`--no-voice` leaves it out) and none otherwise. Made by exactly one FFmpeg run, then checked with ffprobe (frame count, size, rate, codec, pixel format, colour tags) before it is kept.
 - `render-report.json`: the FFmpeg version and build configuration, the encoder and its settings, frames, length, wall-clock time and file size.
 
-Captions are cut from each scene's narration: at most 2 lines a cue, at most 42 characters and 35 em (measured with the font) a line, breaks between words, and a line that ends a sentence ends its cue. A word too long for one line is cut at the line's limit and continues on the next line, with no hyphen. Cues share the scene's frames by word count and fill it exactly; a scene with no narration has no captions. Captions are burned into the picture by default, because the video has no sound yet; `--no-burned-captions` keeps them in the sidecar files only. `--watermark <text>` draws the text in the bottom-right corner, in the bottom margin below the caption band, so the watermark never covers a caption.
+Captions are cut from each scene's narration: at most 2 lines a cue, at most 42 characters and 35 em (measured with the font) a line, breaks between words, and a line that ends a sentence ends its cue. A word too long for one line is cut at the line's limit and continues on the next line, with no hyphen. Cues share the scene's frames by word count and fill it exactly; a scene with no narration has no captions. Captions are burned into the picture by default, because a video may have no sound; `--no-burned-captions` keeps them in the sidecar files only. `--watermark <text>` draws the text in the bottom-right corner, in the bottom margin below the caption band, so the watermark never covers a caption.
 
 A slide made from a brief has no picture. FFmpeg draws it from the instructions in `manifest.json`, with the committed fonts.
 
@@ -230,7 +275,7 @@ The Python reference is `aacc` `dev` at 6b93724.
 - A slide that is not 16:9 is fitted and centred on `#1a1a2e`; the reference squashes it to 16:9.
 - No flat-colour stand-in: a scene whose slide has no picture is refused; the reference draws the canvas colour.
 - Render never changes `plan.json`; the reference overwrites durations and rescales moves from measured audio.
-- No voice and no audio track; the reference adds AAC audio or silence.
+- Without a `voice.json` the video has no audio track; the reference adds silence.
 - Captions exist (the reference has none): cut once by the compiler, burned in by default, also written as VTT and SRT.
 - Watermark only on request (`--watermark <text>`), in the pinned font, in the bottom margin below the caption band, right-aligned to the side margin; the reference draws a fixed text with FFmpeg's default font on the free tier.
 - One FFmpeg run per video: no per-scene `.ts` segments, no segment cache, no concat demuxer.
@@ -248,5 +293,4 @@ The Python reference is `aacc` `dev` at 6b93724.
 - Memory grows with the number of scenes, not with the camera steps: at 1080p FFmpeg peaks at 0.8 GB for a 3-minute video of 10 scenes and 100 camera steps, and at 3.0 GB for the most scenes allowed (60, with 960 steps), before captions.
 - Every drawn caption line is a filter, so long videos with many cues are slower: a 300 s video with 542 drawn lines took 94 s at 720p on 2 cores.
 - The picture seen through the caption band has the right brightness but almost no colour: FFmpeg 6.1's `drawbox` applies the band's opacity four times to the colour part of a `yuv420p` picture (measured: green 0,160,80 under the 75 % black band shows as gray 28,30,27 instead of 0,40,20).
-- No audio.
 - A render that is killed outright (`kill -9`, a crash) can leave FFmpeg running, a `.video.mp4.<hex>.partial` file or files such as `manifest.json.<hex>.tmp` in the job folder, which the next render removes, and a temporary folder holding the filter graph and the narration text files in the system's temporary directory.

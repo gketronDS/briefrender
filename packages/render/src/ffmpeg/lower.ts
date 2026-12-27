@@ -1,6 +1,7 @@
 // The lowering: manifest -> the typed run plan for one FFmpeg run, at one output size.
 // Geometry comes from frame-at.ts (captions, watermark) and the manifest's fractions; this
 // file only turns fractions into pixels and the camera into steps. It decides nothing.
+import { printableLine } from '../../../contracts/src/printable-text.ts';
 import type { CameraSegment, RenderManifest, Viewport } from '../../../contracts/src/render-manifest.ts';
 import { captionLayout, watermarkLayout } from '../frame-at.ts';
 import { lowerAudio } from './audio-steps.ts';
@@ -55,7 +56,7 @@ export function inputPictures(manifest: RenderManifest): InputPicture[] {
   const logos = new Map<string, InputPicture>();
   for (const scene of manifest.scenes) {
     if (scene.picture !== undefined) {
-      pictures.push({ path: scene.picture.path, sha256: scene.picture.sha256, place: `scene ${scene.id}`, madeBy: 'decompose' });
+      pictures.push({ path: scene.picture.path, sha256: scene.picture.sha256, place: `scene ${printableLine(scene.id)}`, madeBy: 'decompose' });
     }
     const logo = scene.drawing?.logo?.picture;
     if (logo !== undefined && !logos.has(logo.path)) {

@@ -2,7 +2,7 @@
 // test and a fake fetch that answers from the recorded reference run. Nothing here can
 // reach a model provider: the fake never calls the real fetch, and the key is not real.
 import assert from 'node:assert/strict';
-import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, copyFile, link, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -15,7 +15,7 @@ import { runDirector } from '../../orchestrator/director/director-graph.ts';
 import { FREE_STAND_IN_NOTE } from '../../orchestrator/director/free-stand-in.ts';
 import { defaultPlanSettings } from '../../orchestrator/director/plan-settings.ts';
 import { previewPlanRun } from '../../orchestrator/director/preview.ts';
-import { readReferenceRun } from '../../orchestrator/director/testing/reference-runs.ts';
+import { readInputDeck, readReferenceRun } from '../../orchestrator/director/testing/reference-runs.ts';
 import type { ReferenceRun } from '../../orchestrator/director/testing/reference-runs.ts';
 import { createAnthropicGateway } from '../../orchestrator/gateway/anthropic-gateway.ts';
 import { withBudgetGuard } from '../../orchestrator/gateway/budget-guard.ts';
@@ -26,6 +26,7 @@ import type { MessagesRequestBody } from '../../orchestrator/gateway/model-gatew
 import { createFakeAnthropicFetch } from '../../orchestrator/gateway/testing/fake-anthropic.ts';
 import type { FakeAnswer } from '../../orchestrator/gateway/testing/fake-anthropic.ts';
 import { MemoryTraceExporter } from '../../orchestrator/gateway/testing/memory-trace-exporter.ts';
+import { runCheckCommand } from './check-command.ts';
 import type { CliIo } from './cli.ts';
 import { runPlanCommand } from './plan-command.ts';
 import type { InterruptSignal, PlanEnvironment } from './plan-command.ts';
@@ -848,5 +849,97 @@ test('--preview is not traced', async () => {
     assert.ok(!captured.stdout().includes('Tracing'), captured.stdout());
     await flushTracing();
     assert.deepEqual(traceExporter.getFinishedSpans(), []);
+  });
+});
+
+// ── Where the output goes ────────────────────────────────────────────────────
+
+test('a stand-in plan of a deck with only short texts has words, and `check` finds no unsupported claim', async () => {
+  await withDeckFolder(async (folder) => {
+    await writeFile(join(folder, 'deck.json'), JSON.stringify(await readInputDeck('groups-and-pictures')));
+    const captured = captureIo();
+    assert.equal(await runPlanCommand(['plan', folder, '--stand-in'], captured.io, environment({}, refusingFetch)), 0, captured.stderr());
+    const plan = parseVideoPlan(JSON.parse(await readFile(join(folder, 'plan.json'), 'utf8')));
+    assert.ok(plan.scenes.some((scene) => scene.narration.text !== ''));
+    // Its exit code is 1 all the same: `check` never calls a plan with only quoted prose a pass,
+    // because such a plan has no table, axis or number to compare.
+    await runCheckCommand([folder], captured.io);
+    const checked = JSON.parse(await readFile(join(folder, 'plan.json'), 'utf8'));
+    assert.deepEqual([checked.fact_check.passed, checked.fact_check.unsupported_claims], [true, []]);
+  });
+});
+
+test('an output that is a link out of the folder is refused before anything is sent or written', async () => {
+  await withDeckFolder(async (folder) => {
+    const digest = await previewDigest(folder);
+    const outside = await mkdtemp(join(tmpdir(), 'briefrender-outside-'));
+    try {
+      await writeFile(join(outside, 'file'), 'not yours');
+      const { fetch, requests } = createFakeAnthropicFetch(() => ({ status: 500 }));
+      const cases: [mode: string[], name: string, target: string][] = [
+        [['--stand-in'], 'plan.json', join(outside, 'file')],
+        [['--stand-in'], 'plan-cost.json', join(outside, 'file')],
+        [['--stand-in'], 'plan.json', join(outside, 'no-such-file')],
+        [['--confirm-cost', digest], 'plan.json', join(outside, 'file')],
+        [['--confirm-cost', digest], 'plan-cost-history.jsonl', join(outside, 'file')],
+        [['--confirm-cost', digest], 'model-replies', outside],
+      ];
+      for (const [mode, name, target] of cases) {
+        await symlink(target, join(folder, name));
+        const captured = captureIo();
+        const exitCode = await runPlanCommand(['plan', folder, ...mode], captured.io, environment(KEY_ENV, fetch));
+        assert.equal(exitCode, 1, `${mode[0]} ${name}`);
+        const sentence = `Cannot write output: ${join(folder, name)} is a link that leads outside the folder, or nowhere; remove that link and run again. Nothing was sent or written.\n`;
+        assert.equal(captured.stderr(), sentence);
+        assert.deepEqual((await readdir(folder)).sort(), ['deck.json', name].sort());
+        await rm(join(folder, name));
+      }
+      assert.equal(requests.length, 0);
+      assert.deepEqual(await readdir(outside), ['file']);
+      assert.equal(await readFile(join(outside, 'file'), 'utf8'), 'not yours');
+    } finally {
+      await rm(outside, { recursive: true, force: true });
+    }
+  });
+});
+
+test('a saved-replies folder one level down that is a link out of the job folder is refused too', async () => {
+  await withDeckFolder(async (folder) => {
+    const digest = await previewDigest(folder);
+    const outside = await mkdtemp(join(tmpdir(), 'briefrender-outside-'));
+    try {
+      await mkdir(join(folder, 'model-replies', '00'), { recursive: true });
+      const { fetch, requests } = createFakeAnthropicFetch(() => ({ status: 500 }));
+      // A Mac takes A7 and a7 for one name.
+      const cases = [['a7', outside], ['a7', join(outside, 'nowhere')], ['A7', outside]] as const;
+      for (const [name, target] of cases) {
+        const linkPath = join(folder, 'model-replies', name);
+        await symlink(target, linkPath);
+        const captured = captureIo();
+        assert.equal(await runPlanCommand(['plan', folder, '--confirm-cost', digest], captured.io, environment(KEY_ENV, fetch)), 1);
+        assert.ok(captured.stderr().startsWith(`Cannot write output: ${linkPath} is a link that leads outside the folder`), captured.stderr());
+        await rm(linkPath);
+      }
+      assert.equal(requests.length, 0);
+      assert.deepEqual(await readdir(outside), []);
+    } finally {
+      await rm(outside, { recursive: true, force: true });
+    }
+  });
+});
+
+test('plan.json is replaced whole, never written in place, and keeps its permissions', async () => {
+  await withDeckFolder(async (folder) => {
+    const planPath = join(folder, 'plan.json');
+    await writeFile(planPath, 'the earlier plan');
+    await chmod(planPath, 0o600);
+    // A second name for the same file: writing in place would change it too.
+    await link(planPath, join(folder, 'earlier'));
+    const captured = captureIo();
+    assert.equal(await runPlanCommand(['plan', folder, '--stand-in'], captured.io, environment({}, refusingFetch)), 0, captured.stderr());
+    assert.equal(await readFile(join(folder, 'earlier'), 'utf8'), 'the earlier plan');
+    parseVideoPlan(JSON.parse(await readFile(planPath, 'utf8')));
+    assert.equal((await stat(planPath)).mode & 0o777, 0o600);
+    assert.deepEqual((await readdir(folder)).sort(), ['deck.json', 'earlier', 'plan-cost.json', 'plan.json']);
   });
 });

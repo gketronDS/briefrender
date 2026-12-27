@@ -224,7 +224,12 @@ test('a stand-in plan compiles with burned-in captions, with facts and without',
   const folder = await makeJob(EVERY_KIND);
   await plan(folder);
   const planWithFacts = await readPlan(folder);
-  assert.ok(planWithFacts.scenes.every((scene) => scene.narration.text !== ''));
+  // The title slide shows no fact, so the stand-in has nothing to cite there and says nothing.
+  assert.deepEqual(
+    planWithFacts.scenes.map((scene) => scene.narration.text !== ''),
+    planWithFacts.scenes.map((scene) => scene.narration.evidence_refs.length > 0),
+  );
+  assert.ok(planWithFacts.scenes.slice(1, 4).every((scene) => scene.narration.text !== ''));
   // Without citations fewer things are evidence, so the narration reads other texts.
   await editDeck(folder, (deck) => Object.values(deck.elements).forEach((element) => delete element.fact_ids));
   await plan(folder);

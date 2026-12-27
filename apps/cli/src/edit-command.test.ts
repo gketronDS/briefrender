@@ -93,6 +93,7 @@ test('an edit writes the new plan and prints one line per edited scene', async (
     `For the next edit: "base_revision": 1, "base_fingerprint": "${planFingerprint(plan)}"`,
     `Wrote ${join(folder, 'plan.json')}`,
     'Scene "scn_02": duration and camera moves still fit the earlier plan, because --reassemble was not used; set them in another edit.',
+    'Scene "scn_01": camera moves still fit the earlier duration; set them in another edit.',
     '',
   ]);
   assert.equal(plan.revision, 1);

@@ -8,9 +8,9 @@ import { createHash, randomBytes } from 'node:crypto';
 import { open, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
-import { z } from 'zod';
 import { parseDeck } from '../../../packages/contracts/src/deck.ts';
 import type { Deck } from '../../../packages/contracts/src/deck.ts';
+import { LONG_TEXT, printableLine, printableSentence } from '../../../packages/contracts/src/printable-text.ts';
 import type { RenderManifest } from '../../../packages/contracts/src/render-manifest.ts';
 import { parseVideoPlan } from '../../../packages/contracts/src/video-plan.ts';
 import type { VideoPlan } from '../../../packages/contracts/src/video-plan.ts';
@@ -30,9 +30,9 @@ import { loadVoiceTrack } from '../../media-executor/src/voice/voice-file.ts';
 import type { VoiceEntry, VoiceTrack } from '../../media-executor/src/voice/voice-file.ts';
 import { damageWarning } from '../../media-executor/src/voice/voice-issues.ts';
 import type { CliIo } from './cli.ts';
+import { firstProblem } from './input-problem.ts';
 import { interruptedExitCode } from './plan-command.ts';
 import type { InterruptSignal, PlanEnvironment } from './plan-command.ts';
-import { printable } from './printable.ts';
 
 export const RENDER_USAGE_LINE = 'Usage: npm run cli -- render <folder> [--size 1080p|720p] [--no-burned-captions] [--watermark <text>] [--no-voice]';
 
@@ -103,19 +103,6 @@ function fileErrorCode(error: unknown): string | null {
     return error.code;
   }
   return null;
-}
-
-// The first schema problem, as 'scenes.0.duration: <message>'.
-function firstProblem(error: unknown): string {
-  if (error instanceof z.ZodError) {
-    const firstIssue = error.issues[0];
-    const issuePath = firstIssue?.path.join('.') ?? '';
-    return `${issuePath === '' ? '(top level)' : issuePath}: ${firstIssue?.message ?? 'invalid'}`;
-  }
-  if (error instanceof SyntaxError) {
-    return 'not valid JSON';
-  }
-  return error instanceof Error ? error.message : 'unreadable';
 }
 
 // Reads one JSON input. Returns the parsed value, or the sentence that says why it cannot.
@@ -258,7 +245,7 @@ function manifestLines(manifest: RenderManifest, folder: string): string[] {
   const cueCount = manifest.captions.cues.length;
   const captionMode = manifest.captions.burned_in ? 'burned in' : 'sidecar files only';
   return [
-    `Manifest ${manifest.plan_id}: ${manifest.scenes.length} scenes, ${manifest.total_frames} frames (${seconds} s) at 30 fps`,
+    `Manifest ${printableLine(manifest.plan_id)}: ${manifest.scenes.length} scenes, ${manifest.total_frames} frames (${seconds} s) at 30 fps`,
     `Captions: ${cueCount} cues, ${captionMode}`,
     `Wrote ${join(folder, MANIFEST_FILE)}, ${join(folder, 'captions.vtt')} and ${join(folder, 'captions.srt')}`,
   ];
@@ -339,7 +326,7 @@ async function writeRender(
     return 'interrupted';
   }
   if (exported.status === 'failed') {
-    io.stderr.write(`Export failed: ${exported.message}\n`);
+    io.stderr.write(`Export failed: ${printableSentence(exported.message)}\n`);
     return EXIT_FAILED;
   }
 
@@ -389,7 +376,7 @@ export async function runRenderCommand(argv: string[], io: CliIo, options: Rende
 
   const pictures = await measurePictures(folder, deck, plan);
   if (pictures.outside.length > 0) {
-    writeRefusal(io, pictures.outside.map((path) => `The picture ${printable(path)} leads outside the job folder; refusing to read it.`));
+    writeRefusal(io, pictures.outside.map((path) => `The picture ${printableLine(path, LONG_TEXT)} leads outside the job folder; refusing to read it.`));
     return EXIT_FAILED;
   }
   const metrics = await loadCaptionFontMetrics();
@@ -402,7 +389,7 @@ export async function runRenderCommand(argv: string[], io: CliIo, options: Rende
   // that has changed.
   const pictureProblem = await findPictureProblem(folder, compiled.manifest);
   if (pictureProblem !== null) {
-    writeRefusal(io, [printable(pictureProblem)]);
+    writeRefusal(io, [pictureProblem]);
     return EXIT_FAILED;
   }
 

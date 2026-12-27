@@ -1,7 +1,7 @@
 // Reading and writing inside a job folder whose files may be hostile: a path from a file is
 // resolved and must stay inside the folder, and output is renamed into place when complete.
 import { randomBytes } from 'node:crypto';
-import { mkdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join, resolve, sep } from 'node:path';
 
 // A job-relative path as its real path, which must be a file inside the job folder's real
@@ -35,13 +35,79 @@ export async function makeJobSubfolder(realJobFolder: string, names: readonly st
   return { path: current };
 }
 
-// Written under a temporary name and renamed, so a reader never sees half a file.
+// True when the path itself is a symbolic link to something outside the folder, or to nothing.
+async function isOutsideLink(realJobFolder: string, path: string): Promise<boolean> {
+  try {
+    if (!(await lstat(path)).isSymbolicLink()) {
+      return false;
+    }
+  } catch {
+    // Nothing is there yet.
+    return false;
+  }
+  try {
+    return !(await realpath(path)).startsWith(realJobFolder + sep);
+  } catch {
+    // Writing through a link to nothing would create a file wherever it points.
+    return true;
+  }
+}
+
+// The path of the first of these names (files or folders a command is about to write) that is a
+// link out of the job folder, or null. The folder itself is the user's choice and may be a link.
+export async function findOutsideLink(jobFolder: string, names: readonly string[]): Promise<string | null> {
+  let realJobFolder: string;
+  try {
+    realJobFolder = await realpath(jobFolder);
+  } catch {
+    // No such folder yet, so there are no links in it.
+    return null;
+  }
+  for (const name of names) {
+    const path = join(jobFolder, name);
+    if (await isOutsideLink(realJobFolder, path)) {
+      return path;
+    }
+  }
+  return null;
+}
+
+// The sentence for such a link. `nothing` says what was not done, such as 'written'.
+export function outsideLinkRefusal(path: string, nothing: string): string {
+  return `Cannot write output: ${path} is a link that leads outside the folder, or nowhere; remove that link and run again. Nothing was ${nothing}.`;
+}
+
+// Written under a temporary name and renamed, so a reader never sees half a file, and a link in
+// the file's place is replaced, not followed. A file that is replaced keeps its permissions.
 export async function writeFileAtomically(path: string, content: string | Uint8Array): Promise<void> {
   const temporaryPath = `${path}.${randomBytes(6).toString('hex')}.tmp`;
   try {
-    await writeFile(temporaryPath, content);
+    const permissionBits = await permissionsOf(path);
+    if (permissionBits === null) {
+      await writeFile(temporaryPath, content);
+    } else {
+      // Readable by its owner only until it has the earlier file's permissions.
+      await writeFile(temporaryPath, content, { mode: 0o600 });
+      await chmod(temporaryPath, permissionBits);
+    }
     await rename(temporaryPath, path);
+  } catch (error) {
+    // The user knows the file by its real name.
+    if (error instanceof Error && 'path' in error && error.path === temporaryPath) {
+      error.path = path;
+    }
+    throw error;
   } finally {
     await rm(temporaryPath, { force: true });
+  }
+}
+
+// Null when there is no file yet.
+async function permissionsOf(path: string): Promise<number | null> {
+  try {
+    const status = await stat(path);
+    return status.isFile() ? status.mode & 0o777 : null;
+  } catch {
+    return null;
   }
 }

@@ -32,8 +32,8 @@ unit_2: picture 8304042e….png, title "Quarterly results"
     ...
     evidence el_2_3:table_cell:1.1 "42"
     ...
-Plan plan_deck_7a11d20a815b8274: revision 0, 3 scenes, 10.4 s
-For the next edit: "base_revision": 0, "base_fingerprint": "4ca25e7ca91aa556cb8ff30b032e8a97275e172ab7a5fe61e7e4bb5e3180a195"
+Plan plan_deck_7a11d20a815b8274: revision 0, 3 scenes, 9.0 s
+For the next edit: "base_revision": 0, "base_fingerprint": "4c20e8911638e8a6bcef2a9f237f9c3f393042ad1e51eb025ca055ce5a3f092f"
 ...
 scn_02: shows unit_2, 5.00 s, features el_2_3
   narration "The slide shows Region. The slide shows Sales Q1–Q2. The slide shows ."
@@ -45,7 +45,7 @@ scn_02: shows unit_2, 5.00 s, features el_2_3
 ```json
 {
   "base_revision": 0,
-  "base_fingerprint": "4ca25e7ca91aa556cb8ff30b032e8a97275e172ab7a5fe61e7e4bb5e3180a195",
+  "base_fingerprint": "4c20e8911638e8a6bcef2a9f237f9c3f393042ad1e51eb025ca055ce5a3f092f",
   "ops": [
     { "op": "replace", "path": "/scenes/scn_02/element_ids", "value": ["el_2_1", "el_2_3"] },
     { "op": "replace", "path": "/scenes/scn_02/narration/text", "value": "These are the quarterly results. EMEA sold forty-two units and APAC sold thirty-one." },
@@ -62,8 +62,8 @@ npm run cli -- edit my-job --ops ops.json --reassemble
 
 ```
 Edited scn_02: element_ids, narration/text, narration/evidence_refs; reassembled: duration 5.00 s to 5.00 s, 6 camera moves
-Plan plan_deck_7a11d20a815b8274: revision 1, 10.4 s
-For the next edit: "base_revision": 1, "base_fingerprint": "8b1eeee5163994560c58894695bc835b60092f6c7f1b921dd39b5bb4373c2110"
+Plan plan_deck_7a11d20a815b8274: revision 1, 9.0 s
+For the next edit: "base_revision": 1, "base_fingerprint": "29aef35ec0555e207c7d45f2241626a294d42c65199555febb04560b3325a279"
 Wrote my-job/plan.json
 ```
 
@@ -124,6 +124,9 @@ Nothing else is changed or deleted. After `Wrote …` the command prints one lin
 | the fact check | it was cleared | run `check` again |
 | `video.mp4`, `manifest.json`, `captions.vtt`, `captions.srt`, `render-report.json` | the manifest was made from another revision | run `render` again |
 | a scene's duration or camera moves | its words or elements changed without `--reassemble` | set them in another edit |
+| a scene's camera moves | an op changed only its duration | set them in another edit |
+| a scene's new duration | the folder has a `voice.json`, so the scene's audio sets its length and the video does not show the new one | render with `--no-voice`, or make a recording of that length (for silence, delete `voice.json`) and run `voice` again |
+| the audio in `voice.json` | `voice_id` changed and `say` spoke with another voice | run `voice` again |
 | a scene `--reassemble` skipped | an op set its duration or camera moves | set the other one too, if it no longer fits |
 | a scene's `narration.audio`, or its entry in `voice.json` | the audio speaks the earlier words | record the voice again |
 
@@ -140,7 +143,7 @@ video.mp4 was made from revision 0 of the plan; run render again.
 
 The command prints one sentence per problem, changes nothing and exits with 1 (bad usage exits with 2). It is also refused when another program changes `plan.json` while the edit is being worked out.
 
-Only one command at a time can change a plan. While `edit` runs, the folder holds `plan.json.lock`, and a second edit is refused. The file is removed when the command ends, also after Ctrl-C. If the computer or the process was killed the file can stay behind; the refusal names it, and you can delete it once no command is running.
+Only one command at a time can change a plan. While `edit`, `check` or `plan` works on it, the folder holds `plan.json.lock`, and a second one of them is refused (`plan --preview` writes nothing and is not). The file is removed when the command ends, also after Ctrl-C. If the computer or the process was killed the file can stay behind; the refusal names it, and you can delete it once no command is running.
 
 ## What `inspect` shows
 
