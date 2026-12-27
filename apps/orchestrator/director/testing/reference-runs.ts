@@ -7,6 +7,7 @@ import { parseDeck } from '../../../../packages/contracts/src/deck.ts';
 import type { Deck } from '../../../../packages/contracts/src/deck.ts';
 import { FIXTURE_DECKS_DIR } from '../../../media-executor/src/testing/fixture-decks.ts';
 import type { FixtureDeckName } from '../../../media-executor/src/testing/fixture-decks.ts';
+import { runInTodaysWords } from './todays-wording.ts';
 
 export const REFERENCE_SCENARIOS = ['standard', 'messy', 'fallback'] as const;
 export type ReferenceScenario = (typeof REFERENCE_SCENARIOS)[number];
@@ -57,9 +58,15 @@ async function readJsonFile(path: string): Promise<unknown> {
   return JSON.parse(jsonText) as unknown;
 }
 
-export async function readReferenceRun(deck: FixtureDeckName, scenario: ReferenceScenario): Promise<ReferenceRun> {
+// The run exactly as the file holds it, with the first version of every prompt's words.
+export async function readRecordedRun(deck: FixtureDeckName, scenario: ReferenceScenario): Promise<ReferenceRun> {
   const run = await readJsonFile(`${REFERENCE_DIR}${deck}.${scenario}.json`);
   return run as ReferenceRun;
+}
+
+// The run as parity tests use it: the recorded values in today's words (todays-wording.ts).
+export async function readReferenceRun(deck: FixtureDeckName, scenario: ReferenceScenario): Promise<ReferenceRun> {
+  return runInTodaysWords(await readRecordedRun(deck, scenario));
 }
 
 // The deck the reference started from, read through the Deck contract.

@@ -190,7 +190,7 @@ A spending limit set in the Anthropic console is the final stop behind all of th
 
 ### Known differences from the reference (step 2)
 
-The Python reference is `aacc` `dev` at 6b93724. This step keeps its rules, constants and prompt text, except:
+The Python reference is `aacc` `dev` at 6b93724. This step keeps its rules, constants and prompt text (each prompt's first version; to change one, see [Changing a prompt](docs/changing-a-prompt.md)), except:
 
 - (a) No JSON-schema text is appended to prompts. Replies are requested as structured output (`output_config.format`, built from the reply's zod schema).
 - (b) The model is configurable per stage.
