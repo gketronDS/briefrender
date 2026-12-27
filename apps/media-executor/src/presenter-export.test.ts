@@ -200,7 +200,7 @@ test('a camera file that is not what the manifest says is refused by name', asyn
   await cp(join(job, 'voice/takes/scn_03/take-1.mp4'), camera);
   assert.deepEqual(await refusal(), ['presenter_unusable', `${named} is 640 x 480 pixels, where the manifest says 1280 x 720; record the scene again. No video was written.`]);
   await runTestFfmpeg(['-y', '-i', `file:${join(job, 'voice/takes/scn_01/take-1.mp4')}`, '-r', '25', '-c:v', 'libx264', '-preset', 'ultrafast', `file:${camera}`]);
-  assert.deepEqual(await refusal(), ['presenter_unusable', `${named} is not H.264 video in yuv420p at 30 pictures a second; record the scene again. No video was written.`]);
+  assert.deepEqual(await refusal(), ['presenter_unusable', `${named} is not H.264 video in yuv420p at a constant 30 pictures a second; record the scene again. No video was written.`]);
   // A playlist that names another file is not followed.
   await writeFile(camera, `#EXTM3U\n#EXTINF:1,\nfile:${join(job, 'voice/scn_01.wav')}\n`);
   assert.deepEqual(await refusal(), ['presenter_unusable', `${named} cannot be read as an MP4 video; record the scene again. No video was written.`]);
@@ -208,6 +208,33 @@ test('a camera file that is not what the manifest says is refused by name', asyn
   assert.deepEqual(await refusal(), ['presenter_missing', `${named} is missing from the job folder. No video was written.`]);
   await symlink(join(job, 'voice/takes/scn_01/take-1.mp4'), camera);
   assert.deepEqual(await refusal(), ['presenter_outside_job_folder', `${named} leads outside the job folder; refusing to read it. No video was written.`]);
+});
+
+// Without a refusal every later picture is shown too early, or the face stands still, and nobody is told.
+test('a camera file with missing pictures, too few pictures or no colour tags is refused by name', async () => {
+  const folder = join(scratch, 'uneven-camera');
+  await cp(job, folder, { recursive: true });
+  const manifest = await compileMarkerJob(folder, PLAIN, clips, { corner: 'top_left', size: 'small', faces: new Map([...numbered].slice(0, 1)) });
+  const good = join(job, 'voice/takes/scn_01/take-1.mp4');
+  const camera = join(folder, 'voice/takes/scn_01/take-1.mp4');
+  const notConstant = 'is not H.264 video in yuv420p at a constant 30 pictures a second';
+  const untagged = 'setparams=range=unknown:color_primaries=unknown:color_trc=unknown:colorspace=unknown';
+  const cases: [name: string, change: string[], problem: string][] = [
+    ['five pictures left out', ['-vf', "select='not(between(n,5,9))'", '-fps_mode', 'vfr'], notConstant],
+    ['every second picture left out', ['-vf', "select='not(mod(n,2))+lt(n,4)'", '-fps_mode', 'vfr'], notConstant],
+    ['too short', ['-frames:v', '28'], 'holds 28 pictures, where the manifest says 30'],
+    ['no colour tags', ['-vf', untagged], 'does not say which colours it uses'],
+  ];
+  for (const [name, change, problem] of cases) {
+    await runTestFfmpeg(['-y', '-i', `file:${good}`, ...change, '-c:v', 'libx264', '-preset', 'ultrafast', `file:${camera}`]);
+    const result = await exportVideo(request(folder, manifest, HD, 'uneven.mp4'));
+    assert.ok(result.status === 'failed', `${name}: ${result.status}`);
+    const message = `The camera video "voice/takes/scn_01/take-1.mp4" for scene "scn_01" ${problem}; record the scene again. No video was written.`;
+    assert.deepEqual([result.code, result.message], ['presenter_unusable', message], name);
+  }
+  // Rounding a length may cost one picture, so one is allowed.
+  await runTestFfmpeg(['-y', '-i', `file:${good}`, '-frames:v', '29', '-c:v', 'libx264', '-preset', 'ultrafast', `file:${camera}`]);
+  assert.equal((await exportVideo(request(folder, manifest, HD, 'uneven.mp4'))).status, 'exported');
 });
 
 test('an FFmpeg without the crop filter is refused only for a video with a face', async () => {
