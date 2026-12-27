@@ -1,6 +1,6 @@
 // Every request the page makes. A request never throws: whatever goes wrong comes back as a
 // refusal with sentences to show.
-import type { CheckRequest, FreeVoiceRequest, PlayerReply, Refusal, SaveRequest, ScriptView, StartReply, TakeChoiceRequest, TakeClearRequest, TakeSavedReply, ViewReply, VoicePreviewReply, VoicePreviewRequest, VoiceRunView, VoiceSendRequest } from '../script-types.ts';
+import type { CheckRequest, FreeVoiceRequest, PlayerReply, PresenterRequest, Refusal, SaveRequest, ScriptView, StartReply, TakeChoiceRequest, TakeClearRequest, TakeSavedReply, ViewReply, VoicePreviewReply, VoicePreviewRequest, VoiceRunView, VoiceSendRequest } from '../script-types.ts';
 
 let token = document.querySelector<HTMLMetaElement>('meta[name="script-token"]')?.content ?? '';
 // The job folder of this page: that of the first view it got. It stays the same for as long as the
@@ -90,6 +90,7 @@ export const makeFreeVoice = (request: FreeVoiceRequest) => change<StartReply>('
 export const useTake = (choice: TakeChoiceRequest) =>
   askAlsoAfterRestart<Exclude<ViewReply, Refusal>>(() => change('/api/take/use', choice, AbortSignal.timeout(LONGEST_USE_MS)));
 export const clearTake = (clear: TakeClearRequest) => change<ViewReply>('/api/take/clear', clear);
+export const savePresenter = (look: PresenterRequest) => change<ViewReply>('/api/presenter', look);
 
 // A recording, and what was read in it.
 export interface TakeUpload {

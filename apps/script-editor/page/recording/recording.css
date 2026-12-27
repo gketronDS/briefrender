@@ -195,3 +195,8 @@
 .recorder-result .take-picture { margin-inline: auto; }
 .take-buttons { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 .recorder progress { width: 10rem; accent-color: var(--accent); }
+
+/* "Your face in the video" */
+.face-fields { display: flex; flex-wrap: wrap; align-items: end; gap: 0.6rem 1rem; margin-bottom: 0.6rem; }
+.face-fields > div { flex: 0 1 12rem; }
+.face-fields select { min-height: 2.5rem; }
