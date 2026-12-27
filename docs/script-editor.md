@@ -6,13 +6,13 @@ The script editor is one page about one job folder. It plays the video and shows
 npm run cli -- script <folder> [--port <n>]
 ```
 
-The folder must hold `deck.json` and `plan.json`; see [Plan a video](../README.md#plan-a-video-pipeline-step-2). The command prints an address, by default `http://127.0.0.1:4180/`. Open it in a browser on the same computer; the command never opens one. `--port 0` takes any free port. Press Ctrl-C in the terminal to end the editor. Work that has begun is finished first, and a paid voice run sends nothing more.
+The folder must hold `deck.json` and `plan.json`; see [Plan a video](../README.md#plan-a-video-pipeline-step-2). The command prints an address, by default `http://127.0.0.1:4180/`. Open it in a browser on the same computer; the command never opens one. `--port 0` takes any free port. Press Ctrl-C in the terminal to end the editor. Work that has begun is finished first, a paid voice run sends nothing more, and a video file that is being made is stopped.
 
 It costs nothing to open, edit, save and check. Only one button spends money, and it names the amount.
 
 ## The page
 
-- **The header** has the name of the video, a line that says how the last thing went, "Check" and "Save".
+- **The header** has the name of the video, a line that says how the last thing went, "Download", "Check" and "Save".
 - **The video** with its slider, "Play", the place and the length.
 - **The tools** "Visual", "Narration" and "Captions" open one part of the selected scene in the inspector, at the right. "×", Escape or the same tool closes it.
 - **The scenes**, one card each, with the title of its slide and the time at which it starts. A deck that you uploaded does not say which text is a slide's title: the page takes the first line of its first text.
@@ -102,9 +102,25 @@ The key comes from the environment of the terminal, in `ELEVENLABS_API_KEY`. The
 
 A run goes on when you close the page. Open the page again: the line in the header says whether it finished, and "Remake voice" shows the rest. The terminal shows it too.
 
+## Download the video
+
+"Download" opens "Download your video" in the inspector. It is for the whole video.
+
+"Prepare MP4 download" runs the `render` command on the saved words: 1080p, captions in the picture, with sound when there is audio. It needs [FFmpeg](../README.md#render-a-video-pipeline-step-3a). Homebrew's plain `ffmpeg` has no `drawtext` filter; there you need `ffmpeg-full`, with its folder first on `PATH`. The page says so when something is missing.
+
+While it runs you can read, play and type, and also close the page. Save, Check and the voice wait. "Stop" ends it, and so does Ctrl-C in the terminal; neither leaves half a file.
+
+Then "Download MP4" gives the file, under the name of the video, and a link below it the captions as an SRT file.
+
+- **When the words, the slides or the audio change**, the page says that the file is older than the page. You can still download it, or prepare it again. `render` takes the earlier file away when it starts, so download that one first if you want to keep it.
+- **When some audio is missing or does not fit**, `render` refuses the video with sound. The page names the scenes and offers the video without any sound (`--no-voice`).
+- **A file that you made with `render`** in a terminal is offered too, with the size and the captions it has.
+
+Do not run `render` in a terminal while the page prepares the same video: neither knows of the other.
+
 ## Who can reach it
 
-The editor answers only on this computer (`127.0.0.1`), and only under the exact address it printed. A change must come from the page itself, with a secret that is new for every run. Another website open in your browser can therefore neither read your script nor press a button. The page loads nothing from the internet, and the server hands out only the pictures, the audio and the fonts that the page shows.
+The editor answers only on this computer (`127.0.0.1`), and only under the exact address it printed. A change must come from the page itself, with a secret that is new for every run. Another website open in your browser can therefore neither read your script nor press a button. The page loads nothing from the internet, and the server hands out only the pictures, the audio and the fonts that the page shows, and the finished video with its captions.
 
 It does not protect against other people who are logged in to the same computer: while the editor runs, they can open its address too. Do not use it on a shared machine, and do not pass its port on to a network.
 
@@ -114,7 +130,9 @@ It does not protect against other people who are logged in to the same computer:
 - Words only. Slides, the order of scenes, citations and camera moves are changed with `edit`.
 - A scene whose id has a `/` in it is shown but cannot be edited here.
 - The letters on a slide and in the player can differ from the video's by about a pixel, because the browser smooths them in its own way.
-- The player has no volume, speed or full screen, and the page cannot make the video file: use `render`.
+- The player has no volume, speed or full screen.
+- The video file is always 1080p with captions. For another size, a watermark or no captions, use `render`.
+- While the file is made, the page says how long it has been running, not how much is done.
 - A video whose scenes last only a few frames can stop to load between them.
 
 ## For maintainers
@@ -123,9 +141,11 @@ The player is in `page/player/`. `player-view.ts` answers `/api/player` with the
 
 The browser runs `frame-at.ts`, `camera.ts` and `frame-pixels.ts` from `packages/render/src` itself. So a change there changes the video and the player together. None of these files may import zod or a module of Node; a test follows the imports of every file that is served. What is drawn on a frame is a list of layers in `frame-painter.ts`; FFmpeg's list is in `ffmpeg/lower.ts`. A new layer belongs in both.
 
-The layout is in `page/layout.css`. `page/workbench.ts` joins the strip, the tools, the inspector and the scene blocks. `scene-selection.ts` alone decides which scene is selected, without the browser. The block of every scene stays on the page, and the ones that are not selected are hidden: that is where unsaved text lives. In the same way every part of the inspector stays on the page; the classes `for-visual`, `for-narration`, `for-captions` and `for-voice` say when it is shown. The page's title font is a file of the web app (`apps/web/client/fonts`), served for the `script` command too.
+The layout is in `page/layout.css`. `page/workbench.ts` joins the strip, the tools, the inspector and the scene blocks. `scene-selection.ts` alone decides which scene is selected, without the browser. The block of every scene stays on the page, and the ones that are not selected are hidden: that is where unsaved text lives. In the same way every part of the inspector stays on the page; the classes `for-visual`, `for-narration`, `for-captions`, `for-voice` and `for-download` say when it is shown. The page's title font is a file of the web app (`apps/web/client/fonts`), served for the `script` command too.
 
-The rest of the code is in `apps/script-editor`: `server.ts` joins the parts, `request-guard.ts` decides which requests are answered, `plan-actions.ts` and `voice-actions.ts` call the code of the `edit`, `check` and `voice` commands, `page-sentences.ts` puts the sentences of those commands in the words of the page, and `page/` is what the browser runs. There is no build step. Node removes the types from `page/*.ts` when the server starts, with `stripTypeScriptTypes`, which Node still calls experimental; `page-files.ts` is the only place that uses it.
+Whether the finished file is still current is decided by `manifest_sha256` in `render-report.json`: `video-file.ts` compiles the manifest again and compares. Times of files play no part.
+
+The rest of the code is in `apps/script-editor`: `server.ts` joins the parts, `request-guard.ts` decides which requests are answered, `plan-actions.ts` and `voice-actions.ts` call the code of the `edit`, `check` and `voice` commands, `video-export.ts` runs `render`, `video-file.ts` reads and sends what it made, `page-sentences.ts` puts the sentences of those commands in the words of the page, and `page/` is what the browser runs. There is no build step. Node removes the types from `page/*.ts` when the server starts, with `stripTypeScriptTypes`, which Node still calls experimental; `page-files.ts` is the only place that uses it.
 
 `npm run test:pipeline` tests the server and some parts of the page: which scene is selected (`page/scene-selection.ts`), start times, the captions of a scene, which presses of the send button count (`page/press-guard.ts`), how a changed plan is described (`page/plan-changes.ts`), and the player except for its sound, its loading and its buttons. The rest of the page has no automatic test. After a change in `page/`, open it and try:
 
@@ -138,5 +158,6 @@ The rest of the code is in `apps/script-editor`: `server.ts` joins the parts, `r
 - the player with a brief and with a picture deck, with real sound: play to the end, jump while it plays, press Play and Pause quickly, hide the tab for a while, and compare a frame with the same frame of `video.mp4`;
 - a save and a voice run while the player plays, and its buttons during the voice run;
 - the player with audio for only some scenes, with `/api/player` blocked in the browser's tools, and with a clip blocked and then allowed again;
+- a download from the button to the file, by mouse and by keyboard, left and opened again while it runs, stopped, and with typing meanwhile;
 - the player at phone width, and with the keyboard alone;
 - typing in a scene while another program removes a scene from `plan.json` during a voice run, and then a slow press on a card.
