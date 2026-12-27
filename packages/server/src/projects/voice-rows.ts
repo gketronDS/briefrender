@@ -49,14 +49,14 @@ export async function findVoicePlace(sql: SqlRunner, principal: Principal, place
 }
 
 export async function insertVoiceTrack(
-  sql: SqlRunner, principal: Principal, row: { projectId: string; number: number; versionNumber: number; prepared: PreparedVoice; createdAt: Date },
+  sql: SqlRunner, principal: Principal, row: { projectId: string; number: number; id: string; versionNumber: number; prepared: PreparedVoice; createdAt: Date },
 ): Promise<void> {
-  const { projectId, number, versionNumber, prepared, createdAt } = row;
+  const { projectId, number, id, versionNumber, prepared, createdAt } = row;
   const { voiceText, voiceSha256, files } = prepared;
   await sql.query(
-    `INSERT INTO voice_tracks (workspace_id, project_id, number, version_number, body, body_sha256, actor, created_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-    [principal.workspaceId, projectId, number, versionNumber, voiceText, voiceSha256, principal.actor, createdAt],
+    `INSERT INTO voice_tracks (workspace_id, project_id, number, id, version_number, body, body_sha256, actor, created_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+    [principal.workspaceId, projectId, number, id, versionNumber, voiceText, voiceSha256, principal.actor, createdAt],
   );
   await insertObjects(sql, principal, files, createdAt);
   await sql.query(

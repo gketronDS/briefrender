@@ -4,6 +4,7 @@ CREATE TABLE voice_tracks (
   workspace_id uuid NOT NULL,
   project_id uuid NOT NULL,
   number integer NOT NULL CHECK (number >= 1),             -- 1, 2, 3 ... given out under the project lock
+  id uuid NOT NULL UNIQUE,                                 -- what a newer track says it replaces
   version_number integer NOT NULL,                         -- the version it was recorded for
   body json NOT NULL CHECK (json_typeof(body) = 'object'), -- voice.json as it was written
   body_sha256 text NOT NULL CHECK (body_sha256 ~ '^[0-9a-f]{64}$'),

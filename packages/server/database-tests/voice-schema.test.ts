@@ -31,9 +31,9 @@ function write(statement: string, values: unknown[] = []): Promise<unknown> {
   return testDatabase.database.write((sql) => sql.query(statement, values));
 }
 
-function insertTrack(number: number, versionNumber = 1, body = '{}'): Promise<unknown> {
-  const statement = "INSERT INTO voice_tracks VALUES ($1, $2, $3, $4, $5, $6, 'local', now())";
-  return write(statement, [WORKSPACE, projectId, number, versionNumber, body, 'a'.repeat(64)]);
+function insertTrack(number: number, versionNumber = 1, body = '{}', id: string = randomUUID()): Promise<unknown> {
+  const statement = "INSERT INTO voice_tracks VALUES ($1, $2, $3, $4, $5, $6, $7, 'local', now())";
+  return write(statement, [WORKSPACE, projectId, number, id, versionNumber, body, 'a'.repeat(64)]);
 }
 
 function insertFile(path: string, sha256 = OWN_FILE): Promise<unknown> {
@@ -47,9 +47,11 @@ test('a track and its files cannot change', async () => {
   await assert.rejects(write("UPDATE voice_files SET path = 'voice/s2.wav'"), { constraint: 'never_changes' });
 });
 
-test('a track has a number of its own, a version that exists and an object as its text', async () => {
-  await insertTrack(1);
+test('a track has a number and an id of its own, a version that exists and an object as its text', async () => {
+  const id = randomUUID();
+  await insertTrack(1, 1, '{}', id);
   await assert.rejects(insertTrack(1), { constraint: 'voice_tracks_pkey' });
+  await assert.rejects(insertTrack(2, 1, '{}', id), { constraint: 'voice_tracks_id_key' });
   await assert.rejects(insertTrack(0), { constraint: 'voice_tracks_number_check' });
   await assert.rejects(insertTrack(2, 9), { constraint: 'voice_tracks_workspace_id_project_id_version_number_fkey' });
   await assert.rejects(insertTrack(2, 1, 'null'), { constraint: 'voice_tracks_body_check' });

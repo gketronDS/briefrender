@@ -46,17 +46,22 @@ function record(prepared: PreparedVoice, replacesNumber: number | null, changes:
   return recordVoiceTrack(sample.services, changes.principal ?? LOCAL_PRINCIPAL, { projectId, versionId, prepared, replacesNumber, mutationId: changes.mutationId });
 }
 
-const committed = (number: number, replayed = false): MutationOutcome<VoiceTrackRef> => ({ status: 'committed', value: { number }, replayed });
+function saved(outcome: MutationOutcome<VoiceTrackRef>): VoiceTrackRef {
+  assert.ok(outcome.status === 'committed' && !outcome.replayed, JSON.stringify(outcome));
+  return outcome.value;
+}
+
 const refusalCode = (outcome: MutationOutcome<unknown>) => (outcome.status === 'refused' ? outcome.refusal.code : outcome.status);
 const rows = () => countRows(testDatabase.database, ['voice_tracks', 'voice_files', 'objects', 'mutation_receipts', 'project_versions']);
 
 test('the same request twice records one track, also after a newer one', async () => {
-  assert.deepEqual(await record(ann, null), committed(1));
+  const first = saved(await record(ann, null));
+  assert.equal(first.number, 1);
   const before = await rows();
-  assert.deepEqual(await record(ann, null), committed(1, true));
+  assert.deepEqual(await record(ann, null), { status: 'committed', value: first, replayed: true });
   assert.deepEqual(await rows(), before);
-  assert.deepEqual(await record(bob, 1), committed(2));
-  assert.deepEqual(await record(ann, null), committed(1, true));
+  assert.equal(saved(await record(bob, 1)).number, 2);
+  assert.deepEqual(await record(ann, null), { status: 'committed', value: first, replayed: true });
 });
 
 test('word times that changed under the same voice.json are another request', async () => {
@@ -83,10 +88,10 @@ test('a folder that is ahead of its project is refused too', async () => {
 
 test('a voice can be recorded for an earlier version, and makes no version itself', async () => {
   const prepared = sampleVersion(sample.picture, { plan: { outline: 'Changed' } });
-  const saved = await saveVersion(sample.services, LOCAL_PRINCIPAL, { projectId: version.projectId, expectedVersionId: version.versionId, prepared });
-  assert.ok(saved.status === 'committed');
-  assert.deepEqual(await record(ann, null), committed(1));
-  assert.deepEqual(await record(bob, 1, { from: saved.value }), committed(2));
+  const changed = await saveVersion(sample.services, LOCAL_PRINCIPAL, { projectId: version.projectId, expectedVersionId: version.versionId, prepared });
+  assert.ok(changed.status === 'committed');
+  assert.equal(saved(await record(ann, null)).number, 1);
+  assert.equal(saved(await record(bob, 1, { from: changed.value })).number, 2);
   const tracks = await testDatabase.database.readSnapshot((sql) => sql.query(
     'SELECT version_number AS version FROM voice_tracks WHERE project_id = $1 ORDER BY number', [version.projectId]));
   assert.deepEqual(tracks, [{ version: 1 }, { version: 2 }]);

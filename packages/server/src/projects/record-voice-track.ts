@@ -11,7 +11,7 @@ import { findVoicePlace, insertVoiceTrack } from './voice-rows.ts';
 import type { VoicePlace } from './voice-rows.ts';
 
 const OPERATION = 'recordVoiceTrack';
-const VoiceTrackRefSchema = z.object({ number: z.number().int() });
+const VoiceTrackRefSchema = z.object({ number: z.number().int(), id: z.string() });
 
 export type VoiceTrackRef = z.output<typeof VoiceTrackRefSchema>;
 
@@ -37,6 +37,8 @@ export async function recordVoiceTrack(services: ProjectServices, principal: Pri
     return before.outcome;
   }
   const number = (replacesNumber ?? 0) + 1;
+  // Made here and not in `work`, which may run more than once.
+  const id = services.ids.newId();
   const createdAt = services.clock.now();
   await uploadFiles(services, principal, prepared.files);
   return runMutation(services.database, services.clock, {
@@ -48,8 +50,8 @@ export async function recordVoiceTrack(services: ProjectServices, principal: Pri
         return place;
       }
       const { versionNumber } = place.found;
-      await insertVoiceTrack(sql, principal, { projectId, number, versionNumber, prepared, createdAt });
-      return { status: 'done', projectId, value: { number } };
+      await insertVoiceTrack(sql, principal, { projectId, number, id, versionNumber, prepared, createdAt });
+      return { status: 'done', projectId, value: { number, id } };
     },
   });
 }

@@ -59,7 +59,7 @@ test('projects from before the voice tables stay as they were, and can be given 
   assert.ok(opened.status === 'opened' && opened.project.voice === null);
   for (const place of [{ projectId, versionId }, { projectId: oldest, versionId: opened.project.version.versionId }]) {
     const outcome = await recordVoiceTrack(services, LOCAL_PRINCIPAL, { ...place, prepared: ann, replacesNumber: null });
-    assert.deepEqual(outcome, { status: 'committed', value: { number: 1 }, replayed: false });
+    assert.ok(outcome.status === 'committed' && outcome.value.number === 1, JSON.stringify(outcome));
     const withVoice = await openProject(services, LOCAL_PRINCIPAL, { projectId: place.projectId });
     assert.ok(withVoice.status === 'opened');
     assert.equal(withVoice.project.voice?.voiceText, ann.voiceText);

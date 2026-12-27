@@ -14,6 +14,7 @@ export interface OpenedFile {
 }
 
 export interface OpenedVoice {
+  id: string;
   // What a later recordVoiceTrack says it replaces.
   number: number;
   // voice.json, byte for byte. Scenes whose text changed since are still in it.
@@ -79,8 +80,8 @@ async function readDeckFiles(sql: SqlRunner, principal: Principal, projectId: st
 // newest track. An older version does not get a later voice, which was made for other words:
 // recorded again from there, it would hide that later voice without anyone being told.
 async function readVoiceOfVersion(sql: SqlRunner, principal: Principal, projectId: string, versionNumber: number): Promise<OpenedVoice | null> {
-  const [track] = await sql.query<{ number: number; voiceText: string }>(
-    `SELECT number, body::text AS "voiceText" FROM voice_tracks
+  const [track] = await sql.query<{ id: string; number: number; voiceText: string }>(
+    `SELECT id, number, body::text AS "voiceText" FROM voice_tracks
      WHERE workspace_id = $1 AND project_id = $2 AND version_number <= $3 ORDER BY number DESC LIMIT 1`,
     [principal.workspaceId, projectId, versionNumber],
   );
