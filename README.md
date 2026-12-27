@@ -243,4 +243,4 @@ The Python reference is `aacc` `dev` at 6b93724.
 - Every drawn caption line is a filter, so long videos with many cues are slower: a 300 s video with 542 drawn lines took 94 s at 720p on 2 cores.
 - The picture seen through the caption band has the right brightness but almost no colour: FFmpeg 6.1's `drawbox` applies the band's opacity four times to the colour part of a `yuv420p` picture (measured: green 0,160,80 under the 75 % black band shows as gray 28,30,27 instead of 0,40,20).
 - No audio.
-- A render that is killed outright (`kill -9`, a crash) can leave FFmpeg running, a `.video.mp4.<hex>.partial` file in the job folder, which the next render removes, and a temporary folder holding the filter graph and the narration text files in the system's temporary directory.
+- A render that is killed outright (`kill -9`, a crash) can leave FFmpeg running, a `.video.mp4.<hex>.partial` file or files such as `manifest.json.<hex>.tmp` in the job folder, which the next render removes, and a temporary folder holding the filter graph and the narration text files in the system's temporary directory.

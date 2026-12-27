@@ -168,6 +168,21 @@ test('a rerun that fails while writing leaves no old video beside a new manifest
   assert.ok(files.every((name) => !name.endsWith('.tmp')), files.join(', '));
 });
 
+// kill -9 while the files are being replaced leaves such files; they are ours by name.
+test('a render removes the temporary files of a killed render, and nothing else', async () => {
+  const folder = await freshJob();
+  const leftovers = ['manifest.json', 'captions.vtt', 'captions.srt', 'render-report.json'].map((name) => `${name}.0123456789ab.tmp`);
+  const notOurs = ['manifest.json.notours.tmp', 'notes.txt.0123456789ab.tmp', 'manifest.json.0123456789ab.tmp.txt'];
+  for (const name of [...leftovers, ...notOurs]) {
+    await writeFile(join(folder, name), 'left over');
+  }
+  const run = await render([folder, '--size', '720p'], { tools: { ffmpeg: join(scratch, 'no-such-ffmpeg') } });
+  assert.ok(run.stderr.startsWith('Export failed: FFmpeg was not found; '), run.stderr);
+  const files = await readdir(folder);
+  assert.deepStrictEqual(leftovers.filter((name) => files.includes(name)), []);
+  assert.deepStrictEqual(notOurs.filter((name) => files.includes(name)), notOurs);
+});
+
 test('a refused rerun removes nothing', async () => {
   const folder = await freshJob();
   const first = await render([folder, '--size', '720p', '--no-burned-captions']);

@@ -4,7 +4,7 @@
 // files, exports the video with one FFmpeg run, and records how the video was made.
 // It never changes deck.json or plan.json, and it makes no network call.
 import { createHash, randomBytes } from 'node:crypto';
-import { open, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { open, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { z } from 'zod';
@@ -169,6 +169,18 @@ async function writeFileAtomically(path: string, content: string): Promise<void>
   }
 }
 
+// A render ended by kill -9 cannot clean up, so files under the temporary names above can stay in
+// the job folder. The next render removes them, by their exact names: another file is not ours.
+const TEMPORARY_FILE_NAME = /^(manifest\.json|captions\.vtt|captions\.srt|render-report\.json)\.[0-9a-f]{12}\.tmp$/;
+
+async function removeLeftoverTemporaryFiles(folder: string): Promise<void> {
+  for (const entry of await readdir(folder, { withFileTypes: true })) {
+    if (entry.isFile() && TEMPORARY_FILE_NAME.test(entry.name)) {
+      await rm(join(folder, entry.name), { force: true });
+    }
+  }
+}
+
 // Puts the new manifest and caption files in place of everything an earlier render left. The new
 // files are first written in full under temporary names, so a full disk changes nothing. Then
 // every old file goes, the video first, and only then do the new files get their names. So
@@ -260,6 +272,7 @@ async function writeRender(manifest: RenderManifest, args: RenderArguments, io: 
   const manifestText = jsonText(manifest);
   const reportPath = join(folder, REPORT_FILE);
   try {
+    await removeLeftoverTemporaryFiles(folder);
     await replaceEarlierRender(folder, [
       { name: MANIFEST_FILE, content: manifestText },
       { name: 'captions.vtt', content: toWebVtt(manifest) },
