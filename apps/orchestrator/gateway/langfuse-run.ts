@@ -181,8 +181,8 @@ export function startLangfuseRun(recording: Recording, exporter?: SpanExporter, 
   // spans must not have them sent along. Only Langfuse's handler is pointed at it.
   setLangfuseTracerProvider(provider);
 
-  // Set once counts were added to an earlier plan run's trace; nothing else is recorded then.
-  let recordedOutcome: OutcomeName | null = null;
+  // Set once something was recorded after a command's own work; nothing else is recorded then.
+  let lateRecord: OutcomeName | 'briefrender.voice' | null = null;
 
   async function finish(): Promise<string | null> {
     runSpans.endUnfinished();
@@ -205,9 +205,12 @@ export function startLangfuseRun(recording: Recording, exporter?: SpanExporter, 
       recording.kind === 'on'
         ? `sent to ${recording.settings.baseUrl} (${isTimeUp ? 'no answer in time' : whyNotSent(lastFailure?.error)}).`
         : `saved. ${isTimeUp ? `The trace storage ${recording.store.address} did not answer in time.` : whyNotSaved(lastFailure?.error)}`;
-    return recordedOutcome === null
-      ? lostSentence(lostCount, runSpans.endedCount, whatHappened)
-      : lostCountsSentence(COMMAND_OF_OUTCOME[recordedOutcome], whatHappened);
+    if (lateRecord === null) {
+      return lostSentence(lostCount, runSpans.endedCount, whatHappened);
+    }
+    return lateRecord === 'briefrender.voice'
+      ? lostVoiceCostSentence(lostCount, runSpans.endedCount, whatHappened)
+      : lostCountsSentence(COMMAND_OF_OUTCOME[lateRecord], whatHappened);
   }
 
   const traceRequests = (gateway: ModelGateway, includeContent: boolean) =>
@@ -261,12 +264,13 @@ export function startLangfuseRun(recording: Recording, exporter?: SpanExporter, 
       return { ...runFacts, traceId: rootSpan.traceId, rootSpanId: rootSpan.spanId, prompts: runSpans.usedPrompts() };
     },
     recordOutcome: (plan, name, facts) => {
-      recordedOutcome = name;
+      lateRecord = name;
       const metadata = { ...checkedOutcomeFacts(name, facts), ...promptVersionFacts(plan.prompts) };
       const attributes = createObservationAttributes('span', { metadata });
       provider.getTracer(OUTCOME_TRACER_NAME).startSpan(name, { attributes }, contextOfPlanRun(plan)).end();
     },
     recordVoice: (plan, voiceRun) => {
+      lateRecord = 'briefrender.voice';
       const tracer = provider.getTracer(OUTCOME_TRACER_NAME);
       const parentContext = plan === null ? ROOT_CONTEXT : contextOfPlanRun(plan);
       const runOptions = { attributes: voiceRunAttributes(voiceRun), startTime: voiceRun.startedAt };
@@ -342,6 +346,15 @@ function lostSentence(lostCount: number, totalCount: number, whatHappened: strin
 // That trace itself is not lost.
 function lostCountsSentence(command: string, whatHappened: string): string {
   return printableSentence(`The counts of this ${command} could not be ${whatHappened} The ${command} itself is not affected.`);
+}
+
+// The same for a paid voice run. Without this line the trace's total would look complete.
+function lostVoiceCostSentence(lostCount: number, totalCount: number, whatHappened: string): string {
+  const whatWasLost =
+    lostCount === totalCount
+      ? 'The cost of this voice run is missing from the trace: its records could not be'
+      : `The cost of this voice run is incomplete in the trace: ${lostCount} of its ${totalCount} records could not be`;
+  return printableSentence(`${whatWasLost} ${whatHappened} The voice run itself is not affected.`);
 }
 
 // The network error codes that mean no connection was made.

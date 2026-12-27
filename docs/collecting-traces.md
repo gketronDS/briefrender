@@ -41,6 +41,14 @@ When the plan was written by a recorded run, `check` and `render` save their cou
 The counts of this check could not be saved. The sign-in for the trace storage s3://my-bucket/traces/ at AWS is missing or has expired; sign in again. The check itself is not affected.
 ```
 
+### Paid voice runs
+
+A paid ElevenLabs run, from the `voice` command or the script editor page, saves its cost in the same storage, in one small file and without any text. Unlike `check` and `render` it does so also when no recorded run wrote the plan (see [What a paid voice run cost](tracing-with-langfuse.md#what-a-paid-voice-run-cost)). Tracking does not stop it either: if the place can never work, the voice run goes on and one line says why nothing is recorded. If the cost is lost later, the line says that:
+
+```
+The cost of this voice run is missing from the trace: its records could not be saved. The sign-in for the trace storage s3://my-bucket/traces/ at AWS is missing or has expired; sign in again. The voice run itself is not affected.
+```
+
 ### Evaluation runs
 
 `npm run evaluate -- <dataset> --stand-in` ([Test datasets](test-datasets.md)) saves its records in the same storage under the same rules. **Its files hold the full prompts and replies of the made-up and public cases in the repository's own datasets folder, without `BRIEFRENDER_TRACE_CONTENT`.** They hold no text of `anonymised` cases, nor of any case in a folder of your own, and that setting does not change it. The command prints how many cases have their text saved, and where. See [Evaluation runs](tracing-with-langfuse.md#evaluation-runs).
@@ -69,7 +77,7 @@ Always write a plain folder the same way: a path through a link counts as anothe
 
 | Variable | Meaning |
 | --- | --- |
-| `BRIEFRENDER_TRACE_STORE` | For `plan`, `check`, `render` and `npm run evaluate`: where to save, when no Langfuse keys are set. For `tracking collect`: the storage to load from, when the command does not name it. |
+| `BRIEFRENDER_TRACE_STORE` | For `plan`, `check`, `render`, a paid `voice` run and `npm run evaluate`: where to save, when no Langfuse keys are set. For `tracking collect`: the storage to load from, when the command does not name it. |
 | `BRIEFRENDER_TRACE_STORE_REGION` | The bucket's region. Unset means the one in your AWS settings. Cloudflare R2 uses `auto`. |
 | `BRIEFRENDER_TRACE_STORE_ENDPOINT` | The address of a provider other than AWS. Unset means AWS itself. This is the only setting that names another server: `AWS_ENDPOINT_URL`, `AWS_ENDPOINT_URL_S3` and `endpoint_url` in an AWS profile are not used. Use an `https://` address: over `http://` the traces travel unencrypted. |
 | `BRIEFRENDER_TRACE_STORE_PATH_STYLE` | `1` puts the bucket's name into the path of the address, which MinIO usually needs. |

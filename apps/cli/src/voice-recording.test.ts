@@ -286,8 +286,9 @@ test('tracking that is off, refused, broken or down changes neither exit code no
     [{ HOME: HOME_DAMAGED, ...KEYS }, true, /^This voice run is not recorded\. Cannot tell whether you turned tracking off: [^\n]+\n$/],
     [{ ...TRACED, LANGFUSE_BASE_URL: 'https://cloud.langfuse.com' }, true, /^This voice run is not recorded\. [^\n]*cloud[^\n]+\n$/],
     [TRACED, true, /^This voice run is not recorded: tracing could not be started\.\n$/],
+    [{ HOME, BRIEFRENDER_TRACE_STORE: 's3://my-bucket/traces' }, false, /^This voice run is not recorded\. No region is set for the trace storage; [^\n]+\n$/],
     // Port 9 of this machine: nothing listens there.
-    [{ ...TRACED, LANGFUSE_BASE_URL: 'http://127.0.0.1:9' }, false, /^The trace of this run could not be sent to http:\/\/127\.0\.0\.1:9 [^\n]+\n$/],
+    [{ ...TRACED, LANGFUSE_BASE_URL: 'http://127.0.0.1:9' }, false, /^The cost of this voice run is missing from the trace: its records could not be sent to http:\/\/127\.0\.0\.1:9 \(the server could not be reached\)\. The voice run itself is not affected\.\n$/],
   ];
   for (const [env, refuseLibraries, expected] of cases) {
     const folder = await freshJob({ drafted: true });
@@ -311,7 +312,7 @@ test('Ctrl-C while the cost is sent ends the wait, not the exit code', { timeout
   program.child.kill('SIGINT');
   const { exitCode, signal, stderr } = await program.ended();
   assert.deepEqual([exitCode, signal], [0, null]);
-  assert.equal(stderr, 'Stopped waiting for the tracking server, so the cost may be missing there. The command itself had finished.\n');
+  assert.equal(stderr, 'Stopped waiting for the cost to be sent or saved, so it may be missing from the trace. The command itself had finished.\n');
   assert.ok(Date.now() - signalledAt < 3_000);
 });
 

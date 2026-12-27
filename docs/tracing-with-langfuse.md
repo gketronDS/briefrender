@@ -228,7 +228,7 @@ The trace of this run could not be sent to http://localhost:3000 (HTTP 401). The
 The trace of this run is incomplete: 2 of its 16 records could not be sent to http://localhost:3000 (HTTP 400). The run itself is not affected.
 ```
 
-`check` and `render` add only counts, so their line begins "The counts of this check could not be" or "The counts of this render could not be".
+`check` and `render` add only counts, so their line begins "The counts of this check could not be" or "The counts of this render could not be". After a paid voice run it begins "The cost of this voice run is missing from the trace".
 
 A record is one step or one request. `HTTP 401` means the server did not accept the keys. The other reasons in brackets:
 

@@ -610,6 +610,18 @@ for (const { name, body, lost, reason } of [
   });
 }
 
+test('when only some records of a voice run are kept, its cost is said to be incomplete', async (t) => {
+  fakeHttp(t, { status: 200, body: '{"partialSuccess":{"rejectedSpans":1}}' });
+  const tracing = await startTracing(decisionFor(TRACED_ENV));
+  const [start, end] = [new Date(0), new Date(1000)];
+  const request = { outcome: 'saved', characters: 10, reportedCharacterCost: null, sentAt: start, endedAt: end } as const;
+  tracing?.recordVoice(null, { outcome: 'ok', model: 'eleven_v3', usdPer1000Characters: 0.08, approvedRequests: 1, startedAt: start, endedAt: end, requests: [request] });
+  assert.equal(
+    await flushTracing(),
+    'The cost of this voice run is incomplete in the trace: 1 of its 2 records could not be sent to http://localhost:3000 (the server rejected them). The voice run itself is not affected.',
+  );
+});
+
 for (const body of [
   // The shape of Langfuse's own answer: the job it queued.
   '{"name":"otel-ingestion-job","data":{"payload":{}},"id":"1"}',
