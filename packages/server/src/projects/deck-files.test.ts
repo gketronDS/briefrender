@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { parseDeck } from '../../../contracts/src/deck.ts';
+import { UNSAFE_TEXT, findUnsafeCharacter } from '../../../contracts/src/testing/unsafe-characters.ts';
 import { checkDeckFiles, deckFileReferences } from './deck-files.ts';
 import type { FileReference, LocalFile } from './deck-files.ts';
 
@@ -70,6 +71,12 @@ test('files that are there as described are accepted', () => {
 test('a deck file named plan.json, or outside assets, is refused', () => {
   for (const path of ['plan.json', '../x', '/etc/x', 'assets/../plan.json', 'assets', 'assets/x\0', 'assets/\ud800.png']) {
     assert.match(refusalFor({ path }), /^unsafe_file_path: /, path);
+  }
+});
+
+test('a refusal shows no character that a terminal may act on or that nobody can see', () => {
+  for (const changes of [{ path: UNSAFE_TEXT }, { path: `assets/${UNSAFE_TEXT}` }, { mediaType: UNSAFE_TEXT }]) {
+    assert.equal(findUnsafeCharacter(refusalFor(changes)), null);
   }
 });
 

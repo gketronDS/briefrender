@@ -1,5 +1,6 @@
 // Why an operation on a saved project was not carried out: a code for programs and one plain
 // sentence for people. A refusal means that nothing was saved.
+import { LONG_TEXT, quoted } from '../../../contracts/src/printable-text.ts';
 
 export type ProjectRefusalCode =
   | 'project_not_found'
@@ -21,7 +22,6 @@ export type ProjectRefusalCode =
   | 'too_large'
   | 'too_many_files';
 
-const MAX_SHOWN_CHARACTERS = 200;
 const MAX_SHOWN_PATHS = 5;
 
 export interface ProjectRefusal {
@@ -54,7 +54,7 @@ export function invalidMutationId(): ProjectRefusal {
 }
 
 export function staleVersion(newest: { number: number; id: string }, changedPaths: string[], startedFrom: number): ProjectRefusal {
-  const shownPaths = changedPaths.slice(0, MAX_SHOWN_PATHS).map(printable).join(', ');
+  const shownPaths = changedPaths.slice(0, MAX_SHOWN_PATHS).map((path) => quoted(path, LONG_TEXT)).join(', ');
   const hiddenCount = changedPaths.length - MAX_SHOWN_PATHS;
   const shownChanges = hiddenCount > 0 ? `${shownPaths} and ${hiddenCount} more` : shownPaths;
   const message = `Not saved: the project is now at version ${newest.number} (changed: ${shownChanges}), and your copy started from version ${startedFrom}.`;
@@ -65,16 +65,4 @@ export function editRefused(reasons: string[]): ProjectRefusal {
   const hiddenCount = reasons.length - 1;
   const more = hiddenCount > 0 ? ` There ${hiddenCount === 1 ? 'is 1 more problem' : `are ${hiddenCount} more problems`}.` : '';
   return { code: 'edit_refused', message: `The edit was refused: ${reasons[0] ?? 'no reason was given.'}${more}`, reasons };
-}
-
-// What JSON.stringify leaves as it is but nobody can see, or what reorders the text around it:
-// control and format characters, line separators, and four fillers that count as letters.
-const INVISIBLE_CHARACTER = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\u115f\u1160\u3164\uffa0]/gu;
-
-// Text that came from a file, shown on one line and in quotes. JSON.stringify writes quotes, line
-// breaks, the older control characters and halves of a character pair as escapes. Long text is
-// cut, so a sentence stays a sentence.
-export function printable(text: string): string {
-  const shown = text.length > MAX_SHOWN_CHARACTERS ? `${text.slice(0, MAX_SHOWN_CHARACTERS)}…` : text;
-  return JSON.stringify(shown).replace(INVISIBLE_CHARACTER, (character) => `\\u{${character.codePointAt(0)?.toString(16)}}`);
 }

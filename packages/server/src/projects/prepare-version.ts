@@ -3,13 +3,13 @@
 import { z } from 'zod';
 import { parseDeck } from '../../../contracts/src/deck.ts';
 import type { Deck } from '../../../contracts/src/deck.ts';
+import { LONG_TEXT, quoted } from '../../../contracts/src/printable-text.ts';
 import { parseVideoPlan } from '../../../contracts/src/video-plan.ts';
 import type { VideoPlan } from '../../../contracts/src/video-plan.ts';
 import { checkDeckFiles, deckFileReferences } from './deck-files.ts';
 import type { LocalFile } from './deck-files.ts';
 import { documentText, documentTextBytes, sha256Hex, withoutFactCheck } from './document-text.ts';
 import { MAX_NESTING, isNestedTooDeeply } from './json-nesting.ts';
-import { printable } from './refusals.ts';
 import type { ProjectRefusal, ProjectRefusalCode } from './refusals.ts';
 
 export const MAX_DOCUMENT_BYTES = 50_000_000;
@@ -113,7 +113,7 @@ function readDocument<T>(fileName: string, json: unknown, parse: (raw: unknown) 
     return parse(json);
   } catch (error) {
     const place = error instanceof z.ZodError ? error.issues[0].path.join('.') : 'schema_version';
-    throw new Refused('invalid_document', `${fileName} does not have the expected shape; the first problem is at ${printable(place)}.`);
+    throw new Refused('invalid_document', `${fileName} does not have the expected shape; the first problem is at ${quoted(place, LONG_TEXT)}.`);
   }
 }
 
@@ -123,7 +123,7 @@ function isObject(json: unknown): boolean {
 
 function checkPlan(plan: VideoPlan, deckId: string): void {
   if (plan.deck_id !== deckId) {
-    throw new Refused('plan_for_other_deck', `plan.json was made from deck ${printable(plan.deck_id)}, but deck.json is deck ${printable(deckId)}.`);
+    throw new Refused('plan_for_other_deck', `plan.json was made from deck ${quoted(plan.deck_id)}, but deck.json is deck ${quoted(deckId)}.`);
   }
   refuseNul('plan.json', plan.scenes.map((scene) => scene.id));
   if (plan.revision < 0 || plan.revision > MAX_PLAN_REVISION) {
@@ -135,7 +135,7 @@ function checkPlan(plan: VideoPlan, deckId: string): void {
 function refuseNul(fileName: string, ids: string[]): void {
   const badId = ids.find((id) => id.includes('\0'));
   if (badId !== undefined) {
-    throw new Refused('invalid_document', `${fileName} has the id ${printable(badId)}, which holds a NUL character.`);
+    throw new Refused('invalid_document', `${fileName} has the id ${quoted(badId)}, which holds a NUL character.`);
   }
 }
 
@@ -152,7 +152,7 @@ function chooseDeckFiles(deck: Deck, files: LocalFile[]): LocalFile[] {
   const deckFiles = files.filter((file) => neededPaths.has(file.path));
   const tooLarge = deckFiles.find((file) => file.sizeBytes > MAX_FILE_BYTES);
   if (tooLarge !== undefined) {
-    throw new Refused('too_large', `The file ${printable(tooLarge.path)} is larger than 2 GB, so it cannot be saved.`);
+    throw new Refused('too_large', `The file ${quoted(tooLarge.path, LONG_TEXT)} is larger than 2 GB, so it cannot be saved.`);
   }
   return deckFiles;
 }

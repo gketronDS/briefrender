@@ -1,8 +1,8 @@
 // The files a deck refers to, and the check that the folder really holds them. The deck may
 // come from a stranger, so nothing it says about a file is believed without looking.
 import type { Deck } from '../../../contracts/src/deck.ts';
+import { LONG_TEXT, quoted } from '../../../contracts/src/printable-text.ts';
 import { isSafeRelativePath } from '../../../contracts/src/safe-path.ts';
-import { printable } from './refusals.ts';
 import type { ProjectRefusal, ProjectRefusalCode } from './refusals.ts';
 
 // A file that was found in the job folder.
@@ -56,7 +56,7 @@ export function checkDeckFiles(references: readonly FileReference[], files: read
   const listedPaths = new Set<string>();
   for (const { path } of files) {
     if (listedPaths.has(path)) {
-      return refusal('invalid_document', `The file ${printable(path)} is listed twice, so it is not clear which one to save.`);
+      return refusal('invalid_document', `The file ${quoted(path, LONG_TEXT)} is listed twice, so it is not clear which one to save.`);
     }
     listedPaths.add(path);
   }
@@ -73,7 +73,7 @@ export function checkDeckFiles(references: readonly FileReference[], files: read
 }
 
 function checkReference({ path, sha256, mediaType }: FileReference, earlierHash: string): ProjectRefusal | null {
-  const shownPath = printable(path);
+  const shownPath = quoted(path, LONG_TEXT);
   // Only `assets/`: a deck must not be able to replace plan.json when the project is opened.
   if (!isSafeRelativePath(path) || !path.startsWith('assets/') || HALF_CHARACTER.test(path)) {
     return refusal('unsafe_file_path', `deck.json names the file ${shownPath}, which is not a path inside the assets folder.`);
@@ -85,13 +85,13 @@ function checkReference({ path, sha256, mediaType }: FileReference, earlierHash:
     return refusal('invalid_document', `deck.json gives two different hashes for the file ${shownPath}.`);
   }
   if (!ALLOWED_MEDIA_TYPES.includes(mediaType)) {
-    return refusal('invalid_document', `deck.json gives the file ${shownPath} the type ${printable(mediaType)}, which is not a picture type that can be saved.`);
+    return refusal('invalid_document', `deck.json gives the file ${shownPath} the type ${quoted(mediaType)}, which is not a picture type that can be saved.`);
   }
   return null;
 }
 
 function checkFile({ path, sha256, mediaType }: FileReference, file: LocalFile | undefined): ProjectRefusal | null {
-  const shownPath = printable(path);
+  const shownPath = quoted(path, LONG_TEXT);
   if (file === undefined) {
     return refusal('file_missing', `The file ${shownPath}, which deck.json names, is missing.`);
   }
@@ -99,7 +99,7 @@ function checkFile({ path, sha256, mediaType }: FileReference, file: LocalFile |
     return refusal('file_changed', `The file ${shownPath} is not the one deck.json describes: its contents have changed.`);
   }
   if (file.mediaType !== mediaType) {
-    return refusal('invalid_document', `deck.json says that the file ${shownPath} is ${mediaType}, but its contents are ${printable(file.mediaType)}.`);
+    return refusal('invalid_document', `deck.json says that the file ${shownPath} is ${mediaType}, but its contents are ${quoted(file.mediaType)}.`);
   }
   return null;
 }

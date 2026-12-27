@@ -1,8 +1,8 @@
 // The PowerPoint file a deck was read from, and the check that it really is that file.
+import { LONG_TEXT, quoted } from '../../../contracts/src/printable-text.ts';
 import type { LocalFile } from './deck-files.ts';
 import { CANNOT_BE_STORED } from './names.ts';
 import { MAX_FILE_BYTES } from './prepare-version.ts';
-import { printable } from './refusals.ts';
 import type { ProjectRefusal, ProjectRefusalCode } from './refusals.ts';
 
 export type OriginalFile = LocalFile & {
@@ -18,7 +18,7 @@ const LONGEST_FILE_NAME = 255;
 // `deckText` is the saved text of a deck that was checked before. The deck names the hash of the
 // file it was read from, and that decides: a name or an ending proves nothing.
 export function checkOriginal(deckText: string, file: OriginalFile): OriginalCheck {
-  const shownName = printable(file.fileName);
+  const shownName = quoted(file.fileName, LONG_TEXT);
   if (!isUsableFileName(file.fileName)) {
     return refused('invalid_name', `The file name ${shownName} cannot be saved: it must be a plain name of 1 to ${LONGEST_FILE_NAME} characters.`);
   }
