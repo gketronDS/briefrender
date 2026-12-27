@@ -38,7 +38,8 @@ async function runTracedPlan(t: TestContext, answer: RequestListener): Promise<{
 
   const env = {
     PATH: process.env.PATH,
-    BRIEFRENDER_TRACING: 'langfuse',
+    // No settings are stored in it, so tracking is on.
+    HOME: folder,
     LANGFUSE_BASE_URL: address,
     LANGFUSE_PUBLIC_KEY: 'public-not-real',
     LANGFUSE_SECRET_KEY: 'secret-not-real',

@@ -8,59 +8,60 @@ const ON = {
   LANGFUSE_SECRET_KEY: 'secret-not-real',
 };
 
+const TRACKING_ON = { kind: 'on' } as const;
+
 function refusalOf(env: Record<string, string>) {
-  const decision = readTracingSettings(env);
+  const decision = readTracingSettings(env, TRACKING_ON);
   assert.equal(decision.kind, 'refused', JSON.stringify(env));
   assert.ok(decision.kind === 'refused');
   return decision.refusal;
 }
 
-const OPT_OUT_HINT = 'To run without tracking, add --no-tracking or set BRIEFRENDER_TRACKING=off.';
+const OPT_OUT_HINT = 'To turn tracking off, run: npm run cli -- tracking off';
 
 test('with nothing set up the run goes on unrecorded, and says so in one line', () => {
   for (const env of [{}, { LANGFUSE_BASE_URL: 'http://localhost:3000' }, { LANGFUSE_PUBLIC_KEY: '', LANGFUSE_SECRET_KEY: '' }]) {
-    assert.deepEqual(readTracingSettings(env), { kind: 'not-set-up' });
+    assert.deepEqual(readTracingSettings(env, TRACKING_ON), { kind: 'not-set-up' });
   }
   assert.equal(
     NOT_RECORDED_LINE,
-    'Nothing is recorded about this run: no tracking server is set up. docs/tracing-with-langfuse.md shows how to set up your own. To turn tracking off, add --no-tracking or set BRIEFRENDER_TRACKING=off.',
+    'Nothing is recorded about this run: no tracking server is set up. docs/tracing-with-langfuse.md shows how to set up your own. To turn tracking off, run: npm run cli -- tracking off',
   );
 });
 
-test('BRIEFRENDER_TRACKING turns tracking off in any common spelling, whatever else is set', () => {
+test('a choice of "off" wins, whatever else is set', () => {
   const halfMade = { LANGFUSE_SECRET_KEY: 'secret-not-real' };
   const cloud = { ...ON, LANGFUSE_BASE_URL: 'https://cloud.langfuse.com' };
-  for (const value of ['off', 'OFF', 'Off', '0', 'false', 'False', 'no', 'NO', ' off ']) {
-    for (const env of [{}, ON, halfMade, cloud]) {
-      assert.deepEqual(readTracingSettings({ ...env, BRIEFRENDER_TRACKING: value }), { kind: 'off' }, value);
+  for (const env of [{}, ON, halfMade, cloud, { ...ON, BRIEFRENDER_TRACKING: 'off' }]) {
+    assert.deepEqual(readTracingSettings(env, { kind: 'off' }), { kind: 'off' });
+  }
+});
+
+test('a choice that cannot be read is refused, not taken as on', () => {
+  const choice = { kind: 'unreadable', message: 'The file is damaged.' } as const;
+  for (const env of [{}, ON]) {
+    const refusal = { code: 'choice_not_known', message: 'The file is damaged.' };
+    assert.deepEqual(readTracingSettings(env, choice), { kind: 'refused', refusal });
+  }
+});
+
+test('without a home folder only a run that would be recorded is refused', () => {
+  const choice = { kind: 'no-home', message: 'No home folder.' } as const;
+  assert.deepEqual(readTracingSettings({}, choice), { kind: 'not-set-up' });
+  const refusal = { code: 'choice_not_known', message: 'No home folder.' };
+  assert.deepEqual(readTracingSettings(ON, choice), { kind: 'refused', refusal });
+});
+
+test('BRIEFRENDER_TRACKING no longer decides anything: any value stops the run', () => {
+  for (const value of ['off', '0', 'on', 'offf']) {
+    for (const env of [{}, ON]) {
+      assert.deepEqual(refusalOf({ ...env, BRIEFRENDER_TRACKING: value }), {
+        code: 'old_variable',
+        message: 'BRIEFRENDER_TRACKING is no longer used: unset it to keep tracking on, or turn tracking off for good with: npm run cli -- tracking off',
+      });
     }
   }
-});
-
-test('BRIEFRENDER_TRACKING may also say that tracking is on, which it is anyway', () => {
-  for (const value of ['', 'on', 'ON', '1', 'true', 'yes']) {
-    assert.equal(readTracingSettings({ ...ON, BRIEFRENDER_TRACKING: value }).kind, 'on', value);
-    assert.equal(readTracingSettings({ BRIEFRENDER_TRACKING: value }).kind, 'not-set-up', value);
-  }
-});
-
-test('a BRIEFRENDER_TRACKING value that is not understood is refused, not taken as on', () => {
-  for (const env of [{}, ON]) {
-    assert.deepEqual(refusalOf({ ...env, BRIEFRENDER_TRACKING: 'offf' }), {
-      code: 'unknown_tracking_value',
-      message: 'BRIEFRENDER_TRACKING is set to a value that is not understood. Set it to off to turn tracking off, or unset it.',
-    });
-  }
-});
-
-test('DO_NOT_TRACK turns tracking off, also when BRIEFRENDER_TRACKING says on', () => {
-  for (const value of ['1', 'true', 'yes', 'anything']) {
-    assert.deepEqual(readTracingSettings({ ...ON, DO_NOT_TRACK: value }), { kind: 'off' }, value);
-  }
-  assert.deepEqual(readTracingSettings({ ...ON, DO_NOT_TRACK: '1', BRIEFRENDER_TRACKING: 'on' }), { kind: 'off' });
-  for (const value of ['', '0', 'false']) {
-    assert.equal(readTracingSettings({ ...ON, DO_NOT_TRACK: value }).kind, 'on', value);
-  }
+  assert.equal(readTracingSettings({ ...ON, BRIEFRENDER_TRACKING: '' }, TRACKING_ON).kind, 'on');
 });
 
 test('both keys give the settings, without content unless it is asked for', () => {
@@ -70,16 +71,16 @@ test('both keys give the settings, without content unless it is asked for', () =
     secretKey: 'secret-not-real',
     includeContent: false,
   };
-  assert.deepEqual(readTracingSettings(ON), { kind: 'on', settings });
-  assert.deepEqual(readTracingSettings({ ...ON, BRIEFRENDER_TRACE_CONTENT: '0' }), { kind: 'on', settings });
-  assert.deepEqual(readTracingSettings({ ...ON, BRIEFRENDER_TRACE_CONTENT: '1' }), {
+  assert.deepEqual(readTracingSettings(ON, TRACKING_ON), { kind: 'on', settings });
+  assert.deepEqual(readTracingSettings({ ...ON, BRIEFRENDER_TRACE_CONTENT: '0' }, TRACKING_ON), { kind: 'on', settings });
+  assert.deepEqual(readTracingSettings({ ...ON, BRIEFRENDER_TRACE_CONTENT: '1' }, TRACKING_ON), {
     kind: 'on',
     settings: { ...settings, includeContent: true },
   });
 });
 
 test('a base URL may have a path, and its trailing slashes are dropped', () => {
-  const decision = readTracingSettings({ ...ON, LANGFUSE_BASE_URL: 'https://Tools.example.com/langfuse//' });
+  const decision = readTracingSettings({ ...ON, LANGFUSE_BASE_URL: 'https://Tools.example.com/langfuse//' }, TRACKING_ON);
   assert.ok(decision.kind === 'on');
   assert.equal(decision.settings.baseUrl, 'https://tools.example.com/langfuse');
 });
@@ -89,7 +90,7 @@ test("with no address the traces go to the owner's own machine, never to a cloud
   // Other names Langfuse's libraries know are not read.
   const otherNames = { LANGFUSE_BASEURL: 'https://cloud.langfuse.com', LANGFUSE_HOST: 'https://cloud.langfuse.com' };
   for (const env of [withoutBaseUrl, { ...ON, LANGFUSE_BASE_URL: '' }, { ...withoutBaseUrl, ...otherNames }]) {
-    const decision = readTracingSettings(env);
+    const decision = readTracingSettings(env, TRACKING_ON);
     assert.ok(decision.kind === 'on');
     assert.equal(decision.settings.baseUrl, 'http://localhost:3000');
   }
@@ -134,9 +135,9 @@ test("Langfuse's own cloud is refused unless it is allowed on purpose", () => {
       message: `LANGFUSE_BASE_URL points at Langfuse's cloud, not at a server of your own. Use your own server's address, or set BRIEFRENDER_TRACING_ALLOW_CLOUD=1 to send traces to the cloud on purpose. ${OPT_OUT_HINT}`,
     });
     assert.equal(refusalOf({ ...env, BRIEFRENDER_TRACING_ALLOW_CLOUD: 'no' }).code, 'cloud_not_allowed');
-    assert.equal(readTracingSettings({ ...env, BRIEFRENDER_TRACING_ALLOW_CLOUD: '1' }).kind, 'on');
+    assert.equal(readTracingSettings({ ...env, BRIEFRENDER_TRACING_ALLOW_CLOUD: '1' }, TRACKING_ON).kind, 'on');
   }
-  assert.equal(readTracingSettings({ ...ON, LANGFUSE_BASE_URL: 'https://notlangfuse.com' }).kind, 'on');
+  assert.equal(readTracingSettings({ ...ON, LANGFUSE_BASE_URL: 'https://notlangfuse.com' }, TRACKING_ON).kind, 'on');
 });
 
 test('a key with a character no key has is refused by name, without being shown', () => {
@@ -146,7 +147,7 @@ test('a key with a character no key has is refused by name, without being shown'
         code: 'key_invalid',
         message: `${name} holds a space, a line break or another character that no key has. Copy the key again. ${OPT_OUT_HINT}`,
       });
-      assert.equal(readTracingSettings({ ...ON, [name]: badKey, BRIEFRENDER_TRACKING: 'off' }).kind, 'off');
+      assert.equal(readTracingSettings({ ...ON, [name]: badKey }, { kind: 'off' }).kind, 'off');
     }
   }
 });
