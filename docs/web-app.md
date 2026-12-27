@@ -1,0 +1,41 @@
+# All your videos in a browser
+
+The web app is one page that lists your videos and opens each one in the [script editor](script-editor.md), with its player.
+
+```
+npm run cli -- app [<videos folder>] [--port <n>]
+```
+
+The videos folder is `briefrender-videos` in your home folder when you name none. It must exist. The command prints an address, by default `http://127.0.0.1:4181/`; open it in a browser on the same computer. The command never opens one. `--port 0` takes any free port. The `script` command uses 4180, so both can run.
+
+Press Ctrl-C in the terminal to end the app. Work that has begun in any video is finished first, and a paid voice run sends nothing more.
+
+## What is a video
+
+Each folder directly inside the videos folder that holds a `deck.json` or a `plan.json`. Its title is the folder's name. The one that changed last comes first; that is the newest time of `deck.json`, `plan.json` and `voice.json`. The length is the one the editor shows, so it follows the audio where there is audio that fits.
+
+- With a `deck.json` but no `plan.json` it says "No script yet" and gives the `plan` command.
+- When its files cannot be read, it says why and has no button.
+- Other folders are not listed. Links are not followed.
+- When the folder holds no video, the page gives the two commands that make a first one from a sample brief.
+
+A length is missing when the files of all videos together are larger than 400 MB: the newest are read first. Such a video still opens. A folder with more than 2,000 entries is refused.
+
+## Working on a video
+
+"Open video" shows the script editor. Everything in [its description](script-editor.md) holds here too. "All videos" goes back; the browser asks first when there is text that is not saved.
+
+Each video does one piece of work at a time, but two videos can work at once. A voice run goes on when you leave the page or close the tab. Open the video again to see how it ended.
+
+## Who can reach it
+
+The rules are those of [the script editor](script-editor.md#who-can-reach-it): only this computer, only the printed address, and a change needs the secret of the page it comes from. Each video has a secret and files of its own, so nothing of one video is reached through the address of another.
+
+## For maintainers
+
+- `apps/web/server/project-store.ts` is all that the app knows about where videos are kept. `folder-projects.ts` is the one that reads a folder. An id is a hash of the folder's name, and it only picks one of the folders that are there at that moment, so no path ever comes from a request.
+- `apps/web/server/web-app.ts` joins the list and the editors. An editor (`openFolderEditor` in `apps/script-editor/server.ts`) is made when its video is first opened and stays until the app ends. The server writes the prefix `/projects/<id>` into the editor's page, which puts it before every `/api/...` address; the addresses of pictures and audio come with it from the server.
+- Files that are the same for every video (scripts, styles, fonts) stay at the root.
+- `apps/web/client` is the page "Your videos". There is no build step; see [the script editor](script-editor.md#for-maintainers).
+
+`npm run test:pipeline` tests the server and the sentences on a card. The page itself has no automatic test. After a change in `apps/web/client`, open it with several videos, with none, with a broken one and at phone width.
