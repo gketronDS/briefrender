@@ -9,7 +9,7 @@ import { z } from 'zod';
 import { MAX_SCENE_AUDIO_MS } from '../../../../packages/contracts/src/render-manifest.ts';
 import type { Scene, VideoPlan } from '../../../../packages/contracts/src/video-plan.ts';
 import { normalizeCaptionText } from '../../../../packages/render/src/captions.ts';
-import { isSafeRelativePath } from '../../../../packages/render/src/compile-manifest.ts';
+import { isSafeRelativePath } from '../../../../packages/contracts/src/safe-path.ts';
 import { demuxerForClip } from '../../../../packages/render/src/ffmpeg/audio-steps.ts';
 import { captionsNotByWord, MAX_SCENES } from '../../../../packages/render/src/render-issues.ts';
 import type { SceneClip } from '../../../../packages/render/src/scene-timing.ts';
