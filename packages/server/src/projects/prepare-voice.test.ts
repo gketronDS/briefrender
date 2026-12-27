@@ -58,6 +58,19 @@ test('a path that could take the place of a document or leave the folder is refu
   assert.match(refusal(voiceJsonText([{ ...PAID_ENTRY, timing_file: plan.path }]), [SOUND, plan]), /^unsafe_file_path: .*"plan\.json" for word times/);
 });
 
+test('a path or a name that is too long to be saved or copied out is refused', () => {
+  const saves = (path: string): string => refusal(voiceJsonText([voiceEntry('s1', localFile(path))]), [localFile(path)]);
+  const folders = `${'f'.repeat(99)}/`.repeat(4); // 400 characters
+  assert.equal(saves(`${folders}${'a'.repeat(96)}.mp3`), 'ready');
+  assert.match(saves(`${folders}${'a'.repeat(97)}.mp3`), /^unsafe_file_path: voice\.json names the file "f+.*", whose path is longer than 500 characters, so it cannot be saved\.$/);
+  // 255 bytes; an é has two.
+  assert.equal(saves(`voice/${'é'.repeat(125)}a.mp3`), 'ready');
+  assert.match(saves(`voice/${'é'.repeat(126)}.mp3`), /^unsafe_file_path: .* which has a name of more than 255 bytes, so no disk could take it\.$/);
+  assert.match(saves(`${'é'.repeat(128)}/a.mp3`), /^unsafe_file_path: .* more than 255 bytes/);
+  const times = localFile(`voice/${'a'.repeat(251)}.json`, 'application/json');
+  assert.match(refusal(voiceJsonText([{ ...PAID_ENTRY, timing_file: times.path }]), [SOUND, times]), /^unsafe_file_path: .* more than 255 bytes/);
+});
+
 test('a sound file that is missing, changed or no sound is refused by name', () => {
   const text = voiceJsonText([PAID_ENTRY]);
   assert.equal(refusal(text, [TIMES]), 'file_missing: The file "voice/elevenlabs/s1-0a.mp3", which voice.json names, is missing.');

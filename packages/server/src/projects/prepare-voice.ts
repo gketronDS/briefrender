@@ -8,6 +8,7 @@ import type { LocalFile } from './deck-files.ts';
 import { sha256Hex } from './document-text.ts';
 import { MAX_FILES, MAX_FILE_BYTES, Refused, readDocument, refusingWith } from './prepare-version.ts';
 import type { ProjectRefusal } from './refusals.ts';
+import { LONGEST_NAME_BYTES, LONGEST_PATH, hasTooLongName, isPathTooLong } from './stored-path.ts';
 import { SOUND_MEDIA_TYPES } from './voice-media-type.ts';
 import { isSoundPath, isTimingPath } from './voice-paths.ts';
 
@@ -95,6 +96,7 @@ function findSound({ file: path, sha256 }: VoiceEntry, filesByPath: ReadonlyMap<
   if (!isSoundPath(path)) {
     throw new Refused('unsafe_file_path', `voice.json names the sound file ${shownPath}, which is not the path of a sound file inside the folder.`);
   }
+  refuseTooLong(path);
   const file = filesByPath.get(path);
   if (file === undefined) {
     throw new Refused('file_missing', `The file ${shownPath}, which voice.json names, is missing.`);
@@ -112,8 +114,19 @@ function findTimes(path: string, filesByPath: ReadonlyMap<string, LocalFile>): L
   if (!isTimingPath(path)) {
     throw new Refused('unsafe_file_path', `voice.json names the file ${quoted(path, LONG_TEXT)} for word times, which is not where the voice command keeps them.`);
   }
+  refuseTooLong(path);
   const file = filesByPath.get(path);
   return file?.mediaType === 'application/json' ? withinSizeLimit(file) : null;
+}
+
+function refuseTooLong(path: string): void {
+  const shownPath = quoted(path, LONG_TEXT);
+  if (isPathTooLong(path)) {
+    throw new Refused('unsafe_file_path', `voice.json names the file ${shownPath}, whose path is longer than ${LONGEST_PATH} characters, so it cannot be saved.`);
+  }
+  if (hasTooLongName(path)) {
+    throw new Refused('unsafe_file_path', `voice.json names the file ${shownPath}, which has a name of more than ${LONGEST_NAME_BYTES} bytes, so no disk could take it.`);
+  }
 }
 
 function withinSizeLimit(file: LocalFile): LocalFile {

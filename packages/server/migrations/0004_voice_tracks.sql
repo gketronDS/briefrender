@@ -21,8 +21,9 @@ CREATE TABLE voice_files (
   -- end like a sound file, so it is never deck.json, plan.json or voice.json. The file with the
   -- times of the words ends in .json, so it must lie where the voice command writes it. No folder
   -- on the way may hold '.json' in its name: plan.json/a.wav would stand in the way of plan.json.
+  -- Limited like the paths of a deck, because it is part of the key.
   path text NOT NULL CHECK (
-    path !~ '^/' AND path !~ '(^|[/\\])[.][.]([/\\]|$)' AND path !~* '[.]json[^/]*/'
+    char_length(path) <= 500 AND path !~ '^/' AND path !~ '(^|[/\\])[.][.]([/\\]|$)' AND path !~* '[.]json[^/]*/'
     AND (path ~* '[.](wav|m4a|mp3|aiff)$' OR path ~ '^(voice/.+|paid-voice-[^/]+)[.]json$')
   ),
   object_sha256 text NOT NULL,

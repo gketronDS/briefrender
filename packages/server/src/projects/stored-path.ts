@@ -8,3 +8,10 @@ const PATH_IS_TOO_LONG = new RegExp(`^.{${LONGEST_PATH + 1}}`, 'su');
 export function isPathTooLong(path: string): boolean {
   return PATH_IS_TOO_LONG.test(path);
 }
+
+// Mac and Linux disks take a name of 255 bytes. A longer one could be saved but never copied out.
+export const LONGEST_NAME_BYTES = 255;
+
+export function hasTooLongName(path: string): boolean {
+  return path.split('/').some((name) => Buffer.byteLength(name) > LONGEST_NAME_BYTES);
+}

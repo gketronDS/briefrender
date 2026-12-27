@@ -64,14 +64,16 @@ test('sound may lie anywhere in the folder, and word times where the voice comma
   await insertTrack(1);
   const soundFiles = CLIP_EXTENSIONS.flatMap((extension) => [`voice/s1${extension}`, `recordings/Ann${extension.toUpperCase()}`]);
   const paidFiles = ['voice/elevenlabs/s1-0a.mp3', 'voice/elevenlabs/s1-0a.json', 'paid-voice-s1-0a.mp3', 'paid-voice-s1-0a.json'];
-  for (const path of [...soundFiles, ...paidFiles]) {
+  const longest = `${'𝄞'.repeat(496)}.wav`; // 500 characters of up to four bytes.
+  for (const path of [...soundFiles, ...paidFiles, longest]) {
     await insertFile(path);
   }
 });
 
-test('no path can take the place of a document or leave the folder', async () => {
+test('no path can take the place of a document, leave the folder or be too long', async () => {
   await insertTrack(1);
   const paths = [
+    `${'a'.repeat(497)}.wav`,
     'deck.json', 'plan.json', 'voice.json', 'project.json', 'recordings/s1.json', 'voice/s1.html', 'voice/', '',
     // A folder with the name of a document, or of the lock beside it, would be in its way.
     'plan.json/s1.wav', 'Plan.JSON/s1.wav', 'plan.json.lock/s1.wav',
