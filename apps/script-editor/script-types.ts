@@ -1,5 +1,6 @@
 // What the server and the page say to each other, as JSON. Types only: the page's files import
 // them with `import type`, which leaves nothing behind in the browser.
+import type { RenderManifest } from '../../packages/contracts/src/render-manifest.ts';
 
 // A slide drawn from a brief, in pixels of a 1920 x 1080 frame: the numbers FFmpeg is given.
 export interface DrawnSlideView {
@@ -104,6 +105,24 @@ export interface ScriptView {
   voice: VoiceSetupView;
 }
 
+// Where the page finds a file that the manifest names.
+export interface FileAddress {
+  file: string;
+  url: string;
+}
+
+export interface PlayerVideo {
+  // What `render` would write as manifest.json now, and the digest of that file.
+  manifest: RenderManifest;
+  digest: string;
+  pictures: FileAddress[];
+  clips: FileAddress[];
+  fonts: FileAddress[];
+  captionNotes: string[];
+  // Set when there is audio that `render` refuses. The video then has no sound and planned lengths.
+  silentBecause: string[] | null;
+}
+
 // ── Requests ─────────────────────────────────────────────────────────────────
 
 export interface SaveRequest {
@@ -142,6 +161,8 @@ export interface Refusal {
 }
 
 export type ViewReply = { ok: true; view: ScriptView; notes: string[] } | Refusal;
+
+export type PlayerReply = { ok: true; video: PlayerVideo } | Refusal;
 
 export type VoicePreviewReply =
   | { ok: true; kind: 'preview'; lines: string[]; sceneCount: number; maxCost: string; digest: string }
