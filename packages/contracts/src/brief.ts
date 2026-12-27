@@ -4,6 +4,7 @@
 // string and list has a limit. Limits on what fits on a slide depend on the brand's font
 // and are checked when the deck is made, before anything is written.
 import { z } from 'zod';
+import { DeliveryAssessmentSchema } from './delivery-assessment.ts';
 import { findInexactNumbers } from './exact-numbers.ts';
 import { codePointName, printableLine, quoted } from './printable-text.ts';
 
@@ -102,8 +103,17 @@ export const FactSourceSchema = z.discriminatedUnion(
     z.strictObject({ kind: z.literal('document'), name: text(300), locator: text(300).optional() }),
     // A person said so; code cannot check it again.
     z.strictObject({ kind: z.literal('statement'), by: text(120) }),
+    // A total over a repository's record: the pull requests that were in one of `states` when
+    // the record was collected. They are named, so that the `facts` command can count again.
+    z.strictObject({
+      kind: z.literal('delivery_count'),
+      repository: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,38}\/[A-Za-z0-9._-]{1,100}$/, 'must be written as owner/name'),
+      collected_at: z.string().max(40).pipe(z.iso.datetime()),
+      states: z.array(DeliveryAssessmentSchema).min(1).max(DeliveryAssessmentSchema.options.length),
+      pull_requests: z.array(z.number().int().min(1)).max(300),
+    }),
   ],
-  { error: 'kind must be git_commit, pull_request, test_run, file, document or statement' },
+  { error: 'kind must be git_commit, pull_request, test_run, file, document, statement or delivery_count' },
 );
 
 export const FactSchema = z.strictObject({
