@@ -4,6 +4,7 @@ import type { Refusal, ScriptView, ViewReply } from '../script-types.ts';
 import { makeLeftoverText } from './leftover-text.ts';
 import { findElement, makeElement, showLines } from './make-element.ts';
 import { changesInPlan } from './plan-changes.ts';
+import { makeTeleprompter } from './recording/teleprompter.ts';
 import { makeSceneList } from './scene-list.ts';
 import { checkScenes, readScript, saveScenes } from './server-calls.ts';
 import { makeVoicePanel } from './voice-panel.ts';
@@ -17,12 +18,18 @@ const notes = findElement('notes', HTMLElement);
 const checkResult = findElement('check-result', HTMLElement);
 const conflict = findElement('conflict', HTMLElement);
 const leftoverText = makeLeftoverText(showButtons);
-const sceneList = makeSceneList(showButtons, keepTextOfGoneScene);
+const teleprompter = makeTeleprompter(() => sceneList.toPractise());
+const sceneList = makeSceneList(showButtons, keepTextOfGoneScene, teleprompter.open);
 
 // The plan this page was loaded with or last saved. Its revision and fingerprint go back with a
 // save, so a plan that someone else changed is never written over unseen.
 let currentView: ScriptView | null = null;
 let isWorking = false;
+
+// showButtons leaves these alone. #approve spends money: voice-panel.ts turns it off, in a way that
+// still notices a press. The buttons of a dialog, and the one that opens the teleprompter, belong to
+// page/recording: a person who is speaking must be able to stop also while work is going on.
+const BUTTONS_LEFT_ALONE = '#approve, dialog button, .open-prompter';
 
 const TEXT_WAS_MOVED = 'Some of your text is for a scene that is gone: it is at the top of the page.';
 
@@ -43,8 +50,7 @@ function showButtons(): void {
   const unsavedCount = sceneList.unsavedBlocks().length;
   saveButton.textContent = unsavedCount === 0 ? 'Save' : `Save ${unsavedCount} ${unsavedCount === 1 ? 'scene' : 'scenes'}`;
   // Every button that asks something of the server. The text boxes stay usable.
-  // The one that spends money is turned off in voice-panel.ts, in a way that still notices a press.
-  const buttons = document.querySelectorAll<HTMLButtonElement>('button:not(#approve)');
+  const buttons = document.querySelectorAll<HTMLButtonElement>(`button:not(${BUTTONS_LEFT_ALONE})`);
   buttons.forEach((button) => (button.disabled = isWorking || currentView === null));
   saveButton.disabled ||= unsavedCount === 0;
   voiceButton.disabled = currentView === null;

@@ -12,6 +12,9 @@ import { measuredFaces } from '../../packages/render/src/slide/text-fit.ts';
 
 const PAGE_FOLDER = fileURLToPath(new URL('./page/', import.meta.url));
 const PAGE_SCRIPTS = ['leftover-text.ts', 'main.ts', 'make-element.ts', 'plan-changes.ts', 'press-guard.ts', 'scene-block.ts', 'scene-list.ts', 'server-calls.ts', 'slide-picture.ts', 'voice-panel.ts'];
+// The teleprompter, in a folder of its own.
+const RECORDING_SCRIPTS = ['moving-words.ts', 'reading-lines.ts', 'reading-options.ts', 'reading-pace.ts', 'teleprompter-controls.ts', 'teleprompter-keys.ts', 'teleprompter-notice.ts', 'teleprompter-settings.ts', 'teleprompter.ts'].map((name) => `recording/${name}`);
+const PAGE_STYLES = ['page.css', 'recording/recording.css'];
 const TOKEN_PLACE = '{{token}}';
 
 export interface PageFile {
@@ -45,9 +48,11 @@ export async function loadPageFiles(token: string): Promise<ReadonlyMap<string, 
   const files = new Map<string, PageFile>();
   const html = await readFile(join(PAGE_FOLDER, 'index.html'), 'utf8');
   files.set('/', { contentType: 'text/html; charset=utf-8', content: html.replace(TOKEN_PLACE, token) });
-  files.set('/page/page.css', { contentType: 'text/css; charset=utf-8', content: await readFile(join(PAGE_FOLDER, 'page.css')) });
+  for (const name of PAGE_STYLES) {
+    files.set(`/page/${name}`, { contentType: 'text/css; charset=utf-8', content: await readFile(join(PAGE_FOLDER, name)) });
+  }
   files.set('/page/icon.svg', { contentType: 'image/svg+xml', content: await readFile(join(PAGE_FOLDER, 'icon.svg')) });
-  for (const name of PAGE_SCRIPTS) {
+  for (const name of [...PAGE_SCRIPTS, ...RECORDING_SCRIPTS]) {
     const source = await readFile(join(PAGE_FOLDER, name), 'utf8');
     files.set(`/page/${name}`, { contentType: 'text/javascript; charset=utf-8', content: withoutTypes(source) });
   }

@@ -5,6 +5,7 @@ import type { ScriptView } from '../script-types.ts';
 import { findElement } from './make-element.ts';
 import { makeSceneBlock } from './scene-block.ts';
 import type { SceneBlock } from './scene-block.ts';
+import type { TeleprompterScene } from './recording/teleprompter-types.ts';
 
 export interface SceneList {
   show(view: ScriptView): void;
@@ -12,6 +13,8 @@ export interface SceneList {
   unsavedBlocks(): SceneBlock[];
   // Whether there is unsaved text in a scene that is gone but still being typed in.
   hasUnsavedGoneText(): boolean;
+  // The scenes of the plan, with the words as they stand in the text boxes.
+  toPractise(): TeleprompterScene[];
 }
 
 // Puts the blocks in this order without touching the one that has the focus.
@@ -46,7 +49,11 @@ function putInOrder(place: HTMLElement, blocks: SceneBlock[]): void {
 
 // `onChange` is called when there is more or less unsaved text. `keepText` gets the unsaved text of a
 // scene that is gone, when its block leaves the page.
-export function makeSceneList(onChange: () => void, keepText: (sceneName: string, text: string) => void): SceneList {
+export function makeSceneList(
+  onChange: () => void,
+  keepText: (sceneName: string, text: string) => void,
+  openTeleprompter: (sceneId: string, opener: HTMLElement) => void,
+): SceneList {
   const place = findElement('scenes', HTMLElement);
   let blocks: SceneBlock[] = [];
   // A scene the plan no longer has, for as long as a person is in its text box.
@@ -86,7 +93,7 @@ export function makeSceneList(onChange: () => void, keepText: (sceneName: string
     blocks = view.scenes.map((scene, index) => {
       const block = earlierById.get(scene.id);
       if (block === undefined) {
-        return makeSceneBlock(scene, index + 1, view.wordsPerSecond, onChange);
+        return makeSceneBlock(scene, index + 1, view.wordsPerSecond, onChange, openTeleprompter);
       }
       block.setNumber(index + 1);
       block.update(scene);
@@ -117,5 +124,6 @@ export function makeSceneList(onChange: () => void, keepText: (sceneName: string
     show,
     unsavedBlocks: () => blocks.filter((block) => block.hasUnsavedText()),
     hasUnsavedGoneText: () => goneBlock !== null && goneBlock.hasUnsavedText(),
+    toPractise: () => blocks.map((block) => block.toPractise()),
   };
 }

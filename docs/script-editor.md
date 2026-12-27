@@ -47,6 +47,28 @@ The key comes from the environment of the terminal, in `ELEVENLABS_API_KEY`. The
 
 A run goes on when you close the page. Open the page again to see how it ended; the terminal shows it too.
 
+## Practise with the teleprompter
+
+"Teleprompter" below the words of a scene opens them in large letters over the whole window. The line to read is near the top, close to the camera, between two arrows. "Start" counts down from 3; then the words move up at reading speed. The teleprompter shows what is in the text box, saved or not. It uses no microphone and records nothing. A scene without words has nothing to practise, so its button is off.
+
+| Key | Button | What it does |
+| --- | --- | --- |
+| Space | Start, Pause, Go on | Starts, pauses, goes on. During the countdown it cancels. |
+| ↑ and ↓ | + and − at the speed | 5 words a minute faster or slower, also while the words move |
+| ← and → | Earlier, Later | The scene before or after; scenes without words are passed over |
+| Esc | Close | Back to the page |
+
+A button or slider that has the focus keeps the keys it uses itself: Space presses the button, and the arrows move the slider.
+
+- **Speed**: 60 to 260 words a minute. It begins at the pace the plan was made with. The pace is even: there is no longer stop at the end of a sentence. Your speed and one of five text sizes are remembered in this browser.
+- **By hand**: scroll or drag the words, also while they move. They go on from where you leave them.
+- **Time**: the clock counts from the end of the countdown, without the pauses. After the last word, or when you press "Done", you see how long you took and how long the scene is in the plan. If the words are not saved, the plan's length belongs to the saved ones, and the sentence says so.
+- **"Go on to the next scene by itself"** runs through the rest of the script, with a countdown and the name of the scene before each one.
+
+Audio that is playing on the page is paused when the teleprompter opens. The teleprompter pauses by itself when you go to another tab. If your system is set to reduce motion, the words move line by line.
+
+Words are counted by the spaces between them, as everywhere in the editor. For a language that is written without spaces the speed is therefore wrong.
+
 ## Who can reach it
 
 The editor answers only on this computer (`127.0.0.1`), and only under the exact address it printed. A change must come from the page itself, with a secret that is new for every run. Another website open in your browser can therefore neither read your script nor press a button. The page loads nothing from the internet, and the server hands out only the pictures, the audio and the fonts that the page shows.
@@ -64,9 +86,15 @@ It does not protect against other people who are logged in to the same computer:
 
 The code is in `apps/script-editor`: `server.ts` joins the parts, `request-guard.ts` decides which requests are answered, `plan-actions.ts` and `voice-actions.ts` call the code of the `edit`, `check` and `voice` commands, `page-sentences.ts` puts the sentences of those commands in the words of the page, and `page/` is what the browser runs. There is no build step. Node removes the types from `page/*.ts` when the server starts, with `stripTypeScriptTypes`, which Node still calls experimental; `page-files.ts` is the only place that uses it.
 
-`npm run test:pipeline` tests the server and two small parts of the page: which presses of the send button count (`page/press-guard.ts`) and how a changed plan is described (`page/plan-changes.ts`). The rest of the page has no automatic test. After a change in `page/`, open it and try:
+`npm run test:pipeline` tests the server and a few small parts of the page: which presses of the send button count (`page/press-guard.ts`), how a changed plan is described (`page/plan-changes.ts`), and the arithmetic, the keys and the remembered settings of the teleprompter (`reading-pace.ts`, `reading-lines.ts`, `teleprompter-keys.ts` and `teleprompter-settings.ts` in `page/recording/`). The rest of the page has no automatic test. After a change in `page/`, open it and try:
 
 - saving, a conflict, a check and a voice preview;
 - the send button with a double tap at phone width, a press begun before it turns on and held for 2 seconds, and Enter kept down;
 - changing the voice id while the cost is on its way;
-- typing in a scene while another program removes a scene from `plan.json` during a voice run.
+- typing in a scene while another program removes a scene from `plan.json` during a voice run;
+- the teleprompter with keys only and with clicks only: start, pause, another speed while the words move, "Done", the end, the next scene by itself, and Esc, after which the focus is on the button that opened it;
+- moving the words with a wheel, a mouse and a finger while they move, and a finger that rests on them: they wait, and go on from there;
+- the teleprompter at 360 px and 1440 px width, light and dark, with a phone on its side, and with reduced motion;
+- opening the teleprompter during a save or a voice run: its buttons stay on.
+
+`main.ts` turns the buttons of the page off while work is going on, except those in `BUTTONS_LEFT_ALONE`. The buttons of every `<dialog>` are among them, so a dialog must turn its own buttons on and off. `makeTeleprompter` in `page/recording/teleprompter.ts` tells a listener when the words start, pause, go on and end, and when the dialog closes. Its `slot` is an empty place for more controls and messages.
