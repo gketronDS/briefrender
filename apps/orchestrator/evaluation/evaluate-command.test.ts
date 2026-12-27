@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { findUnsafeCharacter, UNSAFE_TEXT } from '../../../packages/contracts/src/testing/unsafe-characters.ts';
+import type { TrackingChoice } from '../gateway/langfuse-setup.ts';
 import { runEvaluateCommand } from './evaluate-command.ts';
 import type { EvaluationEnvironment } from './evaluate-command.ts';
 import { startFakeLangfuse } from './testing/fake-langfuse.ts';
@@ -13,6 +14,7 @@ const scratch = await mkdtemp(join(tmpdir(), 'briefrender-evaluate-'));
 after(() => rm(scratch, { recursive: true, force: true }));
 const datasetFolder = await writeDataset(join(scratch, 'sample'), sampleManifest(['a']), { a: sampleCase('a') });
 
+const TRACKING_ON: TrackingChoice = { kind: 'on' };
 let runCount = 0;
 // Runs the command with its own results folder and, unless a test gives one, no network.
 async function evaluate(argv: string[], change: Partial<EvaluationEnvironment> = {}) {
@@ -22,7 +24,7 @@ async function evaluate(argv: string[], change: Partial<EvaluationEnvironment> =
   const io = { stdout: { write: (text: string) => (stdout += text) }, stderr: { write: (text: string) => (stderr += text) } };
   const noNetwork = async () => assert.fail('nothing may be sent');
   const resultsFolder = join(scratch, `results-${runCount}`);
-  const environment = { env: {}, fetch: noNetwork, resultsFolder, now: () => new Date('2026-01-02T03:04:05.678Z'), ...change };
+  const environment: EvaluationEnvironment = { env: {}, trackingChoice: TRACKING_ON, fetch: noNetwork, resultsFolder, now: () => new Date('2026-01-02T03:04:05.678Z'), ...change };
   const exitCode = await runEvaluateCommand(argv, io, environment);
   return { exitCode, stdout, stderr, resultsFolder };
 }
@@ -105,16 +107,18 @@ test('--push sends the cases to the server in the settings', async (t) => {
   assert.equal(server.items.size, 1);
 });
 
-const pushRefusals: [name: string, env: Record<string, string>, expected: RegExp][] = [
+const pushRefusals: [name: string, env: Record<string, string>, expected: RegExp, trackingChoice?: TrackingChoice][] = [
   ['no keys are set', {}, /No Langfuse server is set up.*Nothing was sent\./],
-  ['tracking is turned off', { ...KEYS, DO_NOT_TRACK: '1' }, /Tracking is turned off.*Nothing was sent\./],
+  ['tracking is turned off', KEYS, /^Tracking is turned off.*Nothing was sent\.\n$/, { kind: 'off' }],
+  ['the choice cannot be read', KEYS, /^Cannot tell: damaged\. Nothing was sent\.\n$/, { kind: 'unreadable', message: 'Cannot tell: damaged.' }],
+  ['no choice can be looked up', KEYS, /^Cannot tell: no home\. Nothing was sent\.\n$/, { kind: 'no-home', message: 'Cannot tell: no home.' }],
   ['the address is the cloud', { ...KEYS, LANGFUSE_BASE_URL: 'https://cloud.langfuse.com' }, /cloud.*Nothing was sent\./],
   ['one key is missing', { LANGFUSE_PUBLIC_KEY: 'pk-lf-made-up' }, /LANGFUSE_SECRET_KEY.*Nothing was sent\./],
 ];
 
-for (const [name, env, expected] of pushRefusals) {
+for (const [name, env, expected, trackingChoice = TRACKING_ON] of pushRefusals) {
   test(`--push is refused when ${name}`, async () => {
-    const { exitCode, stderr } = await evaluate([datasetFolder, '--push'], { env });
+    const { exitCode, stderr } = await evaluate([datasetFolder, '--push'], { env, trackingChoice });
     assert.equal(exitCode, 1);
     assert.match(stderr, expected);
     assert.doesNotMatch(stderr, /made-up/);

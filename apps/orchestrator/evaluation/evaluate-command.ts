@@ -8,6 +8,7 @@ import { fileErrorCode } from '../../media-executor/src/brief-deck/safe-file.ts'
 import { writeFileAtomically } from '../../media-executor/src/job-files.ts';
 import { createFreeStandInGateway } from '../director/free-stand-in.ts';
 import { readTracingSettings } from '../gateway/langfuse-setup.ts';
+import type { TrackingChoice } from '../gateway/langfuse-setup.ts';
 import { MACHINERY_CHECKS } from './checks.ts';
 import { loadDataset } from './load-dataset.ts';
 import type { Dataset } from './load-dataset.ts';
@@ -25,6 +26,8 @@ export interface EvaluationIo {
 // What the command may read from the outside world; tests pass their own.
 export interface EvaluationEnvironment {
   env: Readonly<Record<string, string | undefined>>;
+  // What the person decided about tracking. It covers everything that goes to Langfuse.
+  trackingChoice: TrackingChoice;
   // Used by --push alone.
   fetch: typeof fetch;
   resultsFolder: string;
@@ -156,7 +159,7 @@ async function runPreview(dataset: Dataset, io: EvaluationIo): Promise<number> {
 }
 
 async function runPush(dataset: Dataset, io: EvaluationIo, environment: EvaluationEnvironment): Promise<number> {
-  const decision = readTracingSettings(environment.env);
+  const decision = readTracingSettings(environment.env, environment.trackingChoice);
   if (decision.kind !== 'on') {
     io.stderr.write(`${pushRefusal(decision)} Nothing was sent.\n`);
     return EXIT_FAILED;
