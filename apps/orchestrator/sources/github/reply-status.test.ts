@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { commitNotFound, repositoryNotFound } from './github-errors.ts';
+import { repositoryNotFound } from './github-errors.ts';
 import { readAllowance, refusalForStatus } from './reply-status.ts';
 
 const REPOSITORY = { owner: 'example-org', name: 'example-repo' };
@@ -24,6 +24,7 @@ const statusCases: [string, { status: number; headers?: Record<string, string> }
   ['302', { status: 302 }, 'repository_moved', /renamed or moved/],
   ['307', { status: 307 }, 'repository_moved', /renamed or moved/],
   ['502', { status: 502 }, 'github_unavailable', /HTTP 502/],
+  ['422', { status: 422 }, 'not_processed', /HTTP 422/],
   ['418', { status: 418 }, 'unexpected_status', /HTTP 418/],
 ];
 for (const [name, reply, code, sentence] of statusCases) {
@@ -33,12 +34,6 @@ for (const [name, reply, code, sentence] of statusCases) {
     assert.match(refused.message, sentence);
   });
 }
-
-test('GitHub answers 422 for a commit it no longer has, which is a commit that is not found', () => {
-  const notFound = commitNotFound(REPOSITORY, 'a'.repeat(40));
-  assert.equal(refusalForStatus(new Response(null, { status: 422 }), { repository: REPOSITORY, hasToken: true, notFound }).code, 'commit_not_found');
-  assert.equal(refusal({ status: 422 }).code, 'unexpected_status');
-});
 
 test('without a token, a used-up allowance advises setting one', () => {
   assert.match(refusal({ status: 403, headers: usedUp }, false).message, /set GITHUB_TOKEN/);

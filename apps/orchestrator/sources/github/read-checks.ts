@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { BoundedTextSchema, CountSchema, MAX_CHECK_RUNS } from '../../../../packages/contracts/src/repository-evidence.ts';
 import type { CheckRun, Checks, CommitChecks } from '../../../../packages/contracts/src/repository-evidence.ts';
 import type { GitHubClient } from './github-client.ts';
-import { GitHubError, checksIncomplete, commitNotFound, tooManyChecks } from './github-errors.ts';
+import { GitHubError, checksIncomplete, checksNotVisible, tooManyChecks } from './github-errors.ts';
 import { keepLatestRuns } from './latest-check-runs.ts';
 import type { ListedCheckRun } from './latest-check-runs.ts';
 import { parseReply } from './parse-reply.ts';
@@ -74,7 +74,7 @@ async function readAllPages<Listed>(
   for (let page = 1; ; page += 1) {
     const pageSuffix = page === 1 ? '' : `&page=${page}`;
     const path = `/commits/${commit}/${kind}?per_page=${CHECKS_PER_PAGE}${pageSuffix}`;
-    const { totalCount, listed } = parsePage(await client.get(path, commitNotFound(client.repository, commit)));
+    const { totalCount, listed } = parsePage(await client.get(path, checksNotVisible(client.repository, commit)));
     expectedCount = Math.max(expectedCount, totalCount);
     if (expectedCount > MAX_CHECK_RUNS) {
       throw tooManyChecks(commit, MAX_CHECK_RUNS);
@@ -108,12 +108,13 @@ async function readChecksAt(client: GitHubClient, commit: string): Promise<Commi
 }
 
 // A commit can be gone, for example after its branch was rewritten. That says nothing about
-// the other commits, so it is recorded; any other failure ends the collection.
+// the other commits, so it is recorded; any other failure ends the collection. GitHub answers
+// 422 when asked for the check runs of a commit it does not have.
 async function readChecksIfFound(client: GitHubClient, commit: string): Promise<CommitChecks> {
   try {
     return await readChecksAt(client, commit);
   } catch (error) {
-    if (error instanceof GitHubError && error.code === 'commit_not_found') {
+    if (error instanceof GitHubError && error.code === 'not_processed') {
       return { commit, summary: 'unavailable', unavailable_reason: 'commit_not_found', runs: [] };
     }
     throw error;

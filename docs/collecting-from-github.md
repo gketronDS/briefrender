@@ -46,6 +46,8 @@ When the same check ran more than once at a commit, only its latest run counts. 
 | `none` | there are no checks, or all were skipped, neutral or stale |
 | `unavailable` | the checks could not be read, so nothing is known; `unavailable_reason` says why: `commit_not_found` means that GitHub no longer has the commit |
 
+`unavailable` is recorded only when GitHub says that it does not have the commit (HTTP 422). If it answers that it cannot find the checks (HTTP 404), the run stops, because that can also mean that the token may not see them.
+
 A commit that is gone does not stop the run: the other pull requests are still read, and the command names the ones whose checks are not known. A missing permission or a used-up allowance does stop it.
 
 ## What each state means

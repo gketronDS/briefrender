@@ -7,6 +7,7 @@ import {
   allowanceUsedUp,
   blockedForNow,
   githubUnavailable,
+  notProcessed,
   repositoryMoved,
   tokenRejected,
   unexpectedStatus,
@@ -38,7 +39,7 @@ export function readAllowance(headers: Headers): RequestAllowance | null {
 export interface RequestContext {
   repository: RepositoryName;
   hasToken: boolean;
-  // What a 404 means for this request, and for a commit also a 422.
+  // What a 404 means for this request.
   notFound: GitHubError;
   // The beginning of a 403's body, if any. It only chooses between our own sentences.
   bodyText?: string;
@@ -50,8 +51,7 @@ export function refusalForStatus(response: Response, context: RequestContext): G
   if (status >= 300 && status < 400) return repositoryMoved(context.repository);
   if (status === 401) return tokenRejected();
   if (status === 404) return context.notFound;
-  // For the check runs of a commit it does not have, GitHub answers 422, not 404.
-  if (status === 422 && context.notFound.code === 'commit_not_found') return context.notFound;
+  if (status === 422) return notProcessed();
   if (status === 403 || status === 429) return limitRefusal(response, context);
   if (status >= 500) return githubUnavailable(status);
   return unexpectedStatus(status);

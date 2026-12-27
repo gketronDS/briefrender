@@ -101,10 +101,14 @@ test('refuses when GitHub lists fewer checks than it counts, or more than the li
 
 test('a commit GitHub no longer has is marked, and the other commit is still read', async () => {
   // 422 is what GitHub really answers here for a commit it does not have.
-  for (const status of [404, 422]) {
-    const { checks } = await read({ [runsPath(MERGE_COMMIT)]: { status }, [runsPath(HEAD_COMMIT)]: { json: { total_count: 1, check_runs: [passedRun] } } }, merged);
-    assert.deepEqual(checks.merge_commit, { commit: MERGE_COMMIT, summary: 'unavailable', unavailable_reason: 'commit_not_found', runs: [] });
-    assert.equal(checks.head_commit.summary, 'passed');
+  const { checks } = await read({ [runsPath(MERGE_COMMIT)]: { status: 422 }, [runsPath(HEAD_COMMIT)]: { json: { total_count: 1, check_runs: [passedRun] } } }, merged);
+  assert.deepEqual(checks.merge_commit, { commit: MERGE_COMMIT, summary: 'unavailable', unavailable_reason: 'commit_not_found', runs: [] });
+  assert.equal(checks.head_commit.summary, 'passed');
+});
+
+test('checks that GitHub does not show are not taken for a missing commit', async () => {
+  for (const path of [runsPath(MERGE_COMMIT), statusPath(MERGE_COMMIT)]) {
+    await assert.rejects(read({ [path]: { status: 404 } }, merged), { code: 'checks_not_visible', message: /does not show the checks of commit b{40} .*\(HTTP 404\)/ });
   }
 });
 

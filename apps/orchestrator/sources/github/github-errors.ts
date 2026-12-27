@@ -13,6 +13,8 @@ export type GitHubErrorCode =
   | 'repository_not_found'
   | 'pull_request_not_found'
   | 'commit_not_found'
+  | 'checks_not_visible'
+  | 'not_processed'
   | 'default_branch_unusable'
   | 'repository_moved'
   | 'github_unavailable'
@@ -47,6 +49,7 @@ const ABOUT_ONE_QUESTION: ReadonlySet<GitHubErrorCode> = new Set<GitHubErrorCode
   'request_timed_out',
   'access_refused',
   'commit_not_found',
+  'not_processed',
   'github_unavailable',
   'unexpected_status',
   'unexpected_reply',
@@ -114,6 +117,17 @@ export function pullRequestNotFound(repository: RepositoryName, number: number):
 
 export function commitNotFound(repository: RepositoryName, commit: string): GitHubError {
   return new GitHubError('commit_not_found', `GitHub cannot find commit ${commit} of ${fullName(repository)}, so its state cannot be told.`);
+}
+
+// GitHub answers 404 for what a caller may not see, so this says nothing about the commit.
+export function checksNotVisible(repository: RepositoryName, commit: string): GitHubError {
+  const reason = 'this can mean that reading them needs a token with more permissions';
+  return new GitHubError('checks_not_visible', `GitHub does not show the checks of commit ${commit} of ${fullName(repository)} (HTTP 404); ${reason}.`);
+}
+
+// GitHub understood the request but cannot answer it, for example about a commit it does not have.
+export function notProcessed(): GitHubError {
+  return new GitHubError('not_processed', 'GitHub could not process the request (HTTP 422).');
 }
 
 export function repositoryMoved(repository: RepositoryName): GitHubError {
