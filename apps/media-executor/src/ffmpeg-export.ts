@@ -3,9 +3,10 @@
 // against the manifest. The video is written under a temporary name and renamed into place
 // only when it passed; whatever happens, no partial file and no temporary folder are left.
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdtemp, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { createReadStream } from 'node:fs';
+import { mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { basename, join, resolve, sep } from 'node:path';
+import { basename, join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import type { RenderManifest } from '../../../packages/contracts/src/render-manifest.ts';
 import { buildFfmpegInvocation, graphFileOptionFor } from '../../../packages/render/src/ffmpeg/filter-graph.ts';
@@ -14,6 +15,7 @@ import { lowerManifest } from '../../../packages/render/src/ffmpeg/lower.ts';
 import type { EncoderSettings } from '../../../packages/render/src/ffmpeg/run-plan.ts';
 import { checkFfmpeg, DEFAULT_FFMPEG_TOOLS, exportFailure, ffmpegRunFailure, probeVideo } from './ffmpeg-tools.ts';
 import type { ExportFailure, FfmpegBuild, FfmpegTools, VideoProbe } from './ffmpeg-tools.ts';
+import { findJobPicture } from './job-picture.ts';
 import { runNativeProgram } from './native-program.ts';
 
 export interface ExportRequest {
@@ -85,30 +87,36 @@ async function checkFont(fontPath: string, manifest: RenderManifest): Promise<Ex
   return exportFailure('font_mismatch', sentence);
 }
 
-// Each scene's picture by its real path, which must be a file inside the job folder's real
-// path. realpath follows symlinks, so a link that leads elsewhere is caught; FFmpeg is then
-// given the real paths checked here.
+// A file's sha256, read in pieces so that a huge file does not fill the memory.
+async function sha256OfFile(path: string): Promise<string> {
+  const hash = createHash('sha256');
+  for await (const chunk of createReadStream(path)) {
+    hash.update(chunk as Buffer);
+  }
+  return hash.digest('hex');
+}
+
+// Each scene's picture by its real path, which must be a file inside the job folder and hold
+// exactly the bytes the manifest pins. FFmpeg is then given the real paths checked here.
 async function resolvePictures(jobFolder: string, manifest: RenderManifest): Promise<{ paths: string[] } | ExportFailure> {
-  const realJobFolder = await realpath(jobFolder);
   const paths: string[] = [];
+  // Scenes often share a picture; each file is read once.
+  const sha256ByPath = new Map<string, string>();
   for (const scene of manifest.scenes) {
-    const picturePath = scene.picture.path;
-    const missing = exportFailure('picture_missing', `The picture ${picturePath} for scene ${scene.id} is missing from the job folder.`);
-    let realPicture: string;
-    try {
-      realPicture = await realpath(resolve(realJobFolder, picturePath));
-    } catch {
-      return missing;
+    const named = `The picture ${scene.picture.path} for scene ${scene.id}`;
+    const found = await findJobPicture(jobFolder, scene.picture.path);
+    if (found.status === 'missing') {
+      return exportFailure('picture_missing', `${named} is missing from the job folder.`);
     }
-    if (!realPicture.startsWith(realJobFolder + sep)) {
-      const sentence = `The picture ${picturePath} for scene ${scene.id} leads outside the job folder; refusing to read it.`;
-      return exportFailure('picture_outside_job_folder', sentence);
+    if (found.status === 'outside') {
+      return exportFailure('picture_outside_job_folder', `${named} leads outside the job folder; refusing to read it.`);
     }
-    const isFile = (await stat(realPicture)).isFile();
-    if (!isFile) {
-      return missing;
+    const sha256 = sha256ByPath.get(found.realPath) ?? (await sha256OfFile(found.realPath));
+    sha256ByPath.set(found.realPath, sha256);
+    if (sha256 !== scene.picture.sha256) {
+      return exportFailure('picture_changed', `${named} is not the one deck.json names (its sha256 is different); run decompose again.`);
     }
-    paths.push(realPicture);
+    paths.push(found.realPath);
   }
   return { paths };
 }

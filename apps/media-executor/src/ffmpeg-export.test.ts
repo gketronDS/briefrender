@@ -297,6 +297,19 @@ test('a missing picture is picture_missing', async () => {
   assert.ok(result.status === 'failed' && result.message === `The picture ${MARKER_PICTURE_4X3} for scene scn_02 is missing from the job folder. No video was written.`);
 });
 
+test('a picture that is not the one the manifest pins is refused', async () => {
+  const folder = await copyOfJob();
+  await writeColourPicture(join(folder, MARKER_PICTURE_4X3), 1920, 1440, '0xc82832');
+  const before = await listing(folder);
+  const result = await exportVideo(request(folder, plainManifest));
+  assert.deepStrictEqual(result, {
+    status: 'failed',
+    code: 'picture_changed',
+    message: `The picture ${MARKER_PICTURE_4X3} for scene scn_02 is not the one deck.json names (its sha256 is different); run decompose again. No video was written.`,
+  });
+  assert.deepStrictEqual(await listing(folder), before);
+});
+
 test('a different font file is font_mismatch', async () => {
   const folder = await copyOfJob();
   const result = await exportVideo({ ...request(folder, plainManifest), fontPath: CAPTION_METRICS_PATH });

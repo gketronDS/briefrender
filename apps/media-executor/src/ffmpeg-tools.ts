@@ -26,6 +26,7 @@ export type ExportFailureCode =
   | 'font_mismatch'
   | 'picture_missing'
   | 'picture_outside_job_folder'
+  | 'picture_changed'
   | 'work_folder_failed'
   | 'ffmpeg_version_unreadable'
   | 'ffmpeg_failed'
