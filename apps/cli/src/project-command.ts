@@ -13,7 +13,7 @@ import { readProjectLink } from './project-link.ts';
 import { listLines, versionLines } from './project-list.ts';
 import { openIntoFolder } from './project-open.ts';
 import { addOriginal } from './project-original.ts';
-import { EXIT_FAILED, EXIT_OK, messageOf, missingLines, notKeptLines, originalAdvice, printFailure, printLeftLock, printLines, printNothingNow, printUnsaved, reasonOf, storedAgainLines } from './project-output.ts';
+import { EXIT_FAILED, EXIT_OK, messageOf, missingLines, notKeptLines, originalAdvice, otherDeckLine, printFailure, printLeftLock, printLines, printNothingNow, printUnsaved, reasonOf, storedAgainLines } from './project-output.ts';
 import { refusalForError, refused } from './project-refusal.ts';
 import { saveFolder } from './project-save.ts';
 import { connectProjects, migrateProjects, readProjectSettings } from './project-services.ts';
@@ -124,7 +124,8 @@ async function runSave({ folder, originalPath }: ArgumentsOf<'save'>, io: CliIo,
     return EXIT_FAILED;
   }
   if (result.status === 'saved') {
-    printLines(io.stdout, [`Saved as version ${result.versionNumber}.`]);
+    const { otherDeckIn } = result;
+    printLines(io.stdout, [`Saved as version ${result.versionNumber}.`, ...(otherDeckIn === null ? [] : [otherDeckLine(otherDeckIn)])]);
     printLines(io.stderr, result.linkProblem === null ? [] : [result.linkProblem]);
   } else {
     printLines(io.stdout, [`Nothing has changed since version ${result.versionNumber}, so there is nothing to save.`, ...newerLines(result)]);
@@ -169,7 +170,7 @@ async function runStatus({ folder }: ArgumentsOf<'status'>, io: CliIo, services:
   const haveChanged = state.changed.length === 1 ? 'has changed' : 'have changed';
   const saved = state.missingFiles.length === 0 ? 'Saved' : 'Saved, but not all of its pictures';
   const answer = state.changed.length === 0 ? `${saved}: ${folder} is ${version}.` : `Not saved: ${state.changed.join(' and ')} ${haveChanged} since ${version}.`;
-  printLines(io.stdout, [answer, ...missingLines(state.missingFiles, folder, !state.changed.includes('deck.json')), ...newerLines(state), ...notKeptLines(state.notKept, folder)]);
+  printLines(io.stdout, [answer, ...(state.hasOtherDeck ? [otherDeckLine(state.projectName)] : []), ...missingLines(state.missingFiles, folder, !state.changed.includes('deck.json')), ...newerLines(state), ...notKeptLines(state.notKept, folder)]);
   return EXIT_OK;
 }
 

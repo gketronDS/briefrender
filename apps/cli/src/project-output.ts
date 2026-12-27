@@ -75,6 +75,10 @@ export function shortList(places: readonly string[], shownCount = SHOWN_PLACES):
   return hiddenCount > 0 ? `${shown} and ${hiddenCount} more` : shown;
 }
 
+export function otherDeckLine(projectName: string): string {
+  return `This is now another deck in the project ${quoted(projectName)}. If it was meant to be a new project, delete project.json in your folder and use project create.`;
+}
+
 export function storedAgainLines(paths: readonly string[]): string[] {
   return paths.length === 0 ? [] : [`Missing from the objects folder, and now stored again from your folder: ${shortList(paths)}`];
 }

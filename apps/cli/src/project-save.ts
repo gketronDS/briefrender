@@ -18,7 +18,8 @@ import type { NotKept } from './unstored-files.ts';
 export type SavedFolder =
   // `linkProblem` says why project.json could not be written, or is null. The version is saved
   // all the same. `storedAgain` names pictures that had gone missing from the objects folder.
-  | { status: 'saved'; projectId: string; versionNumber: number; storedAgain: string[]; notKept: NotKept; linkProblem: string | null }
+  // `otherDeckIn` is the project's name when this version holds another deck than the one before.
+  | { status: 'saved'; projectId: string; versionNumber: number; otherDeckIn: string | null; storedAgain: string[]; notKept: NotKept; linkProblem: string | null }
   // The folder is the same as the version it came from, so there was nothing to save.
   | { status: 'unchanged'; projectId: string; versionNumber: number; headVersion: number; storedAgain: string[]; notKept: NotKept };
 
@@ -71,7 +72,7 @@ async function saveSettledFolder(services: ProjectServices, principal: Principal
   if (changed.length === 0) {
     // After a lost answer the same command is typed again. It must say what it did save.
     return wasRecovered
-      ? { status: 'saved', projectId, versionNumber, storedAgain, notKept, linkProblem }
+      ? { status: 'saved', projectId, versionNumber, otherDeckIn: null, storedAgain, notKept, linkProblem }
       : { status: 'unchanged', projectId, versionNumber, headVersion, storedAgain, notKept };
   }
   const sent = await sendVersion(services, principal, folder, link, compared.prepared);
@@ -80,7 +81,8 @@ async function saveSettledFolder(services: ProjectServices, principal: Principal
   }
   const { versionId } = sent.value;
   const problem = await tryToLink(folder, { projectId, versionNumber: sent.value.versionNumber, versionId, pending: null });
-  return { status: 'saved', projectId, versionNumber: sent.value.versionNumber, storedAgain, notKept, linkProblem: problem };
+  const otherDeckIn = compared.state.hasOtherDeck ? compared.state.projectName : null;
+  return { status: 'saved', projectId, versionNumber: sent.value.versionNumber, otherDeckIn, storedAgain, notKept, linkProblem: problem };
 }
 
 // Notes the request in project.json before it is sent. When this program is stopped, or no answer

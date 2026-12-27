@@ -25,6 +25,8 @@ export interface FolderState {
   headVersion: number;
   // The documents that differ from that version. Empty means that they are saved.
   changed: ('deck.json' | 'plan.json')[];
+  // Whether the folder now holds a deck with another id, as after a folder was copied for a new video.
+  hasOtherDeck: boolean;
   // Pictures of that version that are not in the objects folder.
   missingFiles: string[];
   notKept: NotKept;
@@ -141,5 +143,7 @@ export async function compareWithProject(services: ProjectServices, principal: P
   const notKept = await whatIsNotKept(folder, job, original);
   const missingFiles = await findMissingFiles(services.objects, project.files);
   const { name: projectName, headVersion } = project;
-  return { status: 'compared', prepared, state: { projectId, projectName, versionNumber, headVersion, changed, missingFiles, notKept } };
+  const savedDeck = JSON.parse(project.deckText) as { id: string };
+  const hasOtherDeck = savedDeck.id !== prepared.deckId;
+  return { status: 'compared', prepared, state: { projectId, projectName, versionNumber, headVersion, changed, hasOtherDeck, missingFiles, notKept } };
 }

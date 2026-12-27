@@ -10,7 +10,7 @@ import { runProjectCommand } from '../src/project-command.ts';
 import { UNAVAILABLE } from '../src/project-outcome.ts';
 import type { ConnectOptions } from '../src/project-services.ts';
 import { openCopy, useSavedJob } from '../src/testing/project-fixture.ts';
-import { changePlan, losingAnswers, unreachable } from '../src/testing/project-jobs.ts';
+import { changeJson, changePlan, losingAnswers, unreachable } from '../src/testing/project-jobs.ts';
 
 const job = useSavedJob();
 const settings = () => ({ BRIEFRENDER_DATABASE_URL: job.url, BRIEFRENDER_OBJECTS_FOLDER: join(job.scratch, 'store') });
@@ -155,6 +155,17 @@ test('a lock that cannot be removed does not hide that the folder is saved', asy
   }) });
   assert.deepEqual([saved.exitCode, saved.stdout], [0, `Saved as version 2.\n${ORIGINAL_ADVICE}`]);
   assert.match(saved.stderr, /^JOB\/plan\.json\.lock could not be removed /);
+});
+
+test('another deck in the same project is said, before and after it is saved', async () => {
+  for (const name of ['deck.json', 'plan.json']) {
+    await changeJson(join(job.folder, name), (json) => { json[name === 'deck.json' ? 'id' : 'deck_id'] = 'deck-2'; });
+  }
+  const line = /\nThis is now another deck in the project ".+"\. If it was meant to be a new project, delete project\.json in your folder and use project create\.\n/;
+  assert.match((await run(['status', job.folder])).stdout, line);
+  assert.match((await run(['save', job.folder])).stdout, line);
+  await changePlan(job.folder, 'Third');
+  assert.doesNotMatch((await run(['save', job.folder])).stdout, line);
 });
 
 test('open says which version it wrote, and which is newest', async () => {
