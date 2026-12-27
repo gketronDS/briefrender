@@ -7,6 +7,7 @@ import type { Principal } from '../ports.ts';
 import type { PreparedVoice } from './prepare-voice.ts';
 import { uploadFiles } from './project-services.ts';
 import type { ProjectServices } from './project-services.ts';
+import { normalizedId } from './version-ref.ts';
 import { findVoicePlace, insertVoiceTrack } from './voice-rows.ts';
 import type { VoicePlace } from './voice-rows.ts';
 
@@ -20,7 +21,13 @@ export type VoiceToRecord = VoicePlace & { prepared: PreparedVoice; mutationId?:
 // Makes no new version, so nobody's open edit becomes stale. Throws an ObjectStoreError when a
 // file cannot be stored; nothing was saved then.
 export async function recordVoiceTrack(services: ProjectServices, principal: Principal, input: VoiceToRecord): Promise<MutationOutcome<VoiceTrackRef>> {
-  const { projectId, versionId, prepared, replaces } = input;
+  const { prepared } = input;
+  const place: VoicePlace = {
+    projectId: normalizedId(input.projectId),
+    versionId: normalizedId(input.versionId),
+    replaces: input.replaces === null ? null : normalizedId(input.replaces),
+  };
+  const { projectId, versionId, replaces } = place;
   // The track it replaces is part of the request: Ann, then Bob, then Ann again are three
   // requests. The files are too, because voice.json holds no hash of the word times.
   const files = JSON.stringify(prepared.files.map((file) => [file.path, file.sha256]));
@@ -32,7 +39,7 @@ export async function recordVoiceTrack(services: ProjectServices, principal: Pri
     requestSha256: requestHash,
     parseValue: (raw) => VoiceTrackRefSchema.parse(raw),
   };
-  const before = await readBeforeSaving(services.database, request, (sql) => findVoicePlace(sql, principal, input));
+  const before = await readBeforeSaving(services.database, request, (sql) => findVoicePlace(sql, principal, place));
   if (before.status === 'settled') {
     return before.outcome;
   }
@@ -44,11 +51,11 @@ export async function recordVoiceTrack(services: ProjectServices, principal: Pri
     ...request,
     lockProjectId: projectId,
     work: async (sql) => {
-      const place = await findVoicePlace(sql, principal, input);
-      if (place.status === 'refused') {
-        return place;
+      const result = await findVoicePlace(sql, principal, place);
+      if (result.status === 'refused') {
+        return result;
       }
-      const { versionNumber, trackNumber: number } = place.found;
+      const { versionNumber, trackNumber: number } = result.found;
       await insertVoiceTrack(sql, principal, { projectId, number, id, versionNumber, prepared, createdAt });
       return { status: 'done', projectId, value: { number, id } };
     },
