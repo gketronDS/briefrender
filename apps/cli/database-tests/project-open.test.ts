@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, readdir } from 'node:fs/promises';
+import { chmod, mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
-import { LOCAL_PRINCIPAL } from '../../../packages/server/src/ports.ts';
+import { LOCAL_PRINCIPAL, ObjectStoreError } from '../../../packages/server/src/ports.ts';
+import type { ProjectServices } from '../../../packages/server/src/projects/project-services.ts';
 import { createSampleProject } from '../../../packages/server/src/testing/sample-project.ts';
 import type { SampleProject } from '../../../packages/server/src/testing/sample-project.ts';
 import { createTestDatabase } from '../../../packages/server/src/testing/test-database.ts';
@@ -12,7 +13,8 @@ import { MARKER_PICTURE_16X9, MARKER_PICTURE_4X3 } from '../../media-executor/sr
 import { createFromFolder } from '../src/project-create.ts';
 import { readProjectLink } from '../src/project-link.ts';
 import { openIntoFolder } from '../src/project-open.ts';
-import { writePptxJob } from '../src/testing/project-jobs.ts';
+import type { FolderRefusal } from '../src/project-refusal.ts';
+import { unreachable, withDatabase, writePptxJob } from '../src/testing/project-jobs.ts';
 
 let testDatabase: TestDatabase;
 let sample: SampleProject;
@@ -40,7 +42,14 @@ async function newPlace(): Promise<{ place: string; folder: string }> {
   return { place, folder: join(place, 'opened') };
 }
 
-const open = (folder: string) => openIntoFolder(sample.services, LOCAL_PRINCIPAL, { projectId, folder });
+const open = (folder: string, services: ProjectServices = sample.services, versionNumber?: number) => (
+  openIntoFolder(services, LOCAL_PRINCIPAL, { projectId, versionNumber, folder }));
+
+async function refusalOf(folder: string, services?: ProjectServices, versionNumber?: number): Promise<FolderRefusal> {
+  const result = await open(folder, services, versionNumber);
+  assert.ok(result.status === 'refused', JSON.stringify(result));
+  return result.refusal;
+}
 
 test('the opened files are the same bytes, and the folder knows its project', async () => {
   const { place, folder } = await newPlace();
@@ -52,4 +61,62 @@ test('the opened files are the same bytes, and the folder knows its project', as
   }
   assert.deepEqual(await readProjectLink(folder), await readProjectLink(job));
   assert.deepEqual(await readdir(place), ['opened']);
+});
+
+test('an empty folder is filled and keeps its permissions; one with files in it is untouched', async () => {
+  const { folder } = await newPlace();
+  await mkdir(folder);
+  await chmod(folder, 0o700);
+  assert.equal((await open(folder)).status, 'opened');
+  assert.equal((await stat(folder)).mode & 0o777, 0o700);
+
+  const { place, folder: full } = await newPlace();
+  await mkdir(full);
+  await writeFile(join(full, 'mine.txt'), 'mine');
+  assert.deepEqual(await refusalOf(full), { code: 'folder_not_empty', message: `Cannot open into ${full}: it already holds files. Name a new folder.` });
+  assert.equal((await refusalOf(join(full, 'mine.txt'))).code, 'folder_not_empty');
+  assert.deepEqual([await readdir(place), await readdir(full)], [['opened'], ['mine.txt']]);
+});
+
+test('files that appear while it is being opened are not replaced', async () => {
+  const { place, folder } = await newPlace();
+  const writeMeanwhile: ProjectServices['objects']['getFile'] = async (object, path) => {
+    await mkdir(folder, { recursive: true });
+    await writeFile(join(folder, 'mine.txt'), 'mine');
+    return sample.services.objects.getFile(object, path);
+  };
+  const services = { ...sample.services, objects: { ...sample.services.objects, getFile: writeMeanwhile } };
+  assert.equal((await refusalOf(folder, services)).code, 'folder_not_empty');
+  assert.deepEqual([await readdir(place), await readdir(folder)], [['opened'], ['mine.txt']]);
+});
+
+test('a stored file that is damaged leaves no folder', async () => {
+  const { place, folder } = await newPlace();
+  const getFile = async () => { throw new ObjectStoreError('object_damaged', 'The stored file is damaged.'); };
+  const refusal = await refusalOf(folder, { ...sample.services, objects: { ...sample.services.objects, getFile } });
+  assert.equal(refusal.code, 'object_damaged');
+  assert.match(refusal.message, /^Cannot open the project, because of "assets\/markers-.+": The stored file is damaged\.$/);
+  assert.deepEqual(await readdir(place), []);
+});
+
+test('a hostile path in the database is refused', async () => {
+  const { place, folder } = await newPlace();
+  const { readSnapshot } = sample.services.database;
+  const hostile = withDatabase(sample.services, {
+    readSnapshot: (work) => readSnapshot((sql) => work({
+      query: async <Row>(text: string, values?: readonly unknown[]) => {
+        const rows = await sql.query<Row>(text, values);
+        return text.includes('FROM deck_files') ? rows.map((row) => ({ ...row, path: '../outside.png' })) : rows;
+      },
+    })),
+  });
+  assert.equal((await refusalOf(folder, hostile)).code, 'unsafe_file_path');
+  assert.deepEqual(await readdir(place), []);
+});
+
+test('an unknown version and a silent database are refused', async () => {
+  const { place, folder } = await newPlace();
+  assert.equal((await refusalOf(folder, sample.services, 7)).code, 'version_not_found');
+  assert.equal((await refusalOf(folder, unreachable(sample.services))).code, 'database_unavailable');
+  assert.deepEqual(await readdir(place), []);
 });
