@@ -2,11 +2,12 @@
 // dealt with for one Langfuse server. Langfuse does not reliably remove repeats, so this list
 // is what keeps a file from being loaded twice. The store is only ever read.
 import { createHash } from 'node:crypto';
-import { closeSync, constants, openSync, rmSync, writeSync } from 'node:fs';
+import { constants } from 'node:fs';
 import { mkdir, open } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { writeFileAtomically } from '../../media-executor/src/job-files.ts';
+import { tryToLock } from './collector-lock.ts';
 import { isTraceFileName, readAtMost } from './trace-store.ts';
 
 const FileOutcomeSchema = z.enum(['loaded', 'rejected', 'not-a-trace-file']);
@@ -38,21 +39,6 @@ export interface CollectorState {
 
 function errorCode(error: unknown): string {
   return error instanceof Error && 'code' in error ? String(error.code) : 'unknown error';
-}
-
-// The flag 'wx' creates the file or fails when it exists, in one step of the file system. The
-// process id inside is only for a person who finds the file.
-function createLockFile(path: string): void {
-  const file = openSync(path, 'wx', 0o600);
-  try {
-    writeSync(file, `${process.pid}\n`);
-  } catch (error) {
-    // On a full disk the file is there but empty. It is ours, and would block every later run.
-    rmSync(path, { force: true });
-    throw error;
-  } finally {
-    closeSync(file);
-  }
 }
 
 export function openCollectorState(folder: string, store: string, server: string): CollectorState {
@@ -106,35 +92,37 @@ export function openCollectorState(folder: string, store: string, server: string
   async function write(files: HandledFiles): Promise<void> {
     const content = { version: 1, store, server, files: [...files] };
     try {
-      await writeFileAtomically(path, `${JSON.stringify(content)}\n`);
+      await writeFileAtomically(path, `${JSON.stringify(content)}\n`, { flush: true });
     } catch (error) {
       throw new CollectorStateError(`Cannot write the list of loaded traces ${path} (${errorCode(error)}), so nothing more is loaded.`);
     }
   }
 
+  function notLockable(): CollectorStateError {
+    return new CollectorStateError(
+      `Cannot lock the list of loaded traces with ${lockPath}. Delete that file if no collector is running, and make sure that you may write in its folder.`,
+    );
+  }
+
   async function whileLocked<Result>(work: () => Promise<Result>): Promise<Result> {
     try {
       await mkdir(folder, { recursive: true, mode: 0o700 });
-      createLockFile(lockPath);
-    } catch (error) {
-      // Never taken over, also when its process has ended: two collectors that both found an
-      // old lock could otherwise both go on.
-      const isLocked = errorCode(error) === 'EEXIST';
+    } catch {
+      throw notLockable();
+    }
+    const lock = tryToLock(lockPath);
+    if (lock.kind === 'not-lockable') {
+      throw notLockable();
+    }
+    if (lock.kind === 'held-by-another') {
       throw new CollectorStateError(
-        isLocked
-          ? `Another collector is loading these traces into this server (${lockPath} exists); wait for it to end, or delete that file if no collector is running.`
-          : `Cannot create ${lockPath} (${errorCode(error)}).`,
+        `Another collector on this computer is loading these traces into this server, and holds ${lockPath}. End it first, or let it do the work.`,
       );
     }
-    // Synchronous, because nothing asynchronous runs any more while the process ends. The
-    // signals are the command's to listen for: it lets the current file finish first.
-    const removeLock = () => rmSync(lockPath, { force: true });
-    process.on('exit', removeLock);
     try {
       return await work();
     } finally {
-      process.off('exit', removeLock);
-      removeLock();
+      lock.release();
     }
   }
 

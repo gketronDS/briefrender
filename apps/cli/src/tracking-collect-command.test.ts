@@ -57,6 +57,8 @@ async function setUp() {
   return { traces, stateFolder, langfuse, send, env, save, collect };
 }
 
+// The lists in the collector's folder, without their locks.
+const listFiles = async (folder: string) => (await readdir(folder)).filter((name) => name.endsWith('.json'));
 const lastLine = (text: string) => text.trimEnd().split('\n').at(-1);
 
 test('new files are posted unchanged in the order of their names, and a second round posts nothing', async () => {
@@ -66,7 +68,7 @@ test('new files are posted unchanged in the order of their names, and a second r
   await save(nameAt('2026-01-02T00:00:00Z'), first);
 
   const done = await collect();
-  const [listName = ''] = await readdir(stateFolder);
+  const [listName = ''] = await listFiles(stateFolder);
   assert.deepEqual(done, {
     exitCode: 0,
     stdout: `Loading traces from ${traces} into http://localhost:3000.\nThe list of files already loaded is ${join(stateFolder, listName)}\nLoaded 2 new trace files.\n`,
@@ -96,7 +98,7 @@ test('names that have left the store are forgotten, but not when the store is em
   await save(old);
   await save(recent);
   await collect();
-  const listPath = join(stateFolder, (await readdir(stateFolder))[0]!);
+  const listPath = join(stateFolder, (await listFiles(stateFolder))[0]!);
   const listedNames = async () => JSON.parse(await readFile(listPath, 'utf8')).files.map(([name]: [string]) => name);
 
   // An unconnected drive looks like an empty folder.
@@ -264,7 +266,7 @@ test('Ctrl-C lets the file being sent finish and be remembered, and begins no ot
   const onInterrupt = (listener: typeof interrupt) => ((interrupt = listener), () => {});
   assert.equal(await runTrackingCollectCommand([traces], { stdout: silent, stderr: silent }, { env, fetch: send, onInterrupt }), 130);
   assert.equal(langfuse.posted.length, 1);
-  assert.equal((await readdir(stateFolder)).length, 1, 'the lock is gone');
+  assert.equal((await readdir(stateFolder)).length, 2, 'the list and its lock, and nothing half written');
   langfuse.answer = () => new Response('{}');
   assert.equal(lastLine((await collect()).stdout), 'Loaded 1 new trace file.');
 });
@@ -291,13 +293,7 @@ await runTrackingCollectCommand([process.argv[2]], process, { env: ${JSON.string
   t.after(() => child.kill('SIGKILL'));
   assert.deepEqual(await once(child, 'exit'), [null, 'SIGKILL']);
 
-  const lockName = (await readdir(stateFolder)).find((name) => name.endsWith('.lock'));
-  assert.ok(lockName !== undefined);
-  const lockPath = join(stateFolder, lockName);
-  const refused = await collect();
-  assert.equal(refused.exitCode, 1);
-  assert.equal(refused.stderr, `Another collector is loading these traces into this server (${lockPath} exists); wait for it to end, or delete that file if no collector is running.\n`);
-  await rm(lockPath);
+  // Nobody has to delete anything first.
   assert.equal(lastLine((await collect()).stdout), 'Loaded 1 new trace file.');
   assert.equal(lastLine((await collect()).stdout), 'Loaded 0 new trace files.');
   assert.equal(langfuse.posted.length, 1);
@@ -309,7 +305,7 @@ test('a damaged list is not taken for an empty one, and another server has a lis
   await collect();
   await collect(traces, { LANGFUSE_BASE_URL: 'http://localhost:4000' });
   assert.equal(langfuse.posted.length, 2);
-  for (const listName of await readdir(stateFolder)) {
+  for (const listName of await listFiles(stateFolder)) {
     await writeFile(join(stateFolder, listName), '{"version":1,');
   }
   const refused = await collect();
@@ -322,7 +318,7 @@ test('a list that cannot be written stops the collector before anything is sent'
   const { stateFolder, langfuse, save, collect } = await setUp();
   await save(nameAt('2026-01-01T00:00:00Z'));
   await collect();
-  const listPath = join(stateFolder, (await readdir(stateFolder))[0]!);
+  const listPath = join(stateFolder, (await listFiles(stateFolder))[0]!);
   await rm(listPath);
   await mkdir(listPath);
   await save(nameAt('2026-01-02T00:00:00Z'));
@@ -380,8 +376,7 @@ test('without XDG_STATE_HOME the list is kept in the home folder that HOME names
   const { env, save, collect } = await setUp();
   await save(nameAt('2026-01-01T00:00:00Z'));
   assert.equal((await collect(undefined, { XDG_STATE_HOME: '' })).exitCode, 0);
-  const names = await readdir(join(env.HOME!, '.local', 'state', 'briefrender', 'trace-collector'));
-  assert.equal(names.filter((name) => name.endsWith('.json')).length, 1);
+  assert.equal((await listFiles(join(env.HOME!, '.local', 'state', 'briefrender', 'trace-collector'))).length, 1);
 });
 
 test('--watch ends when tracking is turned off while it runs', async () => {
