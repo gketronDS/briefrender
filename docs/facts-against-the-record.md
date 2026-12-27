@@ -68,7 +68,7 @@ It also says, whenever it is so:
 - how many facts give a pull request another title than the record does;
 - that the record is not complete.
 
-None of these changes an outcome. The first six count every pull request that a fact leans on: one that a `pull_request` fact agrees with, one whose head or merge commit a `test_run` or `git_commit` fact cites, and one that a `delivery_count` fact counts when that count agrees or is consistent. Each pull request is counted once, however many facts lean on it. [Collecting from GitHub](collecting-from-github.md) explains the states behind them.
+None of these changes an outcome. The first seven count every pull request that a fact leans on: one that a `pull_request` fact agrees with, one whose head or merge commit a `test_run` or `git_commit` fact cites, and one that a `delivery_count` fact counts when that count agrees or is consistent. Each pull request is counted once, however many facts lean on it. [Collecting from GitHub](collecting-from-github.md) explains the states behind them.
 
 When a fact differs, or cites a pull request that the record does not list or that could not be compared, the line starts with `Facts: not confirmed.` and says how many facts there are of each. When the record does not list a pull request, the next line is the command that would collect every pull request the facts lean on:
 
