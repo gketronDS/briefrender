@@ -10,6 +10,7 @@ import type { HtmlPiece } from './html-pieces.ts';
 import { PageTable } from './page-table.ts';
 import { RunningText, shiftedText } from './running-text.ts';
 import type { Shift } from './running-text.ts';
+import { tidyBlanks } from './tidy-blanks.ts';
 
 // Never part of what a page says.
 const ALWAYS_LEFT_OUT: ReadonlySet<string> = new Set([
@@ -270,7 +271,7 @@ class PageReader {
     }
     const heading = this.#heading;
     this.#heading = null;
-    const sentence = tidied(words);
+    const sentence = tidyBlanks(words);
     if (heading !== null) {
       this.#add({ kind: 'heading', level: heading.level, text: sentence, anchor: heading.anchor });
     } else if (sentence !== '') {
@@ -313,7 +314,7 @@ class PageReader {
     const { blocks, repeatCount } = withoutRepeats((usesMain ? main : this.#placed).map((placed) => placed.block));
     const countUsed = (things: { isInMain: boolean }[]): number => things.filter((thing) => !usesMain || thing.isInMain).length;
     const firstHeading = blocks.find((block) => block.kind === 'heading' && block.level === 1 && block.text !== '');
-    const title = tidied(this.#documentTitle) || (firstHeading?.kind === 'heading' ? firstHeading.text : '');
+    const title = tidyBlanks(this.#documentTitle) || (firstHeading?.kind === 'heading' ? firstHeading.text : '');
     const gaps: MaterialGap[] = [
       ...leftOutGap(countUsed(this.#pictures), 'picture or video', 'pictures or videos', 'pictures_left_out'),
       ...leftOutGap(countUsed(this.#formulas), 'formula', 'formulas', 'formulas_left_out'),
@@ -381,10 +382,6 @@ function spanOf(value: string | undefined): number {
 
 function numberOf(value: string | undefined): number | undefined {
   return value !== undefined && /^\s{0,5}\d{1,9}\s{0,5}$/.test(value) ? Number(value) : undefined;
-}
-
-function tidied(words: string): string {
-  return words.split(/\s+/).filter((word) => word !== '').join(' ');
 }
 
 // The encoding that the site names, as in 'text/plain; charset=iso-8859-1'.

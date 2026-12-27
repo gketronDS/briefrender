@@ -7,6 +7,7 @@ import { withoutEntities } from './html-entities.ts';
 import { withoutHiddenText } from './markdown-hidden-text.ts';
 import { shiftedText } from './running-text.ts';
 import { TableGrid } from './table-grid.ts';
+import { tidyBlanks } from './tidy-blanks.ts';
 
 // Inside a list it stands further in, as the rest of the item does. Three marks with another one
 // behind them, as in '```x```', are code inside a sentence and open nothing.
@@ -330,7 +331,7 @@ export function inlineText(line: string): string {
     text = text.replace(mark, '$1');
   }
   text = withoutEntities(text).replace(HELD_PLACE, (_match, index: string) => held[Number(index)] ?? '');
-  const words = text.split(/\s+/).filter((word) => word !== '').join(' ');
+  const words = tidyBlanks(text);
   // What is left of an item that held only a picture.
   return words === '•' ? '' : words;
 }

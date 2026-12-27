@@ -134,6 +134,16 @@ test('raised signs never make another number, in any format', async () => {
   assert.deepEqual(shape((await read(makeDocx(`<w:p>${runs.join('')}</w:p>`), 'docx')).passages), [`text [] ${words}`]);
 });
 
+test('a blank that groups the digits of a number stays', async () => {
+  const typed = 'About 1&nbsp;250 or 1\u202f250&nbsp;people, 2&thinsp;000 in 2 rooms.';
+  const words = ['text [] About 1\u00a0250 or 1\u202f250 people, 2\u202f000 in 2 rooms.'];
+  assert.deepEqual(shape((await read(`<p>${typed}</p>`, 'html')).passages), words);
+  assert.deepEqual(shape((await read(typed, 'markdown')).passages), words);
+  const table = await read('<table><tr><th>A<th>B<tr><td>1&nbsp;250<td>x</table>', 'html');
+  assert.deepEqual(table.passages[0]?.text, 'A | B\n1\u00a0250 | x');
+  assert.deepEqual(table.passages[0]?.rows?.[1], ['1\u00a0250', 'x']);
+});
+
 test('a page: headings that fold out, step numbers, and a heading with nothing under it', async () => {
   const page = `<h2><button aria-expanded="false">How to start<svg><path/></svg></button></h2>
     <ol start="3"><li>Open it<li value="7">Close it</ol><h2>Learn C#</h2><p>x</p><h2>Fast<a href="#fast">¶</a></h2><h2>Safe</h2>`;

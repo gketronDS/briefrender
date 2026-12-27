@@ -10,10 +10,10 @@ import {
   parseSourceMaterial,
   SOURCE_MATERIAL_VERSION,
   splitIntoPassageTexts,
-  tableText,
 } from '../../../../packages/contracts/src/source-material.ts';
 import type { MaterialGap, Passage, SourceMaterial } from '../../../../packages/contracts/src/source-material.ts';
 import { clipped, printableJson } from '../../../../packages/contracts/src/printable-text.ts';
+import { tidyBlanks } from './tidy-blanks.ts';
 
 export type Block =
   // `anchor` is the name after '#' that opens a web page at this heading.
@@ -154,7 +154,8 @@ function withoutBlankRuns(text: string): string {
 // A table that fits keeps its cells too; of a larger one only the lines are kept, in pieces.
 function tableDrafts(rows: string[][]): Pick<PassageDraft, 'kind' | 'text' | 'rows'>[] {
   const cleaned = rows.map((row) => row.map((cell) => oneLine(cell, Infinity))).filter((row) => row.some((cell) => cell !== ''));
-  const pieces = splitIntoPassageTexts(tableText(cleaned));
+  // As tableText writes it, but with the blanks that group the digits of a number.
+  const pieces = splitIntoPassageTexts(cleaned.map((row) => row.join(' | ')).join('\n'));
   const isWhole = pieces.length === 1 && cleaned.length >= 2 && cleaned.length <= MAX_ROWS;
   const fits = isWhole && cleaned.every((row) => row.length <= MAX_COLUMNS && row.every((cell) => cell.length <= MAX_CELL));
   return pieces.map((text) => ({ kind: 'table', text, ...(fits ? { rows: cleaned } : {}) }));
@@ -192,7 +193,7 @@ function keptWithinLimits(passages: Passage[], gaps: MaterialGap[]): Passage[] {
 }
 
 function oneLine(text: string, maxLength: number): string {
-  const line = cleanSourceText(text).replace(/\s+/g, ' ').trim();
+  const line = tidyBlanks(cleanSourceText(text));
   return line.length <= maxLength ? line : clipped(line, Math.floor(maxLength / 2) - 1).trim();
 }
 

@@ -27,7 +27,7 @@ const NAMED = new Map([
   ['part', '∂'], ['int', '∫'], ['nabla', '∇'], ['isin', '∈'], ['notin', '∉'], ['cap', '∩'], ['cup', '∪'], ['sub', '⊂'], ['sup', '⊃'], ['prop', '∝'],
   ['forall', '∀'], ['exist', '∃'], ['empty', '∅'], ['and', '∧'], ['or', '∨'], ['sim', '∼'],
   // Signs that show nothing, or only a gap.
-  ['nbsp', ' '], ['shy', ''], ['zwnj', ''], ['zwj', ''], ['ensp', ' '], ['emsp', ' '], ['thinsp', ' '],
+  ['shy', ''], ['zwnj', ''], ['zwj', ''], ['ensp', ' '], ['emsp', ' '], ['thinsp', '\u2009'],
 ]);
 const ENTITY = /&(?:([a-zA-Z][a-zA-Z0-9]{1,9})|#(\d{1,7})|#[xX]([0-9a-fA-F]{1,6}));/g;
 const LAST_CHARACTER = 0x10ffff;
