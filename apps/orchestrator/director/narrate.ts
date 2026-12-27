@@ -209,6 +209,11 @@ async function requestNarration(
   return reply.value;
 }
 
+// A scene's narration, and whether it took a second request (told to the trace only).
+export interface NarratedScene extends SceneNarration {
+  retried: boolean;
+}
+
 // One scene: ask, and if the reply cites unknown evidence ids, ask once more with the
 // valid ids listed. If the second reply still cites unknown ids, keep its text, drop all
 // its citations and return the reference's plan note (wording from plan.py:425-428).
@@ -219,7 +224,7 @@ export async function narrateScene(
   group: SceneGroup,
   outlineText: string,
   settings: StageSettings,
-): Promise<SceneNarration> {
+): Promise<NarratedScene> {
   const featured = featuredElementsOf(deck, group);
   const knownRefs = new Set(featured.flatMap((element) => element.evidence.map((span) => span.id)));
   const prompt = buildNarrationPrompt(deck, group.unitIds, featured, outlineText, provisionalWordBudget(group.featuredElementIds.length));
@@ -227,19 +232,19 @@ export async function narrateScene(
   const firstReply = await requestNarration(gateway, sceneId, prompt, settings);
   const firstResult = collectRefs(firstReply, knownRefs);
   if (firstResult.unknown.length === 0) {
-    return { text: firstResult.text, evidenceRefs: firstResult.refs, note: null };
+    return { text: firstResult.text, evidenceRefs: firstResult.refs, note: null, retried: false };
   }
 
   const secondPrompt = retryPrompt(prompt, firstResult.unknown, knownRefs);
   const secondReply = await requestNarration(gateway, `${sceneId}${RETRY_LABEL_SUFFIX}`, secondPrompt, settings);
   const secondResult = collectRefs(secondReply, knownRefs);
   if (secondResult.unknown.length === 0) {
-    return { text: secondResult.text, evidenceRefs: secondResult.refs, note: null };
+    return { text: secondResult.text, evidenceRefs: secondResult.refs, note: null, retried: true };
   }
   const note =
     `scene ${sceneId}: narration cited unknown evidence span ids ` +
     `(${secondResult.unknown.join(', ')}) after one retry; kept text with empty evidence_refs`;
-  return { text: secondResult.text, evidenceRefs: [], note };
+  return { text: secondResult.text, evidenceRefs: [], note, retried: true };
 }
 
 // Throws a plain Error unless the concurrency is a whole number of 1 or more. planDeck
@@ -262,7 +267,7 @@ export async function narrateScenes(
   groups: SceneGroup[],
   outlineText: string,
   settings: PlanSettings,
-): Promise<SceneNarration[]> {
+): Promise<NarratedScene[]> {
   checkNarrationConcurrency(settings.narrationConcurrency);
   const ids = sceneIds(groups.length);
 
@@ -271,7 +276,7 @@ export async function narrateScenes(
   // index. Outcomes are stored by scene index, so the result keeps the scene order whatever
   // order the replies arrive in. Each scene's error is stored, never thrown, so one failed
   // scene does not stop the others.
-  const outcomes: PromiseSettledResult<SceneNarration>[] = [];
+  const outcomes: PromiseSettledResult<NarratedScene>[] = [];
   let nextSceneIndex = 0;
   async function runWorker(): Promise<void> {
     while (nextSceneIndex < groups.length) {
@@ -292,7 +297,7 @@ export async function narrateScenes(
   // allSettled: wait until every worker has finished, whatever happened.
   await Promise.allSettled(workers);
 
-  const narrations: SceneNarration[] = [];
+  const narrations: NarratedScene[] = [];
   for (const [sceneIndex, outcome] of outcomes.entries()) {
     if (outcome.status === 'rejected') {
       throw sceneFailure(ids[sceneIndex] as string, outcome.reason);
