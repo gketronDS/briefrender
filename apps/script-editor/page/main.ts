@@ -3,8 +3,8 @@
 import type { Refusal, ScriptView, ViewReply } from '../script-types.ts';
 import { makeLeftoverText } from './leftover-text.ts';
 import { findElement, makeElement, showLines } from './make-element.ts';
-import { makeSceneBlock } from './scene-block.ts';
-import type { SceneBlock } from './scene-block.ts';
+import { changesInPlan } from './plan-changes.ts';
+import { makeSceneList } from './scene-list.ts';
 import { checkScenes, readScript, saveScenes } from './server-calls.ts';
 import { makeVoicePanel } from './voice-panel.ts';
 
@@ -15,35 +15,32 @@ const status = findElement('status', HTMLElement);
 const messages = findElement('messages', HTMLElement);
 const notes = findElement('notes', HTMLElement);
 const checkResult = findElement('check-result', HTMLElement);
-const sceneList = findElement('scenes', HTMLElement);
 const conflict = findElement('conflict', HTMLElement);
 const leftoverText = makeLeftoverText(showButtons);
+const sceneList = makeSceneList(showButtons, keepTextOfGoneScene);
 
 // The plan this page was loaded with or last saved. Its revision and fingerprint go back with a
 // save, so a plan that someone else changed is never written over unseen.
 let currentView: ScriptView | null = null;
-let blocks: SceneBlock[] = [];
 let isWorking = false;
+
+const TEXT_WAS_MOVED = 'Some of your text is for a scene that is gone: it is at the top of the page.';
 
 // ── What the page shows ──────────────────────────────────────────────────────
 
-function unsavedBlocks(): SceneBlock[] {
-  return blocks.filter((block) => block.hasUnsavedText());
-}
-
 // Why the plan on disk does not hold everything on the page, or null when it does.
 function unsavedProblem(): string | null {
-  if (unsavedBlocks().length > 0) {
+  if (sceneList.unsavedBlocks().length > 0) {
     return 'There is text that is not saved. The check and the voice use the saved words, so save first.';
   }
-  if (leftoverText.count() > 0) {
+  if (leftoverText.count() > 0 || sceneList.hasUnsavedGoneText()) {
     return 'There is unsaved text for a scene that is gone. Copy it, then remove it, at the top of the page.';
   }
   return null;
 }
 
 function showButtons(): void {
-  const unsavedCount = unsavedBlocks().length;
+  const unsavedCount = sceneList.unsavedBlocks().length;
   saveButton.textContent = unsavedCount === 0 ? 'Save' : `Save ${unsavedCount} ${unsavedCount === 1 ? 'scene' : 'scenes'}`;
   // Every button that asks something of the server. The text boxes stay usable.
   // The one that spends money is turned off in voice-panel.ts, in a way that still notices a press.
@@ -76,38 +73,12 @@ function showRefusal(refusal: Refusal): void {
   conflict.scrollIntoView({ block: 'nearest' });
 }
 
-function showScenes(view: ScriptView): void {
-  const isSameList = blocks.length === view.scenes.length && blocks.every((block, index) => block.id === view.scenes[index]?.id);
-  if (isSameList) {
-    blocks.forEach((block, index) => block.update(view.scenes[index] as ScriptView['scenes'][number]));
-    return;
+function keepTextOfGoneScene(sceneName: string, text: string): void {
+  leftoverText.add(sceneName, text);
+  // While work is going on, `work` says it when it has ended.
+  if (!isWorking) {
+    status.textContent = TEXT_WAS_MOVED;
   }
-  // Another list of scenes: new blocks, but a scene that is still there keeps its text box.
-  const earlier = new Map(blocks.map((block) => [block.id, block]));
-  const unsaved = unsavedBlocks();
-  blocks = view.scenes.map((scene, index) => {
-    const block = makeSceneBlock(scene, index + 1, view.wordsPerSecond, showButtons);
-    const before = earlier.get(scene.id);
-    if (before?.hasUnsavedText()) {
-      block.takeUnsavedText(before);
-    }
-    return block;
-  });
-  sceneList.replaceChildren(...blocks.map((block) => block.root));
-  const newIds = new Set(view.scenes.map((scene) => scene.id));
-  for (const lost of unsaved.filter((block) => !newIds.has(block.id) && block.typedText() !== '')) {
-    leftoverText.add(`the earlier ${lost.name.toLowerCase()}`, lost.typedText());
-  }
-}
-
-// The words that are other than on the page now, though nobody here changed them.
-function wordsChangedElsewhere(before: ScriptView, now: ScriptView): string[] {
-  if (before.fingerprint === now.fingerprint) {
-    return [];
-  }
-  const earlierWords = new Map(before.scenes.map((scene) => [scene.id, scene.narration]));
-  const changedNumbers = now.scenes.flatMap((scene, index) => (earlierWords.get(scene.id) === scene.narration ? [] : [index + 1]));
-  return changedNumbers.length === 0 ? ['The words are the same.'] : changedNumbers.map((number) => `Scene ${number} has other words now.`);
 }
 
 function showView(view: ScriptView): void {
@@ -115,7 +86,7 @@ function showView(view: ScriptView): void {
   conflict.hidden = true;
   findElement('folder-name', HTMLElement).textContent = view.folderName;
   document.title = `${view.folderName} – script editor`;
-  showScenes(view);
+  sceneList.show(view);
   voicePanel.update(view);
   showLines(findElement('check-lines', HTMLElement), view.checkLines ?? []);
   checkResult.hidden = view.checkLines === null;
@@ -155,7 +126,7 @@ async function work(doing: string, task: () => Promise<string | Refusal>, showPr
     showProblem(outcome);
   }
   if (leftoverText.count() > leftoversBefore) {
-    status.textContent += ' Some of your text is for a scene that is gone: it is at the top of the page.';
+    status.textContent += ` ${TEXT_WAS_MOVED}`;
     findElement('leftovers', HTMLElement).scrollIntoView({ block: 'nearest' });
   }
 }
@@ -190,7 +161,7 @@ async function loadCurrentPlan(): Promise<void> {
 
 async function save(): Promise<void> {
   const view = currentView;
-  const changed = unsavedBlocks();
+  const changed = sceneList.unsavedBlocks();
   if (view === null || changed.length === 0) {
     return;
   }
@@ -235,7 +206,7 @@ const voicePanel = makeVoicePanel({
       return;
     }
     showView(reply.view);
-    const changes = before === null ? [] : wordsChangedElsewhere(before, reply.view);
+    const changes = before === null ? [] : changesInPlan(before, reply.view);
     if (changes.length > 0) {
       showMessages('plan.json was changed by something else meanwhile', changes);
     }

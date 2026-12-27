@@ -1,5 +1,5 @@
 // One scene on the page: its slide, its words, their sources, its audio and its fact check. The
-// text box stays the same element as long as the page is open, so typing is never interrupted;
+// text box stays the same element as long as the scene is on the page, so typing is not interrupted;
 // everything around it is built again from each answer of the server.
 import type { AudioView, SceneCheckView, SceneView, SourceLine, SourcesView, SourceView } from '../script-types.ts';
 import { makeElement } from './make-element.ts';
@@ -8,14 +8,18 @@ import { makeSlidePicture } from './slide-picture.ts';
 export interface SceneBlock {
   id: string;
   // How messages call it, such as 'Scene 2'.
-  name: string;
+  name(): string;
   root: HTMLElement;
   typedText(): string;
   hasUnsavedText(): boolean;
   // Tells the block that this text is now in plan.json.
   markSaved(text: string): void;
-  // Goes on with the text typed in an earlier block of the same scene.
-  takeUnsavedText(earlier: SceneBlock): void;
+  // Whether the text box has the focus.
+  isBeingTypedIn(): boolean;
+  // The place of the scene in the plan, from 1.
+  setNumber(sceneNumber: number): void;
+  // Tells the block that the plan no longer has this scene. setNumber takes it back.
+  markGone(): void;
   // Shows what the server says now. Unsaved text is kept.
   update(scene: SceneView): void;
 }
@@ -70,6 +74,10 @@ function makeTag(tone: string, text: string): HTMLElement {
   return makeElement('span', `tag ${tone}`, text);
 }
 
+function audioLabel(sceneNumber: number): string {
+  return `Audio of scene ${sceneNumber}`;
+}
+
 function makeAudioPart(audio: AudioView, sceneNumber: number): HTMLElement {
   const part = makePart('Audio');
   part.append(makeTag(AUDIO_TONES[audio.state], AUDIO_HEADINGS[audio.state]), makeElement('p', '', audio.message));
@@ -79,7 +87,7 @@ function makeAudioPart(audio: AudioView, sceneNumber: number): HTMLElement {
   const player = makeElement('audio');
   player.controls = true;
   player.preload = 'none';
-  player.setAttribute('aria-label', `Audio of scene ${sceneNumber}`);
+  player.setAttribute('aria-label', audioLabel(sceneNumber));
   const caption = makeElement('p', 'quiet', `${seconds(audio.clip.seconds)}, ${audio.clip.madeBy}`);
   player.addEventListener('error', () => {
     caption.textContent = 'This browser cannot play the file. Open it from the job folder instead.';
@@ -148,37 +156,62 @@ function lengthText(length: SceneView['length']): string {
 
 // ── The block ────────────────────────────────────────────────────────────────
 
-export function makeSceneBlock(first: SceneView, sceneNumber: number, wordsPerSecond: number, onType: () => void): SceneBlock {
+export function makeSceneBlock(first: SceneView, firstNumber: number, wordsPerSecond: number, onType: () => void): SceneBlock {
   const root = makeElement('article', 'card scene');
-  const heading = makeElement('h2', '', `Scene ${sceneNumber} `);
-  heading.id = `scene-${sceneNumber}`;
-  heading.append(makeElement('span', 'quiet', first.shownId));
-  root.setAttribute('aria-labelledby', heading.id);
+  const heading = makeElement('h2');
+  const headingName = makeElement('span');
+  heading.append(headingName, ' ', makeElement('span', 'quiet', first.shownId));
 
   const box = makeElement('textarea');
-  box.id = `words-${sceneNumber}`;
   box.rows = 5;
-  const label = makeElement('label', '', `Words of scene ${sceneNumber}`);
-  label.htmlFor = box.id;
+  const label = makeElement('label');
   const unsavedTag = makeTag('warn', 'Not saved');
   const wordCount = makeElement('p', 'quiet');
-  wordCount.id = `count-${sceneNumber}`;
-  box.setAttribute('aria-describedby', wordCount.id);
   const length = makeElement('p', 'quiet');
   const otherVersion = makeElement('div', 'warning');
   otherVersion.hidden = true;
+  const goneNote = makeElement('p', 'warning');
+  goneNote.setAttribute('role', 'status');
 
   const slidePlace = makeElement('div', 'slide-place');
   const labelLine = makeElement('div', 'label-line');
   labelLine.append(label, unsavedTag);
   const wordsPlace = makeElement('div', 'words');
-  wordsPlace.append(labelLine, box, wordCount, length, otherVersion);
+  wordsPlace.append(labelLine, goneNote, box, wordCount, length, otherVersion);
   if (!first.canEdit) {
     box.readOnly = true;
     wordsPlace.append(makeElement('p', 'warning', 'These words cannot be changed here, because the id of this scene has a “/” in it.'));
   }
   const parts = makeElement('div', 'parts');
   root.append(heading, slidePlace, wordsPlace, parts);
+
+  let sceneNumber = firstNumber;
+  // `idEnd` makes the ids of this block: no two blocks on the page may have the same.
+  function showName(name: string, idEnd: string): void {
+    headingName.textContent = name;
+    heading.id = `scene-${idEnd}`;
+    root.setAttribute('aria-labelledby', heading.id);
+    label.textContent = `Words of ${name.toLowerCase()}`;
+    box.id = `words-${idEnd}`;
+    label.htmlFor = box.id;
+    wordCount.id = `count-${idEnd}`;
+    box.setAttribute('aria-describedby', wordCount.id);
+  }
+
+  function setNumber(newNumber: number): void {
+    sceneNumber = newNumber;
+    showName(`Scene ${sceneNumber}`, String(sceneNumber));
+    // Changed in place, so that sound goes on playing.
+    parts.querySelector('audio')?.setAttribute('aria-label', audioLabel(sceneNumber));
+    goneNote.hidden = true;
+    goneNote.textContent = '';
+  }
+
+  function markGone(): void {
+    showName(`Earlier scene ${sceneNumber}`, 'gone');
+    goneNote.textContent = 'The plan no longer has this scene, so these words cannot be saved. When you leave this text box, what you have changed moves to the top of the page, where you can copy it.';
+    goneNote.hidden = false;
+  }
 
   // The words of plan.json as this text box shows them.
   let savedText = asTextBoxShowsIt(first.narration);
@@ -217,7 +250,7 @@ export function makeSceneBlock(first: SceneView, sceneNumber: number, wordsPerSe
     savedText = planText;
     length.textContent = lengthText(scene.length);
 
-    const slideNow = JSON.stringify([scene.slide, scene.slideText]);
+    const slideNow = JSON.stringify([scene.slide, scene.slideText, sceneNumber]);
     if (slideNow !== shownSlide) {
       slidePlace.replaceChildren(makeSlidePicture(scene.slide, sceneNumber, scene.slideText));
       shownSlide = slideNow;
@@ -234,10 +267,11 @@ export function makeSceneBlock(first: SceneView, sceneNumber: number, wordsPerSe
     showTyped();
     onType();
   });
+  setNumber(firstNumber);
   update(first);
   return {
     id: first.id,
-    name: `Scene ${sceneNumber}`,
+    name: () => `Scene ${sceneNumber}`,
     root,
     typedText: () => box.value,
     hasUnsavedText,
@@ -245,13 +279,9 @@ export function makeSceneBlock(first: SceneView, sceneNumber: number, wordsPerSe
       savedText = text;
       showTyped();
     },
-    takeUnsavedText: (earlier) => {
-      box.value = earlier.typedText();
-      if (hasUnsavedText()) {
-        showOtherVersion(savedText);
-      }
-      showTyped();
-    },
+    isBeingTypedIn: () => document.activeElement === box,
+    setNumber,
+    markGone,
     update,
   };
 }

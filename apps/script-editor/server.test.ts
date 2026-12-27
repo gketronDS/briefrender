@@ -119,7 +119,7 @@ test('the page code is served without its types, and loads only files of its own
       pending.push(new URL(imported as string, `${editor.origin}${path}`).pathname);
     }
   }
-  assert.equal(seen.size, 8);
+  assert.equal(seen.size, 10);
 });
 
 // ── Files ────────────────────────────────────────────────────────────────────
