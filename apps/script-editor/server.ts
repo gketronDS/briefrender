@@ -69,9 +69,9 @@ const CONTENT_SECURITY_POLICY = [
   "trusted-types 'none'",
 ].join('; ');
 
-// Only the microphone, and only for this page itself. A browser has no way to say "nothing else", so
+// Only the microphone and the camera, and only for this page itself. A browser has no way to say "nothing else", so
 // the other devices that a page can ask for are named.
-const PERMISSIONS_POLICY = ['microphone=(self)', 'camera=()', 'display-capture=()', 'geolocation=()', 'hid=()', 'midi=()', 'payment=()', 'serial=()', 'usb=()'].join(', ');
+const PERMISSIONS_POLICY = ['microphone=(self)', 'camera=(self)', 'display-capture=()', 'geolocation=()', 'hid=()', 'midi=()', 'payment=()', 'serial=()', 'usb=()'].join(', ');
 
 const SECURITY_HEADERS = {
   'content-security-policy': CONTENT_SECURITY_POLICY,

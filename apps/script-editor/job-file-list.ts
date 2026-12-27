@@ -1,5 +1,5 @@
-// The files of the job folder that the page may load: only those that deck.json or voice.json
-// name, each under an address made from a hash. No path ever comes from a request, so a request
+// The files of the job folder that the page may load: only those that deck.json, voice.json or
+// takes.json name, each under an address made from a hash. No path ever comes from a request, so a request
 // cannot ask for another file.
 import { createHash } from 'node:crypto';
 import { open } from 'node:fs/promises';
@@ -9,6 +9,7 @@ import { pipeline } from 'node:stream/promises';
 import { demuxerForClip } from '../../packages/render/src/ffmpeg/audio-steps.ts';
 import { isSafeRelativePath } from '../../packages/render/src/compile-manifest.ts';
 import { resolveJobFile } from '../media-executor/src/job-files.ts';
+import { MAX_CAMERA_FILE_BYTES } from '../media-executor/src/voice/presenter-file.ts';
 import { MAX_CLIP_BYTES } from '../media-executor/src/voice/voice-file.ts';
 
 const FILE_ADDRESS = /^\/files\/([0-9a-f]{64})$/;
@@ -28,6 +29,8 @@ export interface JobFileList {
   addPicture(relativePath: string, contentHash: string): string;
   // Null when the path is unsafe or is not an audio file.
   addClip(relativePath: string, contentHash: string): string | null;
+  // The picture of a camera take. Null when the path is unsafe or is not an .mp4 file.
+  addCameraVideo(relativePath: string, contentHash: string): string | null;
   // False when the address is not one of these files.
   send(request: IncomingMessage, response: ServerResponse, address: string): Promise<boolean>;
 }
@@ -49,6 +52,12 @@ export function createJobFileList(realJobFolder: string): JobFileList {
         return null;
       }
       return add({ relativePath, contentType: AUDIO_TYPES[format], maxBytes: MAX_CLIP_BYTES }, contentHash);
+    },
+    addCameraVideo: (relativePath, contentHash) => {
+      if (!relativePath.endsWith('.mp4') || !isSafeRelativePath(relativePath)) {
+        return null;
+      }
+      return add({ relativePath, contentType: 'video/mp4', maxBytes: MAX_CAMERA_FILE_BYTES }, contentHash);
     },
     send: async (request, response, address) => {
       const key = FILE_ADDRESS.exec(address)?.[1];

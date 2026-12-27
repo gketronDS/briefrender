@@ -69,6 +69,8 @@ export interface TakeView {
   forTheseWords: boolean;
   // 'recorded' on the page, or 'added': a file the person had put in the voice folder.
   origin: 'recorded' | 'added';
+  // The picture of a camera recording, without sound. Null for a take of sound alone.
+  video: { url: string; width: number; height: number } | null;
 }
 
 export interface SceneCheckView {

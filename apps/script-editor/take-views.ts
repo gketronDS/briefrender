@@ -46,6 +46,16 @@ export async function readPlanTakes(realJobFolder: string, files: JobFileList): 
     return isThere ? files.addClip(take.file, take.sha256) : null;
   }
 
+  async function videoOf(take: Take): Promise<TakeView['video']> {
+    if (take.video === undefined) {
+      return null;
+    }
+    const { file, sha256, width_px: width, height_px: height } = take.video;
+    const isThere = typeof (await resolveJobFile(realJobFolder, file)) !== 'string';
+    const url = isThere ? files.addCameraVideo(file, sha256) : null;
+    return url === null ? null : { url, width, height };
+  }
+
   async function takesOf(scene: Scene, entry: VoiceEntry | undefined, isChecked: boolean): Promise<TakeView[]> {
     const newestFirst = takes.filter((take) => take.scene_id === scene.id).sort((one, other) => other.number - one.number);
     if (newestFirst.length === 0) {
@@ -61,7 +71,7 @@ export async function readPlanTakes(realJobFolder: string, files: JobFileList): 
       }
       // Two takes can hold the same sound; only one of them is shown as used.
       const inUse = take.sha256 === usedSha256 && !views.some((view) => view.inUse);
-      views.push({ number: take.number, url, seconds: take.duration_ms / 1000, inUse, forTheseWords: take.narration_sha256 === words, origin: take.origin });
+      views.push({ number: take.number, url, seconds: take.duration_ms / 1000, inUse, forTheseWords: take.narration_sha256 === words, origin: take.origin, video: await videoOf(take) });
     }
     return views;
   }

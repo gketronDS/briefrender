@@ -11,10 +11,12 @@ import type { VoiceTools } from '../cli/src/voice-command.ts';
 import { withVoiceLock } from '../cli/src/voice-lock.ts';
 import { chooseTake, clearRecording } from '../media-executor/src/voice/choose-take.ts';
 import type { TakeProblem, TakeWork } from '../media-executor/src/voice/choose-take.ts';
+import { convertCameraPicture } from '../media-executor/src/voice/camera-conversion.ts';
 import { canNameFiles } from '../media-executor/src/voice/produce-voice.ts';
 import { convertRecording } from '../media-executor/src/voice/take-conversion.ts';
 import type { RecordingDemuxer } from '../media-executor/src/voice/take-conversion.ts';
 import { addTakes, readTakes } from '../media-executor/src/voice/takes.ts';
+import type { NewTake } from '../media-executor/src/voice/takes.ts';
 import { hasNarration, MAX_CLIP_BYTES, narrationSha256 } from '../media-executor/src/voice/voice-file.ts';
 import { fingerprint, readRequest, readShownPlan, refusal } from './plan-actions.ts';
 import { mediaTypeOf, saveBody } from './request-guard.ts';
@@ -79,13 +81,21 @@ function cannotWrite(error: unknown): Refusal {
 // ── Saving a recording ───────────────────────────────────────────────────────
 
 // The reader is chosen by the type that request-guard.ts let through, never guessed.
-const DEMUXERS: ReadonlyMap<string, RecordingDemuxer> = new Map([
-  ['audio/webm', 'matroska'],
-  ['audio/ogg', 'ogg'],
-  ['audio/mp4', 'mov'],
+const FORMATS: ReadonlyMap<string, { demuxer: RecordingDemuxer; hasPicture: boolean }> = new Map([
+  ['audio/webm', { demuxer: 'matroska', hasPicture: false }],
+  ['audio/ogg', { demuxer: 'ogg', hasPicture: false }],
+  ['audio/mp4', { demuxer: 'mov', hasPicture: false }],
+  ['video/webm', { demuxer: 'matroska', hasPicture: true }],
+  ['video/mp4', { demuxer: 'mov', hasPicture: true }],
 ]);
 
+// 120 seconds at 20 Mb/s, several times what a browser writes for a camera.
+const MAX_CAMERA_UPLOAD_BYTES = 300_000_000;
+
 const DAMAGE_NOTE = 'Part of the recording could not be read, so some sound may be missing. Listen to the take to its end.';
+
+const PICTURE_DAMAGE_NOTE = 'Part of the picture could not be read. Look at the take to its end.';
+const NO_PICTURE_NOTE = 'No picture in the recording could be used, so only its sound was saved.';
 
 export type SavedTake = { take: number; notes: string[] };
 
@@ -98,27 +108,46 @@ async function receiveTake(context: TakeContext, request: IncomingMessage, scene
     return refused(takesRead.problem);
   }
   const uploadPath = join(workFolder, 'upload');
-  const received = await saveBody(request, uploadPath, MAX_CLIP_BYTES, { signal: context.ending });
+  const format = FORMATS.get(mediaTypeOf(request));
+  const maxBytes = format?.hasPicture === true ? MAX_CAMERA_UPLOAD_BYTES : MAX_CLIP_BYTES;
+  const received = await saveBody(request, uploadPath, maxBytes, { signal: context.ending });
   if ('status' in received) {
     return received;
   }
-  const demuxer = DEMUXERS.get(mediaTypeOf(request));
-  if (received.size === 0 || demuxer === undefined) {
+  if (received.size === 0 || format === undefined) {
     return refused('The recording is empty, so nothing was saved.');
   }
+  const { demuxer, hasPicture } = format;
   const wavPath = join(workFolder, 'take.wav');
   const programs = { ffmpeg: context.tools?.ffmpeg ?? 'ffmpeg', ffprobe: context.tools?.ffprobe ?? 'ffprobe' };
-  const converted = await convertRecording(scene.id, uploadPath, demuxer, wavPath, programs);
+  const converted = await convertRecording(scene.id, uploadPath, demuxer, wavPath, programs, { hasPicture });
   if ('problem' in converted) {
     return refused(converted.problem);
   }
-  const newTake = { sceneId: scene.id, sourcePath: wavPath, extension: '.wav', durationMs: converted.durationMs, narrationSha256: words, origin: 'recorded', maybeDamaged: converted.mayBeDamaged } as const;
+  const notes = converted.mayBeDamaged ? [DAMAGE_NOTE] : [];
+  let video: NewTake['video'];
+  if (hasPicture) {
+    // Made before anything is kept, so that sound and picture are kept together.
+    const mp4Path = join(workFolder, 'take.mp4');
+    const picture = await convertCameraPicture(uploadPath, demuxer, mp4Path, converted.durationMs, programs);
+    if ('problem' in picture) {
+      return refused(picture.problem);
+    }
+    if ('noPicture' in picture) {
+      notes.push(NO_PICTURE_NOTE);
+    } else {
+      const { widthPx, heightPx, pictureCount } = picture;
+      video = { sourcePath: mp4Path, widthPx, heightPx, pictureCount };
+      notes.push(...(picture.mayBeDamaged ? [PICTURE_DAMAGE_NOTE] : []));
+    }
+  }
+  const newTake = { sceneId: scene.id, sourcePath: wavPath, extension: '.wav', durationMs: converted.durationMs, narrationSha256: words, origin: 'recorded', maybeDamaged: converted.mayBeDamaged, video } as const;
   const saved = await addTakes(context.folder, [newTake]);
   if ('problem' in saved) {
     return refused(saved.problem);
   }
   const [take] = saved.added;
-  return { take: take?.number ?? 0, notes: converted.mayBeDamaged ? [DAMAGE_NOTE] : [] };
+  return { take: take?.number ?? 0, notes };
 }
 
 // Keeps the request's body as a new take. It never changes which audio a scene uses.
