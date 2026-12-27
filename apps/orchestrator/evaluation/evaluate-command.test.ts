@@ -4,7 +4,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { findUnsafeCharacter, UNSAFE_TEXT } from '../../../packages/contracts/src/testing/unsafe-characters.ts';
+import { flushTracing } from '../gateway/langfuse-setup.ts';
 import type { TrackingChoice } from '../gateway/langfuse-setup.ts';
+import { MemoryTraceExporter } from '../gateway/testing/memory-trace-exporter.ts';
 import { runEvaluateCommand } from './evaluate-command.ts';
 import type { EvaluationEnvironment } from './evaluate-command.ts';
 import { startFakeLangfuse } from './testing/fake-langfuse.ts';
@@ -122,6 +124,60 @@ for (const [name, env, expected, trackingChoice = TRACKING_ON] of pushRefusals) 
     assert.equal(exitCode, 1);
     assert.match(stderr, expected);
     assert.doesNotMatch(stderr, /made-up/);
+  });
+}
+
+// ── Tracing of --stand-in ────────────────────────────────────────────────────
+
+test('--stand-in with tracking set up is traced, and says where and that text is recorded', async () => {
+  const anonymised = sampleCase('b');
+  anonymised.provenance.kind = 'anonymised';
+  const folder = await writeDataset(join(scratch, 'mixed'), sampleManifest(['a', 'b']), { a: sampleCase('a'), b: anonymised });
+  const traceExporter = new MemoryTraceExporter();
+  const { exitCode, stdout, stderr, resultsFolder } = await evaluate([folder, '--stand-in'], { env: KEYS, traceExporter });
+  assert.equal(await flushTracing(), null);
+
+  assert.equal(exitCode, 0, stderr);
+  const [startLine, textLine] = stdout.split('\n');
+  const sessionId = /^Tracing this evaluation to http:\/\/localhost:3000 \(environment "evaluation", session ([0-9a-f-]{36})\)\. To turn tracking off, run: /.exec(startLine!)?.[1];
+  assert.ok(sessionId !== undefined, startLine);
+  assert.equal(
+    textLine,
+    'The full prompts and replies of 1 of 2 case(s) are recorded at http://localhost:3000, because these cases are made up or public. No text of the other cases is recorded.',
+  );
+  const spans = traceExporter.getFinishedSpans();
+  assert.equal(spans.filter((span) => span.name === 'briefrender.evaluation_case').length, 2);
+  assert.ok(spans.every((span) => span.attributes['session.id'] === sessionId));
+  assert.equal((await readdir(resultsFolder)).length, 1);
+});
+
+for (const [name, env, trackingChoice] of [
+  ['turned off', KEYS, { kind: 'off' }],
+  ['not set up', {}, TRACKING_ON],
+  ['not set up, and there is no home folder', {}, { kind: 'no-home', message: 'No home.' }],
+] as [string, Record<string, string>, TrackingChoice][]) {
+  test(`--stand-in with tracking ${name} runs as before and says nothing about it`, async () => {
+    const traceExporter = new MemoryTraceExporter();
+    const langSmith = { LANGSMITH_TRACING: 'true' };
+    const { exitCode, stdout } = await evaluate([datasetFolder, '--stand-in'], { env: { ...env, ...langSmith }, trackingChoice, traceExporter });
+    assert.equal(await flushTracing(), null);
+    assert.equal(exitCode, 0);
+    assert.doesNotMatch(stdout, /trac(e|ing)|track/i);
+    assert.equal(traceExporter.getFinishedSpans().length, 0);
+  });
+}
+
+for (const [name, env, trackingChoice, expected] of [
+  ['the choice cannot be read', KEYS, { kind: 'unreadable', message: 'Cannot tell: damaged.' }, /^Cannot tell: damaged\. Nothing was run\.\n$/],
+  ['the address is the cloud', { ...KEYS, LANGFUSE_BASE_URL: 'https://cloud.langfuse.com' }, TRACKING_ON, /cloud.*Nothing was run\.\n$/],
+  ['LangSmith would listen too', { ...KEYS, LANGSMITH_TRACING: 'true' }, TRACKING_ON, /^LangSmith tracing is turned on \(LANGSMITH_TRACING\).*Nothing was run\.\n$/],
+] as [string, Record<string, string>, TrackingChoice, RegExp][]) {
+  test(`--stand-in is refused when ${name}`, async () => {
+    const { exitCode, stdout, stderr, resultsFolder } = await evaluate([datasetFolder, '--stand-in'], { env, trackingChoice });
+    assert.equal(exitCode, 1);
+    assert.equal(stdout, '');
+    assert.match(stderr, expected);
+    await assert.rejects(readdir(resultsFolder), { code: 'ENOENT' });
   });
 }
 

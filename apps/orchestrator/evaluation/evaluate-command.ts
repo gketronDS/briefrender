@@ -1,14 +1,18 @@
 // The `evaluate` command: run a dataset of planning cases for free, preview what a real run
 // would cost, or copy the cases to the owner's own Langfuse. It has no way to spend money.
+import { randomUUID } from 'node:crypto';
 import { mkdir, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
+import type { SpanExporter } from '@opentelemetry/sdk-trace-node';
 import { LONG_TEXT, printableLine, printableSentence, quoted } from '../../../packages/contracts/src/printable-text.ts';
 import { fileErrorCode } from '../../media-executor/src/brief-deck/safe-file.ts';
 import { writeFileAtomically } from '../../media-executor/src/job-files.ts';
+import { tracingVariablesSet } from '../director/director-graph.ts';
 import { createFreeStandInGateway } from '../director/free-stand-in.ts';
-import { readTracingSettings } from '../gateway/langfuse-setup.ts';
-import type { TrackingChoice } from '../gateway/langfuse-setup.ts';
+import type { EvaluationTracing } from '../gateway/langfuse-run.ts';
+import { OPT_OUT_HINT, readTracingSettings, startEvaluationTracing } from '../gateway/langfuse-setup.ts';
+import type { TracingDecision, TrackingChoice } from '../gateway/langfuse-setup.ts';
 import { MACHINERY_CHECKS } from './checks.ts';
 import { loadDataset } from './load-dataset.ts';
 import type { Dataset } from './load-dataset.ts';
@@ -17,6 +21,7 @@ import { pushDataset } from './push-dataset.ts';
 import { resultLines, resultsJson } from './results.ts';
 import { runDataset } from './run-dataset.ts';
 import type { CaseRun } from './run-dataset.ts';
+import { permissionToRecordText } from './text-permission.ts';
 
 export interface EvaluationIo {
   stdout: { write(text: string): unknown };
@@ -32,6 +37,9 @@ export interface EvaluationEnvironment {
   fetch: typeof fetch;
   resultsFolder: string;
   now: () => Date;
+  // Where a traced run's spans go instead of the server in the settings. Only tests set it. The
+  // caller sends the spans with flushTracing().
+  traceExporter?: SpanExporter;
 }
 
 const USAGE_LINE = 'Usage: npm run evaluate -- <dataset name or folder> (--stand-in | --preview | --push)';
@@ -120,8 +128,15 @@ function printLines(stream: EvaluationIo['stdout'], lines: string[]): void {
 
 async function runStandIn(dataset: Dataset, io: EvaluationIo, environment: EvaluationEnvironment): Promise<number> {
   const startedAt = environment.now();
+  const decision = readTracingSettings(environment.env, environment.trackingChoice);
+  const refusal = tracingRefusal(decision, environment.env);
+  if (refusal !== null) {
+    io.stderr.write(`${refusal} Nothing was run.\n`);
+    return EXIT_FAILED;
+  }
+  const tracing = await startTracedEvaluation(dataset, decision, io, environment.traceExporter);
   const gateway = createFreeStandInGateway();
-  const runs = await runDataset(dataset, gateway);
+  const runs = await runDataset(dataset, gateway, tracing);
   printLines(io.stdout, resultLines(gateway.name, runs));
 
   // The time in the name, so that no run replaces the results of an earlier one.
@@ -140,6 +155,50 @@ async function runStandIn(dataset: Dataset, io: EvaluationIo, environment: Evalu
   }
   io.stdout.write(`Wrote ${printableLine(path, LONG_TEXT)}\n`);
   return runs.every(machineryWorked) ? EXIT_OK : EXIT_FAILED;
+}
+
+// The sentence that stops a run which would be traced in a way nobody asked for, or null.
+function tracingRefusal(decision: TracingDecision, env: EvaluationEnvironment['env']): string | null {
+  if (decision.kind === 'refused') {
+    return decision.refusal.message;
+  }
+  // A traced case runs in LangGraph, which would send its own trace to LangSmith as well.
+  const langSmithVariable = tracingVariablesSet(env)[0];
+  if (decision.kind === 'on' && langSmithVariable !== undefined) {
+    return `LangSmith tracing is turned on (${langSmithVariable}), which would send the cases to LangSmith. Unset it and run again.`;
+  }
+  return null;
+}
+
+// Starts tracing and says where the trace goes. Null, and not a word, when tracking is turned
+// off or not set up: the results file holds everything then as well.
+async function startTracedEvaluation(
+  dataset: Dataset,
+  decision: TracingDecision,
+  io: EvaluationIo,
+  exporter?: SpanExporter,
+): Promise<EvaluationTracing | null> {
+  if (decision.kind !== 'on') {
+    return null;
+  }
+  const sessionId = randomUUID();
+  const tracing = await startEvaluationTracing(decision, sessionId, exporter);
+  const address = printableLine(decision.settings.baseUrl, LONG_TEXT);
+  printLines(io.stdout, [
+    `Tracing this evaluation to ${address} (environment "evaluation", session ${sessionId}). ${OPT_OUT_HINT}`,
+    recordedTextLine(dataset, address),
+  ]);
+  return tracing;
+}
+
+function recordedTextLine(dataset: Dataset, address: string): string {
+  const caseCount = dataset.cases.length;
+  const recordedCount = dataset.cases.filter((item) => permissionToRecordText(item) !== null).length;
+  if (recordedCount === 0) {
+    return 'No prompt or reply text is recorded, because no case is made up or public.';
+  }
+  const others = recordedCount === caseCount ? '' : ' No text of the other cases is recorded.';
+  return `The full prompts and replies of ${recordedCount} of ${caseCount} case(s) are recorded at ${address}, because these cases are made up or public.${others}`;
 }
 
 // Failed content checks are expected of the stand-in, so they do not fail the command. A case
