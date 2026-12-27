@@ -60,8 +60,14 @@ export async function applyEdit(
   if (expected.planText === null) {
     return refused({ code: 'edit_refused', message: 'This version has no plan yet, so there is nothing to edit.' });
   }
-  const deck = parseDeck(JSON.parse(expected.deckText));
-  const plan = parseVideoPlan(JSON.parse(expected.planText));
+  const deck = parseIfItFits(parseDeck, expected.deckText);
+  if (deck === null) {
+    return refused(savedInAnotherForm('deck'));
+  }
+  const plan = parseIfItFits(parseVideoPlan, expected.planText);
+  if (plan === null) {
+    return refused(savedInAnotherForm('plan'));
+  }
   const result = await editPlan(plan, deck, edits, { reassemble });
   if (result.status === 'refused') {
     return refused(editRefused(result.issues.map((issue) => issue.message)));
@@ -72,6 +78,22 @@ export async function applyEdit(
     return next;
   }
   return commitNextVersion(services, request, { projectId, expected, prepared: next.prepared, reason: 'edited', editRequest: editRequest.text });
+}
+
+// The saved text fitted the contract on the day it was saved. The contract may be stricter now.
+function parseIfItFits<Document>(parse: (json: unknown) => Document, savedText: string): Document | null {
+  try {
+    return parse(JSON.parse(savedText));
+  } catch {
+    return null;
+  }
+}
+
+function savedInAnotherForm(name: 'deck' | 'plan'): ProjectRefusal {
+  return {
+    code: 'edit_refused',
+    message: `The saved ${name} does not have the form that this Briefrender expects, so it cannot be edited. Save a new ${name} to go on.`,
+  };
 }
 
 function refused(refusal: ProjectRefusal): { status: 'refused'; refusal: ProjectRefusal } {

@@ -4,14 +4,17 @@ import { after, before, beforeEach, test } from 'node:test';
 import type { MutationOutcome } from '../src/db/run-mutation.ts';
 import { LOCAL_PRINCIPAL } from '../src/ports.ts';
 import type { Principal } from '../src/ports.ts';
+import { applyEdit } from '../src/projects/apply-edit.ts';
 import { createProject } from '../src/projects/create-project.ts';
+import { documentText, sha256Hex } from '../src/projects/document-text.ts';
+import { insertVersion } from '../src/projects/insert-version.ts';
 import { openProject } from '../src/projects/open-project.ts';
 import type { PreparedVersion } from '../src/projects/prepare-version.ts';
 import type { ProjectServices } from '../src/projects/project-services.ts';
 import type { ProjectRefusal } from '../src/projects/refusals.ts';
 import { saveVersion } from '../src/projects/save-version.ts';
 import type { VersionRef } from '../src/projects/version-ref.ts';
-import { sampleScene } from '../src/testing/sample-documents.ts';
+import { samplePlan, sampleScene } from '../src/testing/sample-documents.ts';
 import { countRows } from '../src/testing/saved-rows.ts';
 import { createSampleProject, sampleVersion, writeLocalFile } from '../src/testing/sample-project.ts';
 import type { SampleProject } from '../src/testing/sample-project.ts';
@@ -104,6 +107,34 @@ test('a repeat is not stale, even after version 3, and even when its files are g
   committed(await save(second, withOutline('Third')));
   const gone = { ...withNewDeck, files: withNewDeck.files.map((file) => ({ ...file, sourcePath: 'gone' })) };
   assert.deepEqual(committed(await save(first, gone), true), second);
+});
+
+// As if an earlier Briefrender, with a wider contract, had saved this plan as the next version.
+async function saveEarlierPlan(from: VersionRef, planJson: unknown): Promise<VersionRef> {
+  const { deckSha256 } = sampleVersion(sample.picture);
+  const planText = documentText(planJson);
+  const version = { projectId: from.projectId, versionNumber: from.versionNumber + 1, versionId: randomUUID() };
+  await testDatabase.database.write(async (sql) => {
+    await insertVersion(sql, LOCAL_PRINCIPAL, {
+      projectId: version.projectId, number: version.versionNumber, id: version.versionId, reason: 'saved', deckSha256,
+      planSha256: sha256Hex(planText), planRevision: 0, planText, editRequest: null, changedPaths: ['/plan'], createdAt: new Date(),
+    });
+    await sql.query('UPDATE projects SET head_version = $1 WHERE id = $2', [version.versionNumber, version.projectId]);
+  });
+  return version;
+}
+
+test('a project whose saved plan no longer fits the contract can be saved, and cannot be edited', async () => {
+  const second = await saveEarlierPlan(first, samplePlan({ total_duration: '12' }));
+  const input = { projectId: second.projectId, expectedVersionId: second.versionId, edits: {}, reassemble: false };
+  const neverEdit = async () => { throw new Error('the edit was worked out'); };
+  assert.deepEqual(refusalOf(await applyEdit(sample.services, LOCAL_PRINCIPAL, neverEdit, input)), {
+    code: 'edit_refused',
+    message: 'The saved plan does not have the form that this Briefrender expects, so it cannot be edited. Save a new plan to go on.',
+  });
+  const third = committed(await save(second, withOutline('Third')));
+  const refusal = refusalOf(await save(second, withOutline('Late')));
+  assert.deepEqual([third.versionNumber, refusal.changedPaths], [3, ['/outline', '/total_duration']]);
 });
 
 test('a version of another project or another history is refused', async () => {
