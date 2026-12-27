@@ -1,6 +1,7 @@
 // The script editor page. The server holds nothing about the page: what is on disk comes from
 // /api/script, and what is typed lives in the text boxes until Save has succeeded.
 import type { Refusal, ScriptView, ViewReply } from '../script-types.ts';
+import { makeLeftoverText } from './leftover-text.ts';
 import { findElement, makeElement, showLines } from './make-element.ts';
 import { makeSceneBlock } from './scene-block.ts';
 import type { SceneBlock } from './scene-block.ts';
@@ -15,7 +16,8 @@ const messages = findElement('messages', HTMLElement);
 const notes = findElement('notes', HTMLElement);
 const checkResult = findElement('check-result', HTMLElement);
 const sceneList = findElement('scenes', HTMLElement);
-const leftovers = findElement('leftovers', HTMLElement);
+const conflict = findElement('conflict', HTMLElement);
+const leftoverText = makeLeftoverText(showButtons);
 
 // The plan this page was loaded with or last saved. Its revision and fingerprint go back with a
 // save, so a plan that someone else changed is never written over unseen.
@@ -29,6 +31,17 @@ function unsavedBlocks(): SceneBlock[] {
   return blocks.filter((block) => block.hasUnsavedText());
 }
 
+// Why the plan on disk does not hold everything on the page, or null when it does.
+function unsavedProblem(): string | null {
+  if (unsavedBlocks().length > 0) {
+    return 'There is text that is not saved. The check and the voice use the saved words, so save first.';
+  }
+  if (leftoverText.count() > 0) {
+    return 'There is unsaved text for a scene that is gone. Copy it, then remove it, at the top of the page.';
+  }
+  return null;
+}
+
 function showButtons(): void {
   const unsavedCount = unsavedBlocks().length;
   saveButton.textContent = unsavedCount === 0 ? 'Save' : `Save ${unsavedCount} ${unsavedCount === 1 ? 'scene' : 'scenes'}`;
@@ -37,42 +50,29 @@ function showButtons(): void {
   buttons.forEach((button) => (button.disabled = isWorking || currentView === null));
   saveButton.disabled ||= unsavedCount === 0;
   voiceButton.disabled = currentView === null;
+  voicePanel.showApproveButton();
 }
 
 function hideMessages(): void {
   messages.hidden = true;
 }
 
-function showMessages(heading: string, lines: string[], extra: HTMLElement[] = []): void {
+function showMessages(heading: string, lines: string[]): void {
   const list = makeElement('ul');
   showLines(list, lines);
-  messages.replaceChildren(makeElement('h2', '', heading), list, ...extra);
+  messages.replaceChildren(makeElement('h2', '', heading), list);
   messages.hidden = false;
   messages.scrollIntoView({ block: 'nearest' });
 }
 
+// The conflict stays on the page until the current plan was loaded: it holds the only way on.
 function showRefusal(refusal: Refusal): void {
   if (refusal.reason !== 'conflict') {
     showMessages('This did not work', refusal.messages);
     return;
   }
-  const reloadButton = makeElement('button', '', 'Load the current plan and keep my text');
-  reloadButton.type = 'button';
-  reloadButton.addEventListener('click', () => void loadCurrentPlan());
-  const explanation = makeElement('p', '', 'Your text is still here. Load the current plan to compare, then save again.');
-  showMessages('plan.json was changed by someone or something else', refusal.messages, [explanation, reloadButton]);
-}
-
-// Text typed for scenes that the plan no longer has is shown apart, so that it is not lost.
-function keepLeftoverText(lost: SceneBlock[]): void {
-  for (const block of lost) {
-    const box = makeElement('textarea');
-    box.readOnly = true;
-    box.value = block.typedText();
-    box.setAttribute('aria-label', 'Unsaved text of a scene that is gone');
-    findElement('leftover-list', HTMLElement).append(box);
-  }
-  leftovers.hidden = leftovers.hidden && lost.length === 0;
+  conflict.hidden = false;
+  conflict.scrollIntoView({ block: 'nearest' });
 }
 
 function showScenes(view: ScriptView): void {
@@ -94,11 +94,24 @@ function showScenes(view: ScriptView): void {
   });
   sceneList.replaceChildren(...blocks.map((block) => block.root));
   const newIds = new Set(view.scenes.map((scene) => scene.id));
-  keepLeftoverText(unsaved.filter((block) => !newIds.has(block.id)));
+  for (const lost of unsaved.filter((block) => !newIds.has(block.id) && block.typedText() !== '')) {
+    leftoverText.add(`the earlier ${lost.name.toLowerCase()}`, lost.typedText());
+  }
+}
+
+// The words that are other than on the page now, though nobody here changed them.
+function wordsChangedElsewhere(before: ScriptView, now: ScriptView): string[] {
+  if (before.fingerprint === now.fingerprint) {
+    return [];
+  }
+  const earlierWords = new Map(before.scenes.map((scene) => [scene.id, scene.narration]));
+  const changedNumbers = now.scenes.flatMap((scene, index) => (earlierWords.get(scene.id) === scene.narration ? [] : [index + 1]));
+  return changedNumbers.length === 0 ? ['The words are the same.'] : changedNumbers.map((number) => `Scene ${number} has other words now.`);
 }
 
 function showView(view: ScriptView): void {
   currentView = view;
+  conflict.hidden = true;
   findElement('folder-name', HTMLElement).textContent = view.folderName;
   document.title = `${view.folderName} – script editor`;
   showScenes(view);
@@ -113,12 +126,13 @@ function lengthSentence(view: ScriptView): string {
 
 // ── Work, one piece at a time ────────────────────────────────────────────────
 
-// `work` gives a sentence for the status line, or the refusal to show.
-async function work(doing: string, task: () => Promise<string | Refusal>): Promise<void> {
+// `task` gives a sentence for the status line, or a refusal, which `showProblem` puts on the page.
+async function work(doing: string, task: () => Promise<string | Refusal>, showProblem = showRefusal): Promise<void> {
   if (isWorking) {
     return;
   }
   const focused = document.activeElement;
+  const leftoversBefore = leftoverText.count();
   isWorking = true;
   status.textContent = doing;
   hideMessages();
@@ -132,16 +146,32 @@ async function work(doing: string, task: () => Promise<string | Refusal>): Promi
   }
   isWorking = false;
   showButtons();
-  // A button that is turned off loses the focus, which would send a keyboard user to the top.
-  if (document.activeElement === document.body && focused instanceof HTMLElement) {
-    focused.focus();
-  }
+  returnFocus(focused);
   if (typeof outcome === 'string') {
     status.textContent = outcome;
+  } else {
+    status.textContent = 'This did not work; see the message.';
+    showProblem(outcome);
+  }
+  if (leftoverText.count() > leftoversBefore) {
+    status.textContent += ' Some of your text is for a scene that is gone: it is at the top of the page.';
+    findElement('leftovers', HTMLElement).scrollIntoView({ block: 'nearest' });
+  }
+}
+
+// A button that is turned off or hidden loses the focus, which would send a keyboard user to the
+// top. Save stays off after a save, so the focus then goes to the line that says how it went.
+function returnFocus(focused: Element | null): void {
+  const active = document.activeElement;
+  const wasMovedOnPurpose = active !== document.body && active !== focused;
+  if (wasMovedOnPurpose || !(focused instanceof HTMLElement) || focused === document.body) {
     return;
   }
-  status.textContent = 'This did not work; see the message.';
-  showRefusal(outcome);
+  focused.focus({ preventScroll: true });
+  const cannotHoldFocus = document.activeElement !== focused || (focused instanceof HTMLButtonElement && focused.disabled);
+  if (cannotHoldFocus) {
+    status.focus({ preventScroll: true });
+  }
 }
 
 function showReply(reply: ViewReply, sentence: (view: ScriptView) => string): string | Refusal {
@@ -179,32 +209,33 @@ async function save(): Promise<void> {
   });
 }
 
-// The check and the voice read plan.json, so unsaved words would silently be left out.
-function savedPlan(): string | null {
-  if (unsavedBlocks().length > 0) {
-    showMessages('Save first', ['There is text that is not saved. The check and the voice use the saved words.']);
-    return null;
-  }
-  return currentView?.fingerprint ?? null;
-}
-
 async function check(): Promise<void> {
-  const fingerprint = savedPlan();
-  if (fingerprint === null) {
+  const problem = unsavedProblem();
+  if (problem !== null) {
+    showMessages('Nothing was checked', [problem]);
     return;
   }
+  const fingerprint = currentView?.fingerprint ?? '';
   await work('Checking…', async () => showReply(await checkScenes({ base_fingerprint: fingerprint }), () => 'Checked. Read what was compared and what was not.'));
 }
 
 const voicePanel = makeVoicePanel({
   work,
-  savedPlan,
+  unsavedProblem,
+  fingerprint: () => currentView?.fingerprint ?? '',
+  loadCurrentPlan,
+  showConflict: () => (conflict.hidden = false),
   reload: async () => {
+    const before = currentView;
     const reply = await readScript();
-    if (reply.ok) {
-      showView(reply.view);
-    } else {
+    if (!reply.ok) {
       showRefusal(reply);
+      return;
+    }
+    showView(reply.view);
+    const changes = before === null ? [] : wordsChangedElsewhere(before, reply.view);
+    if (changes.length > 0) {
+      showMessages('plan.json was changed by something else meanwhile', changes);
     }
   },
 });
@@ -212,9 +243,10 @@ const voicePanel = makeVoicePanel({
 saveButton.addEventListener('click', () => void save());
 checkButton.addEventListener('click', () => void check());
 voiceButton.addEventListener('click', () => voicePanel.goTo());
+findElement('load-plan', HTMLButtonElement).addEventListener('click', () => void loadCurrentPlan());
 
 window.addEventListener('beforeunload', (event) => {
-  if (unsavedBlocks().length > 0) {
+  if (unsavedProblem() !== null) {
     event.preventDefault();
   }
 });

@@ -11,7 +11,7 @@ import { DRAWING_FONT_FOLDER } from '../../packages/render/src/slide/drawing-fon
 import { measuredFaces } from '../../packages/render/src/slide/text-fit.ts';
 
 const PAGE_FOLDER = fileURLToPath(new URL('./page/', import.meta.url));
-const PAGE_SCRIPTS = ['main.ts', 'make-element.ts', 'scene-block.ts', 'server-calls.ts', 'slide-picture.ts', 'voice-panel.ts'];
+const PAGE_SCRIPTS = ['leftover-text.ts', 'main.ts', 'make-element.ts', 'scene-block.ts', 'server-calls.ts', 'slide-picture.ts', 'voice-panel.ts'];
 const TOKEN_PLACE = '{{token}}';
 
 export interface PageFile {

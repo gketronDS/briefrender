@@ -7,10 +7,15 @@ import { makeFreeVoice, previewVoice, readVoiceRun, sendVoice } from './server-c
 
 // What the panel needs of the rest of the page.
 export interface VoicePanelHost {
-  // Runs one piece of work with the page's buttons turned off, and shows a refusal.
-  work(doing: string, work: () => Promise<string | Refusal>): Promise<void>;
-  // The fingerprint of the plan on the page, or null (with a message) while there is unsaved text.
-  savedPlan(): string | null;
+  // Runs one piece of work with the page's buttons turned off.
+  work(doing: string, task: () => Promise<string | Refusal>, showProblem: (refusal: Refusal) => void): Promise<void>;
+  // Why the voice would not get everything on the page, or null when it would.
+  unsavedProblem(): string | null;
+  // Of the plan on the page.
+  fingerprint(): string;
+  // Shows, at the top of the page, that plan.json is another plan now.
+  showConflict(): void;
+  loadCurrentPlan(): Promise<void>;
   // Reads the script again, because the audio changed.
   reload(): Promise<void>;
 }
@@ -20,11 +25,21 @@ export interface VoicePanel {
   // For a page that was opened or reloaded while a run was going on.
   followRun(): Promise<void>;
   goTo(): void;
+  // Turns the button that spends money on or off. Called whenever anything on the page changed.
+  showApproveButton(): void;
 }
 
 type PaidPreview = Extract<VoicePreviewReply, { kind: 'preview' }>;
 
 const POLL_EVERY_MS = 1_000;
+
+// The button that spends money does nothing for this long after it appears or is turned on, and a
+// press meanwhile starts the time again. So the second tap of a double tap, or an impatient one, can
+// never send, wherever the button is.
+const HOLD_APPROVAL_MS = 1_500;
+
+// The rule of the voice command (ELEVENLABS_VOICE_ID); the server checks it again.
+const VOICE_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
 export function makeVoicePanel(host: VoicePanelHost): VoicePanel {
   const section = findElement('voice', HTMLElement);
@@ -35,6 +50,9 @@ export function makeVoicePanel(host: VoicePanelHost): VoicePanel {
   const model = findElement('voice-model', HTMLSelectElement);
   const approval = findElement('approval', HTMLElement);
   const approveButton = findElement('approve', HTMLButtonElement);
+  const approveNote = findElement('approve-note', HTMLElement);
+  const voiceIdProblem = findElement('voice-id-problem', HTMLElement);
+  const problemPart = findElement('voice-problem', HTMLElement);
   const runPart = findElement('voice-run', HTMLElement);
   const runHeading = findElement('voice-run-heading', HTMLElement);
   const runLines = findElement('voice-run-lines', HTMLElement);
@@ -43,6 +61,9 @@ export function makeVoicePanel(host: VoicePanelHost): VoicePanel {
   let isFilledIn = false;
   // What the approve button would send. Null whenever no current preview is on the page.
   let shownPreview: { voice: string; model: string; fingerprint: string; digest: string } | null = null;
+  // Set while the approve button is held back; see HOLD_APPROVAL_MS.
+  let holdTimer: number | undefined;
+  let wasUnsaved = false;
 
   function chosenDriver(): string {
     return section.querySelector<HTMLInputElement>('input[name="driver"]:checked')?.value ?? '';
@@ -53,6 +74,78 @@ export function makeVoicePanel(host: VoicePanelHost): VoicePanel {
     approval.hidden = true;
   }
 
+  // ── The button that spends money ───────────────────────────────────────────
+
+  function holdApproval(): void {
+    clearTimeout(holdTimer);
+    holdTimer = window.setTimeout(() => {
+      holdTimer = undefined;
+      showApproveButton();
+    }, HOLD_APPROVAL_MS);
+    showApproveButton();
+  }
+
+  // Why the button does nothing now, or null when it would send.
+  function whyApprovalIsOff(): string | null {
+    if (host.unsavedProblem() !== null) {
+      return 'The button is off, because the page has text that is not saved, and it would send the earlier words. Save first, then show the cost again.';
+    }
+    return holdTimer === undefined ? null : 'Read what will be sent. The button turns on in a moment.';
+  }
+
+  function showApproveButton(): void {
+    const isUnsaved = host.unsavedProblem() !== null;
+    const hasJustBeenSettled = wasUnsaved && !isUnsaved;
+    wasUnsaved = isUnsaved;
+    if (hasJustBeenSettled) {
+      // Calls this function again.
+      holdApproval();
+      return;
+    }
+    const reason = whyApprovalIsOff();
+    // Not `disabled`: a press must still be noticed, and main.ts sets `disabled` for all buttons.
+    approveButton.setAttribute('aria-disabled', String(reason !== null));
+    const note = hasKey ? (reason ?? 'This button sends the words, and ElevenLabs charges for them.') : '';
+    // Only when it changed, so that a screen reader does not say it again at each letter typed.
+    if (approveNote.textContent !== note) {
+      approveNote.textContent = note;
+    }
+  }
+
+  // ── Problems, shown where the person is looking ────────────────────────────
+
+  function showProblem(refusal: Refusal): void {
+    const isConflict = refusal.reason === 'conflict';
+    if (isConflict) {
+      host.showConflict();
+    }
+    showLines(findElement('voice-problem-lines', HTMLElement), refusal.messages);
+    findElement('voice-load-plan', HTMLButtonElement).hidden = !isConflict;
+    problemPart.hidden = false;
+    problemPart.scrollIntoView({ block: 'nearest' });
+  }
+
+  // True, with a message, when there is text that the voice would not get.
+  function isStoppedByUnsavedText(): boolean {
+    const problem = host.unsavedProblem();
+    if (problem !== null) {
+      showProblem({ ok: false, reason: 'refused', messages: [problem] });
+    }
+    return problem !== null;
+  }
+
+  function isVoiceIdUsable(): boolean {
+    const id = voiceId.value.trim();
+    const isUsable = VOICE_ID.test(id);
+    voiceIdProblem.textContent = id === '' ? 'Fill in a voice id first.' : 'A voice id has only letters, digits, hyphens and underscores.';
+    voiceIdProblem.hidden = isUsable;
+    voiceId.setAttribute('aria-invalid', String(!isUsable));
+    if (!isUsable) {
+      voiceId.focus();
+    }
+    return isUsable;
+  }
+
   function showPreview(preview: PaidPreview, choice: { voice: string; model: string; fingerprint: string }): void {
     shownPreview = { ...choice, digest: preview.digest };
     showLines(findElement('approval-lines', HTMLElement), preview.lines);
@@ -61,11 +154,10 @@ export function makeVoicePanel(host: VoicePanelHost): VoicePanel {
     const scenes = preview.sceneCount === 1 ? '1 scene' : `${preview.sceneCount} scenes`;
     approveButton.textContent = `Send ${scenes} to ElevenLabs for at most ${preview.maxCost}`;
     approval.hidden = false;
-    // After the page's buttons are turned on again; see `work` in main.ts.
-    setTimeout(() => {
-      findElement('approval-heading', HTMLElement).focus({ preventScroll: true });
-      approval.scrollIntoView({ block: 'nearest' });
-    });
+    holdApproval();
+    // The page is not scrolled: that could bring the approve button under a finger that is about to
+    // tap again. The focus moves, so that a keyboard or a screen reader goes on from here.
+    findElement('approval-heading', HTMLElement).focus({ preventScroll: true });
   }
 
   function showRun(text: string, lines: string[]): void {
@@ -75,7 +167,7 @@ export function makeVoicePanel(host: VoicePanelHost): VoicePanel {
   }
 
   // Asks until the run has ended. The run goes on without the page.
-  async function waitForRun(): Promise<string | Refusal> {
+  async function waitForRun(whenDone: string): Promise<string | Refusal> {
     showRun('Making the audio…', ['You can keep typing; you can save again when this has ended.']);
     while (true) {
       const run: VoiceRunView | Refusal = await readVoiceRun();
@@ -86,7 +178,7 @@ export function makeVoicePanel(host: VoicePanelHost): VoicePanel {
       if (run.state === 'finished') {
         showFinished(run);
         await host.reload();
-        return run.succeeded ? 'The audio is ready.' : 'The voice run did not finish. See what it says under “Remake voice”.';
+        return run.succeeded ? whenDone : 'The voice run did not finish. See what it says at the end of the page.';
       }
       if (run.state === 'none') {
         return 'No voice run is going on.';
@@ -97,14 +189,19 @@ export function makeVoicePanel(host: VoicePanelHost): VoicePanel {
 
   function showFinished(run: Extract<VoiceRunView, { state: 'finished' }>): void {
     showRun(run.succeeded ? 'The voice run is finished' : 'The voice run did not finish', run.lines);
+    // Only for a person who is still here, not for one who types in a scene meanwhile.
+    if (section.contains(document.activeElement)) {
+      runPart.scrollIntoView({ block: 'nearest' });
+    }
   }
 
   async function preview(): Promise<void> {
     dropPreview();
-    const fingerprint = host.savedPlan();
-    if (fingerprint === null) {
+    problemPart.hidden = true;
+    if (!isVoiceIdUsable() || isStoppedByUnsavedText()) {
       return;
     }
+    const fingerprint = host.fingerprint();
     const choice = { voice: voiceId.value.trim(), model: model.value, fingerprint };
     await host.work('Working out what would be sent…', async () => {
       const reply = await previewVoice({ base_fingerprint: fingerprint, voice: choice.voice, model: choice.model });
@@ -117,12 +214,15 @@ export function makeVoicePanel(host: VoicePanelHost): VoicePanel {
         return 'Every scene has its audio already.';
       }
       showPreview(reply, choice);
-      return 'The cost is shown. Nothing has been sent yet.';
-    });
+      return 'The cost is shown below “Show scenes and cost”. Nothing has been sent yet.';
+    }, showProblem);
   }
 
   async function approve(): Promise<void> {
     const approved = shownPreview;
+    if (whyApprovalIsOff() !== null) {
+      return;
+    }
     // Taken off the page before anything is sent: a second click finds nothing to approve.
     dropPreview();
     if (approved === null) {
@@ -132,26 +232,28 @@ export function makeVoicePanel(host: VoicePanelHost): VoicePanel {
     await host.work('Sending to ElevenLabs…', async () => {
       const { fingerprint, ...choice } = approved;
       const started = await sendVoice({ base_fingerprint: fingerprint, ...choice });
-      return started.ok ? waitForRun() : started;
-    });
+      return started.ok ? waitForRun('The audio is ready.') : started;
+    }, showProblem);
   }
 
   async function makeFree(): Promise<void> {
     const driver = chosenDriver();
-    const fingerprint = host.savedPlan();
-    if (fingerprint === null || (driver !== 'say' && driver !== 'silence')) {
+    problemPart.hidden = true;
+    if ((driver !== 'say' && driver !== 'silence') || isStoppedByUnsavedText()) {
       return;
     }
+    const fingerprint = host.fingerprint();
     await host.work('Making the audio…', async () => {
       const started = await makeFreeVoice({ base_fingerprint: fingerprint, driver });
-      return started.ok ? waitForRun() : started;
-    });
+      return started.ok ? waitForRun(driver === 'silence' ? 'The silent audio is ready. Nobody speaks in it.' : 'The audio is ready.') : started;
+    }, showProblem);
   }
 
   function showChosenDriver(): void {
     const isPaid = chosenDriver() === 'elevenlabs';
     paidForm.hidden = !isPaid;
     freePart.hidden = isPaid;
+    findElement('make-free', HTMLButtonElement).textContent = chosenDriver() === 'silence' ? 'Make silent audio' : 'Make audio with the voice of this Mac';
     dropPreview();
   }
 
@@ -162,7 +264,18 @@ export function makeVoicePanel(host: VoicePanelHost): VoicePanel {
     event.preventDefault();
     void preview();
   });
+  // From the first touch: a press that begins while the button is held back must not count when it ends.
+  approveButton.addEventListener('pointerdown', () => {
+    if (holdTimer !== undefined) {
+      holdApproval();
+    }
+  });
   approveButton.addEventListener('click', () => void approve());
+  voiceId.addEventListener('input', () => {
+    voiceIdProblem.hidden = true;
+    voiceId.removeAttribute('aria-invalid');
+  });
+  findElement('voice-load-plan', HTMLButtonElement).addEventListener('click', () => void host.loadCurrentPlan());
   findElement('cancel-approval', HTMLButtonElement).addEventListener('click', () => {
     dropPreview();
     findElement('preview', HTMLButtonElement).focus();
@@ -170,6 +283,11 @@ export function makeVoicePanel(host: VoicePanelHost): VoicePanel {
   findElement('make-free', HTMLButtonElement).addEventListener('click', () => void makeFree());
 
   function update(view: ScriptView): void {
+    // Whatever went wrong was said about the plan or the audio as they were.
+    problemPart.hidden = true;
+    const hasAudio = view.scenes.some((scene) => scene.audio.state !== 'none' && scene.audio.state !== 'no_words');
+    heading.textContent = hasAudio ? 'Remake voice' : 'Make voice';
+    findElement('go-to-voice', HTMLButtonElement).textContent = `${heading.textContent} ↓`;
     if (shownPreview !== null && shownPreview.fingerprint !== view.fingerprint) {
       dropPreview();
     }
@@ -202,7 +320,7 @@ export function makeVoicePanel(host: VoicePanelHost): VoicePanel {
       showFinished(run);
       return;
     }
-    await host.work('Making the audio…', waitForRun);
+    await host.work('Making the audio…', () => waitForRun('The audio is ready.'), showProblem);
   }
 
   function goTo(): void {
@@ -210,5 +328,5 @@ export function makeVoicePanel(host: VoicePanelHost): VoicePanel {
     heading.focus({ preventScroll: true });
   }
 
-  return { update, followRun, goTo };
+  return { update, followRun, goTo, showApproveButton };
 }
