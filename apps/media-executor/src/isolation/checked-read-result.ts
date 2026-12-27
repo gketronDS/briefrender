@@ -57,6 +57,11 @@ function readDeck(deckBytes: Uint8Array): Deck {
   if (isNestedTooDeeply(json)) {
     throw new Error('deck.json is nested too deeply');
   }
+  // Only a deck made from a brief has a brand, and no reader makes one. parseDeck joins the texts
+  // of such a deck's slides, which a small hostile deck could make larger than the memory.
+  if (typeof json === 'object' && json !== null && 'brand' in json) {
+    throw new Error('the deck has a brand');
+  }
   const deck = parseDeck(json);
   skippedShapes(deck);
   // Throws when the indented text would be longer than a string can be.

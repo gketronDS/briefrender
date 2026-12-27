@@ -166,7 +166,11 @@ async function readIsolated(
   try {
     const image = environment.env.BRIEFRENDER_READER_IMAGE;
     const read = await readUntrustedFile(deckBytes, filename, { ...options, image, signal: interruption.signal });
-    return interruptedBy === undefined ? read : { ...read, interruptedBy };
+    if (interruptedBy === undefined) {
+      return read;
+    }
+    // Also when the reading had just ended: nobody expects a deck.json after Ctrl-C.
+    return { status: 'failed', code: 'interrupted', message: 'reading the file was interrupted', interruptedBy };
   } finally {
     stopListening?.();
   }

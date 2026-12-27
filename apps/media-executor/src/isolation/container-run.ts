@@ -35,6 +35,8 @@ const STDERR_KEPT_CHARACTERS = 2000;
 const CONTAINER_TIMEOUT_MARGIN_SECONDS = 30;
 const EXPIRY_LABEL = 'briefrender.reader.expires';
 const DOCKER_COMMAND_TIMEOUT_MS = 10_000;
+// Clearing up takes no longer than this plus one command, also when Docker hangs.
+const CLEAN_UP_LIMIT_MS = 10_000;
 const REMOVAL_WAITS_MS = [0, 500, 1000, 2000];
 
 // Docker's client copies the proxy settings of its config file into every container, and a proxy
@@ -117,10 +119,11 @@ class OutputCollector {
 type StopReason = 'timed_out' | 'output_too_large' | 'interrupted';
 
 export async function runInContainer(task: ContainerTask): Promise<ContainerRun> {
+  await removeExpiredContainers(task.docker);
+  // Checked after the wait above, so an interruption during it counts too.
   if (task.signal?.aborted === true) {
     return { outcome: 'interrupted' };
   }
-  await removeExpiredContainers(task.docker);
   const name = `briefrender-read-${randomUUID()}`;
   const run = await runClient(task, name);
   const wasStopped = run.outcome === 'timed_out' || run.outcome === 'output_too_large' || run.outcome === 'interrupted';
@@ -190,7 +193,11 @@ function askDocker(docker: string, args: readonly string[]): Promise<string> {
 // Docker may still be creating the container when it is told to remove it, and then finds
 // nothing. It prints the name of what it removed, so until it does, this asks again.
 async function removeContainer(docker: string, name: string): Promise<void> {
+  const deadline = Date.now() + CLEAN_UP_LIMIT_MS;
   for (const waitMs of REMOVAL_WAITS_MS) {
+    if (Date.now() >= deadline) {
+      return;
+    }
     await sleep(waitMs);
     const removed = await askDocker(docker, ['rm', '--force', '--volumes', name]);
     if (removed.includes(name)) {
@@ -205,9 +212,10 @@ async function removeExpiredContainers(docker: string): Promise<void> {
   const format = `{{.ID}} {{.Label "${EXPIRY_LABEL}"}}`;
   const listed = await askDocker(docker, ['ps', '--all', `--filter=label=${EXPIRY_LABEL}`, `--format=${format}`]);
   const nowSeconds = Date.now() / 1000;
+  const deadline = Date.now() + CLEAN_UP_LIMIT_MS;
   for (const line of listed.trim().split('\n')) {
     const [id, expiresAt] = line.split(' ');
-    if (id && Number(expiresAt) < nowSeconds) {
+    if (id && Number(expiresAt) < nowSeconds && Date.now() < deadline) {
       await askDocker(docker, ['rm', '--force', '--volumes', id]);
     }
   }

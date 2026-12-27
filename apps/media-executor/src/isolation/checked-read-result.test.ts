@@ -106,6 +106,7 @@ const HOSTILE_ANSWERS: Record<string, [RegExp, (answer: Answer) => void]> = {
   }],
   'a picture that claims another type': [/not of the type/, (answer) => changeDeck(answer, (deck) => (firstRaster(deck).media_type = 'text/html'))],
   'a deck nested too deeply to write': [/nested too deeply/, (answer) => changeDeck(answer, (deck) => (deck.source.extra = JSON.parse('['.repeat(3000) + ']'.repeat(3000))))],
+  'a brand, which no reader writes': [/has a brand/, (answer) => changeDeck(answer, (deck) => Object.assign(deck, { brand: {} }))],
   'left-out shapes that cannot be listed': [/expected array/, (answer) => changeDeck(answer, (deck) => (deck.source.skipped_shapes = 'none'))],
   'a deck larger than allowed': [/too large/, (answer) => {
     answer.bodies[0] = Buffer.alloc(50_000_001, ' ');

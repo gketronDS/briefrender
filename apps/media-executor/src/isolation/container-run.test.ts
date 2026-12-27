@@ -85,6 +85,14 @@ test('an interruption stops the run', async () => {
   });
 });
 
+test('an interruption while old containers are looked for counts too', async () => {
+  await withTempDir(async (folder) => {
+    const { run, calls } = await runWithFakeDocker(folder, 'cat', { signal: AbortSignal.abort() });
+    assert.equal(run.outcome, 'interrupted');
+    assert.deepEqual(calls.filter((call) => call.startsWith('run ')), []);
+  });
+});
+
 test('a run first removes containers whose time is over, and no other', async () => {
   await withTempDir(async (folder) => {
     const { calls } = await runWithFakeDocker(folder, 'cat');
