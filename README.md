@@ -37,6 +37,8 @@ npm run cli -- brief <brief.json> --out <folder> [--brand <brand.json>]
 
 If you have no deck, write a brief instead: a JSON file of facts, each with its source, and the slides that use them. This command turns it into a job folder that `plan` and `render` read, in the place of `decompose`. No `.pptx` is made at any point: the slides are drawn when the video is rendered, and the narration can cite the facts. It needs no key and no network. See [From a brief to a video](docs/brief-to-deck.md).
 
+A slide can show a picture of an app beside the code behind it. `npm run cli -- code <source folder>` lists the files that can be shown and leaves out those that may hold secrets; with `--pick <file>:<first>-<last>` it copies those lines, as text, into the form a brief takes. See [Code beside the app](docs/code-beside-the-app.md).
+
 ## Collect what a GitHub repository delivered (optional)
 
 ```
