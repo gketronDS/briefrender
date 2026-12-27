@@ -7,6 +7,7 @@ import { after, test } from 'node:test';
 import { StoredFactCheckSchema } from '../../../packages/contracts/src/fact-check.ts';
 import { readInputDeck, readReferenceRun } from '../../orchestrator/director/testing/reference-runs.ts';
 import { CHECK_USAGE_LINE, checkFolder, parseCheckArguments, runCheckCommand } from './check-command.ts';
+import type { CheckOptions } from './check-command.ts';
 import { MAX_INPUT_BYTES, safeText } from './check-files.ts';
 import type { CliIo } from './cli.ts';
 
@@ -81,11 +82,11 @@ async function jobFolder(plan: unknown, deck: unknown = deckOf(plan)): Promise<s
   return folder;
 }
 
-async function check(argv: string[]): Promise<{ exitCode: number; stdout: string; stderr: string }> {
+async function check(argv: string[], options: CheckOptions = {}): Promise<{ exitCode: number; stdout: string; stderr: string }> {
   let stdout = '';
   let stderr = '';
   const io: CliIo = { stdout: { write: (text: string) => (stdout += text) }, stderr: { write: (text: string) => (stderr += text) } };
-  const exitCode = await runCheckCommand(argv, io);
+  const exitCode = await runCheckCommand(argv, io, options);
   return { exitCode, stdout, stderr };
 }
 
@@ -342,6 +343,28 @@ test('writes a new file and renames it into place, never over the old one', asyn
   await check([folder]);
   assert.equal(await readFile(join(folder, 'old-plan.json'), 'utf8'), before);
   assert.notEqual(await readFile(join(folder, 'plan.json'), 'utf8'), before);
+});
+
+// A text editor does not know about this command, so it can save at any moment.
+test('never overwrites a plan.json that another program saved during the check', async () => {
+  const folder = await jobFolder(planJson([SUPPORTED]));
+  const planPath = join(folder, 'plan.json');
+  const saved = JSON.stringify(planJson([UNSUPPORTED]));
+  const message = `${planPath} was changed by another program during this check, so the result was not written; run check again.\n`;
+  const run = await check([folder], { beforeReplace: () => writeFile(planPath, saved) });
+  assert.deepStrictEqual(run, { exitCode: 1, stdout: '', stderr: message });
+  assert.equal(await readFile(planPath, 'utf8'), saved);
+
+  // A save too large to be the text that was read is not read at all.
+  const large = await check([folder], { beforeReplace: () => writeFile(planPath, ' '.repeat(MAX_INPUT_BYTES + 1)) });
+  assert.equal(large.stderr, message);
+
+  // A removed file is not brought back.
+  await writeFile(planPath, saved);
+  const removed = await check([folder], { beforeReplace: () => rm(planPath) });
+  assert.equal(removed.exitCode, 1);
+  assert.equal(removed.stdout, '');
+  assert.deepStrictEqual(await readdir(folder), ['deck.json'], 'no temporary file is left');
 });
 
 test('refuses to write a report that long headers blow up', async () => {

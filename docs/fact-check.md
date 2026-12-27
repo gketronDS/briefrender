@@ -18,6 +18,8 @@ Every other key and value in `plan.json` is kept, also keys this version does no
 - If `plan.json` is a symbolic link, the link is replaced by a regular file. The file it pointed to keeps the old plan.
 - Bytes that are not valid UTF-8 become the replacement character `\ufffd`.
 
+If another program saves `plan.json` while `check` runs, that save is kept: the result is not written, the command says so and exits with 1. Run it again.
+
 ## What it checks
 
 **1. Does the narration state the facts it shows?** Each table cell, chart axis and labelled number of a featured element becomes a question, for example `What is Revenue/Q3?` with the answer `1,200`. The first scene that features the element should state the answer.

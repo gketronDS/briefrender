@@ -13,7 +13,7 @@ import { closestEvidence, evidenceById } from '../../orchestrator/director/fact-
 import { findLimitIssue, findReportIssue } from '../../orchestrator/director/fact-check-limits.ts';
 import type { FactCheckLimitCode } from '../../orchestrator/director/fact-check-limits.ts';
 import { checkPlan } from '../../orchestrator/director/fact-check.ts';
-import { readInputFile, replaceJsonFile, safeText } from './check-files.ts';
+import { readInputFile, replaceTextFile, safeText } from './check-files.ts';
 import type { InputFileCode } from './check-files.ts';
 import { canBeAnswered, checkedScenes, resultLines, summarize } from './check-summary.ts';
 import type { SceneCheck } from './check-summary.ts';
@@ -35,7 +35,7 @@ export interface CheckArguments {
   strict: boolean;
 }
 
-export type CheckIssueCode = InputFileCode | FactCheckLimitCode | 'deck_mismatch' | 'plan_unwritable';
+export type CheckIssueCode = InputFileCode | FactCheckLimitCode | 'deck_mismatch' | 'plan_changed' | 'plan_unwritable';
 
 export interface CheckIssue {
   code: CheckIssueCode;
@@ -64,14 +64,20 @@ export function parseCheckArguments(argv: string[]): CheckArguments | null {
   return { folder, strict: parsed.values.strict === true };
 }
 
-export async function runCheckCommand(argv: string[], io: CliIo): Promise<number> {
+export interface CheckOptions {
+  // Runs after the check is worked out and before plan.json is replaced. Tests use it to change
+  // the file at that moment.
+  beforeReplace?: () => Promise<void>;
+}
+
+export async function runCheckCommand(argv: string[], io: CliIo, options: CheckOptions = {}): Promise<number> {
   const args = parseCheckArguments(argv);
   if (args === null) {
     io.stderr.write(`${CHECK_USAGE_LINE}\n`);
     return EXIT_USAGE;
   }
 
-  const checked = await checkFolder(args.folder);
+  const checked = await checkFolder(args.folder, options);
   if ('issue' in checked) {
     io.stderr.write(`${checked.issue.message}\n`);
     return EXIT_FAILED;
@@ -97,7 +103,7 @@ export async function runCheckCommand(argv: string[], io: CliIo): Promise<number
 
 // Reads both files, checks the plan and writes the report into plan.json. A refused input
 // leaves plan.json as it was. Exported so that a test can read the refusal's code.
-export async function checkFolder(folder: string): Promise<CheckedPlan | { issue: CheckIssue }> {
+export async function checkFolder(folder: string, options: CheckOptions = {}): Promise<CheckedPlan | { issue: CheckIssue }> {
   const deckRead = await readInputFile(join(folder, 'deck.json'), 'deck', 'a deck', parseDeck, { willBeWrittenBack: false });
   if ('issue' in deckRead) {
     return deckRead;
@@ -139,8 +145,14 @@ export async function checkFolder(folder: string): Promise<CheckedPlan | { issue
   // appears twice only the last value was read. `revision` counts edits to the plan and a check is not one: the reference
   // also saves a new report under the same revision.
   const planJson = { ...(planRead.raw as Record<string, unknown>), fact_check: storedReport };
+  const newText = `${JSON.stringify(planJson, null, 2)}\n`;
+  await options.beforeReplace?.();
   try {
-    await replaceJsonFile(planPath, planJson);
+    const isReplaced = await replaceTextFile(planPath, planRead.text, newText);
+    if (!isReplaced) {
+      const message = `${planPath} was changed by another program during this check, so the result was not written; run check again.`;
+      return { issue: { code: 'plan_changed', message } };
+    }
   } catch (error) {
     const fileError = fileSystemError(error);
     if (fileError === null) throw error;

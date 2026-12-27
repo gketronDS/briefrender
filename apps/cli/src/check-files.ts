@@ -24,7 +24,8 @@ export interface InputFileIssue {
 }
 
 export interface InputFile<T> {
-  // The JSON as it was in the file, and the checked value read from it.
+  // The file's text, the JSON in it, and the checked value read from that.
+  text: string;
   raw: unknown;
   value: T;
 }
@@ -88,7 +89,7 @@ export async function readInputFile<T>(
     return invalid(`it holds the whole number ${inexactInteger}, which is too large to be kept exactly`);
   }
   try {
-    return { raw, value: parse(raw) };
+    return { text, raw, value: parse(raw) };
   } catch (error) {
     return invalid(safeText(firstProblem(error)));
   }
@@ -155,14 +156,31 @@ function firstProblem(error: unknown): string {
 // Written under a temporary name and renamed, so a reader never sees half a file and a
 // failed write leaves the earlier file whole. The new file gets the permissions of the one it
 // replaces; until then only the owner can read it.
-export async function replaceJsonFile(path: string, value: unknown): Promise<void> {
+//
+// Returns false, and replaces nothing, when the file no longer holds `expectedText`: another
+// program, such as a text editor, saved it meanwhile. The new file is complete before that is
+// looked at, so only a save in the instant between the look and the rename can still be lost.
+export async function replaceTextFile(path: string, expectedText: string, newText: string): Promise<boolean> {
   const temporaryPath = `${path}.${randomBytes(6).toString('hex')}.tmp`;
   try {
     const permissionBits = (await stat(path)).mode & 0o777;
-    await writeFile(temporaryPath, JSON.stringify(value, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
+    await writeFile(temporaryPath, newText, { flag: 'wx', mode: 0o600 });
     await chmod(temporaryPath, permissionBits);
+    if (!(await stillHolds(path, expectedText))) {
+      return false;
+    }
     await rename(temporaryPath, path);
+    return true;
   } finally {
     await rm(temporaryPath, { force: true });
   }
+}
+
+// The expected text came from a file within the size limit, so a larger one is not read.
+async function stillHolds(path: string, expectedText: string): Promise<boolean> {
+  const status = await stat(path);
+  if (!status.isFile() || status.size > MAX_INPUT_BYTES) {
+    return false;
+  }
+  return (await readFile(path, 'utf8')) === expectedText;
 }
