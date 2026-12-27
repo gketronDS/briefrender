@@ -59,7 +59,7 @@ function looksLikeNotebook(bytes: Uint8Array, filename: string): boolean {
 // verbatim (strictFileNames on, so a backslash is kept) and without yauzl's path
 // checks, like Python's zipfile.namelist() on POSIX; the guarded
 // reading happens later in openPptxPackage.
-async function listZipEntryNames(bytes: Uint8Array): Promise<string[]> {
+export async function listZipEntryNames(bytes: Uint8Array): Promise<string[]> {
   const buffer = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const zipFile = await yauzl.fromBufferPromise(buffer, { lazyEntries: true, decodeStrings: false });
   const names: string[] = [];
