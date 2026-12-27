@@ -270,8 +270,9 @@ test('the store is asked for the one local person each time', async (t) => {
   const asked: unknown[][] = [];
   const store: ProjectStore = {
     list: async (...given) => (asked.push(['list', ...given]), []),
-    open: async (...given) => (asked.push(['open', ...given]), { folder: markerJob }),
+    open: async (...given) => (asked.push(['open', ...given]), { folder: markerJob, state: 'video' as const }),
     create: async () => assert.fail('nothing is made here'),
+    change: async () => assert.fail('nothing is changed here'),
   };
   const started = await startWebApp({ store, runCommand: runCli, port: 0, voice: { elevenLabsApiKey: undefined, fetch: NO_NETWORK }, terminal: quiet, hasSay: false });
   assert.ok(started.status === 'listening');

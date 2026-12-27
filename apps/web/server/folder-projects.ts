@@ -6,6 +6,7 @@ import { lstat, mkdir, opendir, realpath, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { printableSentence } from '../../../packages/contracts/src/printable-text.ts';
 import { isSafeRelativePath } from '../../../packages/contracts/src/safe-path.ts';
+import { STORY_FILE } from '../../../packages/contracts/src/story.ts';
 import { readDeckFile } from '../../cli/src/edit-files.ts';
 import { fileSystemError } from '../../cli/src/plan-files.ts';
 import { resolveJobFile } from '../../media-executor/src/job-files.ts';
@@ -14,8 +15,7 @@ import { readVideoLength } from '../../script-editor/script-view.ts';
 import { addVideoFolder, UNFINISHED_PREFIX } from './add-video-folder.ts';
 import { sentenceWithoutFolder } from './problem-sentence.ts';
 import { ProjectStoreProblem } from './project-store.ts';
-import type { CreatedProject, Principal, ProjectStore, ProjectSummary } from './project-store.ts';
-import { shellWord } from './shell-word.ts';
+import type { CreatedProject, OpenProject, Principal, ProjectStore, ProjectSummary } from './project-store.ts';
 
 // Far more than anyone's videos, but few enough for someone who names a wrong folder.
 const MAX_ENTRIES = 2_000;
@@ -29,7 +29,7 @@ interface VideoFolder {
   id: string;
   name: string;
   folder: string;
-  // The newest of deck.json, plan.json and voice.json.
+  // The newest of deck.json, plan.json, voice.json and story.json.
   changedAt: Date | null;
   hasPlan: boolean;
   // What is known without reading a file.
@@ -65,14 +65,6 @@ async function findJobFile(realFolder: string, name: string): Promise<JobFile> {
   }
 }
 
-function noScriptYet(folder: string): string {
-  // A command with an invisible character in it could not be copied, or would mislead.
-  if (printableSentence(folder) !== folder) {
-    return 'No script yet. Give this folder a name of ordinary letters first, so that the plan command can be shown here.';
-  }
-  return `No script yet. This command makes a free one:\nnpm run cli -- plan ${shellWord(folder)} --stand-in`;
-}
-
 function findProblem(deck: JobFile, plan: JobFile): string | null {
   if (deck.state === 'absent') {
     return 'This video cannot be opened, because its deck.json is missing.';
@@ -90,10 +82,11 @@ async function lookAt(root: string, name: string): Promise<VideoFolder | null> {
   const deck = await findJobFile(folder, 'deck.json');
   const plan = await findJobFile(folder, 'plan.json');
   const voice = await findJobFile(folder, VOICE_FILE);
+  const story = await findJobFile(folder, STORY_FILE);
   if (deck.state === 'absent' && plan.state === 'absent') {
     return null;
   }
-  const usable = [deck, plan, voice].filter((file) => file.state === 'usable');
+  const usable = [deck, plan, voice, story].filter((file) => file.state === 'usable');
   const newest = Math.max(...usable.map((file) => file.changedAt.getTime()));
   return {
     id: idOf(name),
@@ -120,11 +113,18 @@ function summaryOf(video: VideoFolder): ProjectSummary {
   return {
     id: video.id,
     title: printableSentence(video.name),
+    state: video.hasPlan ? 'video' : 'draft',
     sceneCount: null,
     totalSeconds: null,
     changedAt: video.changedAt?.toISOString() ?? null,
     problem: video.problem,
   };
+}
+
+// Nothing can be made from a draft whose deck cannot be read.
+async function deckProblem(folder: string): Promise<string | null> {
+  const deck = await readDeckFile(folder);
+  return deck.ok ? null : sentenceWithoutFolder(deck.issue.message, folder);
 }
 
 // Reads the video. `audioBytesLeft` is what the list may still read of all audio.
@@ -135,9 +135,8 @@ async function readSummary(video: VideoFolder, audioBytesLeft: number): Promise<
     return withProblem(video.problem);
   }
   if (!video.hasPlan) {
-    // The plan command could do nothing with a broken deck.
-    const deck = await readDeckFile(video.folder);
-    return withProblem(deck.ok ? noScriptYet(video.folder) : sentenceWithoutFolder(deck.issue.message, video.folder));
+    const problem = await deckProblem(video.folder);
+    return problem === null ? { summary, audioBytesRead: 0 } : withProblem(problem);
   }
   const audioBytes = await audioBytesOf(video.folder);
   const isAudioRead = audioBytes <= audioBytesLeft;
@@ -226,15 +225,32 @@ export async function createFolderProjects(videosFolder: string, { mayBeMissing 
 
   // No path comes from the id: it only picks one of the folders that are there now. For whom it is
   // makes no difference here: whoever runs the app may read the folder.
-  async function open(_principal: Principal, id: string): Promise<{ folder: string } | null> {
+  async function find(id: string): Promise<VideoFolder | null> {
     const root = await findRoot();
     if (root === null) {
       return null;
     }
     const name = (await subfolderNames(root)).find((candidate) => idOf(candidate) === id);
-    const video = name === undefined ? null : await lookAt(root, name);
-    const canOpen = video !== null && video.hasPlan && video.problem === null;
-    return canOpen ? { folder: video.folder } : null;
+    return name === undefined ? null : lookAt(root, name);
+  }
+
+  async function open(_principal: Principal, id: string): Promise<OpenProject | null> {
+    const video = await find(id);
+    if (video === null || video.problem !== null) {
+      return null;
+    }
+    if (video.hasPlan) {
+      return { folder: video.folder, state: 'video' };
+    }
+    return (await deckProblem(video.folder)) === null ? { folder: video.folder, state: 'draft' } : null;
+  }
+
+  async function change<Result>(_principal: Principal, id: string, work: (folder: string) => Promise<Result>): Promise<Result> {
+    const video = await find(id);
+    if (video === null || video.problem !== null) {
+      throw new ProjectStoreProblem(video?.problem ?? 'This project is not there any more. Perhaps its folder was renamed, moved or deleted.');
+    }
+    return work(video.folder);
   }
 
   async function makeRoot(): Promise<string> {
@@ -254,5 +270,5 @@ export async function createFolderProjects(videosFolder: string, { mayBeMissing 
     return { id: idOf(name), title: printableSentence(name) };
   }
 
-  return { list, open, create };
+  return { list, open, create, change };
 }

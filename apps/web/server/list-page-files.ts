@@ -30,18 +30,12 @@ function escapeHtml(text: string): string {
   return text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 }
 
-// As on a card of the list: a sentence, and under it a command if there is one.
-function reasonHtml(reason: string): string {
-  const [sentence = '', ...commands] = reason.split('\n').map(escapeHtml);
-  return [`<p>${sentence}</p>`, ...commands.map((command) => `<code>${command}</code>`)].join('\n    ');
-}
-
 // Shown in the place of an editor when a video cannot be opened. The reasons may quote a file, so
 // they stand in the page as text only.
 export async function loadNotOpenedPage(): Promise<(reasons: string[]) => PageFile> {
   const { contentType, content } = await loadHtml('not-opened.html');
   const [before = '', after = ''] = String(content).split(REASONS_PLACE);
-  return (reasons) => ({ contentType, content: `${before}${reasons.map(reasonHtml).join('\n    ')}${after}` });
+  return (reasons) => ({ contentType, content: `${before}${reasons.map((reason) => `<p>${escapeHtml(reason)}</p>`).join('\n    ')}${after}` });
 }
 
 // `token` is what the page must send back with a file; see request-guard.ts.
