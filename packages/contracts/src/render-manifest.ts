@@ -6,9 +6,11 @@
 // is written and read only by this code, so an unknown key can only be a bug, never a field
 // from a newer writer that should survive a round trip.
 import { z } from 'zod';
+import { RENDER_FPS } from './render-fps.ts';
+
+export { RENDER_FPS };
 
 export const RENDER_MANIFEST_FORMAT = 'briefrender-render-manifest/1';
-export const RENDER_FPS = 30;
 // One scene's audio is at most this long.
 export const MAX_SCENE_AUDIO_MS = 120_000;
 
