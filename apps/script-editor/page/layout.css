@@ -1,0 +1,137 @@
+/* Where things stand: header, side panel, work area and inspector. On a narrow window the side panel
+   goes away and the inspector is a sheet from below. */
+:root {
+  --header-height: 64px;
+  /* 360px is the design's, in a window 900px high. Everything else beside the picture takes 540px, so
+     it grows with a higher window and everything still fits. */
+  --picture-height: max(288px, calc(100vh - 540px));
+}
+
+body {
+  display: grid;
+  grid-template: 'header header header' auto 'side work inspector' 1fr / 200px minmax(0, 1fr) auto;
+  min-height: 100vh;
+}
+/* What is scrolled to must not end up under the header. */
+main * { scroll-margin: calc(var(--header-height) + 16px) 0 16px; }
+
+header {
+  grid-area: header;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-height: var(--header-height);
+  padding: 8px 16px;
+  background: var(--page);
+}
+.brand { flex: none; width: 176px; font: 600 20px/1.4 'Source Serif 4', serif; }
+/* A folder name can be one long word. */
+h1 { max-height: 2.8em; overflow: hidden; }
+#status { flex: 0 1 auto; max-width: 360px; margin-left: auto; color: var(--quiet); font-size: 12px; }
+header button { flex: none; min-width: 120px; }
+.back { display: none; flex: none; width: 40px; padding: 0; }
+
+nav { grid-area: side; position: sticky; top: var(--header-height); height: calc(100vh - var(--header-height)); overflow-y: auto; display: grid; align-content: start; gap: 16px; padding: 16px; background: var(--panel); }
+#project-name { font-size: 16px; font-weight: 600; }
+
+main { grid-area: work; display: grid; align-content: start; gap: 12px; padding: 16px 24px; grid-template-columns: minmax(0, 1fr); }
+#scene-title { font-weight: 400; min-height: 1.4em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#tools { display: flex; gap: 8px; }
+#tools button { width: 132px; }
+#tools [aria-expanded='true'] { border-color: var(--text); box-shadow: inset 0 0 0 1px var(--text); }
+#player-notes { display: grid; gap: 12px; }
+#player-notes ul { margin-block: 4px; }
+
+/* ── The strip ── */
+#strip { display: grid; gap: 8px; padding: 12px; background: var(--panel); grid-template-columns: minmax(0, 1fr); }
+.strip-top { display: flex; justify-content: space-between; align-items: center; color: var(--quiet); }
+#scene-cards { position: relative; display: flex; gap: 8px; margin: -4px; padding: 4px; overflow-x: auto; scrollbar-width: thin; list-style: none; }
+#scene-cards li { flex: none; }
+.scene-card {
+  position: relative;
+  display: grid;
+  grid-template: 'number shown' auto 'title title' auto 'start unsaved' 1fr / 1fr auto;
+  align-items: center;
+  gap: 4px 8px;
+  width: 247px;
+  height: 92px;
+  padding: 10px 12px;
+  border-radius: 0;
+  text-align: left;
+  font-size: 13px;
+}
+.scene-card-number { grid-area: number; color: var(--quiet); font-weight: 400; }
+.scene-card-title { grid-area: title; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.scene-card-start { grid-area: start; color: var(--quiet); font-size: 11px; font-weight: 400; }
+.scene-card-shown { grid-area: shown; color: var(--quiet); font-size: 11px; font-weight: 400; }
+.scene-card .tag { grid-area: unsaved; font-size: 11px; }
+/* The selected scene has a heavier line and a dot; the one in the picture has a bar at its foot. */
+.scene-card[aria-current] { border-color: var(--text); box-shadow: inset 0 0 0 1px var(--text); }
+.scene-card[aria-current]::after { content: ''; grid-area: shown; width: 10px; height: 10px; border-radius: 50%; background: var(--accent); }
+.scene-card.is-shown { box-shadow: inset 0 -4px 0 var(--quiet); }
+
+/* ── The inspector ── */
+#inspector {
+  grid-area: inspector;
+  position: sticky;
+  top: var(--header-height);
+  display: grid;
+  align-content: start;
+  gap: 16px;
+  width: clamp(304px, calc(100vw - 1136px), 400px);
+  height: calc(100vh - var(--header-height));
+  padding: 16px;
+  overflow-y: auto;
+  background: var(--panel);
+  grid-template-columns: minmax(0, 1fr);
+}
+.inspector-top { display: flex; align-items: center; justify-content: space-between; }
+#inspector-close { width: 44px; padding: 0; font-size: 20px; }
+/* Everything of every part is always on the page, so that typed text lives on. */
+#inspector:not([data-part='visual']) .for-visual,
+#inspector:not([data-part='narration']) .for-narration,
+#inspector:not([data-part='captions']) .for-captions,
+#inspector:not([data-part='voice']) .for-voice,
+#inspector[data-part='voice'] .not-for-voice { display: none; }
+.for-captions { display: grid; gap: 12px; }
+
+@media (max-width: 900px) {
+  :root { --picture-height: min(calc((100vw - 32px) * 9 / 16), 40vh); }
+  body { grid-template: 'header' auto 'work' 1fr / minmax(0, 1fr); }
+  nav, .brand { display: none; }
+  .back { display: inline-flex; }
+  header { gap: 8px; padding-inline: 12px; display: grid; grid-template: 'back name check save' auto 'back status check save' auto / auto minmax(0, 1fr) auto auto; }
+  header { row-gap: 0; }
+  .back { grid-area: back; }
+  h1 { grid-area: name; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #status { grid-area: status; margin: 0; font-size: 11px; }
+  header button { min-width: 0; padding-inline: 12px; }
+  #check { grid-area: check; }
+  #save { grid-area: save; }
+
+  main { padding: 16px; }
+  /* The order of the design: the name of the scene and the scenes come before the tools. */
+  #player { order: 1; }
+  #scene-title { order: 2; }
+  #strip { order: 3; }
+  #tools { order: 4; }
+  #hint { order: 5; }
+  #player-notes, #check-result { order: 6; }
+  #tools button { flex: 1 1 0; width: auto; padding-inline: 4px; }
+
+  #strip { padding: 0; background: none; }
+  .strip-top, .scene-card-start { display: none; }
+  .scene-card { grid-template: 'number title shown' auto 'unsaved unsaved unsaved' auto / auto minmax(0, 1fr) auto; align-content: center; gap: 0 4px; width: 114px; height: 44px; padding: 2px 8px; border-radius: 6px; font-size: 14px; }
+  .scene-card-number { color: inherit; font-weight: 600; }
+  .scene-card-number::after { content: ' ·'; }
+  .scene-card .tag { justify-self: start; padding: 0 4px; font-size: 10px; }
+  .scene-card-shown { display: none; }
+
+  /* Below the picture and its slider, which stay in sight unless the window is very low. */
+  #inspector { position: fixed; z-index: 1; inset: min(calc(var(--header-height) + 51px + var(--picture-height)), calc(100vh - 240px)) 0 0; width: auto; height: auto; border-top: 1px solid var(--line); }
+  /* Room to scroll the picture, or a message, to above the sheet. */
+  body:has(#inspector:not([hidden])) main { padding-bottom: 70vh; }
+}
