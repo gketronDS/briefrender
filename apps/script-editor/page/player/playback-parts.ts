@@ -23,11 +23,14 @@ export interface SceneMedia<Slide, Clip> {
   clip: Clip | null;
   // Why the scene has a clip that cannot be heard here.
   soundProblem: string | null;
+  // Whether that is because the clip could not be fetched, which may work the next time.
+  isClipMissing: boolean;
 }
 
 export interface PlaybackParts<Slide, Clip> {
   sound: Sound<Clip>;
-  loadScene(video: PlayerVideo, sceneIndex: number, signal: AbortSignal): Promise<SceneMedia<Slide, Clip>>;
+  // `knownSlide` is the scene's slide when only its clip is asked for again.
+  loadScene(video: PlayerVideo, sceneIndex: number, signal: AbortSignal, knownSlide: Slide | null): Promise<SceneMedia<Slide, Clip>>;
   drawFrame(manifest: RenderManifest, frame: number, slide: Slide): void;
   clearFrame(): void;
   // Seconds that go on whatever the sound does.

@@ -69,9 +69,9 @@ async function loadSlide(video: PlayerVideo, scene: ManifestScene, sceneNumber: 
   return slide;
 }
 
-async function loadSound(video: PlayerVideo, scene: ManifestScene, sceneNumber: number, signal: AbortSignal): Promise<Pick<SceneMedia<never, AudioBuffer>, 'clip' | 'soundProblem'>> {
+async function loadSound(video: PlayerVideo, scene: ManifestScene, sceneNumber: number, signal: AbortSignal): Promise<Omit<SceneMedia<never, AudioBuffer>, 'slide'>> {
   if (scene.audio === undefined) {
-    return { clip: null, soundProblem: null };
+    return { clip: null, soundProblem: null, isClipMissing: false };
   }
   let bytes: ArrayBuffer;
   try {
@@ -79,21 +79,21 @@ async function loadSound(video: PlayerVideo, scene: ManifestScene, sceneNumber: 
     bytes = await response.arrayBuffer();
     signal.throwIfAborted();
   } catch {
-    return { clip: null, soundProblem: `The audio of scene ${sceneNumber} could not be loaded, so the scene is silent here.` };
+    return { clip: null, soundProblem: `The audio of scene ${sceneNumber} could not be loaded, so the scene is silent here. Pause and press Play to try again.`, isClipMissing: true };
   }
   try {
-    return { clip: await decodeClip(bytes), soundProblem: null };
+    return { clip: await decodeClip(bytes), soundProblem: null, isClipMissing: false };
   } catch {
-    return { clip: null, soundProblem: `This browser cannot play the audio file of scene ${sceneNumber}, so the scene is silent here. The video has its sound.` };
+    return { clip: null, soundProblem: `This browser cannot play the audio file of scene ${sceneNumber}, so the scene is silent here. The video has its sound.`, isClipMissing: false };
   }
 }
 
-export async function loadSceneMedia(video: PlayerVideo, sceneIndex: number, signal: AbortSignal): Promise<SceneMedia<HTMLCanvasElement, AudioBuffer>> {
+export async function loadSceneMedia(video: PlayerVideo, sceneIndex: number, signal: AbortSignal, knownSlide: HTMLCanvasElement | null): Promise<SceneMedia<HTMLCanvasElement, AudioBuffer>> {
   const scene = video.manifest.scenes[sceneIndex];
   if (scene === undefined) {
     throw new Error(`the video has no scene ${sceneIndex + 1}`);
   }
   const sceneNumber = sceneIndex + 1;
-  const [slide, sound] = await Promise.all([loadSlide(video, scene, sceneNumber, signal), loadSound(video, scene, sceneNumber, signal)]);
+  const [slide, sound] = await Promise.all([knownSlide ?? loadSlide(video, scene, sceneNumber, signal), loadSound(video, scene, sceneNumber, signal)]);
   return { slide, ...sound };
 }

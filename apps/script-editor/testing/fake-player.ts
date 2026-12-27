@@ -19,6 +19,8 @@ export function videoOf(digest: string, lengths: [string, number][]): PlayerVide
 interface Load {
   digest: string;
   sceneIndex: number;
+  // The slide of an earlier load of this scene.
+  knownSlide: string | null;
   isAborted: () => boolean;
   finish: (media?: Partial<SceneMedia<string, string>>) => Promise<void>;
   fail: (sentence: string) => Promise<void>;
@@ -50,14 +52,15 @@ export function makeFakePlayer() {
       start: (clip, at, part) => sounds.push(`${clip}@${at.toFixed(2)}+${part.offset.toFixed(2)}`),
       stopAll: () => (sounds = []),
     },
-    loadScene: (video, sceneIndex, signal) =>
+    loadScene: (video, sceneIndex, signal, knownSlide) =>
       new Promise((resolve, reject) => {
         const name = `${video.digest}${sceneIndex + 1}`;
         loads.push({
           digest: video.digest,
           sceneIndex,
+          knownSlide,
           isAborted: () => signal.aborted,
-          finish: (media) => (resolve({ slide: name, clip: name, soundProblem: null, ...media }), settle()),
+          finish: (media) => (resolve({ slide: name, clip: name, soundProblem: null, isClipMissing: false, ...media }), settle()),
           fail: (sentence) => (reject(new Error(sentence)), settle()),
         });
       }),

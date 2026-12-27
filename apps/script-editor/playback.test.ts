@@ -172,6 +172,19 @@ test('a scene without a clip is silent, and says so', async () => {
   assert.deepEqual([fake.sounds(), fake.player.state().soundProblem], [[], 'Not playable here.']);
 });
 
+test('Play asks again for a clip that could not be fetched, and keeps the picture meanwhile', async () => {
+  const fake = makeFakePlayer();
+  fake.player.setVideo(videoOf('v', [['a', 30], ['b', 60]]));
+  const [first, second] = fake.loads.splice(0);
+  await first?.finish({ clip: null, soundProblem: 'Not fetched.', isClipMissing: true });
+  await second?.finish({ clip: null, soundProblem: 'Not playable here.' });
+  fake.player.play();
+  assert.deepEqual(fake.loads.map((load) => [load.sceneIndex, load.knownSlide]), [[0, 'v1']]);
+  assert.deepEqual([fake.drawn, fake.player.state().isLoading], [['v1:0'], true]);
+  await fake.finishLoads();
+  assert.deepEqual([fake.sounds(), fake.player.state().soundProblem], [['v1@10.12+0.00'], null]);
+});
+
 test('the same video again changes nothing; another one pauses at the same place', async () => {
   const fake = await openPlayer();
   fake.player.play();

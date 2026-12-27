@@ -26,11 +26,11 @@ export function makePlayback<Slide, Clip>(parts: PlaybackParts<Slide, Clip>): Pl
   // Set while the clock decides the frame. Sound was started for every frame before `startedUntil`.
   let run: { clock: RunningClock; startedUntil: number } | null = null;
 
-  const scenes = makeSceneWindow<SceneMedia<Slide, Clip>>((sceneIndex, signal) => {
+  const scenes = makeSceneWindow<SceneMedia<Slide, Clip>>((sceneIndex, signal, earlier) => {
     if (video === null) {
       throw new Error('there is no video to load a scene of');
     }
-    return parts.loadScene(video, sceneIndex, signal);
+    return parts.loadScene(video, sceneIndex, signal, earlier?.slide ?? null);
   }, update);
 
   function stopRun(): void {
@@ -143,6 +143,7 @@ export function makePlayback<Slide, Clip>(parts: PlaybackParts<Slide, Clip>): Pl
       wakeSound();
       wantsToPlay = soundStart.result() !== 'failed';
       scenes.forgetFailed();
+      scenes.reload((media) => media.isClipMissing);
       update();
     },
     pause: () => {

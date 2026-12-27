@@ -5,10 +5,10 @@ import { makeSceneWindow } from './page/player/scene-window.ts';
 
 // Loads that end when the test says so.
 function openWindow() {
-  const loads: { sceneIndex: number; signal: AbortSignal; finish: (media: string) => void; fail: (error: unknown) => void }[] = [];
+  const loads: { sceneIndex: number; earlier: string | null; signal: AbortSignal; finish: (media: string) => void; fail: (error: unknown) => void }[] = [];
   let settledCount = 0;
   const scenes = makeSceneWindow<string>(
-    (sceneIndex, signal) => new Promise((finish, fail) => loads.push({ sceneIndex, signal, finish, fail })),
+    (sceneIndex, signal, earlier) => new Promise((finish, fail) => loads.push({ sceneIndex, earlier, signal, finish, fail })),
     () => (settledCount += 1),
   );
   return { scenes, loads, settledCount: () => settledCount };
@@ -58,4 +58,15 @@ test('a load that failed says why, and is tried again only when asked', async ()
   scenes.forgetFailed();
   scenes.keep([0]);
   assert.equal(loads.length, 2);
+});
+
+test('a loaded scene that lacks something is loaded again, and the new load gets what there was', async () => {
+  const { scenes, loads } = openWindow();
+  scenes.keep([0, 1]);
+  loads[0]?.finish('whole');
+  loads[1]?.finish('half');
+  await settle();
+  scenes.reload((media) => media === 'half');
+  assert.deepEqual(loads.map((load) => [load.sceneIndex, load.earlier]), [[0, null], [1, null], [1, 'half']]);
+  assert.deepEqual([scenes.at(0).state, scenes.at(1).state], ['ready', 'loading']);
 });
