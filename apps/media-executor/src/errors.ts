@@ -3,6 +3,7 @@
 // and a plain message that can be shown to the person who uploaded it.
 
 export type DeckReadErrorCode =
+  | 'unknown_format'
   | 'not_a_zip'
   | 'corrupt_zip'
   | 'too_large'

@@ -56,7 +56,7 @@ test('turned and cropped pages keep their texts in the right place', async () =>
     const { deck } = await decomposePdf(
       pdfBytes([{ texts, more: '/Rotate 90' }, { texts, more: '/CropBox [0 692 100 792]' }]),
       'turned.pdf',
-      { outputDir, renderPageImages: false },
+      { outputDir, renderSlideImages: false },
     );
     // Turned clockwise, the top left corner is at the top right.
     const turned = deck.elements.el_1_1?.bbox;
@@ -68,7 +68,7 @@ test('turned and cropped pages keep their texts in the right place', async () =>
 
 test('without pictures no file is written and the pages have none', async () => {
   await withOutputDir(async (outputDir) => {
-    const { deck, slideImages } = await decomposePdf(pdfBytes(TWO_PAGES), 'a.pdf', { outputDir, renderPageImages: false });
+    const { deck, slideImages } = await decomposePdf(pdfBytes(TWO_PAGES), 'a.pdf', { outputDir, renderSlideImages: false });
     assert.deepEqual(slideImages, { status: 'skipped' });
     assert.deepEqual(deck.units.map((unit) => unit.background), [null, null]);
     assert.equal(existsSync(outputDir), false);

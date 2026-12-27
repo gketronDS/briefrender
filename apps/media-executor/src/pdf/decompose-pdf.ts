@@ -18,7 +18,7 @@ export interface DecomposePdfOptions {
   // Page pictures go to `<outputDir>/assets/`.
   outputDir: string;
   // Default true. False leaves every background null; such a deck cannot be rendered.
-  renderPageImages?: boolean;
+  renderSlideImages?: boolean;
   tools?: Partial<PopplerTools>;
 }
 
@@ -26,7 +26,7 @@ export async function decomposePdf(bytes: Uint8Array, filename: string, options:
   if (bytes.length > MAX_PDF_BYTES) {
     throw new DeckReadError('too_large', `the PDF is larger than ${MAX_PDF_BYTES / 1024 / 1024} MB`);
   }
-  const content = await readPdf(bytes, options.renderPageImages ?? true, options.tools);
+  const content = await readPdf(bytes, options.renderSlideImages ?? true, options.tools);
   const pages = readPageLayouts(content.layoutFile, content.rotations).map(pageRegions);
 
   // Everything was read and checked, so files can be written.
