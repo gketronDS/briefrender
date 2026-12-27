@@ -119,7 +119,7 @@ test('the page code is served without its types, and loads only files of its own
       pending.push(new URL(imported as string, `${editor.origin}${path}`).pathname);
     }
   }
-  assert.equal(seen.size, 26);
+  assert.equal(seen.size, 32);
 });
 
 // ── Files ────────────────────────────────────────────────────────────────────
@@ -201,7 +201,7 @@ test('a save changes the words, times the scene again, and marks the audio', asy
   assert.deepEqual(reply.view.scenes[0].length, { seconds: 5, from: 'plan' });
   // The earlier audio can still be played.
   assert.equal((await editor.send('GET', reply.view.scenes[0].audio.clip.url)).status, 200);
-  assert.deepEqual(reply.notes, ['Scene 1: the audio in voice.json speaks the earlier words; use “Remake voice” below.']);
+  assert.deepEqual(reply.notes, ['Scene 1: the audio in voice.json speaks the earlier words; use “Remake voice” under “Narration”.']);
   const plan = await readPlan(folder);
   assert.deepEqual(plan.scenes.map((scene: any) => scene.narration.text).filter((_: string, index: number) => index !== 1), ['One two three four five six seven eight nine ten eleven twelve thirteen.', 'Now with words.']);
   // Unlike the marker job's own moves, these fill the new length.

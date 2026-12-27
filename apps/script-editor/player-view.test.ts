@@ -10,6 +10,7 @@ import { UNSAFE_TEXT, findUnsafeCharacter } from '../../packages/contracts/src/t
 import { runCli } from '../cli/src/cli.ts';
 import { MARKER_PICTURE_16X9, writeMarkerJob } from '../media-executor/src/testing/marker-job.ts';
 import type { PlayerReply, PlayerVideo } from './script-types.ts';
+import { startTimes } from './page/scene-times.ts';
 import { openEditor } from './testing/editor-client.ts';
 import type { EditorClient } from './testing/editor-client.ts';
 
@@ -49,6 +50,18 @@ async function videoOf(editor: EditorClient): Promise<PlayerVideo> {
   assert.ok(reply.ok, JSON.stringify(reply));
   return reply.video;
 }
+
+test('the start times on the cards are those of the video', async (t) => {
+  // With the lengths of the audio, and with the planned ones.
+  const withoutAudio = await copyOf(briefJob, 'brief-without-audio');
+  await rm(join(withoutAudio, 'voice.json'));
+  for (const folder of [markerJob, briefJob, withoutAudio]) {
+    const editor = await openEditor(t, folder);
+    const { manifest } = await videoOf(editor);
+    const startFrames = startTimes((await editor.view()).scenes).map((seconds) => Math.round(seconds * manifest.fps));
+    assert.deepEqual(startFrames, manifest.scenes.map((scene) => scene.first_frame));
+  }
+});
 
 test('the digest is that of the manifest.json that render writes', async (t) => {
   for (const job of [markerJob, briefJob]) {
@@ -99,8 +112,8 @@ test('scenes whose audio is missing or out of date are silent with planned lengt
   assert.deepEqual(scenesWithSound(video), [1, 4, 5, 6]);
   assert.deepEqual(video.clips, whole.clips.filter((_, index) => index !== 1 && index !== 2));
   assert.deepEqual(video.voiceProblems, [
-    'Scene 3: its narration has changed since its audio was made; use “Remake voice” below.',
-    'Scene 2: it has narration but no audio; use “Remake voice” below.',
+    'Scene 3: its narration has changed since its audio was made; use “Remake voice” under “Narration”.',
+    'Scene 2: it has narration but no audio; use “Remake voice” under “Narration”.',
   ]);
   // A scene lasts a little longer than its audio, here by 6 frames.
   const shorterBy = whole.manifest.scenes.map((scene, index) => scene.frame_count - (video.manifest.scenes[index]?.frame_count ?? 0));
@@ -113,7 +126,7 @@ test('a voice.json that cannot be read makes every scene silent, and the reason 
   const video = await videoOf(await openEditor(t, folder));
   assert.equal(video.manifest.audio_track, undefined);
   assert.deepEqual(video.clips, []);
-  assert.deepEqual(video.voiceProblems, ['voice.json is not a voice file (not valid JSON); use “Remake voice” below.']);
+  assert.deepEqual(video.voiceProblems, ['voice.json is not a voice file (not valid JSON); use “Remake voice” under “Narration”.']);
 });
 
 test('a video that render would refuse is refused with the same sentence', async (t) => {
