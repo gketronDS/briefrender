@@ -107,6 +107,11 @@ test('every answer forbids inline scripts and anything from outside', async (t) 
     assert.ok(!policy.includes('unsafe') && !policy.includes('http') && !policy.includes('*'));
     assert.equal(headers['x-content-type-options'], 'nosniff');
     assert.equal(headers['cross-origin-resource-policy'], 'same-origin');
+    // The microphone for this page itself, and no other device for anyone.
+    const devices = String(headers['permissions-policy']).split(', ');
+    assert.ok(devices.includes('microphone=(self)'));
+    assert.ok(devices.includes('camera=()'));
+    assert.deepEqual(devices.filter((device) => !device.endsWith('=()')), ['microphone=(self)']);
   }
   const html = (await editor.send('GET', '/')).text;
   assert.doesNotMatch(html, /<script(?![^>]*\ssrc="\/)|<style|\sstyle=|\son\w+=|(src|href)="(?!\/)/);
