@@ -1,9 +1,11 @@
 // The steps from a source to a video in a folder: `brief` or `decompose` reads the source, then
 // `plan --stand-in` writes the words. These are the commands a person could type, run in this
 // process. Nothing here can spend money: the only plan command it knows is the free one.
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { CliIo } from '../../cli/src/cli.ts';
+import { fileSystemError } from '../../cli/src/plan-files.ts';
+import { withPlanLock } from '../../cli/src/plan-lock.ts';
 import { createJobFileList } from '../../script-editor/job-file-list.ts';
 import { readScriptView } from '../../script-editor/script-view.ts';
 import type { SourceKind } from '../client/source-kinds.ts';
@@ -116,4 +118,47 @@ export async function writeWords(tools: MakingTools, folder: string): Promise<{ 
     }
   });
   return { sceneTitles: await readSceneTitles(folder) };
+}
+
+// Inside the project's folder, so that what is in it can be moved into place in one step each. A
+// crash can leave it; the next making takes it away.
+const WORK_FOLDER = '.first-cut';
+
+// Makes slides and words from the brief.json that approving a story wrote. An earlier video is
+// replaced only when the new one is finished; until then, and after any failure, it stays as it was.
+export async function makeFromStory(tools: MakingTools, folder: string): Promise<{ sceneTitles: string[] }> {
+  const workFolder = join(folder, WORK_FOLDER);
+  await rm(workFolder, { recursive: true, force: true });
+  await mkdir(workFolder);
+  try {
+    tools.onStep('slides');
+    await run(tools, folder, ['brief', join(folder, 'brief.json'), '--out', workFolder]);
+    const made = await writeWords(tools, workFolder);
+    const placed = await withPlanLock(folder, () => putInPlace(workFolder, folder));
+    if (!placed.ok) {
+      throw new MakingProblem([sentenceWithoutFolder(placed.issue.message, folder)]);
+    }
+    return made;
+  } finally {
+    await rm(workFolder, { recursive: true, force: true });
+  }
+}
+
+// The earlier plan goes first and the new one comes last. If the computer stops in between, the
+// project is a draft with an approved story, from which the video can be made again.
+async function putInPlace(workFolder: string, folder: string): Promise<void> {
+  await setAside(folder, 'plan');
+  await setAside(folder, 'deck');
+  for (const name of ['deck.json', 'plan-cost.json', 'plan.json']) {
+    await rename(join(workFolder, name), join(folder, name));
+  }
+}
+
+// As the `brief` command does with a deck that it replaces.
+async function setAside(folder: string, name: 'plan' | 'deck'): Promise<void> {
+  try {
+    await rename(join(folder, `${name}.json`), join(folder, `${name}.previous.json`));
+  } catch (error) {
+    if (fileSystemError(error)?.code !== 'ENOENT') throw error;
+  }
 }
