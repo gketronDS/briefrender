@@ -31,6 +31,9 @@ const EXIT_OK = 0;
 const EXIT_FAILED = 1;
 const EXIT_USAGE = 2;
 
+// The first line gives the full count; a damaged deck could have thousands of problems.
+const MAX_PRINTED_ISSUES = 20;
+
 const VIDEO_FILE = 'video.mp4';
 const MANIFEST_FILE = 'manifest.json';
 const REPORT_FILE = 'render-report.json';
@@ -212,8 +215,11 @@ export async function runRenderCommand(argv: string[], io: CliIo, options: { too
   const compiled = compileManifest({ deck, plan, pictureSizes, metrics, options: { burnedCaptions: args.burnedCaptions, watermarkText: args.watermarkText } });
   if (compiled.status === 'refused') {
     io.stderr.write(`Cannot render: ${compiled.issues.length} problem(s) found. Nothing was written.\n`);
-    for (const issue of compiled.issues) {
+    for (const issue of compiled.issues.slice(0, MAX_PRINTED_ISSUES)) {
       io.stderr.write(`  ${issue.message}\n`);
+    }
+    if (compiled.issues.length > MAX_PRINTED_ISSUES) {
+      io.stderr.write(`  and ${compiled.issues.length - MAX_PRINTED_ISSUES} more\n`);
     }
     return EXIT_FAILED;
   }

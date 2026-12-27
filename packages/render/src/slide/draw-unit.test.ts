@@ -176,9 +176,7 @@ test('an element that cannot be drawn is refused, never left out', () => {
   assert.equal(problemsOf(chart)[0]?.problem, 'has a box that is too low for a chart.');
 });
 
-test('a slide with far too many elements or lines is refused', () => {
-  const [title] = elementsOf({ kind: 'title', heading: 'x' });
-  assert.match(problemsOf(Array(31).fill(title))[0]?.problem ?? '', /31 elements; at most 30/);
+test('a slide with far too many lines is refused', () => {
   const code = elementsOf(CODE)[1]!;
   assert.match(problemsOf(Array(12).fill(code))[0]?.problem ?? '', /more on the slide than can be drawn/);
 });

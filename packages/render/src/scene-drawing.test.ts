@@ -129,3 +129,14 @@ test('an element that the unit lists but the deck lacks is refused, not left out
   deck.units[0]!.element_ids = ['h', 'toString'];
   assert.deepEqual(messagesOf(deck, planOf('unit_1')), ['Scene scn_01 shows the element "toString", which deck.json does not define.']);
 });
+
+test('a slide with far too many elements is one problem, however many of them are undefined', () => {
+  const deck = mixedDeck();
+  const message = (count: number) => [`Scene scn_01 shows ${count} elements; at most 30 can be drawn on a slide. Remove some from deck.json.`];
+  deck.units[0]!.element_ids = Array.from({ length: 20_000 }, (_, index) => `unknown_${index}`);
+  assert.deepEqual(messagesOf(deck, planOf('unit_1')), message(20_000));
+  deck.units[0]!.element_ids = Array(31).fill('h');
+  assert.deepEqual(messagesOf(deck, planOf('unit_1')), message(31));
+  deck.units[0]!.element_ids = Array(30).fill('h');
+  assert.equal(compile(deck, planOf('unit_1')).status, 'ready');
+});

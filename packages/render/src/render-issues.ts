@@ -114,6 +114,11 @@ export function logoUnreadable(path: string, maxSidePx: number): RenderIssue {
   return { code: 'logo_unreadable', sceneId: null, message };
 }
 
+export function tooManyElements(sceneId: string, elementCount: number, maxElements: number): RenderIssue {
+  const message = `Scene ${printableLine(sceneId)} shows ${elementCount} elements; at most ${maxElements} can be drawn on a slide. Remove some from deck.json.`;
+  return { code: 'element_not_drawable', sceneId, message };
+}
+
 export function undefinedElement(sceneId: string, elementId: string): RenderIssue {
   const message = `Scene ${printableLine(sceneId)} shows the element ${quoted(elementId)}, which deck.json does not define.`;
   return { code: 'element_not_drawable', sceneId, message };

@@ -41,7 +41,8 @@ export type UnitDrawing =
 
 // Far above what a brief can ask for (7 elements); they keep a hostile deck.json from growing
 // the filter graph without end.
-const MAX_ELEMENTS = 30;
+// The number of elements is checked by the caller (drawScene), before it looks them up.
+export const MAX_ELEMENTS = 30;
 const MAX_TEXT_LENGTH = 2_000;
 const MAX_LINES = 120;
 const MAX_RECTANGLES = 60;
@@ -66,10 +67,6 @@ interface Parts {
 
 // The brand's font must be a supported one (isSupportedFamily); the caller checks it once.
 export function drawUnit(elements: VisualElement[], brand: DeckBrand): UnitDrawing {
-  if (elements.length > MAX_ELEMENTS) {
-    const extra = elements[MAX_ELEMENTS] as VisualElement;
-    return { status: 'refused', problems: [notDrawable(extra, 'element', `is one of ${elements.length} elements; at most ${MAX_ELEMENTS} can be drawn on a slide.`)] };
-  }
   const drawing: SlideDrawing = { background_color: brand.colors.background.toLowerCase(), rectangles: [], texts: [], logo: null };
   const faces = new Set<FontFace>();
   const problems: DrawProblem[] = [];

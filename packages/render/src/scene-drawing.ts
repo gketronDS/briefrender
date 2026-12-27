@@ -6,7 +6,7 @@ import type { Scene } from '../../contracts/src/video-plan.ts';
 import * as issues from './render-issues.ts';
 import type { RenderIssue } from './render-issues.ts';
 import { drawingFontPin } from './slide/drawing-fonts.ts';
-import { drawUnit, frameRect } from './slide/draw-unit.ts';
+import { drawUnit, frameRect, MAX_ELEMENTS } from './slide/draw-unit.ts';
 import { logoBox } from './slide/layout.ts';
 import { isSupportedFamily } from './slide/text-fit.ts';
 import type { FontFace } from './slide/text-fit.ts';
@@ -56,6 +56,12 @@ export interface SceneDrawing {
 }
 
 export function drawScene(scene: Scene, unit: SourceUnit, deck: Deck, usable: UsableBrand, found: RenderIssue[]): SceneDrawing | null {
+  // Counted before the ids are looked up, so a hostile list of ids is one problem, not thousands.
+  const elementCount = unit.element_ids.length;
+  if (elementCount > MAX_ELEMENTS) {
+    found.push(issues.tooManyElements(scene.id, elementCount, MAX_ELEMENTS));
+    return null;
+  }
   const elements: VisualElement[] = [];
   for (const elementId of unit.element_ids) {
     if (Object.hasOwn(deck.elements, elementId)) {
@@ -64,7 +70,7 @@ export function drawScene(scene: Scene, unit: SourceUnit, deck: Deck, usable: Us
       found.push(issues.undefinedElement(scene.id, elementId));
     }
   }
-  if (elements.length < unit.element_ids.length) {
+  if (elements.length < elementCount) {
     return null;
   }
   const result = drawUnit(elements, usable.brand);
