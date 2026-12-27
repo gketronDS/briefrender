@@ -283,3 +283,13 @@ test('a repository made to be slow is read in a moment', async () => {
   await read({ files: { ...Object.fromEntries(names.map((name) => [name, paragraphs])), 'docs/usage.md': `\`\`\`${'\n'.repeat(290_000)}` }, about: { description: 'A kiln' } }).material;
   assert.ok(performance.now() - started < 5_000);
 });
+
+test('sentences and lists come without marks, code and tables as they are', async () => {
+  const readme = '# Kiln\n\nKiln is an **open** [oven](https://example.com).\n\n## Use\n\n```sh\nkiln **fire**\n```\n\n| Part | Use |\n| --- | --- |\n| **Oven** | hot |';
+  const { passages } = await read({ files: { 'README.md': readme } }).material;
+  assert.deepEqual(new Set(passages.filter((passage) => passage.source.kind === 'file' && passage.source.path === 'README.md').map(({ text }) => text)), new Set([
+    'Kiln is an open oven.',
+    '```sh\nkiln **fire**\n```',
+    'Part | Use\n**Oven** | hot',
+  ]));
+});

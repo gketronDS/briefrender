@@ -46,6 +46,24 @@ function endOfComment(lines: string[], start: number): number | null {
   return end === start ? null : end;
 }
 
+// The words of the comment, one line for each of its lines: without the marks that make it a
+// comment and without backticks around a name, which nobody copies who quotes it.
+function wordsOfComment(lines: string[]): string {
+  const first = (lines[0] ?? '').trimStart();
+  const isStarred = first.startsWith('/*');
+  const isQuoted = first.startsWith('"""') || first.startsWith("'''");
+  const words = lines.map((wholeLine) => {
+    const line = wholeLine.trim();
+    if (isStarred) {
+      const withoutEnd = line.endsWith('*/') ? line.slice(0, -'*/'.length) : line;
+      return withoutEnd.replace(/^(?:\/\*+!?|\*(?!\*))[ \t]?/, '').trimEnd();
+    }
+    const withoutMarks = isQuoted ? line.replace(/^(?:"""|''')|(?:"""|''')$/g, '') : line.replace(/^(?:\/\/[/!]*|#+!?)[ \t]?/, '');
+    return withoutMarks.trimEnd();
+  });
+  return words.join('\n').replace(/`([^`\n]+)`/g, '$1');
+}
+
 // Whether something follows the closing mark on the last line. A comment of '//' or '#' lines has
 // no closing mark: each of its lines is comment to the end.
 function hasCodeAfterEnd(lines: string[], start: number, end: number): boolean {
@@ -82,7 +100,7 @@ export function readOpeningComment(program: string): LineSpan | null {
     const wordCount = text.match(/[\p{L}\p{N}]+/gu)?.length ?? 0;
     // A legal notice often stands above the comment that explains.
     if (!LEGAL_WORDS.test(text) && wordCount >= FEWEST_WORDS) {
-      return { text, firstLine: index + 1, lastLine: end };
+      return { text: wordsOfComment(lines.slice(index, end)), firstLine: index + 1, lastLine: end };
     }
     index = end;
   }

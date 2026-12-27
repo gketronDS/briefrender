@@ -6,7 +6,7 @@ import { readOpeningComment } from './opening-comment.ts';
 
 test('the opening comment is found below a legal notice, in each style', () => {
   const explains = 'Fires the pots one after another.';
-  assert.deepEqual(readOpeningComment(`#!/usr/bin/env node\n// Copyright 2026 Example\n\n// ${explains}\n// Slowly.\ncode();\n`), { text: `// ${explains}\n// Slowly.`, firstLine: 4, lastLine: 5 });
+  assert.deepEqual(readOpeningComment(`#!/usr/bin/env node\n// Copyright 2026 Example\n\n// ${explains}\n// Slowly.\ncode();\n`), { text: `${explains}\nSlowly.`, firstLine: 4, lastLine: 5 });
   assert.equal(readOpeningComment(`/**\n * ${explains}\n */\ncode();`)?.lastLine, 3);
   assert.equal(readOpeningComment(`"""${explains}"""\nimport os`)?.lastLine, 1);
   assert.equal(readOpeningComment(`# ${explains}\nimport os`)?.lastLine, 1);
@@ -58,7 +58,22 @@ test('code after the closing mark of a longer comment is not copied, and a star 
 });
 
 test('an old line end closes a // comment', () => {
-  assert.equal(readOpeningComment("// Fires the pots one after another\rconst KEY = 'x';")?.text, '// Fires the pots one after another');
+  assert.equal(readOpeningComment("// Fires the pots one after another\rconst KEY = 'x';")?.text, 'Fires the pots one after another');
+});
+
+test('the marks of a comment are left out, and each line keeps its place', () => {
+  const words = 'Fires the pots of `kiln` one after another.';
+  const plain = 'Fires the pots of kiln one after another.';
+  const comments = [
+    [`//! ${words}\n//!\n//! - slowly`, `${plain}\n\n- slowly`],
+    [`# ${words}\n#\n# - slowly`, `${plain}\n\n- slowly`],
+    [`/**\n * ${words}\n *\n * - slowly\n */`, `\n${plain}\n\n- slowly\n`],
+    [`/* ${words} */`, plain],
+    [`"""${words}\n\n- slowly\n"""`, `${plain}\n\n- slowly\n`],
+  ];
+  for (const [comment, expected] of comments) {
+    assert.equal(readOpeningComment(comment ?? '')?.text, expected);
+  }
 });
 
 test('settings and programs made to be slow are read in a moment', () => {

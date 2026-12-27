@@ -1,5 +1,5 @@
 // Turns the files that were read into passages: which question each helps to answer, and in which
-// order they are most useful. It copies and never rewrites, and it asks nobody.
+// order they are most useful. It copies the words and never rewrites them, and it asks nobody.
 import { createHash } from 'node:crypto';
 import { MAX_PASSAGE_CHARACTERS, cleanSourceText, splitIntoPassageTexts, tableText } from '../../../../packages/contracts/src/source-material.ts';
 import type { MaterialGap, Passage } from '../../../../packages/contracts/src/source-material.ts';
@@ -10,6 +10,7 @@ import { readMarkdown, splitLines } from './markdown-blocks.ts';
 import type { MarkdownBlock } from './markdown-blocks.ts';
 import { readOpeningComment } from './opening-comment.ts';
 import type { LineSpan } from './opening-comment.ts';
+import { plainWords } from './plain-words.ts';
 import { QUESTION_IN_WORDS, REPOSITORY_QUESTIONS, isAboutTheProject, questionOfHeadings, saysForWhom } from './repository-questions.ts';
 import type { RepositoryQuestion } from './repository-questions.ts';
 
@@ -58,6 +59,7 @@ const MAX_CELL_LENGTH = 300;
 const MAX_CELLS = 30;
 const MAX_ROWS = 200;
 const MAX_PLACE_LENGTH = 300;
+const IS_MARKDOWN = /(?:\.mdx?|\.markdown|(?:^|\/)readme)$/i;
 
 // --- blocks to candidates ----------------------------------------------------------------
 
@@ -132,8 +134,9 @@ function toCandidates(kind: Passage['kind'], span: LineSpan, origin: Origin): Ca
       return text.trim() === '' ? [] : [{ ...base, ...lines, text, isCut, ...(hasRows ? { rows } : {}) }];
     }
     const texts = splitIntoPassageTexts(cleanSourceText(piece.text));
-    const text = texts[0];
-    return text === undefined ? [] : [{ ...base, ...lines, text, isCut: isLastOfCutBlock || texts.length > 1 }];
+    const isMarkdownText = (kind === 'text' || kind === 'list') && IS_MARKDOWN.test(origin.path);
+    const text = isMarkdownText ? cleanSourceText(plainWords(texts[0] ?? '')) : (texts[0] ?? '');
+    return text.trim() === '' ? [] : [{ ...base, ...lines, text, isCut: isLastOfCutBlock || texts.length > 1 }];
   });
 }
 
@@ -188,7 +191,6 @@ function guideCandidates({ file, text }: ReadFile): Candidate[] {
   });
 }
 
-const IS_MARKDOWN = /(?:\.mdx?|\.markdown|(?:^|\/)readme)$/i;
 const IS_MANIFEST = /\.(?:json|toml)$/i;
 
 // The beginning of a text is enough to say what a part is.

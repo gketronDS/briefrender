@@ -22,7 +22,7 @@ It asks no model and costs nothing. It only reads: it asks GitHub's interface fo
 | What its main parts are | sections about architecture or structure, for each part the opening of its README or guide, its manifest's description or the comment at the top of its program, and the services in the Compose file |
 | How it is used | sections about installing, starting, running and commands |
 
-Sections about running the project (contributing, licence, hiring, support, changelog) are left out, and so are hidden comments in a document, also from the middle of a line. From settings files only the description and the names of the services with their images are copied, because settings can hold passwords.
+Sections about running the project (contributing, licence, hiring, support, changelog) are left out, and so are hidden comments in a document, also from the middle of a line. The marks of Markdown and of program comments (`**`, backticks, the address of a link) are taken out of sentences and lists, so that a quote matches the passage; code and tables stay as they are. From settings files only the description and the names of the services with their images are copied, because settings can hold passwords.
 
 ## What it writes
 
