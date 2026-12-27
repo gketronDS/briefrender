@@ -1,8 +1,9 @@
 // What one code cell's saved outputs show: pictures (PNG) and plain texts. Everything else is
-// left out and named. An output's HTML and scripts are never read: Jupyter saves a table as plain
-// text beside its HTML, and that text is what is used.
+// left out and named. Scripts are never read. Jupyter saves most tables as plain text beside their
+// HTML, and that text is what is used; only a table that has no such text is read from its HTML.
 import type { SourceGap } from '../../../../packages/contracts/src/source-gaps.ts';
 import { usableChartPicture } from './chart-picture.ts';
+import { htmlTables } from './html-table.ts';
 import { SavedTextSchema } from './read-notebook.ts';
 import type { CodeCell } from './read-notebook.ts';
 
@@ -78,6 +79,15 @@ export function cellContent(cell: CodeCell): CellContent {
     }
     if (text.trim() !== '' && !isOnlyAnObjectName(text) && !types.some((type) => PICTURE_LIKE.test(type))) {
       addText(items, text);
+      return;
+    }
+    const html = types.some((type) => PICTURE_LIKE.test(type)) ? undefined : SavedTextSchema.safeParse(data['text/html']).data;
+    const { tables, hasOtherText } = htmlTables(html ?? '');
+    if (tables.length > 0) {
+      tables.forEach((table) => addText(items, table));
+      if (hasOtherText) {
+        addGap('text_beside_table_left_out', `the words beside a table in ${place} were left out`, true);
+      }
       return;
     }
     if (types.length > 0) {

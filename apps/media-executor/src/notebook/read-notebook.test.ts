@@ -17,8 +17,8 @@ function refusal(bytes: Uint8Array): string {
 test('cells are numbered from 1, and text saved as a list of lines is joined', () => {
   const cells = readNotebook(notebookBytes([markdownCell(['# A\n', 'text']), { cell_type: 'raw', source: 'x' }, codeCell('1 + 1', 3, [printed(['a\n', 'b'])])]));
   assert.deepEqual(cells[0], { kind: 'markdown', number: 1, source: '# A\ntext' });
-  assert.equal(cells.length, 2);
-  const code = cells[1];
+  assert.deepEqual(cells[1], { kind: 'other', number: 2 });
+  const code = cells[2];
   assert.ok(code?.kind === 'code');
   assert.deepEqual([code.number, code.runNumber, code.source], [3, 3, '1 + 1']);
   assert.deepEqual(code.outputs, [{ kind: 'stream', name: 'stdout', text: 'a\nb' }]);

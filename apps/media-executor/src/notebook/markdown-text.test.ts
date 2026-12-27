@@ -62,3 +62,9 @@ test('pictures given by a name or with brackets in their address are counted too
   const [section] = markdownSections('see ![a][ref] and ![b](x_(1).png)');
   assert.deepEqual([section?.paragraphs, section?.pictureCount], [['see and'], 2]);
 });
+
+test('formulas in dollar signs become text, amounts of money stay', () => {
+  assert.deepEqual(paragraphsOf('the effect $\\beta_1$ and $x_i$ cost $5 and $10'), ['the effect β_1 and x_i cost $5 and $10']);
+  assert.deepEqual(paragraphsOf('before\n$$\ny_i = \\beta X_i\n+ \\tau D_i\n$$\nafter $$ a*b*c $$'), ['before', 'y_i = β X_i + τ D_i', 'after a*b*c']);
+  assert.deepEqual(paragraphsOf('$$ \\foo{x} $$'), ['$$ \\foo{x} $$']);
+});

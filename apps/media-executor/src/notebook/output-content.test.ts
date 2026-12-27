@@ -75,3 +75,11 @@ test('warnings between prints do not split what was printed', () => {
   const content = contentOf([printed('a\n'), printed('careful', 'stderr'), printed('b\n')]);
   assert.deepEqual(texts(content), ['a\nb']);
 });
+
+test('a table that is saved only as HTML is read, each one as a result of its own', () => {
+  const name = "<class 'statsmodels.iolib.summary.Summary'>";
+  const html = '<table><tr><th>R-squared:</th><td>0.31</td></tr></table><table><tr><th>x</th><td>2.5</td></tr></table>Notes: y';
+  const content = contentOf([result({ 'text/html': html, 'text/latex': 'z', 'text/plain': `${name}\n"""\n   OLS\n"""` }), result({ 'text/html': html, 'text/plain': name })]);
+  assert.deepEqual(texts(content).slice(-2), ['R-squared:  0.31', 'x  2.5']);
+  assert.deepEqual(content.gaps.map((gap) => gap.code), ['text_beside_table_left_out']);
+});
