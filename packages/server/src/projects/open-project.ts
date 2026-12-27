@@ -30,7 +30,7 @@ export interface OpenedProject {
   deckText: string;
   planText: string | null;
   files: OpenedFile[];
-  // The project's newest voice track, whichever version is opened; null when there is none.
+  // The newest voice track recorded for this version or an earlier one; null when there is none.
   voice: OpenedVoice | null;
 }
 
@@ -57,7 +57,7 @@ export function openProject(services: ProjectServices, principal: Principal, inp
     }
     const { projectName, headVersion, hasOriginal, number, id, deckText, deckSha256, planText } = result.found;
     const files = await readDeckFiles(sql, principal, projectId, deckSha256);
-    const voice = await readNewestVoice(sql, principal, projectId);
+    const voice = await readVoiceOfVersion(sql, principal, projectId, number);
     const version: VersionRef = { projectId, versionNumber: number, versionId: id };
     return { status: 'opened', project: { name: projectName, version, headVersion, hasOriginal, deckText, planText, files, voice } };
   });
@@ -75,11 +75,14 @@ async function readDeckFiles(sql: SqlRunner, principal: Principal, projectId: st
   return rows.map(openedFile);
 }
 
-async function readNewestVoice(sql: SqlRunner, principal: Principal, projectId: string): Promise<OpenedVoice | null> {
+// The newest track recorded for this version or an earlier one. For the newest version that is the
+// newest track. An older version does not get a later voice, which was made for other words:
+// recorded again from there, it would hide that later voice without anyone being told.
+async function readVoiceOfVersion(sql: SqlRunner, principal: Principal, projectId: string, versionNumber: number): Promise<OpenedVoice | null> {
   const [track] = await sql.query<{ number: number; voiceText: string }>(
     `SELECT number, body::text AS "voiceText" FROM voice_tracks
-     WHERE workspace_id = $1 AND project_id = $2 ORDER BY number DESC LIMIT 1`,
-    [principal.workspaceId, projectId],
+     WHERE workspace_id = $1 AND project_id = $2 AND version_number <= $3 ORDER BY number DESC LIMIT 1`,
+    [principal.workspaceId, projectId, versionNumber],
   );
   if (track === undefined) {
     return null;
