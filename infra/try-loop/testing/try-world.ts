@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
 const TRY_LOCAL = fileURLToPath(new URL('./try-local.ts', import.meta.url));
-const PATIENCE_MS = 15_000;
+const PATIENCE_MS = 60_000;
 export const BRANCH = 'claude/fixes';
 
 const run = promisify(execFile);

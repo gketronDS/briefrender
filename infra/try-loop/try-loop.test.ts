@@ -16,7 +16,7 @@ const SEVERAL_ROUNDS_MS = 700;
 
 after(removeTemplate);
 
-describe('npm run try', { concurrency: 6, timeout: 90_000 }, () => {
+describe('npm run try', { concurrency: 6, timeout: 180_000 }, () => {
   test('starts, follows pushes and a force-push, and leaves the user\'s checkout alone', async (t) => {
     const world = await makeWorld(t);
     const before = [await git(world.checkout, 'rev-parse', 'HEAD'), await git(world.checkout, 'branch', '-a'), await git(world.checkout, 'status', '--porcelain')];

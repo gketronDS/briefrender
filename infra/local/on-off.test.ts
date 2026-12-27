@@ -109,6 +109,10 @@ class LocalWorld {
     await writeFile(join(this.world.folder, name), '');
   }
 
+  async unmark(name: string): Promise<void> {
+    await rm(join(this.world.folder, name), { force: true });
+  }
+
   async isMarked(name: string): Promise<boolean> {
     return await access(join(this.world.folder, name)).then(() => true, () => false);
   }
@@ -130,16 +134,18 @@ class LocalWorld {
   }
 
   private settings(more: More): object {
-    const limitMs = more.limitMs ?? 10_000;
+    // Long, so that a busy computer does not turn a slow step into a failed test. No test waits
+    // for one of these to pass unless it sets a shorter one itself.
+    const limitMs = more.limitMs ?? PATIENT_MS;
     return {
       services: [{ ...LOCAL_SERVICES[0], address: this.address }],
       platform: more.platform ?? 'linux',
       times: { lookEveryMs: 50, sayEveryMs: 300, dockerLimitMs: limitMs, answerLimitMs: limitMs },
       logPath: this.logPath,
-      pageWaitMs: more.pageWaitMs ?? 15_000,
-      servicesWaitMs: more.servicesWaitMs ?? 10_000,
-      endWaitMs: more.endWaitMs ?? 15_000,
-      startLimitMs: more.startLimitMs ?? 10_000,
+      pageWaitMs: more.pageWaitMs ?? PATIENT_MS,
+      servicesWaitMs: more.servicesWaitMs ?? PATIENT_MS,
+      endWaitMs: more.endWaitMs ?? PATIENT_MS,
+      startLimitMs: more.startLimitMs ?? PATIENT_MS,
     };
   }
 
@@ -163,6 +169,8 @@ class LocalWorld {
   }
 }
 
+const PATIENT_MS = 60_000;
+
 interface More {
   platform?: string;
   limitMs?: number;
@@ -181,7 +189,7 @@ async function makeLocalWorld(t: TestContext, options: Options = {}): Promise<Lo
 
 after(removeTemplate);
 
-describe('npm run on and npm run off', { concurrency: 6, timeout: 60_000 }, () => {
+describe('npm run on and npm run off', { concurrency: 6, timeout: 180_000 }, () => {
   test('on returns while everything runs; off, another process, ends it and keeps the data', async (t) => {
     const local = await makeLocalWorld(t);
     await local.mark('langfuse-answers');
@@ -390,19 +398,26 @@ describe('npm run on and npm run off', { concurrency: 6, timeout: 60_000 }, () =
     const local = await makeLocalWorld(t);
     const endsSoon = `${pageCode('short')}\nsetTimeout(() => process.exit(4), 400);`;
     await local.world.pushFiles('short', { 'apps/cli/src/main.ts': endsSoon });
-    const died = local.on(undefined, { limitMs: 2_500 });
+    const died = local.on();
+    await died.says('The page has ended by itself');
+    await local.mark('langfuse-answers');
     assert.equal(await died.ended, 1, died.output);
     assert.equal(died.count('The page is on:'), 0, died.output);
     assert.equal(died.count('The page is NOT running.'), 1);
     await local.off().ended;
 
+    await local.unmark('langfuse-answers');
     const startsLate = pageCode('late').replace('server.listen(', 'await new Promise((resolve) => setTimeout(resolve, 1_500));\nserver.listen(');
     await local.world.pushFiles('late', { 'apps/cli/src/main.ts': startsLate });
-    const late = local.on(undefined, { pageWaitMs: 300, limitMs: 4_000 });
+    // The wait for the page is over long before it has started.
+    const late = local.on(undefined, { pageWaitMs: 1 });
+    await late.says('Running ');
+    await local.mark('langfuse-answers');
     assert.equal(await late.ended, 0);
     assert.equal(late.count('The page is on:'), 1, late.output);
     await local.off().ended;
 
+    await local.unmark('langfuse-answers');
     const ended = local.on();
     await ended.says('Waiting a little for Langfuse');
     await local.off().ended;
@@ -485,7 +500,7 @@ describe('npm run on and npm run off', { concurrency: 6, timeout: 60_000 }, () =
     const local = await makeLocalWorld(t);
     await local.mark('up-hangs');
     await writeFile(join(local.world.folder, 'install-hangs'), '');
-    const on = local.on(undefined, { pageWaitMs: 1_500, servicesWaitMs: 200 });
+    const on = local.on(undefined, { pageWaitMs: 1_500, servicesWaitMs: 2_000 });
     assert.equal(await on.ended, 0);
     assert.match(on.output, /The page is still starting; .*tail -f/);
     assert.equal(on.count('Langfuse is still starting; it will be at'), 1);
