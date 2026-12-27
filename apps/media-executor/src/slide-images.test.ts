@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { crc32, deflateSync } from 'node:zlib';
@@ -393,6 +393,18 @@ test('the programs put their temporary files in the run\'s work folder', async (
     await renderSlideImages(input, { soffice });
     const [seenHome, seenTmpdir] = (await readFile(seenFile, 'utf8')).trim().split(' ');
     assert.equal(seenTmpdir, seenHome);
+  });
+});
+
+// LibreOffice makes no PDF when its TMPDIR is a relative path.
+test('a relative TMPDIR reaches the programs as a full path', async () => {
+  await withTempDir(async (dir) => {
+    const seenFile = join(dir, 'seen.txt');
+    const soffice = await writeFakeProgram(dir, 'fake-soffice', `echo "$TMPDIR" > "${seenFile}"; exit 3`);
+    const input = await inputFor('basic-shapes', 3, FOUR_BY_THREE, join(dir, 'out'));
+    await withVariables({ TMPDIR: relative(process.cwd(), dir) }, () => renderSlideImages(input, { soffice }));
+    const seenTmpdir = (await readFile(seenFile, 'utf8')).trim();
+    assert.ok(seenTmpdir.startsWith(join(dir, 'briefrender-slides-')), seenTmpdir);
   });
 });
 

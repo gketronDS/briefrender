@@ -209,7 +209,9 @@ export async function renderSlideImages(
   let workDir: string | null = null;
   let checkedPages: CheckedPages | SlideImagesResult;
   try {
-    workDir = await mkdtemp(join(tmpdir(), 'briefrender-slides-'));
+    // A full path, also when TMPDIR is a relative one: LibreOffice gets this folder as its own
+    // TMPDIR, and with a relative path there it makes no PDF.
+    workDir = await mkdtemp(resolve(tmpdir(), 'briefrender-slides-'));
     checkedPages = await renderInWorkDir(input, expectedSize, resolvedTools, workDir);
   } catch (error) {
     if (!isFileSystemError(error)) {
