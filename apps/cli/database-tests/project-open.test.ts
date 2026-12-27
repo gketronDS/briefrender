@@ -13,19 +13,21 @@ import { MARKER_PICTURE_16X9, MARKER_PICTURE_4X3 } from '../../media-executor/sr
 import { createFromFolder } from '../src/project-create.ts';
 import { readProjectLink } from '../src/project-link.ts';
 import { openIntoFolder } from '../src/project-open.ts';
+import { addOriginal } from '../src/project-original.ts';
 import type { FolderRefusal } from '../src/project-refusal.ts';
 import { unreachable, withDatabase, writePptxJob } from '../src/testing/project-jobs.ts';
 
 let testDatabase: TestDatabase;
 let sample: SampleProject;
 let job: string;
+let originalPath: string;
 let projectId: string;
 
 before(async () => {
   testDatabase = await createTestDatabase({ migrated: true });
   sample = await createSampleProject(testDatabase.database);
   job = join(sample.folder, 'job');
-  await writePptxJob(job);
+  originalPath = await writePptxJob(job);
   const created = await createFromFolder(sample.services, LOCAL_PRINCIPAL, { folder: job, name: 'Talk', originalPath: null });
   assert.ok(created.status === 'created');
   projectId = created.version.projectId;
@@ -97,6 +99,34 @@ test('a stored file that is damaged leaves no folder', async () => {
   assert.equal(refusal.code, 'object_damaged');
   assert.match(refusal.message, /^Cannot open the project, because of "assets\/markers-.+": The stored file is damaged\.$/);
   assert.deepEqual(await readdir(place), []);
+});
+
+test('the original comes with it only when it is asked for, under its own name', async () => {
+  const { place, folder } = await newPlace();
+  const openWithOriginal = () => openIntoFolder(sample.services, LOCAL_PRINCIPAL, { projectId, folder, withOriginal: true });
+  const notKept = await openWithOriginal();
+  assert.ok(notKept.status === 'refused');
+  assert.equal(notKept.refusal.code, 'original_not_found');
+  assert.deepEqual(await readdir(place), []);
+
+  await addOriginal(sample.services, LOCAL_PRINCIPAL, { folder: job, originalPath });
+  const opened = await openWithOriginal();
+  assert.ok(opened.status === 'opened', JSON.stringify(opened));
+  assert.deepEqual([opened.originalName, opened.original], ['talk.pptx', 'kept']);
+  assert.deepEqual(await readFile(join(folder, 'talk.pptx')), await readFile(originalPath));
+  const getFile: ProjectServices['objects']['getFile'] = async (object, path) => {
+    if (path.endsWith('.pptx')) throw new ObjectStoreError('object_damaged', 'The stored file is damaged.');
+    return sample.services.objects.getFile(object, path);
+  };
+  const services = { ...sample.services, objects: { ...sample.services.objects, getFile } };
+  const damaged = await openIntoFolder(services, LOCAL_PRINCIPAL, { projectId, folder: `${folder}-damaged`, withOriginal: true });
+  assert.ok(damaged.status === 'refused');
+  assert.match(damaged.refusal.message, /^Cannot open the project with its PowerPoint file: The stored file is damaged\. /);
+  assert.deepEqual(await readdir(place), ['opened']);
+  const without = await open(`${folder}-2`);
+  assert.ok(without.status === 'opened');
+  assert.equal(without.originalName, null);
+  assert.deepEqual((await readdir(`${folder}-2`)).toSorted(), ['assets', 'deck.json', 'plan.json', 'project.json']);
 });
 
 test('a hostile path in the database is refused', async () => {

@@ -259,7 +259,7 @@ This keeps the script editor running at the newest version of `main` or of the b
 ```
 npm run cli -- project create <folder> [--name <name>] [--original <deck.pptx>]
 npm run cli -- project save <folder>
-npm run cli -- project open <project-id> --out <folder>
+npm run cli -- project open <project-id> --out <folder> [--with-original]
 ```
 
 These keep a job folder, with every version you save, in a PostgreSQL database on your own computer, and write it back into a folder. No other command needs the database. The voice and the video are not kept yet. See [Save a project](docs/saved-projects.md).

@@ -50,7 +50,7 @@ Created project 0d9c4e1a-7a52-4c1e-9f0b-3b1f6c2d8e47. my-job is saved as its ver
 Not kept, so only in this folder: plan-cost.json
 ```
 
-The long id names the project. `project list` shows it again. `--name` is the folder's name if you leave it out. `--original` is the PowerPoint file; it is stored once, beside the project, and only for you to have. If you leave it out you can add it later:
+The long id names the project. `project list` shows it again. `--name` is the folder's name if you leave it out. `--original` is the PowerPoint file; it is stored once, beside the project, and only for you to have back. If you leave it out you can add it later:
 
 ```sh
 npm run cli -- project save my-job --original apps/media-executor/fixtures/decks/basic-shapes.pptx
@@ -69,7 +69,17 @@ Opened version 1 of "Quarterly results" into reopened
 Saved: reopened is version 1 of "Quarterly results" (0d9c4e1a-7a52-4c1e-9f0b-3b1f6c2d8e47).
 ```
 
-`--version 1` opens an earlier version. The small file `project.json` in the folder says which project and version it came from; leave it there.
+`--version 1` opens an earlier version. `--with-original` also writes the PowerPoint file into the folder, under the name it had when you added it. When a file of the project has that name, it is called `original.pptx`:
+
+```sh
+npm run cli -- project open <project-id> --out with-original --with-original
+```
+
+```text
+The original PowerPoint file is in it as "basic-shapes.pptx".
+```
+
+The small file `project.json` in the folder says which project and version it came from; leave it there.
 
 ## Change it and save
 
@@ -110,7 +120,7 @@ The commands exit with 0 when they did what you asked, with 1 when they did not 
 
 ## What is not kept
 
-A project keeps `deck.json`, `plan.json`, the pictures in `assets/` that the deck names (a brand's logo too) and, if you gave it, the original PowerPoint file. It does not keep these yet, so they exist only in your folder:
+A project keeps `deck.json`, `plan.json`, the pictures in `assets/` that the deck names (a brand's logo too) and, if you gave it, the original PowerPoint file. An original belongs to the deck that was read from it: after you save a deck from another PowerPoint file, `save` says that its original is not kept until you add that file too. It does not keep these yet, so they exist only in your folder:
 
 - the fact check in `plan.json`; run `check` again after opening;
 - the voice: `voice.json` and everything in `voice/`, your own recordings and paid voices too;

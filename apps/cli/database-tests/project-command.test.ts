@@ -141,6 +141,9 @@ test('open says which version it wrote, and which is newest', async () => {
   const { exitCode, stdout } = await run(['open', job.first.projectId, '--out', opened, '--version', '1']);
   assert.equal(exitCode, 0);
   assert.match(stdout, /^Opened version 1 of ".+" into .+\nThe newest version is 2\.\n/);
+  await run(['save', job.folder, '--original', job.originalPath]);
+  const withOriginal = await run(['open', job.first.projectId, '--out', `${opened}-3`, '--with-original']);
+  assert.match(withOriginal.stdout, /^Opened version 2 of ".+" into .+\nThe original PowerPoint file is in it as "talk\.pptx"\.\n$/);
   assert.deepEqual(await run(['open', randomUUID(), '--out', opened]), { exitCode: 1, stdout: '', stderr: `Cannot open into ${opened.replace(/[^/]+$/, 'ID')}: it already holds files. Name a new folder.\n` });
   assert.deepEqual(await run(['open', randomUUID(), '--out', `${opened}-2`]), { exitCode: 1, stdout: '', stderr: 'There is no saved project with this id.\n' });
 });

@@ -2,7 +2,7 @@
 // reads the arguments and prints; the work is in project-create.ts, project-open.ts,
 // project-save.ts and project-status.ts, which a server can call too. cli.ts loads this file only
 // for `project`, because it brings the database driver with it. See docs/saved-projects.md.
-import { quoted } from '../../../packages/contracts/src/printable-text.ts';
+import { LONG_TEXT, quoted } from '../../../packages/contracts/src/printable-text.ts';
 import { LOCAL_PRINCIPAL } from '../../../packages/server/src/ports.ts';
 import type { ProjectServices } from '../../../packages/server/src/projects/project-services.ts';
 import type { CliIo } from './cli.ts';
@@ -100,9 +100,10 @@ async function runOpen(args: ArgumentsOf<'open'>, io: CliIo, services: ProjectSe
   if (result.status === 'refused') {
     return printFailure(io, result);
   }
-  const { name, version, headVersion, original } = result;
+  const { name, version, headVersion, original, originalName } = result;
   printLines(io.stdout, [
     `Opened version ${version.versionNumber} of ${quoted(name)} into ${args.folder}`,
+    ...(originalName === null ? [] : [`The original PowerPoint file is in it as ${quoted(originalName, LONG_TEXT)}.`]),
     ...(headVersion > version.versionNumber ? [`The newest version is ${headVersion}.`] : []),
     ...(original === 'not_kept' ? [originalAdvice(args.folder)] : []),
   ]);

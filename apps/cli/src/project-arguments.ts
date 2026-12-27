@@ -5,7 +5,7 @@ import { parseArgs } from 'node:util';
 export const PROJECT_USAGE_LINES = [
   'Usage: npm run cli -- project migrate',
   'Usage: npm run cli -- project create <folder> [--name <text>] [--original <deck.pptx>]',
-  'Usage: npm run cli -- project open <project-id> --out <folder> [--version <n>]',
+  'Usage: npm run cli -- project open <project-id> --out <folder> [--version <n>] [--with-original]',
   'Usage: npm run cli -- project save <folder> [--original <deck.pptx>]',
   'Usage: npm run cli -- project status <folder>',
   'Usage: npm run cli -- project list [<project-id>]',
@@ -14,7 +14,7 @@ export const PROJECT_USAGE_LINES = [
 export type ProjectArguments =
   | { command: 'migrate' }
   | { command: 'create'; folder: string; name: string | null; originalPath: string | null }
-  | { command: 'open'; projectId: string; folder: string; versionNumber: number | undefined }
+  | { command: 'open'; projectId: string; folder: string; versionNumber: number | undefined; withOriginal: boolean }
   | { command: 'save'; folder: string; originalPath: string | null }
   | { command: 'status'; folder: string }
   | { command: 'list'; projectId: string | null };
@@ -25,6 +25,8 @@ interface Words {
   // What stands alone, such as the folder.
   alone: string[];
   options: Record<string, string | undefined>;
+  // The options without a value that were given.
+  flags: string[];
 }
 
 // argv is what follows 'project'. Null for bad usage, a blank word included.
@@ -40,7 +42,7 @@ export function parseProjectArguments(argv: string[]): ProjectArguments | null {
       return words === null ? null : { command, folder: words.alone[0], name: words.options.name ?? null, originalPath: words.options.original ?? null };
     }
     case 'open':
-      return readOpen(readWords(rest, 1, ['out', 'version']));
+      return readOpen(readWords(rest, 1, ['out', 'version'], ['with-original']));
     case 'save': {
       const words = readWords(rest, 1, ['original']);
       return words === null ? null : { command, folder: words.alone[0], originalPath: words.options.original ?? null };
@@ -63,19 +65,23 @@ function readOpen(words: Words | null): ProjectArguments | null {
     return null;
   }
   const { out, version } = words.options;
+  const withOriginal = words.flags.includes('with-original');
   if (version !== undefined && !VERSION_NUMBER.test(version)) {
     return null;
   }
-  return { command: 'open', projectId: words.alone[0], folder: out, versionNumber: version === undefined ? undefined : Number(version) };
+  return { command: 'open', projectId: words.alone[0], folder: out, versionNumber: version === undefined ? undefined : Number(version), withOriginal };
 }
 
-function readWords(argv: string[], aloneCount: number, optionNames: string[]): Words | null {
+function readWords(argv: string[], aloneCount: number, optionNames: string[], flagNames: string[] = []): Words | null {
   try {
-    const options = Object.fromEntries(optionNames.map((name) => [name, { type: 'string' as const }]));
-    const parsed = parseArgs({ args: argv, allowPositionals: true, options });
-    const values = parsed.values as Words['options'];
-    const isBlank = [...parsed.positionals, ...Object.values(values)].some((word) => word?.trim() === '');
-    return isBlank || parsed.positionals.length !== aloneCount ? null : { alone: parsed.positionals, options: { ...values } };
+    const withValue = optionNames.map((name) => [name, { type: 'string' }] as const);
+    const withoutValue = flagNames.map((name) => [name, { type: 'boolean' }] as const);
+    const parsed = parseArgs({ args: argv, allowPositionals: true, options: Object.fromEntries([...withValue, ...withoutValue]) });
+    const values = Object.entries(parsed.values);
+    const options = Object.fromEntries(values.filter((entry): entry is [string, string] => typeof entry[1] === 'string'));
+    const flags = values.filter(([, value]) => value === true).map(([name]) => name);
+    const isBlank = [...parsed.positionals, ...Object.values(options)].some((word) => word.trim() === '');
+    return isBlank || parsed.positionals.length !== aloneCount ? null : { alone: parsed.positionals, options, flags };
   } catch {
     // An unknown option, or one without its value.
     return null;

@@ -7,8 +7,9 @@ test('each command with all of its options', () => {
     ['migrate', { command: 'migrate' }],
     ['create job', { command: 'create', folder: 'job', name: null, originalPath: null }],
     ['create job --name Talk --original a.pptx', { command: 'create', folder: 'job', name: 'Talk', originalPath: 'a.pptx' }],
-    ['open id --out job', { command: 'open', projectId: 'id', folder: 'job', versionNumber: undefined }],
-    ['open id --out job --version 12', { command: 'open', projectId: 'id', folder: 'job', versionNumber: 12 }],
+    ['open id --out job', { command: 'open', projectId: 'id', folder: 'job', versionNumber: undefined, withOriginal: false }],
+    ['open id --out job --version 12', { command: 'open', projectId: 'id', folder: 'job', versionNumber: 12, withOriginal: false }],
+    ['open id --with-original --out job', { command: 'open', projectId: 'id', folder: 'job', versionNumber: undefined, withOriginal: true }],
     ['save job', { command: 'save', folder: 'job', originalPath: null }],
     ['save job --original a.pptx', { command: 'save', folder: 'job', originalPath: 'a.pptx' }],
     ['status job', { command: 'status', folder: 'job' }],
@@ -23,7 +24,7 @@ test('each command with all of its options', () => {
 test('anything else is bad usage', () => {
   const lines = [
     '', 'edit job', 'migrate job', 'create', 'create a b', 'create job --out x', 'open id', 'open --out job', 'open id --out job --version 0',
-    'open id --out job --version 1.5', 'open id --out job --version -1', 'save', 'save job --name x', 'status', 'status a b', 'list a b', 'toString',
+    'open id --out job --version 1.5', 'open id --out job --version -1', 'open id --out job --with-original=no', 'save job --with-original', 'save', 'save job --name x', 'status', 'status a b', 'list a b', 'toString',
   ];
   for (const line of lines) {
     assert.equal(parseProjectArguments(line.split(' ')), null, line);

@@ -7,15 +7,17 @@ import { quoted } from '../../../packages/contracts/src/printable-text.ts';
 import { isSafeRelativePath } from '../../../packages/contracts/src/safe-path.ts';
 import { ObjectStoreError } from '../../../packages/server/src/ports.ts';
 import type { ObjectStore, Principal } from '../../../packages/server/src/ports.ts';
+import type { KeptFile } from '../../../packages/server/src/projects/find-original.ts';
 import { openProject } from '../../../packages/server/src/projects/open-project.ts';
 import type { OpenedProject } from '../../../packages/server/src/projects/open-project.ts';
 import type { ProjectServices } from '../../../packages/server/src/projects/project-services.ts';
 import type { VersionRef } from '../../../packages/server/src/projects/version-ref.ts';
+import { writeOriginalInto } from './original-in-folder.ts';
 import { fileSystemError } from './plan-files.ts';
 import { writeProjectLink } from './project-link.ts';
 import { refusalForError, refused } from './project-refusal.ts';
 import type { Refused } from './project-refusal.ts';
-import { readOriginalState } from './stored-files.ts';
+import { findStoredOriginal, readOriginalState } from './stored-files.ts';
 import type { OriginalState } from './unstored-files.ts';
 
 export interface OpenedFolder {
@@ -24,12 +26,14 @@ export interface OpenedFolder {
   version: VersionRef;
   headVersion: number;
   original: OriginalState;
+  // The name of the original in the folder; null when it was not asked for.
+  originalName: string | null;
 }
 
 // Takes no plan lock: the folder is new, and the rename at the end fails when anything has
 // appeared in its place.
 export async function openIntoFolder(
-  services: ProjectServices, principal: Principal, input: { projectId: string; versionNumber?: number; folder: string },
+  services: ProjectServices, principal: Principal, input: { projectId: string; versionNumber?: number; folder: string; withOriginal?: boolean },
 ): Promise<OpenedFolder | Refused> {
   const { projectId, versionNumber, folder } = input;
   try {
@@ -42,15 +46,25 @@ export async function openIntoFolder(
       return opened;
     }
     const { project } = opened;
-    const refusal = await reportingFileErrors(folder, () => fillPlace(services.objects, project, place));
-    if (refusal !== null) {
-      return refusal;
+    const deckJson: unknown = JSON.parse(project.deckText);
+    const wanted = input.withOriginal === true ? await findWantedOriginal(services, principal, project.version.projectId, deckJson) : null;
+    if (wanted !== null && 'status' in wanted) {
+      return wanted;
     }
-    const original = await readOriginalState(services, principal, project.version.projectId, JSON.parse(project.deckText));
-    return { status: 'opened', name: project.name, version: project.version, headVersion: project.headVersion, original };
+    const filled = await reportingFileErrors(folder, () => fillPlace(services.objects, project, wanted, place));
+    if (filled.status === 'refused') {
+      return filled;
+    }
+    const original = await readOriginalState(services, principal, project.version.projectId, deckJson);
+    return { status: 'opened', name: project.name, version: project.version, headVersion: project.headVersion, original, originalName: filled.originalName };
   } catch (error) {
     return refusalForError(error);
   }
+}
+
+async function findWantedOriginal(services: ProjectServices, principal: Principal, projectId: string, deckJson: unknown): Promise<KeptFile | Refused> {
+  const kept = await findStoredOriginal(services, principal, projectId, deckJson);
+  return kept ?? refused('original_not_found', 'The PowerPoint file that this version was read from is not kept with the project. To open it without that file, leave out --with-original.');
 }
 
 async function reportingFileErrors<T>(folder: string, work: () => Promise<T>): Promise<T | Refused> {
@@ -94,7 +108,9 @@ function notEmpty(folder: string): Refused {
   return refused('folder_not_empty', `Cannot open into ${folder}: it already holds files. Name a new folder.`);
 }
 
-async function fillPlace(objects: ObjectStore, project: OpenedProject, place: Place): Promise<Refused | null> {
+type Filled = { status: 'filled'; originalName: string | null };
+
+async function fillPlace(objects: ObjectStore, project: OpenedProject, original: KeptFile | null, place: Place): Promise<Filled | Refused> {
   await mkdir(dirname(place.path), { recursive: true });
   const partialFolder = `${place.path}.partial-${randomBytes(6).toString('hex')}`;
   try {
@@ -103,13 +119,26 @@ async function fillPlace(objects: ObjectStore, project: OpenedProject, place: Pl
     if (refusal !== null) {
       return refusal;
     }
+    const originalName = original === null ? null : await writeWantedOriginal(objects, original, partialFolder);
+    if (originalName !== null && typeof originalName !== 'string') {
+      return originalName;
+    }
     if (place.permissions !== null) {
       await chmod(partialFolder, place.permissions);
     }
     await rename(partialFolder, place.path);
-    return null;
+    return { status: 'filled', originalName };
   } finally {
     await rm(partialFolder, { recursive: true, force: true });
+  }
+}
+
+async function writeWantedOriginal(objects: ObjectStore, original: KeptFile, folder: string): Promise<string | Refused> {
+  try {
+    return await writeOriginalInto(objects, original, folder);
+  } catch (error) {
+    if (!(error instanceof ObjectStoreError)) throw error;
+    return refused(error.code, `Cannot open the project with its PowerPoint file: ${error.message} To open it without that file, leave out --with-original.`);
   }
 }
 
