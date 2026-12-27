@@ -36,6 +36,23 @@ function firstReasons(reasons: string[]): string[] {
   return left > 0 ? [...reasons.slice(0, MAX_SHOWN_REASONS), `and ${left} more`] : reasons;
 }
 
+// The most pressing thing to say, or nothing.
+function statusSentence(state: PlaybackState): string {
+  if (state.problem !== null) {
+    return state.problem;
+  }
+  if (state.soundStart === 'failed') {
+    return 'This browser did not start the sound, and the video cannot play without it. Check the sound output of this computer, then press Play to try again.';
+  }
+  if (state.soundStart === 'late') {
+    return 'Waiting for the sound to start…';
+  }
+  if (state.isLoading) {
+    return 'Loading…';
+  }
+  return state.soundProblem ?? '';
+}
+
 export function makePlayer(): Player {
   const parts = makePlayerElements();
   const { canvas, slider } = parts;
@@ -48,6 +65,7 @@ export function makePlayer(): Player {
     loadScene: loadSceneMedia,
     drawFrame: (manifest, frame, slide: HTMLCanvasElement) => paintFrame(context, manifest, frame, slide),
     clearFrame: () => context.clearRect(0, 0, canvas.width, canvas.height),
+    wallTime: () => performance.now() / 1000,
     onChange: () => showState(playback.state()),
   });
   let isFollowing = false;
@@ -89,7 +107,7 @@ export function makePlayer(): Player {
     const isLastScene = sceneIndexAt(manifest, state.frame) === manifest.scenes.length - 1;
     parts.nextButton.setAttribute('aria-disabled', String(isLastScene));
     parts.previousButton.setAttribute('aria-disabled', String(state.frame === 0));
-    setText(parts.status, state.problem ?? (state.isLoading ? 'Loading…' : (state.soundProblem ?? '')));
+    setText(parts.status, statusSentence(state));
     if (state.isPlaying) {
       follow();
     }

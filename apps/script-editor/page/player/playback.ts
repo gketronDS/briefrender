@@ -9,12 +9,14 @@ import type { Playback, PlaybackParts, SceneMedia } from './playback-parts.ts';
 import { clipPartFrom, frameAtTime, frameOfPlace, placeOf, sceneIndexAt, timeOfFrame } from './player-clock.ts';
 import type { Place, RunningClock } from './player-clock.ts';
 import { makeSceneWindow } from './scene-window.ts';
+import { makeSoundStartWatch } from './sound-start.ts';
 
 // Sound cannot start at once. It is also how long a slider must rest before anything is heard.
 const START_DELAY_SECONDS = 0.12;
 
 export function makePlayback<Slide, Clip>(parts: PlaybackParts<Slide, Clip>): Playback {
   const { sound } = parts;
+  const soundStart = makeSoundStartWatch(sound.time, parts.wallTime);
   let video: PlayerVideo | null = null;
   let place: Place | null = null;
   let frame = 0;
@@ -78,8 +80,19 @@ export function makePlayback<Slide, Clip>(parts: PlaybackParts<Slide, Clip>): Pl
     parts.onChange();
   }
 
+  function wakeSound(): void {
+    try {
+      sound.wake();
+      soundStart.begin();
+    } catch (error) {
+      console.error(error);
+      soundStart.fail();
+    }
+  }
+
   function stopPlaying(): void {
     wantsToPlay = false;
+    soundStart.end();
     stopRun();
     sound.rest();
   }
@@ -117,6 +130,7 @@ export function makePlayback<Slide, Clip>(parts: PlaybackParts<Slide, Clip>): Pl
         isLoading: held?.state === 'loading',
         problem: held?.state === 'failed' ? held.problem : null,
         soundProblem: held?.state === 'ready' ? held.media.soundProblem : null,
+        soundStart: soundStart.result(),
       };
     },
     play: () => {
@@ -126,8 +140,8 @@ export function makePlayback<Slide, Clip>(parts: PlaybackParts<Slide, Clip>): Pl
       if (frame === video.manifest.total_frames - 1) {
         frame = 0;
       }
-      wantsToPlay = true;
-      sound.wake();
+      wakeSound();
+      wantsToPlay = soundStart.result() !== 'failed';
       scenes.forgetFailed();
       update();
     },
@@ -146,6 +160,12 @@ export function makePlayback<Slide, Clip>(parts: PlaybackParts<Slide, Clip>): Pl
       update();
     },
     tick: () => {
+      if (soundStart.check()) {
+        if (soundStart.result() === 'failed') {
+          stopPlaying();
+        }
+        parts.onChange();
+      }
       if (run === null) {
         return;
       }

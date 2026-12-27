@@ -1,9 +1,11 @@
 // What playback.ts needs of the browser, and what it offers to the section on the page. Types only.
 import type { RenderManifest } from '../../../../packages/contracts/src/render-manifest.ts';
 import type { PlayerVideo } from '../../script-types.ts';
+import type { SoundStart } from './sound-start.ts';
 
 export interface Sound<Clip> {
-  // Lets the clock run. Browsers allow it only after a press of the person.
+  // Lets the clock run. Browsers allow it only after a press of the person. Throws when this browser
+  // has no sound. When it merely does not start, the clock stands still.
   wake(): void;
   // Stops the clock.
   rest(): void;
@@ -28,6 +30,8 @@ export interface PlaybackParts<Slide, Clip> {
   loadScene(video: PlayerVideo, sceneIndex: number, signal: AbortSignal): Promise<SceneMedia<Slide, Clip>>;
   drawFrame(manifest: RenderManifest, frame: number, slide: Slide): void;
   clearFrame(): void;
+  // Seconds that go on whatever the sound does.
+  wallTime(): number;
   // Called whenever `state` may have changed.
   onChange(): void;
 }
@@ -41,6 +45,7 @@ export interface PlaybackState {
   // Why the present scene cannot be shown.
   problem: string | null;
   soundProblem: string | null;
+  soundStart: SoundStart;
 }
 
 export interface Playback {

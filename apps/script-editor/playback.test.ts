@@ -198,3 +198,64 @@ test('a video that is gone for a while comes back at the same place', async () =
   fake.player.setVideo(videoOf('x', [['b', 60]]));
   assert.equal(fake.player.state().frame, 10);
 });
+
+// ── Sound that does not start ────────────────────────────────────────────────
+
+test('when the sound does not start, it says that it waits, then gives up; Play tries again', async () => {
+  const fake = await openPlayer();
+  fake.wall.isStuck = true;
+  fake.player.play();
+  const seen = () => [fake.player.state().isPlaying, fake.player.state().soundStart];
+  fake.moveClock(0.5);
+  assert.deepEqual(seen(), [true, 'fine'], 'a short wait is not worth a word');
+  fake.moveClock(1);
+  assert.deepEqual(seen(), [true, 'late']);
+  fake.moveClock(3);
+  assert.deepEqual([...seen(), fake.sounds()], [false, 'failed', []]);
+  // It says so until the next press.
+  fake.player.seek(40);
+  assert.deepEqual(seen(), [false, 'failed']);
+  fake.wall.isStuck = false;
+  fake.player.play();
+  fake.moveClock(0.2);
+  assert.deepEqual(seen(), [true, 'fine']);
+});
+
+test('sound that starts late is no failure, however long it then plays', async () => {
+  const fake = await openPlayer();
+  fake.wall.isStuck = true;
+  fake.player.play();
+  fake.moveClock(2);
+  fake.wall.isStuck = false;
+  for (let step = 0; step < 10; step += 1) {
+    fake.moveClock(0.1);
+  }
+  // As after the computer has slept: the wall clock went on, the sound's clock did not.
+  fake.wall.isStuck = true;
+  fake.moveClock(3600);
+  assert.deepEqual([fake.player.state().isPlaying, fake.player.state().soundStart], [true, 'fine']);
+});
+
+test('it gives up while a scene is still loading too, but not after Pause', async () => {
+  const fake = makeFakePlayer();
+  fake.player.setVideo(videoOf('v', [['a', 30]]));
+  fake.wall.isStuck = true;
+  fake.player.play();
+  fake.moveClock(2);
+  fake.player.pause();
+  fake.moveClock(9);
+  assert.equal(fake.player.state().soundStart, 'fine');
+  fake.player.play();
+  fake.moveClock(5);
+  assert.deepEqual([fake.player.state().isPlaying, fake.player.state().soundStart], [false, 'failed']);
+});
+
+test('a browser that has no sound at all says so at once', async () => {
+  const fake = await openPlayer();
+  fake.sound.failure = new Error('no sound here');
+  fake.player.play();
+  assert.deepEqual([fake.player.state().isPlaying, fake.player.state().soundStart, fake.sounds()], [false, 'failed', []]);
+  fake.sound.failure = null;
+  fake.player.play();
+  assert.deepEqual([fake.player.state().isPlaying, fake.player.state().soundStart], [true, 'fine']);
+});

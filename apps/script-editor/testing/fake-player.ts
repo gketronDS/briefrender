@@ -29,14 +29,21 @@ const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
 export function makeFakePlayer() {
   // The seconds of the sound's clock, and how much later the person hears them.
   const clock = { time: 10, latency: 0 };
+  // The seconds of the wall clock. With `isStuck`, the browser does not start the sound's clock.
+  const wall = { time: 500, isStuck: false };
   const loads: Load[] = [];
   // 'clip@time+offset' for every sound that was started and not stopped.
   let sounds: string[] = [];
+  const sound: { failure: Error | null } = { failure: null };
   // 'slide:frame', or 'nothing' for a cleared canvas.
   const drawn: string[] = [];
   const player = makePlayback<string, string>({
     sound: {
-      wake: () => undefined,
+      wake: () => {
+        if (sound.failure !== null) {
+          throw sound.failure;
+        }
+      },
       rest: () => undefined,
       time: () => clock.time,
       heardTime: () => clock.time - clock.latency,
@@ -56,6 +63,7 @@ export function makeFakePlayer() {
       }),
     drawFrame: (_manifest, frame, slide) => drawn.push(`${slide}:${frame}`),
     clearFrame: () => drawn.push('nothing'),
+    wallTime: () => wall.time,
     onChange: () => undefined,
   });
 
@@ -68,8 +76,11 @@ export function makeFakePlayer() {
     }
   }
   function moveClock(seconds: number): void {
-    clock.time += seconds;
+    wall.time += seconds;
+    if (!wall.isStuck) {
+      clock.time += seconds;
+    }
     player.tick();
   }
-  return { player, clock, loads, drawn, sounds: () => sounds, finishLoads, moveClock };
+  return { player, clock, wall, sound, loads, drawn, sounds: () => sounds, finishLoads, moveClock };
 }
