@@ -240,6 +240,37 @@ test('each request says which prompt it used, in which version', async () => {
   assert.ok(requests.some((span) => metadataOf(span).label === 'scn_01 retry'));
 });
 
+const RUN_FACTS = { environment: 'stand-in', sessionId: '6f1c1f5e-0f0e-4f53-9d0c-0b7a1f6d2c11' } as const;
+
+for (const ending of ['done', 'failed', 'interrupted']) {
+  test(`every span of a run that was ${ending} carries the environment and the session`, async () => {
+    const deck = await readInputDeck('charts');
+    const exporter = new MemoryTraceExporter();
+    const tracing = await startTracing(TRACED_ENV, exporter, RUN_FACTS);
+    assert.ok(tracing !== null);
+    let outlineAsked = () => {};
+    const outlineWasAsked = new Promise<void>((resolve) => (outlineAsked = resolve));
+    const gateway: ModelGateway = {
+      ...createFreeStandInGateway(),
+      sendJson<T>(): Promise<ModelReply<T>> {
+        outlineAsked();
+        return ending === 'failed' ? Promise.reject(new GatewayError('provider_error', 'No')) : new Promise(() => {});
+      },
+    };
+    const run = runTraced(deck, tracing, ending === 'done' ? undefined : gateway).catch(() => {});
+    await (ending === 'interrupted' ? outlineWasAsked : run);
+    await flushTracing();
+
+    const spans = exporter.getFinishedSpans();
+    assert.ok(spans.length > STEP_NAMES.length);
+    for (const { name, attributes } of spans) {
+      assert.equal(attributes['langfuse.environment'], RUN_FACTS.environment, name);
+      assert.equal(attributes['session.id'], RUN_FACTS.sessionId, name);
+      assert.equal(attributes['langfuse.session.id'], RUN_FACTS.sessionId, name);
+    }
+  });
+}
+
 test('facts that cannot be recorded do not fail the run', async () => {
   const deck = await readInputDeck('charts');
   const brokenTracing = {

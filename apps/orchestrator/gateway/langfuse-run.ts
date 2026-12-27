@@ -4,7 +4,7 @@
 // Everything the tracing libraries could otherwise take from the environment, and that
 // decides where data goes, whether it is sent, how long the end of a run takes or what is
 // printed, is set here on purpose.
-import { LogLevel, configureGlobalLogger } from '@langfuse/core';
+import { LangfuseOtelSpanAttributes, LogLevel, configureGlobalLogger } from '@langfuse/core';
 import { CallbackHandler } from '@langfuse/langchain';
 import { LangfuseSpanProcessor } from '@langfuse/otel';
 import { createObservationAttributes, setLangfuseTracerProvider } from '@langfuse/tracing';
@@ -30,6 +30,14 @@ export interface RunTracing extends DirectorTracing {
   // content, and how to turn tracking off.
   startLine: string;
   traceGateway(gateway: ModelGateway): ModelGateway;
+}
+
+// What Langfuse can filter whole runs by. Both are written on every span of the run, because
+// Langfuse filters only on what each span carries.
+export interface RunFacts {
+  environment: 'stand-in' | 'paid';
+  // Groups the runs of one output folder; a random UUID.
+  sessionId: string;
 }
 
 export interface LangfuseRun extends RunTracing {
@@ -59,18 +67,20 @@ const REQUEST_TRACER_NAME = 'briefrender-gateway';
 
 const HIDDEN_LANGGRAPH_TAG = 'langsmith:hidden';
 
-export function startLangfuseRun(settings: LangfuseSettings, exporter?: SpanExporter): LangfuseRun {
+export function startLangfuseRun(settings: LangfuseSettings, exporter?: SpanExporter, runFacts?: RunFacts): LangfuseRun {
   // At its debug level, which LANGFUSE_DEBUG can turn on, the library prints the public key
   // and every span to the terminal.
   configureGlobalLogger({ level: LogLevel.ERROR });
 
-  const runSpans = new RunSpanProcessor();
+  const runSpans = new RunSpanProcessor(runFacts?.sessionId);
   const countingExporter = new CountingExporter(exporter ?? createLangfuseExporter(settings));
   const createLangfuseProcessor = () =>
     new LangfuseSpanProcessor({
       baseUrl: settings.baseUrl,
       publicKey: settings.publicKey,
       secretKey: settings.secretKey,
+      // The library writes it on every span; without it LANGFUSE_TRACING_ENVIRONMENT would.
+      environment: runFacts?.environment,
       flushAt: SPANS_PER_BATCH,
       flushInterval: BATCH_INTERVAL_SECONDS,
       // Media found in a prompt would be uploaded to an address the server chooses, which
@@ -230,8 +240,19 @@ class RunSpanProcessor implements SpanProcessor {
   #openSpans = new Map<string, Span>();
   // How many spans have ended, and so should reach the server.
   endedCount = 0;
+  #sessionId: string | undefined;
+
+  constructor(sessionId: string | undefined) {
+    this.#sessionId = sessionId;
+  }
 
   onStart(span: Span): void {
+    if (this.#sessionId !== undefined) {
+      // @langfuse/core has two names for it: the one its own library writes, and one it keeps
+      // for compatibility. Both are set, so it does not matter which one a server reads.
+      span.setAttribute(LangfuseOtelSpanAttributes.TRACE_SESSION_ID, this.#sessionId);
+      span.setAttribute(LangfuseOtelSpanAttributes.TRACE_COMPAT_SESSION_ID, this.#sessionId);
+    }
     this.#openSpans.set(span.spanContext().spanId, span);
   }
 
