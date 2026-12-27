@@ -43,10 +43,10 @@ function parseEndpoint(text: string): string {
   return `${url.origin}${path}`;
 }
 
-// The two AWS_ variables are the library's own and hold for every AWS tool. They are read here
-// too, so that the store's address names the server that is really used.
+// Only our own setting names another server. The library's own ways to do so are not used (see
+// createClient in s3-store.ts).
 function readS3Settings(env: Environment): S3Settings {
-  const endpointText = env.BRIEFRENDER_TRACE_STORE_ENDPOINT || env.AWS_ENDPOINT_URL_S3 || env.AWS_ENDPOINT_URL;
+  const endpointText = env.BRIEFRENDER_TRACE_STORE_ENDPOINT;
   const region = env.BRIEFRENDER_TRACE_STORE_REGION || undefined;
   if (region !== undefined && !REGION_NAME.test(region)) {
     throw setupError('BRIEFRENDER_TRACE_STORE_REGION is not the name of a region, such as eu-central-1 or auto.');

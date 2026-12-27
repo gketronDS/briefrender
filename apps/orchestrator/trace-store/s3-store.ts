@@ -85,6 +85,9 @@ async function createClient(settings: S3Settings): Promise<S3Client> {
   const client = new S3Client({
     ...(settings.region === undefined ? {} : { region: settings.region }),
     ...(settings.endpoint === undefined ? {} : { endpoint: settings.endpoint }),
+    // AWS settings can name a server too, in a variable or in a profile's `endpoint_url`. The files
+    // would then go to another place than the one the person is told.
+    ignoreConfiguredEndpointUrls: true,
     forcePathStyle: settings.pathStyle,
     // Other providers do not all know the extra checksums the library adds by default.
     requestChecksumCalculation: 'WHEN_REQUIRED',
@@ -117,9 +120,8 @@ function decodedKey(key: string, encoding: string | undefined): string {
 
 export function createS3Store(location: S3Location, settings: S3Settings): TraceStore {
   const { bucket, prefix } = location;
-  const folderAddress = `s3://${bucket}/${prefix}`;
   // The same bucket name at another provider is another store.
-  const address = settings.endpoint === undefined ? folderAddress : `${folderAddress} at ${settings.endpoint}`;
+  const address = `s3://${bucket}/${prefix} at ${settings.endpoint ?? 'AWS'}`;
   let currentClient: Promise<S3Client> | undefined;
 
   // Runs one request and turns every failure into one plain sentence.

@@ -1,6 +1,7 @@
 // The real S3 library against a small server on this machine. No sign-in of the person who
 // runs the tests is used: the library is pointed at files made here.
 import assert from 'node:assert/strict';
+import dns from 'node:dns';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -69,6 +70,29 @@ test('every page of a long list is read, and nothing outside the prefix', async 
   assert.ok(fake.requests.every((request) => request.startsWith('GET /trace-bucket') && request.includes('prefix=team%2Ftraces%2F')));
 });
 
+test('an address in the AWS settings is not used: without our own setting the files go to AWS, as the store says', async (t) => {
+  const fake = await startFakeS3(t);
+  const configFile = join(scratch, 'config-with-endpoint');
+  await writeFile(configFile, `[default]\nregion = eu-central-1\nendpoint_url = ${fake.endpoint}\n`);
+  const usualConfigFile = process.env.AWS_CONFIG_FILE;
+  Object.assign(process.env, { AWS_CONFIG_FILE: configFile, AWS_ENDPOINT_URL: fake.endpoint });
+  t.after(() => {
+    process.env.AWS_CONFIG_FILE = usualConfigFile;
+    delete process.env.AWS_ENDPOINT_URL;
+  });
+  // Every name lookup fails, so the test never leaves this machine.
+  const hosts = new Set<string>();
+  t.mock.method(dns, 'lookup', (host: string, _options: unknown, done: (error: Error) => void) => {
+    hosts.add(host);
+    process.nextTick(done, Object.assign(new Error('no network'), { code: 'ENOTFOUND' }));
+  });
+
+  const store = openTraceStore('s3://trace-bucket/team', { AWS_ENDPOINT_URL: fake.endpoint, AWS_ENDPOINT_URL_S3: fake.endpoint });
+  assert.equal(store.address, 's3://trace-bucket/team/ at AWS');
+  assert.equal((await failureOf(store.put(NAME, BYTES))).kind, 'unavailable');
+  assert.deepEqual([[...hosts], fake.requests], [['trace-bucket.s3.eu-central-1.amazonaws.com'], []]);
+});
+
 test('names with special characters come back as they are', async (t) => {
   const fake = await startFakeS3(t);
   const oddNames = ['a b+c%41.json', 'line\nbreak\u001b[31m.json', '<Key>&amp;.json', '..'];
@@ -123,6 +147,6 @@ test('a place or setting that cannot work is refused before any request', () => 
     refused('s3://bucket/x', { BRIEFRENDER_TRACE_STORE_ENDPOINT: endpoint });
   }
   refused('s3://bucket/x', { BRIEFRENDER_TRACE_STORE_REGION: 'eu central' });
-  assert.equal(openTraceStore('s3://bucket/x/', {}).address, 's3://bucket/x/');
+  assert.equal(openTraceStore('s3://bucket/x/', {}).address, 's3://bucket/x/ at AWS');
   assert.equal(openTraceStore('/a/traces/', {}).address, openTraceStore('/a/traces', {}).address);
 });
