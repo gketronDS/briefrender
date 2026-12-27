@@ -10,8 +10,8 @@ export type LoadOutcome =
   // Remembered, and never sent again.
   | { kind: 'rejected'; reason: string }
   | { kind: 'not-a-trace-file' }
-  // Nothing is wrong with the file: it is sent again in a later round.
-  | { kind: 'try-later'; cause: 'unavailable' | 'misconfigured'; message: string };
+  // Sent again in a later round. `mayBeTheFile`: Langfuse may be failing at this one file only.
+  | { kind: 'try-later'; cause: 'unavailable' | 'misconfigured'; mayBeTheFile: boolean; message: string };
 
 // Large files take the server a while. Too short a limit would give up on a file that then
 // arrives after all, and send it again.
@@ -44,8 +44,12 @@ function countSpans(bytes: Uint8Array): number {
   return scopes.reduce((total, scope) => total + scope.spans.length, 0);
 }
 
-function tryLater(cause: 'unavailable' | 'misconfigured', message: string): LoadOutcome {
-  return { kind: 'try-later', cause, message };
+function misconfigured(message: string): LoadOutcome {
+  return { kind: 'try-later', cause: 'misconfigured', mayBeTheFile: false, message };
+}
+
+function unavailable(mayBeTheFile: boolean, message: string): LoadOutcome {
+  return { kind: 'try-later', cause: 'unavailable', mayBeTheFile, message };
 }
 
 function outcomeOfStatus(status: number, server: string): LoadOutcome {
@@ -53,18 +57,18 @@ function outcomeOfStatus(status: number, server: string): LoadOutcome {
     return { kind: 'rejected', reason: `HTTP ${status}` };
   }
   if (status === 401 || status === 403) {
-    return tryLater('misconfigured', `Langfuse at ${server} did not accept the keys (HTTP ${status}).`);
+    return misconfigured(`Langfuse at ${server} did not accept the keys (HTTP ${status}).`);
   }
   if (status === 408 || status === 429 || status >= 500) {
-    return tryLater('unavailable', `Langfuse at ${server} cannot take traces right now (HTTP ${status}).`);
+    return unavailable(status >= 500, `Langfuse at ${server} cannot take traces right now (HTTP ${status}).`);
   }
-  return tryLater('misconfigured', `The server at ${server} does not take traces (HTTP ${status}); check LANGFUSE_BASE_URL.`);
+  return misconfigured(`The server at ${server} does not take traces (HTTP ${status}); check LANGFUSE_BASE_URL.`);
 }
 
 function outcomeOfAnswer(answer: Uint8Array | 'too-large', spanCount: number, server: string): LoadOutcome {
   const problem = answer === 'too-large' ? undefined : findAnswerProblem(answer, spanCount);
   if (answer === 'too-large' || problem?.reason === 'not-langfuse') {
-    return tryLater('misconfigured', `The answer from ${server} was not one a Langfuse server gives; check LANGFUSE_BASE_URL.`);
+    return misconfigured(`The answer from ${server} was not one a Langfuse server gives; check LANGFUSE_BASE_URL.`);
   }
   // The rest of the file was recorded, so sending it again would record that part twice.
   return problem === undefined ? { kind: 'loaded' } : { kind: 'rejected', reason: `${problem.lostCount} of its ${spanCount} records` };
@@ -94,6 +98,7 @@ export async function loadTraceFile(bytes: Uint8Array, settings: LangfuseSetting
     return outcomeOfAnswer(answer, spanCount, server);
   } catch {
     // The reason is not shown: fetch can quote a header in it.
-    return tryLater('unavailable', `Langfuse at ${server} could not be reached or did not answer.`);
+    // A file can also make a server break off or answer too late.
+    return unavailable(true, `Langfuse at ${server} could not be reached or did not answer.`);
   }
 }

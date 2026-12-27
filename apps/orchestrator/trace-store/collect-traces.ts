@@ -2,7 +2,7 @@
 // into Langfuse.
 import { quoted } from '../../../packages/contracts/src/printable-text.ts';
 import type { LangfuseSettings } from '../gateway/langfuse-setup.ts';
-import type { CollectorState, FileOutcome, HandledFiles } from './collector-state.ts';
+import type { CollectorMemory, CollectorState, FileOutcome } from './collector-state.ts';
 import { loadTraceFile } from './langfuse-loader.ts';
 import type { LoadOutcome } from './langfuse-loader.ts';
 import { MAX_TRACE_FILE_BYTES, TraceStoreError, isTraceFileName } from './trace-store.ts';
@@ -25,12 +25,17 @@ export type RoundProblem = {
 
 export interface RoundResult {
   loadedCount: number;
-  // One sentence for each file that was set aside for good in this round.
+  // One sentence for each file that was set aside in this round, for good or as one that keeps
+  // failing.
   setAside: string[];
   // Names in the store that are not those of trace files. They are never read.
   otherNames: string[];
   problem: RoundProblem | null;
 }
+
+// In how many rounds Langfuse must fail a file and yet take another one, before the trouble is
+// taken to be the file and not the server.
+const ROUNDS_UNTIL_REPORTED = 3;
 
 class StoppedError extends Error {}
 
@@ -51,17 +56,20 @@ async function unlessStopped<Result>(reading: Promise<Result>, stop: AbortSignal
 
 // Keeps the list small. An empty store forgets nothing: it may be a drive or a shared folder
 // that is not connected, whose files would all be loaded again once it is back.
-function withoutExpired(handled: HandledFiles, namesInStore: ReadonlySet<string>): HandledFiles {
+function withoutExpired({ handled, failing }: CollectorMemory, namesInStore: ReadonlySet<string>): CollectorMemory {
   if (namesInStore.size === 0) {
-    return handled;
+    return { handled, failing };
   }
-  return new Map([...handled].filter(([name]) => namesInStore.has(name)));
+  return {
+    handled: new Map([...handled].filter(([name]) => namesInStore.has(name))),
+    failing: new Map([...failing].filter(([name]) => namesInStore.has(name))),
+  };
 }
 
 type FileResult =
   | { kind: 'handled'; outcome: FileOutcome; sentence: string | null }
   | { kind: 'gone' }
-  | { kind: 'problem'; problem: RoundProblem };
+  | { kind: 'problem'; mayBeTheFile: boolean; problem: RoundProblem };
 
 function resultOfLoading(name: string, outcome: LoadOutcome): FileResult {
   switch (outcome.kind) {
@@ -72,7 +80,7 @@ function resultOfLoading(name: string, outcome: LoadOutcome): FileResult {
     case 'not-a-trace-file':
       return { kind: 'handled', outcome: 'not-a-trace-file', sentence: `${name} does not hold a trace; it is not read again.` };
     case 'try-later':
-      return { kind: 'problem', problem: { cause: `langfuse-${outcome.cause}`, message: outcome.message } };
+      return { kind: 'problem', mayBeTheFile: outcome.mayBeTheFile, problem: { cause: `langfuse-${outcome.cause}`, message: outcome.message } };
   }
 }
 
@@ -90,36 +98,76 @@ async function handleFile(name: string, parts: CollectorParts): Promise<FileResu
   }
 }
 
+// Files that failed before come last, the one tried longest ago first. So each round begins with
+// another file, and one that always fails cannot hold up the others for ever.
+function inOrderOfTrying(newNames: readonly string[], memory: CollectorMemory): string[] {
+  const neverFailed = newNames.filter((name) => !memory.failing.has(name));
+  return [...neverFailed, ...memory.failing.keys()];
+}
+
+// Remembers that Langfuse failed this file, and moves it to the end of those that failed. Returns
+// in how many rounds that happened although Langfuse took another file.
+function rememberFailure(name: string, tookAnotherFile: boolean, memory: CollectorMemory): number {
+  const earlierCount = memory.failing.get(name) ?? 0;
+  const count = tookAnotherFile ? earlierCount + 1 : earlierCount;
+  memory.failing.delete(name);
+  memory.failing.set(name, count);
+  return count;
+}
+
+function keepsFailingSentence(name: string, server: string): string {
+  return `Langfuse at ${server} answers ${name} with an error every time, although it takes other files; it is left for last and tried again in every round.`;
+}
+
 // Loads what is new into `result`, and returns why it ended early, or null.
 async function loadNewFiles(parts: CollectorParts, result: RoundResult): Promise<RoundProblem | null> {
+  const { state, settings } = parts;
   const allNames = await unlessStopped(parts.store.list(), parts.stop);
   result.otherNames = allNames.filter((name) => !isTraceFileName(name));
   const traceNames = allNames.filter(isTraceFileName).sort();
 
-  const remembered = await parts.state.read();
-  const handled = withoutExpired(remembered, new Set(traceNames));
+  const remembered = await state.read();
+  const memory = withoutExpired(remembered, new Set(traceNames));
   // Every name is compared, never only those after the last one: a run that saved its file late
   // has an older time in its name.
-  const newNames = traceNames.filter((name) => !handled.has(name));
-  if (newNames.length > 0 || handled.size !== remembered.size) {
+  const newNames = traceNames.filter((name) => !memory.handled.has(name));
+  if (newNames.length > 0 || memory.handled.size !== remembered.handled.size) {
     // Written before the first file is sent as well, so that a list that cannot be written is
     // found out while nothing has been loaded.
-    await parts.state.write(handled);
+    await state.write(memory);
   }
 
-  for (const name of newNames) {
+  let tookAFile = false;
+  for (const name of inOrderOfTrying(newNames, memory)) {
     const file = await handleFile(name, parts);
-    if (file.kind === 'problem') {
-      return file.problem;
-    }
     if (file.kind === 'gone') {
+      continue;
+    }
+    if (file.kind === 'problem') {
+      if (!file.mayBeTheFile) {
+        return file.problem;
+      }
+      const earlierCount = memory.failing.get(name) ?? 0;
+      const count = rememberFailure(name, tookAFile, memory);
+      await state.write(memory);
+      if (count < ROUNDS_UNTIL_REPORTED) {
+        // It may well be the server, which should not be asked again and again.
+        return file.problem;
+      }
+      if (earlierCount < ROUNDS_UNTIL_REPORTED) {
+        result.setAside.push(keepsFailingSentence(name, settings.baseUrl));
+      }
       continue;
     }
     // If the program is killed between the answer from Langfuse and this line, the file is sent
     // a second time in the next round. The other order could lose it, which is worse.
-    handled.set(name, file.outcome);
-    await parts.state.write(handled);
-    if (file.outcome === 'loaded') result.loadedCount += 1;
+    memory.handled.set(name, file.outcome);
+    memory.failing.delete(name);
+    await state.write(memory);
+    if (file.outcome === 'loaded') {
+      result.loadedCount += 1;
+      tookAFile = true;
+    }
     if (file.sentence !== null) result.setAside.push(file.sentence);
   }
   return null;

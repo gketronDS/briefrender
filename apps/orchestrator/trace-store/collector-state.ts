@@ -14,12 +14,23 @@ const FileOutcomeSchema = z.enum(['loaded', 'rejected', 'not-a-trace-file']);
 export type FileOutcome = z.infer<typeof FileOutcomeSchema>;
 // By file name.
 export type HandledFiles = Map<string, FileOutcome>;
+// Files that Langfuse has not taken yet although it was asked, the one tried longest ago first.
+// The number says in how many rounds it failed such a file and yet took another one.
+export type FailingFiles = Map<string, number>;
+
+export interface CollectorMemory {
+  handled: HandledFiles;
+  failing: FailingFiles;
+}
+
+const TraceFileNameSchema = z.string().refine(isTraceFileName);
 
 const StateFileSchema = z.object({
   version: z.literal(1),
   store: z.string(),
   server: z.string(),
-  files: z.array(z.tuple([z.string().refine(isTraceFileName), FileOutcomeSchema])),
+  files: z.array(z.tuple([TraceFileNameSchema, FileOutcomeSchema])),
+  failing: z.array(z.tuple([TraceFileNameSchema, z.int().min(0)])),
 });
 
 // Room for about half a million names.
@@ -31,8 +42,8 @@ export class CollectorStateError extends Error {}
 
 export interface CollectorState {
   readonly path: string;
-  read(): Promise<HandledFiles>;
-  write(files: HandledFiles): Promise<void>;
+  read(): Promise<CollectorMemory>;
+  write(memory: CollectorMemory): Promise<void>;
   // Runs `work` as the only collector for this list, or throws a CollectorStateError.
   whileLocked<Result>(work: () => Promise<Result>): Promise<Result>;
 }
@@ -67,10 +78,10 @@ export function openCollectorState(folder: string, store: string, server: string
     }
   }
 
-  async function read(): Promise<HandledFiles> {
+  async function read(): Promise<CollectorMemory> {
     const bytes = await readBytes();
     if (bytes === 'missing') {
-      return new Map();
+      return { handled: new Map(), failing: new Map() };
     }
     if (bytes === 'too-large') {
       throw unusable('it is too large');
@@ -86,11 +97,11 @@ export function openCollectorState(folder: string, store: string, server: string
     if (!parsed.success || parsed.data.store !== store || parsed.data.server !== server) {
       throw unusable('it is damaged');
     }
-    return new Map(parsed.data.files);
+    return { handled: new Map(parsed.data.files), failing: new Map(parsed.data.failing) };
   }
 
-  async function write(files: HandledFiles): Promise<void> {
-    const content = { version: 1, store, server, files: [...files] };
+  async function write(memory: CollectorMemory): Promise<void> {
+    const content = { version: 1, store, server, files: [...memory.handled], failing: [...memory.failing] };
     try {
       await writeFileAtomically(path, `${JSON.stringify(content)}\n`, { flush: true });
     } catch (error) {

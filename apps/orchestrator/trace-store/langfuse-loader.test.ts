@@ -35,6 +35,7 @@ test('only an answer about this one file marks it as rejected', async () => {
   for (const status of [408, 429, 500, 502, 503, 504]) {
     const outcome = await loadWithAnswer(status);
     assert.ok(outcome.kind === 'try-later' && outcome.cause === 'unavailable', String(status));
+    assert.equal(outcome.mayBeTheFile, status >= 500);
   }
   for (const [status, body] of [[401, '{}'], [403, '{}'], [404, '{}'], [302, '{}'], [204, null], [200, ''], [200, '<p>Another program</p>']] as const) {
     const outcome = await loadWithAnswer(status, body);
@@ -44,7 +45,7 @@ test('only an answer about this one file marks it as rejected', async () => {
 
 test('a server that is off is a sentence without the reason fetch gives', async () => {
   const outcome = await loadTraceFile(traceFileBytes(), SETTINGS, async () => Promise.reject(new Error('Basic secret')));
-  assert.deepEqual(outcome, { kind: 'try-later', cause: 'unavailable', message: 'Langfuse at http://localhost:3000 could not be reached or did not answer.' });
+  assert.deepEqual(outcome, { kind: 'try-later', cause: 'unavailable', mayBeTheFile: true, message: 'Langfuse at http://localhost:3000 could not be reached or did not answer.' });
 });
 
 test('anything that is not OTLP JSON is never posted', async () => {
