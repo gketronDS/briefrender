@@ -1,12 +1,12 @@
 // Runs the render command in-process on a marker job folder, always at 720p to stay quick.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { appendFile, cp, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { parseRenderManifest } from '../../../packages/contracts/src/render-manifest.ts';
-import { writeMarkerJob } from '../../media-executor/src/testing/marker-job.ts';
+import { MARKER_PICTURE_4X3, writeMarkerJob } from '../../media-executor/src/testing/marker-job.ts';
 import { assertFfmpegInstalled } from '../../media-executor/src/testing/markers.ts';
 import { parseRenderArguments, RENDER_USAGE_LINE, reportJson, runRenderCommand } from './render-command.ts';
 import { sampleRenderManifest } from '../../../packages/contracts/src/testing/sample-render-manifest.ts';
@@ -109,6 +109,21 @@ test('render refuses two scenes with the same id in one plain line and writes no
   assert.deepStrictEqual((await readdir(folder)).sort(), before);
 });
 
+// The file outside is not a picture, so the old answer, "is not a PNG file", showed it was read.
+test('a picture that links out of the job folder is refused without being read', async () => {
+  const folder = await freshJob();
+  const outside = join(scratch, 'outside.txt');
+  await writeFile(outside, 'not a picture');
+  await rm(join(folder, MARKER_PICTURE_4X3));
+  await symlink(outside, join(folder, MARKER_PICTURE_4X3));
+  const before = (await readdir(folder)).sort();
+  const run = await render([folder, '--size', '720p']);
+  assert.equal(run.exitCode, 1);
+  const expected = `Cannot render: 1 problem(s) found. Nothing was written.\n  The picture ${MARKER_PICTURE_4X3} leads outside the job folder; refusing to read it.\n`;
+  assert.equal(run.stderr, expected);
+  assert.deepStrictEqual((await readdir(folder)).sort(), before);
+});
+
 test('render without FFmpeg says so and writes no video', async () => {
   const folder = await freshJob();
   const run = await render([folder, '--size', '720p'], { tools: { ffmpeg: join(scratch, 'no-such-ffmpeg') } });
@@ -136,6 +151,38 @@ test('a failed rerun leaves no video.mp4 and no render-report.json from the earl
   assert.equal(manifest.watermark?.text, 'Second try');
 });
 
+// A folder named captions.vtt makes the writing fail part of the way through.
+test('a rerun that fails while writing leaves no old video beside a new manifest', async () => {
+  const folder = await freshJob();
+  const first = await render([folder, '--size', '720p']);
+  assert.equal(first.exitCode, 0, first.stderr);
+  const oldManifest = await readFile(join(folder, 'manifest.json'), 'utf8');
+  await rm(join(folder, 'captions.vtt'));
+  await mkdir(join(folder, 'captions.vtt'));
+  const rerun = await render([folder, '--size', '720p', '--watermark', 'Second try']);
+  assert.equal(rerun.exitCode, 1);
+  assert.match(rerun.stderr, /^Cannot write output: .+ \([A-Z_]+\)\n$/);
+  const files = await readdir(folder);
+  const manifestIsNew = files.includes('manifest.json') && (await readFile(join(folder, 'manifest.json'), 'utf8')) !== oldManifest;
+  assert.ok(!(manifestIsNew && files.includes('video.mp4')), files.join(', '));
+  assert.ok(files.every((name) => !name.endsWith('.tmp')), files.join(', '));
+});
+
+// kill -9 while the files are being replaced leaves such files; they are ours by name.
+test('a render removes the temporary files of a killed render, and nothing else', async () => {
+  const folder = await freshJob();
+  const leftovers = ['manifest.json', 'captions.vtt', 'captions.srt', 'render-report.json'].map((name) => `${name}.0123456789ab.tmp`);
+  const notOurs = ['manifest.json.notours.tmp', 'notes.txt.0123456789ab.tmp', 'manifest.json.0123456789ab.tmp.txt'];
+  for (const name of [...leftovers, ...notOurs]) {
+    await writeFile(join(folder, name), 'left over');
+  }
+  const run = await render([folder, '--size', '720p'], { tools: { ffmpeg: join(scratch, 'no-such-ffmpeg') } });
+  assert.ok(run.stderr.startsWith('Export failed: FFmpeg was not found; '), run.stderr);
+  const files = await readdir(folder);
+  assert.deepStrictEqual(leftovers.filter((name) => files.includes(name)), []);
+  assert.deepStrictEqual(notOurs.filter((name) => files.includes(name)), notOurs);
+});
+
 test('a refused rerun removes nothing', async () => {
   const folder = await freshJob();
   const first = await render([folder, '--size', '720p', '--no-burned-captions']);
@@ -145,6 +192,25 @@ test('a refused rerun removes nothing', async () => {
   assert.equal(refused.exitCode, 1);
   assert.ok(refused.stderr.startsWith('Cannot render: 1 problem(s) found. Nothing was written.\n'), refused.stderr);
   assert.deepStrictEqual((await readdir(folder)).sort(), before);
+});
+
+// The old video could not be made again from the changed picture, so it must survive the refusal.
+test('a rerun with a changed picture is refused and keeps the earlier render', async () => {
+  const folder = await freshJob();
+  const first = await render([folder, '--size', '720p']);
+  assert.equal(first.exitCode, 0, first.stderr);
+  const before = (await readdir(folder)).sort();
+  const oldManifest = await readFile(join(folder, 'manifest.json'), 'utf8');
+  await appendFile(join(folder, MARKER_PICTURE_4X3), 'x');
+  const refused = await render([folder, '--size', '720p', '--watermark', 'Second try']);
+  assert.equal(refused.exitCode, 1);
+  assert.equal(
+    refused.stderr,
+    'Cannot render: 1 problem(s) found. Nothing was written.\n' +
+      `  The picture ${MARKER_PICTURE_4X3} for scene scn_02 is not the one deck.json names (its sha256 is different); run decompose again.\n`,
+  );
+  assert.deepStrictEqual((await readdir(folder)).sort(), before);
+  assert.equal(await readFile(join(folder, 'manifest.json'), 'utf8'), oldManifest);
 });
 
 test('a folder named video.mp4 in the way ends in one plain line, not a stack trace', async () => {
@@ -208,7 +274,7 @@ test('the report records the encoder the export used', () => {
     videoPath: 'video.mp4',
     encoder,
     build: { version: '6.1.1', configuration: '--enable-libx264' },
-    probe: { codec: 'h264', width: 1280, height: 720, pixelFormat: 'yuv420p', frameRate: '30/1', frames: 240, durationSeconds: 8 },
+    probe: { codec: 'h264', width: 1280, height: 720, pixelFormat: 'yuv420p', frameRate: '30/1', frames: 240, durationSeconds: 8, colour: 'tv bt709 bt709 bt709' },
     fileSizeBytes: 1000,
     wallClockMs: 1500,
   };

@@ -6,6 +6,8 @@ import { describeCharacters } from './font-metrics.ts';
 // input cannot tie up the machine. Step 2 already caps a plan at 300 seconds.
 export const MAX_SCENES = 60;
 export const MAX_TOTAL_FRAMES = 18_000; // 600 seconds at 30 frames a second
+// Measured at 1080p on FFmpeg 6.1.1: 60 scenes with 960 segments peak at 3.0 GB, ten scenes
+// with 100 at 0.8 GB. The memory grows with the scenes, not the segments (see filter-graph.ts).
 export const MAX_CAMERA_SEGMENTS = 1_000;
 // About 40 characters of ordinary text; the watermark must stay inside its corner.
 export const MAX_WATERMARK_WIDTH_EM = 24;

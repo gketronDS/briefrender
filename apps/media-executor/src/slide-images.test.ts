@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { chmod, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { test } from 'node:test';
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
+import os, { tmpdir } from 'node:os';
+import { join, relative } from 'node:path';
+import { mock, test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { crc32, deflateSync } from 'node:zlib';
 import { readFixtureDeck } from './testing/fixture-decks.ts';
@@ -349,6 +350,83 @@ test('the programs get a HOME inside the run\'s work folder, not this process\'s
     assert.equal(join(seenHome, 'profile'), profileDir, 'HOME is not the folder that holds the run\'s profile');
     assert.ok(seenHome.startsWith(tmpdir()), `HOME ${seenHome} is not under the temporary folder`);
   });
+});
+
+// Runs `body` with these variables set (undefined: not set), and puts the old values back after.
+async function withVariables<T>(variables: Record<string, string | undefined>, body: () => Promise<T>): Promise<T> {
+  const names = Object.keys(variables);
+  const saved = new Map(names.map((name) => [name, process.env[name]]));
+  const setVariable = (name: string, value: string | undefined): void => {
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  };
+  names.forEach((name) => setVariable(name, variables[name]));
+  try {
+    return await body();
+  } finally {
+    saved.forEach((value, name) => setVariable(name, value));
+  }
+}
+
+test('the programs find the fonts and font settings of the user', async () => {
+  await withTempDir(async (dir) => {
+    const home = join(dir, 'home');
+    for (const folder of ['.fonts', '.local/share/fonts', '.config/fontconfig']) {
+      await mkdir(join(home, folder), { recursive: true });
+      await writeFile(join(home, folder, 'marker.txt'), folder);
+    }
+    const seenFile = join(dir, 'seen.txt');
+    const read = 'cat "$HOME/.fonts/marker.txt" "$HOME/.local/share/fonts/marker.txt" "$HOME/.config/fontconfig/marker.txt"';
+    const soffice = await writeFakeProgram(dir, 'fake-soffice', `${read} > "${seenFile}"; exit 3`);
+    const input = await inputFor('basic-shapes', 3, FOUR_BY_THREE, join(dir, 'out'));
+    await withVariables({ HOME: home, XDG_DATA_HOME: undefined, XDG_CONFIG_HOME: undefined }, () => renderSlideImages(input, { soffice }));
+    assert.equal(await readFile(seenFile, 'utf8'), '.fonts.local/share/fonts.config/fontconfig');
+    // The run's folder held only links, so removing it left the user's own fonts alone.
+    assert.equal(await readFile(join(home, '.fonts/marker.txt'), 'utf8'), '.fonts');
+  });
+});
+
+test('the programs put their temporary files in the run\'s work folder', async () => {
+  await withTempDir(async (dir) => {
+    const seenFile = join(dir, 'seen.txt');
+    const soffice = await writeFakeProgram(dir, 'fake-soffice', `echo "$HOME \${TMPDIR-unset}" > "${seenFile}"; exit 3`);
+    const input = await inputFor('basic-shapes', 3, FOUR_BY_THREE, join(dir, 'out'));
+    await renderSlideImages(input, { soffice });
+    const [seenHome, seenTmpdir] = (await readFile(seenFile, 'utf8')).trim().split(' ');
+    assert.equal(seenTmpdir, seenHome);
+  });
+});
+
+// LibreOffice makes no PDF when its TMPDIR is a relative path.
+test('a relative TMPDIR reaches the programs as a full path', async () => {
+  await withTempDir(async (dir) => {
+    const seenFile = join(dir, 'seen.txt');
+    const soffice = await writeFakeProgram(dir, 'fake-soffice', `echo "$TMPDIR" > "${seenFile}"; exit 3`);
+    const input = await inputFor('basic-shapes', 3, FOUR_BY_THREE, join(dir, 'out'));
+    await withVariables({ TMPDIR: relative(process.cwd(), dir) }, () => renderSlideImages(input, { soffice }));
+    const seenTmpdir = (await readFile(seenFile, 'utf8')).trim();
+    assert.ok(seenTmpdir.startsWith(join(dir, 'briefrender-slides-')), seenTmpdir);
+  });
+});
+
+// In some containers HOME is unset and the user id has no entry in /etc/passwd; homedir() then throws.
+test('a user with no home folder still gets slide pictures', async () => {
+  const noHome = Object.assign(new Error('uv_os_homedir returned ENOENT'), { code: 'ERR_SYSTEM_ERROR', syscall: 'uv_os_homedir' });
+  const mockedHomedir = mock.method(os, 'homedir', () => {
+    throw noHome;
+  });
+  // Makes the change visible to modules that import { homedir } by name.
+  syncBuiltinESMExports();
+  try {
+    await withTempDir(async (outputDir) => {
+      const result = await renderSlideImages(await inputFor('basic-shapes', 3, FOUR_BY_THREE, outputDir));
+      assert.equal(result.status, 'rendered', JSON.stringify(result));
+    });
+    assert.equal(mockedHomedir.mock.callCount(), 1);
+  } finally {
+    mockedHomedir.mock.restore();
+    syncBuiltinESMExports();
+  }
 });
 
 test('the LibreOffice settings for the run turn macros off', async () => {

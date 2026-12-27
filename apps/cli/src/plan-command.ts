@@ -80,7 +80,7 @@ const EXIT_USAGE = 2;
 // interrupted run exits the same way: 130 for Ctrl-C.
 const SIGNAL_NUMBERS: Record<InterruptSignal, number> = { SIGHUP: 1, SIGINT: 2, SIGTERM: 15 };
 
-function interruptedExitCode(signal: InterruptSignal): number {
+export function interruptedExitCode(signal: InterruptSignal): number {
   return 128 + SIGNAL_NUMBERS[signal];
 }
 

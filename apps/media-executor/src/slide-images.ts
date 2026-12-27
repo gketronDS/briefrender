@@ -16,12 +16,13 @@
 // it. This stage is not a sandbox: only use it on decks you trust, for now.
 import { execFile } from 'node:child_process';
 import type { ExecFileException } from 'node:child_process';
-import { access, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { access, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { homedir, tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { AssetRef } from '../../../packages/contracts/src/deck.ts';
 import { storeAsset } from './pptx/assets.ts';
+import { programSearchPath } from './program-search-path.ts';
 
 export const SLIDE_IMAGE_WIDTH_PX = 1920;
 // The reference gives LibreOffice 120 seconds (dp:33); pdftoppm gets the same.
@@ -108,21 +109,54 @@ const LIBREOFFICE_SETTINGS_XCU = [
 // The environment a started program gets, in place of this process's own.
 // The deck is untrusted and LibreOffice can be made to read local files, so
 // it must not see anything this process holds, such as a model provider's
-// key once a later step sets one. Only two variables are passed:
-// - PATH, taken from this process: soffice is a launcher script that finds
-//   the real program and its helpers on PATH, and a program named without a
+// key once a later step sets one. Only three variables are passed:
+// - PATH, taken from this process (see program-search-path.ts): soffice is a
+//   launcher script that finds the real program and its helpers on PATH, and a program named without a
 //   folder ('soffice', 'pdftoppm') is looked up on it. On Linux this is the
 //   only variable LibreOffice 24.2 and pdftoppm need to run.
 // - HOME, set to the run's work folder (not taken from this process): not
 //   needed to run, but anything a program writes or reads under "home" (for
 //   example a font cache) then stays in the folder removed after the run.
-// Nothing else (no locale, no TMPDIR): the paths given to the programs are
+//   Links in it lead to the user's own fonts (linkUserFonts).
+// - TMPDIR, also the work folder: LibreOffice writes temporary files while it
+//   exports. Without TMPDIR they go to /tmp, and where that is read-only (a
+//   container, for example) the export fails.
+// Nothing else (no locale): the paths given to the programs are
 // all created here, and the programs fall back to their defaults.
 function programEnvironment(workDir: string): NodeJS.ProcessEnv {
   return {
-    PATH: process.env.PATH ?? '',
+    PATH: programSearchPath(),
     HOME: workDir,
+    TMPDIR: workDir,
   };
+}
+
+// The user's home folder, or null when there is none. In some containers HOME is unset and the
+// user id has no entry in /etc/passwd; homedir() then throws. Such a user has no fonts of their own.
+function homeFolder(): string | null {
+  try {
+    return homedir();
+  } catch {
+    return null;
+  }
+}
+
+// Where fontconfig looks for the fonts one user installed, and for that user's font settings,
+// under the home folder. The programs get a home folder of their own, so each of these is linked
+// into it; without the links LibreOffice draws a slide with a substitute font and says nothing.
+// A folder the user does not have gives a link to nothing, which fontconfig ignores.
+async function linkUserFonts(workDir: string): Promise<void> {
+  const home = homeFolder();
+  if (home === null) {
+    return;
+  }
+  const dataFolder = process.env.XDG_DATA_HOME || join(home, '.local', 'share');
+  const configFolder = process.env.XDG_CONFIG_HOME || join(home, '.config');
+  await mkdir(join(workDir, '.local', 'share'), { recursive: true });
+  await mkdir(join(workDir, '.config'));
+  await symlink(resolve(home, '.fonts'), join(workDir, '.fonts'));
+  await symlink(resolve(dataFolder, 'fonts'), join(workDir, '.local', 'share', 'fonts'));
+  await symlink(resolve(configFolder, 'fontconfig'), join(workDir, '.config', 'fontconfig'));
 }
 
 // How much of a failing program's stderr goes into the detail string.
@@ -188,7 +222,9 @@ export async function renderSlideImages(
   let workDir: string | null = null;
   let checkedPages: CheckedPages | SlideImagesResult;
   try {
-    workDir = await mkdtemp(join(tmpdir(), 'briefrender-slides-'));
+    // A full path, also when TMPDIR is a relative one: LibreOffice gets this folder as its own
+    // TMPDIR, and with a relative path there it makes no PDF.
+    workDir = await mkdtemp(resolve(tmpdir(), 'briefrender-slides-'));
     checkedPages = await renderInWorkDir(input, expectedSize, resolvedTools, workDir);
   } catch (error) {
     if (!isFileSystemError(error)) {
@@ -242,6 +278,7 @@ async function renderInWorkDir(
   await mkdir(pdfDir);
   await mkdir(pngDir);
   await writeLibreOfficeSettings(profileDir);
+  await linkUserFonts(workDir);
 
   // 1. Deck to PDF. A profile of its own (dp:149-155) keeps this run from
   // fighting over a lock with any other LibreOffice on the machine.

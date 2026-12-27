@@ -8,7 +8,7 @@ import { parseArgs } from 'node:util';
 import { decomposePptx } from '../../media-executor/src/decompose-pptx.ts';
 import type { DecomposeResult } from '../../media-executor/src/decompose-pptx.ts';
 import { skippedShapes } from '../../../packages/contracts/src/deck.ts';
-import { DeckReadError } from '../../media-executor/src/errors.ts';
+import { DeckReadError, OutputLinkError } from '../../media-executor/src/errors.ts';
 import { sniffDeckFormat } from '../../media-executor/src/sniff.ts';
 import { printable } from './printable.ts';
 import type { SlideImagesResult } from '../../media-executor/src/slide-images.ts';
@@ -83,10 +83,21 @@ function parseDecomposeArguments(argv: string[]): DecomposeArguments | null {
 }
 
 // A Node file-system error: it has a `code` such as ENOENT and the `syscall` that failed.
-function isFileSystemError(error: unknown): error is NodeJS.ErrnoException {
+function isFileSystemError(error: unknown): error is NodeJS.ErrnoException & { dest?: string } {
   const hasCode = error instanceof Error && 'code' in error && typeof error.code === 'string';
   const hasSyscall = error instanceof Error && 'syscall' in error && typeof error.syscall === 'string';
   return hasCode && hasSyscall;
+}
+
+// Characters that show as blank space: all of Unicode's spaces, and the braille and Hangul
+// blanks, which are not counted as spaces.
+const BLANK_RUN = /[\s\u2800\u115f\u1160\u3164\uffa0]+/g;
+
+// A skip reason can quote the deck, for example a placeholder type. A deck could pad it with
+// spaces up to the terminal's width, so that the rest wraps and looks like a line of the
+// command's own; each run of spaces is therefore printed as one.
+function skipReasonLine(reason: string): string {
+  return `  ${printable(reason).replace(BLANK_RUN, ' ')}\n`;
 }
 
 function describeSlideImages(slideImages: SlideImagesResult): string {
@@ -105,7 +116,7 @@ export async function runCli(argv: string[], io: CliIo, planEnvironment?: PlanEn
     return runPlanCommand(argv, io, planEnvironment ?? NO_NETWORK_ENVIRONMENT);
   }
   if (argv[0] === 'render') {
-    return runRenderCommand(argv.slice(1), io);
+    return runRenderCommand(argv.slice(1), io, { onInterrupt: planEnvironment?.onInterrupt });
   }
 
   const args = parseDecomposeArguments(argv);
@@ -151,8 +162,14 @@ export async function runCli(argv: string[], io: CliIo, planEnvironment?: PlanEn
       io.stderr.write(`Cannot read deck: ${printable(error.message)}\n`);
       return EXIT_FAILED;
     }
+    if (error instanceof OutputLinkError) {
+      io.stderr.write(`Cannot write output: ${printable(error.message)}\n`);
+      return EXIT_FAILED;
+    }
     if (isFileSystemError(error)) {
-      io.stderr.write(`Cannot write output: ${error.path ?? args.outputDir} (${error.code})\n`);
+      // For a rename, `dest` is the file the user knows; `path` is a temporary name.
+      const failedPath = error.dest ?? error.path ?? args.outputDir;
+      io.stderr.write(`Cannot write output: ${failedPath} (${error.code})\n`);
       return EXIT_FAILED;
     }
     throw error;
@@ -167,8 +184,7 @@ export async function runCli(argv: string[], io: CliIo, planEnvironment?: PlanEn
     const shapeWord = leftOut.length === 1 ? 'shape' : 'shapes';
     io.stdout.write(`Skipped ${leftOut.length} ${shapeWord}:\n`);
     for (const shape of leftOut) {
-      // A skip reason can quote the deck, for example a placeholder type.
-      io.stdout.write(`  ${printable(shape.reason)}\n`);
+      io.stdout.write(skipReasonLine(shape.reason));
     }
   }
   return EXIT_OK;

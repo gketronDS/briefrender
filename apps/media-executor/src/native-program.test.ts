@@ -36,6 +36,18 @@ test('a program past its time limit is stopped', async () => {
   assert.ok(Date.now() - startedAt < 5000);
 });
 
+test('a program is stopped when the caller aborts', async () => {
+  const stopping = new AbortController();
+  const startedAt = Date.now();
+  setTimeout(() => stopping.abort(), 300);
+  const run = await runNativeProgram(NODE, ['-e', 'setTimeout(() => {}, 30000)'], { timeoutMs: 60_000, signal: stopping.signal });
+  assert.deepStrictEqual(run, { outcome: 'interrupted' });
+  assert.ok(Date.now() - startedAt < 5000);
+  // A program asked for after that is not started.
+  const next = await runNativeProgram(NODE, ['-e', ''], { timeoutMs: 60_000, signal: stopping.signal });
+  assert.deepStrictEqual(next, { outcome: 'interrupted' });
+});
+
 test('stdout beyond the limit is dropped', async () => {
   const run = await runNativeProgram(NODE, ['-e', "process.stdout.write('x'.repeat(100))"], { timeoutMs: 60_000, maxStdoutBytes: 10 });
   assert.ok(run.outcome === 'finished' && run.stdout === 'x'.repeat(10));

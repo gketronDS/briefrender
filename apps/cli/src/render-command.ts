@@ -4,7 +4,7 @@
 // files, exports the video with one FFmpeg run, and records how the video was made.
 // It never changes deck.json or plan.json, and it makes no network call.
 import { createHash, randomBytes } from 'node:crypto';
-import { readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { open, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { z } from 'zod';
@@ -19,11 +19,15 @@ import { DEFAULT_ENCODER_SETTINGS, OUTPUT_SIZES } from '../../../packages/render
 import type { OutputSizeName } from '../../../packages/render/src/ffmpeg/run-plan.ts';
 import { CAPTION_FONT_PATH, loadCaptionFontMetrics } from '../../../packages/render/src/font-metrics.ts';
 import { toSrt, toWebVtt } from '../../../packages/render/src/sidecars.ts';
-import { exportVideo } from '../../media-executor/src/ffmpeg-export.ts';
+import { exportVideo, findPictureProblem } from '../../media-executor/src/ffmpeg-export.ts';
 import type { ExportResult } from '../../media-executor/src/ffmpeg-export.ts';
 import type { FfmpegTools } from '../../media-executor/src/ffmpeg-tools.ts';
+import { findJobPicture } from '../../media-executor/src/job-picture.ts';
 import { readPngSize } from '../../media-executor/src/slide-images.ts';
 import type { CliIo } from './cli.ts';
+import { interruptedExitCode } from './plan-command.ts';
+import type { InterruptSignal, PlanEnvironment } from './plan-command.ts';
+import { printable } from './printable.ts';
 
 export const RENDER_USAGE_LINE = 'Usage: npm run cli -- render <folder> [--size 1080p|720p] [--no-burned-captions] [--watermark <text>]';
 
@@ -115,13 +119,31 @@ async function readInput<T>(path: string, label: 'deck' | 'plan', kind: string, 
   }
 }
 
-// Each picture the plan's scenes show, measured from its PNG header. A picture that cannot be
-// read or is not a PNG is left out; the compiler then reports it as picture_unreadable.
-async function measurePictures(folder: string, deck: Deck, plan: VideoPlan): Promise<Map<string, PictureSize>> {
+// A PNG gives its size in its first 24 bytes, so no more than that is read.
+async function readPictureSize(path: string): Promise<PictureSize | null> {
+  const file = await open(path, 'r');
+  try {
+    const header = Buffer.alloc(24);
+    const { bytesRead } = await file.read(header, 0, header.length, 0);
+    return readPngSize(new Uint8Array(header.subarray(0, bytesRead)));
+  } finally {
+    await file.close();
+  }
+}
+
+// Each picture the plan's scenes show, measured from its PNG header. A picture that leads out of
+// the job folder is not opened; its path goes in `outside`. A picture that cannot be read or is
+// not a PNG is left out of `sizes`; the compiler then reports it as picture_unreadable.
+async function measurePictures(folder: string, deck: Deck, plan: VideoPlan): Promise<{ sizes: Map<string, PictureSize>; outside: string[] }> {
   const sizes = new Map<string, PictureSize>();
+  const outside: string[] = [];
   for (const path of scenePicturePaths(deck, plan)) {
     try {
-      const size = readPngSize(new Uint8Array(await readFile(join(folder, path))));
+      const picture = await findJobPicture(folder, path);
+      if (picture.status === 'outside') {
+        outside.push(path);
+      }
+      const size = picture.status === 'found' ? await readPictureSize(picture.realPath) : null;
       if (size !== null) {
         sizes.set(path, size);
       }
@@ -129,17 +151,56 @@ async function measurePictures(folder: string, deck: Deck, plan: VideoPlan): Pro
       // Left out on purpose; see above.
     }
   }
-  return sizes;
+  return { sizes, outside };
+}
+
+function temporaryPathFor(path: string): string {
+  return `${path}.${randomBytes(6).toString('hex')}.tmp`;
 }
 
 // Written under a temporary name and renamed, so a reader never sees half a file.
 async function writeFileAtomically(path: string, content: string): Promise<void> {
-  const temporaryPath = `${path}.${randomBytes(6).toString('hex')}.tmp`;
+  const temporaryPath = temporaryPathFor(path);
   try {
     await writeFile(temporaryPath, content);
     await rename(temporaryPath, path);
   } finally {
     await rm(temporaryPath, { force: true });
+  }
+}
+
+// A render ended by kill -9 cannot clean up, so files under the temporary names above can stay in
+// the job folder. The next render removes them, by their exact names: another file is not ours.
+const TEMPORARY_FILE_NAME = /^(manifest\.json|captions\.vtt|captions\.srt|render-report\.json)\.[0-9a-f]{12}\.tmp$/;
+
+async function removeLeftoverTemporaryFiles(folder: string): Promise<void> {
+  for (const entry of await readdir(folder, { withFileTypes: true })) {
+    if (entry.isFile() && TEMPORARY_FILE_NAME.test(entry.name)) {
+      await rm(join(folder, entry.name), { force: true });
+    }
+  }
+}
+
+// Puts the new manifest and caption files in place of everything an earlier render left. The new
+// files are first written in full under temporary names, so a full disk changes nothing. Then
+// every old file goes, the video first, and only then do the new files get their names. So
+// wherever this stops, no old video is left beside a new manifest.
+async function replaceEarlierRender(folder: string, newFiles: { name: string; content: string }[]): Promise<void> {
+  const staged = newFiles.map((file) => ({ ...file, temporaryPath: temporaryPathFor(join(folder, file.name)) }));
+  try {
+    for (const file of staged) {
+      await writeFile(file.temporaryPath, file.content);
+    }
+    for (const name of [VIDEO_FILE, REPORT_FILE, ...newFiles.map((file) => file.name)]) {
+      await rm(join(folder, name), { force: true });
+    }
+    for (const file of staged) {
+      await rename(file.temporaryPath, join(folder, file.name));
+    }
+  } finally {
+    for (const file of staged) {
+      await rm(file.temporaryPath, { force: true });
+    }
   }
 }
 
@@ -186,7 +247,75 @@ function manifestLines(manifest: RenderManifest, folder: string): string[] {
   ];
 }
 
-export async function runRenderCommand(argv: string[], io: CliIo, options: { tools?: Partial<FfmpegTools> } = {}): Promise<number> {
+function writeRefusal(io: CliIo, problems: string[]): void {
+  io.stderr.write(`Cannot render: ${problems.length} problem(s) found. Nothing was written.\n`);
+  for (const problem of problems) {
+    io.stderr.write(`  ${problem}\n`);
+  }
+}
+
+export interface RenderOptions {
+  tools?: Partial<FfmpegTools>;
+  // Registers a listener for the signals that end a program, as for the plan command. Without it
+  // a signal ends this process at once, and FFmpeg goes on alone.
+  onInterrupt?: PlanEnvironment['onInterrupt'];
+}
+
+// Writes the manifest and the caption files, exports the video and writes the report. Gives the
+// exit code, or 'interrupted' when a signal stopped the export; the caller then says so.
+async function writeRender(manifest: RenderManifest, args: RenderArguments, io: CliIo, tools: Partial<FfmpegTools> | undefined, signal: AbortSignal): Promise<number | 'interrupted'> {
+  const folder = args.folder;
+  // The manifest and the caption files are correct without a video, so they are written first
+  // and stay when the export fails. A video and report from an earlier render would not match
+  // them, so both are removed first: after a failed export neither is left.
+  // (A refused plan returned above, before anything was written or removed.)
+  const manifestText = jsonText(manifest);
+  const reportPath = join(folder, REPORT_FILE);
+  try {
+    await removeLeftoverTemporaryFiles(folder);
+    await replaceEarlierRender(folder, [
+      { name: MANIFEST_FILE, content: manifestText },
+      { name: 'captions.vtt', content: toWebVtt(manifest) },
+      { name: 'captions.srt', content: toSrt(manifest) },
+    ]);
+  } catch (error) {
+    const code = fileErrorCode(error);
+    if (code === null) throw error;
+    io.stderr.write(`Cannot write output: ${folder} (${code})\n`);
+    return EXIT_FAILED;
+  }
+  for (const line of manifestLines(manifest, folder)) {
+    io.stdout.write(`${line}\n`);
+  }
+
+  const size = OUTPUT_SIZES[args.size];
+  const exportRequest = { jobFolder: folder, manifest, size, encoder: DEFAULT_ENCODER_SETTINGS, outputFileName: VIDEO_FILE, fontPath: CAPTION_FONT_PATH };
+  const exported = await exportVideo(exportRequest, { tools, signal });
+  if (exported.status === 'failed' && exported.code === 'interrupted') {
+    return 'interrupted';
+  }
+  if (exported.status === 'failed') {
+    io.stderr.write(`Export failed: ${exported.message}\n`);
+    return EXIT_FAILED;
+  }
+
+  try {
+    await writeFileAtomically(reportPath, jsonText(reportJson(manifest, sha256Hex(manifestText), exported)));
+  } catch (error) {
+    const code = fileErrorCode(error);
+    if (code === null) throw error;
+    io.stderr.write(`Cannot write output: ${reportPath} (${code})\n`);
+    return EXIT_FAILED;
+  }
+  const encoder = exported.encoder;
+  const megabytes = (exported.fileSizeBytes / 1_000_000).toFixed(1);
+  const seconds = (exported.wallClockMs / 1000).toFixed(1);
+  io.stdout.write(`Exported ${exported.videoPath}: ${size.width}x${size.height}, ${encoder.encoder} ${encoder.preset} crf ${encoder.crf}, ${megabytes} MB in ${seconds} s\n`);
+  io.stdout.write(`Wrote ${reportPath}\n`);
+  return EXIT_OK;
+}
+
+export async function runRenderCommand(argv: string[], io: CliIo, options: RenderOptions = {}): Promise<number> {
   const args = parseRenderArguments(argv);
   if (args === null) {
     io.stderr.write(`${RENDER_USAGE_LINE}\n`);
@@ -207,60 +336,47 @@ export async function runRenderCommand(argv: string[], io: CliIo, options: { too
   const deck = deckRead.value;
   const plan = planRead.value;
 
-  const pictureSizes = await measurePictures(folder, deck, plan);
+  const pictures = await measurePictures(folder, deck, plan);
+  if (pictures.outside.length > 0) {
+    writeRefusal(io, pictures.outside.map((path) => `The picture ${printable(path)} leads outside the job folder; refusing to read it.`));
+    return EXIT_FAILED;
+  }
   const metrics = await loadCaptionFontMetrics();
-  const compiled = compileManifest({ deck, plan, pictureSizes, metrics, options: { burnedCaptions: args.burnedCaptions, watermarkText: args.watermarkText } });
+  const compiled = compileManifest({ deck, plan, pictureSizes: pictures.sizes, metrics, options: { burnedCaptions: args.burnedCaptions, watermarkText: args.watermarkText } });
   if (compiled.status === 'refused') {
-    io.stderr.write(`Cannot render: ${compiled.issues.length} problem(s) found. Nothing was written.\n`);
-    for (const issue of compiled.issues) {
-      io.stderr.write(`  ${issue.message}\n`);
-    }
+    writeRefusal(io, compiled.issues.map((issue) => issue.message));
     return EXIT_FAILED;
   }
-  const manifest = compiled.manifest;
+  // Checked before anything is removed: the earlier video could not be made again from a picture
+  // that has changed.
+  const pictureProblem = await findPictureProblem(folder, compiled.manifest);
+  if (pictureProblem !== null) {
+    writeRefusal(io, [printable(pictureProblem)]);
+    return EXIT_FAILED;
+  }
 
-  // The manifest and the caption files are correct without a video, so they are written first
-  // and stay when the export fails. A video and report from an earlier render would not match
-  // them, so both are removed before the export starts: after a failed export neither is left.
-  // (A refused plan returned above, before anything was written or removed.)
-  const manifestText = jsonText(manifest);
-  const reportPath = join(folder, REPORT_FILE);
+  // From here on files are written and FFmpeg runs, so a signal must not end this process at
+  // once: it stops FFmpeg, the export removes its temporary files, and then the command ends.
+  const stopping = new AbortController();
+  const heardSignals: InterruptSignal[] = [];
+  const stopListening = options.onInterrupt?.((signal) => {
+    heardSignals.push(signal);
+    stopping.abort();
+  });
+  let ending: number | 'interrupted';
   try {
-    await writeFileAtomically(join(folder, MANIFEST_FILE), manifestText);
-    await writeFileAtomically(join(folder, 'captions.vtt'), toWebVtt(manifest));
-    await writeFileAtomically(join(folder, 'captions.srt'), toSrt(manifest));
-    await rm(join(folder, VIDEO_FILE), { force: true });
-    await rm(reportPath, { force: true });
-  } catch (error) {
-    const code = fileErrorCode(error);
-    if (code === null) throw error;
-    io.stderr.write(`Cannot write output: ${folder} (${code})\n`);
-    return EXIT_FAILED;
+    ending = await writeRender(compiled.manifest, args, io, options.tools, stopping.signal);
+  } finally {
+    stopListening?.();
   }
-  for (const line of manifestLines(manifest, folder)) {
-    io.stdout.write(`${line}\n`);
+  const firstSignal = heardSignals[0];
+  // A signal that came after the video was finished changes nothing.
+  if (ending !== 'interrupted') {
+    return ending;
   }
-
-  const size = OUTPUT_SIZES[args.size];
-  const exportRequest = { jobFolder: folder, manifest, size, encoder: DEFAULT_ENCODER_SETTINGS, outputFileName: VIDEO_FILE, fontPath: CAPTION_FONT_PATH };
-  const exported = await exportVideo(exportRequest, { tools: options.tools });
-  if (exported.status === 'failed') {
-    io.stderr.write(`Export failed: ${exported.message}\n`);
-    return EXIT_FAILED;
+  if (firstSignal === undefined) {
+    throw new Error('the export was interrupted without a signal');
   }
-
-  try {
-    await writeFileAtomically(reportPath, jsonText(reportJson(manifest, sha256Hex(manifestText), exported)));
-  } catch (error) {
-    const code = fileErrorCode(error);
-    if (code === null) throw error;
-    io.stderr.write(`Cannot write output: ${reportPath} (${code})\n`);
-    return EXIT_FAILED;
-  }
-  const encoder = exported.encoder;
-  const megabytes = (exported.fileSizeBytes / 1_000_000).toFixed(1);
-  const seconds = (exported.wallClockMs / 1000).toFixed(1);
-  io.stdout.write(`Exported ${exported.videoPath}: ${size.width}x${size.height}, ${encoder.encoder} ${encoder.preset} crf ${encoder.crf}, ${megabytes} MB in ${seconds} s\n`);
-  io.stdout.write(`Wrote ${reportPath}\n`);
-  return EXIT_OK;
+  io.stderr.write(`Interrupted by ${firstSignal}. No video was written.\n`);
+  return interruptedExitCode(firstSignal);
 }

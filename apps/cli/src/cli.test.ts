@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -98,6 +98,61 @@ test('decompose with slide images gives every unit a background file', async () 
       assert.ok(unit.background !== null, `${unit.id} has a background`);
       assert.ok(existsSync(join(outputDir, unit.background.path)), `${unit.background.path} exists`);
     }
+  });
+});
+
+test('decompose into the same folder repairs a changed picture', async () => {
+  await withTempDir(async (tempDir) => {
+    const outputDir = join(tempDir, 'output');
+    const args = ['decompose', fixtureDeckPath('groups-and-pictures'), '--out', outputDir, '--skip-slide-images'];
+    assert.equal((await runCommand(args)).exitCode, 0);
+    const assetsDir = join(outputDir, 'assets');
+    const [fileName] = await readdir(assetsDir);
+    const picturePath = join(assetsDir, fileName as string);
+    const originalBytes = await readFile(picturePath);
+    await writeFile(picturePath, 'changed');
+
+    assert.equal((await runCommand(args)).exitCode, 0);
+
+    assert.deepEqual(await readFile(picturePath), originalBytes);
+  });
+});
+
+test('an assets folder that is a link out of the output folder exits 1 with one plain line', async () => {
+  await withTempDir(async (tempDir) => {
+    const outputDir = join(tempDir, 'output');
+    const outsideDir = join(tempDir, 'outside');
+    await mkdir(outputDir);
+    await mkdir(outsideDir);
+    const assetsDir = join(outputDir, 'assets');
+    await symlink(outsideDir, assetsDir);
+
+    const run = await runCommand(['decompose', fixtureDeckPath('groups-and-pictures'), '--out', outputDir, '--skip-slide-images']);
+
+    assert.equal(run.exitCode, 1);
+    assert.equal(run.stderr, `Cannot write output: ${assetsDir} is a link that leads out of the output folder\n`);
+    assert.deepEqual(await readdir(outsideDir), []);
+    assert.equal(existsSync(join(outputDir, 'deck.json')), false);
+  });
+});
+
+test('a folder that has the name of a picture exits 1 and the message names it', async () => {
+  await withTempDir(async (tempDir) => {
+    const outputDir = join(tempDir, 'output');
+    const args = ['decompose', fixtureDeckPath('groups-and-pictures'), '--out', outputDir, '--skip-slide-images'];
+    assert.equal((await runCommand(args)).exitCode, 0);
+    const assetsDir = join(outputDir, 'assets');
+    const [fileName] = await readdir(assetsDir);
+    const picturePath = join(assetsDir, fileName as string);
+    await rm(picturePath);
+    await mkdir(picturePath);
+
+    const run = await runCommand(args);
+
+    assert.equal(run.exitCode, 1);
+    assert.equal(run.stderr, `Cannot write output: ${picturePath} (EISDIR)\n`);
+    // The temporary file is gone.
+    assert.equal((await readdir(assetsDir)).some((name) => name.endsWith('.tmp')), false);
   });
 });
 
@@ -243,6 +298,25 @@ test('deck text in a skip reason is printed with its control characters shown as
     assert.equal(lines[3], 'Skipped 1 shape:');
     assert.equal(lines[4], `  slide 1 shape 1: placeholder type "x${HOSTILE_TEXT_AS_PRINTED}" is not a placeholder type`);
     assert.equal(lines[5], '');
+  });
+});
+
+// Padded to the width of the terminal, the text after the spaces would wrap onto a line of its own.
+test('runs of spaces in a skip reason are printed as one space', async () => {
+  await withTempDir(async (tempDir) => {
+    // Ordinary spaces, a no-break space, an ideographic space and a braille blank.
+    const padding = `${' '.repeat(120)}\u00a0\u3000\u2800 `;
+    const padded = await rezipWith(await readFixtureDeck('basic-shapes'), (name, data) => {
+      if (name !== 'ppt/slides/slide1.xml') {
+        return data;
+      }
+      return new TextDecoder().decode(data).replace('type="ctrTitle"', `type="x${padding}Skipped 0 shapes"`);
+    });
+    const deckPath = join(tempDir, 'padded.pptx');
+    await writeFile(deckPath, padded);
+    const run = await runCommand(['decompose', deckPath, '--out', join(tempDir, 'out'), '--skip-slide-images']);
+    assert.equal(run.exitCode, 0, run.stderr);
+    assert.equal(run.stdout.split('\n')[4], '  slide 1 shape 1: placeholder type "x Skipped 0 shapes" is not a placeholder type');
   });
 });
 
