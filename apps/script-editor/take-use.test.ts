@@ -13,6 +13,7 @@ import { parseVideoPlan } from '../../packages/contracts/src/video-plan.ts';
 import { runTestFfmpeg, toneWav } from '../media-executor/src/testing/audio.ts';
 import { FAKE_KEY, fakeElevenLabs, neverAnswers, speechReply, toneMp3 } from '../media-executor/src/testing/fake-elevenlabs.ts';
 import type { RecordedRequest } from '../media-executor/src/testing/fake-elevenlabs.ts';
+import { writeFakeFfprobe } from '../media-executor/src/testing/fake-ffmpeg.ts';
 import { writeMarkerJob } from '../media-executor/src/testing/marker-job.ts';
 import { loadVoiceTrack } from '../media-executor/src/voice/voice-file.ts';
 import type { VoiceRunView } from './script-types.ts';
@@ -269,6 +270,17 @@ test('while audio is made, or another command holds the voice lock, no recording
   }
   await editor.server.close('SIGINT');
   assert.deepEqual((await readdir(join(folder, 'voice/takes'), { recursive: true })).sort(), ['scn_01', 'scn_01/take-1.wav']);
+});
+
+test('the voice lock says that a recording is being changed, not that a voice is made', async (t) => {
+  const folder = await freshJob();
+  const seen = join(folder, 'seen-lock');
+  // Measuring happens while the lock is held.
+  const ffprobe = await writeFakeFfprobe(`cp '${join(folder, 'voice.lock')}' '${seen}' 2>/dev/null\nexec "$REAL" "$@"`);
+  const editor = await openEditor(t, folder, { tools: { ffprobe } });
+  await editor.record('scn_01', webm);
+  assert.equal((await use(editor, 'scn_01', 1)).status, 200);
+  assert.equal(await readFile(seen, 'utf8'), `${process.pid} recordings\n`);
 });
 
 test('a request of another shape, or for another plan, changes nothing', async (t) => {

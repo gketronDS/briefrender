@@ -159,7 +159,7 @@ export async function saveTake(context: TakeContext, request: IncomingMessage): 
 async function changeRecording(context: TakeContext, plan: VideoPlan, change: (work: TakeWork) => Promise<TakeProblem>): Promise<{ notes: string[] } | Refusal> {
   try {
     const work: TakeWork = { realJobFolder: context.folder, plan, ffprobe: context.tools?.ffprobe ?? 'ffprobe' };
-    const locked = await withVoiceLock(context.folder, () => change(work));
+    const locked = await withVoiceLock(context.folder, () => change(work), 'recordings');
     if (!locked.ok) {
       return refusal('refused', [locked.message, 'The recordings were not changed.']);
     }
