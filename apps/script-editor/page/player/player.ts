@@ -126,7 +126,7 @@ export function makePlayer(): Player {
     if (reply.ok) {
       showSoundNotice(reply.video);
     } else {
-      showNotice('There is no video to show, because the render command would refuse to make it:', reply.messages, '');
+      showNotice('There is no video to show now:', reply.messages, '');
     }
   });
 
@@ -150,6 +150,6 @@ export function makePlayer(): Player {
 
   return {
     refresh: () => void refresh(),
-    showUnsavedText: (hasUnsavedText) => (parts.unsavedNote.hidden = !hasUnsavedText),
+    showUnsavedText: (hasUnsavedText) => void parts.unsavedNote.classList.toggle('is-shown', hasUnsavedText),
   };
 }

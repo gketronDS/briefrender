@@ -29,7 +29,7 @@ function makeSlider(): HTMLInputElement {
 
 export function makePlayerElements() {
   const section = findElement('player', HTMLElement);
-  const unsavedNote = makeElement('p', 'warning', 'You have text that is not saved. The video shows the saved words.');
+  const unsavedNote = makeElement('p', 'tag warn player-unsaved', 'This shows the saved words, not your changes.');
   // Why there is no sound, or no video at all.
   const notice = makeElement('div', 'warning');
   const canvas = makeCanvas();
@@ -47,11 +47,12 @@ export function makePlayerElements() {
   const stage = makeElement('div', 'player-stage');
   stage.append(canvas, slider, place, buttons, status);
   const captionNotes = makeElement('ul', 'quiet');
-  unsavedNote.hidden = true;
   notice.hidden = true;
   stage.hidden = true;
   const heading = makeElement('h2', '', 'Video');
   heading.id = 'player-heading';
-  section.append(heading, unsavedNote, notice, stage, captionNotes);
+  const top = makeElement('div', 'player-top');
+  top.append(heading, unsavedNote);
+  section.append(top, notice, stage, captionNotes);
   return { unsavedNote, notice, stage, canvas, slider, place, previousButton, playButton, nextButton, status, captionNotes };
 }
