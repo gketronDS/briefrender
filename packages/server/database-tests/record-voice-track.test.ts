@@ -9,6 +9,7 @@ import type { PreparedVoice } from '../src/projects/prepare-voice.ts';
 import { storedObject } from '../src/projects/project-services.ts';
 import { recordVoiceTrack } from '../src/projects/record-voice-track.ts';
 import type { VoiceTrackRef } from '../src/projects/record-voice-track.ts';
+import { saveVersion } from '../src/projects/save-version.ts';
 import type { VersionRef } from '../src/projects/version-ref.ts';
 import { countRows } from '../src/testing/saved-rows.ts';
 import { createSampleProject, sampleVersion } from '../src/testing/sample-project.ts';
@@ -56,6 +57,39 @@ test('the same request twice records one track, also after a newer one', async (
   assert.deepEqual(await rows(), before);
   assert.deepEqual(await record(bob, 1), committed(2));
   assert.deepEqual(await record(ann, null), committed(1, true));
+});
+
+test('word times that changed under the same voice.json are another request', async () => {
+  await record(ann, null, { mutationId: 'same-id' });
+  const withoutTimes = { ...ann, files: ann.files.slice(0, 1), leftOut: [ann.files[1].path] };
+  assert.equal(refusalCode(await record(withoutTimes, null, { mutationId: 'same-id' })), 'mutation_reused');
+  assert.equal(refusalCode(await record(withoutTimes, null)), 'stale_voice');
+});
+
+test("a colleague's newer track is not hidden, and nothing of the refused one is stored", async () => {
+  await record(ann, null);
+  const cat = await sampleVoice(sample.folder, 'Cat');
+  const before = await rows();
+  const message = 'The voice was not saved: the project has a newer voice track than your folder.';
+  assert.deepEqual(await record(cat, null), { status: 'refused', refusal: { code: 'stale_voice', message, newestVoice: 1 } });
+  assert.deepEqual(await rows(), before);
+  assert.equal(await sample.services.objects.has(storedObject(LOCAL_PRINCIPAL, cat.files[0])), false);
+});
+
+test('a folder that is ahead of its project is refused too', async () => {
+  const message = 'The voice was not saved: your folder started from voice track 3, which this project does not have.';
+  assert.deepEqual(await record(ann, 3), { status: 'refused', refusal: { code: 'stale_voice', message, newestVoice: null } });
+});
+
+test('a voice can be recorded for an earlier version, and makes no version itself', async () => {
+  const prepared = sampleVersion(sample.picture, { plan: { outline: 'Changed' } });
+  const saved = await saveVersion(sample.services, LOCAL_PRINCIPAL, { projectId: version.projectId, expectedVersionId: version.versionId, prepared });
+  assert.ok(saved.status === 'committed');
+  assert.deepEqual(await record(ann, null), committed(1));
+  assert.deepEqual(await record(bob, 1, { from: saved.value }), committed(2));
+  const tracks = await testDatabase.database.readSnapshot((sql) => sql.query(
+    'SELECT version_number AS version FROM voice_tracks WHERE project_id = $1 ORDER BY number', [version.projectId]));
+  assert.deepEqual(tracks, [{ version: 1 }, { version: 2 }]);
 });
 
 test("an unknown version is refused, and another workspace's project looks like an unknown one", async () => {

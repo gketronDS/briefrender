@@ -5,7 +5,7 @@ import { isUuid } from '../db/run-mutation.ts';
 import type { Principal } from '../ports.ts';
 import { insertObjects } from './insert-version.ts';
 import type { PreparedVoice } from './prepare-voice.ts';
-import { projectNotFound } from './refusals.ts';
+import { projectNotFound, staleVoice } from './refusals.ts';
 
 export interface VoicePlace {
   projectId: string;
@@ -18,13 +18,16 @@ export interface VoicePlace {
 // The number of the version a voice is for, or why it cannot be recorded now. Read before the
 // transaction, another voice can still come first: ask again under the project lock.
 export async function findVoicePlace(sql: SqlRunner, principal: Principal, place: VoicePlace): Promise<ReadResult<{ versionNumber: number }>> {
-  const { projectId, versionId } = place;
+  const { projectId, versionId, replacesNumber } = place;
   if (!isUuid(projectId)) {
     return { status: 'refused', refusal: projectNotFound() };
   }
   // The outer join keeps a project whose version was not found, so that the two can be told apart.
-  const [row] = await sql.query<{ versionNumber: number | null }>(
-    `SELECT version.number AS "versionNumber"
+  const [row] = await sql.query<{ versionNumber: number | null; newestVoice: number | null }>(
+    `SELECT version.number AS "versionNumber", (
+       SELECT max(track.number) FROM voice_tracks AS track
+       WHERE track.workspace_id = project.workspace_id AND track.project_id = project.id
+     ) AS "newestVoice"
      FROM projects AS project
      LEFT JOIN project_versions AS version
        ON version.workspace_id = project.workspace_id AND version.project_id = project.id AND version.id = $3
@@ -34,10 +37,13 @@ export async function findVoicePlace(sql: SqlRunner, principal: Principal, place
   if (row === undefined) {
     return { status: 'refused', refusal: projectNotFound() };
   }
-  const { versionNumber } = row;
+  const { versionNumber, newestVoice } = row;
   if (versionNumber === null) {
     const message = 'The voice was not saved: this project has no version with the id your copy started from.';
     return { status: 'refused', refusal: { code: 'version_not_found', message } };
+  }
+  if (newestVoice !== replacesNumber) {
+    return { status: 'refused', refusal: staleVoice(newestVoice, replacesNumber) };
   }
   return { status: 'found', found: { versionNumber } };
 }
