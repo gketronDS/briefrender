@@ -1,6 +1,6 @@
 // Why a voice track cannot be made or used: one typed issue per problem, each with one plain
 // sentence, in the style of packages/render/src/render-issues.ts.
-import { LONG_TEXT, quoted } from '../../../../packages/contracts/src/printable-text.ts';
+import { LONG_TEXT, printableSentence, quoted } from '../../../../packages/contracts/src/printable-text.ts';
 import { audioTooLong, cameraTimesInvalid, MAX_SCENES } from '../../../../packages/render/src/render-issues.ts';
 
 export type VoiceIssueCode =
@@ -27,7 +27,11 @@ export type VoiceIssueCode =
   | 'voice_name_invalid'
   | 'ffprobe_missing'
   | 'say_missing'
-  | 'say_failed';
+  | 'say_failed'
+  | 'clip_not_saved'
+  | 'own_recording_missing'
+  | 'narration_too_long_to_speak'
+  | 'speech_failed';
 
 export interface VoiceIssue {
   code: VoiceIssueCode;
@@ -162,4 +166,32 @@ export function sayMissing(): VoiceIssue {
 
 export function sayFailed(sceneId: string, reason: string): VoiceIssue {
   return sceneIssue('say_failed', sceneId, `the say program did not make its audio (${shorten(reason)}).`);
+}
+
+export function clipNotSaved(sceneId: string): VoiceIssue {
+  return sceneIssue('clip_not_saved', sceneId, 'it has no saved ElevenLabs audio for its narration as it stands now.');
+}
+
+// A person's recording is never replaced by a made voice, also not when its file has gone.
+export function ownRecordingMissing(sceneId: string, file: string): VoiceIssue {
+  return sceneIssue(
+    'own_recording_missing',
+    sceneId,
+    `voice.json says that it uses your own recording ${shorten(file)}, which is not there; put it back, or delete voice.json to have this scene spoken (audio already paid for is kept).`,
+  );
+}
+
+export function narrationTooLongToSpeak(sceneId: string, characters: number, maxCharacters: number): VoiceIssue {
+  return sceneIssue(
+    'narration_too_long_to_speak',
+    sceneId,
+    `its narration has ${characters} characters; more than ${maxCharacters} would last longer than the 120 seconds one scene may have. Shorten it.`,
+  );
+}
+
+export function speechFailed(sceneId: string, reason: string, mayBeBilled: boolean): VoiceIssue {
+  const billing = mayBeBilled
+    ? 'It is not known whether this request was billed; check your ElevenLabs usage before you run this again.'
+    : 'A refused request is not normally billed.';
+  return sceneIssue('speech_failed', sceneId, `no audio was saved: ${printableSentence(reason)}. ${billing}`);
 }

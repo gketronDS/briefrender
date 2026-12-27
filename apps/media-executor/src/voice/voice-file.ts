@@ -11,9 +11,10 @@ import type { Scene, VideoPlan } from '../../../../packages/contracts/src/video-
 import { normalizeCaptionText } from '../../../../packages/render/src/captions.ts';
 import { isSafeRelativePath } from '../../../../packages/render/src/compile-manifest.ts';
 import { demuxerForClip } from '../../../../packages/render/src/ffmpeg/audio-steps.ts';
-import { MAX_SCENES } from '../../../../packages/render/src/render-issues.ts';
+import { captionsNotByWord, MAX_SCENES } from '../../../../packages/render/src/render-issues.ts';
 import type { SceneClip } from '../../../../packages/render/src/scene-timing.ts';
 import { resolveJobFile } from '../job-files.ts';
+import { loadWordTimes } from './clip-record.ts';
 import * as issues from './voice-issues.ts';
 import type { VoiceIssue } from './voice-issues.ts';
 
@@ -34,8 +35,11 @@ const VoiceEntrySchema = z.object({
   sha256: hexSha256,
   // Its upper limit is checked apart, so a clip that is too long is refused by name.
   duration_ms: z.number().int().min(1),
-  driver: z.enum(['say', 'files', 'silence']),
+  driver: z.enum(['say', 'files', 'silence', 'elevenlabs']),
   voice: z.string().max(64).nullable(),
+  // Only for a paid voice: its model, and the file with the times of its words.
+  model: z.string().max(100).optional(),
+  timing_file: z.string().optional(),
   // Of the narration text exactly as it stands in plan.json.
   narration_sha256: hexSha256,
   // Present only when measuring found signs of lost sound; render then repeats the warning.
@@ -51,8 +55,9 @@ export type VoiceEntry = z.output<typeof VoiceEntrySchema>;
 
 export type VoiceTrack =
   | { status: 'absent' }
-  // `maybeDamaged` holds the entries to warn about.
-  | { status: 'ready'; clips: Map<string, SceneClip>; maybeDamaged: VoiceEntry[] }
+  // `maybeDamaged` holds the entries to warn about, `timingNotes` a sentence for each clip
+  // whose word times cannot be used.
+  | { status: 'ready'; clips: Map<string, SceneClip>; maybeDamaged: VoiceEntry[]; timingNotes: string[] }
   | { status: 'refused'; issues: VoiceIssue[] };
 
 export function voiceFileText(entries: VoiceEntry[]): string {
@@ -176,6 +181,19 @@ async function checkEntry(entry: VoiceEntry, realJobFolder: string, narrations: 
   return { clip: { path: entry.file, sha256: entry.sha256, durationMs: entry.duration_ms } };
 }
 
+// Adds the word times of a paid clip. Other voices report none, so nothing is said about them.
+async function withWordTimes(clip: SceneClip, entry: VoiceEntry, realJobFolder: string, narration: string): Promise<{ clip: SceneClip; notes: string[] }> {
+  if (entry.driver !== 'elevenlabs') {
+    return { clip, notes: [] };
+  }
+  const timedClip = { timingFile: entry.timing_file ?? null, audioSha256: clip.sha256, durationMs: clip.durationMs };
+  const loaded = await loadWordTimes(realJobFolder, timedClip, narration);
+  if ('problem' in loaded) {
+    return { clip, notes: [captionsNotByWord(entry.scene_id, loaded.problem)] };
+  }
+  return { clip: { ...clip, words: loaded.words }, notes: [] };
+}
+
 // What the render command uses: every entry's clip by scene id, or every reason it cannot be.
 export async function loadVoiceTrack(jobFolder: string, plan: VideoPlan): Promise<VoiceTrack> {
   const read = await readVoiceEntries(jobFolder);
@@ -188,13 +206,16 @@ export async function loadVoiceTrack(jobFolder: string, plan: VideoPlan): Promis
   const realJobFolder = await realpath(jobFolder);
   const narrations = new Map(plan.scenes.map((scene) => [scene.id, scene.narration.text]));
   const clips = new Map<string, SceneClip>();
+  const timingNotes: string[] = [];
   const found: VoiceIssue[] = [];
   for (const entry of read.entries) {
     const checked = await checkEntry(entry, realJobFolder, narrations);
     if ('issue' in checked) {
       found.push(checked.issue);
     } else {
-      clips.set(entry.scene_id, checked.clip);
+      const timed = await withWordTimes(checked.clip, entry, realJobFolder, narrations.get(entry.scene_id) ?? '');
+      clips.set(entry.scene_id, timed.clip);
+      timingNotes.push(...timed.notes);
     }
   }
   // The voice command writes an entry for every scene with narration, so a missing one means the
@@ -205,5 +226,8 @@ export async function loadVoiceTrack(jobFolder: string, plan: VideoPlan): Promis
       found.push(issues.narrationWithoutAudio(scene.id));
     }
   }
-  return found.length > 0 ? { status: 'refused', issues: found } : { status: 'ready', clips, maybeDamaged: read.entries.filter((entry) => entry.maybe_damaged === true) };
+  if (found.length > 0) {
+    return { status: 'refused', issues: found };
+  }
+  return { status: 'ready', clips, maybeDamaged: read.entries.filter((entry) => entry.maybe_damaged === true), timingNotes };
 }

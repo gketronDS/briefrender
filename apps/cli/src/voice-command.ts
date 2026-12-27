@@ -32,11 +32,11 @@ export interface VoiceTools {
 
 interface VoiceArguments {
   folder: string;
-  driver: VoiceDriverName;
+  driver: Exclude<VoiceDriverName, 'elevenlabs'>;
   voice: string | null;
 }
 
-function isDriverName(value: string | undefined): value is VoiceDriverName {
+function isDriverName(value: string | undefined): value is VoiceArguments['driver'] {
   return value === 'say' || value === 'files' || value === 'silence';
 }
 
