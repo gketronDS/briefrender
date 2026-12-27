@@ -138,16 +138,31 @@ export function makePlayer(): Player {
     }
   }
 
-  const refresh = askForNewest<PlayerReply>(readPlayer, (reply) => {
+  function showReply(reply: PlayerReply): void {
+    const isUnanswered = !reply.ok && reply.reason === 'no_answer';
+    if (isUnanswered && playback.state().video !== null) {
+      // Nothing says that the video on the page is wrong, so it stays and plays on.
+      parts.outdatedNote.textContent = `This video may be out of date, because the page could not ask for the current one. ${reply.messages.join(' ')}`;
+      parts.outdatedNote.hidden = false;
+      return;
+    }
+    parts.outdatedNote.hidden = true;
+    const hadFocus = parts.stage.contains(document.activeElement);
     playback.setVideo(reply.ok ? reply.video : null);
     showLines(parts.captionNotes, reply.ok ? reply.video.captionNotes : []);
     parts.captionNotes.hidden = parts.captionNotes.childElementCount === 0;
     if (reply.ok) {
       showSoundNotice(reply.video);
-    } else {
-      showNotice('There is no video to show now:', reply.messages, '');
+      return;
     }
-  });
+    showNotice('There is no video to show now:', reply.messages, '');
+    if (hadFocus) {
+      // The stage is hidden now. Without this a keyboard user would start again at the top.
+      parts.notice.focus({ preventScroll: true });
+    }
+  }
+
+  const refresh = askForNewest<PlayerReply>(readPlayer, showReply);
 
   function sceneStart(manifest: RenderManifest, step: -1 | 1): number | null {
     const sceneIndex = sceneIndexAt(manifest, playback.state().frame) + step;

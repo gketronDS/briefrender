@@ -4,8 +4,8 @@ import type { CheckRequest, FreeVoiceRequest, PlayerReply, Refusal, SaveRequest,
 
 const token = document.querySelector<HTMLMetaElement>('meta[name="script-token"]')?.content ?? '';
 
-function refused(message: string): Refusal {
-  return { ok: false, reason: 'refused', messages: [message] };
+function noAnswer(message: string): Refusal {
+  return { ok: false, reason: 'no_answer', messages: [message] };
 }
 
 async function ask<Reply>(path: string, options: RequestInit): Promise<Reply | Refusal> {
@@ -13,12 +13,12 @@ async function ask<Reply>(path: string, options: RequestInit): Promise<Reply | R
   try {
     response = await fetch(path, options);
   } catch {
-    return refused('The editor does not answer. Was it ended in the terminal? Your text is still on this page: copy it before you close or reload.');
+    return noAnswer('The editor does not answer. Was it ended in the terminal? Your text is still on this page: copy it before you close or reload.');
   }
   try {
     return (await response.json()) as Reply | Refusal;
   } catch {
-    return refused(`The editor gave an answer this page cannot read (status ${response.status}).`);
+    return noAnswer(`The editor gave an answer this page cannot read (status ${response.status}).`);
   }
 }
 

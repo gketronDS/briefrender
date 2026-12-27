@@ -156,9 +156,10 @@ export interface FreeVoiceRequest {
 // ── Replies ──────────────────────────────────────────────────────────────────
 
 // 'conflict': plan.json is not the plan the page was loaded with. 'busy': other work is running.
+// 'no_answer' is never sent: the page says it itself when no answer came or none that it can read.
 export interface Refusal {
   ok: false;
-  reason: 'conflict' | 'busy' | 'refused';
+  reason: 'conflict' | 'busy' | 'refused' | 'no_answer';
   messages: string[];
 }
 

@@ -32,6 +32,9 @@ export function makePlayerElements() {
   const unsavedNote = makeElement('p', 'tag warn player-unsaved', 'This shows the saved words, not your changes.');
   // Why there is no sound, or no video at all.
   const notice = makeElement('div', 'warning');
+  // Takes the focus from a button that is hidden with the video.
+  notice.tabIndex = -1;
+  const outdatedNote = makeElement('p', 'warning');
   const canvas = makeCanvas();
   const slider = makeSlider();
   const place = makeElement('p', 'player-place');
@@ -48,11 +51,12 @@ export function makePlayerElements() {
   stage.append(canvas, slider, place, buttons, status);
   const captionNotes = makeElement('ul', 'quiet');
   notice.hidden = true;
+  outdatedNote.hidden = true;
   stage.hidden = true;
   const heading = makeElement('h2', '', 'Video');
   heading.id = 'player-heading';
   const top = makeElement('div', 'player-top');
   top.append(heading, unsavedNote);
-  section.append(top, notice, stage, captionNotes);
-  return { unsavedNote, notice, stage, canvas, slider, place, previousButton, playButton, nextButton, status, captionNotes };
+  section.append(top, outdatedNote, notice, stage, captionNotes);
+  return { unsavedNote, outdatedNote, notice, stage, canvas, slider, place, previousButton, playButton, nextButton, status, captionNotes };
 }
