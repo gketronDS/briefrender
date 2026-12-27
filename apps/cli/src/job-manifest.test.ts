@@ -5,6 +5,7 @@ import { appendFile, cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
+import { writeNumberedCamera } from '../../media-executor/src/testing/camera-file.ts';
 import { MARKER_PICTURE_16X9, writeMarkerJob } from '../../media-executor/src/testing/marker-job.ts';
 import { assertFfmpegInstalled } from '../../media-executor/src/testing/markers.ts';
 import { runCli } from './cli.ts';
@@ -72,4 +73,70 @@ test('a file that is no plan and a changed picture are refused, each in its own 
   await writeFile(join(folder, 'plan.json'), '{');
   const unreadable = await readJobManifest(folder, RENDER_DEFAULTS);
   assert.deepEqual(unreadable, { status: 'unreadable', problem: `Cannot read plan: ${join(folder, 'plan.json')} is not a video plan (not valid JSON)` });
+});
+
+// A job with silent audio for two scenes, and a camera file for each. The second file was
+// recorded with other sound than the scene has now.
+async function jobWithFaces(name: string): Promise<string> {
+  const folder = await copyOf(name);
+  assert.equal(await runCli(['voice', folder, '--driver', 'silence'], silentIo), 0);
+  const voice = JSON.parse(await readFile(join(folder, 'voice.json'), 'utf8')) as { scenes: { scene_id: string; sha256: string }[] };
+  const scenes = [];
+  for (const entry of voice.scenes) {
+    const audioSha256 = entry.scene_id === 'scn_01' ? entry.sha256 : 'a'.repeat(64);
+    const file = `voice/takes/${entry.scene_id}/take-1.mp4`;
+    const face = await writeNumberedCamera(folder, file, { widthPx: 320, heightPx: 180, pictureCount: 5, audioSha256 });
+    scenes.push({ scene_id: entry.scene_id, file, sha256: face.sha256, duration_ms: face.durationMs, width_px: 320, height_px: 180, audio_sha256: audioSha256 });
+  }
+  await writeFile(join(folder, 'presenter.json'), JSON.stringify({ format: 'briefrender-presenter/1', corner: 'bottom_left', size: 'small', scenes }));
+  return folder;
+}
+
+function collectingIo() {
+  const printed = { out: '', error: '' };
+  const io = {
+    stdout: { write: (text: string) => ((printed.out += text), true) },
+    stderr: { write: (text: string) => ((printed.error += text), true) },
+  };
+  return { io, printed };
+}
+
+const FACELESS_NOTE = 'Note: scene "scn_02": it is shown without the speaker\'s face, because its audio is not the sound recorded with the camera.\n';
+
+test('render shows the face recorded with the scene audio, and names the scene that keeps none', async () => {
+  const folder = await jobWithFaces('faces');
+  const { manifest, facelessSceneIds } = await readReady(folder);
+  assert.deepEqual(manifest.scenes.map((scene) => scene.presenter?.path), ['voice/takes/scn_01/take-1.mp4', undefined, undefined]);
+  assert.deepEqual(facelessSceneIds, ['scn_02']);
+
+  const { io, printed } = collectingIo();
+  assert.equal(await runCli(['render', folder, '--size', '720p'], io), 0, printed.error);
+  assert.match(printed.out, /^Presenter: 1 scenes show the speaker's face$/m);
+  assert.equal(printed.error, FACELESS_NOTE);
+  assert.equal(await readFile(join(folder, 'manifest.json'), 'utf8'), manifestText(manifest));
+  const report = JSON.parse(await readFile(join(folder, 'render-report.json'), 'utf8'));
+  assert.deepEqual(report.presenter, { shown_scenes: ['scn_01'], left_out_scenes: ['scn_02'] });
+});
+
+test('without the voice no face is shown, and without presenter.json nothing changes', async () => {
+  const folder = await jobWithFaces('no-faces');
+  const silent = await readJobManifest(folder, { ...RENDER_DEFAULTS, noVoice: true });
+  assert.ok(silent.status === 'ready');
+  assert.deepEqual(silent.facelessSceneIds, ['scn_01', 'scn_02']);
+  await rm(join(folder, 'presenter.json'));
+  const silentBefore = await readJobManifest(folder, { ...RENDER_DEFAULTS, noVoice: true });
+  assert.ok(silentBefore.status === 'ready');
+  assert.equal(manifestText(silent.manifest), manifestText(silentBefore.manifest));
+  const spoken = await readReady(folder);
+  assert.deepEqual(spoken.facelessSceneIds, []);
+  assert.doesNotMatch(manifestText(spoken.manifest), /presenter/);
+});
+
+test('a camera file that changed stops the render before anything is written', async () => {
+  const folder = await jobWithFaces('changed-face');
+  await appendFile(join(folder, 'voice/takes/scn_02/take-1.mp4'), 'x');
+  const { io, printed } = collectingIo();
+  assert.equal(await runCli(['render', folder], io), 1);
+  assert.match(printed.error, /^Cannot render: 1 problem\(s\) found\. Nothing was written\.\n  Scene "scn_02": its camera video .* is not the one presenter\.json records; .*\n$/);
+  await assert.rejects(readFile(join(folder, 'manifest.json')), /ENOENT/);
 });

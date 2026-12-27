@@ -171,6 +171,11 @@ export function captionsNotByWord(sceneId: string, reason: string): string {
   return `Note: scene ${quoted(sceneId)}: its captions are timed by word count, because the word times of its audio cannot be used (${reason}).`;
 }
 
+// Not a refusal either: the face was recorded with other sound, so its lips would not match.
+export function presenterLeftOut(sceneId: string): string {
+  return `Note: scene ${quoted(sceneId)}: it is shown without the speaker's face, because its audio is not the sound recorded with the camera.`;
+}
+
 export function watermarkTooLong(): RenderIssue {
   return { code: 'watermark_too_long', sceneId: null, message: 'The watermark text is too wide for the corner; use at most about 40 characters.' };
 }

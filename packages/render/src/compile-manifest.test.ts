@@ -13,6 +13,7 @@ import type { FixtureDeckName } from '../../../apps/media-executor/src/testing/f
 import { checkCompiledManifest, compileManifest, scenePicturePaths } from './compile-manifest.ts';
 import type { CompileOptions, CompileResult, PictureSize } from './compile-manifest.ts';
 import { loadCaptionFontMetrics } from './font-metrics.ts';
+import type { PresenterChoice, PresenterFace } from './presenter-layout.ts';
 import type { RenderIssue } from './render-issues.ts';
 import { recordedTimeline } from './testing/camera-cases.ts';
 import { planWithScene, withSlidePictures } from './testing/job-inputs.ts';
@@ -368,4 +369,36 @@ test('options are recorded', () => {
   assert.equal(manifest.captions.burned_in, false);
   assert.equal(manifest.watermark?.text, 'Made with Briefrender');
   assert.equal(manifest.watermark?.width_em, 10.79248046875);
+});
+
+test('a scene shows its speaker only while its audio is the sound recorded with the camera', () => {
+  const clip = (name: string, sha: string) => ({ path: `voice/${name}.wav`, sha256: sha.repeat(64), durationMs: 2000 });
+  const clips = new Map([['scn_01', clip('scn_01', 'a')], ['scn_02', clip('scn_02', 'b')]]);
+  const face = (sceneId: string, audioSha: string): PresenterFace => ({
+    path: `voice/takes/${sceneId}/take-1.mp4`,
+    sha256: 'e'.repeat(64),
+    durationMs: 2000,
+    widthPx: 1280,
+    heightPx: 720,
+    audioSha256: audioSha.repeat(64),
+  });
+  // scn_02 now has other audio than its face, and scn_03 has none.
+  const faces = new Map([['scn_01', face('scn_01', 'a')], ['scn_02', face('scn_02', 'c')], ['scn_03', face('scn_03', 'd')]]);
+  const presenter: PresenterChoice = { corner: 'top_left', size: 'large', faces };
+  const input = { ...charts, metrics, options: DEFAULT_OPTIONS };
+
+  const result = compileManifest({ ...input, clips, presenter });
+  assert.ok(result.status === 'ready', JSON.stringify(result));
+  assert.deepStrictEqual(result.manifest.scenes.map((scene) => scene.presenter?.path), ['voice/takes/scn_01/take-1.mp4', undefined, undefined]);
+  assert.deepStrictEqual(result.manifest.scenes[0]?.presenter?.rect, { x: 0.05, y: 0.05, w: 0.21375, h: 0.38 });
+  assert.deepStrictEqual(result.facelessSceneIds, ['scn_02', 'scn_03']);
+
+  // Without the voice no face is shown; without a presenter nothing is said, and no key is added.
+  const silent = compileManifest({ ...input, presenter });
+  assert.ok(silent.status === 'ready');
+  assert.deepStrictEqual(silent.facelessSceneIds, ['scn_01', 'scn_02', 'scn_03']);
+  const faceless = compileManifest({ ...input, clips });
+  assert.ok(faceless.status === 'ready');
+  assert.deepStrictEqual(faceless.facelessSceneIds, []);
+  assert.ok(faceless.manifest.scenes.every((scene) => !('presenter' in scene)));
 });
