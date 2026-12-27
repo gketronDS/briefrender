@@ -5,10 +5,11 @@ import { test } from 'node:test';
 import { LOCAL_PRINCIPAL, ObjectStoreError } from '../../../packages/server/src/ports.ts';
 import { listVersions } from '../../../packages/server/src/projects/list-projects.ts';
 import type { ProjectServices } from '../../../packages/server/src/projects/project-services.ts';
+import { readProjectLink } from '../src/project-link.ts';
 import { saveFolder } from '../src/project-save.ts';
 import { folderState } from '../src/project-status.ts';
 import { openCopy, useSavedJob } from '../src/testing/project-fixture.ts';
-import { changeJson, changePlan, unreachable } from '../src/testing/project-jobs.ts';
+import { changeJson, changePlan, losingAnswers, unreachable, withDatabase } from '../src/testing/project-jobs.ts';
 
 const job = useSavedJob();
 
@@ -88,4 +89,37 @@ test('a refusal or a failed upload says not saved and changes no file', async ()
   assert.deepEqual(await contentsOf(job.folder), changed);
   assert.deepEqual({ ...changed, 'deck.json': '' }, { ...before, 'deck.json': '' });
   assert.equal(await versionCount(), 1);
+});
+
+test('a lost answer is not known; the same command then says saved, and makes no second version', async () => {
+  await changePlan(job.folder, 'Second');
+  assert.equal((await save(job.folder, losingAnswers(job.services))).status, 'unknown');
+  const noted = await readProjectLink(job.folder);
+  assert.ok(noted.status === 'linked' && noted.link.pending !== null);
+  // Still not known: calling it "not saved" would be wrong.
+  assert.equal((await save(job.folder, unreachable(job.services))).status, 'unknown');
+  assert.equal(await savedNumber(job.folder), 2);
+  assert.equal(await versionCount(), 2);
+});
+
+test('a save whose answer was lost is recovered, also after another change', async () => {
+  await changePlan(job.folder, 'Second');
+  await save(job.folder, losingAnswers(job.services));
+  await changePlan(job.folder, 'Third');
+  assert.equal(await savedNumber(job.folder), 3);
+});
+
+test('the request is noted before it is sent', async () => {
+  await changePlan(job.folder, 'Second');
+  let pendingAtWrite: unknown;
+  const { write } = job.services.database;
+  const watching = withDatabase(job.services, {
+    write: async (work) => {
+      const found = await readProjectLink(job.folder);
+      pendingAtWrite = found.status === 'linked' ? found.link.pending?.kind : found.status;
+      return write(work);
+    },
+  });
+  assert.equal(await savedNumber(job.folder, watching), 2);
+  assert.equal(pendingAtWrite, 'version');
 });
