@@ -380,6 +380,28 @@ test('refuses to write a report that long headers blow up', async () => {
   assert.equal(await readFile(join(folder, 'plan.json'), 'utf8'), before);
 });
 
+// The result is written into the plan, which makes the file longer.
+test('never writes a plan.json that it would refuse to read', async () => {
+  const almostTooLong = planJson([SUPPORTED]);
+  almostTooLong.notes = 'x'.repeat(MAX_INPUT_BYTES - JSON.stringify(almostTooLong).length);
+  // About 700 values are added for its 100 questions.
+  const almostTooMany = planWithFacts(Array(100).fill('10'), 'It was 10.');
+  almostTooMany.notes = Array(299_000).fill(1);
+
+  const cases: [Record<string, unknown>, RegExp][] = [
+    [almostTooLong, /^With the result of the check, plan\.json could not be read again \(it is larger than 8 MB\), so nothing was written; split the deck into smaller decks\.$/],
+    [almostTooMany, /could not be read again \(it holds more than 300000 values\), so nothing was written/],
+  ];
+  for (const [plan, message] of cases) {
+    const folder = await jobFolder(plan);
+    const checked = await checkFolder(folder);
+    assert.ok('issue' in checked);
+    assert.equal(checked.issue.code, 'report_too_large');
+    assert.match(checked.issue.message, message);
+    assert.equal(await readFile(join(folder, 'plan.json'), 'utf8'), JSON.stringify(plan));
+  }
+});
+
 test('gives the same report when it is run again', async () => {
   const folder = await jobFolder(planJson([SUPPORTED, UNSUPPORTED]));
   await check([folder]);

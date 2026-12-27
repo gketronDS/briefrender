@@ -13,7 +13,7 @@ import { closestEvidence, evidenceById } from '../../orchestrator/director/fact-
 import { findLimitIssue, findReportIssue } from '../../orchestrator/director/fact-check-limits.ts';
 import type { FactCheckLimitCode } from '../../orchestrator/director/fact-check-limits.ts';
 import { checkPlan } from '../../orchestrator/director/fact-check.ts';
-import { readInputFile, replaceTextFile, safeText } from './check-files.ts';
+import { findRereadProblem, readInputFile, replaceTextFile, safeText } from './check-files.ts';
 import type { InputFileCode } from './check-files.ts';
 import { canBeAnswered, checkedScenes, resultLines, summarize } from './check-summary.ts';
 import type { SceneCheck } from './check-summary.ts';
@@ -146,6 +146,14 @@ export async function checkFolder(folder: string, options: CheckOptions = {}): P
   // also saves a new report under the same revision.
   const planJson = { ...(planRead.raw as Record<string, unknown>), fact_check: storedReport };
   const newText = `${JSON.stringify(planJson, null, 2)}\n`;
+  const rereadProblem = findRereadProblem(planJson, newText);
+  if (rereadProblem !== null) {
+    const message =
+      `With the result of the check, plan.json could not be read again (${rereadProblem}), so nothing was written; ` +
+      'split the deck into smaller decks.';
+    return { issue: { code: 'report_too_large', message } };
+  }
+
   await options.beforeReplace?.();
   try {
     const isReplaced = await replaceTextFile(planPath, planRead.text, newText);

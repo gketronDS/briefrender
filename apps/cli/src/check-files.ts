@@ -153,6 +153,15 @@ function firstProblem(error: unknown): string {
   return error instanceof Error ? error.message : 'unreadable';
 }
 
+// Why readInputFile would refuse a file with this JSON, written as `text`, or null when it
+// would read it. For a file that is about to be written.
+export function findRereadProblem(json: unknown, text: string): string | null {
+  if (Buffer.byteLength(text) > MAX_INPUT_BYTES) {
+    return `it is larger than ${MAX_INPUT_MEGABYTES} MB`;
+  }
+  return findUnusableValue(json);
+}
+
 // Written under a temporary name and renamed, so a reader never sees half a file and a
 // failed write leaves the earlier file whole. The new file gets the permissions of the one it
 // replaces; until then only the owner can read it.
