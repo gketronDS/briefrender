@@ -379,7 +379,7 @@ export function makeVoicePanel(host: VoicePanelHost): VoicePanel {
     }
     if (run.state === 'finished') {
       showFinished(run);
-      host.say(`The latest voice run ${run.succeeded ? 'is finished' : 'did not finish'}. ${WHERE_IT_SAYS_MORE}`);
+      host.say(`Voice run ${run.succeeded ? 'finished' : 'not finished'}: see “Remake voice”.`);
       return;
     }
     await host.work('Making the audio…', () => waitForRun('The audio is ready.'), showProblem);
