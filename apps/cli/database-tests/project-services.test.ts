@@ -45,7 +45,8 @@ test('the tables are made once, and only a database that has them is used', asyn
   assert.deepEqual(await refusalOf(testDatabase.url), {
     code: 'database_not_migrated', message: 'The database does not have the tables this version of Briefrender needs. Run: npm run cli -- project migrate',
   });
-  const first = await migrateProjects(settings(testDatabase.url));
+  // Without the objects folder, which it does not need.
+  const first = await migrateProjects(settings(testDatabase.url, ''));
   assert.ok(first.status === 'migrated');
   assert.ok(first.applied.includes('0001_saved_projects.sql'));
   assert.deepEqual(await migrateProjects(settings(testDatabase.url)), { status: 'migrated', applied: [] });

@@ -35,7 +35,7 @@ export interface ConnectOptions {
 
 // Refuses a database whose tables are older or newer than this code expects.
 export async function connectProjects(settings: ProjectSettings, options: ConnectOptions = {}): Promise<ConnectedProjects | Refused> {
-  const problem = settingProblem(settings);
+  const problem = databaseSettingProblem(settings) ?? objectsSettingProblem(settings);
   if (problem !== null) {
     return problem;
   }
@@ -50,9 +50,10 @@ export async function connectProjects(settings: ProjectSettings, options: Connec
   return { status: 'connected', services, close: () => opened.close() };
 }
 
-// Makes the tables that are missing. No other command does it on its way.
-export async function migrateProjects(settings: ProjectSettings): Promise<{ status: 'migrated'; applied: string[] } | Refused> {
-  const problem = settingProblem(settings);
+// Makes the tables that are missing. No other command does it on its way. It stores no files, so
+// it does not ask for the objects folder.
+export async function migrateProjects(settings: Pick<ProjectSettings, 'databaseUrl'>): Promise<{ status: 'migrated'; applied: string[] } | Refused> {
+  const problem = databaseSettingProblem(settings);
   if (problem !== null) {
     return problem;
   }
@@ -67,13 +68,17 @@ export async function migrateProjects(settings: ProjectSettings): Promise<{ stat
   }
 }
 
-function settingProblem({ databaseUrl, objectsFolder }: ProjectSettings): Refused | null {
+function databaseSettingProblem({ databaseUrl }: Pick<ProjectSettings, 'databaseUrl'>): Refused | null {
   if (databaseUrl === '') {
     return refused('setting_missing', `${DATABASE_SETTING} is not set; it is the address of your PostgreSQL database. See docs/saved-projects.md.`);
   }
   if (!/^postgres(ql)?:\/\//.test(databaseUrl)) {
     return refused('setting_invalid', `${DATABASE_SETTING} must start with postgresql://. See docs/saved-projects.md.`);
   }
+  return null;
+}
+
+function objectsSettingProblem({ objectsFolder }: Pick<ProjectSettings, 'objectsFolder'>): Refused | null {
   if (objectsFolder === '') {
     return refused('setting_missing', `${OBJECTS_SETTING} is not set; it is the folder for the pictures of saved projects. See docs/saved-projects.md.`);
   }
