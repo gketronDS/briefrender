@@ -39,6 +39,9 @@ test('a broken picture is refused although every checksum is right', () => {
   const good = header(5, 3, 8, 0);
   const rows = Buffer.alloc(18);
   assert.equal(isCompletePng(png(good, imageData(rows))), true);
+  const packed = deflateSync(rows);
+  const profile = pngChunk('iCCP', Buffer.concat([Buffer.from('name\0\0'), deflateSync(Buffer.from('a profile'))]));
+  assert.equal(isCompletePng(png(good, profile, pngChunk('IDAT', packed.subarray(0, 5)), pngChunk('IDAT', packed.subarray(5)))), true);
   const broken: [string, Uint8Array][] = [
     ['no picture data', png(good)],
     ['empty picture data', png(good, pngChunk('IDAT', Buffer.alloc(0)))],
@@ -51,6 +54,12 @@ test('a broken picture is refused although every checksum is right', () => {
     ['two headers', png(good, good, imageData(rows))],
     ['a palette picture with no palette', png(header(5, 3, 8, 3), imageData(rows))],
     ['a palette after the data', png(header(5, 3, 8, 3), imageData(rows), pngChunk('PLTE', Buffer.alloc(3)))],
+    ['an empty palette', png(header(5, 3, 8, 3), pngChunk('PLTE', Buffer.alloc(0)), imageData(rows))],
+    ['two palettes', png(header(5, 3, 8, 3), pngChunk('PLTE', Buffer.alloc(3)), pngChunk('PLTE', Buffer.alloc(3)), imageData(rows))],
+    ['more colours than the depth allows', png(header(5, 3, 1, 3), pngChunk('PLTE', Buffer.alloc(9)), imageData(Buffer.alloc(6)))],
+    ['a needed chunk that nobody knows', png(good, pngChunk('ABCD', Buffer.alloc(1)), imageData(rows))],
+    ['a chunk between the picture data', png(good, pngChunk('IDAT', packed.subarray(0, 5)), pngChunk('tEXt', Buffer.from('a\0b')), pngChunk('IDAT', packed.subarray(5)))],
+    ['a colour profile that does not unpack', png(good, pngChunk('iCCP', Buffer.from('name\0\0not packed')), imageData(rows))],
     ['bytes after the end', new Uint8Array([...png(good, imageData(rows)), 0])],
   ];
   for (const [name, bytes] of broken) {

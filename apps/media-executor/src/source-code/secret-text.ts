@@ -20,12 +20,18 @@ const SECRET_NAME = String.raw`(?:(${PASSWORD_NAME})|${KEY_NAME})`;
 // The name, up to 60 characters with no quote in them, and a value in quotes. What stands
 // between the two decides whether they belong together (see hasQuotedSecret).
 const QUOTED_VALUE = new RegExp(String.raw`${SECRET_NAME}(\w{0,30}["'\x60]?[^"'\x60]{0,60})(["'\x60])([^"'\x60\s]{6,})\3`, 'gi');
-// A type (': string ='), a comparison, a fallback ('?? "…"'), an argument ('("DB_PASSWORD", "…").
-const JOINS_NAME_AND_VALUE = /[=:]\s*$|\?\?\s*$|\|\|\s*$|,\s*$/;
+// A type (': string ='), an arrow ('=>'), a comparison, a fallback ('?? "…"'), an argument ('("DB_PASSWORD", "…").
+const JOINS_NAME_AND_VALUE = /(?:[=:]|=>)\s*$|\?\?\s*$|\|\|\s*$|,\s*$/;
 // 'tokenType', 'secretName': says something about the secret, and is not one.
 const ABOUT_A_SECRET = /^_?(type|kind|name|path|file|url|uri|field|header|label|id)s?\b/i;
 // '" name=' in `type="password" name="…"`: the value belongs to another name.
 const NEXT_ATTRIBUTE = /^["'\x60]\s+\w/;
+// '", label: ' in `{ name: "password", label: "…" }`: the same in an object.
+const NEXT_PROPERTY = /,.*[=:]>?\s*$/;
+// `isOk ? "pass" : "failure"`
+const AFTER_QUESTION_MARK = /[^?]\?\s*["'\x60]$/;
+// What fetch takes as `credentials`.
+const FETCH_CREDENTIALS = 'same-origin';
 const SET_CALL = /\bset_?\w{0,30}\($/i;
 // DB_PASSWORD=hunter22 and db_password: hunter22 # note, as in a settings file.
 const BARE_VALUE = new RegExp(String.raw`^\s*(?:export\s+|-\s+)?["']?\w*${SECRET_NAME}\w*["']?\s*[:=]\s*([^\s"'\x60]{6,})\s*,?(?:\s+#.*)?$`, 'i');
@@ -44,8 +50,11 @@ function isTemplate(value: string): boolean {
 function hasQuotedSecret(line: string): boolean {
   return [...line.matchAll(QUOTED_VALUE)].some((match) => {
     const [found = '', passwordName, between = '', , value = ''] = match;
+    if (value === FETCH_CREDENTIALS || AFTER_QUESTION_MARK.test(line.slice(0, match.index))) {
+      return false;
+    }
     const isSetCall = SET_CALL.test(line.slice(0, match.index + found.length - value.length - 2));
-    if (isTemplate(value) || ABOUT_A_SECRET.test(between) || NEXT_ATTRIBUTE.test(between) || !(JOINS_NAME_AND_VALUE.test(between) || isSetCall)) {
+    if (isTemplate(value) || ABOUT_A_SECRET.test(between) || NEXT_ATTRIBUTE.test(between) || NEXT_PROPERTY.test(between) || !(JOINS_NAME_AND_VALUE.test(between) || isSetCall)) {
       return false;
     }
     // In a list, as in `pick(user, "password", "user_name")`, most values are names.
@@ -60,12 +69,14 @@ function hasQuotedSecret(line: string): boolean {
 // In a value without quotes, any sign of code (a call, a type, a property, another name) means
 // that it is worked out when the program runs.
 function looksLikeCode(value: string): boolean {
-  return /^\$|[()[\]{}<>;|]/.test(value) || /^[a-z_]\w*(\.\w+)*,?$/i.test(value) && !/\d/.test(value);
+  return /^\$|[()[\]{}<>;|]/.test(value) || /^[a-z_]\w*(\.\w+)*!?,?$/i.test(value) && !/\d/.test(value);
 }
 
 function hasBareSecret(line: string): boolean {
-  const value = BARE_VALUE.exec(line)?.[2];
-  if (value === undefined) {
+  const [, passwordName, value] = BARE_VALUE.exec(line) ?? [];
+  // `max_tokens: 100000` is a limit.
+  const isPlainNumber = passwordName === undefined && /^[\d_]+,?$/.test(value ?? '');
+  if (value === undefined || isPlainNumber) {
     return false;
   }
   // DB_PASSWORD=swordfish is a setting, where a plain word is the value itself.

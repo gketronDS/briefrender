@@ -51,12 +51,52 @@ export function isCompletePng(bytes: Uint8Array): boolean {
   if (chunks === null || header === null || chunks.filter(({ type }) => type === 'IHDR').length > 1) {
     return false;
   }
-  const paletteIndex = chunks.findIndex(({ type }) => type === 'PLTE');
-  const dataIndex = chunks.findIndex(({ type }) => type === 'IDAT');
-  if (header.usesPalette && (paletteIndex === -1 || paletteIndex > dataIndex)) {
+  const types = chunks.map(({ type }) => type);
+  // The picture data is one run of chunks, with no other kind between them.
+  const dataRuns = types.filter((type, index) => type === 'IDAT' && types[index - 1] !== 'IDAT').length;
+  if (dataRuns !== 1 || types.some(isUnknownAndNeeded) || !hasUsablePalette(header, chunks) || !chunks.every(hasReadableProfile)) {
     return false;
   }
   return holdsEveryRow(header, Buffer.concat(chunks.filter(({ type }) => type === 'IDAT').map(({ data }) => data)));
+}
+
+// A capital first letter means that a program must know the chunk to show the picture.
+function isUnknownAndNeeded(type: string): boolean {
+  return /^[A-Z]/.test(type) && !['IHDR', 'PLTE', 'IDAT', 'IEND'].includes(type);
+}
+
+// The palette stands before the picture data and has three bytes for each colour. Pictures of
+// other colour types may have one too, as a hint.
+function hasUsablePalette(header: Header, chunks: Chunk[]): boolean {
+  const palettes = chunks.filter(({ type }) => type === 'PLTE');
+  const [palette] = palettes;
+  if (palette === undefined) {
+    return !header.usesPalette;
+  }
+  const colors = palette.data.length / 3;
+  const mostColors = header.usesPalette ? 2 ** header.bitsPerPixel : 256;
+  const isBeforeData = chunks.indexOf(palette) < chunks.findIndex(({ type }) => type === 'IDAT');
+  return palettes.length === 1 && isBeforeData && Number.isInteger(colors) && colors >= 1 && colors <= mostColors;
+}
+
+// Real colour profiles take a few hundred kB at most.
+const MAX_PROFILE_BYTES = 8_000_000;
+
+// A colour profile that does not unpack stops FFmpeg. It holds a name, a zero byte, the number
+// of the packing method and the packed profile.
+function hasReadableProfile({ type, data }: Chunk): boolean {
+  if (type !== 'iCCP') {
+    return true;
+  }
+  const nameEnd = data.indexOf(0);
+  if (nameEnd < 1 || data[nameEnd + 1] !== 0) {
+    return false;
+  }
+  try {
+    return inflateSync(data.subarray(nameEnd + 2), { maxOutputLength: MAX_PROFILE_BYTES }).length > 0;
+  } catch {
+    return false;
+  }
 }
 
 // Null when a checksum is wrong, or when the file does not end right after its IEND chunk.

@@ -36,7 +36,7 @@ npm run cli -- code <source folder> --pick src/checkout.ts:5-13 --out picked.jso
 
 `--pick` can be repeated. For each one, `picked.json` holds a `fact` (the file and its lines), a `code` block that cites it, the file's sha256, and the kinds of slide it `fits`. Copy `fact` into the brief's `facts` and `code` into the slide. Without `--out` the JSON is printed. An existing file is never replaced.
 
-Tabs become two spaces, and an indent that all the lines share is removed. Nothing else is changed: code that is too long or too wide is refused, not cut.
+Tabs become two spaces, and an indent that all the lines share and spaces at the ends of lines are removed. Nothing else is changed: code that is too long or too wide is refused, not cut.
 
 The picked lines are searched for keys and passwords. If something looks like one, the whole command writes nothing, and it names the line and not the text. **This search knows common forms only. Read the lines yourself before you publish them.** It also refuses some harmless lines; if you are sure, type the code into the brief yourself. The search does not cover the picture, or code that you type into a brief by hand.
 

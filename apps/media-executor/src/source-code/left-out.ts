@@ -11,7 +11,7 @@ const TOOL_FOLDERS: ReadonlySet<string> = new Set([
 const SECRET_FILES: ReadonlySet<string> = new Set([
   '.netrc', '_netrc', '.npmrc', '.yarnrc', '.yarnrc.yml', '.pypirc', '.htpasswd', '.pgpass', '.my.cnf', '.git-credentials', '.dockercfg',
   '.vault-token', '.s3cfg', '.bash_history', '.zsh_history', '.python_history', '.node_repl_history', '.psql_history',
-  'credentials', 'auth.json', 'kubeconfig', 'rclone.conf', 'passwords', 'password', 'token', 'tokens',
+  'credentials', 'auth.json', 'local.settings.json', 'kubeconfig', 'rclone.conf', 'passwords', 'password', 'token', 'tokens',
 ]);
 const SECRET_FILE_PATTERNS: readonly RegExp[] = [
   // .env, .env.local, production.env, .envrc, env.production

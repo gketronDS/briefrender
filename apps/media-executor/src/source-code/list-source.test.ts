@@ -13,7 +13,7 @@ test('files that often hold secrets are left out by name, in any case and at any
   const secret = [
     '.env', '.env.local', 'deploy/production.env', '.ENV', '.npmrc', 'certs/server.pem', 'server.key', 'id_rsa', 'id_ed25519.pub',
     '.ssh/config', '.aws/credentials', 'secrets/note.txt', 'infra/prod.tfvars', 'terraform.tfstate.backup', 'client_secret_1.json', 'service-account.yaml',
-    'credentials', 'credentials.csv', '.vault-token', 'auth.json', 'passwords.txt', 'token.txt', 'kubeconfig', 'env.production', 'prod.env.bak', '.npmrc.bak', '.npmrc~',
+    'credentials', 'credentials.csv', '.vault-token', 'auth.json', 'local.settings.json', 'passwords.txt', 'token.txt', 'kubeconfig', 'env.production', 'prod.env.bak', '.npmrc.bak', '.npmrc~',
     '.s3cfg', 'rclone.conf', 'shop-firebase-adminsdk-1.json', '.bash_history', 'cert.crt',
   ];
   for (const path of secret) {
