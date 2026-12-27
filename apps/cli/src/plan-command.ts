@@ -44,6 +44,7 @@ import {
 } from '../../orchestrator/gateway/usage-ledger.ts';
 import type { ModelCallRecord } from '../../orchestrator/gateway/usage-ledger.ts';
 import type { CliIo } from './cli.ts';
+import { forgetDraft, rememberDraft } from './draft-record.ts';
 import { firstProblem } from './input-problem.ts';
 import { PLAN_USAGE_LINE, firstUnpricedModel, parsePlanArguments } from './plan-arguments.ts';
 import type { PlanArguments } from './plan-arguments.ts';
@@ -281,6 +282,18 @@ function tracedGateway(gateway: ModelGateway, tracing: RunTracing | null): Model
   return tracing === null ? gateway : tracing.traceGateway(gateway);
 }
 
+// Writes plan.json. After a traced run it also keeps what `check` and `render` need to add to this
+// run's trace; the plan lock is held, so both files belong to the same run.
+async function writePlan(io: CliIo, folder: string, plan: VideoPlan, tracing: RunTracing | null): Promise<boolean> {
+  await forgetDraft(folder);
+  const wrotePlan = await writeOutputFile(io, planJsonPath(folder), plan);
+  const planTrace = tracing?.planTrace() ?? null;
+  if (wrotePlan && planTrace !== null) {
+    await rememberDraft(folder, plan, planTrace);
+  }
+  return wrotePlan;
+}
+
 // ── The three modes ──────────────────────────────────────────────────────────
 
 async function runPreviewMode(args: PlanArguments, deck: Deck, settings: PlanSettings, io: CliIo): Promise<number> {
@@ -316,7 +329,7 @@ async function runStandInMode(
 
   // The note travels with the plan, so nobody mistakes it for a model's work later.
   const labelledPlan: VideoPlan = { ...plan, notes: [...planNotes(plan), FREE_STAND_IN_NOTE] };
-  const wrotePlan = await writeOutputFile(io, planJsonPath(args.folder), labelledPlan);
+  const wrotePlan = await writePlan(io, args.folder, labelledPlan, tracing);
   if (!wrotePlan) {
     return EXIT_FAILED;
   }
@@ -420,7 +433,7 @@ async function runConfirmedMode(
     }
 
     const plan = outcome.plan;
-    const wrotePlan = await writeOutputFile(io, planJsonPath(args.folder), plan);
+    const wrotePlan = await writePlan(io, args.folder, plan, tracing);
     printLines(io.stdout, [planLine(plan), ...(wrotePlan ? [`Wrote ${planJsonPath(args.folder)}`] : []), ...costLines(settledRecords, approved, counted)]);
     return wroteCost && wrotePlan ? EXIT_OK : EXIT_FAILED;
   } finally {
