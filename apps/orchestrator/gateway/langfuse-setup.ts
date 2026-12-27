@@ -25,7 +25,8 @@ export type TracingRefusalCode =
   | 'unknown_tracking_value'
   | 'base_url_invalid'
   | 'cloud_not_allowed'
-  | 'key_missing';
+  | 'key_missing'
+  | 'key_invalid';
 
 // Why a run must not start with these tracking settings: a code and one plain sentence. The
 // sentence never repeats a value from the environment, which could hold a key.
@@ -48,6 +49,10 @@ const LANGFUSE_CLOUD_DOMAIN = 'langfuse.com';
 
 const OFF_SPELLINGS: readonly string[] = ['off', '0', 'false', 'no'];
 const ON_SPELLINGS: readonly string[] = ['', 'on', '1', 'true', 'yes'];
+
+// Visible ASCII characters only. Anything else came in while copying, and a key that holds
+// one cannot be sent in a request at all, or is not the key the server knows.
+const KEY_CHARACTERS = /^[\x21-\x7e]+$/;
 
 export const OPT_OUT_HINT = 'To run without tracking, add --no-tracking or set BRIEFRENDER_TRACKING=off.';
 
@@ -108,6 +113,8 @@ export function readTracingSettings(env: Environment): TracingDecision {
   if (publicKey === '' && secretKey === '') return { kind: 'not-set-up' };
   if (publicKey === '') return keyMissing('LANGFUSE_PUBLIC_KEY', 'LANGFUSE_SECRET_KEY');
   if (secretKey === '') return keyMissing('LANGFUSE_SECRET_KEY', 'LANGFUSE_PUBLIC_KEY');
+  if (!KEY_CHARACTERS.test(publicKey)) return keyInvalid('LANGFUSE_PUBLIC_KEY');
+  if (!KEY_CHARACTERS.test(secretKey)) return keyInvalid('LANGFUSE_SECRET_KEY');
 
   const includeContent = env.BRIEFRENDER_TRACE_CONTENT === '1';
   return { kind: 'on', settings: { baseUrl: normalisedAddress(baseUrl), publicKey, secretKey, includeContent } };
@@ -119,6 +126,13 @@ function refused(code: TracingRefusalCode, message: string): TracingDecision {
 
 function keyMissing(missing: string, present: string): TracingDecision {
   return refused('key_missing', `${present} is set but ${missing} is not, and tracking needs both. ${OPT_OUT_HINT}`);
+}
+
+function keyInvalid(name: string): TracingDecision {
+  return refused(
+    'key_invalid',
+    `${name} holds a space, a line break or another character that no key has. Copy the key again. ${OPT_OUT_HINT}`,
+  );
 }
 
 // The parsed address, or null when it is not one traces can be sent to. A user name,

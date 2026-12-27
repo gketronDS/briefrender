@@ -139,6 +139,18 @@ test("Langfuse's own cloud is refused unless it is allowed on purpose", () => {
   assert.equal(readTracingSettings({ ...ON, LANGFUSE_BASE_URL: 'https://notlangfuse.com' }).kind, 'on');
 });
 
+test('a key with a character no key has is refused by name, without being shown', () => {
+  for (const name of ['LANGFUSE_PUBLIC_KEY', 'LANGFUSE_SECRET_KEY']) {
+    for (const badKey of ['two\nlines', 'zero\u200bwidth', 'with space', 'smart\u2019quote', 'end\r']) {
+      assert.deepEqual(refusalOf({ ...ON, [name]: badKey }), {
+        code: 'key_invalid',
+        message: `${name} holds a space, a line break or another character that no key has. Copy the key again. ${OPT_OUT_HINT}`,
+      });
+      assert.equal(readTracingSettings({ ...ON, [name]: badKey, BRIEFRENDER_TRACKING: 'off' }).kind, 'off');
+    }
+  }
+});
+
 test('one key without the other is refused by name', () => {
   const keyNames = ['LANGFUSE_PUBLIC_KEY', 'LANGFUSE_SECRET_KEY'] as const;
   for (const [missing, present] of [keyNames, keyNames.toReversed()]) {
