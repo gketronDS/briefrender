@@ -164,8 +164,8 @@ export function tooLargeProblem({ size }: { size: number }, hasPicture: boolean)
 }
 
 // The times are those after which server-calls.ts gives up.
-const SAVE_IS_SLOW = 'The editor has not answered yet. To be safe, you can download the recording now. If no answer comes within four minutes, you can try again.';
-const PICTURE_IS_SLOW = 'This is normal: the video of a take takes a while to make. The recording is still on this page too, and you can download it if you like. If no answer comes within ten minutes, you can try again.';
+const SAVE_IS_SLOW = 'The editor has not answered yet. To be safe, you can download the recording now. If no answer comes within five minutes, you can try again.';
+const PICTURE_IS_SLOW = 'This is normal: the video of a take takes a while to make. The recording is still on this page too, and you can download it if you like. If no answer comes within eleven minutes, you can try again.';
 
 const REASONS_NOT_USED: Record<TakeEnd, string> = {
   done: 'because it was not asked for',

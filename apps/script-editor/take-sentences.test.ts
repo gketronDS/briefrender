@@ -94,8 +94,8 @@ test('a long save of a face is explained and does not alarm', () => {
   const saving = { kind: 'saving', isSlow: true } as const;
   assert.match(statusSentence({ microphone, take: saving }, 'ended', null, false), /making the video of your take.*half a minute/);
   assert.equal(statusSentence({ microphone: { kind: 'on', withCamera: false }, take: saving }, 'ended', null, false), 'Saving the recording…');
-  assert.match(takeSentence(saving, true), /^This is normal.*download.*ten minutes/i);
-  assert.match(takeSentence(saving, false), /not answered yet.*four minutes/i);
+  assert.match(takeSentence(saving, true), /^This is normal.*download.*eleven minutes/i);
+  assert.match(takeSentence(saving, false), /not answered yet.*five minutes/i);
   assert.match(statusSentence({ microphone, take: { kind: 'none' } }, 'ready', null, false), /^The camera and the microphone are on\./);
   assert.match(statusSentence({ microphone: { kind: 'asking', withCamera: true }, take: { kind: 'none' } }, 'ready', null, false), /camera and the microphone.*allow both/);
 });
