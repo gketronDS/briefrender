@@ -11,6 +11,7 @@
     "demo:source": "node apps/settings-demo/server.ts",
     "demo:scene": "node apps/web/demo/server.ts",
     "cli": "node apps/cli/src/main.ts",
+    "evaluate": "node apps/orchestrator/evaluation/main.ts",
     "cases": "node apps/orchestrator/source-cases/main.ts",
     "simulate-comparison": "node apps/orchestrator/experiments/simulate-command.ts",
     "measure-checks": "node apps/orchestrator/experiments/measure-command.ts",
@@ -31,6 +32,8 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "1.14.0",
+    "@aws-sdk/client-s3": "3.1197.0",
+    "@aws-sdk/credential-provider-node": "3.973.2",
     "@langchain/anthropic": "1.6.4",
     "@langchain/core": "1.4.0",
     "@langchain/langgraph": "1.7.6",

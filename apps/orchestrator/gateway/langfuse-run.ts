@@ -4,6 +4,7 @@
 // Everything the tracing libraries could otherwise take from the environment, and that
 // decides where data goes, what is in it, whether it is sent, how long the end of a run
 // takes or what is printed, is set or hidden here on purpose.
+import { randomUUID } from 'node:crypto';
 import { LangfuseOtelSpanAttributes, LogLevel, configureGlobalLogger } from '@langfuse/core';
 import { CallbackHandler } from '@langfuse/langchain';
 import { LangfuseSpanProcessor } from '@langfuse/otel';
@@ -13,12 +14,16 @@ import type { Context } from '@opentelemetry/api';
 import { defaultResource, resourceFromAttributes } from '@opentelemetry/resources';
 import { AlwaysOnSampler, NodeTracerProvider } from '@opentelemetry/sdk-trace-node';
 import type { ReadableSpan, Span, SpanExporter, SpanProcessor } from '@opentelemetry/sdk-trace-node';
+import { printableSentence } from '../../../packages/contracts/src/printable-text.ts';
 import type { DirectorStep, DirectorTracing } from '../director/director-graph.ts';
 import { PlanError } from '../director/plan-errors.ts';
 import { checkedStepFacts } from '../director/step-facts.ts';
+import { TextPermission } from '../evaluation/text-permission.ts';
+import { createSavingExporter } from '../trace-store/saving-exporter.ts';
+import { TraceStoreError } from '../trace-store/trace-store.ts';
 import { CountingExporter, NotRecordedError, createLangfuseExporter } from './langfuse-exporter.ts';
 import { OPT_OUT_HINT } from './langfuse-setup.ts';
-import type { LangfuseSettings } from './langfuse-setup.ts';
+import type { Recording } from './langfuse-setup.ts';
 import { GatewayError } from './model-gateway.ts';
 import type { ModelGateway } from './model-gateway.ts';
 import { SPAN_ATTRIBUTE, withTracing } from './tracing.ts';
@@ -40,7 +45,43 @@ export interface RunFacts {
   sessionId: string;
 }
 
-export interface LangfuseRun extends RunTracing {
+// The same for an evaluation. A type of its own, so that a plan run cannot pass for one.
+export interface EvaluationFacts {
+  environment: 'evaluation';
+  // Groups the cases of one evaluation; a random UUID.
+  sessionId: string;
+}
+
+// What the evaluation command needs instead: one trace per case. It has no way to trace
+// anything else, and the plan command has no way to trace a case.
+export interface EvaluationTracing {
+  // `permission` decides whether the case's prompts and replies are recorded; null means no.
+  // The BRIEFRENDER_TRACE_CONTENT setting plays no part.
+  traceCase(facts: CaseFacts, permission: TextPermission | null): Promise<CaseTracing>;
+}
+
+// Names and versions from the dataset's files; never text.
+export interface CaseFacts {
+  datasetId: string;
+  datasetVersion: number;
+  caseId: string;
+  caseVersion: number;
+  // The checks cannot notice the error that the case is about, so passing them is not enough.
+  needsHumanReader: boolean;
+}
+
+export interface CaseTracing extends DirectorTracing {
+  traceGateway(gateway: ModelGateway): ModelGateway;
+  // Ends the case's trace and writes on its root how the case went.
+  finish(ending: CaseEnding): Promise<void>;
+}
+
+// `checks` says for each check whether it passed. Why one failed stays out: it quotes text.
+export type CaseEnding =
+  | { status: 'checked'; checks: Readonly<Record<string, boolean>> }
+  | { status: 'could_not_run'; code: string };
+
+export interface LangfuseRun extends RunTracing, EvaluationTracing {
   // Ends whatever is unfinished and sends everything; see flushTracing.
   finish(): Promise<string | null>;
 }
@@ -69,20 +110,29 @@ const HIDDEN_VARIABLES = [
 // Names the spans made for model requests, which tells them apart from the step spans.
 const REQUEST_TRACER_NAME = 'briefrender-gateway';
 
+// What a trace calls the whole of one evaluation case. The plan is a step under it.
+const CASE_SPAN_NAME = 'briefrender.evaluation_case';
+
 const HIDDEN_LANGGRAPH_TAG = 'langsmith:hidden';
 
-export function startLangfuseRun(settings: LangfuseSettings, exporter?: SpanExporter, runFacts?: RunFacts): LangfuseRun {
+// What Langfuse's library is told when the records are saved: there is no server. Left out, it
+// would take these from the environment, or name Langfuse's cloud. It sends nothing itself.
+const NO_SERVER = { baseUrl: '', publicKey: '', secretKey: '' };
+
+export function startLangfuseRun(recording: Recording, exporter?: SpanExporter, runFacts?: RunFacts | EvaluationFacts): LangfuseRun {
   // At its debug level, which LANGFUSE_DEBUG can turn on, the library prints the public key
   // and every span to the terminal.
   configureGlobalLogger({ level: LogLevel.ERROR });
 
   const runSpans = new RunSpanProcessor(runFacts?.sessionId);
-  const countingExporter = new CountingExporter(exporter ?? createLangfuseExporter(settings));
+  const countingExporter = new CountingExporter(exporter ?? createExporter(recording));
+  const server = recording.kind === 'on' ? recording.settings : NO_SERVER;
+  const includeContent = recording.kind === 'on' ? recording.settings.includeContent : recording.includeContent;
   const createLangfuseProcessor = () =>
     new LangfuseSpanProcessor({
-      baseUrl: settings.baseUrl,
-      publicKey: settings.publicKey,
-      secretKey: settings.secretKey,
+      baseUrl: server.baseUrl,
+      publicKey: server.publicKey,
+      secretKey: server.secretKey,
       // The library writes it on every span.
       environment: runFacts?.environment,
       flushAt: SPANS_PER_BATCH,
@@ -126,22 +176,63 @@ export function startLangfuseRun(settings: LangfuseSettings, exporter?: SpanExpo
     if (lostCount === 0) {
       return null;
     }
-    const reason = endedInTime || lastFailure !== undefined ? whyNotSent(lastFailure?.error) : 'no answer in time';
-    return lostSentence(lostCount, runSpans.endedCount, `${settings.baseUrl} (${reason})`);
+    const isTimeUp = !endedInTime && lastFailure === undefined;
+    const whatHappened =
+      recording.kind === 'on'
+        ? `sent to ${recording.settings.baseUrl} (${isTimeUp ? 'no answer in time' : whyNotSent(lastFailure?.error)}).`
+        : `saved. ${isTimeUp ? `The trace storage ${recording.store.address} did not answer in time.` : whyNotSaved(lastFailure?.error)}`;
+    return lostSentence(lostCount, runSpans.endedCount, whatHappened);
   }
 
-  const contentWords = settings.includeContent ? 'included' : 'not included';
+  const traceRequests = (gateway: ModelGateway, includeContent: boolean) =>
+    withTracing(gateway, provider.getTracer(REQUEST_TRACER_NAME), {
+      includeContent,
+      parentContext: () => runSpans.currentStepContext(),
+    });
+  const recordStepFacts: DirectorTracing['recordStepFacts'] = (step, facts) =>
+    runSpans.addMetadata(step, checkedStepFacts(step, facts));
+
+  async function traceCase(facts: CaseFacts, permission: TextPermission | null): Promise<CaseTracing> {
+    const includeContent = TextPermission.covers(permission, facts.caseId);
+    const caseHandler = new CaseHandler();
+    await caseHandler.startCase(facts);
+    return {
+      callbacks: [caseHandler],
+      recordStepFacts,
+      traceGateway: (gateway) => traceRequests(gateway, includeContent),
+      finish: async (ending) => {
+        const checks = ending.status === 'checked' ? ending.checks : {};
+        runSpans.addMetadata(CASE_SPAN_NAME, { ...checks, could_not_run: ending.status === 'could_not_run' });
+        await caseHandler.endCase(ending.status === 'could_not_run' ? ending.code : null);
+        await makeRoomForNextCase();
+      },
+    };
+  }
+
+  // Cases answered by the stand-in take milliseconds, so a large dataset could make records
+  // faster than they are sent, and what does not fit in the queue is lost.
+  let endedAtLastFlush = 0;
+  async function makeRoomForNextCase(): Promise<void> {
+    if (runSpans.endedCount - endedAtLastFlush >= SPANS_PER_BATCH) {
+      endedAtLastFlush = runSpans.endedCount;
+      await finishesInTime(provider.forceFlush());
+    }
+  }
+
+  const whatIsDone = recording.kind === 'on' ? `Tracing this run to ${recording.settings.baseUrl}` : `Saving the trace of this run to ${recording.store.address}`;
+  const contentWords = includeContent ? 'included' : 'not included';
   return {
-    startLine: `Tracing this run to ${settings.baseUrl} (prompt and reply text are ${contentWords}). ${OPT_OUT_HINT}`,
+    startLine: printableSentence(`${whatIsDone} (prompt and reply text are ${contentWords}). ${OPT_OUT_HINT}`),
     callbacks: [new StepHandler()],
-    recordStepFacts: (step, facts) => runSpans.addStepFacts(step, checkedStepFacts(step, facts)),
-    traceGateway: (gateway) =>
-      withTracing(gateway, provider.getTracer(REQUEST_TRACER_NAME), {
-        includeContent: settings.includeContent,
-        parentContext: () => runSpans.currentStepContext(),
-      }),
+    recordStepFacts,
+    traceGateway: (gateway) => traceRequests(gateway, includeContent),
+    traceCase,
     finish,
   };
+}
+
+function createExporter(recording: Recording): SpanExporter {
+  return recording.kind === 'on' ? createLangfuseExporter(recording.settings) : createSavingExporter(recording.store);
 }
 
 // Calls `create` while the named environment variables are unset, then puts them back.
@@ -178,12 +269,13 @@ async function finishesInTime(sending: Promise<void>): Promise<boolean> {
   return inTime;
 }
 
-function lostSentence(lostCount: number, totalCount: number, serverAndReason: string): string {
+// `whatHappened` follows "could not be". It may hold the path of a folder, so it is made printable.
+function lostSentence(lostCount: number, totalCount: number, whatHappened: string): string {
   const whatWasLost =
     lostCount === totalCount
-      ? 'The trace of this run could not be sent to'
-      : `The trace of this run is incomplete: ${lostCount} of its ${totalCount} records could not be sent to`;
-  return `${whatWasLost} ${serverAndReason}. The run itself is not affected.`;
+      ? 'The trace of this run could not be'
+      : `The trace of this run is incomplete: ${lostCount} of its ${totalCount} records could not be`;
+  return printableSentence(`${whatWasLost} ${whatHappened} The run itself is not affected.`);
 }
 
 // The network error codes that mean no connection was made.
@@ -201,6 +293,11 @@ function whyNotSent(error: unknown): string {
     return `HTTP ${code}`;
   }
   return UNREACHABLE_CODES.includes(code) ? 'the server could not be reached' : 'the batch could not be delivered';
+}
+
+// The storage's errors are whole sentences that never quote its answer or a key.
+function whyNotSaved(error: unknown): string {
+  return error instanceof TraceStoreError ? error.message : 'Some records could not be written to the trace storage.';
 }
 
 // Shows the graph and each of its nodes as a step. Langfuse's handler would attach every
@@ -232,8 +329,45 @@ class StepHandler extends CallbackHandler {
   override async handleChainError(error: unknown, runId: string, parentRunId?: string): Promise<void> {
     if (this.#hiddenRunIds.delete(runId)) return;
     const hasCode = error instanceof GatewayError || error instanceof PlanError;
-    const errorCode = hasCode ? error.code : 'unexpected_error';
+    await this.endWithCode(hasCode ? error.code : 'unexpected_error', runId, parentRunId);
+  }
+
+  protected async endWithCode(errorCode: string, runId: string, parentRunId?: string): Promise<void> {
     await super.handleChainError(new Error(errorCode), runId, parentRunId);
+  }
+}
+
+// Puts the graph of one evaluation case under a root of the case's own, which is still open when
+// the plan is done, so that the outcomes of the checks can be written on it. The case is told to
+// Langfuse's handler as if it were a chain that starts the graph.
+class CaseHandler extends StepHandler {
+  #caseRunId = randomUUID();
+
+  async startCase(facts: CaseFacts): Promise<void> {
+    const metadata = {
+      dataset_id: facts.datasetId,
+      dataset_version: facts.datasetVersion,
+      case_id: facts.caseId,
+      case_version: facts.caseVersion,
+      needs_human_reader: facts.needsHumanReader,
+    };
+    // What LangChain passes for something it cannot describe; the handler uses the name alone.
+    const chain = { lc: 1, type: 'not_implemented' as const, id: [CASE_SPAN_NAME] };
+    await super.handleChainStart(chain, {}, this.#caseRunId, undefined, undefined, metadata, undefined, CASE_SPAN_NAME);
+  }
+
+  // `errorCode` is null when the case ran to its end.
+  async endCase(errorCode: string | null): Promise<void> {
+    if (errorCode === null) {
+      await super.handleChainEnd({}, this.#caseRunId);
+    } else {
+      await this.endWithCode(errorCode, this.#caseRunId);
+    }
+  }
+
+  override async handleChainStart(...args: Parameters<CallbackHandler['handleChainStart']>): Promise<void> {
+    const [chain, inputs, runId, parentRunId, ...rest] = args;
+    await super.handleChainStart(chain, inputs, runId, parentRunId ?? this.#caseRunId, ...rest);
   }
 }
 
@@ -277,13 +411,13 @@ class RunSpanProcessor implements SpanProcessor {
     return currentStep === undefined ? ROOT_CONTEXT : trace.setSpan(ROOT_CONTEXT, currentStep);
   }
 
-  // Written straight onto the step's open span, so that the handler which ends the step
-  // still never sees anything the step produced. After an interruption the span may be
+  // Written straight onto the open span of a step (or of a case), so that the handler which
+  // ends it still never sees anything it produced. After an interruption the span may be
   // closed already; the facts then have nowhere to go.
-  addStepFacts(step: DirectorStep, facts: Record<string, number>): void {
-    const stepSpan = [...this.#openSpans.values()].find((span) => !isRequestSpan(span) && span.name === step);
+  addMetadata(spanName: DirectorStep | typeof CASE_SPAN_NAME, facts: Record<string, number | boolean>): void {
+    const openSpan = [...this.#openSpans.values()].find((span) => !isRequestSpan(span) && span.name === spanName);
     // One attribute per fact, because Langfuse filters on top-level metadata keys only.
-    stepSpan?.setAttributes(createObservationAttributes('span', { metadata: facts }));
+    openSpan?.setAttributes(createObservationAttributes('span', { metadata: facts }));
   }
 
   // An interrupted run leaves its steps and the requests in flight open, and an open span

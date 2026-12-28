@@ -152,6 +152,40 @@ test('a key with a character no key has is refused by name, without being shown'
   }
 });
 
+// ── Saving to a trace storage ────────────────────────────────────────────────
+
+const STORE = { BRIEFRENDER_TRACE_STORE: '/srv/traces' };
+
+test('without keys, a trace storage makes the run save its records there', () => {
+  for (const [content, includeContent] of [[undefined, false], ['1', true]] as const) {
+    const decision = readTracingSettings({ ...STORE, BRIEFRENDER_TRACE_CONTENT: content }, TRACKING_ON);
+    assert.ok(decision.kind === 'save');
+    assert.deepEqual([decision.store.address, decision.includeContent], ['/srv/traces', includeContent]);
+  }
+  assert.equal(readTracingSettings({ BRIEFRENDER_TRACE_STORE: '' }, TRACKING_ON).kind, 'not-set-up');
+});
+
+test('with keys the run is sent, and half a pair of keys is still refused', () => {
+  assert.equal(readTracingSettings({ ...ON, ...STORE }, TRACKING_ON).kind, 'on');
+  assert.equal(refusalOf({ ...STORE, LANGFUSE_PUBLIC_KEY: 'public-not-real' }).code, 'key_missing');
+});
+
+test('saving needs the same permission as sending', () => {
+  assert.deepEqual(readTracingSettings(STORE, { kind: 'off' }), { kind: 'off' });
+  for (const kind of ['unreadable', 'no-home'] as const) {
+    const refusal = { code: 'choice_not_known', message: 'Not known.' };
+    assert.deepEqual(readTracingSettings(STORE, { kind, message: 'Not known.' }), { kind: 'refused', refusal });
+  }
+});
+
+test('a place that cannot be a trace storage is refused', () => {
+  assert.deepEqual(refusalOf({ BRIEFRENDER_TRACE_STORE: 'https://user:hunter2@example.com/x' }), {
+    code: 'store_invalid',
+    message: `The trace storage must be a folder or start with s3://; other kinds of address are not supported. ${OPT_OUT_HINT}`,
+  });
+  assert.equal(refusalOf({ BRIEFRENDER_TRACE_STORE: 's3://bucket' }).code, 'store_invalid');
+});
+
 test('one key without the other is refused by name', () => {
   const keyNames = ['LANGFUSE_PUBLIC_KEY', 'LANGFUSE_SECRET_KEY'] as const;
   for (const [missing, present] of [keyNames, keyNames.toReversed()]) {
