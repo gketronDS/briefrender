@@ -42,7 +42,7 @@ What comes back is read as text. No script in it runs, and nothing it names is f
 ## Limits
 
 - GitHub answers one computer 60 times an hour without an account. Listing a folder takes one of these; explaining a repository takes many, so only a few repositories an hour can be read. Links to single files do not count.
-- Raised signs are written on the line: 10⁶ becomes `10^6`, so that it is never taken for 106. Footnote marks are dropped.
+- Raised signs are written on the line: 10⁶ becomes `10^6`, so that it is never taken for 106. Footnote marks are dropped, or written as `[3]` behind an amount.
 - The numbers of steps are kept from web pages and Markdown. Word computes them when it shows a file, so from Word each step has a bullet.
 - When a page holds the same long words twice, one of them is left out and listed under `gaps`.
 - A web page is read without menus, but a notice in the middle of the text can still come along.
