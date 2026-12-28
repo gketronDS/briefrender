@@ -115,8 +115,8 @@ async function assetsLeadOutside(folder: string): Promise<boolean> {
 }
 
 // The rule: a plan.json in the folder belongs to the deck.json beside it. If that deck is not
-// from this same brief, it is not replaced. (Without a plan, deck.json is always replaced, and
-// a different one is kept as deck.previous.json.)
+// from this same brief with these same pictures of an app, it is not replaced. (Without a plan,
+// deck.json is always replaced, and a different one is kept as deck.previous.json.)
 async function holdsAnotherPlannedDeck(folder: string, deckId: string): Promise<boolean> {
   const deckPath = join(folder, 'deck.json');
   if ((await fileAt(join(folder, 'plan.json'))) === null || (await fileAt(deckPath)) === null) {

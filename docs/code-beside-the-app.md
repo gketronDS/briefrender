@@ -74,10 +74,13 @@ The model gets the sentence under the picture as evidence of the kind `observati
 
 So `check` names every scene whose narration cites nothing but code (`Only code cited: …`). Read those yourself: the code may say one thing and the app may do another, and no command can tell.
 
+## Change the picture later
+
+Save the new PNG under the name the brief gives, or name another one in the brief, and run [`update`](updating-a-fact.md). It takes the new picture into the job folder and keeps the rest. If the sentence under the picture is the same, it asks you for the words of the scenes that cite the picture: the new picture may show something else, and no command can tell. Leave the words as they are if they are still true.
+
 ## What does not work yet
 
 - **Briefrender does not open or film the app.** You supply the picture. Choosing a running app, signing in, saying which actions are allowed and recording them are separate work.
 - **Nothing compares the code with what the app did.** You vouch for the picture: the command checks that a source is named, not that it is true or that the picture shows that app.
 - The commit is not recorded by `code`; add `commit` to the fact's source by hand. `.gitignore` is not read, so ignored files are listed unless their names are on the lists above.
-- Changing the PNG does not change the deck's id, because the id comes from the brief alone. Run `brief` and `plan` again after changing it.
 - The code has no colours for keywords, and no line can be marked.

@@ -156,6 +156,7 @@ async function annotateTable(element: VisualElement, gateway: ModelGateway, sett
     model: settings.model,
     maxTokens: settings.maxTokens,
     prompt: tableSummaryPrompt(element),
+    promptTemplate: { id: TABLE_SUMMARY_PROMPT_ID, version: TABLE_SUMMARY_PROMPT_VERSION },
   });
   const analysis = {
     summary: pythonStrip(reply.value),

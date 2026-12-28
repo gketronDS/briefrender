@@ -17,7 +17,7 @@ import type { DeckIssue } from './deck-issues.ts';
 
 export interface MakeDeckInput {
   brief: Brief;
-  // The brief file as it was read; the deck keeps its hash, and its id comes from it.
+  // The brief file as it was read; the deck keeps its hash.
   briefBytes: Uint8Array;
   briefFileName: string;
   brand: Brand;
@@ -63,9 +63,11 @@ export function makeDeck(input: MakeDeckInput): MadeDeck {
   }
 
   const briefSha256 = sha256Hex(briefBytes);
+  // Two paths in the brief can lead to the same picture, which is then one file.
+  const pictureFiles = [...new Map([...filesByBriefPath.values()].map((file) => [file.path, file])).values()];
   const deck = parseDeck({
     schema_version: CURRENT_SCHEMA_VERSION,
-    id: deckIdOf(briefBytes),
+    id: deckIdOf(briefSha256, slides.flat()),
     source: { format: 'brief', filename: input.briefFileName, sha256: briefSha256, title: brief.title, facts: brief.facts },
     brand: deckBrand,
     units: slides.map((elements, index) => ({
@@ -77,13 +79,11 @@ export function makeDeck(input: MakeDeckInput): MadeDeck {
     })),
     elements: Object.fromEntries(slides.flat().map((element) => [element.id, element])),
   });
-  // Two paths in the brief can lead to the same picture, which is then one file.
-  const pictureFiles = [...new Map([...filesByBriefPath.values()].map((file) => [file.path, file])).values()];
   return { status: 'made', deck, logoFile, pictureFiles };
 }
 
 // The planner gives a slide's notes to the model beside its text.
-const CODE_IS_NOT_BEHAVIOUR =
+export const CODE_IS_NOT_BEHAVIOUR =
   'The code shows what is written in a file, not what the app did. Say what the app did only by citing the observation of the picture, and explain the code by citing the code.';
 
 function pictureFile(png: Uint8Array): PictureFile {
@@ -94,10 +94,13 @@ function assetRef(file: PictureFile): AssetRef {
   return { sha256: sha256Hex(file.png), media_type: 'image/png', path: file.path, url: null };
 }
 
-// The id says which brief the deck is from. The brand is not part of it, so a plan stays
-// usable when only the look changes.
-export function deckIdOf(briefBytes: Uint8Array): string {
-  return `deck_${sha256Hex(briefBytes).slice(0, 16)}`;
+// The id says which brief the deck is from, and which pictures of the app its slides show: words
+// planned for one picture may be false beside another, so that plan must not fit. The brand is
+// not part of it, so a plan stays usable when only the look changes.
+function deckIdOf(briefSha256: string, elements: VisualElement[]): string {
+  const pictureHashes = elements.filter((element) => element.role === 'picture').map((element) => element.content_hash);
+  const contentSha256 = pictureHashes.length === 0 ? briefSha256 : sha256Hex([briefSha256, ...pictureHashes].join('\n'));
+  return `deck_${contentSha256.slice(0, 16)}`;
 }
 
 // deck.json's text. The text context of a slide is worked out from its elements whenever a deck
@@ -113,7 +116,7 @@ function slideElements(placed: PlacedElement[], slideNumber: number, files: File
   return placed.map((one, index) => elementOf(one, slideNumber, index, files));
 }
 
-function elementOf(placed: PlacedElement, slideNumber: number, index: number, files: FilesByBriefPath): VisualElement {
+export function elementOf(placed: PlacedElement, slideNumber: number, index: number, files: FilesByBriefPath = new Map()): VisualElement {
   const base = {
     id: `el_${slideNumber}_${index + 1}`,
     role: placed.role,
@@ -148,7 +151,8 @@ function elementOf(placed: PlacedElement, slideNumber: number, index: number, fi
       const file = files.get(placed.briefPath);
       // Without its file the element has no picture, and drawing it is refused below.
       const raster = file === undefined ? null : assetRef(file);
-      return { ...base, kind: 'image', text: placed.text, raster, content_hash: raster?.sha256 ?? '' };
+      // The sentence under the picture is part of its content, so the hash is of both.
+      return { ...base, kind: 'image', text: placed.text, raster, content_hash: sha256Hex(JSON.stringify([raster?.sha256 ?? null, placed.text])) };
     }
     default:
       return { ...base, kind: 'text', text: placed.text, content_hash: sha256Hex(placed.text) };
@@ -156,8 +160,8 @@ function elementOf(placed: PlacedElement, slideNumber: number, index: number, fi
 }
 
 // The slide is drawn once here, for its refusals only, so a brief that cannot be drawn never
-// becomes a deck.
-function drawingIssues(elements: VisualElement[], slideNumber: number, brand: DeckBrand, pictureSizes: PictureSizes): DeckIssue[] {
+// becomes a deck. The `update` command asks the same of a slide it has changed.
+export function drawingIssues(elements: VisualElement[], slideNumber: number, brand: DeckBrand, pictureSizes: PictureSizes): DeckIssue[] {
   const result = drawUnit(elements, brand, pictureSizes);
   if (result.status === 'drawn') {
     return [];

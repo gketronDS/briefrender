@@ -125,9 +125,14 @@ export async function findPlanOutputLink(folder: string, mode: 'stand-in' | 'con
   if (mode === 'stand-in') {
     return findOutsideLink(folder, STAND_IN_OUTPUTS);
   }
+  return findPaidOutputLink(folder, PAID_RUN_OUTPUTS);
+}
+
+// The same for any paid run: `outputs` is everything it writes, with the reply cache.
+export async function findPaidOutputLink(folder: string, outputs: readonly string[]): Promise<string | null> {
   // The folders inside the reply cache are looked at only once the cache itself is known to be
   // no link out of the job folder.
-  return (await findOutsideLink(folder, PAID_RUN_OUTPUTS)) ?? findOutsideLink(folder, await replyFolders(folder));
+  return (await findOutsideLink(folder, outputs)) ?? findOutsideLink(folder, await replyFolders(folder));
 }
 
 // The reply cache keeps each reply in a folder named after the first two characters of its key.

@@ -7,14 +7,14 @@ import {
   type JsonRequest,
   type ModelGateway,
   type ModelReply,
-  type PlanStage,
+  type ModelStage,
   type TextRequest,
   type TokenUsage,
 } from './model-gateway.ts';
 import { PRICE_TABLE, costUsd, type PriceTable } from './model-prices.ts';
 
 export interface ModelCallRecord {
-  stage: PlanStage;
+  stage: ModelStage;
   label: string;
   model: string;
   fromCache: boolean;
@@ -108,7 +108,7 @@ export function withUsageLedger(
 }
 
 export interface StageCostRow {
-  stage: PlanStage;
+  stage: ModelStage;
   model: string;
   // Includes failed requests that may have reached the provider; requests refused before sending are not recorded.
   requestsSent: number;
@@ -122,7 +122,7 @@ export interface StageCostRow {
   costUsd: number;
 }
 
-const STAGES_IN_PIPELINE_ORDER: PlanStage[] = ['annotate', 'outline', 'narration'];
+const STAGES_IN_PIPELINE_ORDER: ModelStage[] = ['story.select', 'story.propose', 'story.check', 'annotate', 'outline', 'narration'];
 
 // One row per stage that made at least one call. Token counts add up only the
 // requests that were sent: a reply from the cache used no tokens this run.
@@ -159,6 +159,7 @@ function sum(numbers: number[]): number {
 // Column widths, taken from the header text. Cells are padded on the right
 // and the last column (Cost) is not padded, so no line ends in spaces.
 const COLUMN_TITLES = ['Stage', 'Model', 'Sent', 'Cached', 'Input tok', 'Output tok', 'Cost'];
+// The planner's stages fit in 9 characters; a story stage is longer and pushes its line along.
 const COLUMN_WIDTHS = [9, 18, 4, 6, 9, 10];
 const COLUMN_GAP = '  ';
 

@@ -32,3 +32,11 @@ test('the elements that cite a fact are in the settings; without any, the field 
   assert.deepEqual(defaultPlanSettings(parseDeck(deck)).factBackedElementIds, ['b']);
   assert.ok(!('factBackedElementIds' in defaultPlanSettings(parseDeck({ ...deck, elements: { a: elements.a } }))));
 });
+
+test('an element marked citable is listed too, once, however it is marked', () => {
+  const element = (id: string, more: object) => ({ id, kind: 'text', bbox: { x: 0, y: 0, w: 1, h: 1 }, content_hash: '', ...more });
+  const facts = [{ id: 'f1', statement: 's', source: { kind: 'statement', by: 'x' } }];
+  const elements = { a: element('a', { citable: true }), b: element('b', { citable: true, fact_ids: ['f1'] }), c: element('c', {}) };
+  const deck = parseDeck({ id: 'deck_1', source: { facts }, units: [], elements });
+  assert.deepEqual(defaultPlanSettings(deck).factBackedElementIds, ['b', 'a']);
+});

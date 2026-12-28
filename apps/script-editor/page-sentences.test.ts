@@ -1,7 +1,7 @@
 // The commands' own sentences, as the page shows them.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { sentencesForPage } from './page-sentences.ts';
+import { notesForPage, sentencesForPage } from './page-sentences.ts';
 
 const forPage = sentencesForPage(['scn_01', 'scn_02', 'a"b']);
 
@@ -31,4 +31,10 @@ test('brackets are a list of scenes only where the check lists scenes', () => {
 test('advice for the command line becomes advice for the page', () => {
   assert.equal(forPage('It speaks the earlier words; run voice again.'), 'It speaks the earlier words; use “Remake voice” under “Narration”.');
   assert.equal(forPage('Op 2: "x" is unknown.'), '"x" is unknown.');
+});
+
+test('after a save the page speaks of the video file only, and of no command', () => {
+  const made = (file: string) => `${file} was made from revision 0 of the plan; run render again.`;
+  const notes = notesForPage(['Another note.', made('video.mp4'), made('manifest.json'), made('captions.srt')]);
+  assert.deepEqual(notes, ['Another note.', 'The video file is older than these words. To get a new one, prepare it again under “Download”.']);
 });

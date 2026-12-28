@@ -8,9 +8,9 @@ import { programSearchPath } from './program-search-path.ts';
 import { renderSlideImages } from './slide-images.ts';
 
 test('only absolute folders are searched, and the usual ones when none is left', () => {
-  assert.equal(programSearchPath('/opt/tools:/usr/bin'), '/opt/tools:/usr/bin');
-  assert.equal(programSearchPath('/usr/bin::/bin:.:bin:'), '/usr/bin:/bin');
-  assert.equal(programSearchPath(''), '/usr/local/bin:/usr/bin:/bin');
+  assert.equal(programSearchPath('/opt/tools:/usr/bin', 'linux'), '/opt/tools:/usr/bin');
+  assert.equal(programSearchPath('/usr/bin::/bin:.:bin:', 'linux'), '/usr/bin:/bin');
+  assert.equal(programSearchPath('', 'linux'), '/usr/local/bin:/usr/bin:/bin');
 });
 
 // Runs `body` in a folder that holds a program of this name, with PATH not set. Returns the
@@ -41,4 +41,8 @@ test('with PATH not set, a program in the current folder does not run', async ()
     renderSlideImages({ pptxBytes: new Uint8Array(), slideCount: 1, slideWidthEmu: 9144000, slideHeightEmu: 6858000, outputDir: join(folder, 'out') }, { soffice: name }),
   );
   assert.deepStrictEqual(fromSlideImages, [name]);
+});
+
+test('on a Mac, the folder of the LibreOffice app is searched last', () => {
+  assert.equal(programSearchPath('/usr/bin:/bin', 'darwin'), '/usr/bin:/bin:/Applications/LibreOffice.app/Contents/MacOS');
 });

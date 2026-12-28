@@ -1,20 +1,32 @@
-// The web app: one address for all videos. `/` lists them; `/projects/<id>/` is the script editor
-// (apps/script-editor) for one of them. Each video has an editor of its own, with its own token,
+// The web app: one address for all videos. `/` lists them; `/new` makes one; `/projects/<id>/` is the
+// script editor (apps/script-editor) for one of them, and `/projects/<id>/story` is the page where its
+// story is proposed and approved. Each video has an editor of its own, with its own token,
 // files and work, so nothing of one video is reached through another. See docs/web-app.md.
+import { randomBytes } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { InterruptSignal } from '../../cli/src/plan-command.ts';
 import { loadPageFiles } from '../../script-editor/page-files.ts';
+import type { Refusal } from '../../script-editor/script-types.ts';
 import { listenLocally, openFolderEditor, sendJson, sendPageFile, sendRefusal } from '../../script-editor/server.ts';
 import type { Answer, FolderEditorOptions, FolderEditorStart, ScriptServerStart } from '../../script-editor/server.ts';
-import { loadListPageFiles, loadNotOpenedPage } from './list-page-files.ts';
-import type { FirstVideoAdvice, ProjectListReply } from './list-types.ts';
+import { loadListPageFiles, loadNewVideoPage, loadNotOpenedPage, loadStoryPage } from './list-page-files.ts';
+import type { ProjectListReply } from './list-types.ts';
+import type { RunCommand } from './make-video.ts';
+import { createNewVideos } from './new-video.ts';
 import { sentenceWithoutFolder } from './problem-sentence.ts';
 import { ProjectStoreProblem } from './project-store.ts';
 import type { OpenProject, Principal, ProjectStore } from './project-store.ts';
+import { loadSampleBrief } from './sample-brief.ts';
+import { createStoryPages } from './story-pages.ts';
+import { hasStory } from './story-step.ts';
+import type { StoryTools } from './story-step.ts';
 
-export interface WebAppOptions extends Omit<FolderEditorOptions, 'folder' | 'prefix' | 'save'> {
+export interface WebAppOptions extends Omit<FolderEditorOptions, 'folder' | 'prefix' | 'save' | 'storyAddress'> {
   store: ProjectStore;
-  firstVideo: FirstVideoAdvice;
+  // Runs a command of the command line without any key; see make-video.ts.
+  runCommand: RunCommand;
+  // For a story that is paid for. The Anthropic key in it goes to the story step and nowhere else.
+  story: StoryTools;
   // 0 takes any free port.
   port: number;
 }
@@ -43,8 +55,20 @@ function readId(written: string): string | null {
 }
 
 export async function startWebApp(options: WebAppOptions): Promise<ScriptServerStart> {
-  const { store, firstVideo, port, ...editorOptions } = options;
-  const files = new Map([...(await loadPageFiles()), ...(await loadListPageFiles())]);
+  const { store, runCommand, story, port, ...editorOptions } = options;
+  // Of the page /new. The list changes nothing, so it has none.
+  const token = randomBytes(32).toString('hex');
+  const files = new Map([...(await loadPageFiles()), ...(await loadListPageFiles()), ['/new', await loadNewVideoPage(token)]]);
+  const newVideos = createNewVideos({ store, principal: LOCAL_PRINCIPAL, runCommand, sample: await loadSampleBrief(), token, terminal: options.terminal });
+  const stories = createStoryPages({
+    store,
+    principal: LOCAL_PRINCIPAL,
+    runCommand,
+    tools: story,
+    terminal: options.terminal,
+    html: await loadStoryPage(),
+    inEditorTurn: (id) => (work) => inEditorTurn(id, work),
+  });
   const notOpenedPage = await loadNotOpenedPage();
   // By id. An editor stays until the app ends, so a voice run goes on when its tab is closed.
   const editors = new Map<string, Promise<FolderEditorStart>>();
@@ -77,7 +101,9 @@ export async function startWebApp(options: WebAppOptions): Promise<ScriptServerS
       return { status: 'failed', messages: [await whyNotOpened(id)] };
     }
     const { folder } = project;
-    const opened = await openFolderEditor({ ...editorOptions, folder, prefix: `/projects/${encodeURIComponent(id)}` });
+    const prefix = `/projects/${encodeURIComponent(id)}`;
+    const storyAddress = async () => ((await hasStory(folder)) ? `${prefix}/story` : null);
+    const opened = await openFolderEditor({ ...editorOptions, folder, prefix, storyAddress });
     if (opened.status === 'ready') {
       return opened;
     }
@@ -103,9 +129,17 @@ export async function startWebApp(options: WebAppOptions): Promise<ScriptServerS
     return opening;
   }
 
+  // A video that is made again gets new files. Its editor does nothing else meanwhile, and one that is
+  // not open yet is opened for that. A draft has no editor, and neither has a video that is broken.
+  async function inEditorTurn<Result>(id: string, work: () => Promise<Result>): Promise<Result | Refusal> {
+    const project = await findProject(id);
+    const opened = project?.state === 'video' ? await editorOf(id) : null;
+    return opened?.status === 'ready' ? opened.editor.alone(work) : work();
+  }
+
   async function answerList(response: ServerResponse): Promise<void> {
     try {
-      const reply: ProjectListReply = { ok: true, projects: await store.list(LOCAL_PRINCIPAL), firstVideo };
+      const reply: ProjectListReply = { ok: true, projects: await store.list(LOCAL_PRINCIPAL) };
       sendJson(response, 200, reply);
     } catch (error) {
       if (!(error instanceof ProjectStoreProblem)) throw error;
@@ -116,9 +150,22 @@ export async function startWebApp(options: WebAppOptions): Promise<ScriptServerS
   // `path` is the address inside the editor: what follows /projects/<id>.
   async function answerProject(id: string, request: IncomingMessage, response: ServerResponse, path: string, host: string): Promise<void> {
     const isPage = request.method === 'GET' && path === '/';
-    // Looked up each time the page is opened, also when its editor is kept: the folder may be gone.
-    if (isPage && (await findProject(id)) === null) {
-      return sendPageFile(response, 404, notOpenedPage([await whyNotOpened(id)]));
+    const isStory = path === '/story' || path.startsWith('/story/');
+    const isStoryPage = request.method === 'GET' && path === '/story';
+    // Looked up each time a page is opened, also when its editor is kept: the folder may be gone.
+    if (isPage || isStoryPage || (isStory && !stories.knows(id))) {
+      const project = await findProject(id);
+      if (project === null) {
+        const reason = await whyNotOpened(id);
+        return isPage || isStoryPage ? sendPageFile(response, 404, notOpenedPage([reason])) : sendRefusal(response, 404, reason);
+      }
+      if (isPage && project.state === 'draft') {
+        response.writeHead(302, { location: `/projects/${encodeURIComponent(id)}/story` }).end();
+        return;
+      }
+    }
+    if (isStory) {
+      return stories.answer(id, request, response, path, host);
     }
     const opened = await editorOf(id);
     if (opened.status === 'ready') {
@@ -140,6 +187,12 @@ export async function startWebApp(options: WebAppOptions): Promise<ScriptServerS
     if (path === '/api/projects' && request.method === 'GET') {
       return answerList(response);
     }
+    if (path === '/api/new-video' && request.method === 'GET') {
+      return newVideos.answerView(response);
+    }
+    if (path === '/api/new-video' && request.method === 'POST') {
+      return newVideos.answerMake(request, response, host);
+    }
     sendRefusal(response, 404, NOTHING_HERE);
   };
 
@@ -157,7 +210,9 @@ export async function startWebApp(options: WebAppOptions): Promise<ScriptServerS
   // All of them at once: each has to hear of the signal now, not when another has finished.
   async function closeAll(signal: InterruptSignal): Promise<number> {
     isEnding = true;
-    const exitCodes = await Promise.all([...editors.values()].map((opening) => closeEditor(opening, signal)));
+    const newVideoEnded = newVideos.end();
+    const exitCodes = await Promise.all([stories.end(signal), ...[...editors.values()].map((opening) => closeEditor(opening, signal))]);
+    await newVideoEnded;
     return exitCodes.find((exitCode) => exitCode !== 0) ?? 0;
   }
   return { status: 'listening', server: { address, close: (signal) => endAfter(closeAll(signal)) } };
