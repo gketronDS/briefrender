@@ -35,6 +35,8 @@ export interface OpenedFolder {
   trackNumber: number | null;
   // How many files of paid clips are there besides, for the voice command to find again.
   otherPaidFiles: number;
+  // Paths of paid clips whose newest file is not in the folder; see OpenedProject.
+  hiddenClips: string[];
 }
 
 // Takes no plan lock: the folder is new, and the rename at the end fails when anything has
@@ -63,10 +65,10 @@ export async function openIntoFolder(
       return filled;
     }
     const original = await readOriginalState(services, principal, project.version.projectId, deckJson);
-    const { name, version, headVersion, voice, paidClips } = project;
+    const { name, version, headVersion, voice, paidClips, hiddenClips } = project;
     return {
       status: 'opened', name, version, headVersion, original, originalName: filled.originalName,
-      trackNumber: voice?.number ?? null, otherPaidFiles: paidClips.length,
+      trackNumber: voice?.number ?? null, otherPaidFiles: paidClips.length, hiddenClips,
     };
   } catch (error) {
     return refusalForError(error);

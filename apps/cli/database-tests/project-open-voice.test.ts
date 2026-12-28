@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { readFile, readdir, writeFile } from 'node:fs/promises';
+import { appendFile, readFile, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { LOCAL_PRINCIPAL, ObjectStoreError } from '../../../packages/server/src/ports.ts';
@@ -69,4 +69,18 @@ test('a hostile path of a voice or a clip, and missing sound, leave no folder', 
   assert.ok(result.status === 'refused');
   assert.equal(result.refusal.message, 'Cannot open the project, because of "voice/elevenlabs/s1-Ann.json": The stored file is missing.');
   await assert.rejects(readdir(folder), { code: 'ENOENT' });
+});
+
+test('a clip that was edited after the voice was made is named by open, with what to do', async () => {
+  const path = 'voice/elevenlabs/s1-Ann.mp3';
+  await changeVoice(job.folder, 'Ann');
+  await save();
+  const open = () => runProject(job, ['open', job.first.projectId, '--out', join(job.scratch, randomUUID())]);
+  assert.doesNotMatch((await open()).stdout, /newest file/);
+  await appendFile(join(job.folder, path), ' edited');
+  assert.match((await save()).stderr, /^The voice was not kept: The file "voice\/elevenlabs\/s1-Ann\.mp3" is not the one voice\.json describes/);
+  const { exitCode, stdout } = await open();
+  assert.equal(exitCode, 0);
+  assert.ok(stdout.includes(`\nThe newest file of these paid clips is kept but is not in this folder, because the voice uses another one: "${path}"\n`
+    + 'To use the newest file, run the voice command again in the folder it was saved from, and then save that folder.\n'), stdout);
 });

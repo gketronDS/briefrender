@@ -1,5 +1,5 @@
-// The sentences of `project create` and `project save` about the voice. The version is saved by
-// then, so none of them may sound as if the whole folder was not.
+// The sentences of the `project` commands about the voice. After `create` and `save` the version is
+// saved, so none of them may sound as if the whole folder was not.
 import type { CliIo } from './cli.ts';
 import { printLines, reasonOf, saveCommand, shortList } from './project-output.ts';
 import type { KeptVoice } from './project-voice.ts';
@@ -51,6 +51,17 @@ function replacedLines(paths: readonly string[]): string[] {
   return [
     `The project had another file of these paid clips, and the one from your folder is now its newest: ${shortList(paths, paths.length)}`,
     'The other file is not deleted, but opening the project gives only the newest. If the other one is right, save the folder that holds it again.',
+  ];
+}
+
+// For `project open`. No command gives such a file back, so the folder that still holds it is named.
+export function hiddenClipLines(paths: readonly string[]): string[] {
+  if (paths.length === 0) {
+    return [];
+  }
+  return [
+    `The newest file of these paid clips is kept but is not in this folder, because the voice uses another one: ${shortList(paths, paths.length)}`,
+    'To use the newest file, run the voice command again in the folder it was saved from, and then save that folder.',
   ];
 }
 
