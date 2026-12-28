@@ -141,6 +141,11 @@ test('a new duration that the recorded voice overrules is said, with what to do 
   assert.deepEqual(await notesAfter(both, { files: voiceFile('say', null) }), [oldWords, newRecording]);
 });
 
+test("for a person's own recording the note does not send them to a made voice", async () => {
+  const note = 'Scene "scn_02": your recording speaks the earlier words; record it again (for a file that you put in voice/ yourself, then run voice --driver files), or use its take again in the script editor if it still fits.';
+  assert.deepEqual(await notesAfter([NEW_TEXT], { files: voiceFile('files', null), ...REASSEMBLE }), [note]);
+});
+
 test('audio made for another voice_id is said', async () => {
   const note = 'The audio in voice.json was not made with the new voice_id; run voice again.';
   const newVoice: [string, unknown][] = [['/voice_id', 'Samantha']];

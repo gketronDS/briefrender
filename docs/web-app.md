@@ -61,7 +61,7 @@ Only a story that a model writes. It needs `ANTHROPIC_API_KEY` in the environmen
 
 ## Working on a video
 
-"Open video" shows the script editor. Everything in [its description](script-editor.md) holds here too. That includes [recording your voice](script-editor.md#record-your-voice): a take belongs to the video whose page is open. "All projects", or "‹" in a narrow window, goes back; the browser asks first when there is text that is not saved.
+"Open video" shows the script editor. Everything in [its description](script-editor.md) holds here too. That includes [recording your voice](script-editor.md#record-your-voice): a take belongs to the video whose page is open. It also includes [your face](script-editor.md#record-your-voice-and-face), with a corner and a size for each video. "All projects", or "‹" in a narrow window, goes back; the browser asks first when there is text that is not saved.
 
 Each video does one piece of work at a time, but two videos can work at once. A voice run goes on when you leave the page or close the tab. Open the video again to see how it ended.
 

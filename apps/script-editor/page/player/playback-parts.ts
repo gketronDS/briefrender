@@ -17,6 +17,23 @@ export interface Sound<Clip> {
   stopAll(): void;
 }
 
+// Which camera picture a scene's face should show now, and where the sound is.
+export interface FaceWish {
+  pictureIndex: number;
+  // In seconds from the start of the scene; below 0 while the scene is still to come. Null while
+  // nothing plays.
+  soundAt: number | null;
+}
+
+// The speaker's face of one scene. It loads, plays and moves by itself to do as it was last told.
+export interface SceneFace<Picture> {
+  follow(wish: FaceWish): void;
+  // The camera picture that can be drawn now, and its number. Null when there is none.
+  shown(): { index: number; picture: Picture } | null;
+  // Why the face cannot be shown, and whether another Play may help.
+  problem(): { sentence: string; canTryAgain: boolean } | null;
+}
+
 // One scene, ready to be shown and heard.
 export interface SceneMedia<Slide, Clip> {
   slide: Slide;
@@ -25,13 +42,26 @@ export interface SceneMedia<Slide, Clip> {
   soundProblem: string | null;
   // Whether that is because the clip could not be fetched, which may work the next time.
   isClipMissing: boolean;
+  // Null for a scene that does not show its speaker. It draws on the same kind of picture as a slide.
+  face: SceneFace<Slide> | null;
+}
+
+// What a scene begins with.
+export interface SceneStart<Slide> {
+  // The scene's slide when it is loaded only because something else of it is missing.
+  knownSlide: Slide | null;
+  // The first camera picture that is needed.
+  pictureIndex: number;
+  // Called when the face shows another picture or cannot be shown any more.
+  onFaceChange(): void;
 }
 
 export interface PlaybackParts<Slide, Clip> {
   sound: Sound<Clip>;
-  // `knownSlide` is the scene's slide when only its clip is asked for again.
-  loadScene(video: PlayerVideo, sceneIndex: number, signal: AbortSignal, knownSlide: Slide | null): Promise<SceneMedia<Slide, Clip>>;
-  drawFrame(manifest: RenderManifest, frame: number, slide: Slide): void;
+  // `signal` ends when the scene is no longer needed, also after it was loaded.
+  loadScene(video: PlayerVideo, sceneIndex: number, signal: AbortSignal, start: SceneStart<Slide>): Promise<SceneMedia<Slide, Clip>>;
+  // `face` is the camera picture to draw, or null.
+  drawFrame(manifest: RenderManifest, frame: number, slide: Slide, face: Slide | null): void;
   clearFrame(): void;
   // Seconds that go on whatever the sound does.
   wallTime(): number;
@@ -48,6 +78,7 @@ export interface PlaybackState {
   // Why the present scene cannot be shown.
   problem: string | null;
   soundProblem: string | null;
+  faceProblem: string | null;
   soundStart: SoundStart;
 }
 

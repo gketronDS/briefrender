@@ -1,12 +1,18 @@
 // The takes of a scene, under its audio: listen to each, put one in use, or stop using any.
 import type { SceneView, TakeView } from '../../script-types.ts';
 import { makeElement } from '../make-element.ts';
+import { faceSentence, useChoices } from './face-sentences.ts';
+import type { UseChoice } from './face-sentences.ts';
+import { makeTakePlayer, playableTake } from './take-player.ts';
 import { makeButton } from './teleprompter-controls.ts';
 
 export interface TakeActions {
   // `acceptOtherWords`: the person has pressed a button that says that the words are others.
-  useTake(sceneId: string, take: number, acceptOtherWords: boolean): void;
+  // `showFace` matters only for a take with a picture.
+  useTake(sceneId: string, take: number, acceptOtherWords: boolean, showFace: boolean): void;
   stopUsingRecording(sceneId: string): void;
+  // Why the faces chosen for the video cannot be used as they are, or null.
+  faceProblem(): string | null;
 }
 
 // All that the list shows. The page builds it again only when something in here has changed.
@@ -16,15 +22,20 @@ export interface TakeListView {
   usesRecording: boolean;
   canRecord: boolean;
   isAudioOutdated: boolean;
+  face: SceneView['face'];
+  faceProblem: string | null;
 }
 
-export function takeListOf(scene: SceneView): TakeListView {
-  const { id, takes, usesRecording, canRecord, audio } = scene;
-  return { sceneId: id, takes, usesRecording, canRecord, isAudioOutdated: audio.state === 'outdated' };
+export function takeListOf(scene: SceneView, faceProblem: string | null): TakeListView {
+  const { id, takes, usesRecording, canRecord, audio, face } = scene;
+  return { sceneId: id, takes, usesRecording, canRecord, isAudioOutdated: audio.state === 'outdated', face, faceProblem };
 }
 
 function describeTake(take: TakeView): string {
   const parts = [`Take ${take.number}`, `${take.seconds.toFixed(1)} s`];
+  if (take.video !== null) {
+    parts.push('with your face');
+  }
   if (take.inUse) {
     parts.push('in use');
   }
@@ -37,31 +48,24 @@ function describeTake(take: TakeView): string {
   return parts.join(', ');
 }
 
-function makeUseButton(view: TakeListView, take: TakeView, actions: TakeActions): HTMLButtonElement {
-  const button = makeButton(take.forTheseWords ? 'Use this take' : 'Use this take although the words have changed');
+function makeUseButton(view: TakeListView, take: TakeView, { text, showFace }: UseChoice, actions: TakeActions): HTMLButtonElement {
+  const button = makeButton(text);
   // The text that is seen comes first, for a person who speaks to the computer.
-  button.setAttribute('aria-label', `${button.textContent}: take ${take.number}`);
-  button.addEventListener('click', () => actions.useTake(view.sceneId, take.number, !take.forTheseWords));
+  button.setAttribute('aria-label', `${text}: take ${take.number}`);
+  button.addEventListener('click', () => actions.useTake(view.sceneId, take.number, !take.forTheseWords, showFace));
   return button;
 }
 
 function makeTake(view: TakeListView, take: TakeView, actions: TakeActions): HTMLElement {
   const item = makeElement('li');
   const description = makeElement('p', take.inUse ? 'take-in-use' : '', describeTake(take));
-  const player = makeElement('audio');
-  player.controls = true;
-  player.preload = 'none';
-  player.setAttribute('aria-label', `Take ${take.number}`);
-  player.addEventListener('error', () => {
+  const player = makeTakePlayer(playableTake(take));
+  player.sound.addEventListener('error', () => {
     description.textContent = `${describeTake(take)}. This browser cannot play the file.`;
   });
-  player.src = take.url;
-  item.append(description, player);
-  // A take in use that was made for earlier words can be used again: for the words as they are now.
-  const isUsedAlready = take.inUse && !view.isAudioOutdated;
-  if (view.canRecord && !isUsedAlready) {
-    item.append(makeUseButton(view, take, actions));
-  }
+  const buttons = makeElement('div', 'take-buttons');
+  buttons.append(...useChoices(view, take).map((choice) => makeUseButton(view, take, choice, actions)));
+  item.append(description, player.root, buttons);
   return item;
 }
 
@@ -74,6 +78,10 @@ function makeStopButton(view: TakeListView, actions: TakeActions): HTMLButtonEle
 // `isOpen`: whether the list was unfolded before it was built again.
 export function makeTakeList(view: TakeListView, isOpen: boolean, actions: TakeActions): HTMLElement {
   const part = makeElement('div', 'take-part');
+  const aboutFace = faceSentence(view, view.faceProblem);
+  if (aboutFace !== null) {
+    part.append(makeElement('p', '', aboutFace));
+  }
   if (view.usesRecording) {
     part.append(makeStopButton(view, actions));
   }

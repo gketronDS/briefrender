@@ -1,5 +1,5 @@
-// From a job folder to its render manifest: reads deck.json and plan.json, loads the voice,
-// measures the pictures and compiles. `render` makes the video from it and the script editor's
+// From a job folder to its render manifest: reads deck.json and plan.json, loads the voice and the
+// speaker's camera files, measures the pictures and compiles. `render` makes the video from it and the script editor's
 // player shows it, so both always see the same frames. It writes nothing.
 import { createHash } from 'node:crypto';
 import { open, readFile } from 'node:fs/promises';
@@ -17,6 +17,7 @@ import { fileErrorCode } from '../../media-executor/src/brief-deck/safe-file.ts'
 import { findPictureProblem } from '../../media-executor/src/ffmpeg-export.ts';
 import { findJobPicture } from '../../media-executor/src/job-picture.ts';
 import { readPngSize } from '../../media-executor/src/slide-images.ts';
+import { loadPresenterTrack } from '../../media-executor/src/voice/presenter-file.ts';
 import { loadVoiceTrack } from '../../media-executor/src/voice/voice-file.ts';
 import type { VoiceEntry, VoiceTrack } from '../../media-executor/src/voice/voice-file.ts';
 import { firstProblem } from './input-problem.ts';
@@ -94,7 +95,10 @@ export interface VoiceNotes {
 }
 
 export type JobManifest =
-  | { status: 'ready'; manifest: RenderManifest; voice: VoiceNotes }
+  // `facelessSceneIds`: scenes with a camera file that is not shown, because their audio is not
+  // the sound recorded with it.
+  // `goneFaceSceneIds`: scenes with a camera file that the plan no longer has.
+  | { status: 'ready'; manifest: RenderManifest; voice: VoiceNotes; facelessSceneIds: string[]; goneFaceSceneIds: string[] }
   // deck.json or plan.json cannot be read.
   | { status: 'unreadable'; problem: string }
   // Only the voice stands in the way: with noVoice the job may still compile.
@@ -120,6 +124,13 @@ export async function readJobManifest(folder: string, options: Readonly<JobManif
   }
   const clips = voice.status === 'absent' ? undefined : voice.clips;
 
+  // Read also without a voice: the notes then name the scenes that lose their face. No face can
+  // be shown then, so the camera files are not needed.
+  const presenter = await loadPresenterTrack(folder, plan, { skipFiles: options.noVoice });
+  if (presenter.status === 'refused') {
+    return { status: 'refused', problems: presenter.problems };
+  }
+
   const pictures = await measurePictures(folder, deck, plan);
   if (pictures.outside.length > 0) {
     const problems = pictures.outside.map((path) => `The picture ${printableLine(path, LONG_TEXT)} leads outside the job folder; refusing to read it.`);
@@ -127,7 +138,15 @@ export async function readJobManifest(folder: string, options: Readonly<JobManif
   }
   const metrics = await loadCaptionFontMetrics();
   const { burnedCaptions, watermarkText } = options;
-  const compiled = compileManifest({ deck, plan, pictureSizes: pictures.sizes, metrics, options: { burnedCaptions, watermarkText }, clips });
+  const compiled = compileManifest({
+    deck,
+    plan,
+    pictureSizes: pictures.sizes,
+    metrics,
+    options: { burnedCaptions, watermarkText },
+    clips,
+    presenter: presenter.status === 'absent' ? undefined : presenter.choice,
+  });
   if (compiled.status === 'refused') {
     return { status: 'refused', problems: compiled.issues.map((issue) => issue.message) };
   }
@@ -143,7 +162,8 @@ export async function readJobManifest(folder: string, options: Readonly<JobManif
     problems: voiceProblems,
     maybeDamaged: voice.status === 'ready' ? voice.maybeDamaged : [],
   };
-  return { status: 'ready', manifest: compiled.manifest, voice: voiceNotes };
+  const goneFaceSceneIds = presenter.status === 'ready' ? presenter.goneSceneIds : [];
+  return { status: 'ready', manifest: compiled.manifest, voice: voiceNotes, facelessSceneIds: compiled.facelessSceneIds, goneFaceSceneIds };
 }
 
 // The exact text of manifest.json.
