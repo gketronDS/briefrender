@@ -41,6 +41,10 @@ function makePicture(sound: HTMLAudioElement, url: string): HTMLVideoElement {
   picture.setAttribute('aria-label', 'Your face, as the video shows it');
 
   function follow(): void {
+    if (picture.seeking) {
+      // A jump that begins anew each time never ends on a slow computer, and shows no picture.
+      return;
+    }
     if (Math.abs(picture.currentTime - sound.currentTime) > LARGEST_DRIFT_SECONDS) {
       picture.currentTime = sound.currentTime;
     }
@@ -55,6 +59,12 @@ function makePicture(sound: HTMLAudioElement, url: string): HTMLVideoElement {
   for (const name of ['seeking', 'timeupdate'] as const) {
     sound.addEventListener(name, follow);
   }
+  picture.addEventListener('seeked', () => {
+    // The sound may have jumped again meanwhile. While it plays, its next `timeupdate` sees to that.
+    if (sound.paused) {
+      follow();
+    }
+  });
   picture.addEventListener('error', () => (picture.hidden = true));
   picture.src = url;
   loadWhenSeen(picture);
