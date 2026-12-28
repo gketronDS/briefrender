@@ -42,7 +42,7 @@ test('a web page becomes source.json with its address', async (t) => {
   const page = site('<title>Plans</title><h1>Plans</h1><p>Two plans.</p><img src="a.png">', 'text/html');
   const { code, stdout } = await run(['https://example.com/plans', '--out', folder], { safeFetch: page, now: () => new Date('2026-01-02T03:04:05Z') });
   assert.equal(code, 0);
-  assert.equal(stdout, `Opening the link\nReading the page\nPlans: 1 passages\nNot read:\n  one picture or video was left out, because only text is read\nWrote ${join(folder, 'source.json')}\n`);
+  assert.equal(stdout, `Opening the link\nReading the page\nPlans: 1 passages\nNot read:\n  the whole document: one picture or video was left out, because only text is read\nWrote ${join(folder, 'source.json')}\n`);
   const reading = readSourceMaterial(new Uint8Array(await readFile(join(folder, 'source.json'))));
   assert.ok(reading.status === 'valid');
   assert.equal(reading.material.origin.url, 'https://example.com/plans');

@@ -184,6 +184,7 @@ async function writeMaterial(material: SourceMaterial, options: TakeInOptions): 
     title: material.title,
     kind: material.kind,
     partCount: material.passages.length,
-    leftOut: material.gaps.map((gap) => gap.reason),
+    // The place too: a repository can have the same gap in many folders.
+    leftOut: material.gaps.map((gap) => `${gap.place}: ${gap.reason}`),
   };
 }
