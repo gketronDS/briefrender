@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { decomposeFile } from '../decompose-file.ts';
 import { decomposePptx } from '../decompose-pptx.ts';
 import { assetRefFor, sha256Hex } from '../pptx/assets.ts';
 import { FIXTURE_DECK_NAMES, readFixtureDeck } from '../testing/fixture-decks.ts';
+import { codeCell, markdownCell, notebookBytes, PNG_BASE64, printed, shown } from '../testing/notebook.ts';
+import { pdfBytes } from '../testing/pdf.ts';
 import { withTempDir } from '../testing/temp-dir.ts';
 import { checkReadAnswer, OWN_DECK_BRAND } from './checked-read-result.ts';
 import { answerReadRequest } from './read-file-task.ts';
@@ -21,6 +24,27 @@ for (const name of FIXTURE_DECK_NAMES) {
     assert.equal(checked.status, 'read');
     await withTempDir(async (outputDir) => {
       const direct = await decomposePptx(bytes, FILENAME, { outputDir, renderSlideImages: false });
+      assert.deepEqual(checked.deck, direct.deck);
+    });
+  });
+}
+
+const OTHER_FILES: Record<string, Uint8Array> = {
+  'results.ipynb': notebookBytes([
+    markdownCell('# Sales\n\nSales grew in spring.'),
+    codeCell('plot(sales)', 1, [printed('42 shops'), shown({ 'image/png': PNG_BASE64 })]),
+    // The same picture again: it is sent once.
+    codeCell('plot(sales)', 2, [shown({ 'image/png': PNG_BASE64 })]),
+  ]),
+  'report.pdf': pdfBytes([{ texts: [{ text: 'Sales rose by 12% in May', x: 72, y: 700 }] }, {}]),
+};
+
+for (const [filename, bytes] of Object.entries(OTHER_FILES)) {
+  test(`${filename}: the answer passes its checks and holds the deck a direct read gives`, async () => {
+    const checked = checkReadAnswer(await askToRead(bytes, filename), { sha256: sha256Hex(bytes), filename });
+    assert.equal(checked.status, 'read', JSON.stringify(checked));
+    await withTempDir(async (outputDir) => {
+      const direct = await decomposeFile(bytes, filename, { outputDir, renderSlideImages: false });
       assert.deepEqual(checked.deck, direct.deck);
     });
   });

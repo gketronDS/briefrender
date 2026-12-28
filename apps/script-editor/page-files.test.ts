@@ -38,7 +38,7 @@ test('the fonts of the slides and of the captions are served', () => {
 });
 
 test('every style, script and font that the page and its styles name is served', async () => {
-  const html = String((await loadEditorHtml('token', '')).content);
+  const html = String((await loadEditorHtml('token', ''))(null).content);
   const styles = [...files].filter(([, file]) => file.contentType.startsWith('text/css')).map(([, file]) => String(file.content));
   const inPage = [...html.matchAll(/(?:href|src)="([^"]+)"/g)];
   const inStyles = styles.flatMap((style) => [...style.matchAll(/url\('([^']+)'\)/g)]);
@@ -50,9 +50,15 @@ test('every style, script and font that the page and its styles name is served',
 
 test('only the web app has a way to all projects and to a new video', async () => {
   for (const [prefix, linkCount] of [['', 0], ['/projects/1f2e', 2]] as const) {
-    const html = String((await loadEditorHtml('token', prefix)).content);
+    const html = String((await loadEditorHtml('token', prefix))(null).content);
     assert.equal(html.match(/<a [^>]*href="\/"/g)?.length ?? 0, linkCount);
     assert.equal(html.includes('href="/new"'), prefix !== '');
     assert.ok(!html.includes('{{'));
   }
+});
+
+test('a video that has a story has a way back to it, also in a narrow window', async () => {
+  const htmlWith = await loadEditorHtml('token', '/projects/1f2e');
+  assert.equal(String(htmlWith('/projects/1f2e/story').content).match(/href="\/projects\/1f2e\/story">Story</g)?.length, 2);
+  assert.ok(!String(htmlWith(null).content).includes('>Story<'));
 });

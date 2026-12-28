@@ -2,14 +2,13 @@
 // request, so it goes on when the tab is closed, and the page asks how far it is.
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { CliIo } from '../../cli/src/cli.ts';
-import { fileSystemError } from '../../cli/src/plan-files.ts';
-import { reportCrash, sendJson, sendRefusal } from '../../script-editor/server.ts';
+import { sendJson, sendRefusal } from '../../script-editor/server.ts';
 import { SOURCE_KINDS } from '../client/source-kinds.ts';
-import { MakingProblem, makeVideo } from './make-video.ts';
+import { readSource, writeWords } from './make-video.ts';
 import type { RunCommand, VideoSource } from './make-video.ts';
+import { createMaking } from './making.ts';
 import { findUploadProblem, readSourceFile, readWords } from './new-video-request.ts';
-import type { MakingView, NewVideoReply, NewVideoWords } from './new-video-types.ts';
-import { ProjectStoreProblem } from './project-store.ts';
+import type { NewVideoReply, NewVideoWords } from './new-video-types.ts';
 import type { Principal, ProjectStore } from './project-store.ts';
 import type { SampleBrief } from './sample-brief.ts';
 
@@ -35,53 +34,28 @@ const BUSY = 'Another video is being made. Wait until it is ready, then try agai
 const ENDING = 'The app is ending. Nothing was made.';
 
 export function createNewVideos({ store, principal, runCommand, sample, token, terminal }: NewVideosOptions): NewVideos {
-  let making: MakingView = { state: 'none' };
+  const making = createMaking(terminal);
   let currentWork: Promise<void> | null = null;
   // While a file arrives. Set before anything is awaited, so of two requests only one goes on.
   let isReceiving = false;
   let isEnding = false;
 
-  function messagesOf(error: unknown): string[] {
-    if (error instanceof MakingProblem) {
-      return error.messages;
-    }
-    if (error instanceof ProjectStoreProblem) {
-      return [error.message];
-    }
-    const code = fileSystemError(error)?.code;
-    if (code !== undefined) {
-      return [`The files of the video could not be written (${code}).`];
-    }
-    reportCrash(terminal, error);
-    return ['The app failed because of an error in this program; the terminal shows it.'];
-  }
-
-  // Never rejects: how it ended is in `making`.
+  // A brief is an approved story already, so it becomes a video at once. Everything else is read and
+  // kept as a draft: its story comes first, on a page of its own.
   async function make(words: NewVideoWords, source: VideoSource): Promise<void> {
-    const sourceName = words.fileName ?? SAMPLE_NAME;
-    let latest: MakingView & { state: 'running' } = { state: 'running', step: 'source', title: words.title, outcome: words.outcome, sourceName, noPictures: null };
-    making = latest;
-    const change = (changed: Partial<typeof latest>) => {
-      latest = { ...latest, ...changed };
-      making = latest;
-    };
-    const order = {
-      source,
-      outcome: words.outcome,
-      runCommand,
-      onStep: (step: typeof latest.step) => change({ step }),
-      onNoPictures: (noPictures: string) => change({ noPictures }),
-      isEnding: () => isEnding,
-    };
-    let sceneTitles: string[] = [];
-    try {
+    const isBrief = source.kind.id === 'brief';
+    const steps = isBrief ? (['source', 'scenes', 'words'] as const) : (['source'] as const);
+    await making.run({ title: words.title, sourceName: words.fileName ?? SAMPLE_NAME, steps }, async (progress) => {
+      const tools = { ...progress, runCommand, isEnding: () => isEnding };
+      let sceneTitles: string[] = [];
       const project = await store.create(principal, { title: words.title }, async (folder) => {
-        ({ sceneTitles } = await makeVideo(order, folder));
+        await readSource(tools, source, folder);
+        if (isBrief) {
+          ({ sceneTitles } = await writeWords(tools, folder));
+        }
       });
-      making = { ...latest, state: 'ready', title: project.title, projectId: project.id, sceneTitles };
-    } catch (error) {
-      making = { ...latest, state: 'failed', messages: messagesOf(error) };
-    }
+      return { title: project.title, projectId: project.id, made: isBrief ? 'video' : 'draft', sceneTitles };
+    });
   }
 
   function sampleSource(): VideoSource {
@@ -126,7 +100,7 @@ export function createNewVideos({ store, principal, runCommand, sample, token, t
   }
 
   function answerView(response: ServerResponse): void {
-    const reply: NewVideoReply = { ok: true, sample: { sourceName: SAMPLE_NAME, title: sample.title }, making };
+    const reply: NewVideoReply = { ok: true, sample: { sourceName: SAMPLE_NAME, title: sample.title }, making: making.view() };
     sendJson(response, 200, reply);
   }
 

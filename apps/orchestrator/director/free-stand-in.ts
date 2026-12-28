@@ -20,6 +20,8 @@ const OUTLINE_TEXT = 'Free stand-in plan, not written by a model: one scene per 
 const UNDRAWABLE_TEXT = 'text that captions cannot show';
 // At most this many sentences per scene, one per evidence span.
 const MAX_SENTENCES = 3;
+// A text with fewer words, and without a full stop, counts as a label.
+const MIN_SENTENCE_WORDS = 6;
 
 // A real unit tag as the outline prompt writes it. Deck text cannot fake one: its '<'
 // before a prompt tag name has become '&lt;' (neutralizePromptTags), and ids are limited
@@ -116,6 +118,16 @@ function wouldJoinDigits(word: string, missing: ReadonlySet<string>): boolean {
   return false;
 }
 
+// A text of several words is said as it stands, so a slide made from an approved story says what was
+// approved. A label such as "Region" is no sentence, and said alone its scene would be over at once.
+function sentenceFor(text: string): string {
+  if (/[.!?…]\s*$/u.test(text)) {
+    return text;
+  }
+  const isLabel = pythonSplitWhitespace(text).length < MIN_SENTENCE_WORDS;
+  return isLabel ? `The slide shows ${text}.` : `${text}.`;
+}
+
 // One sentence per evidence span, citing it, for the first three spans. It stops before a
 // sentence that would go over the word budget, but always keeps the first, so a scene with
 // evidence never ends up silent (assembly trims a long narration to the budget anyway). A scene
@@ -126,7 +138,7 @@ function narrationReply(prompt: string, metrics: FontMetrics): NarrationReply {
   const sentences: NarrationReply['sentences'] = [];
   let wordCount = 0;
   for (const span of evidence.slice(0, MAX_SENTENCES)) {
-    const text = `The slide shows ${drawableText(span.text, metrics)}.`;
+    const text = sentenceFor(drawableText(span.text, metrics));
     const sentenceWords = pythonSplitWhitespace(text).length;
     const isFirst = sentences.length === 0;
     if (!isFirst && wordCount + sentenceWords > wordBudget) {

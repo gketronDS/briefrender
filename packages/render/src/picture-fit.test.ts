@@ -30,3 +30,16 @@ test('slideBoxToFrame on a 16:9 picture returns the same numbers', () => {
   const chartsPaddedBox = { x: 0, y: 0.1, w: 0.8999999999999999, h: 0.88 };
   assert.deepStrictEqual(slideBoxToFrame(chartsPaddedBox, fitPictureRect(1920, 1080)), chartsPaddedBox);
 });
+
+test('fitPictureRect can keep a picture in the upper part of the frame', () => {
+  // 16:9 in the upper 80 %: as tall as that part, and centred.
+  const slideShaped = fitPictureRect(1920, 1080, 0.8);
+  assert.equal(slideShaped.y, 0);
+  assert.equal(slideShaped.h, 0.8);
+  assert.ok(Math.abs(slideShaped.w - 0.8) < 1e-12);
+  assert.ok(Math.abs(slideShaped.x - 0.1) < 1e-12);
+  // A wide one still takes the full width, in the middle of that part.
+  const wide = fitPictureRect(1920, 540, 0.8);
+  assert.deepStrictEqual({ x: wide.x, w: wide.w, h: wide.h }, { x: 0, w: 1, h: 0.5 });
+  assert.ok(Math.abs(wide.y - 0.15) < 1e-12);
+});

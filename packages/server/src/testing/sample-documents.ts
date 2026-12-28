@@ -31,3 +31,17 @@ export function nested(levels: number): unknown[] {
   }
   return value;
 }
+
+// A deck as it is made from a brief: a brand with a logo, and a slide with no picture.
+export function sampleBriefDeck(logo: LocalFile): Json {
+  const colors = { background: '#ffffff', text: '#111111', accent: '#0055ff', muted: '#888888' };
+  const logoReference = { sha256: logo.sha256, media_type: logo.mediaType, path: logo.path, url: null };
+  const heading = { id: 'e1', kind: 'text', role: 'heading', bbox: { x: 0, y: 0, w: 1, h: 1 }, content_hash: 'x', text: 'Hello', fact_ids: ['f1'] };
+  return {
+    id: 'deck-1',
+    source: { format: 'brief', facts: [{ id: 'f1', statement: 'Hello' }] },
+    units: [{ id: 'u1', index: 1, kind: 'slide', background: null, element_ids: ['e1'] }],
+    elements: { e1: heading },
+    brand: { name: 'Acme', colors, font_family: 'Inter', logo: logoReference },
+  };
+}

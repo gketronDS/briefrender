@@ -203,6 +203,15 @@ test('the free stand-in leaves out characters the caption font cannot draw, and 
   ]);
 });
 
+test('a whole sentence is said as it stands, and a label is put into one', async () => {
+  const sentences = await standInSentences(['Waste fell by 12%.', 'Unsold bread fell from 18% to 11% of the daily bake', 'Region']);
+  assert.deepStrictEqual(sentences.map((sentence) => sentence.text), [
+    'Waste fell by 12%.',
+    'Unsold bread fell from 18% to 11% of the daily bake.',
+    'The slide shows Region.',
+  ]);
+});
+
 test('a slide without evidence gets no narration', async () => {
   assert.deepStrictEqual(await standInSentences([]), []);
 });
