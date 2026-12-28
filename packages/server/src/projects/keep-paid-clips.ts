@@ -12,8 +12,8 @@ import type { LocalFile } from './deck-files.ts';
 import { choosePaidClips } from './paid-clip-files.ts';
 import { clipsToAdd, insertPaidClips, readNewestPaidClips } from './paid-clip-rows.ts';
 import type { PaidClipRow } from './paid-clip-rows.ts';
-import { uploadFiles } from './project-services.ts';
-import type { ProjectServices } from './project-services.ts';
+import { storeMissingFiles, uploadFiles, withStoredAgain } from './project-services.ts';
+import type { ProjectServices, WithStoredAgain } from './project-services.ts';
 import { projectNotFound } from './refusals.ts';
 import { normalizedId } from './version-ref.ts';
 
@@ -37,9 +37,9 @@ export interface ClipsToKeep {
 }
 
 // Makes no new version and no voice track, and can be repeated freely: a clip that is the newest
-// of its path already is not kept again. Throws an ObjectStoreError when a file cannot be stored;
-// nothing was saved then.
-export async function keepPaidClips(services: ProjectServices, principal: Principal, input: ClipsToKeep): Promise<MutationOutcome<KeptPaidClips>> {
+// of its path already is not kept again, but it is stored again when its stored file is missing.
+// Throws an ObjectStoreError when a file cannot be stored; this attempt saved nothing then.
+export async function keepPaidClips(services: ProjectServices, principal: Principal, input: ClipsToKeep): Promise<MutationOutcome<WithStoredAgain<KeptPaidClips>>> {
   const listedTwice = refuseListedTwice(input.files);
   if (listedTwice !== null) {
     return { status: 'refused', refusal: listedTwice };
@@ -58,16 +58,20 @@ export async function keepPaidClips(services: ProjectServices, principal: Princi
   };
   const before = await readBeforeSaving(services.database, request, (sql) => findPaidClips(sql, principal, projectId));
   if (before.status === 'settled') {
-    return before.outcome;
+    const storedAgain = before.outcome.status === 'committed' ? await storeMissingFiles(services, principal, clips) : [];
+    return withStoredAgain(before.outcome, storedAgain);
   }
   const newClips = clipsToAdd(clips, before.found);
+  // All files come before the transaction, so that nothing is called kept that is not there.
+  const keptBefore = clips.filter((clip) => !newClips.includes(clip));
+  const storedAgain = await storeMissingFiles(services, principal, keptBefore);
   // An id that the caller chose must leave a receipt, so that it cannot be used for something else.
   if (newClips.length === 0 && input.mutationId === undefined) {
-    return { status: 'committed', value: { projectId, added: 0, leftOut }, replayed: true };
+    return { status: 'committed', value: { projectId, added: 0, leftOut, storedAgain }, replayed: true };
   }
   const createdAt = services.clock.now();
   await uploadFiles(services, principal, newClips);
-  return runMutation(services.database, services.clock, {
+  const outcome = await runMutation(services.database, services.clock, {
     ...request,
     lockProjectId: projectId,
     work: async (sql) => {
@@ -78,6 +82,7 @@ export async function keepPaidClips(services: ProjectServices, principal: Princi
       return { status: 'done', projectId, value: { projectId, added: added.length, leftOut } };
     },
   });
+  return withStoredAgain(outcome, storedAgain);
 }
 
 async function findPaidClips(sql: SqlRunner, principal: Principal, projectId: string): Promise<ReadResult<PaidClipRow[]>> {

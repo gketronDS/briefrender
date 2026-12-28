@@ -6,6 +6,8 @@ import { test } from 'node:test';
 import { LOCAL_PRINCIPAL, ObjectStoreError } from '../../../packages/server/src/ports.ts';
 import { findVoiceTracks } from '../../../packages/server/src/projects/find-voice-tracks.ts';
 import type { ProjectServices } from '../../../packages/server/src/projects/project-services.ts';
+import { writeLocalFile } from '../../../packages/server/src/testing/sample-project.ts';
+import { voiceEntry, voiceJsonText } from '../../../packages/server/src/testing/sample-voice.ts';
 import { readProjectLink, writeProjectLink } from '../src/project-link.ts';
 import type { ProjectLink } from '../src/project-link.ts';
 import { keepVoice } from '../src/project-voice.ts';
@@ -113,4 +115,20 @@ test('sound that is missing from the objects folder is stored again', async () =
   const paths = ['voice/elevenlabs/s1-Ann.json', 'voice/elevenlabs/s1-Ann.mp3'];
   assert.deepEqual(clips, { status: 'kept', added: 0, storedAgain: paths });
   assert.deepEqual(track.status === 'unchanged' && track.storedAgain, []);
+});
+
+test('a voice that was recorded before a newer one is sent again, and its missing sound is stored again', async () => {
+  const fromBefore = await readFile(join(job.folder, 'project.json'), 'utf8');
+  // A recording of the person, so that it is not stored again as a paid clip.
+  const own = await writeLocalFile(job.folder, 'voice/s1.mp3', 'ID3 own', 'audio/mpeg');
+  const ownVoice = voiceJsonText([voiceEntry('s1', own)]);
+  await writeFile(join(job.folder, 'voice.json'), ownVoice);
+  await keep();
+  await changeVoice(job.folder, 'Bob');
+  await keep();
+  await writeFile(join(job.folder, 'voice.json'), ownVoice);
+  await writeFile(join(job.folder, 'project.json'), fromBefore);
+  await rm(join(job.scratch, 'store'), { recursive: true });
+  const { track } = await keep();
+  assert.deepEqual(track, { status: 'kept', number: 1, storedAgain: ['voice/s1.mp3'], linkProblem: null });
 });

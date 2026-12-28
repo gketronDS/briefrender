@@ -21,7 +21,7 @@ function printed(changes: Partial<KeptVoice>, recoveredTrack: number | null = nu
 
 test('an unchanged voice says nothing; a kept one gives its track', () => {
   assert.deepEqual(printed({}), { isKept: true, stdout: '', stderr: '' });
-  const kept = printed({ clips: { status: 'kept', added: 2, storedAgain: [] }, track: { status: 'kept', number: 3, linkProblem: null }, withoutTimes: ['voice/a.json'] });
+  const kept = printed({ clips: { status: 'kept', added: 2, storedAgain: [] }, track: { status: 'kept', number: 3, storedAgain: [], linkProblem: null }, withoutTimes: ['voice/a.json'] });
   assert.deepEqual(kept, {
     isKept: true,
     stdout: 'Paid voice clips, now kept with the project: 2 files.\nThe voice is kept with the project as track 3.\n'

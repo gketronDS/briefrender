@@ -34,7 +34,8 @@ test('a voice is found by the id that was noted before it was sent, and only as 
   assert.deepEqual(await settleVoiceTrack(sample.services, LOCAL_PRINCIPAL, noted), { status: 'not_saved' });
   const recorded = await recordVoiceTrack(sample.services, LOCAL_PRINCIPAL, input);
   assert.ok(recorded.status === 'committed');
-  assert.deepEqual(await settleVoiceTrack(sample.services, LOCAL_PRINCIPAL, noted), { status: 'saved', track: recorded.value });
+  const { number, id } = recorded.value;
+  assert.deepEqual(await settleVoiceTrack(sample.services, LOCAL_PRINCIPAL, noted), { status: 'saved', track: { number, id } });
   assert.deepEqual(await settleSave(sample.services, LOCAL_PRINCIPAL, noted), { status: 'not_saved' });
   // The id does not depend on how the caller writes the ids it is made from.
   const inCapitals = { ...input, projectId: input.projectId.toUpperCase(), versionId: input.versionId.toUpperCase() };

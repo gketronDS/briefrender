@@ -22,7 +22,7 @@ import type { VoiceState } from './voice-state.ts';
 export type KeptClips = { status: 'kept'; added: number; storedAgain: string[] } | Refused | NotKnown;
 
 export type KeptTrack =
-  | { status: 'kept'; number: number; linkProblem: string | null }
+  | { status: 'kept'; number: number; storedAgain: string[]; linkProblem: string | null }
   // There was nothing to save; `state` says why.
   | { status: 'unchanged'; state: VoiceState; storedAgain: string[]; linkProblem: string | null }
   | Refused
@@ -60,7 +60,8 @@ async function keepClips(services: ProjectServices, principal: Principal, { link
   if (outcome.status !== 'committed') {
     return outcome;
   }
-  return { status: 'kept', added: outcome.value.added, storedAgain: await storeMissingFiles(services, principal, clips) };
+  const { added, storedAgain } = outcome.value;
+  return { status: 'kept', added, storedAgain };
 }
 
 async function keepTrack(services: ProjectServices, principal: Principal, input: VoiceToKeep): Promise<KeptTrack> {
@@ -99,8 +100,8 @@ async function sendTrack(
   }
   const outcome = await returningRefusals(async () => reportOutcome(await recordVoiceTrack(services, principal, request)));
   if (outcome.status === 'committed') {
-    const { id, number } = outcome.value;
-    return { status: 'kept', number, linkProblem: await tryToLink(folder, { ...link, voiceTrackId: id }) };
+    const { id, number, storedAgain } = outcome.value;
+    return { status: 'kept', number, storedAgain, linkProblem: await tryToLink(folder, { ...link, voiceTrackId: id }) };
   }
   if (outcome.status === 'refused') {
     // Nothing was saved, so there is nothing to find out.

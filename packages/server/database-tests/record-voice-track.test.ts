@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { rm } from 'node:fs/promises';
+import { join } from 'node:path';
 import { after, before, beforeEach, test } from 'node:test';
 import type { MutationOutcome } from '../src/db/run-mutation.ts';
 import { LOCAL_PRINCIPAL } from '../src/ports.ts';
@@ -48,7 +50,8 @@ function record(prepared: PreparedVoice, replaces: string | null, changes: { fro
 
 function saved(outcome: MutationOutcome<VoiceTrackRef>): VoiceTrackRef {
   assert.ok(outcome.status === 'committed' && !outcome.replayed, JSON.stringify(outcome));
-  return outcome.value;
+  const { number, id } = outcome.value;
+  return { number, id };
 }
 
 const refusalCode = (outcome: MutationOutcome<unknown>) => (outcome.status === 'refused' ? outcome.refusal.code : outcome.status);
@@ -58,10 +61,21 @@ test('the same request twice records one track, also after a newer one', async (
   const first = saved(await record(ann, null));
   assert.equal(first.number, 1);
   const before = await rows();
-  assert.deepEqual(await record(ann, null), { status: 'committed', value: first, replayed: true });
+  assert.deepEqual(await record(ann, null), { status: 'committed', value: { ...first, storedAgain: [] }, replayed: true });
   assert.deepEqual(await rows(), before);
   assert.equal(saved(await record(bob, first.id)).number, 2);
-  assert.deepEqual(await record(ann, null), { status: 'committed', value: first, replayed: true });
+  assert.deepEqual(await record(ann, null), { status: 'committed', value: { ...first, storedAgain: [] }, replayed: true });
+});
+
+test('a repeated request stores the sound again whose stored file is missing', async () => {
+  await record(ann, null);
+  const [sound] = ann.files;
+  const object = storedObject(LOCAL_PRINCIPAL, sound);
+  await rm(join(sample.folder, 'store', object.key));
+  const repeated = await record(ann, null);
+  assert.ok(repeated.status === 'committed' && repeated.replayed);
+  assert.deepEqual(repeated.value.storedAgain, [sound.path]);
+  assert.ok(await sample.services.objects.has(object));
 });
 
 test('word times that changed under the same voice.json are another request', async () => {

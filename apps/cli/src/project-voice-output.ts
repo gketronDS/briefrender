@@ -20,7 +20,7 @@ export function hadVoiceToSave({ clips, track }: KeptVoice): boolean {
 
 export function voiceStoredAgain({ clips, track }: KeptVoice): string[] {
   const clipPaths = clips.status === 'kept' ? clips.storedAgain : [];
-  return track.status === 'unchanged' ? [...clipPaths, ...track.storedAgain] : clipPaths;
+  return track.status === 'unchanged' || track.status === 'kept' ? [...clipPaths, ...track.storedAgain] : clipPaths;
 }
 
 // Gives whether the voice and every paid clip are kept.

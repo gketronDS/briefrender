@@ -2,6 +2,7 @@
 // database: copying files into the object store.
 import { quoted } from '../../../contracts/src/printable-text.ts';
 import type { Database } from '../db/database.ts';
+import type { MutationOutcome } from '../db/run-mutation.ts';
 import { ObjectStoreError, objectKey } from '../ports.ts';
 import type { Clock, IdSource, ObjectStore, Principal, StoredObject } from '../ports.ts';
 import type { LocalFile } from './deck-files.ts';
@@ -26,6 +27,14 @@ export async function uploadFiles(services: ProjectServices, principal: Principa
   for (const file of files) {
     await services.objects.putFile(storedObject(principal, file), file.sourcePath);
   }
+}
+
+// `storedAgain` names files that were kept before and had gone missing from the store. It tells
+// about this attempt, so no receipt holds it.
+export type WithStoredAgain<Value> = Value & { storedAgain: string[] };
+
+export function withStoredAgain<Value>(outcome: MutationOutcome<Value>, storedAgain: string[]): MutationOutcome<WithStoredAgain<Value>> {
+  return outcome.status === 'committed' ? { ...outcome, value: { ...outcome.value, storedAgain } } : outcome;
 }
 
 // Copies the files that are missing from the store into it, and gives their paths. Throws an

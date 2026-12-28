@@ -5,8 +5,8 @@ import { mutationIdFor, requestSha256, runMutation, settleReceipt } from '../db/
 import type { MutationOutcome, RequestIdentity } from '../db/run-mutation.ts';
 import type { Principal } from '../ports.ts';
 import type { PreparedVoice } from './prepare-voice.ts';
-import { uploadFiles } from './project-services.ts';
-import type { ProjectServices } from './project-services.ts';
+import { storeMissingFiles, uploadFiles, withStoredAgain } from './project-services.ts';
+import type { ProjectServices, WithStoredAgain } from './project-services.ts';
 import type { ProjectRefusal } from './refusals.ts';
 import { normalizedId } from './version-ref.ts';
 import { findVoicePlace, insertVoiceTrack } from './voice-rows.ts';
@@ -41,22 +41,24 @@ function normalizedPlace({ projectId, versionId, replaces }: VoicePlace): VoiceP
   return { projectId: normalizedId(projectId), versionId: normalizedId(versionId), replaces: replaces === null ? null : normalizedId(replaces) };
 }
 
-// Makes no new version, so nobody's open edit becomes stale. Throws an ObjectStoreError when a
-// file cannot be stored; nothing was saved then.
-export async function recordVoiceTrack(services: ProjectServices, principal: Principal, input: VoiceToRecord): Promise<MutationOutcome<VoiceTrackRef>> {
+// Makes no new version, so nobody's open edit becomes stale. A repeated request saves nothing, but
+// stores its files again when they are missing. Throws an ObjectStoreError when a file cannot be
+// stored; this attempt saved nothing then.
+export async function recordVoiceTrack(services: ProjectServices, principal: Principal, input: VoiceToRecord): Promise<MutationOutcome<WithStoredAgain<VoiceTrackRef>>> {
   const { prepared } = input;
   const place = normalizedPlace(input);
   const { projectId } = place;
   const request = voiceRequest(principal, input);
   const before = await readBeforeSaving(services.database, request, (sql) => findVoicePlace(sql, principal, place));
   if (before.status === 'settled') {
-    return before.outcome;
+    const storedAgain = before.outcome.status === 'committed' ? await storeMissingFiles(services, principal, prepared.files) : [];
+    return withStoredAgain(before.outcome, storedAgain);
   }
   // Made here and not in `work`, which may run more than once.
   const id = services.ids.newId();
   const createdAt = services.clock.now();
   await uploadFiles(services, principal, prepared.files);
-  return runMutation(services.database, services.clock, {
+  const outcome = await runMutation(services.database, services.clock, {
     ...request,
     lockProjectId: projectId,
     work: async (sql) => {
@@ -69,6 +71,8 @@ export async function recordVoiceTrack(services: ProjectServices, principal: Pri
       return { status: 'done', projectId, value: { number, id } };
     },
   });
+  // Every file was stored just now, whether it was missing or not.
+  return withStoredAgain(outcome, []);
 }
 
 export type SettledVoice =
