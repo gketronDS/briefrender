@@ -16,6 +16,8 @@ export interface Workbench {
   // The player shows this scene of this video now. Both are null when there is no video.
   showPlace(manifest: RenderManifest | null, sceneId: string | null): void;
   openVoice(): void;
+  // As a press on the card of this scene. False when the plan has no such scene.
+  select(sceneId: string): boolean;
 }
 
 export function makeWorkbench(sceneList: SceneList, goToScene: (sceneId: string) => void): Workbench {
@@ -25,15 +27,17 @@ export function makeWorkbench(sceneList: SceneList, goToScene: (sceneId: string)
     selection.hold(isOpen);
     refresh();
   });
-  const strip = makeSceneStrip((sceneId) => {
-    selection.press(sceneId);
-    goToScene(sceneId);
-    refresh();
-  });
+  const strip = makeSceneStrip(pressScene);
   let view: ScriptView | null = null;
   let manifest: RenderManifest | null = null;
   // The captions are built again only for another scene or another video.
   let shownCaptions: { manifest: RenderManifest | null; sceneId: string } | null = null;
+
+  function pressScene(sceneId: string): void {
+    selection.press(sceneId);
+    goToScene(sceneId);
+    refresh();
+  }
 
   function showCaptions(sceneId: string): void {
     if (shownCaptions?.manifest !== manifest || shownCaptions.sceneId !== sceneId) {
@@ -75,5 +79,12 @@ export function makeWorkbench(sceneList: SceneList, goToScene: (sceneId: string)
       refresh();
     },
     openVoice: () => inspector.open('voice'),
+    select: (sceneId) => {
+      const isInPlan = view?.scenes.some((scene) => scene.id === sceneId) ?? false;
+      if (isInPlan) {
+        pressScene(sceneId);
+      }
+      return isInPlan;
+    },
   };
 }
