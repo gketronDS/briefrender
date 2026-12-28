@@ -42,7 +42,8 @@ function onInterrupt(listener: (signal: InterruptSignal) => void): () => void {
 // command reads ANTHROPIC_API_KEY and its tracing variables from `env` (the story command and the
 // app's story page do too), the plan and tracking
 // commands find the user's configuration folder in it (tracking-choice.ts), the voice and script
-// commands use ELEVENLABS_API_KEY alone, and the collect command reads GITHUB_TOKEN or GH_TOKEN.
+// commands use ELEVENLABS_API_KEY alone, and the collect and read commands
+// read GITHUB_TOKEN or GH_TOKEN.
 const io = { stdout: process.stdout, stderr: process.stderr };
 const planEnvironment: PlanEnvironment = { env: process.env, fetch: globalThis.fetch, onInterrupt };
 const exitCode = await runCli(process.argv.slice(2), io, planEnvironment);

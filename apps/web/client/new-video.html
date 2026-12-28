@@ -29,19 +29,26 @@
   <main>
     <section id="start" hidden>
       <h1 tabindex="-1">What would you like to explain?</h1>
-      <p class="intro">Start with your material. You can change every word of the narration before anyone sees the video.</p>
+      <p class="intro">Paste a link or drop a file. You can change every word of the narration before anyone sees the video.</p>
       <div id="drop-place" class="card">
-        <h2>Turn your slides into a video.</h2>
-        <p id="kinds" class="quiet"></p>
         <p id="start-problem" class="problem" role="alert" hidden></p>
+        <form id="link-form" class="field">
+          <label for="link">A link to a public page, a GitHub repository, or a file or folder in one</label>
+          <div class="with-button">
+            <input id="link" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://">
+            <button id="use-link" type="submit" class="button primary">Use this link</button>
+          </div>
+        </form>
+        <h2>Or a file</h2>
+        <p id="kinds" class="quiet"></p>
         <input id="file" type="file" aria-label="The file to make a video from" hidden>
         <div class="actions">
-          <button id="choose-file" type="button" class="button primary">Choose a file</button>
+          <button id="choose-file" type="button" class="button">Choose a file</button>
           <button id="use-sample" type="button" class="button">Try the sample</button>
         </div>
-        <p class="hint">Or drop the file here. The sample is a week of pull requests of an invented team.</p>
+        <p class="hint">You can also drop the file here. The sample is a week of pull requests of an invented team.</p>
       </div>
-      <p class="hint">Reading it costs nothing and sends nothing. Nothing is sent or paid later without your approval.</p>
+      <p class="hint">Reading costs nothing. This computer opens the link itself, and a file does not leave it. Nothing is sent to a model or paid later without your approval.</p>
     </section>
 
     <section id="name" hidden>
@@ -70,6 +77,16 @@
       <div class="card">
         <ol id="making-steps" class="steps"></ol>
         <div id="making-result" class="result" role="status"></div>
+      </div>
+    </section>
+
+    <section id="choose" hidden>
+      <h1 tabindex="-1">Which notebook?</h1>
+      <p class="intro">That folder holds notebooks. Choose the one to make a video from, or use the whole folder.</p>
+      <div class="card">
+        <ul id="notebooks" class="notebooks"></ul>
+        <p id="more-notebooks" class="hint" hidden>There may be more in the folder than GitHub lists. For one that is missing, use its own link.</p>
+        <div class="actions"><div id="whole-folder"></div><button id="choose-other" type="button" class="button">Change source</button></div>
       </div>
     </section>
   </main>

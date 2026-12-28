@@ -33,6 +33,14 @@ Use Node 22.18+ and run `npm ci`. Extract `preview.json` from [preview run 46117
 
 Run `npm run demo:scene -- /path/to/preview.json /path/to/results.json` and open <http://localhost:4173/scene#batch-replay>. Choose the proposal, the evidence request or the deliberate mismatch. Expand the details to inspect the stored request and trial IDs. Replay uses the downloaded replies and needs no API key.
 
+## Start from a link or a file
+
+```
+npm run cli -- take <link or file> --out <new folder> [--whole-folder]
+```
+
+This reads a public web page, a file on GitHub, or a Word, Markdown, text, PDF, PowerPoint or notebook file into a new folder, without AI and at no cost. [Start from a link or a file](docs/links-and-files.md) says what it accepts and how it opens a link safely.
+
 ## Start from a brief (no deck needed)
 
 ```
@@ -40,6 +48,14 @@ npm run cli -- brief <brief.json> --out <folder> [--brand <brand.json>]
 ```
 
 If you have no deck, write a brief instead: a JSON file of facts, each with its source, and the slides that use them. This command turns it into a job folder that `plan` and `render` read, in the place of `decompose`. No `.pptx` is made at any point: the slides are drawn when the video is rendered, and the narration can cite the facts. It needs no key and no network. See [From a brief to a video](docs/brief-to-deck.md).
+
+## Gather what explains a repository (optional)
+
+```
+npm run cli -- read github <owner>/<repo> --out <folder> [--ref <branch, tag or commit>] [--path <folder in the repository>]
+```
+
+This copies the passages that say what a project does, for whom, what its main parts are and how it is used into `source.json`, each with its file, commit and lines. It also says what it could not find. It only reads from GitHub, uses no model and never runs anything it reads. See [Reading a repository](docs/reading-a-repository.md).
 
 ## Turn a source into a short story (optional)
 
@@ -263,7 +279,7 @@ This prints the address of a page on your own computer. The page shows each scen
 npm run cli -- app [<videos folder>] [--port <n>]
 ```
 
-This prints the address of a page on your own computer, by default `http://127.0.0.1:4181/`. It lists the videos in the folder, by default `briefrender-videos` in your home folder, opens each one in the script editor, and makes new ones: from a brief at once, and from a PowerPoint with a story that you approve first. See [the web app](docs/web-app.md).
+This prints the address of a page on your own computer, by default `http://127.0.0.1:4181/`. It lists the videos in the folder, by default `briefrender-videos` in your home folder, opens each one in the script editor, and makes new ones: from a brief at once, and from a link, a PowerPoint, PDF, Word, notebook, text or web page file with a story that you approve first. See [the web app](docs/web-app.md).
 
 ## Try new versions on your Mac (optional)
 
