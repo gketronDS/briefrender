@@ -281,6 +281,41 @@ for (const ending of ['done', 'failed', 'interrupted']) {
   });
 }
 
+test("a story's requests are all under its root, also at the same time and after the root has ended", async () => {
+  const exporter = new MemoryTraceExporter();
+  const story = (await start(exporter)).traceStory();
+  const release: (() => void)[] = [];
+  const slowGateway: ModelGateway = {
+    ...createFreeStandInGateway(),
+    async sendText() {
+      await new Promise<void>((resolve) => release.push(resolve));
+      throw new GatewayError('provider_error', 'Secret message');
+    },
+  };
+  const gateway = story.traceGateway(slowGateway);
+  const send = (label: string) => gateway.sendText({ stage: 'story.select', label, model: 'claude-haiku-5-5', maxTokens: 10, prompt: 'x' }).catch(() => {});
+  const together = [send('part 1'), send('part 2')];
+  // The later one ends first.
+  release[1]!();
+  await together[1];
+  story.finish({ status: 'failed', code: 'stopped' });
+  const afterwards = send('part 3');
+  release.forEach((end) => end());
+  await Promise.all([...together, afterwards]);
+  assert.equal(await flushTracing(), null);
+
+  const spans = exporter.getFinishedSpans();
+  const root = spanNamed(spans, 'briefrender.story');
+  assert.equal(spans.length, 4);
+  for (const span of spans.filter((other) => other !== root)) {
+    assert.equal(span.parentSpanContext?.spanId, root.spanContext().spanId);
+    assert.equal(span.spanContext().traceId, root.spanContext().traceId);
+    assert.equal(span.attributes['langfuse.internal.is_app_root'], undefined);
+  }
+  assert.equal(root.attributes['langfuse.internal.is_app_root'], true);
+  assert.ok(!everythingIn(spans).includes('Secret'));
+});
+
 const EXPERIMENT_ATTEMPT = {
   experiment_id: RUN_FACTS.sessionId,
   variant: 'candidate',
