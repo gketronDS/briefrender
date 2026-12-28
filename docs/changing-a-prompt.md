@@ -1,6 +1,6 @@
 # Changing a prompt
 
-The plan step asks the model four things. Each prompt has an id, a version and its words, together in one file in `apps/orchestrator/director/`:
+The plan step asks the model four things, and the story step three. Each prompt has an id, a version and its words, together in one file. The files of `plan` are in `apps/orchestrator/director/`, and that of `story` is in `apps/orchestrator/story/`:
 
 | Prompt | File | Asks for |
 |---|---|---|
@@ -8,8 +8,11 @@ The plan step asks the model four things. Each prompt has an id, a version and i
 | `annotate.table_summary` | `annotate.ts` | one sentence about a table |
 | `plan.outline` | `outline.ts` | the story of the video and its scenes |
 | `plan.narration` | `narrate.ts` | the words of one scene, and a retry text for when it cites evidence that does not exist |
+| `story.select` | `story-prompts.ts` | the passages of a long source that matter |
+| `story.propose` | `story-prompts.ts` | the title and points of a story, and a retry text that lists the problems |
+| `story.check` | `story-prompts.ts` | whether the quotes support each claim |
 
-`released-prompts.ts`, in the same folder, records every version with a SHA-256 of its words. A test fails when the words and the version do not match that record.
+`apps/orchestrator/director/released-prompts.ts` records every version with a SHA-256 of its words. A test fails when the words and the version do not match that record.
 
 ## Steps
 
@@ -36,8 +39,8 @@ A `{field}` in a template is where the code puts the deck's text, the evidence o
 
 **Free.** None of these asks a model:
 
-- `git diff main -- apps/orchestrator/director` shows the change in the words.
-- `npm run cli -- plan <folder> --preview` shows what a run would cost now. Run it before and after the change. Its digest changes with the words, so an approval given for the old words does not cover the new ones.
+- `git diff main -- apps/orchestrator` shows the change in the words.
+- `npm run cli -- plan <folder> --preview` shows what a run would cost now (`story` has a `--preview` too). Run it before and after the change. Its digest changes with the words, so an approval given for the old words does not cover the new ones.
 
 The free stand-in (`--stand-in`) does not follow the prompt's instructions, so its plan tells you nothing about the new words.
 
