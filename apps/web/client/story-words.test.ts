@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { StoryFiles, StoryPage, StoryRunView, StoryView } from '../server/story-types.ts';
-import { endedLine, headingFor, partsToShow, readingLine, runningWords, storyIntro } from './story-words.ts';
+import { canHaveNewWords, endedLine, headingFor, partsToShow, readingLine, runningWords, spokenWordsLine, storyIntro } from './story-words.ts';
 
 const THIS_TAB = { hasPrice: false, wantsNewStory: false };
 
@@ -13,14 +13,14 @@ function makeStory(isApproved: boolean): StoryView {
 }
 
 function makePage(files: Partial<StoryFiles> | null, more: Partial<StoryPage> = {}): StoryPage {
-  const all: StoryFiles = { sourceName: 'a.pptx', sourceProblem: null, story: null, storyProblem: null, video: 'none', canKeepSlides: true, slideWord: 'slides', slidesHavePictures: true, hasVoice: false };
+  const all: StoryFiles = { sourceName: 'a.pptx', sourceProblem: null, story: null, storyProblem: null, video: 'none', canKeepSlides: true, slideWord: 'slides', slidesHavePictures: true, hasVoice: false, words: null };
   return { title: 'A', files: files === null ? null : { ...all, ...files }, run: { state: 'none' }, making: { state: 'none' }, turn: 0, noPaidReason: null, ...more };
 }
 
-const RUNNING: StoryRunView = { state: 'running', isPaid: true, isStopping: false, seconds: 65 };
+const RUNNING: StoryRunView = { state: 'running', what: 'story', isPaid: true, isStopping: false, seconds: 65 };
 
-function ended(result: 'proposed' | 'stopped' | 'failed', cost: { known: string; atMost: string } | 'unknown' | null, isPaid = true): StoryRunView {
-  return { state: 'ended', isPaid, result, messages: [], cost };
+function ended(result: 'written' | 'stopped' | 'failed', cost: { known: string; atMost: string } | 'unknown' | null, isPaid = true): StoryRunView {
+  return { state: 'ended', what: 'story', isPaid, result, messages: [], cost };
 }
 
 test('the page shows where the project stands', () => {
@@ -65,18 +65,18 @@ test('the heading never says that a video is there before it is', () => {
 
 test('how a run ended says what it cost, and what is not known', () => {
   assert.equal(endedLine({ state: 'none' }), null);
-  assert.equal(endedLine(ended('proposed', null, false)), null);
-  assert.equal(endedLine(ended('proposed', { known: '$0.04', atMost: '$0.04' })), 'This story cost $0.04.');
-  assert.equal(endedLine(ended('proposed', { known: '$0.04', atMost: '$0.10' })), 'This story cost $0.04, and may have cost up to $0.10.');
+  assert.equal(endedLine(ended('written', null, false)), null);
+  assert.equal(endedLine(ended('written', { known: '$0.04', atMost: '$0.04' })), 'This story cost $0.04.');
+  assert.equal(endedLine(ended('written', { known: '$0.04', atMost: '$0.10' })), 'This story cost $0.04, and may have cost up to $0.10.');
   assert.equal(endedLine(ended('stopped', { known: '$0.00', atMost: '$0.10' })), 'It may have cost up to $0.10.');
   assert.equal(endedLine(ended('stopped', null)), 'Nothing was sent, so it cost nothing.');
   assert.match(endedLine(ended('failed', 'unknown')) ?? '', /not known/);
 });
 
 test('a running story says what is going on and for how long', () => {
-  assert.equal(runningWords({ state: 'running', isPaid: true, isStopping: false, seconds: 65 }).time, 'Running for 1:05');
-  assert.equal(runningWords({ state: 'running', isPaid: true, isStopping: true, seconds: 65 }).time, 'Stopping…');
-  assert.match(runningWords({ state: 'running', isPaid: false, isStopping: false, seconds: 0 }).what, /copied/);
+  assert.equal(runningWords({ state: 'running', what: 'story', isPaid: true, isStopping: false, seconds: 65 }).time, 'Running for 1:05');
+  assert.equal(runningWords({ state: 'running', what: 'story', isPaid: true, isStopping: true, seconds: 65 }).time, 'Stopping…');
+  assert.match(runningWords({ state: 'running', what: 'story', isPaid: false, isStopping: false, seconds: 0 }).what, /copied/);
 });
 
 test('what of a long source is read is said, and nothing when all of it is', () => {
@@ -84,4 +84,16 @@ test('what of a long source is read is said, and nothing when all of it is', () 
   assert.match(readingLine({ passages: 90, passagesRead: null }) ?? '', /too long/);
   assert.match(readingLine({ passages: 90, passagesRead: 30 }) ?? '', /30 of its 90/);
   assert.equal(storyIntro(makeStory(false)), 'For a client. Afterwards they can: Decide.');
+});
+
+test('the spoken words are offered beside every video, and only there', () => {
+  const copied = { areCopied: true, areChanged: false, viewer: { audience: 'client', outcome: 'Decide' } } as const;
+  assert.deepEqual(partsToShow(makePage({ story: makeStory(true), video: 'of this story', words: copied }), THIS_TAB), ['making', 'words', 'story']);
+  assert.deepEqual(partsToShow(makePage({ video: 'other', words: copied }), THIS_TAB), ['words', 'question']);
+  assert.match(spokenWordsLine(copied), /repeat your slides.*for a client/);
+  assert.deepEqual([true, false].map((areChanged) => canHaveNewWords({ areCopied: false, areChanged, viewer: null })), [true, false]);
+  assert.match(spokenWordsLine({ areCopied: false, areChanged: true, viewer: null }), /^A model wrote them, and you have changed/);
+  const run = { state: 'running', what: 'words', isPaid: true, isStopping: false, seconds: 1 } as const;
+  assert.match(headingFor(makePage(null, { run }), ['running']).heading, /spoken words/);
+  assert.equal(endedLine({ state: 'ended', what: 'words', isPaid: true, result: 'written', messages: [], cost: { known: '$0.05', atMost: '$0.05' } }), 'These words cost $0.05.');
 });
