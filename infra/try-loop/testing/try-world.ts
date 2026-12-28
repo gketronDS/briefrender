@@ -155,7 +155,7 @@ export class World {
     this.port = await freePort();
     await run('git', ['init', '--quiet', '--bare', this.github]);
     await run('git', ['init', '--quiet', '-b', 'main', this.author]);
-    await this.commit('start', { '.gitignore': 'node_modules/\n/trying/\nignored.txt\n', 'notes.txt': 'as committed\n', 'package-lock.json': '{"lock":1}\n', 'apps/cli/src/main.ts': pageCode('v1') });
+    await this.commit('start', { '.gitignore': 'node_modules/\n/trying/\nignored.txt\n', 'notes.txt': 'as committed\n', 'package-lock.json': '{"lock":1}\n', 'packages/server/migrations/0001_first.sql': 'SELECT 1;', 'apps/cli/src/main.ts': pageCode('v1') });
     await git(this.author, 'push', '--quiet', this.github, 'main', `main:${BRANCH}`);
     await run('git', ['clone', '--quiet', '-b', 'main', this.github, this.checkout]);
     // The user is in the middle of something in their own checkout.

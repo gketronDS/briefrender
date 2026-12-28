@@ -4,7 +4,7 @@
 // The user's saved projects are in this database, and it refuses every version whose migrations
 // differ from those it was given. So only migrations that are in main are applied: one that is
 // still changed in review would lock the user out of the projects.
-import { stat } from 'node:fs/promises';
+import { readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { printableLine } from '../../packages/contracts/src/printable-text.ts';
 import { pageEnvironment } from '../try-loop/environment.ts';
@@ -25,9 +25,11 @@ export interface DatabaseSettings {
 // A version without this file saves no projects.
 const PROJECT_COMMAND = 'apps/cli/src/project-command.ts';
 const MIGRATE = ['--disable-warning=ExperimentalWarning', 'apps/cli/src/main.ts', 'project', 'migrate'];
-const MIGRATIONS = 'packages/server/migrations/';
+const MIGRATIONS = 'packages/server/migrations';
 // PostgreSQL's "the database system is starting up". It says so for a while after a hard stop.
 const STARTING_UP = '57P03';
+// Each try waits longer than the one before, so this is two to three minutes.
+const QUIET_TRIES = 3;
 const MAX_SHOWN_LINES = 5;
 
 export class DatabaseTables {
@@ -54,7 +56,7 @@ export class DatabaseTables {
     if (this.isDone || !this.retry.isDue() || !(await answers(service, stop))) {
       return;
     }
-    if (!(await hasOnlyMergedMigrations(folder, commit))) {
+    if (!(await hasOnlyMergedMigrations(folder))) {
       this.report(UNMERGED, say);
       return;
     }
@@ -67,7 +69,7 @@ export class DatabaseTables {
       isKillable: true,
       stop: AbortSignal.any([stop, limit]),
     });
-    if (stop.aborted || result.stderr.includes(STARTING_UP)) {
+    if (stop.aborted) {
       return;
     }
     if (result.exitCode === 0) {
@@ -78,6 +80,9 @@ export class DatabaseTables {
       return;
     }
     this.retry.noteFailure();
+    if (result.stderr.includes(STARTING_UP) && this.retry.failures <= QUIET_TRIES) {
+      return;
+    }
     const lines = result.stderr.split('\n').filter((line) => line.trim() !== '').slice(0, MAX_SHOWN_LINES);
     const reason = limit.aborted ? [`The command did not end within ${limitMs / 1000} seconds.`] : lines;
     this.report([FAILED, ...reason.map((line) => `  ${printableLine(line, { maxLength: 300 })}`)], say);
@@ -94,28 +99,31 @@ export class DatabaseTables {
 }
 
 const UNMERGED = [
-  'This version changes the database in a way that is not in main yet. So your database is left as it is, and saved projects may not work in this version.',
+  'This version, or a file you changed in the folder trying, changes the database in a way that is not in main yet. So your database is left as it is, and saved projects may not work.',
   'If the change was merged and you follow a branch other than main, type git fetch in your own folder, not in trying.',
 ];
 const FAILED =
   'The tables of the database could not be made to fit this version, so saved projects may not work. It is tried again less and less often; npm run off and then npm run on tries at once. The reason:';
 
-// True when each migration of the version is in main too, with the same content.
-async function hasOnlyMergedMigrations(folder: string, commit: string): Promise<boolean> {
-  const wanted = await listMigrations(folder, commit);
+// True when each migration in the folder is in main too, with the same name and content. The files
+// themselves are compared and not the version's commit, because the user may have changed them.
+async function hasOnlyMergedMigrations(folder: string): Promise<boolean> {
+  const merged = new Set<string>();
   for (const ref of MAIN_REFS) {
-    const merged = await listMigrations(folder, ref);
-    if (wanted !== null && merged !== null) {
-      return wanted.every((line) => merged.includes(line));
+    const listed = await runGit(folder, ['ls-tree', '--format=%(objectname) %(path)', ref, '--', `${MIGRATIONS}/`]);
+    listed.stdout.split('\n').forEach((line) => merged.add(line));
+  }
+  const entries = await readdir(join(folder, MIGRATIONS)).catch(() => []);
+  const names = entries.filter((name) => name.endsWith('.sql'));
+  for (const name of names) {
+    const path = `${MIGRATIONS}/${name}`;
+    const hashed = await runGit(folder, ['hash-object', '--', path]);
+    if (hashed.exitCode !== 0 || !merged.has(`${hashed.stdout.trim()} ${path}`)) {
+      return false;
     }
   }
-  return false;
-}
-
-// One line for each file, with its name and the hash of its content. Null when Git cannot say.
-async function listMigrations(folder: string, commit: string): Promise<string[] | null> {
-  const listed = await runGit(folder, ['ls-tree', '-r', commit, '--', MIGRATIONS]);
-  return listed.exitCode === 0 ? listed.stdout.split('\n').filter((line) => line.endsWith('.sql')) : null;
+  // None at all: they are not where this code looks for them.
+  return names.length > 0;
 }
 
 async function savesProjects(folder: string): Promise<boolean> {

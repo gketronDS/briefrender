@@ -78,7 +78,7 @@ Both are started from your own files in `~/briefrender-try`, not from the tried 
 It is the same database as in [Save a project](saved-projects.md), and only your Mac can reach it. `npm run on` does two more things for it:
 
 - It tells the page where the database is, and that pictures of saved projects go to `~/briefrender-objects`. The web app does not save projects in it yet. Whatever `BRIEFRENDER_DATABASE_URL` and `BRIEFRENDER_OBJECTS_FOLDER` say in your Terminal, the page gets these two.
-- Before a version's page starts, it makes the tables which that version needs and which are missing, with the version's own `project migrate`. If the database is not ready yet, that follows when it is. If it does not work, the log says why. Only changes that are in `main` are made. A version with one that is not merged yet leaves your database as it is, and the log says so. Back up projects that matter all the same: [Save a project](saved-projects.md#make-a-backup) shows how.
+- Before a version's page starts, it makes the tables which that version needs and which are missing, with the version's own `project migrate`. If the database is not ready yet, that follows when it is. If it does not work, the log says why. Only changes that are in `main` are made. A version with one that is not merged yet, or that you edited in `trying`, leaves your database as it is, and the log says so. Back up projects that matter all the same: [Save a project](saved-projects.md#make-a-backup) shows how.
 
 Both happen only for a page that this `npm run on` starts, not for one that `npm run try` or an older version of these commands started. If such a page is on, type `npm run off` and then `npm run on`.
 

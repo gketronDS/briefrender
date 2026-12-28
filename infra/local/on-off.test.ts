@@ -757,7 +757,7 @@ describe('npm run on and npm run off', { concurrency: 6, timeout: 180_000 }, () 
     await local.addDatabase(t);
     await local.mark('langfuse-answers');
     await local.mark('postgres-answers');
-    await local.world.commit('a migration', { 'packages/server/migrations/0001_first.sql': 'SELECT 1;' });
+    await local.world.commit('a migration', { 'packages/server/migrations/0002_second.sql': 'SELECT 1;' });
     await local.pushProjectVersion('v2');
     const on = local.on();
     assert.equal(await on.ended, 0, on.output);
@@ -771,11 +771,33 @@ describe('npm run on and npm run off', { concurrency: 6, timeout: 180_000 }, () 
     await until('the migration', async () => (await local.log('migrate.log')) !== '');
 
     // The same file, changed after it was merged.
-    await local.world.commit('an edit', { 'packages/server/migrations/0001_first.sql': 'SELECT 2;' });
+    await local.world.commit('an edit', { 'packages/server/migrations/0002_second.sql': 'SELECT 2;' });
     await local.pushProjectVersion('v3');
     await local.world.pageIs('v3');
     await until('the second message', async () => (await local.readLog()).split('is not in main yet').length > 2);
     assert.doesNotMatch(await local.log('migrate.log'), /^v3/m);
+  });
+
+  test('a migration that the user wrote or edited in trying does not touch the database', async (t) => {
+    const local = await makeLocalWorld(t);
+    await local.addDatabase(t);
+    await local.mark('langfuse-answers');
+    await local.pushProjectVersion('v2');
+    assert.equal(await local.on(undefined, { servicesWaitMs: 1 }).ended, 0);
+    await local.world.pageIs('v2');
+    const migrations = join(local.world.trying, 'packages/server/migrations');
+    const draft = join(migrations, '0002_draft.sql');
+    const merged = join(migrations, '0001_first.sql');
+    await writeFile(draft, 'SELECT 3;');
+    await local.mark('postgres-answers');
+    await until('the message', async () => (await local.readLog()).includes('is not in main yet'));
+    await writeFile(merged, 'SELECT 4;');
+    await rm(draft);
+    // Several rounds of the loop.
+    await new Promise((resolve) => setTimeout(resolve, 1_500));
+    assert.equal(await local.log('migrate.log'), '');
+    await writeFile(merged, 'SELECT 1;');
+    await until('the migration', async () => (await local.log('migrate.log')) !== '');
   });
 
   test('a migration that hangs holds up neither the page nor off', async (t) => {
@@ -791,8 +813,9 @@ describe('npm run on and npm run off', { concurrency: 6, timeout: 180_000 }, () 
     assert.equal(on.count('The command did not end within 1 seconds.'), 1, on.output);
     assert.equal(await local.off().ended, 0);
 
+    const before = (await local.log('migrate.log')).length;
     const again = local.on();
-    await until('the migration', async () => /v2 [^]*v2 /.test(await local.log('migrate.log')));
+    await until('the migration', async () => (await local.log('migrate.log')).length > before);
     assert.equal(await local.off().ended, 0);
     assert.equal(await again.ended, 1);
   });
