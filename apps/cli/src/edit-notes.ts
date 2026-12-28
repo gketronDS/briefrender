@@ -130,10 +130,12 @@ function oldVoiceNotes(voiceEntries: VoiceEntry[], before: VideoPlan, after: Vid
 }
 
 // The `files` driver uses the person's own recordings. For those `voice` is the wrong advice: with
-// `say` or `silence` it would take every one of them out of the video.
+// `say` or `silence` it would take every one of them out of the video. A recording made in the script
+// editor is used at once; a file that a person put in voice/ has no take, and `voice` must read it again.
 function oldWordsAdvice(entry: VoiceEntry): string {
   return entry.driver === 'files'
-    ? 'your recording speaks the earlier words; record it again, or use its take again in the script editor if it still fits.'
+    ? 'your recording speaks the earlier words; record it again (for a file that you put in voice/ yourself, then run voice --driver files), ' +
+      'or use its take again in the script editor if it still fits.'
     : 'the audio in voice.json speaks the earlier words; run voice again.';
 }
 
