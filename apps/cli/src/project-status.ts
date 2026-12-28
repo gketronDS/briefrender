@@ -184,9 +184,10 @@ export async function compareWithProject(services: ProjectServices, principal: P
   const notKept = await whatIsNotKept(folder, job, original, folderVoice.leftBehind);
   const savedVoice = await findVoiceTracks(services, principal, { projectId, startedFrom: link.voiceTrackId });
   const voice = compareVoice(folderVoice, savedVoice);
-  const savedFiles = uniquePaths([...project.files, ...(voice.track?.files ?? []), ...savedVoice.paidClips]);
-  const missing = await findMissingFiles(services.objects, savedFiles);
-  const missingFiles = missing.map((file) => file.path);
+  const voiceFiles = [voice.track, voice.newerTrack].flatMap((track) => track?.files ?? []);
+  const missing = await findMissingFiles(services.objects, [...project.files, ...voiceFiles, ...savedVoice.paidClips]);
+  // A path can stand for two stored files: a clip that was edited after the voice was made.
+  const missingFiles = [...new Set(missing.map((file) => file.path))];
   const canStoreMissing = holdsAll(missing, [...prepared.files, ...filesOf(folderVoice)]);
   const { name: projectName, headVersion } = project;
   const savedDeck = JSON.parse(project.deckText) as { id: string };
@@ -196,11 +197,6 @@ export async function compareWithProject(services: ProjectServices, principal: P
     projectId, projectName, versionNumber, headVersion, changed, hasOtherDeck, voice, voiceProblem, missingFiles, canStoreMissing, notKept,
   };
   return { status: 'compared', prepared, voice: folderVoice, state };
-}
-
-// A paid clip that the voice uses is listed with both.
-function uniquePaths(files: OpenedFile[]): OpenedFile[] {
-  return files.filter((file, index) => files.findIndex(({ path }) => path === file.path) === index);
 }
 
 function filesOf({ track, clips }: FolderVoice): LocalFile[] {

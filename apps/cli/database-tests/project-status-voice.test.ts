@@ -1,8 +1,13 @@
 import assert from 'node:assert/strict';
-import { rm, writeFile } from 'node:fs/promises';
+import { appendFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { useSavedJob } from '../src/testing/project-fixture.ts';
+import { LOCAL_PRINCIPAL } from '../../../packages/server/src/ports.ts';
+import { findVoiceTracks } from '../../../packages/server/src/projects/find-voice-tracks.ts';
+import type { OpenedFile } from '../../../packages/server/src/projects/open-project.ts';
+import { writeLocalFile } from '../../../packages/server/src/testing/sample-project.ts';
+import { voiceEntry, voiceJsonText } from '../../../packages/server/src/testing/sample-voice.ts';
+import { openCopy, useSavedJob } from '../src/testing/project-fixture.ts';
 import { changePlan, changeVoice } from '../src/testing/project-jobs.ts';
 import { runProject } from '../src/testing/run-project.ts';
 
@@ -14,6 +19,11 @@ async function status(): Promise<string> {
   const { exitCode, stdout, stderr } = await runProject(job, ['status', job.folder]);
   assert.deepEqual([exitCode, stderr], [0, '']);
   return stdout.replace(/The original PowerPoint .+\n$/, '').replace(/"job-?[^"]*"|"[0-9a-f-]{36}"|"ID"/, 'NAME');
+}
+
+// A recording of the person, which is no paid clip.
+async function ownVoice(folder: string): Promise<string> {
+  return voiceJsonText([voiceEntry('s1', await writeLocalFile(folder, 'voice/s1.mp3', 'ID3 own', 'audio/mpeg'))]);
 }
 
 const VERSION_1 = 'version 1 of NAME (ID).';
@@ -49,4 +59,27 @@ test('missing sound is named, and can be stored again only from a folder that ho
   await rm(join(job.folder, 'voice/elevenlabs/s1-Ann.json'));
   const some = await status();
   assert.ok(some.includes(named) && !some.includes('If BRIEFRENDER_OBJECTS_FOLDER'), some);
+});
+
+const removeStored = (file: OpenedFile | undefined) => rm(join(job.scratch, 'store', file?.object.key ?? 'none'));
+const SOUND_OF_ANN = 'voice/elevenlabs/s1-Ann.mp3';
+const saved = () => findVoiceTracks(job.services, LOCAL_PRINCIPAL, { projectId: job.first.projectId, startedFrom: null });
+
+test('a missing clip is named also when the voice has another file of that name, which is there', async () => {
+  await changeVoice(job.folder, 'Ann');
+  await save();
+  await appendFile(join(job.folder, SOUND_OF_ANN), ' edited');
+  await save();
+  await removeStored((await saved()).paidClips.find(({ path }) => path === SOUND_OF_ANN));
+  assert.ok((await status()).includes(`\nMissing from the objects folder, so keep your folder: "${SOUND_OF_ANN}"\nIf BRIEFRENDER_OBJECTS_FOLDER`));
+  assert.ok((await save()).stdout.includes(`and now stored again from your folder: "${SOUND_OF_ANN}"\n`));
+  assert.doesNotMatch(await status(), /Missing/);
+});
+
+test('missing sound of a newer voice is named, although this folder never held it', async () => {
+  const other = await openCopy(job);
+  await writeFile(join(other, 'voice.json'), await ownVoice(other));
+  await runProject(job, ['save', other]);
+  await removeStored((await saved()).newest?.files[0]);
+  assert.ok((await status()).includes('\nMissing from the objects folder, so keep your folder: "voice/s1.mp3"\n'));
 });
