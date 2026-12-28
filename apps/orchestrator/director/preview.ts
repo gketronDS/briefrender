@@ -25,8 +25,9 @@ import { PRICE_TABLE, costUsd, priceFor } from '../gateway/model-prices.ts';
 import type { ModelPrice, PriceTable } from '../gateway/model-prices.ts';
 import { MAX_REQUEST_INPUT_TOKENS, ceilingCostUsd, estimateInputTokens, maxInputTokens } from '../gateway/token-estimate.ts';
 import { CHART_ONELINER_PROMPT_TEMPLATE, TABLE_SUMMARY_PROMPT_TEMPLATE } from './annotate.ts';
-import { NARRATION_PROMPT_TEMPLATE, NARRATION_RETRY_SUFFIX_TEMPLATE, NarrationReplySchema } from './narrate.ts';
-import { OUTLINE_PROMPT_TEMPLATE, OutlineReplySchema } from './outline.ts';
+import { NARRATION_PROMPT_TEMPLATE, NARRATION_RETRY_SUFFIX_TEMPLATE, NARRATION_VIEWER_TEMPLATE, NarrationReplySchema } from './narrate.ts';
+import { OUTLINE_PROMPT_TEMPLATE, OUTLINE_VIEWER_TEMPLATE, OutlineReplySchema } from './outline.ts';
+import { AUDIENCE_WORDS } from './viewer.ts';
 import { planDeck } from './plan-deck.ts';
 import { PlanError } from './plan-errors.ts';
 import { DEFAULT_STAGE_MODELS } from './plan-settings.ts';
@@ -170,6 +171,9 @@ function previewDigest(
     OUTLINE_PROMPT_TEMPLATE,
     NARRATION_PROMPT_TEMPLATE,
     NARRATION_RETRY_SUFFIX_TEMPLATE,
+    OUTLINE_VIEWER_TEMPLATE,
+    NARRATION_VIEWER_TEMPLATE,
+    ...AUDIENCE_WORDS,
   ];
   const digestInput = {
     format: PREVIEW_FORMAT,

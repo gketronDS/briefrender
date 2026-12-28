@@ -5,10 +5,11 @@ import type { StoryRequest } from '../../../packages/contracts/src/story.ts';
 import type { Passage } from '../../../packages/contracts/src/source-material.ts';
 import { neutralizePromptTags } from '../director/prompt-safety.ts';
 import { fillPromptTemplate } from '../director/python-text.ts';
+import { AUDIENCE_DESCRIPTIONS } from '../director/viewer.ts';
 import type { StageSettings } from '../director/plan-settings.ts';
 import type { JsonRequest, ModelGateway } from '../gateway/model-gateway.ts';
 import { MAX_MATERIAL_BYTES, MAX_SELECTED_PASSAGES, byteLength } from './story-limits.ts';
-import { AUDIENCE_DESCRIPTIONS, STORY_SELECT_PROMPT_TEMPLATE, StorySelectReplySchema } from './story-prompts.ts';
+import { STORY_SELECT_PROMPT_TEMPLATE, StorySelectReplySchema } from './story-prompts.ts';
 
 // A heading or path inside a tag's attribute cannot end the attribute or the tag.
 function attributeText(text: string): string {
