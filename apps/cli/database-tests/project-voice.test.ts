@@ -1,16 +1,17 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { LOCAL_PRINCIPAL } from '../../../packages/server/src/ports.ts';
+import { LOCAL_PRINCIPAL, ObjectStoreError } from '../../../packages/server/src/ports.ts';
 import { findVoiceTracks } from '../../../packages/server/src/projects/find-voice-tracks.ts';
 import type { ProjectServices } from '../../../packages/server/src/projects/project-services.ts';
-import { readProjectLink } from '../src/project-link.ts';
+import { readProjectLink, writeProjectLink } from '../src/project-link.ts';
 import type { ProjectLink } from '../src/project-link.ts';
 import { keepVoice } from '../src/project-voice.ts';
 import type { KeptTrack, KeptVoice } from '../src/project-voice.ts';
-import { useSavedJob } from '../src/testing/project-fixture.ts';
-import { changeVoice } from '../src/testing/project-jobs.ts';
+import { openCopy, useSavedJob } from '../src/testing/project-fixture.ts';
+import { changeVoice, losingAnswers, unreachable } from '../src/testing/project-jobs.ts';
 import { readFolderVoice } from '../src/voice-in-folder.ts';
 
 const job = useSavedJob();
@@ -61,4 +62,50 @@ test('paid clips are kept also beside a voice.json that cannot be, and beside no
   await writeFile(join(job.folder, 'paid-voice-s2.mp3'), 'ID3 paid');
   await rm(join(job.folder, 'voice.json'));
   assert.deepEqual([(await keep()).clips, (await saved()).newest], [{ status: 'kept', added: 1, storedAgain: [] }, null]);
+});
+
+test('a newer voice of somebody else is not hidden; both are named, and no file is changed', async () => {
+  const other = await openCopy(job);
+  await changeVoice(other, 'Bob');
+  await keep(other);
+  await changeVoice(job.folder, 'Ann');
+  const before = await readFile(join(job.folder, 'project.json'), 'utf8');
+  assert.deepEqual(refusalOf((await keep()).track), ['stale_voice', 'the project has a voice that your folder did not come from; its newest is track 1.']);
+  assert.equal(await readFile(join(job.folder, 'project.json'), 'utf8'), before);
+
+  const unknown = { ...(await linkOf(job.folder)), voiceTrackId: randomUUID() };
+  await writeProjectLink(job.folder, unknown);
+  assert.match(refusalOf((await keep()).track)[1] ?? '', /^your folder came from a voice track that this project does not have; its newest is track 1\.$/);
+  // The same voice is no other voice, wherever it was saved.
+  await changeVoice(job.folder, 'Bob');
+  assert.equal((await keep()).track.status, 'unchanged');
+  await changeVoice(job.folder, 'Ann');
+  assert.equal(keptNumber(await keep()), 2);
+  await changeVoice(other, 'Cat');
+  assert.deepEqual(refusalOf((await keep(other)).track), ['stale_voice', 'your folder came from voice track 1 of the project, but its newest is track 2.']);
+});
+
+test('a lost answer stays noted, and a silent or full store is a refusal that notes nothing', async () => {
+  await changeVoice(job.folder, 'Ann');
+  const putFile = async () => { throw new ObjectStoreError('storage_failed', 'The file could not be copied (ENOSPC).'); };
+  const full = await keep(job.folder, { ...job.services, objects: { ...job.services.objects, putFile } });
+  assert.deepEqual([refusalOf(full.clips)[0], refusalOf(full.track)[0]], ['storage_failed', 'storage_failed']);
+  const silent = await keep(job.folder, unreachable(job.services));
+  assert.deepEqual([refusalOf(silent.clips)[0], refusalOf(silent.track)[0]], ['database_unavailable', 'database_unavailable']);
+  assert.equal((await linkOf(job.folder)).pending, null);
+
+  const lost = await keep(job.folder, losingAnswers(job.services));
+  assert.deepEqual([lost.clips.status, lost.track.status], ['unknown', 'unknown']);
+  assert.equal((await linkOf(job.folder)).pending?.kind, 'voice');
+  assert.equal((await saved()).newest?.number, 1);
+});
+
+test('sound that is missing from the objects folder is stored again', async () => {
+  await changeVoice(job.folder, 'Ann');
+  await keep();
+  await rm(join(job.scratch, 'store'), { recursive: true });
+  const { clips, track } = await keep();
+  const paths = ['voice/elevenlabs/s1-Ann.json', 'voice/elevenlabs/s1-Ann.mp3'];
+  assert.deepEqual(clips, { status: 'kept', added: 0, storedAgain: paths });
+  assert.deepEqual(track.status === 'unchanged' && track.storedAgain, []);
 });
