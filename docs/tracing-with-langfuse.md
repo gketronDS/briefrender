@@ -2,7 +2,7 @@
 
 The `plan` command keeps a record ("trace") of each run in [Langfuse](https://langfuse.com), an open-source tool for looking at model requests. A trace shows the four planning steps and, under each step, the model requests it made: which model, how many tokens, what it cost, how long it took and whether it failed.
 
-Tracking is on by default, and it goes to a Langfuse server of your own: this machine (`http://localhost:3000`), unless you name another address. Nothing goes to Briefrender's authors, and nothing goes to Langfuse's cloud unless you allow that on purpose. If you have not set up a server, nothing is recorded or sent; the run goes on and prints one line that says so.
+Tracking is on by default, and it goes to a Langfuse server of your own: this machine (`http://localhost:3000`), unless you name another address. Nothing goes to Briefrender's authors, and nothing goes to Langfuse's cloud unless you allow that on purpose. A run on a machine that cannot reach your server can save its records in a storage of yours instead; see [collecting-traces.md](collecting-traces.md). If you have set up neither, nothing is recorded or sent; the run goes on and prints one line that says so.
 
 ## Turn it off
 
@@ -120,14 +120,15 @@ Whether runs are recorded at all is chosen with `npm run cli -- tracking on` or 
 | Variable | Meaning |
 | --- | --- |
 | `DO_NOT_TRACK` | `1` turns tracking off while it is set. Shared with other programs. |
-| `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` | The project's keys. With neither set, nothing is recorded. |
+| `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` | The project's keys. With neither set, nothing is sent. |
 | `LANGFUSE_BASE_URL` | The address of your server. Unset means `http://localhost:3000`. |
+| `BRIEFRENDER_TRACE_STORE` | A folder or `s3://bucket/folder` in which runs save their records when no keys are set. See [collecting-traces.md](collecting-traces.md), also for the settings that belong to it. |
 | `BRIEFRENDER_TRACE_CONTENT` | `1` also records the prompt and reply text. Any other value leaves it out. |
 | `BRIEFRENDER_TRACING_ALLOW_CLOUD` | `1` allows an address at `langfuse.com`. Without it such an address is refused. |
 
 ## When something is wrong
 
-With no keys set, the run is not recorded and says so:
+With no keys and no trace storage set, the run is not recorded and says so:
 
 ```
 Nothing is recorded about this run: no tracking server is set up. docs/tracing-with-langfuse.md shows how to set up your own. To turn tracking off, run: npm run cli -- tracking off
