@@ -17,6 +17,17 @@ test('each cause has its own sentence', () => {
   assert.match(openingProblem('no error at all', false), /unknown error/);
 });
 
+test('a device that does not start can be replaced by another from the list', () => {
+  for (const name of ['NotReadableError', 'AbortError']) {
+    assert.match(openingProblem(named(name), true), /If you have another camera or microphone, you can choose that one from its list instead\.$/);
+    assert.match(openingProblem(named(name), false), /If you have another microphone, you can choose that one from its list instead\.$/);
+  }
+  // Without permission or without a device there is no list to choose from.
+  for (const name of ['NotAllowedError', 'NotFoundError']) {
+    assert.doesNotMatch(openingProblem(named(name), true), /from its list/);
+  }
+});
+
 test('a scene that cannot be recorded says why', () => {
   assert.equal(whyNotRecorded({ isSaved: true, canRecord: true }), null);
   assert.match(whyNotRecorded({ isSaved: false, canRecord: true }) ?? '', /save.*belongs to the saved words/i);

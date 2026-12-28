@@ -90,6 +90,9 @@ export function recordTakes(teleprompter: Teleprompter, host: TakeRecorderHost, 
     }
     if (!opened.ok) {
       happen({ kind: 'microphone_failed', problem: openingProblem(opened.error, withCamera) });
+      // So that another one can be chosen. The one that does not start is remembered, and would be
+      // asked for again and again.
+      await showDevices();
       return;
     }
     happen({ kind: 'microphone_opened' });
@@ -102,18 +105,21 @@ export function recordTakes(teleprompter: Teleprompter, host: TakeRecorderHost, 
   }
 
   async function showDevices(): Promise<void> {
-    if (state.microphone.kind !== 'on') {
+    const { microphone } = state;
+    if (microphone.kind !== 'on' && microphone.kind !== 'failed') {
       return;
     }
     const { microphones, cameras } = await listDevices();
-    if (recorder.microphoneId() === '') {
-      // Turned off meanwhile.
+    if (state.microphone !== microphone) {
+      // Turned off, or opened anew, meanwhile.
       return;
     }
-    panel.showDevices('microphone', microphones, recorder.microphoneId());
-    if (recorder.cameraId() !== '') {
-      // Without a camera in use its list is not on the screen, and the last choice stays in it.
-      panel.showDevices('camera', cameras, recorder.cameraId());
+    const isOn = microphone.kind === 'on';
+    // After a failure nothing is in use, and the lists show what was asked for.
+    panel.showDevices('microphone', microphones, isOn ? recorder.microphoneId() : remembered.read('microphone'));
+    if (microphone.withCamera) {
+      // Without a camera its list is not on the screen, and the last choice stays in it.
+      panel.showDevices('camera', cameras, isOn ? recorder.cameraId() : remembered.read('camera'));
     }
   }
 

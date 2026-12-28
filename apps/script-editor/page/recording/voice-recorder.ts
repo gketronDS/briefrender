@@ -71,12 +71,13 @@ export function browserCanRecord(withCamera: boolean): boolean {
   return devices !== undefined && formatOfThisBrowser(withCamera) !== null;
 }
 
-// Browsers give the names only after they have allowed the device.
+// Browsers give the names only after they have allowed the device. Before that Chromium lists it without
+// an id, and nobody can choose it.
 export async function listDevices(): Promise<{ microphones: DeviceChoice[]; cameras: DeviceChoice[] }> {
   const devices = await navigator.mediaDevices.enumerateDevices();
   function choicesOf(wantedKind: MediaDeviceKind, word: string): DeviceChoice[] {
     // 'communications' is a second name that Windows has for one of the others.
-    const ofThisKind = devices.filter(({ kind, deviceId }) => kind === wantedKind && deviceId !== 'communications');
+    const ofThisKind = devices.filter(({ kind, deviceId }) => kind === wantedKind && deviceId !== '' && deviceId !== 'communications');
     return ofThisKind.map(({ deviceId, label }, index) => ({ id: deviceId, name: label === '' ? `${word} ${index + 1}` : label }));
   }
   return { microphones: choicesOf('audioinput', 'Microphone'), cameras: choicesOf('videoinput', 'Camera') };

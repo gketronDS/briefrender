@@ -30,7 +30,8 @@ export interface PanelActions extends TakeResultActions {
 export interface RecorderPanel {
   root: HTMLElement;
   show(view: PanelView): void;
-  showDevices(device: Device, choices: DeviceChoice[], usedId: string): void;
+  // `selectedId`: the one in use, or the one that could not be opened. It need not be among the choices.
+  showDevices(device: Device, choices: DeviceChoice[], selectedId: string): void;
   showLevel(level: number, isSilent: boolean): void;
   // Brings what the person has to see or press into view.
   callAttention(): void;
@@ -105,10 +106,14 @@ export function makeRecorderPanel(actions: PanelActions, focusTeleprompter: () =
   root.append(choices, statusLine, silence, result.root);
 
   // A list with one device leaves nothing to choose.
+  function hasChoice(list: HTMLSelectElement): boolean {
+    return list.options.length - list.querySelectorAll('option:disabled').length >= 2;
+  }
+
   function showLists(state: FlowState): void {
     const isUsed: Record<Device, boolean> = { microphone: state.microphone.kind !== 'off', camera: isWithCamera(state) };
-    lists.microphone.hidden = !isUsed.microphone || lists.microphone.options.length < 2;
-    lists.camera.hidden = !isUsed.camera || lists.camera.options.length < 2;
+    lists.microphone.hidden = !isUsed.microphone || !hasChoice(lists.microphone);
+    lists.camera.hidden = !isUsed.camera || !hasChoice(lists.camera);
   }
 
   function showMicrophone(state: FlowState, whyNot: string | null): void {
@@ -153,14 +158,22 @@ export function makeRecorderPanel(actions: PanelActions, focusTeleprompter: () =
   }
 
   let shownState: FlowState | null = null;
-  function showDevices(device: Device, choices: DeviceChoice[], usedId: string): void {
+  function showDevices(device: Device, choices: DeviceChoice[], selectedId: string): void {
     const options = choices.map(({ id, name }) => {
       const option = makeElement('option', '', name);
       option.value = id;
       return option;
     });
+    if (!choices.some(({ id }) => id === selectedId)) {
+      // The browser had the choice and does not say which one failed. With a device selected, nobody
+      // could choose that one: a list tells only of changes.
+      const prompt = makeElement('option', '', `Choose a ${device}`);
+      prompt.value = selectedId;
+      prompt.disabled = true;
+      options.unshift(prompt);
+    }
     lists[device].replaceChildren(...options);
-    lists[device].value = usedId;
+    lists[device].value = selectedId;
     if (shownState !== null) {
       showLists(shownState);
     }

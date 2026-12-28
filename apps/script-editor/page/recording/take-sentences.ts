@@ -49,6 +49,11 @@ const OPENING_PROBLEMS: ReadonlyMap<string, { sound: string; picture: string }> 
   }],
 ]);
 
+// For a device that is there but does not start. The lists are filled then too.
+function chooseAnother(withCamera: boolean): string {
+  return `If you have another ${withCamera ? 'camera or microphone' : 'microphone'}, you can choose that one from its list instead.`;
+}
+
 function nameOf(error: unknown): string {
   return error instanceof Error ? error.name : 'unknown error';
 }
@@ -57,10 +62,11 @@ export function openingProblem(error: unknown, withCamera: boolean): string {
   const name = nameOf(error);
   const known = OPENING_PROBLEMS.get(name);
   if (known !== undefined) {
-    return `${withCamera ? known.picture : known.sound} ${howToGoOn(withCamera)}.`;
+    const sentence = `${withCamera ? known.picture : known.sound} ${howToGoOn(withCamera)}.`;
+    return name === 'NotReadableError' ? `${sentence} ${chooseAnother(withCamera)}` : sentence;
   }
   const what = withCamera ? 'The camera and the microphone' : 'The microphone';
-  return `${what} could not be opened (${name}). To try again, ${howToGoOn(withCamera)}.`;
+  return `${what} could not be opened (${name}). To try again, ${howToGoOn(withCamera)}. ${chooseAnother(withCamera)}`;
 }
 
 export function cannotStart(error: unknown, withCamera: boolean): string {

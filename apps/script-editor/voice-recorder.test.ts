@@ -1,7 +1,7 @@
-// Which microphone and camera the recorder asks the browser for.
+// Which microphone and camera the recorder asks the browser for, and which can be chosen.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { askForDevices } from './page/recording/voice-recorder.ts';
+import { askForDevices, listDevices } from './page/recording/voice-recorder.ts';
 
 const stream = {} as MediaStream;
 const refusal = (name: string): Error => Object.assign(new Error('refused'), { name });
@@ -53,4 +53,18 @@ test('without a choice the browser takes its own, and any other refusal is not a
   };
   await assert.rejects(askForDevices(CHOSEN, refuse), { name: 'NotAllowedError' });
   assert.equal(requests, 1);
+});
+
+test('only devices that the browser names by an id can be chosen', async (t) => {
+  const found = [
+    { kind: 'audioinput', deviceId: 'mic-1', label: 'Desk' },
+    { kind: 'audioinput', deviceId: 'communications', label: 'Desk again' },
+    { kind: 'videoinput', deviceId: 'cam-1', label: '' },
+    // How a browser lists a camera that it has not allowed yet.
+    { kind: 'videoinput', deviceId: '', label: '' },
+  ];
+  const mediaDevices = { enumerateDevices: async () => found };
+  Object.defineProperty(navigator, 'mediaDevices', { value: mediaDevices, configurable: true });
+  t.after(() => Reflect.deleteProperty(navigator, 'mediaDevices'));
+  assert.deepEqual(await listDevices(), { microphones: [{ id: 'mic-1', name: 'Desk' }], cameras: [{ id: 'cam-1', name: 'Camera 1' }] });
 });
