@@ -187,8 +187,8 @@ While it runs you can read, play and type, and also close the page. Save, Check 
 
 Then "Download MP4" gives the file, under the name of the video, and a link below it the captions as an SRT file.
 
-- **When the words, the slides or the audio change**, the page says that the file is older than the page. You can still download it, or prepare it again. `render` takes the earlier file away when it starts, so download that one first if you want to keep it.
-- **When some audio is missing or does not fit**, `render` refuses the video with sound. The page names the scenes and offers the video without any sound (`--no-voice`).
+- **When the words, the slides, the audio or your face in the video change**, the page says that the file is older than the page. You can still download it, or prepare it again. `render` takes the earlier file away when it starts, so download that one first if you want to keep it.
+- **When some audio is missing or does not fit**, `render` refuses the video with sound. The page names the scenes and offers the video without any sound (`--no-voice`). Such a video shows no face either.
 - **Your recordings** are in the video: the take that each scene uses. A scene that shows your face shows it in the file too. Another take in use, or another corner for your face, makes the file older than the page. While the file is being made no recording can be saved; a take that you have just spoken waits in the teleprompter, for "Try again".
 - **A file that you made with `render`** in a terminal is offered too, with the size and the captions it has.
 
