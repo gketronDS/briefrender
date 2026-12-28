@@ -25,11 +25,21 @@ interface ListedEntry {
   entry: Entry;
 }
 
-export async function openPptxPackage(bytes: Uint8Array): Promise<PptxPackage> {
+export interface PackageLimits {
+  // Which parts to read. The others are never unpacked.
+  isWanted(name: string): boolean;
+  // The largest total of the wanted parts' declared sizes.
+  maxBytes: number;
+}
+
+const WHOLE_DECK: PackageLimits = { isWanted: () => true, maxBytes: MAX_DECOMPRESSED_BYTES };
+
+export async function openPptxPackage(bytes: Uint8Array, limits: PackageLimits = WHOLE_DECK): Promise<PptxPackage> {
   const zipFile = await openZip(bytes);
   try {
-    const listedEntries = await listEntries(zipFile);
-    checkDeclaredTotal(listedEntries);
+    const allEntries = await listEntries(zipFile);
+    const listedEntries = allEntries.filter(({ name }) => limits.isWanted(name));
+    checkDeclaredTotal(listedEntries, limits.maxBytes);
 
     // First pass, as the reference does: check each name and, for XML parts,
     // read the part and scan its header. Reading happens in zip order, so the
@@ -92,12 +102,12 @@ async function listEntries(zipFile: ZipFile): Promise<ListedEntry[]> {
   return listedEntries;
 }
 
-function checkDeclaredTotal(listedEntries: ListedEntry[]): void {
+function checkDeclaredTotal(listedEntries: ListedEntry[], maxBytes: number): void {
   let total = 0;
   for (const { entry } of listedEntries) {
     total += entry.uncompressedSize;
   }
-  if (total >= MAX_DECOMPRESSED_BYTES) {
+  if (total >= maxBytes) {
     throw new DeckReadError('too_large', `Decompressed size ${total} exceeds limit`);
   }
 }

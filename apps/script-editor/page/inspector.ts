@@ -77,8 +77,9 @@ export function makeInspector(onChange: (isOpen: boolean) => void): Inspector {
   findElement('inspector-close', HTMLButtonElement).addEventListener('click', close);
   findElement('voice-back', HTMLButtonElement).addEventListener('click', () => open('narration'));
   document.addEventListener('keydown', (event) => {
-    // An Escape that ends the choice of a letter in another script is not meant for the inspector.
-    if (event.key === 'Escape' && !event.isComposing && !event.defaultPrevented) {
+    // An Escape that ends the choice of a letter in another script is not meant for the inspector, nor
+    // is one still held down after it closed the teleprompter.
+    if (event.key === 'Escape' && !event.repeat && !event.isComposing && !event.defaultPrevented) {
       close();
     }
   });

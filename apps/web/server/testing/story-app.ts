@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import type { TestContext } from 'node:test';
 import { runCli } from '../../../cli/src/cli.ts';
 import type { CliIo } from '../../../cli/src/cli.ts';
+import { takeIn } from '../../../cli/src/take-in.ts';
 import { fixtureDeckPath } from '../../../media-executor/src/testing/fixture-decks.ts';
 import type { MessagesRequestBody } from '../../../orchestrator/gateway/model-gateway.ts';
 import type { FakeAnswer } from '../../../orchestrator/gateway/testing/fake-anthropic.ts';
@@ -61,11 +62,19 @@ interface StoryAppOptions {
   fetch?: typeof fetch;
   runCommand?: RunCommand;
   folder?: string;
+  // The HTML of a saved web page to start from.
+  page?: string;
   terminal?: CliIo;
 }
 
 export async function openStoryApp(t: TestContext, options: StoryAppOptions = {}): Promise<StoryApp> {
   let { folder } = options;
+  // A saved web page, which has no slides.
+  if (options.page !== undefined) {
+    folder = join(await mkdtemp(join(scratch, 'videos-')), 'Page');
+    const taken = await takeIn({ filename: 'page.html', bytes: Buffer.from(options.page) }, { outputDir: folder, fetch: NO_NETWORK });
+    assert.equal(taken.status, 'ready');
+  }
   if (folder === undefined) {
     folder = join(await mkdtemp(join(scratch, 'videos-')), 'Charts');
     await mkdir(folder);
@@ -75,6 +84,7 @@ export async function openStoryApp(t: TestContext, options: StoryAppOptions = {}
   const started = await startWebApp({
     store,
     runCommand: options.runCommand ?? ((argv, io) => runCli(argv, io)),
+    links: { fetch: NO_NETWORK },
     story: { env: { ANTHROPIC_API_KEY: options.key, ...options.env }, fetch: options.fetch ?? NO_NETWORK },
     voice: { elevenLabsApiKey: undefined, fetch: NO_NETWORK },
     port: 0,

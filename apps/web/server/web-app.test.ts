@@ -1,6 +1,7 @@
 // The web app's server: the list, one editor for each video, and that no video reaches another.
 import assert from 'node:assert/strict';
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { request as httpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -12,12 +13,14 @@ import { rememberDraft } from '../../cli/src/draft-record.ts';
 import type { OutcomeTracking } from '../../cli/src/outcome-recording.ts';
 import { parseVideoPlan } from '../../../packages/contracts/src/video-plan.ts';
 import { FAKE_KEY, fakeElevenLabs, neverAnswers, speechReply, toneMp3 } from '../../media-executor/src/testing/fake-elevenlabs.ts';
+import { runTestFfmpeg } from '../../media-executor/src/testing/audio.ts';
 import { writeMarkerJob } from '../../media-executor/src/testing/marker-job.ts';
 import { MemoryTraceExporter } from '../../orchestrator/gateway/testing/memory-trace-exporter.ts';
 import { loadPageFiles } from '../../script-editor/page-files.ts';
 import type { ScriptServer } from '../../script-editor/server.ts';
 import { connectEditor, NO_NETWORK, saveBody } from '../../script-editor/testing/editor-client.ts';
 import type { EditorClient } from '../../script-editor/testing/editor-client.ts';
+import { MAX_REQUEST_BYTES } from '../../script-editor/request-guard.ts';
 import { createFolderProjects } from './folder-projects.ts';
 import { loadListPageFiles, loadNewVideoPage, loadStoryPage } from './list-page-files.ts';
 import type { ProjectListReply } from './list-types.ts';
@@ -33,6 +36,8 @@ assert.equal(await runCli(['voice', markerJob, '--driver', 'silence'], quiet), 0
 
 interface TestApp {
   root: string;
+  // Where recordings lie until they are takes.
+  uploadsFolder: string;
   server: ScriptServer;
   // What the server wrote to the terminal so far.
   terminal(): string;
@@ -47,7 +52,9 @@ let appCount = 0;
 async function openApp(t: TestContext, names: string[], voice: Partial<VoiceEnvironment> = {}, tracking?: OutcomeTracking): Promise<TestApp> {
   appCount += 1;
   const root = join(scratch, `videos-${appCount}`);
+  const uploadsFolder = join(scratch, `uploads-${appCount}`);
   await mkdir(root);
+  await mkdir(uploadsFolder);
   for (const name of names) {
     await cp(markerJob, join(root, name), { recursive: true });
   }
@@ -57,11 +64,11 @@ async function openApp(t: TestContext, names: string[], voice: Partial<VoiceEnvi
     store: await createFolderProjects(root),
     runCommand: runCli,
     port: 0,
-    story: { env: {}, fetch: NO_NETWORK },
-    voice: { elevenLabsApiKey: undefined, fetch: NO_NETWORK, ...voice },
+    links: { fetch: NO_NETWORK }, story: { env: {}, fetch: NO_NETWORK }, voice: { elevenLabsApiKey: undefined, fetch: NO_NETWORK, ...voice },
     tracking,
     terminal: { stdout: stream, stderr: stream },
     hasSay: false,
+    uploadsFolder,
   });
   assert.ok(started.status === 'listening', JSON.stringify(started));
   const { server } = started;
@@ -73,7 +80,7 @@ async function openApp(t: TestContext, names: string[], voice: Partial<VoiceEnvi
     const project = reply.ok ? reply.projects.find((one) => one.title === title) : undefined;
     return `/projects/${project?.id ?? assert.fail(`${title} is not listed`)}`;
   }
-  return { root, server, terminal: () => printed, list, prefixOf, open: async (title) => connectEditor(server, await prefixOf(title), () => ''), get };
+  return { root, uploadsFolder, server, terminal: () => printed, list, prefixOf, open: async (title) => connectEditor(server, await prefixOf(title), () => ''), get };
 }
 
 // ── The list ─────────────────────────────────────────────────────────────────
@@ -100,7 +107,7 @@ test('every script of the pages finds what it imports, and the pages run nothing
     const imported = ts.preProcessFile(source).importedFiles.map(({ fileName }) => new URL(fileName, `http://app${address}`).pathname);
     pending.push(...imported.filter((path) => !pending.includes(path)));
   }
-  assert.equal(pending.length, 18);
+  assert.equal(pending.length, 19);
   const html = `${String(files.get('/')?.content)}${String((await loadNewVideoPage('token')).content)}${String((await loadStoryPage())('token', '/projects/1f').content)}`;
   assert.ok(!html.includes('{{'));
   assert.doesNotMatch(html, /<script(?![^>]*\ssrc="\/)|<style|\sstyle=|\son\w+=|(src|href)="(?!\/)/);
@@ -175,6 +182,61 @@ test('two open videos do not mix: words, tokens, files and work are each their o
   assert.equal((await app.get(onlyTwo)).status, 200);
   assert.equal((await app.get(onlyTwo.replace(twoPrefix, onePrefix))).status, 404);
   assert.equal((await app.get(onlyTwo.replace(twoPrefix, ''))).status, 404);
+});
+
+// ── Recording ────────────────────────────────────────────────────────────────
+
+async function makeRecording(): Promise<Buffer> {
+  const path = join(scratch, 'recording.webm');
+  await runTestFfmpeg(['-f', 'lavfi', '-i', 'sine=frequency=440:duration=1', '-c:a', 'libopus', '-live', '1', `file:${path}`]);
+  return readFile(path);
+}
+
+test('the page of a video may use the microphone and gets what it needs to record', async (t) => {
+  const app = await openApp(t, ['one']);
+  const page = await app.get(`${await app.prefixOf('one')}/`);
+  assert.match(page.headers.get('permissions-policy') ?? '', /^microphone=\(self\), camera=\(\)/);
+  const html = await page.text();
+  assert.ok(html.includes('href="/page/recording/recording.css"'));
+  for (const address of ['/page/recording/recording.css', '/page/recording/teleprompter.ts', '/page/recording/voice-recorder.ts']) {
+    assert.equal((await app.get(address)).status, 200, address);
+  }
+});
+
+test('a take lands in the video it was recorded for, and is used, heard and taken off there', async (t) => {
+  const app = await openApp(t, ['one', 'two']);
+  const [one, two] = [await app.open('one'), await app.open('two')];
+  const recording = await makeRecording();
+  const twoPrefix = await app.prefixOf('two');
+  const { jobId, fingerprint } = await two.view();
+  assert.notEqual(jobId, (await one.view()).jobId);
+
+  // The page of one video cannot reach the other, not even with the other's secret.
+  assert.equal((await two.record('scn_01', recording, { 'x-script-token': one.token })).status, 403);
+  assert.equal((await one.record('scn_01', recording, { 'x-script-job': jobId })).status, 422);
+  assert.equal((await two.record('scn_01', recording, { 'x-script-job': jobId })).status, 200);
+  assert.ok((await readdir(join(app.root, 'two'))).includes('takes.json'));
+  assert.ok(!(await readdir(join(app.root, 'one'))).includes('takes.json'));
+
+  const choice = { base_fingerprint: fingerprint, scene_id: 'scn_01' };
+  assert.equal((await two.change('/api/take/use', { ...choice, take: 1, accept_other_words: false })).status, 200);
+  const [scene] = (await two.view()).scenes;
+  assert.deepEqual([scene?.audio.state, scene?.takes.map(({ number, inUse }) => [number, inUse])], ['recorded', [[1, true]]]);
+  const url = scene?.takes[0]?.url ?? '';
+  assert.ok(url.startsWith(`${twoPrefix}/files/`), url);
+  assert.equal((await app.get(url)).status, 200);
+  assert.deepEqual((await one.view()).scenes[0]?.takes, []);
+  assert.equal((await two.change('/api/take/clear', choice)).status, 200);
+  assert.equal((await two.view()).scenes[0]?.usesRecording, false);
+});
+
+test('a recording may be larger than any other request', async (t) => {
+  const app = await openApp(t, ['one']);
+  const editor = await app.open('one');
+  // It is no sound, so it is refused, but only after all of it was read.
+  const answer = await editor.record('scn_01', Buffer.alloc(MAX_REQUEST_BYTES + 1));
+  assert.equal(answer.status, 422, answer.text);
+  assert.deepEqual(await readdir(app.uploadsFolder), []);
 });
 
 // ── Who and what is answered ─────────────────────────────────────────────────
@@ -282,7 +344,7 @@ test('the store is asked for the one local person each time', async (t) => {
     create: async () => assert.fail('nothing is made here'),
     change: async () => assert.fail('nothing is changed here'),
   };
-  const started = await startWebApp({ store, runCommand: runCli, port: 0, story: { env: {}, fetch: NO_NETWORK }, voice: { elevenLabsApiKey: undefined, fetch: NO_NETWORK }, terminal: quiet, hasSay: false });
+  const started = await startWebApp({ store, runCommand: runCli, port: 0, links: { fetch: NO_NETWORK }, story: { env: {}, fetch: NO_NETWORK }, voice: { elevenLabsApiKey: undefined, fetch: NO_NETWORK }, terminal: quiet, hasSay: false });
   assert.ok(started.status === 'listening');
   t.after(() => started.server.close('SIGTERM'));
   await fetch(new URL('/api/projects', started.server.address));
@@ -372,4 +434,23 @@ test('paid runs that end at the same moment are each recorded once, in the trace
   }
   assert.equal(spans.length, titles.length * 3);
   assert.doesNotMatch(app.terminal(), /could not be|not recorded/);
+});
+
+test('ending the app cuts off a recording that is still being sent, and leaves nothing of it', { timeout: 20_000 }, async (t) => {
+  const app = await openApp(t, ['one', 'two']);
+  const [, editor] = [await app.open('one'), await app.open('two')];
+  const headers = { origin: editor.origin, 'x-script-token': editor.token, 'content-type': 'audio/webm', 'x-take-scene': 'scn_01', 'x-take-plan': (await editor.view()).fingerprint };
+  const upload = httpRequest(`${editor.origin}${await app.prefixOf('two')}/api/take`, { method: 'POST', headers, agent: false });
+  // Being cut off is an error for this side, and what this test waits for.
+  upload.on('error', () => undefined);
+  t.signal.addEventListener('abort', () => upload.destroy());
+  const closed = new Promise((resolve) => upload.on('close', resolve));
+  upload.write('the beginning of a recording');
+  while ((await readdir(app.uploadsFolder)).length === 0) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.equal(await app.server.close('SIGINT'), 0);
+  await closed;
+  assert.deepEqual(await readdir(app.uploadsFolder), []);
+  assert.ok(!(await readdir(join(app.root, 'two'))).includes('takes.json'));
 });

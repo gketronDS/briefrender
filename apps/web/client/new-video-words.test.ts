@@ -4,7 +4,7 @@ import { MAX_TITLE_LENGTH } from '../server/new-video-types.ts';
 import { stepLines, suggestTitle, titlesLine } from './new-video-words.ts';
 import { fileProblem } from './source-kinds.ts';
 
-const words = { title: 'T', sourceName: 'a.pptx', steps: ['source', 'scenes', 'words'] as const, noPictures: 'No pictures.' };
+const words = { title: 'T', sourceName: 'a.pptx', steps: ['source', 'scenes', 'words'] as const, noPictures: 'No pictures.', doing: null };
 
 test('the name of the video comes from the brief, or else from the file', () => {
   assert.equal(suggestTitle('week.brief.json', '{"title":" The week "}'), 'The week');
@@ -29,7 +29,8 @@ test('a failure stands at its step, and nothing after it is said to be done', ()
 test('only the steps that this video needs are named', () => {
   const lines = stepLines({ ...words, steps: ['slides', 'scenes', 'words'], state: 'running', step: 'slides' });
   assert.deepEqual(lines.map(({ text }) => text), ['Making slides from your story…', 'Scenes', 'Narration and captions']);
-  assert.equal(stepLines({ ...words, steps: ['source'], state: 'running', step: 'source' }).length, 1);
+  const reading = stepLines({ ...words, steps: ['source'], doing: 'Reading the PDF', state: 'running', step: 'source' });
+  assert.deepEqual(reading.map(({ text }) => text), ['Reading the PDF…']);
 });
 
 test('a finished video names its scenes, but not a hundred of them', () => {
@@ -40,6 +41,10 @@ test('a finished video names its scenes, but not a hundred of them', () => {
 
 test('another kind of file and one that is too large are refused in one sentence', () => {
   assert.equal(fileProblem('Deck.PPTX', 10), null);
-  assert.equal(fileProblem('a.pdf', 10), '“a.pdf” cannot be used. Choose a PowerPoint (.pptx) or a brief (.json).');
-  assert.equal(fileProblem('a.json', 1_000_001), 'This file is too large: a brief may have up to 1 MB.');
+  assert.equal(fileProblem('Notes.markdown', 10), null);
+  assert.equal(
+    fileProblem('a.xlsx', 10),
+    '“a.xlsx” cannot be used. These can: PowerPoint (.pptx), PDF (.pdf), Word (.docx) and Jupyter notebook (.ipynb), up to 50 MB; Markdown (.md), plain text (.txt) and saved web page (.html), up to 10 MB; Briefrender brief (.json), up to 1 MB.',
+  );
+  assert.equal(fileProblem('a.json', 1_000_001), 'This file is too large: a file of this kind may have up to 1 MB.');
 });

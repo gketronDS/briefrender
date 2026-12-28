@@ -342,6 +342,12 @@ export function makeVoicePanel(host: VoicePanelHost): VoicePanel {
   });
   findElement('make-free', HTMLButtonElement).addEventListener('click', () => void makeFree());
 
+  function showFileProblem(id: string, sentence: string | null): void {
+    const place = findElement(id, HTMLElement);
+    place.textContent = sentence ?? '';
+    place.hidden = sentence === null;
+  }
+
   function update(view: ScriptView): void {
     // Whatever went wrong was said about the plan or the audio as they were.
     problemPart.hidden = true;
@@ -352,9 +358,8 @@ export function makeVoicePanel(host: VoicePanelHost): VoicePanel {
     if (shownPreview !== null && shownPreview.fingerprint !== view.fingerprint) {
       dropPreview();
     }
-    const problem = findElement('voice-file-problem', HTMLElement);
-    problem.textContent = view.voiceFileProblem ?? '';
-    problem.hidden = view.voiceFileProblem === null;
+    showFileProblem('voice-file-problem', view.voiceFileProblem);
+    showFileProblem('takes-problem', view.takesProblem);
     hasKey = view.voice.hasKey;
     section.hidden = false;
     if (isFilledIn) {

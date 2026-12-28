@@ -34,6 +34,7 @@ import { StoryError } from '../../orchestrator/story/story-error.ts';
 import { storyFacts } from '../../orchestrator/story/story-facts.ts';
 import type { StoryEnding, StoryFailureCode } from '../../orchestrator/story/story-facts.ts';
 import { defaultStorySettings } from '../../orchestrator/story/story-limits.ts';
+import { slideTextProblem } from '../../orchestrator/story/check-proposal.ts';
 import { createStoryStandInGateway } from '../../orchestrator/story/story-stand-in.ts';
 import { storyToBrief } from '../../orchestrator/story/story-to-brief.ts';
 import { paidRunRefusal } from './plan-command.ts';
@@ -80,6 +81,8 @@ export interface StoryEnvironment {
 export interface ProposeOptions {
   // Allows a new proposal to take the place of a story that a person has changed or approved.
   replace?: boolean;
+  // What the person calls the video. The free story gets it as its title when it fits on a slide.
+  freeTitle?: string;
 }
 
 export interface ApproveOptions {
@@ -196,7 +199,7 @@ async function proposeInFolder(
     if (holdsWork && options.replace !== true) {
       return refusal('would_replace_changes', 'The story in this folder was changed or approved by a person, or cannot be read. A new proposal would replace it.');
     }
-    return propose(folder, request, source.material, 'story' in earlier ? earlier.story : null, mode, environment, onRecording);
+    return propose(folder, request, source.material, 'story' in earlier ? earlier.story : null, mode, environment, options.freeTitle, onRecording);
   });
 }
 
@@ -207,6 +210,7 @@ async function propose(
   earlier: Story | null,
   mode: StoryMode,
   environment: StoryEnvironment,
+  freeTitle: string | undefined,
   onRecording: (recording: StoryRecording) => void,
 ): Promise<ProposeStoryResult> {
   const settings = defaultStorySettings();
@@ -278,7 +282,9 @@ async function propose(
     return { ...refusal(outcome.code, withMissingFiles(outcome.message)), cost: wasSent ? cost : null };
   }
 
-  const story = storyOf(outcome.proposed, material, request, earlier, approved === null ? null : settings.propose.model);
+  const proposal = storyOf(outcome.proposed, material, request, earlier, approved === null ? null : settings.propose.model);
+  const isTitled = approved === null && freeTitle !== undefined && slideTextProblem('title', freeTitle) === null;
+  const story = isTitled ? { ...proposal, title: freeTitle, title_own_words: true } : proposal;
   const problem =
     // Kept beside the story, because `brief` will replace the deck.json it may come from.
     (await writeProblem(() => writeFileAtomically(join(folder, SOURCE_MATERIAL_FILE), `${printableJson(material, 2)}\n`), SOURCE_MATERIAL_FILE)) ??
