@@ -25,8 +25,8 @@ before(async () => {
 });
 after(() => testDatabase.drop());
 
-const reserve = (principal: BillingPrincipal, projectId: string, now = NOW): Promise<FundingResult> =>
-  database.write((sql) => reserveVideo(sql, { principal, projectId, policy: TEST_POLICY, now }));
+const reserve = (principal: BillingPrincipal, projectId: string, now = NOW, paymentMode: 'test' | 'live' = 'test'): Promise<FundingResult> =>
+  database.write((sql) => reserveVideo(sql, { principal, projectId, policy: TEST_POLICY, paymentMode, now }));
 const complete = (principal: BillingPrincipal, projectId: string, generation = 1) =>
   database.write((sql) => completeVideo(sql, { workspaceId: principal.workspaceId, projectId, generation, now: NOW }, 'download'));
 const release = (principal: BillingPrincipal, projectId: string, generation = 1) =>
@@ -36,8 +36,9 @@ const summaryOf = (result: FundingResult): string => (result.status === 'funded'
 async function subscribe({ workspaceId }: BillingPrincipal, changes: { status?: string; planKey?: string } = {}): Promise<void> {
   await database.write(async (sql) => {
     await lockBillingAccount(sql, workspaceId, NOW);
+    await sql.query("UPDATE billing_accounts SET stripe_customer_id = $2, stripe_mode = 'test' WHERE workspace_id = $1", [workspaceId, `cus_${workspaceId}`]);
     await sql.query('DELETE FROM subscriptions WHERE workspace_id = $1', [workspaceId]);
-    await sql.query('INSERT INTO subscriptions VALUES ($1, $2, $3, $4, $5, $6, NULL)', [
+    await sql.query('INSERT INTO subscriptions VALUES ($1, $2, $3, $4, $5, $6, NULL, NULL)', [
       workspaceId, `sub_${randomUUID()}`, changes.status ?? 'active', changes.planKey ?? 'individual', PERIOD_START, PERIOD_END,
     ]);
   });
@@ -104,6 +105,30 @@ test('a plan is used before the free video, up to its limit, also when requests 
   const results = await Promise.all(videos.map((video) => reserve(person, video)));
   assert.deepEqual(results.map(summaryOf).sort(), ['plan 1', 'plan 1', ...Array<string>(3).fill('plan_limit_reached')]);
   assert.equal(await database.readSnapshot((sql) => readFreeVideo(sql, person.accountId)), 'available');
+});
+
+test('a plan video that was given up frees its place', async () => {
+  const person = await createWorkspace(database);
+  await subscribe(person);
+  const [first, second, third] = [randomUUID(), randomUUID(), randomUUID()];
+  await reserve(person, first);
+  await reserve(person, second);
+  await release(person, first);
+  assert.equal(summaryOf(await reserve(person, third)), 'plan 1');
+});
+
+test('a free video goes on while a later company bill is unpaid', async () => {
+  const person = await createWorkspace(database);
+  const video = randomUUID();
+  await reserve(person, video);
+  await subscribe(person, { status: 'unpaid' });
+  assert.equal(summaryOf(await reserve(person, video)), 'free 1');
+});
+
+test('what was bought with a test card allows nothing on the live side', async () => {
+  const person = await createWorkspace(database);
+  await subscribe(person);
+  assert.equal(summaryOf(await reserve(person, randomUUID(), NOW, 'live')), 'free 1');
 });
 
 test('videos of an earlier period do not count in this one', async () => {

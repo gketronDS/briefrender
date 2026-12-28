@@ -8,13 +8,27 @@ export interface KnownSubscription {
   periodStart: Date;
   periodEnd: Date;
   endsAt: Date | null;
+  // Null unless its status is 'past_due'.
+  pastDueSince: Date | null;
+}
+
+export interface PlanEntitlement {
+  kind: 'plan';
+  plan: Plan;
+  // Videos are counted from here.
+  countedFrom: Date;
+  validUntil: Date;
+  // True during the days of grace.
+  isPaymentLate: boolean;
+  renews: boolean;
 }
 
 export type Entitlement =
-  // Videos are counted from `countedFrom`. `isPaymentLate` is true during the days of grace.
-  | { kind: 'plan'; plan: Plan; countedFrom: Date; validUntil: Date; isPaymentLate: boolean; renews: boolean }
+  | PlanEntitlement
   // There is a subscription, but it is not paid for. Somebody has to act in Stripe's portal.
   | { kind: 'payment_problem' }
+  // Somebody pays, but for a price that belongs to none of our plans. That is our mistake to repair.
+  | { kind: 'plan_not_recognised' }
   | { kind: 'none' };
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -33,10 +47,14 @@ export function entitlementOf(subscriptions: readonly KnownSubscription[], polic
     return allowed.reduce((best, next) => (next.plan.videosPerPeriod > best.plan.videosPerPeriod ? next : best));
   }
   const isUnpaid = subscriptions.some(({ status }) => UNPAID_STATUSES.includes(status));
-  return isUnpaid ? { kind: 'payment_problem' } : { kind: 'none' };
+  if (isUnpaid) {
+    return { kind: 'payment_problem' };
+  }
+  const isNotRecognised = subscriptions.some(({ status, planKey }) => PAID_STATUSES.includes(status) && findPlan(policy, planKey) === null);
+  return isNotRecognised ? { kind: 'plan_not_recognised' } : { kind: 'none' };
 }
 
-function planOf(subscription: KnownSubscription, policy: CommercialPolicy, now: Date): Extract<Entitlement, { kind: 'plan' }> | null {
+function planOf(subscription: KnownSubscription, policy: CommercialPolicy, now: Date): PlanEntitlement | null {
   const plan = findPlan(policy, subscription.planKey);
   const validUntil = paidUntil(subscription, policy);
   if (plan === null || validUntil === null || now >= validUntil) {
@@ -48,17 +66,17 @@ function planOf(subscription: KnownSubscription, policy: CommercialPolicy, now: 
     countedFrom: subscription.periodStart,
     validUntil,
     isPaymentLate: subscription.status === 'past_due',
-    renews: subscription.endsAt === null,
+    // It may also stop later than this period. Until then it renews.
+    renews: subscription.endsAt === null || subscription.endsAt > subscription.periodEnd,
   };
 }
 
-function paidUntil({ status, periodStart, periodEnd, endsAt }: KnownSubscription, policy: CommercialPolicy): Date | null {
+function paidUntil({ status, periodEnd, endsAt, pastDueSince }: KnownSubscription, policy: CommercialPolicy): Date | null {
   let until: Date | null = null;
   if (PAID_STATUSES.includes(status)) {
     until = new Date(periodEnd.getTime() + RENEWAL_MAY_BE_LATE_MS);
-  } else if (status === 'past_due') {
-    // Stripe has begun the new period already, and it is that one which is not paid.
-    until = new Date(periodStart.getTime() + policy.graceDays * DAY_MS);
+  } else if (status === 'past_due' && pastDueSince !== null) {
+    until = new Date(pastDueSince.getTime() + policy.graceDays * DAY_MS);
   }
   const stopsEarlier = until !== null && endsAt !== null && endsAt < until;
   return stopsEarlier ? endsAt : until;

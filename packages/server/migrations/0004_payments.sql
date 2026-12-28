@@ -34,6 +34,9 @@ CREATE TABLE subscriptions (
   period_end timestamptz NOT NULL,
   -- Set when it will not be renewed.
   ends_at timestamptz,
+  -- When we first heard that a payment is late. The days of grace count from here.
+  past_due_since timestamptz,
+  CHECK ((status = 'past_due') = (past_due_since IS NOT NULL)),
   CHECK (period_start <= period_end)
 );
 CREATE INDEX subscriptions_of_workspace ON subscriptions (workspace_id);

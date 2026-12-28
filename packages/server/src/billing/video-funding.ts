@@ -6,8 +6,9 @@ import { countPlanVideos, lockBillingAccount, readSubscriptions } from './billin
 import { refused } from './billing-services.ts';
 import type { BillingPrincipal, Refused } from './billing-services.ts';
 import type { CommercialPolicy } from './commercial-policy.ts';
+import type { PaymentMode } from './payment-service.ts';
 import { entitlementOf } from './entitlement.ts';
-import type { Entitlement } from './entitlement.ts';
+import type { Entitlement, PlanEntitlement } from './entitlement.ts';
 
 export interface VideoFunding {
   source: 'free' | 'plan';
@@ -23,6 +24,7 @@ export interface FundingRequest {
   principal: BillingPrincipal;
   projectId: string;
   policy: CommercialPolicy;
+  paymentMode: PaymentMode;
   now: Date;
 }
 
@@ -35,9 +37,9 @@ interface FundingRow {
 // Call this before anything that costs money, in the transaction that starts the work. Asking
 // again for the same project gives the same answer and counts nothing twice.
 export async function reserveVideo(sql: SqlRunner, request: FundingRequest): Promise<FundingResult> {
-  const { principal, projectId, policy, now } = request;
+  const { principal, projectId, policy, paymentMode, now } = request;
   await lockBillingAccount(sql, principal.workspaceId, now);
-  const entitlement = entitlementOf(await readSubscriptions(sql, principal.workspaceId), policy, now);
+  const entitlement = entitlementOf(await readSubscriptions(sql, principal.workspaceId, paymentMode), policy, now);
   const newest = await readNewestFunding(sql, principal.workspaceId, projectId);
   if (newest !== null && newest.state !== 'released') {
     return continueVideo(newest, entitlement);
@@ -49,6 +51,8 @@ export async function reserveVideo(sql: SqlRunner, request: FundingRequest): Pro
     // The company's unpaid bill is never quietly passed on to somebody's own free video.
     case 'payment_problem':
       return paymentProblem();
+    case 'plan_not_recognised':
+      return notRecognised();
     case 'none':
       return reserveFreeVideo(sql, request, generation);
   }
@@ -58,6 +62,9 @@ function continueVideo(row: FundingRow, entitlement: Entitlement): FundingResult
   if (row.source === 'plan' && entitlement.kind === 'payment_problem') {
     return paymentProblem();
   }
+  if (row.source === 'plan' && entitlement.kind === 'plan_not_recognised') {
+    return notRecognised();
+  }
   if (row.source === 'plan' && entitlement.kind === 'none') {
     return refused('plan_needed', 'This video was made on a plan that has ended. Choose a plan to go on with it. What you have is still here.');
   }
@@ -65,7 +72,7 @@ function continueVideo(row: FundingRow, entitlement: Entitlement): FundingResult
 }
 
 async function reserveOnPlan(
-  sql: SqlRunner, request: FundingRequest, { plan, countedFrom }: Extract<Entitlement, { kind: 'plan' }>, generation: number,
+  sql: SqlRunner, request: FundingRequest, { plan, countedFrom }: PlanEntitlement, generation: number,
 ): Promise<FundingResult> {
   const used = await countPlanVideos(sql, request.principal.workspaceId, countedFrom);
   if (used >= plan.videosPerPeriod) {
@@ -125,6 +132,10 @@ async function insertFunding(
 
 function paymentProblem(): Refused {
   return refused('payment_problem', 'The last payment for this workspace did not go through. Update the payment details to make videos again. What you have is still here.');
+}
+
+function notRecognised(): Refused {
+  return refused('plan_not_recognised', 'We cannot tell which plan this workspace pays for. This is our mistake. Please write to us. What you have is still here.');
 }
 
 export interface FundedVideo {

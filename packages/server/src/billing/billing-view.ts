@@ -4,6 +4,7 @@ import { countPlanVideos, readSubscriptions } from './billing-rows.ts';
 import type { BillingPrincipal, BillingServices } from './billing-services.ts';
 import type { PlanKey } from './commercial-policy.ts';
 import { entitlementOf } from './entitlement.ts';
+import type { Entitlement } from './entitlement.ts';
 import type { PlanPrice } from './payment-service.ts';
 import { readFreeVideo } from './video-funding.ts';
 
@@ -19,7 +20,7 @@ export interface PlanInUse {
 }
 
 export interface BillingView {
-  state: 'plan' | 'payment_problem' | 'none';
+  state: Entitlement['kind'];
   plan: PlanInUse | null;
   // Of the person who asks, not of the workspace.
   freeVideo: 'available' | 'reserved' | 'completed';
@@ -28,7 +29,7 @@ export interface BillingView {
 export async function readBilling(services: BillingServices, principal: BillingPrincipal): Promise<BillingView> {
   return services.database.readSnapshot(async (sql) => {
     const freeVideo = await readFreeVideo(sql, principal.accountId);
-    const entitlement = entitlementOf(await readSubscriptions(sql, principal.workspaceId), services.policy, services.clock.now());
+    const entitlement = entitlementOf(await readSubscriptions(sql, principal.workspaceId, services.payments.mode), services.policy, services.clock.now());
     if (entitlement.kind !== 'plan') {
       return { state: entitlement.kind, plan: null, freeVideo };
     }
@@ -49,7 +50,7 @@ export interface PlanForSale {
 // offer the plan.
 export async function listPlansForSale(services: BillingServices): Promise<PlanForSale[]> {
   const forSale = services.policy.plans.flatMap((plan) => {
-    const priceId = services.planPrices[plan.key];
+    const priceId = services.planPrices[plan.key]?.[0];
     return priceId === undefined ? [] : [{ plan, priceId }];
   });
   return Promise.all(forSale.map(async ({ plan, priceId }) => ({ ...plan, price: await services.payments.readPrice(priceId) })));

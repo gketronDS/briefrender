@@ -20,8 +20,8 @@ placeholders, and there is no page for it yet. See "What is missing" at the end.
 1. **Only Stripe's answer counts.** Coming back from the payment page proves nothing. A message
    from Stripe is not believed for what it says either, because messages come twice, late and in
    the wrong order. It is only a reason to ask Stripe how things are now.
-2. **A workspace can have one payment page open.** Pressing twice, two tabs or a lost answer lead
-   to the same page. Choosing another plan first closes the page before it.
+2. **A workspace can have one payment page open.** Pressing twice or in two tabs leads to the
+   same page. Choosing another plan first closes the page before it.
 3. **One free video per person.** Another workspace, or deleting the project, gives no second one.
    Correcting a video and making it in other formats are still the same video.
 
@@ -33,6 +33,7 @@ placeholders, and there is no page for it yet. See "What is missing" at the end.
 | --- | --- |
 | has a paid plan | the video is made on the plan, until its videos for this period are used |
 | has a plan with a failed payment | goes on for the days of grace, then is refused |
+| pays for a price that we do not know | is refused, and whoever runs Briefrender is told |
 | has no plan | the video is the person's free one, if they still have it |
 
 A failed company payment never uses up somebody's own free video.
@@ -43,8 +44,8 @@ beginning has the next `generation` number, so work left over from an earlier on
 
 ## When things go wrong
 
-- **Stripe's answer gets lost.** Every request that makes something carries a key, so sending it
-  again finds what the first one made.
+- **Stripe's answer gets lost.** The request is sent again with the same key, and Stripe carries it
+  out once. If that fails too, the next press begins anew.
 - **A slow answer arrives after a newer one.** Questions are numbered, and the older one is dropped.
 - **A message never arrives.** `askAgainWhereDue` is made for a schedule and asks again. The
   schedule itself does not exist yet.
@@ -60,11 +61,13 @@ Type them yourself, and never into a chat. Without any of them payments are off.
 | --- | --- |
 | `BRIEFRENDER_STRIPE_SECRET_KEY` | the secret key, `sk_test_...`, or a restricted one, `rk_test_...` |
 | `BRIEFRENDER_STRIPE_WEBHOOK_SECRETS` | the webhook's signing secret, `whsec_...`; two with a comma while one is replaced |
-| `BRIEFRENDER_STRIPE_PRICE_INDIVIDUAL` | the price of that plan, `price_...`; a plan without a price is not for sale |
+| `BRIEFRENDER_STRIPE_PRICE_INDIVIDUAL` | the price of that plan, `price_...`; a plan without one is not for sale. When a price changes, put the new one first and keep the earlier ones after a comma, or whoever pays them loses the plan |
 | `BRIEFRENDER_STRIPE_PRICE_FREQUENT_CREATOR` | the same |
 | `BRIEFRENDER_STRIPE_PRICE_TEAM` | the same |
 
 A live key is refused as long as `commercial-policy.ts` says that its numbers are placeholders.
+
+The live side needs its own database: a workspace that began to pay on the test side cannot buy there.
 
 At Stripe the webhook needs these events: `customer.subscription.*`, `checkout.session.*`,
 `invoice.paid`, `invoice.payment_failed`, `invoice.payment_action_required`, `charge.refunded` and

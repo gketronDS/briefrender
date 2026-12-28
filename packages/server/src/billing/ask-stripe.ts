@@ -26,6 +26,7 @@ export type AlsoWrite = (sql: SqlRunner) => Promise<void>;
 
 // May throw a PaymentServiceError; nothing has changed then, and what was known still holds.
 // `alsoWrite` runs in the same transaction as the change, also when the answer was overtaken.
+// It does not run when nothing was asked: for 'no_customer' and 'wrong_mode'.
 export async function askStripe(services: BillingServices, workspaceId: string, alsoWrite: AlsoWrite = async () => {}): Promise<AskResult> {
   const question = await services.database.write((sql) => noteQuestion(sql, services, workspaceId));
   if (typeof question === 'string') {
@@ -68,15 +69,20 @@ async function keepAnswer(
   if (row.last_answer > question.number) {
     return 'overtaken';
   }
+  const late = await sql.query<{ stripe_subscription_id: string; past_due_since: Date }>(
+    'SELECT stripe_subscription_id, past_due_since FROM subscriptions WHERE workspace_id = $1 AND past_due_since IS NOT NULL', [workspaceId],
+  );
+  const lateSince = new Map(late.map((known) => [known.stripe_subscription_id, known.past_due_since]));
   // The answer holds all of them, so whatever it does not name is gone.
   await sql.query('DELETE FROM subscriptions WHERE workspace_id = $1', [workspaceId]);
   for (const subscription of subscriptions) {
     await sql.query(
-      `INSERT INTO subscriptions (workspace_id, stripe_subscription_id, status, plan_key, period_start, period_end, ends_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+      `INSERT INTO subscriptions (workspace_id, stripe_subscription_id, status, plan_key, period_start, period_end, ends_at, past_due_since)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
       [
         workspaceId, subscription.id, subscription.status, planKeyOfPrice(services.planPrices, subscription.priceId),
         subscription.periodStart, subscription.periodEnd, subscription.endsAt,
+        subscription.status === 'past_due' ? (lateSince.get(subscription.id) ?? services.clock.now()) : null,
       ],
     );
   }

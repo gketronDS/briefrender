@@ -9,7 +9,7 @@ const END = new Date('2027-02-01T00:00:00Z');
 const MIDDLE = new Date('2027-01-15T00:00:00Z');
 
 function subscription(changes: Partial<KnownSubscription> = {}): KnownSubscription {
-  return { status: 'active', planKey: 'individual', periodStart: START, periodEnd: END, endsAt: null, ...changes };
+  return { status: 'active', planKey: 'individual', periodStart: START, periodEnd: END, endsAt: null, pastDueSince: changes.status === 'past_due' ? START : null, ...changes };
 }
 const kindAt = (now: Date, ...subscriptions: KnownSubscription[]): string => entitlementOf(subscriptions, TEST_POLICY, now).kind;
 
@@ -37,16 +37,27 @@ test('a plan that will not renew stops on its last day, without the extra one', 
   assert.equal(kindAt(END, subscription({ endsAt: END })), 'none');
 });
 
-test('after a failed renewal the days of grace count from the start of the unpaid period', () => {
+test('after a failed renewal the days of grace count from when it was first late', () => {
   const late = subscription({ status: 'past_due' });
   const entitlement = entitlementOf([late], TEST_POLICY, new Date('2027-01-07T23:59:59Z'));
   assert.ok(entitlement.kind === 'plan' && entitlement.isPaymentLate);
   assert.equal(kindAt(new Date('2027-01-08T00:00:00Z'), late), 'payment_problem');
 });
 
-test('an unknown price allows nothing', () => {
-  assert.equal(kindAt(MIDDLE, subscription({ planKey: null })), 'none');
-  assert.equal(kindAt(MIDDLE, subscription({ planKey: 'a plan of last year' })), 'none');
+test('a charge that fails late in a paid month has its full days of grace too', () => {
+  const late = subscription({ status: 'past_due', pastDueSince: new Date('2027-01-20T00:00:00Z') });
+  assert.equal(kindAt(new Date('2027-01-26T00:00:00Z'), late), 'plan');
+});
+
+test('a plan that stops in a later period still renews until then', () => {
+  const entitlement = entitlementOf([subscription({ endsAt: new Date('2027-04-01T00:00:00Z') })], TEST_POLICY, MIDDLE);
+  assert.ok(entitlement.kind === 'plan' && entitlement.renews);
+});
+
+test('a paid price of no plan allows nothing, but is not taken for no plan', () => {
+  assert.equal(kindAt(MIDDLE, subscription({ planKey: null })), 'plan_not_recognised');
+  assert.equal(kindAt(MIDDLE, subscription({ planKey: 'a plan of last year' })), 'plan_not_recognised')
+  assert.equal(kindAt(MIDDLE, subscription({ planKey: null, status: 'canceled' })), 'none');
 });
 
 test('of two paid plans the larger one counts, and an unpaid one takes nothing away', () => {

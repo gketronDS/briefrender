@@ -16,6 +16,7 @@ interface SubscriptionRow {
   period_start: Date;
   period_end: Date;
   ends_at: Date | null;
+  past_due_since: Date | null;
 }
 
 const ACCOUNT_COLUMNS = 'stripe_mode, stripe_customer_id, answered_at';
@@ -39,13 +40,16 @@ function accountOf(row: AccountRow): BillingAccount {
   return { customer: id === null || mode === null ? null : { id, mode }, answeredAt };
 }
 
-export async function readSubscriptions(sql: SqlRunner, workspaceId: string): Promise<KnownSubscription[]> {
+// Only those of the side in use. What was bought with a test card allows nothing on the live side.
+export async function readSubscriptions(sql: SqlRunner, workspaceId: string, mode: PaymentMode): Promise<KnownSubscription[]> {
   const rows = await sql.query<SubscriptionRow>(
-    'SELECT status, plan_key, period_start, period_end, ends_at FROM subscriptions WHERE workspace_id = $1',
-    [workspaceId],
+    `SELECT status, plan_key, period_start, period_end, ends_at, past_due_since
+     FROM subscriptions JOIN billing_accounts USING (workspace_id) WHERE workspace_id = $1 AND stripe_mode = $2`,
+    [workspaceId, mode],
   );
   return rows.map((row) => ({
     status: row.status, planKey: row.plan_key, periodStart: row.period_start, periodEnd: row.period_end, endsAt: row.ends_at,
+    pastDueSince: row.past_due_since,
   }));
 }
 
