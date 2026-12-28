@@ -195,7 +195,7 @@ export function createProjectStory({ id, store, principal, runCommand, tools, te
 
   async function makeCut(files: StoryFiles, steps: MakingStep[], make: (making: MakingTools) => Promise<{ sceneTitles: string[] }>): Promise<void> {
     await making.run({ title, sourceName: files.sourceName, steps }, async (progress: MakingProgress) => {
-      const { sceneTitles } = await make({ ...progress, runCommand, isEnding: () => isEnding });
+      const { sceneTitles } = await make({ ...progress, runCommand });
       return { title, projectId: id, made: 'video', sceneTitles };
     });
   }

@@ -12,9 +12,9 @@ Press Ctrl-C in the terminal to end the app. Work that has begun in any video is
 
 ## What is a video
 
-Each folder directly inside the videos folder that holds a `deck.json` or a `plan.json`. Its title is the folder's name. The one that changed last comes first; that is the newest time of `deck.json`, `plan.json` and `voice.json`. The length is the one the editor shows, so it follows the audio where there is audio that fits.
+Each folder directly inside the videos folder that holds a `deck.json`, a `plan.json` or a `source.json`. Its title is the folder's name. The one that changed last comes first; that is the newest time of `deck.json`, `plan.json`, `voice.json`, `story.json` and `source.json`. The length is the one the editor shows, so it follows the audio where there is audio that fits.
 
-- With a `deck.json` but no `plan.json` it is a draft. "Go on with the story" opens its page "Story".
+- Without a `plan.json` it is a draft: its source was read, as slides (`deck.json`) or as text (`source.json`). "Go on with the story" opens its page "Story".
 - When its files cannot be read, it says why and has no button.
 - Other folders are not listed. A folder that is a link is not listed either, and a video whose `deck.json` or `plan.json` is a link out of its folder cannot be opened. This is looked at when the videos are listed and when a video's page is opened, not before each change: if you put a link in the place of a folder while its editor is open, that editor reads and saves where the link leads.
 - Folders whose name begins with `.new-video-` are not listed: they are videos that are being made. One that is still there when no app is running is left from a crash, and you can delete it.
@@ -23,26 +23,28 @@ The deck and the plan of every video are read for the list, and its audio too, b
 
 ## Making a video
 
-"New video" asks for a source and a name. The source is a brief (.json, up to 1 MB), the sample, which is a brief too, or a PowerPoint (.pptx, up to 100 MB).
+"New video" asks for a source and a name. The source is a link, a file, or the sample. [Start from a link or a file](links-and-files.md) lists what can be read, what is refused and how a link is opened safely.
 
 - A **brief** says already what the video tells, so the video is made at once, with `brief` and then `plan --stand-in`.
-- A **PowerPoint** is only read, with `decompose`. It becomes a draft: a project without a video, listed under "Your videos" with the button "Go on with the story". Its page "Story" opens at once.
+- A **link or any other file** is only read, as the `take` command does. It becomes a draft: a project without a video, listed under "Your videos" with the button "Go on with the story". Its page "Story" opens at once.
 
-None of this uses a key or the network, and the words are the free stand-in's.
+- A link to a **folder of notebooks** leads to a list first, to pick one from.
+
+None of this uses a key, and the words are the free stand-in's. Only a link uses the network: this computer asks the site or GitHub for it. What a link leads to is said before it is opened, from its text alone.
 
 - The project becomes a folder with its name. Signs that lead elsewhere or that not every system allows are replaced, so "Week 1: start" becomes "Week 1 - start". A name that is taken gets a number.
 - The folder appears only when everything worked. After a failure nothing is left, and the page keeps your choices.
 - Your file is read, not kept: the folder holds the deck that was made from it.
 - One source is read at a time. It goes on when you close the tab, and "New video" shows it again.
-- Slides of a PowerPoint need LibreOffice and pdftoppm. On a Mac the app of LibreOffice is found where its installer puts it; pdftoppm comes with `brew install poppler`. Without them the source is read too, and a story can be made of it. Only "Keep my slides as they are" then gives a video that cannot be played.
-- Ctrl-C waits for the work that has begun. In a terminal it also ends LibreOffice; if it was still drawing the slides, that project is not kept.
+- Slides of a PowerPoint need LibreOffice and pdftoppm, and a PDF needs pdftoppm and the other programs of Poppler. On a Mac the app of LibreOffice is found where its installer puts it; pdftoppm comes with `brew install poppler`. Without them the source is read too, and a story can be made of it. Only "Keep my slides as they are" then gives a video that cannot be played.
+- Ctrl-C waits for the work that has begun, but stops opening a link. In a terminal it also ends LibreOffice; if it was still drawing the slides, that project is not kept.
 - When LangSmith tracing is turned on in the environment, nothing is made, because the deck's text would be sent there.
 
 ## The story
 
 The page "Story" takes a source to an approved [story](story-from-a-source.md) and a first cut. It shows what the project's files say, so you can leave at any step and come back, also after the app was started again.
 
-1. **Who is watching, and what for.** One of three viewers, and what they should be able to do afterwards, in up to 200 characters. "Keep my slides as they are" is the other way: a video of the slides themselves, without a story. It is there only while there is no video and no approved story.
+1. **Who is watching, and what for.** One of three viewers, and what they should be able to do afterwards, in up to 200 characters. "Keep my slides as they are" is the other way: a video of the slides themselves, without a story. It is there only for a PowerPoint or a PDF, while there is no video and no approved story.
 2. **The price.** The most it can cost, what is expected, what is sent and to whom, and which parts of the source could not be read. Nothing is sent before you press the button that names the highest price. "Try it free with copied sentences" shows the steps without a model.
 3. **The points.** Each sentence stands beside the words of your source that support it, with the place. You can reword, move and remove. Texts of your own are marked, with a warning when a number in them is not in the quotes. What was left out or taken out is folded below.
 4. **The first cut.** "Approve and make my first cut" makes new slides from the points and copies the narration from them. It is free.
@@ -73,10 +75,10 @@ Making a video needs the secret of the page "New video", and each project's page
 
 - `apps/web/server/project-store.ts` is all that the app knows about where videos are kept. Each question to it says for whom; here that is always the same local person (`LOCAL_PRINCIPAL` in `web-app.ts`). `folder-projects.ts` is the one that reads a folder. An id is a hash of the folder's name, and it only picks one of the folders that are there at that moment, so no path ever comes from a request.
 - `apps/web/server/web-app.ts` joins the list and the editors. An editor (`openFolderEditor` in `apps/script-editor/server.ts`) is made when its video is first opened and stays until the app ends. The server writes the prefix `/projects/<id>` into the editor's page, which puts it before every `/api/...` address; the addresses of pictures and audio come with it from the server. Its option `save` replaces how changed words are saved; without it they go into `plan.json`.
-- `apps/web/server/new-video.ts` answers for the page `/new`: `new-video-request.ts` decides which request may make a video, `make-video.ts` fills a folder with the commands, and `create` of the store keeps it. `cli.ts` hands its `runCli` in, because it imports the app.
+- `apps/web/server/new-video.ts` answers for the page `/new`: `new-video-request.ts` decides which request may make a video, `make-video.ts` fills a folder with takeIn and the commands, and `create` of the store keeps it. `cli.ts` hands its `runCli` in, because it imports the app.
 - `apps/web/server/story-pages.ts` answers for `/projects/<id>/story` of every project, and `project-story.ts` holds what is going on in one: one work at a time, and a number (`turn`) that goes out with each price and is used up by the first run it starts. `story-step.ts` is the only file that calls the story step (`apps/cli/src/story-*.ts`), and the only one that gets the key. A free story gets an empty environment and a `fetch` that refuses.
 - `make-video.ts` makes the first cut in the hidden folder `.first-cut` inside the project, then moves it into place under the plan's lock, `plan.json` last. The store's `change` runs such work on a project's folder.
-- What a video can be made from is one list, `apps/web/client/source-kinds.ts`, which the page and the server share. A new kind is an entry there and the command that reads it in `readSource` of `make-video.ts`.
+- What a video can be made from is one list, `apps/web/client/source-kinds.ts`, which the page and the server share. All kinds but the brief come from `packages/contracts/src/intake-files.ts` and are read by `takeIn` (`apps/cli/src/take-in.ts`), so a new kind is added there and not in the app. `describe-link.ts` says what a link is.
 - Files that are the same for every video (scripts, styles, fonts) stay at the root.
 - `apps/web/client` holds the pages "Your videos", "New video" and "Story". What "Story" shows follows from the server's answer (`partsToShow` in `story-words.ts`); it adds nothing to the browser's history. There is no build step; see [the script editor](script-editor.md#for-maintainers).
 

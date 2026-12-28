@@ -8,9 +8,11 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { findUnsafeCharacter } from '../../../packages/contracts/src/testing/unsafe-characters.ts';
 import { runCli } from '../../cli/src/cli.ts';
+import { takeIn } from '../../cli/src/take-in.ts';
 import { writeMarkerJob } from '../../media-executor/src/testing/marker-job.ts';
 import { createJobFileList } from '../../script-editor/job-file-list.ts';
 import { readScriptView } from '../../script-editor/script-view.ts';
+import { NO_NETWORK } from '../../script-editor/testing/editor-client.ts';
 import { createFolderProjects } from './folder-projects.ts';
 import { ProjectStoreProblem } from './project-store.ts';
 import { LOCAL_PRINCIPAL } from './web-app.ts';
@@ -90,6 +92,25 @@ test('a folder that is no video is not listed; one that cannot be opened is, wit
   for (const project of listed.filter(({ title }) => ['no-deck', 'deck-folder'].includes(title))) {
     assert.equal(await store.open(LOCAL_PRINCIPAL, project.id), null, project.title);
     await assert.rejects(store.change(LOCAL_PRINCIPAL, project.id, async () => 1), ProjectStoreProblem);
+  }
+});
+
+test('a folder with only a source.json is a draft, and says when that cannot be read', async () => {
+  const root = await videosFolder([]);
+  await takeIn({ filename: 'a.txt', bytes: Buffer.from('We sell two plans.') }, { outputDir: join(root, 'page'), fetch: NO_NETWORK });
+  await mkdir(join(root, 'broken-page'));
+  await writeFile(join(root, 'broken-page', 'source.json'), '{');
+  await mkdir(join(root, 'linked-page'));
+  await symlink(join(root, 'page', 'source.json'), join(root, 'linked-page', 'source.json'));
+  const store = await createFolderProjects(root);
+  const listed = await store.list(LOCAL_PRINCIPAL);
+  const found = Object.fromEntries(listed.map(({ title, state, problem }) => [title, [state, problem]]));
+  assert.deepEqual(found.page, ['draft', null]);
+  assert.equal(found['broken-page']?.[0], 'draft');
+  assert.ok(found['broken-page']?.[1]);
+  assert.match(found['linked-page']?.[1] ?? '', /source\.json is not a readable file/);
+  for (const { id, title } of listed) {
+    assert.equal((await store.open(LOCAL_PRINCIPAL, id)) !== null, title === 'page', title);
   }
 });
 

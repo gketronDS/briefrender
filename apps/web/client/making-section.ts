@@ -1,7 +1,9 @@
-// The third section of the page "New video": how far the work is, and how it ended.
+// The third section of the page "New video": how far the work is, and how it ended. When a link led to
+// several notebooks, a fourth one asks which.
 import { findElement, makeElement } from '../../script-editor/page/make-element.ts';
 import { makeButton, makeLink, showSteps } from './making-list.ts';
 import { readNewVideo } from './new-video-calls.ts';
+import type { NotebookChoice, NotebookLink } from '../server/new-video-types.ts';
 import type { ShownMaking } from './new-video-words.ts';
 import { sections, showSection, showSide, showStart } from './page-sections.ts';
 
@@ -17,6 +19,7 @@ export interface WaysBack {
   toSource: () => void;
   // Null when the page no longer has the file, as after a reload.
   toChoices: (() => void) | null;
+  toNotebook: (notebook: NotebookLink) => void;
 }
 
 type ReadyMaking = Extract<ShownMaking, { state: 'ready' }>;
@@ -50,6 +53,17 @@ function showFailed(ways: WaysBack): void {
   makingResult.replaceChildren(...back, makeButton('Change source', ways.toSource));
 }
 
+function showNotebooks({ notebooks, mayBeMore }: NotebookChoice, ways: WaysBack): void {
+  const buttons = notebooks.map((notebook) => {
+    const item = makeElement('li', '');
+    item.append(makeButton(notebook.name, () => ways.toNotebook(notebook)));
+    return item;
+  });
+  findElement('notebooks', HTMLElement).replaceChildren(...buttons);
+  findElement('more-notebooks', HTMLElement).hidden = !mayBeMore;
+  showSection('choose');
+}
+
 function showMaking(making: ShownMaking, ways: WaysBack): void {
   showSide(making.title, making.sourceName);
   makingHeading.textContent = 'Your walkthrough is taking shape.';
@@ -75,6 +89,9 @@ export async function followMaking(ways: WaysBack): Promise<void> {
     } else if (reply.making.state === 'none') {
       isFollowing = false;
       showStart('The app was started again. If your video was finished before that, it is under “All projects”; if not, choose the source again.');
+    } else if (reply.making.state === 'choose') {
+      isFollowing = false;
+      showNotebooks(reply.making, ways);
     } else {
       const now = JSON.stringify(reply.making);
       if (now !== shown) {

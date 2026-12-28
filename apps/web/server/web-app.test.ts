@@ -49,7 +49,7 @@ async function openApp(t: TestContext, names: string[], voice: Partial<VoiceEnvi
     store: await createFolderProjects(root),
     runCommand: runCli,
     port: 0,
-    story: { env: {}, fetch: NO_NETWORK }, voice: { elevenLabsApiKey: undefined, fetch: NO_NETWORK, ...voice },
+    links: { fetch: NO_NETWORK }, story: { env: {}, fetch: NO_NETWORK }, voice: { elevenLabsApiKey: undefined, fetch: NO_NETWORK, ...voice },
     terminal: quiet,
     hasSay: false,
   });
@@ -272,7 +272,7 @@ test('the store is asked for the one local person each time', async (t) => {
     create: async () => assert.fail('nothing is made here'),
     change: async () => assert.fail('nothing is changed here'),
   };
-  const started = await startWebApp({ store, runCommand: runCli, port: 0, story: { env: {}, fetch: NO_NETWORK }, voice: { elevenLabsApiKey: undefined, fetch: NO_NETWORK }, terminal: quiet, hasSay: false });
+  const started = await startWebApp({ store, runCommand: runCli, port: 0, links: { fetch: NO_NETWORK }, story: { env: {}, fetch: NO_NETWORK }, voice: { elevenLabsApiKey: undefined, fetch: NO_NETWORK }, terminal: quiet, hasSay: false });
   assert.ok(started.status === 'listening');
   t.after(() => started.server.close('SIGTERM'));
   await fetch(new URL('/api/projects', started.server.address));

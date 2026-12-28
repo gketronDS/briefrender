@@ -82,9 +82,10 @@ export async function readStoryFiles(folder: string, state: ProjectState): Promi
     story: hasStory ? storyView(reading) : null,
     storyProblem: reading.status === 'refused' ? sentenceWithoutFolder(reading.message, folder) : null,
     video: state === 'draft' ? 'none' : video,
-    canKeepSlides: state === 'draft' && deck !== null && !isDeckOfStory,
-    // Slides made from a brief have a brand and are drawn by the player itself.
+    canKeepSlides: state === 'draft' && deck !== null && !isDeckOfStory && deck.source.format !== 'ipynb',
+    slideWord: deck?.source.format === 'pdf' ? 'pages' : 'slides',
     hasVoice: typeof (await resolveJobFile(folder, VOICE_FILE)) !== 'string',
+    // Slides made from a brief have a brand and are drawn by the player itself.
     slidesHavePictures: deck !== null && (deck.brand !== undefined || deck.units.every((unit) => unit.background !== null)),
   };
 }
