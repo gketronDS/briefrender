@@ -13,7 +13,7 @@ export const GO_ON_SPEAKING = 'That was the last word. The recording goes on: pr
 const MICROPHONE_PROBLEMS: ReadonlyMap<string, string> = new Map([
   ['NotAllowedError', 'The browser may not use the microphone. Allow it for this page with the sign beside the address, or in the browser’s settings for this site. On a Mac, the browser itself also needs permission: System Settings, Privacy & Security, Microphone. Then press “Open the microphone”.'],
   ['NotFoundError', 'No microphone was found. Connect one, then press “Open the microphone”.'],
-  ['NotReadableError', 'The microphone cannot be opened. Perhaps another program is using it: end that, then press “Open the microphone”.'],
+  ['NotReadableError', 'The microphone cannot be opened. Perhaps another program is using it: end that, then press “Open the microphone”. Or choose another microphone, if you have one.'],
 ]);
 
 export function microphoneProblem(error: unknown): string {

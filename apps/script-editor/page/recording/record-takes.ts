@@ -81,6 +81,12 @@ export function recordTakes(teleprompter: Teleprompter, host: TakeRecorderHost, 
 
   // ── The microphone ─────────────────────────────────────────────────────────
 
+  // Empty when the person has never chosen one.
+  function microphoneToOpen(): string {
+    const chosen = panel.chosenMicrophone();
+    return chosen === '' ? rememberedMicrophone() : chosen;
+  }
+
   async function openMicrophone(): Promise<void> {
     happen({ kind: 'microphone_asked' });
     if (!browserCanRecord()) {
@@ -88,13 +94,15 @@ export function recordTakes(teleprompter: Teleprompter, host: TakeRecorderHost, 
       return;
     }
     const wanted = panel.chosenMicrophone();
-    const opened = await recorder.open(wanted === '' ? rememberedMicrophone() : wanted);
+    const opened = await recorder.open(microphoneToOpen());
     if (opened === null) {
       // The person has gone back to practising, or has chosen another microphone meanwhile.
       return;
     }
     if (!opened.ok) {
       happen({ kind: 'microphone_failed', problem: microphoneProblem(opened.error) });
+      // The choice is remembered, so without the list a reload would not help either.
+      await showMicrophones();
       return;
     }
     if (wanted !== '') {
@@ -109,9 +117,27 @@ export function recordTakes(teleprompter: Teleprompter, host: TakeRecorderHost, 
     await showMicrophones();
   }
 
+  // The one that is on, or the one that could not be opened. Null when there is nothing to choose.
+  function microphoneToShow(): string | null {
+    switch (state.microphone.kind) {
+      case 'on':
+        return recorder.microphoneId();
+      case 'failed':
+        return microphoneToOpen();
+      default:
+        return null;
+    }
+  }
+
   async function showMicrophones(): Promise<void> {
-    if (state.microphone.kind === 'on') {
-      panel.showMicrophones(await listMicrophones(), recorder.microphoneId());
+    if (microphoneToShow() === null) {
+      return;
+    }
+    const microphones = await listMicrophones();
+    // Asked again: the person may have gone back to practising meanwhile.
+    const shownId = microphoneToShow();
+    if (shownId !== null) {
+      panel.showMicrophones(microphones, shownId);
     }
   }
 

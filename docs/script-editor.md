@@ -127,7 +127,7 @@ Words are counted by the spaces between them, as everywhere in the editor. For a
 
 ## Record your voice
 
-Choose "Record my voice" in the teleprompter. Only then does the browser ask for the microphone. When there is more than one, choose it from the list; the choice is remembered in this browser. A bar shows that sound arrives, and a sentence says so when none does. "Practise", or closing the teleprompter, turns the microphone off.
+Choose "Record my voice" in the teleprompter. Only then does the browser ask for the microphone. When there is more than one, choose it from the list; the choice is remembered in this browser. When that one cannot be opened, for example because another program uses it, the page says so and the list is there to choose another. A bar shows that sound arrives, and a sentence says so when none does. "Practise", or closing the teleprompter, turns the microphone off.
 
 1. "Start" counts down, and the recording begins 0.3 seconds before the words begin to move, in case you speak a little early. "Pause" also pauses the recording. Another speed, or moving the words by hand, does not.
 2. After the last word the recording goes on, so that you can finish speaking. "Done" ends it, and then Space does too. It goes on for a quarter of a second after that, so that the last syllable is not cut off. The clock and "You took" count neither of these two moments.
@@ -216,7 +216,7 @@ The rest of the code is in `apps/script-editor`: `server.ts` joins the parts, `r
 - a click on “+” or “Throw it away”, then Space: the first pauses, the second throws nothing away;
 - in Safari: a click on a button of the teleprompter, then Space and the arrows;
 - recording with a pause and past the last word, then the length of the file in `voice/takes/`;
-- a run through three scenes, Esc in the middle of a take, and a microphone that is unplugged or not allowed;
+- a run through three scenes, Esc in the middle of a take, and a microphone that is unplugged, not allowed, or remembered but held by another program;
 - the video playing while the teleprompter is opened: it is silent at once, and no key of the teleprompter starts it;
 - ending the editor during a take, then "Try again" before and after it was started again.
 

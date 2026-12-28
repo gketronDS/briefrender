@@ -107,12 +107,13 @@ function isNotConnected(error: unknown): boolean {
 }
 
 // Chromium may take another microphone than an 'ideal' one, although that is connected, so the chosen
-// one is insisted on. When it is not connected, the browser takes what there is.
-export async function askForMicrophone(microphoneId: string, ask: AskBrowser): Promise<MediaStream> {
+// one is insisted on. When it is not connected, the browser takes what there is, unless the person has
+// closed the recorder meanwhile: then no other microphone may be turned on.
+export async function askForMicrophone(microphoneId: string, ask: AskBrowser, isStillWanted: () => boolean): Promise<MediaStream> {
   try {
     return await ask(constraintsFor(microphoneId, true));
   } catch (error) {
-    if (!isNotConnected(error)) {
+    if (!isNotConnected(error) || !isStillWanted()) {
       throw error;
     }
     return ask(constraintsFor(microphoneId, false));
@@ -153,7 +154,8 @@ export function makeVoiceRecorder(onLost: () => void): VoiceRecorder {
     close();
     const thisCall = latestCall;
     try {
-      const stream = await askForMicrophone(microphoneId, (constraints) => navigator.mediaDevices.getUserMedia(constraints));
+      const ask: AskBrowser = (constraints) => navigator.mediaDevices.getUserMedia(constraints);
+      const stream = await askForMicrophone(microphoneId, ask, () => thisCall === latestCall);
       const [track] = stream.getAudioTracks();
       if (thisCall !== latestCall || track === undefined) {
         stopTracks(stream);

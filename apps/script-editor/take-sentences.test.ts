@@ -11,7 +11,7 @@ test('each cause has its own sentence', () => {
   const sentences = ['NotAllowedError', 'NotFoundError', 'NotReadableError', 'SomethingElse'].map((name) => microphoneProblem(named(name)));
   assert.match(sentences[0] ?? '', /may not use the microphone\. Allow it/);
   assert.match(sentences[1] ?? '', /No microphone was found/);
-  assert.match(sentences[2] ?? '', /another program/i);
+  assert.match(sentences[2] ?? '', /another program.*choose another microphone/i);
   assert.match(sentences[3] ?? '', /could not be opened \(SomethingElse\)/);
   assert.equal(new Set(sentences).size, 4);
   assert.match(microphoneProblem('no error at all'), /unknown error/);
