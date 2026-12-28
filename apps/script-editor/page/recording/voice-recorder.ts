@@ -88,16 +88,35 @@ interface RunningRecorder {
   whenStopped: Promise<void>;
 }
 
-async function askForStream(microphoneId: string): Promise<MediaStream> {
+type AskBrowser = (constraints: MediaStreamConstraints) => Promise<MediaStream>;
+
+function constraintsFor(microphoneId: string, mustBeChosen: boolean): MediaStreamConstraints {
   // Echo cancellation and noise suppression are made for calls: they can dull a voice and swallow the
   // ends of words, and nothing plays here that could echo. The level control stays on, because a
   // narration that is too quiet is the likelier fault, and nobody here has to find the right level.
   const audio: MediaTrackConstraints = { echoCancellation: false, noiseSuppression: false, autoGainControl: true };
   if (microphoneId !== '') {
-    // 'ideal': when the remembered microphone is not there, the browser takes another one.
-    audio.deviceId = { ideal: microphoneId };
+    audio.deviceId = mustBeChosen ? { exact: microphoneId } : { ideal: microphoneId };
   }
-  return navigator.mediaDevices.getUserMedia({ audio });
+  return { audio };
+}
+
+// Not `instanceof Error`: in some browsers this error is none.
+function isNotConnected(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && 'name' in error && error.name === 'OverconstrainedError';
+}
+
+// Chromium may take another microphone than an 'ideal' one, although that is connected, so the chosen
+// one is insisted on. When it is not connected, the browser takes what there is.
+export async function askForMicrophone(microphoneId: string, ask: AskBrowser): Promise<MediaStream> {
+  try {
+    return await ask(constraintsFor(microphoneId, true));
+  } catch (error) {
+    if (!isNotConnected(error)) {
+      throw error;
+    }
+    return ask(constraintsFor(microphoneId, false));
+  }
 }
 
 function listenToLevel(stream: MediaStream): Pick<OpenMicrophone, 'context' | 'analyser'> {
@@ -134,7 +153,7 @@ export function makeVoiceRecorder(onLost: () => void): VoiceRecorder {
     close();
     const thisCall = latestCall;
     try {
-      const stream = await askForStream(microphoneId);
+      const stream = await askForMicrophone(microphoneId, (constraints) => navigator.mediaDevices.getUserMedia(constraints));
       const [track] = stream.getAudioTracks();
       if (thisCall !== latestCall || track === undefined) {
         stopTracks(stream);
