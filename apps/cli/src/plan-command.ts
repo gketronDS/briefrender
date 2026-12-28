@@ -45,7 +45,7 @@ import {
 import type { ModelCallRecord } from '../../orchestrator/gateway/usage-ledger.ts';
 import type { CliIo } from './cli.ts';
 import { forgetDraft, rememberDraft } from './draft-record.ts';
-import { forgetWrittenTrace, readAttemptForRun, rememberWrittenTrace } from './experiment-files.ts';
+import { forgetWrittenTrace, readAttemptForRun, rememberWrittenTrace, runFactsOf } from './experiment-files.ts';
 import { firstProblem } from './input-problem.ts';
 import { PLAN_USAGE_LINE, firstUnpricedModel, parsePlanArguments } from './plan-arguments.ts';
 import type { PlanArguments } from './plan-arguments.ts';
@@ -64,7 +64,6 @@ import {
 } from './plan-files.ts';
 import type { ApprovedRun } from './plan-files.ts';
 import { withPlanLock } from './plan-lock.ts';
-import { traceSessionId } from './trace-session.ts';
 import { readTrackingChoice } from './tracking-choice.ts';
 
 // The signals that interrupt a paid run.
@@ -280,18 +279,19 @@ async function startRunTracing(
   }
   // A function, because it may write a file into the folder: startTracing calls it only when the
   // tracing libraries could be loaded.
-  const readRunFacts = async (): Promise<RunFacts> => {
-    if (experimentAttempt === null) {
-      return { environment: runKind, sessionId: await traceSessionId(folder) };
-    }
-    const sessionId = await traceSessionId(folder, experimentAttempt.experiment_id);
-    return { environment: runKind, sessionId, experimentAttempt };
-  };
+  const readRunFacts = () => runFactsOf(folder, runKind, experimentAttempt);
   const tracing = await startTracing(decision, exporter, readRunFacts);
   if (tracing !== null) {
     io.stdout.write(`${tracing.startLine}\n`);
   }
   return tracing;
+}
+
+async function nameWrittenTrace(io: CliIo, folder: string, tracing: RunTracing | null): Promise<void> {
+  const problem = await rememberWrittenTrace(folder, tracing);
+  if (problem !== null) {
+    io.stderr.write(`${problem}\n`);
+  }
 }
 
 // Outermost, so replies from the cache are traced too (see gateway/tracing.ts).
@@ -343,7 +343,7 @@ async function runStandInMode(
     io.stderr.write(`Plan failed: ${messageOf(error)}\n`);
     return EXIT_FAILED;
   } finally {
-    await rememberWrittenTrace(io, args.folder, tracing);
+    await nameWrittenTrace(io, args.folder, tracing);
   }
 
   // The note travels with the plan, so nobody mistakes it for a model's work later.
@@ -435,7 +435,7 @@ async function runConfirmedMode(
     const wroteCostFile = await writeOutputFile(io, planCostJsonPath(args.folder), costFile);
     const wroteHistory = await writeOutputFile(io, planCostHistoryPath(args.folder), { ...costFile, outcome: outcome.kind }, 'append');
     const wroteCost = wroteCostFile && wroteHistory;
-    await rememberWrittenTrace(io, args.folder, tracing);
+    await nameWrittenTrace(io, args.folder, tracing);
     interruptions.stopListening();
 
     if (outcome.kind === 'interrupted') {

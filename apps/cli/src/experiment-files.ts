@@ -1,4 +1,4 @@
-// The two files that connect a `plan` run with the program that runs an experiment. That program
+// The two files that connect a `plan` or `story` run with the program that runs an experiment. That program
 // makes a fresh folder for each attempt, writes experiment-attempt.json into it and starts the
 // ordinary command. The run copies those labels onto its trace, and leaves the trace's id in
 // trace-written.json.
@@ -11,11 +11,10 @@ import * as z from 'zod';
 import { printableSentence } from '../../../packages/contracts/src/printable-text.ts';
 import { readFileSafely } from '../../media-executor/src/brief-deck/safe-file.ts';
 import { writeFileAtomically } from '../../media-executor/src/job-files.ts';
-import type { ExperimentAttempt, RunTracing } from '../../orchestrator/gateway/langfuse-run.ts';
-import type { CliIo } from './cli.ts';
+import type { ExperimentAttempt, RunFacts, RunTracing } from '../../orchestrator/gateway/langfuse-run.ts';
 import { firstProblem } from './input-problem.ts';
 import { fileSystemError } from './plan-files.ts';
-import { TRACE_SESSION_FILE, readTraceSession } from './trace-session.ts';
+import { TRACE_SESSION_FILE, readTraceSession, traceSessionId } from './trace-session.ts';
 
 export const EXPERIMENT_ATTEMPT_FILE = 'experiment-attempt.json';
 export const TRACE_WRITTEN_FILE = 'trace-written.json';
@@ -90,7 +89,17 @@ export async function readAttemptForRun(folder: string, isPaid: boolean): Promis
   return reading;
 }
 
-// Called before an attempt starts, while the plan lock is held: a trace file left by an earlier run
+// What the whole trace of a run says about it. Call it only for a run that is really traced, because
+// it may write the folder's session file.
+export async function runFactsOf(folder: string, environment: RunFacts['environment'], attempt: ExperimentAttempt | null): Promise<RunFacts> {
+  if (attempt === null) {
+    return { environment, sessionId: await traceSessionId(folder) };
+  }
+  const sessionId = await traceSessionId(folder, attempt.experiment_id);
+  return { environment, sessionId, experimentAttempt: attempt };
+}
+
+// Called before an attempt starts, while the folder's lock is held: a trace file left by an earlier run
 // would name the wrong trace. Returns the sentence that stops the run when it cannot be removed.
 export async function forgetWrittenTrace(folder: string): Promise<string | null> {
   const path = join(folder, TRACE_WRITTEN_FILE);
@@ -105,18 +114,20 @@ export async function forgetWrittenTrace(folder: string): Promise<string | null>
   }
 }
 
-// Called when an attempt has ended, whether or not it made a plan. Without an attempt, or when no
-// trace has begun, it does nothing. A failure costs one line only.
-export async function rememberWrittenTrace(io: CliIo, folder: string, tracing: RunTracing | null): Promise<void> {
+// Called when an attempt has ended, whether or not it made anything. Without an attempt, or when no
+// trace has begun, it does nothing. Returns the sentence to show when the file cannot be written;
+// that is no reason to fail the run.
+export async function rememberWrittenTrace(folder: string, tracing: RunTracing | null): Promise<string | null> {
   const planTrace = tracing?.planTrace() ?? null;
   if (planTrace?.experimentAttempt === undefined) {
-    return;
+    return null;
   }
   const path = join(folder, TRACE_WRITTEN_FILE);
   try {
     await writeFileAtomically(path, `${JSON.stringify({ trace_id: planTrace.traceId })}\n`);
+    return null;
   } catch (error) {
     const code = fileSystemError(error)?.code ?? 'unexpected error';
-    io.stderr.write(`${printableSentence(`Cannot write ${path} (${code}). The run itself is not affected.`)}\n`);
+    return printableSentence(`Cannot write ${path} (${code}). The run itself is not affected.`);
   }
 }
