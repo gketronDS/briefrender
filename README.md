@@ -33,6 +33,14 @@ Use Node 22.18+ and run `npm ci`. Extract `preview.json` from [preview run 46117
 
 Run `npm run demo:scene -- /path/to/preview.json /path/to/results.json` and open <http://localhost:4173/scene#batch-replay>. Choose the proposal, the evidence request or the deliberate mismatch. Expand the details to inspect the stored request and trial IDs. Replay uses the downloaded replies and needs no API key.
 
+## Start from a link or a file
+
+```
+npm run cli -- take <link or file> --out <new folder>
+```
+
+This reads a public web page, a file on GitHub, or a Word, Markdown, text, PDF, PowerPoint or notebook file into a new folder, without AI and at no cost. [Start from a link or a file](docs/links-and-files.md) says what it accepts and how it opens a link safely.
+
 ## Start from a brief (no deck needed)
 
 ```
@@ -40,6 +48,14 @@ npm run cli -- brief <brief.json> --out <folder> [--brand <brand.json>]
 ```
 
 If you have no deck, write a brief instead: a JSON file of facts, each with its source, and the slides that use them. This command turns it into a job folder that `plan` and `render` read, in the place of `decompose`. No `.pptx` is made at any point: the slides are drawn when the video is rendered, and the narration can cite the facts. It needs no key and no network. See [From a brief to a video](docs/brief-to-deck.md).
+
+## Gather what explains a repository (optional)
+
+```
+npm run cli -- read github <owner>/<repo> --out <folder> [--ref <branch, tag or commit>] [--path <folder in the repository>]
+```
+
+This copies the passages that say what a project does, for whom, what its main parts are and how it is used into `source.json`, each with its file, commit and lines. It also says what it could not find. It only reads from GitHub, uses no model and never runs anything it reads. See [Reading a repository](docs/reading-a-repository.md).
 
 ## Turn a source into a short story (optional)
 
@@ -75,17 +91,17 @@ When `brief` and `collect` have both written into the folder, this compares the 
 
 ## Decompose a deck (pipeline step 1)
 
-This turns a PowerPoint deck (`.pptx`) into a `deck.json` file that lists its slides and the pictures, charts, tables and text on them. Only `.pptx` files work for now.
+This turns a PowerPoint deck (`.pptx`) into a `deck.json` file that lists its slides and the pictures, charts, tables and text on them. It also reads PDFs and saved Jupyter notebooks (whose code is never run): see [From a PDF or a notebook to a video](docs/pdfs-and-notebooks.md). The rest of this section is about PowerPoint decks.
 
 You need Node 22.18+ (run `npm ci` once). For the slide pictures you also need LibreOffice (the `soffice` program) and poppler (the `pdftoppm` program; the package is `poppler-utils` on Debian and Ubuntu, `poppler` on Homebrew). Without them the deck is still read, only the slide pictures are missing. This step was tested with LibreOffice 24.2 and pdftoppm 24.02. Temporary files go to the folder that `TMPDIR` names, so `/tmp` may be read-only; LibreOffice still needs `/tmp` or `/var/tmp` to be writable for a socket it makes at start. Fonts installed for one user are used too (on Linux: `~/.fonts`, `~/.local/share/fonts` and the settings in `~/.config/fontconfig`; a folder that those settings name with `~` is not found, because `~` is then the home folder made for the run).
 
 ```
-npm run cli -- decompose path/to/deck.pptx --out path/to/output-folder [--skip-slide-images]
+npm run cli -- decompose <deck.pptx | file.pdf | notebook.ipynb> --out path/to/output-folder [--skip-slide-images]
 ```
 
 The output folder holds `deck.json` and an `assets/` folder with the pictures taken out of the deck and one 1920-pixel-wide PNG per slide. Files are named by their content, so slides that look exactly alike share one picture file. A deck that cannot be read leaves no output folder behind (a folder that already existed keeps what it held, including an earlier `deck.json`). Running again into the same folder overwrites `deck.json`, writes this deck's pictures again (so a picture that was changed or emptied is repaired) and keeps the other pictures from earlier runs. Pictures are never written through an `assets` link that leads out of the output folder; the command exits 1 instead.
 
-The command exits with 0 when it wrote the output, 1 when the deck or the output could not be read or written, and 2 for bad usage or a file that is not recognised as a `.pptx` (for example a PDF). A damaged zip named `.pptx` exits with 1.
+The command exits with 0 when it wrote the output, 1 when the deck or the output could not be read or written, and 2 for bad usage or a file that is none of the three kinds. A damaged zip named `.pptx` exits with 1.
 
 The command prints three lines. The first says how many slides and elements it found, the second where it wrote `deck.json`, and the third is one of:
 

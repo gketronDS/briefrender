@@ -12,5 +12,6 @@ test('sniffs pptx by content or extension, pdf and ipynb, and nothing else', asy
   assert.equal(await sniffDeckFormat(deck, 'upload.bin'), 'pptx');
   assert.equal(await sniffDeckFormat(encode('%PDF-1.7\n'), 'upload.bin'), 'pdf');
   assert.equal(await sniffDeckFormat(encode('{"cells":[],"nbformat":4}'), 'upload.bin'), 'ipynb');
+  assert.equal(await sniffDeckFormat(encode('\ufeff{"cells":[]}'), 'saved-by-an-editor.ipynb'), 'ipynb');
   assert.equal(await sniffDeckFormat(encode('hello world'), 'notes.txt'), null);
 });
