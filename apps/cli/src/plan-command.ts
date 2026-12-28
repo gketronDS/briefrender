@@ -28,7 +28,7 @@ import { withSomethingToSay } from '../../orchestrator/director/stand-in-words.t
 import { createAnthropicGateway } from '../../orchestrator/gateway/anthropic-gateway.ts';
 import { withBudgetGuard } from '../../orchestrator/gateway/budget-guard.ts';
 import type { BudgetGuardCount, BudgetGuardedGateway } from '../../orchestrator/gateway/budget-guard.ts';
-import type { RunTracing } from '../../orchestrator/gateway/langfuse-run.ts';
+import type { RunFacts, RunTracing } from '../../orchestrator/gateway/langfuse-run.ts';
 import { NOT_RECORDED_LINE, readTracingSettings, startTracing } from '../../orchestrator/gateway/langfuse-setup.ts';
 import type { TracingDecision } from '../../orchestrator/gateway/langfuse-setup.ts';
 import { GatewayError } from '../../orchestrator/gateway/model-gateway.ts';
@@ -62,6 +62,7 @@ import {
 } from './plan-files.ts';
 import type { ApprovedRun } from './plan-files.ts';
 import { withPlanLock } from './plan-lock.ts';
+import { traceSessionId } from './trace-session.ts';
 import { readTrackingChoice } from './tracking-choice.ts';
 
 // The signals that interrupt a paid run.
@@ -253,11 +254,23 @@ function printFactProblems(deck: Deck, io: CliIo): void {
 
 // Starts tracing this run and says so. Returns null when tracking is turned off (nothing is
 // printed) or not set up (one line says that nothing is recorded).
-async function startRunTracing(io: CliIo, decision: TracingDecision, exporter?: SpanExporter): Promise<RunTracing | null> {
+async function startRunTracing(
+  io: CliIo,
+  decision: TracingDecision,
+  folder: string,
+  runKind: RunFacts['environment'],
+  exporter?: SpanExporter,
+): Promise<RunTracing | null> {
   if (decision.kind === 'not-set-up') {
     io.stdout.write(`${NOT_RECORDED_LINE}\n`);
   }
-  const tracing = await startTracing(decision, exporter);
+  if (decision.kind !== 'on') {
+    return null;
+  }
+  // A function, because it may write a file into the folder: startTracing calls it only when the
+  // tracing libraries could be loaded.
+  const readRunFacts = async (): Promise<RunFacts> => ({ environment: runKind, sessionId: await traceSessionId(folder) });
+  const tracing = await startTracing(decision, exporter, readRunFacts);
   if (tracing !== null) {
     io.stdout.write(`${tracing.startLine}\n`);
   }
@@ -290,13 +303,13 @@ async function runStandInMode(
   tracingDecision: TracingDecision,
 ): Promise<number> {
   const ledger = createUsageLedger();
-  const tracing = await startRunTracing(io, tracingDecision, environment.traceExporter);
+  const tracing = await startRunTracing(io, tracingDecision, args.folder, 'stand-in', environment.traceExporter);
   const gateway = tracedGateway(withUsageLedger(createFreeStandInGateway(), ledger), tracing);
 
   let plan: VideoPlan;
   try {
     const standInSettings = await withSomethingToSay(deck, settings);
-    plan = await runDirector(deck, gateway, standInSettings, printStepDone(io), tracing?.callbacks);
+    plan = await runDirector(deck, gateway, standInSettings, printStepDone(io), tracing);
   } catch (error) {
     io.stderr.write(`Plan failed: ${messageOf(error)}\n`);
     return EXIT_FAILED;
@@ -363,7 +376,7 @@ async function runConfirmedMode(
   // tracing, when it is on.
   const approved: ApprovedRun = { digest: preview.digest, maxRequests: preview.maxRequests, maxCostUsd: preview.maxCostUsd };
   const ledger = createUsageLedger();
-  const tracing = await startRunTracing(io, tracingDecision, environment.traceExporter);
+  const tracing = await startRunTracing(io, tracingDecision, args.folder, 'paid', environment.traceExporter);
   const anthropic = createAnthropicGateway({ apiKey, fetch: environment.fetch });
   const guarded = withBudgetGuard(anthropic, { maxRequests: approved.maxRequests, maxCostUsd: approved.maxCostUsd });
   const cached = withReplyCache(guarded, join(args.folder, REPLY_CACHE_FOLDER));
@@ -377,7 +390,7 @@ async function runConfirmedMode(
   const interruptions = listenForInterruptions(guarded, environment.onInterrupt);
   try {
     const outcome = await Promise.race([
-      directorOutcome(runDirector(deck, gateway, settings, printStepDone(io), tracing?.callbacks)),
+      directorOutcome(runDirector(deck, gateway, settings, printStepDone(io), tracing)),
       interruptions.interrupted,
     ]);
 

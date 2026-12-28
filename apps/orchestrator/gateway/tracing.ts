@@ -23,6 +23,8 @@ export const SPAN_ATTRIBUTE = {
   gateway: 'briefrender.gateway',
   stage: 'briefrender.stage',
   label: 'briefrender.label',
+  promptId: 'briefrender.prompt_id',
+  promptVersion: 'briefrender.prompt_version',
   model: 'gen_ai.request.model',
   maxTokens: 'gen_ai.request.max_tokens',
   inputTokens: 'gen_ai.usage.input_tokens',
@@ -56,6 +58,10 @@ export function withTracing(inner: ModelGateway, tracer: Tracer, options: Tracin
       [SPAN_ATTRIBUTE.maxTokens]: request.maxTokens,
     };
     const span = tracer.startSpan(`briefrender.${request.stage}`, { attributes }, parentContext());
+    if (request.promptTemplate !== undefined) {
+      span.setAttribute(SPAN_ATTRIBUTE.promptId, request.promptTemplate.id);
+      span.setAttribute(SPAN_ATTRIBUTE.promptVersion, request.promptTemplate.version);
+    }
     if (includeContent) {
       span.setAttribute(SPAN_ATTRIBUTE.prompt, request.prompt);
     }

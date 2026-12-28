@@ -1,0 +1,45 @@
+name: Released prompts
+
+# Fails when a pull request changes or removes a line of the record of released prompts
+# (apps/orchestrator/director/released-prompts.ts). What it cannot prevent is written in
+# docs/changing-a-prompt.md.
+on:
+  pull_request:
+    branches: [main]
+    # 'edited' includes a pull request that is pointed at main later.
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+
+jobs:
+  released-prompts:
+    name: Released prompt versions are unchanged
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      # The pull request merged into main, with the history needed to find what main had.
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
+        with:
+          node-version: '24'
+
+      # Main's copy of the check runs, so changing the check in the same pull request does
+      # not help. The pull request that adds this workflow uses its own copy, because main
+      # has none yet. Once main has this workflow, a missing check is an error.
+      - name: Compare the record with main's
+        run: |
+          check_folder="$RUNNER_TEMP/main-copy"
+          mkdir "$check_folder"
+          if git cat-file -e origin/main:.github/workflows/released-prompts.yml; then
+            git archive --output="$RUNNER_TEMP/check.tar" origin/main infra/released-prompts
+            tar --extract --file="$RUNNER_TEMP/check.tar" --directory="$check_folder"
+          else
+            mkdir "$check_folder/infra"
+            cp -R infra/released-prompts "$check_folder/infra/"
+          fi
+          node "$check_folder/infra/released-prompts/main.ts" origin/main

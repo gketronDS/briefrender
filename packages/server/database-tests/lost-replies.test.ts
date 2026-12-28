@@ -67,7 +67,7 @@ test('a database that was never reached is unavailable', async () => {
   assert.equal((await runMutation(withAttempts(neverReached, neverReached), clock, request)).status, 'committed');
 });
 
-test('a server that is starting again does not turn "not known" into "not saved"', async () => {
+test('a server that is starting again does not turn "unknown" into "unavailable"', async () => {
   const startingUp = await startServerThatIsStartingUp();
   const restarted = openPgDatabase(startingUp.url);
   try {

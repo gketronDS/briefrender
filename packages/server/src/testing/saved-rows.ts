@@ -34,3 +34,14 @@ export async function waitUntilBlocked(sql: SqlRunner): Promise<void> {
     await sql.query('SELECT pg_sleep(0.02), pg_stat_clear_snapshot()');
   }
 }
+
+export function countRows(database: Database, tables: readonly string[]): Promise<Record<string, number>> {
+  return database.readSnapshot(async (sql) => {
+    const counts: Record<string, number> = {};
+    for (const table of tables) {
+      const [{ count }] = await sql.query<{ count: number }>(`SELECT count(*)::integer AS count FROM ${table}`);
+      counts[table] = count;
+    }
+    return counts;
+  });
+}

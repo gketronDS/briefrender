@@ -19,11 +19,15 @@ export interface Migration {
 export type SchemaState =
   | { status: 'current' }
   | { status: 'behind'; missing: string[] }
-  // The database was made by newer code than this.
+  // Newer code than this has added more migrations than this code can work with.
   | { status: 'ahead' }
   // A file was changed after it was applied.
   | { status: 'edited'; name: string };
 
+// While a new version of the server is put in place, the old one runs for a while on a database
+// that the new one has already changed. The README's rules for migrations keep that safe for one
+// migration, and for no more.
+const MIGRATIONS_AHEAD_ALLOWED = 1;
 const FILE_NAME = /^(\d{4})_[a-z0-9_]+\.sql$/;
 // Any fixed number works; every run of the migrations must ask for the same one.
 export const MIGRATION_LOCK = 7_205_001;
@@ -116,7 +120,7 @@ function placeOf(error: unknown, migration: Migration): string {
 async function compareWithApplied(sql: SqlRunner, migrations: readonly Migration[]): Promise<SchemaState> {
   const [{ exists }] = await sql.query<{ exists: boolean }>("SELECT to_regclass('schema_migrations') IS NOT NULL AS exists");
   const applied = exists ? await sql.query<{ number: number; sha256: string }>('SELECT number, sha256 FROM schema_migrations') : [];
-  if (applied.some((row) => row.number > migrations.length)) {
+  if (applied.some((row) => row.number > migrations.length + MIGRATIONS_AHEAD_ALLOWED)) {
     return { status: 'ahead' };
   }
   const appliedHashes = new Map(applied.map((row) => [row.number, row.sha256]));
