@@ -80,7 +80,7 @@ function slideElements(slide: BriefSlide, slideNumber: number, subtitle: string 
   return layOutSlide(slide, subtitle, fontFamily).map((placed, index) => elementOf(placed, slideNumber, index));
 }
 
-function elementOf(placed: PlacedElement, slideNumber: number, index: number): VisualElement {
+export function elementOf(placed: PlacedElement, slideNumber: number, index: number): VisualElement {
   const base = {
     id: `el_${slideNumber}_${index + 1}`,
     role: placed.role,

@@ -105,7 +105,7 @@ function priceLines({ question, repeats, cases }: Experiment, price: ExperimentP
     ...price.cases.map((item) => `  ${item.caseId}: about ${dollarsRoundedUp(item.expectedUsd * repeats)}, at most ${dollarsRoundedUp(item.maxUsd * repeats)} for ${repeats} attempts of up to ${item.maxRequests} requests`),
     `Total: about ${dollarsRoundedUp(price.expectedUsd)}, at most ${dollarsRoundedUp(price.maxUsd)}, for ${price.attempts} attempts`,
     ...(drafts === 0 ? [] : [`${drafts} of ${cases.length} cases are drafts, so this is a trial and no benchmark.`]),
-    'The requests are sent at once, at the full price. Message Batches would cost half, but `plan` cannot use them yet.',
+    'The requests are sent at once, at the full price. Message Batches would cost half, but the commands cannot use them yet.',
     `To run it: npm run experiment -- run '${folder.replaceAll("'", "'\\''")}' --confirm-cost ${price.digest}${variant === 'candidate' ? ' --candidate' : ''}`,
   ];
 }

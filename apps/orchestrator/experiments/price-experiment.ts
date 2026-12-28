@@ -1,15 +1,14 @@
 // What an experiment would cost, worked out without sending anything. The digest stands for this
 // price, these cases, this many repeats, this version of the code and the number of approvals used so
 // far. So an approval covers one run, and the same command given twice does not pay twice.
-import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { parseDeck } from '../../../packages/contracts/src/deck.ts';
-import { defaultPlanSettings } from '../director/plan-settings.ts';
-import { previewPlanRun } from '../director/preview.ts';
+import { printableSentence } from '../../../packages/contracts/src/printable-text.ts';
 import { ExperimentError } from './experiment-file.ts';
 import type { Experiment, ExperimentCase } from './experiment-file.ts';
 import { sha256Of } from './record-files.ts';
 import type { RunRecord } from './run-record.ts';
+import { previewCommand } from './tried-commands.ts';
 
 export interface CasePrice {
   caseId: string;
@@ -44,13 +43,12 @@ export async function priceExperiment(experiment: Experiment, experimentFolder: 
   };
 }
 
-async function priceCase({ id, inputFolder }: ExperimentCase): Promise<CasePrice> {
+async function priceCase({ id, command, inputFolder }: ExperimentCase): Promise<CasePrice> {
   try {
-    const deck = parseDeck(JSON.parse(await readFile(join(inputFolder, 'deck.json'), 'utf8')));
-    const { digest, maxRequests, expectedCostUsd, maxCostUsd } = await previewPlanRun(deck, defaultPlanSettings(deck));
+    const { digest, maxRequests, expectedCostUsd, maxCostUsd } = await previewCommand(command, inputFolder);
     return { caseId: id, digest, maxRequests, expectedUsd: expectedCostUsd, maxUsd: maxCostUsd };
   } catch (error) {
-    throw new ExperimentError(`${id} cannot be priced: ${error instanceof Error ? error.message : 'unknown problem'}`);
+    throw new ExperimentError(printableSentence(`${id} cannot be priced: ${error instanceof Error ? error.message : 'unknown problem'}`));
   }
 }
 

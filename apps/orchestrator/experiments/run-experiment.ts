@@ -2,7 +2,6 @@
 import { randomUUID } from 'node:crypto';
 import { appendFile, copyFile, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { DEFAULT_STAGE_MODELS } from '../director/plan-settings.ts';
 import { RELEASED_PROMPTS } from '../director/released-prompts.ts';
 import { CLAIM_WORDS_EVALUATOR } from './claim-words.ts';
 import { EXPERIMENT_FILE, ExperimentError, asksOf } from './experiment-file.ts';
@@ -14,6 +13,8 @@ import { notRun, runAttempt } from './run-attempt.ts';
 import type { CommandRunner } from './run-attempt.ts';
 import { RunRecordSchema } from './run-record.ts';
 import type { Attempt, RunRecord } from './run-record.ts';
+import { COMMAND_FACTS } from './tried-commands.ts';
+import type { CommandName } from './tried-commands.ts';
 
 export interface CodeVersion {
   commit: string;
@@ -149,8 +150,8 @@ function recordOf({ experiment, variant, code, price }: ExperimentOrder, facts: 
       commit: code.commit,
       branch: code.branch,
       uncommitted_changes: code.changes === null ? null : { path: CHANGES_FILE, sha256: sha256Of(code.changes) },
-      prompts: promptsInUse(),
-      models: price === null ? [{ step: 'plan', provider: 'none', model: 'free-stand-in', settings: {} }] : modelsInUse(),
+      prompts: promptsInUse(experiment),
+      models: price === null ? standInsInUse(experiment) : modelsInUse(experiment),
       components: [],
     },
     exam: {
@@ -182,12 +183,29 @@ async function harnessFingerprint(): Promise<string> {
   return sha256Of(JSON.stringify(contents));
 }
 
-// The newest released version of each prompt; a test keeps that list equal to the prompts in use.
-function promptsInUse(): RunRecord['version_tested']['prompts'] {
-  const newest = new Map(RELEASED_PROMPTS.map((prompt) => [prompt.id, prompt]));
-  return [...newest.values()].map(({ id, version, sha256 }) => ({ name: id, version, sha256 }));
+function commandsOf(experiment: Experiment): CommandName[] {
+  return [...new Set(experiment.cases.map((item) => item.command.name))];
 }
 
-function modelsInUse(): RunRecord['version_tested']['models'] {
-  return Object.entries(DEFAULT_STAGE_MODELS).map(([step, { model, maxTokens }]) => ({ step, provider: 'anthropic', model, settings: { max_tokens: maxTokens } }));
+// The newest released version of each prompt; a test keeps that list equal to the prompts in use.
+function promptsInUse(experiment: Experiment): RunRecord['version_tested']['prompts'] {
+  const prefixes = commandsOf(experiment).flatMap((command) => COMMAND_FACTS[command].promptPrefixes);
+  const newest = new Map(RELEASED_PROMPTS.map((prompt) => [prompt.id, prompt]));
+  const used = [...newest.values()].filter(({ id }) => prefixes.some((prefix) => id.startsWith(prefix)));
+  return used.map(({ id, version, sha256 }) => ({ name: id, version, sha256 }));
+}
+
+function modelsInUse(experiment: Experiment): RunRecord['version_tested']['models'] {
+  return commandsOf(experiment).flatMap((command) =>
+    Object.entries(COMMAND_FACTS[command].models()).map(([stage, { model, maxTokens }]) => ({
+      step: `${command}.${stage}`,
+      provider: 'anthropic',
+      model,
+      settings: { max_tokens: maxTokens },
+    })),
+  );
+}
+
+function standInsInUse(experiment: Experiment): RunRecord['version_tested']['models'] {
+  return commandsOf(experiment).map((command) => ({ step: command, provider: 'none', model: 'free-stand-in', settings: {} }));
 }

@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 import { runPlanCommand } from '../../cli/src/plan-command.ts';
+import { runStoryCommand } from '../../cli/src/story-command.ts';
 import { FIXTURE_DECKS_DIR } from '../../media-executor/src/testing/fixture-decks.ts';
 import { readReferenceRun } from '../director/testing/reference-runs.ts';
 import { createFakeAnthropicFetch } from '../gateway/testing/fake-anthropic.ts';
@@ -34,7 +35,7 @@ const EXPERIMENT = {
       split: 'trial',
       approved: false,
       content_in_traces: false,
-      command: 'plan',
+      command: { name: 'plan' },
       input: 'charts-input',
       claims: [
         { ...CLAIM, id: 'not-invented', statement: 'The moon is made of cheese', wanted: 'absent', never_say: ['cheese'] },
@@ -90,17 +91,19 @@ async function bench(t: TestContext, runCommand: CommandRunner, answers: string[
   };
 }
 
-function planInThisProcess(fetchFunction: typeof fetch): CommandRunner {
+function inThisProcess(fetchFunction: typeof fetch): CommandRunner {
   return async (args) => {
     let output = '';
     let errors = '';
     const io = { stdout: { write: (text: string) => (output += text) }, stderr: { write: (text: string) => (errors += text) } };
-    const exitCode = await runPlanCommand(args, io, { env: { ANTHROPIC_API_KEY: 'test-key-not-real' }, fetch: fetchFunction });
+    const [name, ...others] = args;
+    const environment = { env: { ANTHROPIC_API_KEY: 'test-key-not-real' }, fetch: fetchFunction };
+    const exitCode = name === 'story' ? await runStoryCommand(others, io, environment) : await runPlanCommand(args, io, environment);
     return { exitCode, output: output + errors, lastError: errors.trim().split('\n').at(-1) ?? '' };
   };
 }
 
-const sendsNothing = planInThisProcess(async () => {
+const sendsNothing = inThisProcess(async () => {
   throw new Error('this test must not send any request');
 });
 
@@ -111,7 +114,7 @@ async function recordedReplies(): Promise<CommandRunner> {
     assert.ok(call !== undefined, 'the fake was asked something the reference never sent');
     return { text: call.stage === 'annotate' ? (call.reply_text ?? '') : JSON.stringify(call.reply), usage: { input_tokens: 100, output_tokens: 20 } };
   });
-  return planInThisProcess(fake.fetch);
+  return inThisProcess(fake.fetch);
 }
 
 async function digestOf({ run, folder, lines }: Bench): Promise<string> {
@@ -241,7 +244,7 @@ test('a person is asked about each claim without hearing what is wanted, and not
   lines.length = 0;
   answers.push('y', 'y', 'q');
   await run('review', runFolder);
-  assert.ok(!lines.includes('\nNarration 1 of 2'), 'the first narration is answered already');
+  assert.ok(!lines.includes('\nResult 1 of 2'), 'the first narration is answered already');
 
   lines.length = 0;
   assert.equal(await run('show', runFolder), 0);
@@ -312,7 +315,7 @@ test('a paid attempt that breaks off counts at its highest price, and the record
 
 test('a failed request without a usage report is not free', async (t) => {
   const refusing: typeof fetch = async () => new Response('{"type":"error","error":{"type":"invalid_request_error","message":"no"}}', { status: 400 });
-  const table = await bench(t, planInThisProcess(refusing));
+  const table = await bench(t, inThisProcess(refusing));
   assert.equal(await table.run('run', table.folder, '--confirm-cost', await digestOf(table)), 1);
   const [first] = (await table.record()).record.attempts;
   assert.equal(first?.status, 'crashed');
@@ -440,4 +443,36 @@ test('the real program writes its record after Ctrl-C', async (t) => {
   const { attempts } = (await read()).record;
   assert.equal(attempts[0]?.status, 'finished');
   assert.equal(attempts.at(-1)?.failure?.message, 'The run was stopped.');
+});
+
+const STORY_EXPERIMENT = {
+  ...EXPERIMENT,
+  cases: [{ ...EXPERIMENT.cases[0], command: { name: 'story', audience: 'executive', outcome: '-- decide what to do next' } }],
+};
+
+test('the story step is priced, rehearsed and reviewed like a plan', async (t) => {
+  const { run, folder, lines, change, started, record: read } = await bench(t, sendsNothing, ['n', 'n', 'n', 'q']);
+  await change(STORY_EXPERIMENT);
+  assert.equal(await run('price', folder), 0, lines.join('\n'));
+  assert.match(lines.join('\n'), /Total: about \$0\.\d+, at most \$\d\.\d+/);
+  assert.equal(await run('run', folder, '--stand-in'), 0, lines.join('\n'));
+  assert.deepEqual(started[0]?.slice(2), ['--audience=executive', '--outcome=-- decide what to do next', '--stand-in']);
+  const { record, folder: runFolder } = await read();
+  assert.deepEqual(record.version_tested.prompts.map((prompt) => prompt.name), ['story.select', 'story.propose', 'story.check']);
+  assert.ok(record.attempts[0]?.artifacts.some((artifact) => artifact.path.endsWith('/story.json')));
+  assert.deepEqual(record.attempts[0]?.marks[1]?.found, { pick_evidence: false });
+  lines.length = 0;
+  assert.equal(await run('review', runFolder), 0);
+  assert.match(lines.at(-1) ?? '', /Saved 2 answers/);
+});
+
+test('a failed paid story counts at its highest price', async (t) => {
+  const refusing: typeof fetch = async () => new Response('{"type":"error","error":{"type":"invalid_request_error","message":"no"}}', { status: 400 });
+  const table = await bench(t, inThisProcess(refusing));
+  await table.change(STORY_EXPERIMENT);
+  assert.equal(await table.run('run', table.folder, '--confirm-cost', await digestOf(table)), 1);
+  const { record } = await table.record();
+  assert.deepEqual(record.attempts.map((attempt) => [attempt.status, attempt.failure?.step]), [['crashed', 'pick_evidence'], ['crashed', 'pick_evidence']]);
+  assert.ok(record.attempts[0]!.costs.model_at_most_usd > 0);
+  assert.ok(record.version_tested.models.every((model) => model.step.startsWith('story.')));
 });

@@ -1,5 +1,5 @@
 // Asks a person about each claim of a run and saves the answers beside the record. The person sees
-// the narration and the claim, and neither which version it is, nor whether the claim is wanted, nor
+// the text and the claim, and neither which version it is, nor whether the claim is wanted, nor
 // what the automatic evaluators think. So the answers can also be used to judge those.
 import { randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -9,7 +9,7 @@ import { readExperimentFile } from './experiment-file.ts';
 import { REVIEWS_FOLDER, ReviewSchema, markKey, readReviews } from './person-review.ts';
 import type { PersonReview } from './person-review.ts';
 import { readRunRecord } from './record-files.ts';
-import { attemptPath, readScenes } from './run-attempt.ts';
+import { attemptPath, readTexts } from './run-attempt.ts';
 import type { RunRecord } from './run-record.ts';
 
 export interface Conversation {
@@ -61,21 +61,26 @@ type PersonMark = PersonReview['marks'][number];
 
 // Ends early, with the answers so far, when the person stops.
 async function askAboutRun(runFolder: string, record: RunRecord, answered: ReadonlySet<string>, conversation: Conversation): Promise<PersonMark[]> {
-  const statements = await statementsOf(runFolder);
+  const { cases } = await readExperimentFile(runFolder);
   const finished = record.attempts.filter((attempt) => attempt.status === 'finished');
   const marks: PersonMark[] = [];
-  conversation.say('For each statement: y = it is said as true, n = it is not, s = skip. If the narration only reports that somebody asks for the statement, that is n. Add a comment after the letter if you like. Enter q to stop; what you answered is kept.');
+  conversation.say('For each statement: y = it is said as true, n = it is not, s = skip. If the text only reports that somebody asks for the statement, that is n. Add a comment after the letter if you like. Enter q to stop; what you answered is kept.');
   for (const [index, { case_id, attempt }] of finished.entries()) {
     const caseAsks = record.exam.cases.find((item) => item.id === case_id)?.asks ?? [];
     const asks = caseAsks.filter(({ id }) => !answered.has(markKey({ case_id, attempt, claim_id: id })));
     if (asks.length === 0) {
       continue;
     }
-    const scenes = (await readScenes(join(runFolder, attemptPath(case_id, attempt)))) ?? [];
-    conversation.say(`\nNarration ${index + 1} of ${finished.length}`);
-    scenes.forEach((scene, position) => conversation.say(`  ${position + 1}. ${printableSentence(scene)}`));
+    const item = cases.find((candidate) => candidate.id === case_id);
+    const texts = item === undefined ? null : await readTexts(join(runFolder, attemptPath(case_id, attempt)), item.command.name);
+    if (item === undefined || texts === null) {
+      conversation.say(`The result of ${case_id} attempt ${attempt} cannot be read, so it is left out.`);
+      continue;
+    }
+    conversation.say(`\nResult ${index + 1} of ${finished.length}`);
+    texts.forEach((text, position) => conversation.say(`  ${position + 1}. ${printableSentence(text)}`));
     for (const { id, wanted } of asks) {
-      const answer = await askUntilClear(printableSentence(statements.get(`${case_id} ${id}`) ?? id), conversation);
+      const answer = await askUntilClear(printableSentence(item.claims.find((claim) => claim.id === id)?.statement ?? id), conversation);
       if (answer === 'stop') {
         return marks;
       }
@@ -104,10 +109,4 @@ async function askUntilClear(statement: string, conversation: Conversation): Pro
         conversation.say('Please answer y, n, s or q.');
     }
   }
-}
-
-// The words of each claim, by case and claim id. The run keeps the experiment file for this.
-async function statementsOf(runFolder: string): Promise<Map<string, string>> {
-  const { cases } = await readExperimentFile(runFolder);
-  return new Map(cases.flatMap((item) => item.claims.map((claim) => [`${item.id} ${claim.id}`, claim.statement])));
 }

@@ -9,6 +9,9 @@ import type { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { ignoreWriteErrors } from '../../cli/src/output-drain.ts';
 import { paidRunRefusal } from '../../cli/src/plan-command.ts';
+import { readTrackingChoice } from '../../cli/src/tracking-choice.ts';
+import { tracingVariablesSet } from '../director/director-graph.ts';
+import { readTracingSettings } from '../gateway/langfuse-setup.ts';
 import { experimentCommand } from './experiment-command.ts';
 import type { Conversation } from './review-run.ts';
 import type { CommandRunner } from './run-attempt.ts';
@@ -114,6 +117,16 @@ const conversation: Conversation = {
   },
 };
 
+// What the commands check before they send anything.
+async function refusalHere(): Promise<string | null> {
+  const [langSmithVariable] = tracingVariablesSet(process.env);
+  if (langSmithVariable !== undefined) {
+    return `${langSmithVariable} is set, which would send texts to LangSmith. Unset it and run again. Nothing was sent.`;
+  }
+  const tracing = readTracingSettings(process.env, await readTrackingChoice(process.env));
+  return tracing.kind === 'refused' ? tracing.refusal.message : paidRunRefusal(process.env);
+}
+
 // A closed terminal, or `run … | head -1`, must not end a run before its record is written.
 ignoreWriteErrors(process.stdout);
 ignoreWriteErrors(process.stderr);
@@ -131,5 +144,5 @@ if (argv[0] === 'run' || argv[0] === 'review') {
   }
 }
 
-process.exitCode = await experimentCommand(argv, { readCode, paidRunRefusal: () => paidRunRefusal(process.env), runCommand, isStopped: () => isStopped, conversation });
+process.exitCode = await experimentCommand(argv, { readCode, paidRunRefusal: refusalHere, runCommand, isStopped: () => isStopped, conversation });
 answers.close();

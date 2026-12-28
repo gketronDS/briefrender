@@ -1,7 +1,7 @@
 // Reads a file that may come from a stranger: the file is opened only inside a throwaway
 // container (container-run.ts), and the answer is checked (checked-read-result.ts) before
 // anything is written. When the container cannot run, the read fails; the file is never opened
-// here instead. Anything that takes uploads must use this function and not decomposePptx.
+// here instead. Anything that takes uploads must use this function and not decomposeFile.
 import type { Deck } from '../../../../packages/contracts/src/deck.ts';
 import type { DecomposeResult } from '../decompose-pptx.ts';
 import { sha256Hex, storeAsset } from '../pptx/assets.ts';
@@ -80,7 +80,7 @@ export async function readUntrustedFile(bytes: Uint8Array, filename: string, opt
   return { status: 'read', deck: answer.deck, slideImages: slideImagesResult(answer.deck, answer.slideImages) };
 }
 
-// The same shape decomposePptx gives, so a caller treats both alike.
+// The same shape decomposeFile gives, so a caller treats both alike.
 function slideImagesResult(deck: Deck, report: SlideImagesReport): SlideImagesResult {
   switch (report.status) {
     case 'rendered':

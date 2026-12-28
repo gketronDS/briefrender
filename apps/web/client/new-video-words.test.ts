@@ -4,7 +4,7 @@ import { MAX_TITLE_LENGTH } from '../server/new-video-types.ts';
 import { stepLines, suggestTitle, titlesLine } from './new-video-words.ts';
 import { fileProblem } from './source-kinds.ts';
 
-const words = { title: 'T', outcome: 'O', sourceName: 'a.pptx', noPictures: 'No pictures.' };
+const words = { title: 'T', sourceName: 'a.pptx', steps: ['source', 'scenes', 'words'] as const, noPictures: 'No pictures.' };
 
 test('the name of the video comes from the brief, or else from the file', () => {
   assert.equal(suggestTitle('week.brief.json', '{"title":" The week "}'), 'The week');
@@ -26,8 +26,14 @@ test('a failure stands at its step, and nothing after it is said to be done', ()
   assert.deepEqual(lines[0]?.details, ['a.pptx', 'No pictures.', 'Because.']);
 });
 
+test('only the steps that this video needs are named', () => {
+  const lines = stepLines({ ...words, steps: ['slides', 'scenes', 'words'], state: 'running', step: 'slides' });
+  assert.deepEqual(lines.map(({ text }) => text), ['Making slides from your story…', 'Scenes', 'Narration and captions']);
+  assert.equal(stepLines({ ...words, steps: ['source'], state: 'running', step: 'source' }).length, 1);
+});
+
 test('a finished video names its scenes, but not a hundred of them', () => {
-  const lines = stepLines({ ...words, state: 'ready', projectId: 'x', sceneTitles: ['One', 'Two'] });
+  const lines = stepLines({ ...words, state: 'ready', projectId: 'x', made: 'video', sceneTitles: ['One', 'Two'] });
   assert.deepEqual([lines[1]?.text, lines[1]?.details], ['2 scenes arranged', ['One → Two']]);
   assert.equal(titlesLine(Array.from({ length: 10 }, (_, index) => String(index))), '0 → 1 → 2 → 3 → 4 → 5 → 6 → 7 → and 2 more');
 });

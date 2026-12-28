@@ -21,13 +21,26 @@ export function pngChunk(type: string, data: Uint8Array): Buffer {
   return Buffer.concat([length, typeAndData, checksum]);
 }
 
-export function pngOf(width: number, height: number, imageData?: Uint8Array): Uint8Array {
+export interface PngHeader {
+  width: number;
+  height: number;
+  bitDepth: number;
+  // 2 is RGB, 6 is RGB with opacity.
+  colorType: number;
+}
+
+// `imageData` is written as it is, so a test can also make a picture that is damaged inside.
+export function pngFile(picture: PngHeader, imageData: Uint8Array): Uint8Array {
   const header = Buffer.alloc(13);
-  header.writeUInt32BE(width, 0);
-  header.writeUInt32BE(height, 4);
-  header.set([8, 2, 0, 0, 0], 8); // 8 bits, RGB, default compression and filters, no interlacing
+  header.writeUInt32BE(picture.width, 0);
+  header.writeUInt32BE(picture.height, 4);
+  header.set([picture.bitDepth, picture.colorType, 0, 0, 0], 8); // default compression and filters, no interlacing
+  return new Uint8Array(Buffer.concat([SIGNATURE, pngChunk('IHDR', header), pngChunk('IDAT', imageData), pngChunk('IEND', Buffer.alloc(0))]));
+}
+
+export function pngOf(width: number, height: number, imageData?: Uint8Array): Uint8Array {
   const data = imageData ?? deflateSync(Buffer.alloc((1 + width * BYTES_PER_PIXEL) * height, 0x40).map((byte, index) => (index % (1 + width * BYTES_PER_PIXEL) === 0 ? 0 : byte)));
-  return new Uint8Array(Buffer.concat([SIGNATURE, pngChunk('IHDR', header), pngChunk('IDAT', data), pngChunk('IEND', Buffer.alloc(0))]));
+  return pngFile({ width, height, bitDepth: 8, colorType: 2 }, data);
 }
 
 export function decodePng(bytes: Uint8Array): Pixels {
