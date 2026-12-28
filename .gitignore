@@ -22,3 +22,7 @@ state.config
 
 # The version that `npm run try` keeps here; see docs/try-on-your-mac.md.
 /trying/
+
+# What `npm run experiment` leaves in an experiment that is kept in the repository.
+/experiments/*/runs/
+/experiments/*/approvals/
