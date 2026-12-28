@@ -58,3 +58,16 @@ test('a paid clip that is not kept as it is now is new, with or without a voice'
   const paidClips = [stored('kept.mp3', '1'), stored('edited.mp3', 'before'), stored('elsewhere.mp3', '4')];
   assert.deepEqual(compareVoice({ ...SILENT, clips }, { ...NOTHING, paidClips }).newClips, ['edited.mp3', 'new.mp3']);
 });
+
+test('the older clip of the voice that the folder came from is not new, unless it was never kept as a clip', () => {
+  const clips = [local('s1.mp3', 'before')];
+  const paidClips = [stored('s1.mp3', 'edited')];
+  const everKept = [{ path: 's1.mp3', sha256: 'before' }, { path: 's1.mp3', sha256: 'edited' }];
+  const startedFrom = savedTrack(1, 'Ann', [stored('s1.mp3', 'before')]);
+  const newClipsWith = (saved: Partial<FoundVoiceTracks>) => (
+    compareVoice({ ...SILENT, clips }, { startedFrom, newest: startedFrom, paidClips, everKept, ...saved }).newClips);
+  assert.deepEqual(newClipsWith({}), []);
+  assert.deepEqual(newClipsWith({ everKept: everKept.slice(1) }), ['s1.mp3']);
+  assert.deepEqual(newClipsWith({ startedFrom: bob }), ['s1.mp3']);
+  assert.deepEqual(newClipsWith({ startedFrom: null }), ['s1.mp3']);
+});

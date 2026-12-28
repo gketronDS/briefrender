@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { appendFile, readFile, rm } from 'node:fs/promises';
+import { appendFile, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { ConnectionLostError } from '../../../packages/server/src/db/database.ts';
@@ -127,9 +127,39 @@ test('sound that changes while it is being saved is refused, and nothing half ol
   assert.deepEqual(await saved(), { startedFrom: null, newest: null, paidClips: [], everKept: [] });
 });
 
-test('a copy from before a clip was edited does not put the earlier clip back without saying so', async () => {
-  const path = 'voice/elevenlabs/s1-Ann.mp3';
+const CLIP_OF_ANN = 'voice/elevenlabs/s1-Ann.mp3';
+const newestSizeOf = async (path: string) => (await saved()).paidClips.find((clip) => clip.path === path)?.object.sizeBytes;
+const sizeInFolder = async (path: string) => (await readFile(join(job.folder, path))).length;
+
+test('a folder that holds the older clip of its voice is saved, and does not make that clip the newest again', async () => {
   await changeVoice(job.folder, 'Ann');
+  await save();
+  const before = await openCopy(job);
+  await appendFile(join(job.folder, CLIP_OF_ANN), ' edited');
+  await save();
+  const editedSize = await sizeInFolder(CLIP_OF_ANN);
+  // The first was opened before the clip was edited, the second after it.
+  for (const copy of [before, await openCopy(job)]) {
+    assert.match((await runProject(job, ['status', copy])).stdout, /^Saved: /);
+    assert.match((await runProject(job, ['save', copy])).stdout, /^Nothing has changed since version 1, /);
+    assert.equal(await newestSizeOf(CLIP_OF_ANN), editedSize);
+  }
+});
+
+test('the older clip of a voice is stored again when its stored file is missing, also beside a broken voice.json', async () => {
+  await changeVoice(job.folder, 'Ann');
+  await save();
+  const copy = await openCopy(job);
+  await appendFile(join(job.folder, CLIP_OF_ANN), ' edited');
+  await save();
+  await rm(join(job.scratch, 'store'), { recursive: true });
+  await writeFile(join(copy, 'voice.json'), '{');
+  assert.match((await runProject(job, ['save', copy])).stdout, /now stored again from your folder: .*"voice\/elevenlabs\/s1-Ann\.mp3"/);
+});
+
+test('an older copy of a clip that belongs to no voice does not replace the newest without saying so', async () => {
+  const path = 'paid-voice-s2.mp3';
+  await writeFile(join(job.folder, path), 'ID3 paid');
   await save();
   const older = await openCopy(job);
   await appendFile(join(job.folder, path), ' edited');
@@ -140,6 +170,5 @@ test('a copy from before a clip was edited does not put the earlier clip back wi
   assert.doesNotMatch((await saveOlder()).stdout, /another file/);
   // The way back that the line gives.
   await save();
-  const newest = (await saved()).paidClips.find((clip) => clip.path === path);
-  assert.equal(newest?.object.sizeBytes, (await readFile(join(job.folder, path))).length);
+  assert.equal(await newestSizeOf(path), await sizeInFolder(path));
 });

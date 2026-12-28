@@ -130,7 +130,7 @@ The version is saved first. When the voice cannot be kept, the command says so b
 - **The project has a newer voice**, because somebody saved another copy. Saving yours would hide it, so it is refused, and both tracks are named. Open the project into a new folder, put your `voice.json` and the files it names there in the place of the ones that came with it, and save that folder.
 - **It is not known**, because the database stopped answering. Run `project save` on the folder. It finds out first, and makes no second track.
 
-A project can hold more than one file of a paid clip, for example after you edited it. The last one saved is the newest, also when it comes from an older copy of the folder. `save` then names the clip. If the other file is the right one, save the folder that holds it again.
+A project can hold more than one file of a paid clip, for example after you edited it. The last one saved is the newest, also when it comes from an older copy of the folder. `save` then names the clip. If the other file is the right one, save the folder that holds it again. Only a clip that is still the one of the voice your folder came from is not saved again, so it never takes the place of a file that was edited since.
 
 A voice keeps the files it was made with. So after you edit a clip, run `voice` again before you save; it uses the edited clip and does not pay for it again. Otherwise `open` gives the clip that the voice was made with, and names the clips of which a newer file is kept.
 
