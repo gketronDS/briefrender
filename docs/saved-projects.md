@@ -126,19 +126,21 @@ Saved as version 2.
 
 ## The voice
 
-`create` and `save` also keep the [voice](voice.md): `voice.json` and the files it names. Each voice that differs from the one before gets a number of its own, its track; a new voice makes no new version, and a new version needs no new voice. `open` writes the voice into the folder, and `--version` gives an earlier version the voice it had.
+`create` and `save` also keep the [voice](voice.md): `voice.json` and the files it names. Each voice that differs from the one before gets a number of its own, its track; a new voice makes no new version, and a new version needs no new voice. `open` writes the voice into the folder, and `--version` gives an earlier version the last voice that was saved from a folder of that version or an earlier one. A voice that a later one of the same version replaced is still kept, but no command opens it yet.
 
 Every clip you paid for is kept as well, also when `voice.json` does not name it: after you tried `--driver silence`, or when a paid run stopped halfway. In the opened folder the `voice` command finds those clips again and does not send them a second time.
 
 The version is saved first. When the voice cannot be kept, the command says so beside `Saved as version 3.`, and exits with 1:
 
 - **A file is missing or was changed.** `voice.json` holds the hash of each sound. Run `voice` again, and then `project save`.
-- **The project has a newer voice**, because somebody saved another copy. Saving yours would hide it, so it is refused, and both tracks are named. Open the project into a new folder, put your `voice.json` and the files it names there in the place of the ones that came with it, and save that folder.
+- **The project has a newer voice**, because somebody saved another copy. Saving yours would hide it, so it is refused, and both tracks are named. The same is said when your voice was kept before the newer one. Open the project into a new folder, put your `voice.json` and the files it names there in the place of the ones that came with it, and save that folder.
 - **It is not known**, because the database stopped answering. Run `project save` on the folder. It finds out first, and makes no second track.
 
-A project can hold more than one file of a paid clip, for example after you edited it. The last one saved is the newest, also when it comes from an older copy of the folder. `save` then names the clip. If the other file is the right one, save the folder that holds it again. Only a clip that is still the one of the voice your folder came from is not saved again, so it never takes the place of a file that was edited since.
+A project can hold more than one file of a paid clip, for example after you edited it. The last one saved is the newest, also when it comes from an older copy of the folder. `save` then names the clip. If the other file is the right one, do what `save` says below that line. An older file that a voice of the project was made with is not saved over a newer one, so it never hides a clip that was edited since. When your folder holds such a file and its own voice does not use it, `save` and `status` name it.
 
 A voice keeps the files it was made with. So after you edit a clip, run `voice` again before you save; it uses the edited clip and does not pay for it again. Otherwise `open` gives the clip that the voice was made with, and puts the edited one into a folder named `newest` beside it, such as `voice/elevenlabs/newest/`. No command uses a file there. To use it, move it one folder up in the place of the file there, run `voice` again, and save the folder.
+
+When the stored file of a clip that the opened voice does not use is missing or damaged, `open` leaves that clip out and names it. A missing file of the voice itself, or a missing picture, stops it.
 
 If you delete `voice.json`, the project still keeps the voice.
 
@@ -151,9 +153,12 @@ If you delete `voice.json`, the project still keeps the voice.
 | `Not saved: …` | Nothing was saved, and your folder is as it was. The rest of the line says why. | Put that right and save again. |
 | `Nothing was saved now: …` or `…, so nothing was saved now. …` | This try saved nothing. If an earlier try ended without an answer, that one may have worked. | Put right what the line says, and run the same command again. |
 | `The voice was not kept: …` | The deck and the plan are saved, the voice as it is now is not. | See [The voice](#the-voice). |
+| `The voice is the same as the one that is saved. Nothing was looked at again: …` | The deck, the plan and the voice are saved. Whether the stored sound is still there was not looked at. | Run the same command again. |
+| `The voice of your folder was kept before, as track 1.` | It is kept, but the project opens with the newer voice that the next line names. | See [The voice](#the-voice). |
 | `The voice of the earlier save was kept: it is track 2.` | The same as the next line, for a voice. | Nothing. |
 | `The earlier save worked: it is version 2.` | A save whose answer was lost did work. The next line says what became of later changes. | Save again if you changed something since. |
-| `The project had another file of these paid clips, …` | Your folder's file is now the newest of that clip. The other one is not deleted. | Nothing, if yours is right. If not, save the folder that holds the other one again. |
+| `The project had another file of these paid clips, …` | Your folder's file is now the newest of that clip. The other one is not deleted. | Nothing, if yours is right. If not, do what the next line says. |
+| `The project has a newer file of these paid clips than your folder, …` | The project keeps both files, and goes on with the newer one. | Nothing, if the newer one is right. If not, keep your folder. |
 | `… it is not known whether this was saved. …` | The database stopped answering at the wrong moment. | Run the same command again. It finds out first, and cannot save twice. |
 | `Missing from the objects folder, and now stored again from your folder: …` | Stored pictures or sound had gone missing. They are there again. | Check that nobody deletes files in that folder. |
 | `Waiting for the database ...` | No answer has come for five seconds. | Wait. The command ends by itself, and says what is true then. |
