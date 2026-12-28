@@ -58,3 +58,16 @@ export function sentencesForPage(sceneIds: string[]): (line: string) => string {
     return PAGE_ADVICE.reduce((text, [commandSays, pageSays]) => text.replace(commandSays, pageSays), withNumbers);
   };
 }
+
+const RENDERED_FILE_NOTE = /^(\S+) was made from revision \d+ of the plan; run render again\.$/;
+
+// `edit` names each file that `render` made from the earlier plan. The page offers only the video.
+export function notesForPage(notes: string[]): string[] {
+  return notes.flatMap((note) => {
+    const file = RENDERED_FILE_NOTE.exec(note)?.[1];
+    if (file === undefined) {
+      return [note];
+    }
+    return file === 'video.mp4' ? ['The video file is older than these words. To get a new one, prepare it again under “Download”.'] : [];
+  });
+}
