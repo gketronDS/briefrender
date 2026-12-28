@@ -51,6 +51,9 @@ export const VisualElementSchema = z.looseObject({
   fact_ids: z.array(z.string().max(40)).max(20).optional(),
   // The small label above a code block.
   code_language: z.string().max(200).optional(),
+  // Set by the readers of documents (PDF, notebook): narration may cite the element however
+  // small it is. See source-gaps.ts.
+  citable: z.boolean().optional(),
 });
 
 export const SourceUnitSchema = z.looseObject({

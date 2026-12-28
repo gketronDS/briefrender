@@ -183,7 +183,7 @@ const CHUNK_OVERHEAD_BYTES = 12;
 
 // Walks the PNG's chunks: every checksum must match, there must be picture data, and the file
 // must end right after its IEND chunk. The picture data itself is not unpacked.
-function isCompletePng(bytes: Uint8Array): boolean {
+export function isCompletePng(bytes: Uint8Array): boolean {
   const file = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   let hasPictureData = false;
   let offset = PNG_SIGNATURE_BYTES;
