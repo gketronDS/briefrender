@@ -31,6 +31,8 @@ export type KeptTrack =
 export interface KeptVoice {
   clips: KeptClips;
   track: KeptTrack;
+  // Word times that voice.json names and that are missing or damaged. The voice is kept without them.
+  withoutTimes: string[];
 }
 
 interface VoiceToKeep {
@@ -44,7 +46,8 @@ interface VoiceToKeep {
 export async function keepVoice(services: ProjectServices, principal: Principal, input: VoiceToKeep): Promise<KeptVoice> {
   const clips = await returningRefusals(() => keepClips(services, principal, input));
   const track = await returningRefusals(() => keepTrack(services, principal, input));
-  return { clips, track };
+  const withoutTimes = input.voice.track.status === 'ready' ? input.voice.track.prepared.leftOut : [];
+  return { clips, track, withoutTimes };
 }
 
 async function returningRefusals<T>(work: () => Promise<T>): Promise<T | Refused> {

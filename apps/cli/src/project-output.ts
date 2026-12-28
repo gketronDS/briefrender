@@ -65,7 +65,7 @@ function laterChangesLine(failure: Refused | NotKnown): string {
 
 // Some refusals of the operations begin with "Not saved" themselves.
 export function reasonOf({ refusal }: Refused): string {
-  return refusal.message === UNAVAILABLE ? 'the database cannot be reached.' : refusal.message.replace(/^Not saved: /, '');
+  return refusal.message === UNAVAILABLE ? 'the database cannot be reached.' : refusal.message.replace(/^(Not|The voice was not) saved: /, '');
 }
 
 // The first few places of a long list, such as "assets/a.png", "assets/b.png" and 7 more.
@@ -90,7 +90,7 @@ export function missingLines(paths: readonly string[], folder: string, canBeStor
     return [];
   }
   const missing = `Missing from the objects folder, so keep your folder: ${shortList(paths, paths.length)}`;
-  const advice = `If BRIEFRENDER_OBJECTS_FOLDER names the right folder, this stores them again: npm run cli -- project save ${shellWord(folder)}`;
+  const advice = `If BRIEFRENDER_OBJECTS_FOLDER names the right folder, this stores them again: ${saveCommand(folder)}`;
   return canBeStoredAgain ? [missing, advice] : [missing];
 }
 
@@ -100,7 +100,12 @@ export function notKeptLines(notKept: NotKept, folder: string): string[] {
 }
 
 export function originalAdvice(folder: string): string {
-  return `The original PowerPoint file of this deck is not kept; to add it, run: npm run cli -- project save ${shellWord(folder)} --original <deck.pptx>`;
+  return `The original PowerPoint file of this deck is not kept; to add it, run: ${saveCommand(folder)} --original <deck.pptx>`;
+}
+
+// As the person can copy it into a terminal.
+export function saveCommand(folder: string): string {
+  return `npm run cli -- project save ${shellWord(folder)}`;
 }
 
 // A word of a command that the person may copy into a terminal.
