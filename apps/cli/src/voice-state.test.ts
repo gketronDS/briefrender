@@ -59,15 +59,25 @@ test('a paid clip that is not kept as it is now is new, with or without a voice'
   assert.deepEqual(compareVoice({ ...SILENT, clips }, { ...NOTHING, paidClips }).newClips, ['edited.mp3', 'new.mp3']);
 });
 
-test('the older clip of the voice that the folder came from is not new, unless it was never kept as a clip', () => {
+test('an older clip that any voice of the project uses is not new, unless it was never kept as a clip', () => {
   const clips = [local('s1.mp3', 'before')];
   const paidClips = [stored('s1.mp3', 'edited')];
   const everKept = [{ path: 's1.mp3', sha256: 'before' }, { path: 's1.mp3', sha256: 'edited' }];
-  const startedFrom = savedTrack(1, 'Ann', [stored('s1.mp3', 'before')]);
-  const newClipsWith = (saved: Partial<FoundVoiceTracks>) => (
-    compareVoice({ ...SILENT, clips }, { ...NOTHING, startedFrom, newest: startedFrom, paidClips, everKept, ...saved }).newClips);
+  const filesOfTracks = everKept.slice(0, 1);
+  const newClipsWith = (changes: Partial<FoundVoiceTracks>) => (
+    compareVoice({ ...SILENT, clips }, { ...NOTHING, paidClips, everKept, filesOfTracks, ...changes }).newClips);
   assert.deepEqual(newClipsWith({}), []);
   assert.deepEqual(newClipsWith({ everKept: everKept.slice(1) }), ['s1.mp3']);
-  assert.deepEqual(newClipsWith({ startedFrom: bob }), ['s1.mp3']);
-  assert.deepEqual(newClipsWith({ startedFrom: null }), ['s1.mp3']);
+  assert.deepEqual(newClipsWith({ filesOfTracks: [] }), ['s1.mp3']);
+  assert.deepEqual(newClipsWith({ filesOfTracks: [{ path: 's2.mp3', sha256: 'before' }] }), ['s1.mp3']);
+});
+
+test("an older clip is named only when the folder's own voice does not use it", () => {
+  const clip = local('s1.mp3', 'before');
+  const kept = { path: 's1.mp3', sha256: 'before' };
+  const saved = { ...NOTHING, paidClips: [stored('s1.mp3', 'edited')], everKept: [kept], filesOfTracks: [kept] };
+  assert.deepEqual(compareVoice(folderWith('Ann', [clip], [clip]), saved).olderClips, []);
+  assert.deepEqual(compareVoice(folderWith('Ann', [local('s1.mp3', 'other')], [clip]), saved).olderClips, ['s1.mp3']);
+  assert.deepEqual(compareVoice({ ...SILENT, clips: [clip] }, saved).olderClips, ['s1.mp3']);
+  assert.deepEqual(compareVoice({ ...SILENT, clips: [clip] }, NOTHING).olderClips, []);
 });

@@ -43,7 +43,7 @@ test('a voice is kept once with its clips, and the folder remembers its track', 
   await changeVoice(job.folder, 'Ann');
   const first = await keep();
   assert.equal(keptNumber(first), 1);
-  assert.deepEqual(first.clips, { status: 'kept', added: 2, replaced: [], storedAgain: [] });
+  assert.deepEqual(first.clips, { status: 'kept', added: 2, replaced: [], older: [], storedAgain: [] });
   const { newest } = await saved();
   assert.equal(newest?.voiceText, await readFile(join(job.folder, 'voice.json'), 'utf8'));
   assert.deepEqual([(await linkOf(job.folder)).voiceTrackId, (await linkOf(job.folder)).pending], [newest?.id, null]);
@@ -63,7 +63,7 @@ test('paid clips are kept also beside a voice.json that cannot be, and beside no
   assert.deepEqual((await saved()).paidClips.map((clip) => clip.path), ['voice/elevenlabs/s1-Ann.json']);
   await writeFile(join(job.folder, 'paid-voice-s2.mp3'), 'ID3 paid');
   await rm(join(job.folder, 'voice.json'));
-  assert.deepEqual([(await keep()).clips, (await saved()).newest], [{ status: 'kept', added: 1, replaced: [], storedAgain: [] }, null]);
+  assert.deepEqual([(await keep()).clips, (await saved()).newest], [{ status: 'kept', added: 1, replaced: [], older: [], storedAgain: [] }, null]);
 });
 
 test('a newer voice of somebody else is not hidden; both are named, and no file is changed', async () => {
@@ -113,7 +113,7 @@ test('sound that is missing from the objects folder is stored again', async () =
   await rm(join(job.scratch, 'store'), { recursive: true });
   const { clips, track } = await keep();
   const paths = ['voice/elevenlabs/s1-Ann.json', 'voice/elevenlabs/s1-Ann.mp3'];
-  assert.deepEqual(clips, { status: 'kept', added: 0, replaced: [], storedAgain: paths });
+  assert.deepEqual(clips, { status: 'kept', added: 0, replaced: [], older: [], storedAgain: paths });
   assert.deepEqual(track.status === 'unchanged' && track.storedAgain, []);
 });
 

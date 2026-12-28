@@ -37,11 +37,30 @@ function recoveredLines({ recoveredTrack }: VoiceReport): string[] {
 }
 
 function clipLines(clips: KeptVoice['clips']): string[] {
-  if (clips.status !== 'kept' || clips.added === 0) {
+  if (clips.status !== 'kept') {
     return [];
   }
-  const files = clips.added === 1 ? '1 file' : `${clips.added} files`;
-  return [`Paid voice clips, now kept with the project: ${files}.`, ...replacedLines(clips.replaced)];
+  return [...addedLines(clips.added), ...replacedLines(clips.replaced), ...olderClipLines(clips.older)];
+}
+
+function addedLines(added: number): string[] {
+  if (added === 0) {
+    return [];
+  }
+  const files = added === 1 ? '1 file' : `${added} files`;
+  return [`Paid voice clips, now kept with the project: ${files}.`];
+}
+
+// Also for `status`. The project keeps the file of the folder too, but no command may ever open the
+// voice that it belongs to.
+export function olderClipLines(paths: readonly string[]): string[] {
+  if (paths.length === 0) {
+    return [];
+  }
+  return [
+    `The project has a newer file of these paid clips than your folder, and goes on giving that one: ${shortList(paths, paths.length)}`,
+    'Yours is kept with a voice that was made with it, but opening the project may not give it. If yours is the right one, keep your folder.',
+  ];
 }
 
 // The folder may be the older copy, and nothing but this line would say so.

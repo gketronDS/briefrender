@@ -3,6 +3,7 @@
 import type { LocalFile } from '../../../packages/server/src/projects/deck-files.ts';
 import type { FoundVoiceTracks } from '../../../packages/server/src/projects/find-voice-tracks.ts';
 import type { OpenedFile, OpenedVoice } from '../../../packages/server/src/projects/open-project.ts';
+import type { KeptClip } from '../../../packages/server/src/projects/paid-clip-rows.ts';
 import type { PreparedVoice } from '../../../packages/server/src/projects/prepare-voice.ts';
 import type { FolderVoice } from './voice-in-folder.ts';
 
@@ -17,6 +18,8 @@ export interface VoiceState {
   newerTrack: OpenedVoice | null;
   // Paid clips of the folder that a save would make the newest of the project, by their paths.
   newClips: string[];
+  // Paid clips of the folder that a save leaves as they are; see olderClipsToName.
+  olderClips: string[];
 }
 
 export function compareVoice(voice: FolderVoice, saved: FoundVoiceTracks): VoiceState {
@@ -26,7 +29,11 @@ export function compareVoice(voice: FolderVoice, saved: FoundVoiceTracks): Voice
   const heldTrack = [newest, startedFrom].find((track) => track !== null && isSameVoice(voice, track)) ?? null;
   const track = heldTrack ?? startedFrom;
   const newerTrack = newest !== null && newest.id !== track?.id ? newest : null;
-  return { status: statusOf(voice, heldTrack, startedFrom), track, newerTrack, newClips: findNewClips(voice, saved) };
+  const sortedClips = sortClips(voice, saved);
+  return {
+    status: statusOf(voice, heldTrack, startedFrom), track, newerTrack,
+    newClips: findNewClips(sortedClips, saved), olderClips: olderClipsToName(voice, sortedClips),
+  };
 }
 
 function statusOf({ track }: FolderVoice, heldTrack: OpenedVoice | null, startedFrom: OpenedVoice | null): VoiceState['status'] {
@@ -54,26 +61,35 @@ export interface SortedClips {
   // Those to hand in when the folder is saved.
   toKeep: LocalFile[];
   // Those that the project keeps already, and that must not become the newest of their path again.
-  olderOfVoice: LocalFile[];
+  olderOfTracks: LocalFile[];
 }
 
-// A folder holds the older file of a clip only because its voice uses that one: the clip was edited
-// later, in another copy. Handed in, the older file would hide the edited one. One that was never
-// kept as a paid clip is handed in all the same: only so is it found again after the next voice.
-export function sortClips({ clips }: FolderVoice, { startedFrom, paidClips, everKept }: FoundVoiceTracks): SortedClips {
-  const hashesOfVoice = hashesByPath(startedFrom?.files ?? []);
+// A folder can hold the older file of a clip only because a voice was made with it: the clip was
+// edited later, in another copy. Handed in, the older file would hide the edited one. Every track
+// counts, because the file stays in the folder after a new voice that does not name it. One that
+// was never kept as a paid clip is handed in all the same: only so is it found again after the
+// next voice.
+export function sortClips({ clips }: FolderVoice, { paidClips, everKept, filesOfTracks }: FoundVoiceTracks): SortedClips {
   const newestHashes = hashesByPath(paidClips);
-  const isOlderOfVoice = ({ path, sha256 }: LocalFile) => (
-    hashesOfVoice.get(path) === sha256
-    && newestHashes.get(path) !== sha256
-    && everKept.some((kept) => kept.path === path && kept.sha256 === sha256)
+  const isOlderOfTrack = (clip: LocalFile) => (
+    newestHashes.get(clip.path) !== clip.sha256 && isAmong(everKept, clip) && isAmong(filesOfTracks, clip)
   );
-  return { toKeep: clips.filter((clip) => !isOlderOfVoice(clip)), olderOfVoice: clips.filter(isOlderOfVoice) };
+  return { toKeep: clips.filter((clip) => !isOlderOfTrack(clip)), olderOfTracks: clips.filter(isOlderOfTrack) };
 }
 
-function findNewClips(voice: FolderVoice, saved: FoundVoiceTracks): string[] {
+function isAmong(files: readonly KeptClip[], { path, sha256 }: LocalFile): boolean {
+  return files.some((file) => file.path === path && file.sha256 === sha256);
+}
+
+// Paths of the older clips that a person must hear about: nothing else says that the project goes
+// on with another file. One that the folder's own voice uses comes back with that voice.
+export function olderClipsToName({ track }: FolderVoice, { olderOfTracks }: SortedClips): string[] {
+  const ownFiles = track.status === 'ready' ? track.prepared.files : [];
+  return olderOfTracks.filter((clip) => !isAmong(ownFiles, clip)).map((clip) => clip.path);
+}
+
+function findNewClips({ toKeep }: SortedClips, saved: FoundVoiceTracks): string[] {
   const newestHashes = hashesByPath(saved.paidClips);
-  const { toKeep } = sortClips(voice, saved);
   return toKeep.filter((clip) => newestHashes.get(clip.path) !== clip.sha256).map((clip) => clip.path);
 }
 

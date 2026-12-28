@@ -18,7 +18,7 @@ import { refusalForError, refused } from './project-refusal.ts';
 import { saveFolder } from './project-save.ts';
 import { connectProjects, migrateProjects, readProjectSettings } from './project-services.ts';
 import type { ConnectOptions, ProjectSettings } from './project-services.ts';
-import { hadVoiceToSave, newestCopyLines, printKeptVoice, voiceStateLines, voiceStoredAgain } from './project-voice-output.ts';
+import { hadVoiceToSave, newestCopyLines, olderClipLines, printKeptVoice, voiceStateLines, voiceStoredAgain } from './project-voice-output.ts';
 import { folderState } from './project-status.ts';
 import type { FolderState } from './project-status.ts';
 
@@ -190,6 +190,7 @@ async function runStatus({ folder }: ArgumentsOf<'status'>, io: CliIo, services:
     ...(state.hasOtherDeck ? [otherDeckLine(state.projectName)] : []),
     ...(state.voiceProblem === null ? [] : [`The voice cannot be kept as it is: ${reasonOf(state.voiceProblem)}`]),
     ...voiceStateLines(state.voice),
+    ...olderClipLines(state.voice.olderClips),
     ...missingLines(state.missingFiles, folder),
     ...newerLines(state),
     ...notKeptLines(state.notKept, folder),

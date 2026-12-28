@@ -146,6 +146,24 @@ test('a folder that holds the older clip of its voice is saved, and does not mak
   }
 });
 
+test('a clip of an earlier voice does not hide the edited one after a voice with new words, and is named', async () => {
+  await changeVoice(job.folder, 'Ann');
+  await save();
+  const editor = await openCopy(job);
+  await appendFile(join(editor, CLIP_OF_ANN), ' edited');
+  await runProject(job, ['save', editor]);
+  const editedSize = await newestSizeOf(CLIP_OF_ANN);
+  // As after new words: another clip is paid for, and the one of the old words stays in the folder.
+  await changeVoice(job.folder, 'Bob');
+  const named = `\nThe project has a newer file of these paid clips than your folder, and goes on giving that one: "${CLIP_OF_ANN}"\n`;
+  assert.ok((await save()).stdout.includes(named));
+  const status = await runProject(job, ['status', job.folder]);
+  assert.match(status.stdout, /^Saved: /);
+  assert.ok(status.stdout.includes(named), status.stdout);
+  assert.match((await save()).stdout, /^Nothing has changed since version 1, /);
+  assert.equal(await newestSizeOf(CLIP_OF_ANN), editedSize);
+});
+
 test('the older clip of a voice is stored again when its stored file is missing, also beside a broken voice.json', async () => {
   await changeVoice(job.folder, 'Ann');
   await save();
