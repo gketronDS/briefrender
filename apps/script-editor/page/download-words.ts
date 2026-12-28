@@ -22,11 +22,11 @@ export function contentsSentence(next: NextVideo, audio: AudioView['state'][]): 
     return 'The video cannot be made as it is now:';
   }
   if (next.state === 'only_without_sound') {
-    return 'Some audio is missing or does not fit the words, so the video can only be made without any sound now. To get it with sound, use “Make voice” or “Remake voice” under “Narration” first.';
+    return 'Some audio is missing or does not fit the words, so the video can only be made without any sound now. To get it with sound, use “Make voice” or “Remake voice” under “Narration” first, or record the scenes with “Teleprompter” there.';
   }
   const start = 'An MP4 in 1080p with the captions in the picture, as the player shows it';
   if (!next.hasSound) {
-    return `${start}. It has no sound, because there is no audio yet: “Make voice” is under “Narration”.`;
+    return `${start}. It has no sound, because there is no audio yet: “Make voice” and “Teleprompter”, to record your own, are under “Narration”.`;
   }
   const isSilence = audio.includes('silent') && audio.every((state) => state === 'silent' || state === 'no_words');
   return isSilence ? `${start}. Its sound is silence: nobody speaks in it.` : `${start}, and with its sound.`;

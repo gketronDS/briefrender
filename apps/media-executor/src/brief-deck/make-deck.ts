@@ -50,7 +50,14 @@ export function makeDeck(input: MakeDeckInput): MadeDeck {
   const deck = parseDeck({
     schema_version: CURRENT_SCHEMA_VERSION,
     id: deckIdOf(briefBytes),
-    source: { format: 'brief', filename: input.briefFileName, sha256: briefSha256, title: brief.title, facts: brief.facts },
+    source: {
+      format: 'brief',
+      filename: input.briefFileName,
+      sha256: briefSha256,
+      title: brief.title,
+      ...(brief.viewer === undefined ? {} : { viewer: brief.viewer }),
+      facts: brief.facts,
+    },
     brand: deckBrand,
     units: slides.map((elements, index) => ({
       id: `unit_${index + 1}`,
@@ -80,7 +87,7 @@ function slideElements(slide: BriefSlide, slideNumber: number, subtitle: string 
   return layOutSlide(slide, subtitle, fontFamily).map((placed, index) => elementOf(placed, slideNumber, index));
 }
 
-function elementOf(placed: PlacedElement, slideNumber: number, index: number): VisualElement {
+export function elementOf(placed: PlacedElement, slideNumber: number, index: number): VisualElement {
   const base = {
     id: `el_${slideNumber}_${index + 1}`,
     role: placed.role,

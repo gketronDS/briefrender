@@ -1,26 +1,24 @@
 // The command line: runCli picks the command by its name. `decompose` (step 1) is in this
-// file: it reads a .pptx deck and writes deck.json, its pictures and (unless skipped) one
-// picture per slide into a folder. Every other command has a file of its own,
+// file: it reads a .pptx deck, a PDF or a notebook and writes deck.json, its pictures and
+// (unless skipped) one picture per slide or page into a folder. Every other command has a file of its own,
 // <name>-command.ts: `brief` makes such a folder from a brief, with no .pptx, `plan`
 // (step 2) turns the folder's deck.json into plan.json, `render` (step 3a) turns both into
 // the manifest and the video, and `project` saves the folder in a database.
 import { mkdir, readFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { parseArgs } from 'node:util';
-import { decomposePptx } from '../../media-executor/src/decompose-pptx.ts';
+import { decomposeFile } from '../../media-executor/src/decompose-file.ts';
 import type { DecomposeResult } from '../../media-executor/src/decompose-pptx.ts';
-import { skippedShapes } from '../../../packages/contracts/src/deck.ts';
 import { printableSentence } from '../../../packages/contracts/src/printable-text.ts';
 import { DeckReadError, OutputLinkError } from '../../media-executor/src/errors.ts';
 import { findOutsideLink, outsideLinkRefusal, writeFileAtomically } from '../../media-executor/src/job-files.ts';
 import { readUntrustedFile } from '../../media-executor/src/isolation/read-untrusted-file.ts';
 import type { UntrustedReadResult } from '../../media-executor/src/isolation/read-untrusted-file.ts';
-import { sniffDeckFormat } from '../../media-executor/src/sniff.ts';
-import type { SlideImagesResult } from '../../media-executor/src/slide-images.ts';
 import { APP_USAGE_LINE, runAppCommand } from './app-command.ts';
 import { BRIEF_USAGE_LINE, runBriefCommand } from './brief-command.ts';
 import { CHECK_USAGE_LINE, runCheckCommand } from './check-command.ts';
 import { COLLECT_USAGE_LINE, runCollectCommand } from './collect-command.ts';
+import { decomposeReport } from './decompose-report.ts';
 import { DRAFT_USAGE_LINE, runDraftCommand } from './draft-command.ts';
 import { EDIT_USAGE_LINE, runEditCommand } from './edit-command.ts';
 import { FACTS_USAGE_LINE, runFactsCommand } from './facts-command.ts';
@@ -42,7 +40,7 @@ export interface CliIo {
 }
 
 const USAGE_PREFIX = 'Usage: ';
-const DECOMPOSE_USAGE_LINE = 'Usage: npm run cli -- decompose <deck.pptx> --out <folder> [--skip-slide-images] [--isolated]';
+const DECOMPOSE_USAGE_LINE = 'Usage: npm run cli -- decompose <deck.pptx | file.pdf | notebook.ipynb> --out <folder> [--skip-slide-images] [--isolated]';
 
 // In the order a user meets the commands.
 const USAGE_LINES = [
@@ -138,28 +136,6 @@ function isFileSystemError(error: unknown): error is NodeJS.ErrnoException & { d
   const hasCode = error instanceof Error && 'code' in error && typeof error.code === 'string';
   const hasSyscall = error instanceof Error && 'syscall' in error && typeof error.syscall === 'string';
   return hasCode && hasSyscall;
-}
-
-// Characters that show as blank space: all of Unicode's spaces, and the braille and Hangul
-// blanks, which are not counted as spaces.
-const BLANK_RUN = /[\s\u2800\u115f\u1160\u3164\uffa0]+/g;
-
-// A skip reason can quote the deck, for example a placeholder type. A deck could pad it with
-// spaces up to the terminal's width, so that the rest wraps and looks like a line of the
-// command's own; each run of spaces is therefore printed as one.
-function skipReasonLine(reason: string): string {
-  return `  ${printableSentence(reason).replace(BLANK_RUN, ' ')}\n`;
-}
-
-function describeSlideImages(slideImages: SlideImagesResult): string {
-  if (slideImages.status === 'rendered') {
-    return `Slide images: rendered ${slideImages.images.length} at ${slideImages.widthPx}x${slideImages.heightPx}`;
-  }
-  if (slideImages.status === 'skipped') {
-    return 'Slide images: skipped';
-  }
-  // The detail can quote a program's stderr, which may repeat text from the deck.
-  return `Slide images: unavailable (${slideImages.reason}): ${printableSentence(slideImages.detail)}`;
 }
 
 // Ctrl-C must also stop the container, so the interruption is passed on to it.
@@ -260,20 +236,13 @@ export async function runCli(argv: string[], io: CliIo, planEnvironment?: PlanEn
   }
 
   const filename = basename(args.deckPath);
-  // With --isolated not even the format is looked at here; the container does that.
-  const format = args.isolated ? 'pptx' : await sniffDeckFormat(deckBytes, filename);
-  if (format !== 'pptx') {
-    io.stderr.write(`Only .pptx decks are supported in this step (detected: ${format ?? 'unknown'})\n`);
-    return EXIT_USAGE;
-  }
-
   const outsideLink = await findOutsideLink(args.outputDir, ['deck.json', 'assets']);
   if (outsideLink !== null) {
     io.stderr.write(`${outsideLinkRefusal(outsideLink, 'written')}\n`);
     return EXIT_FAILED;
   }
 
-  // The output folder is not created here: decomposePptx writes pictures only
+  // The output folder is not created here: decomposeFile writes pictures only
   // after the whole deck has been read and checked, so a refused deck leaves nothing.
   let result: DecomposeResult;
   const readOptions = { outputDir: args.outputDir, renderSlideImages: !args.skipSlideImages };
@@ -286,12 +255,16 @@ export async function runCli(argv: string[], io: CliIo, planEnvironment?: PlanEn
       }
       result = read;
     } else {
-      result = await decomposePptx(deckBytes, filename, readOptions);
+      result = await decomposeFile(deckBytes, filename, readOptions);
     }
     await mkdir(args.outputDir, { recursive: true });
     const deckJsonPath = join(args.outputDir, 'deck.json');
     await writeFileAtomically(deckJsonPath, JSON.stringify(result.deck, null, 2) + '\n');
   } catch (error) {
+    if (error instanceof DeckReadError && error.code === 'unknown_format') {
+      io.stderr.write(`Cannot use ${args.deckPath}: ${error.message}.\n`);
+      return EXIT_USAGE;
+    }
     if (error instanceof DeckReadError) {
       // The message can quote the deck (a zip entry name, an attribute value).
       io.stderr.write(`Cannot read deck: ${printableSentence(error.message)}\n`);
@@ -310,17 +283,6 @@ export async function runCli(argv: string[], io: CliIo, planEnvironment?: PlanEn
     throw error;
   }
 
-  const elementCount = Object.keys(result.deck.elements).length;
-  io.stdout.write(`Deck ${result.deck.id}: ${result.deck.units.length} slides, ${elementCount} elements\n`);
-  io.stdout.write(`Wrote ${join(args.outputDir, 'deck.json')}\n`);
-  io.stdout.write(`${describeSlideImages(result.slideImages)}\n`);
-  const leftOut = skippedShapes(result.deck);
-  if (leftOut.length > 0) {
-    const shapeWord = leftOut.length === 1 ? 'shape' : 'shapes';
-    io.stdout.write(`Skipped ${leftOut.length} ${shapeWord}:\n`);
-    for (const shape of leftOut) {
-      io.stdout.write(skipReasonLine(shape.reason));
-    }
-  }
+  io.stdout.write(decomposeReport(result, join(args.outputDir, 'deck.json')));
   return EXIT_OK;
 }

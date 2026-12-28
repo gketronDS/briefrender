@@ -36,7 +36,7 @@ before(async () => {
   sample = await createSampleProject(testDatabase.database);
   // An edit changes no file, so it must work where the job's files are not.
   const noFiles = async () => { throw new Error('a file was used'); };
-  services = { ...sample.services, objects: { putFile: noFiles, getFile: noFiles, has: noFiles } };
+  services = { ...sample.services, objects: { putFile: noFiles, getFile: noFiles, has: noFiles, checkFile: noFiles } };
 });
 after(async () => {
   await sample.remove();

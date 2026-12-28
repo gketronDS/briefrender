@@ -2,7 +2,8 @@
 // compiled, so the elements are the only place its texts are stored. Everything else that needs
 // those texts (the drawing, the planner's evidence, a unit's text context) asks here.
 import { z } from 'zod';
-import { FactSchema } from './brief.ts';
+import { FactSchema, ViewerSchema } from './brief.ts';
+import type { Viewer } from './brief.ts';
 import type { Deck, VisualElement } from './deck.ts';
 import { quoted } from './printable-text.ts';
 
@@ -61,6 +62,16 @@ export interface DeckFacts {
   factIdsByElementId: Map<string, string[]>;
   // Citations that do not count, one plain sentence each: they lead to no fact, or to several.
   problems: string[];
+}
+
+// Who the video is for, from `source.viewer`. Null without one; `isUnreadable` when there is one
+// that no brief could have written.
+export function readDeckViewer(deck: Deck): { viewer: Viewer | null; isUnreadable: boolean } {
+  if (deck.source.viewer === undefined) {
+    return { viewer: null, isUnreadable: false };
+  }
+  const reading = ViewerSchema.safeParse(deck.source.viewer);
+  return reading.success ? { viewer: reading.data, isUnreadable: false } : { viewer: null, isUnreadable: true };
 }
 
 // What a brief's deck keeps in `source.facts`.
