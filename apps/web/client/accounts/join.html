@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Join a workspace – briefrender</title>
+  <link rel="icon" href="/page/icon.svg">
+  <link rel="stylesheet" href="/app/app.css">
+  <link rel="stylesheet" href="/app/accounts/accounts.css">
+  <script type="module" src="/app/accounts/join.ts"></script>
+</head>
+<body class="outside">
+  <header>
+    <p class="brand">briefrender</p>
+  </header>
+  <main>
+    <h1>Join a workspace</h1>
+    <p id="intro" class="intro">Someone invited you to work on their videos with them.</p>
+    <p id="problem" class="problem" role="alert" hidden></p>
+    <button id="join" class="button primary" type="button" hidden>Join</button>
+    <a id="sign-in" class="button primary" href="/sign-in/start?to=/join" hidden>Sign in to join</a>
+    <a id="home" class="button" href="/" hidden>Go to your videos</a>
+  </main>
+  <noscript>This page needs JavaScript.</noscript>
+</body>
+</html>
