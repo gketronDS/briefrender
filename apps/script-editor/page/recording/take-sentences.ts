@@ -80,15 +80,27 @@ export function whyNotRecorded(scene: { isSaved: boolean; canRecord: boolean } |
   return scene.canRecord ? null : 'This scene cannot be recorded, because its id in plan.json cannot be the name of a file. You can practise it.';
 }
 
+function savingSentence(withCamera: boolean, isClosing: boolean): string {
+  const saving = withCamera ? 'Saving the recording and making the video of your take… After a long take this lasts half a minute or more.' : 'Saving the recording…';
+  return isClosing ? `${saving} The teleprompter closes when the take is saved.` : saving;
+}
+
+function releasedSentence(withCamera: boolean, take: TakeState): string {
+  const areOff = withCamera ? 'The camera and the microphone are off.' : 'The microphone is off.';
+  // The button is turned off as long as a take waits to be saved.
+  return take.kind === 'unsaved' ? areOff : `${areOff} To record, press “${openButtonText(withCamera)}”.`;
+}
+
+// `isClosing`: the person wants to close the teleprompter, which waits for the take.
 // The signs in front are there so that a recording is not shown by colour alone.
-export function statusSentence(state: FlowState, phase: Phase, whyNot: string | null): string {
+export function statusSentence(state: FlowState, phase: Phase, whyNot: string | null, isClosing: boolean): string {
   const { microphone, take } = state;
   const withCamera = isWithCamera(state);
   if (take.kind === 'recording') {
     return phase === 'paused' ? '❚❚ Paused: nothing is being recorded' : '● Recording';
   }
   if (take.kind === 'saving') {
-    return withCamera ? 'Saving the recording and making the video of your take… After a long take this lasts half a minute or more.' : 'Saving the recording…';
+    return savingSentence(withCamera, isClosing);
   }
   if (take.kind === 'using') {
     return `Take ${take.saved.number} is saved. Putting it in use…`;
@@ -104,6 +116,8 @@ export function statusSentence(state: FlowState, phase: Phase, whyNot: string | 
       return withCamera ? 'Opening the camera and the microphone. If the browser asks, allow both.' : 'Opening the microphone. If the browser asks, allow it.';
     case 'failed':
       return microphone.problem;
+    case 'released':
+      return releasedSentence(withCamera, take);
     case 'on':
       return whyNot ?? `${withCamera ? 'The camera and the microphone are on' : 'The microphone is on'}. The recording begins just before the words begin to move.`;
   }

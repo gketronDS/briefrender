@@ -13,7 +13,7 @@ import type { FlowEvent, FlowState } from './take-flow.ts';
 import { makeTakeSaver } from './take-saver.ts';
 import type { RecordedTake, TakeRecorderHost } from './take-saver.ts';
 import { cannotRecord, cannotStart, GO_ON_SPEAKING, lostSentence, openingProblem, takeSentence, whyNotRecorded } from './take-sentences.ts';
-import type { Phase, RunEnd, Teleprompter, TeleprompterScene } from './teleprompter-types.ts';
+import type { LeaveWish, Phase, RunEnd, Teleprompter, TeleprompterScene } from './teleprompter-types.ts';
 import { browserCanRecord, listDevices, makeVoiceRecorder } from './voice-recorder.ts';
 import type { Device, Recording } from './voice-recorder.ts';
 
@@ -55,11 +55,15 @@ export function recordTakes(teleprompter: Teleprompter, host: TakeRecorderHost, 
   let highestLevel = 0;
   // Saving a take or putting it in use, while that is going on.
   let inProgress: Promise<void> | null = null;
+  // The person wants to close the teleprompter, which waits for the take.
+  let isClosing = false;
+  // The recorder is about to hand over the recording, and needs the devices until then.
+  let isEndingRecording = false;
 
   function show(): void {
     preview.show(state.microphone.kind === 'on' ? recorder.picture() : null);
     const whyNot = whyNotRecorded(host.sceneToRecord(shownSceneId));
-    panel.show({ state, phase, whyNot, sceneId: shownSceneId, hasNext: teleprompter.hasNext() });
+    panel.show({ state, phase, whyNot, sceneId: shownSceneId, hasNext: teleprompter.hasNext(), isClosing });
   }
 
   function happen(event: FlowEvent): void {
@@ -145,6 +149,12 @@ export function recordTakes(teleprompter: Teleprompter, host: TakeRecorderHost, 
   function practise(): void {
     recorder.close();
     happen({ kind: 'practice_chosen' });
+  }
+
+  // Saving can last minutes, and the light of the camera must not stay on for that.
+  function releaseDevices(): void {
+    recorder.close();
+    happen({ kind: 'devices_released' });
   }
 
   function loseDevice(lost: Device): void {
@@ -265,8 +275,20 @@ export function recordTakes(teleprompter: Teleprompter, host: TakeRecorderHost, 
     inProgress = thisWork;
   }
 
+  async function endRecording(): Promise<{ recording: Recording; isWhole: boolean }> {
+    isEndingRecording = true;
+    try {
+      return await recorder.stop(limits.tailMs);
+    } finally {
+      isEndingRecording = false;
+      if (isClosing) {
+        releaseDevices();
+      }
+    }
+  }
+
   async function finishTake(take: RecordedTake, spokenMs: number): Promise<void> {
-    const { recording, isWhole } = await recorder.stop(limits.tailMs);
+    const { recording, isWhole } = await endRecording();
     take.recording = recording;
     take.isSilent = highestLevel < QUIETEST_VOICE;
     if (!isWhole && take.end === 'done') {
@@ -313,12 +335,20 @@ export function recordTakes(teleprompter: Teleprompter, host: TakeRecorderHost, 
 
   // ── The teleprompter ───────────────────────────────────────────────────────
 
-  function mayLeave(byItself: boolean): boolean | Promise<boolean> {
+  function mayLeave(wish: LeaveWish): boolean | Promise<boolean> {
+    isClosing = wish === 'close';
+    if (isClosing && !isEndingRecording) {
+      releaseDevices();
+    }
+    show();
     function answer(): boolean {
+      // Either it closes now, or it stays open because the take could not be saved.
+      isClosing = false;
+      show();
       if (takeIsAtRisk(state)) {
         panel.callAttention();
       }
-      return byItself ? mayGoOnByItself(state) : !takeIsAtRisk(state);
+      return wish === 'next_by_itself' ? mayGoOnByItself(state) : !takeIsAtRisk(state);
     }
     return inProgress === null ? answer() : inProgress.then(answer);
   }

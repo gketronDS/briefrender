@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { mayUseByItself } from './page/recording/take-flow.ts';
-import type { SavedTake } from './page/recording/take-flow.ts';
+import type { SavedTake, TakeState } from './page/recording/take-flow.ts';
 import { cannotStart, lostSentence, openButtonText, openingProblem, saveProblem, statusSentence, takeSentence, tooLargeProblem, useProblem, whyNotRecorded } from './page/recording/take-sentences.ts';
 
 const named = (name: string): Error => Object.assign(new Error('Requested device not found'), { name });
@@ -92,12 +92,25 @@ test('without a camera the person is told how to go on, also with the voice alon
 test('a long save of a face is explained and does not alarm', () => {
   const microphone = { kind: 'on', withCamera: true } as const;
   const saving = { kind: 'saving', isSlow: true } as const;
-  assert.match(statusSentence({ microphone, take: saving }, 'ended', null), /making the video of your take.*half a minute/);
-  assert.equal(statusSentence({ microphone: { kind: 'on', withCamera: false }, take: saving }, 'ended', null), 'Saving the recording…');
+  assert.match(statusSentence({ microphone, take: saving }, 'ended', null, false), /making the video of your take.*half a minute/);
+  assert.equal(statusSentence({ microphone: { kind: 'on', withCamera: false }, take: saving }, 'ended', null, false), 'Saving the recording…');
   assert.match(takeSentence(saving, true), /^This is normal.*download.*ten minutes/i);
   assert.match(takeSentence(saving, false), /not answered yet.*four minutes/i);
-  assert.match(statusSentence({ microphone, take: { kind: 'none' } }, 'ready', null), /^The camera and the microphone are on\./);
-  assert.match(statusSentence({ microphone: { kind: 'asking', withCamera: true }, take: { kind: 'none' } }, 'ready', null), /camera and the microphone.*allow both/);
+  assert.match(statusSentence({ microphone, take: { kind: 'none' } }, 'ready', null, false), /^The camera and the microphone are on\./);
+  assert.match(statusSentence({ microphone: { kind: 'asking', withCamera: true }, take: { kind: 'none' } }, 'ready', null, false), /camera and the microphone.*allow both/);
+});
+
+test('closing during a save is confirmed, and the devices are said to be off', () => {
+  const sentenceOf = (take: TakeState, withCamera: boolean, isClosing: boolean) => statusSentence({ microphone: { kind: 'released', withCamera }, take }, 'ended', null, isClosing);
+  for (const withCamera of [true, false]) {
+    assert.match(sentenceOf({ kind: 'saving', isSlow: false }, withCamera, true), /^Saving the recording.* The teleprompter closes when the take is saved\.$/);
+    assert.doesNotMatch(sentenceOf({ kind: 'saving', isSlow: false }, withCamera, false), /closes/);
+  }
+  // Nothing can be opened before the take is saved or thrown away.
+  const unsaved: TakeState = { kind: 'unsaved', problem: { lines: ['No.'], remedy: 'try_again' } };
+  assert.equal(sentenceOf(unsaved, true, false), 'The camera and the microphone are off.');
+  assert.equal(sentenceOf(unsaved, false, false), 'The microphone is off.');
+  assert.equal(sentenceOf({ kind: 'none' }, false, false), 'The microphone is off. To record, press “Open the microphone”.');
 });
 
 test('a saved face take says whether the face is shown', () => {

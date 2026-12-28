@@ -73,6 +73,24 @@ test('losing the microphone does not lose the take', () => {
   assert.equal(mayRecord(nextState(nextState(kept, { kind: 'microphone_asked', withCamera: false }), { kind: 'microphone_opened' })), true);
 });
 
+test('closing turns the devices off and leaves the take as it is', () => {
+  const filming: FlowEvent[] = [{ kind: 'microphone_asked', withCamera: true }, { kind: 'microphone_opened' }, { kind: 'recording_began' }, { kind: 'recording_stopped' }];
+  for (const [first, withCamera] of [[STOPPED, false], [filming, true]] as const) {
+    const saving = after(...first);
+    const released = nextState(saving, { kind: 'devices_released' });
+    assert.deepEqual(released, { microphone: { kind: 'released', withCamera }, take: { kind: 'saving', isSlow: false } });
+    assert.equal(isWithCamera(released), withCamera);
+    // The save fails: the take waits, and the devices stay off.
+    const unsaved = nextState(released, { kind: 'save_failed', problem });
+    assert.deepEqual([unsaved.microphone.kind, unsaved.take.kind], ['released', 'unsaved']);
+    // Nothing is recorded until the person has opened them again.
+    const kept = nextState(nextState(unsaved, { kind: 'save_began' }), { kind: 'saved', saved });
+    assert.equal(mayRecord(kept), false);
+    assert.equal(mayRecord(nextState(nextState(kept, { kind: 'microphone_asked', withCamera }), { kind: 'microphone_opened' })), true);
+  }
+  assert.equal(nextState(FIRST_STATE, { kind: 'devices_released' }), FIRST_STATE);
+});
+
 test('an answer about the microphone that comes too late changes nothing', () => {
   const practising = after({ kind: 'microphone_asked', withCamera: false }, { kind: 'practice_chosen' });
   assert.deepEqual(practising, FIRST_STATE);

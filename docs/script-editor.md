@@ -136,7 +136,7 @@ Words are counted by the spaces between them, as everywhere in the editor. For a
 
 ## Record your voice
 
-Choose "Record my voice" in the teleprompter. Only then does the browser ask for the microphone. When there is more than one, choose it from the list; the choice is remembered in this browser. A bar shows that sound arrives, and a sentence says so when none does. "Practise", or closing the teleprompter, turns the microphone off.
+Choose "Record my voice" in the teleprompter. Only then does the browser ask for the microphone. When there is more than one, choose it from the list; the choice is remembered in this browser. A bar shows that sound arrives, and a sentence says so when none does. "Practise", or closing the teleprompter, turns the microphone off. When you close it while a take is being saved, the microphone goes off at once, and the teleprompter closes when the take is saved.
 
 1. "Start" counts down, and the recording begins 0.3 seconds before the words begin to move, in case you speak a little early. "Pause" also pauses the recording. Another speed, or moving the words by hand, does not.
 2. After the last word the recording goes on, so that you can finish speaking. "Done" ends it, and then Space does too. It goes on for a quarter of a second after that, so that the last syllable is not cut off. The clock and "You took" count neither of these two moments.
@@ -163,7 +163,7 @@ Limits:
 Choose "Record my voice and face" in the teleprompter. Only then does the browser ask for the camera, together with the microphone. When there is more than one camera, choose it from the list; the choice is remembered in this browser. Everything said above about recording your voice holds here too.
 
 - **What you see**: a small square beside the line you read, so that your eyes stay near the camera. It is the part of the picture that the video will show, cut from the middle. On the screen it is turned around like a mirror; the recording is not.
-- **Turning the camera off**: "Practise", "Record my voice" and closing the teleprompter do that. It stays on from one scene to the next, as the microphone does, so that you can record scene after scene.
+- **Turning the camera off**: "Practise", "Record my voice" and closing the teleprompter do that. It stays on from one scene to the next, as the microphone does, so that you can record scene after scene. When you close the teleprompter during a take or while one is being saved, both go off at once, although it stays open until the take is saved. If the take cannot be saved, they stay off.
 - **When the camera cannot be used**, a sentence says how to go on. "Record my voice" works without it. When the camera stops in the middle of a take, the take ends; it is saved, but not used.
 - **Saving takes longer.** The editor makes a video file of your take. That took about 16 seconds for a take of two minutes on a computer with 4 cores, and can take longer than half a minute. A bar moves until it is done. After ten seconds you can also download the recording; that is no sign of a problem.
 
@@ -226,6 +226,7 @@ The rest of the code is in `apps/script-editor`: `server.ts` joins the parts, `r
 - a run through three scenes, Esc in the middle of a take, and a microphone that is unplugged or not allowed;
 - the video playing while the teleprompter is opened: it is silent at once, and no key of the teleprompter starts it;
 - recording with a camera: the picture never covers the words, also at 360 px width and with a phone on its side, and the light of the camera goes off with "Record my voice", "Practise" and Esc;
+- closing the teleprompter while `/api/take` is held back in the browser's tools: camera and microphone go off at once, also when the save then fails;
 - a camera that is not allowed, in use by another program, or unplugged during a take;
 - a take with a face used with it and for its voice only, and then the video that `render` makes;
 - ending the editor during a take, then "Try again" before and after it was started again.

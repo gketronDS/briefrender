@@ -15,6 +15,8 @@ export interface PanelView extends TakeResultView {
   phase: Phase;
   // Why the scene on the screen cannot be recorded.
   whyNot: string | null;
+  // The teleprompter closes as soon as the take is saved.
+  isClosing: boolean;
 }
 
 export interface PanelActions extends TakeResultActions {
@@ -109,7 +111,7 @@ export function makeRecorderPanel(actions: PanelActions, focusTeleprompter: () =
     practise.input.checked = microphone.kind === 'off';
     recordVoice.input.checked = microphone.kind !== 'off' && !withCamera;
     recordFace.input.checked = withCamera;
-    openButton.hidden = microphone.kind !== 'failed';
+    openButton.hidden = microphone.kind !== 'failed' && microphone.kind !== 'released';
     openButton.textContent = openButtonText(withCamera);
     showLists(state);
     waiting.hidden = !(withCamera && take.kind === 'saving');
@@ -125,7 +127,7 @@ export function makeRecorderPanel(actions: PanelActions, focusTeleprompter: () =
   }
 
   function show(view: PanelView): void {
-    const { state, phase, whyNot } = view;
+    const { state, phase, whyNot, isClosing } = view;
     shownState = state;
     const hadFocus = root.contains(document.activeElement);
     const isInRun = phase !== 'ready' && phase !== 'ended';
@@ -133,7 +135,7 @@ export function makeRecorderPanel(actions: PanelActions, focusTeleprompter: () =
     const isOccupied = takeIsAtRisk(state) || isBusy(state);
     choices.disabled = isInRun || isOccupied;
     showMicrophone(state, whyNot);
-    setText(status, statusSentence(state, phase, whyNot));
+    setText(status, statusSentence(state, phase, whyNot, isClosing));
     result.show(view);
     const focused = document.activeElement;
     const isLost = focused === document.body || focused?.closest('[hidden], fieldset:disabled') !== null;

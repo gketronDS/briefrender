@@ -42,6 +42,9 @@ type Microphone =
   | { kind: 'off' }
   | { kind: 'asking'; withCamera: boolean }
   | { kind: 'on'; withCamera: boolean }
+  // Turned off because the person wanted to close the teleprompter. It is not 'off', which means
+  // practice: "Record again" must not run through the words without recording them.
+  | { kind: 'released'; withCamera: boolean }
   | { kind: 'failed'; withCamera: boolean; problem: string };
 
 export type TakeState =
@@ -65,6 +68,7 @@ export type FlowEvent =
   | { kind: 'microphone_asked'; withCamera: boolean }
   | { kind: 'microphone_opened' }
   | { kind: 'microphone_failed'; problem: string }
+  | { kind: 'devices_released' }
   | { kind: 'practice_chosen' }
   | { kind: 'recording_began' }
   | { kind: 'recording_stopped' }
@@ -124,6 +128,8 @@ function nextMicrophone(state: FlowState, event: FlowEvent): Microphone {
       return microphone.kind === 'asking' ? { kind: 'on', withCamera: microphone.withCamera } : microphone;
     case 'microphone_failed':
       return microphone.kind === 'off' ? microphone : { kind: 'failed', withCamera: microphone.withCamera, problem: event.problem };
+    case 'devices_released':
+      return microphone.kind === 'off' ? microphone : { kind: 'released', withCamera: microphone.withCamera };
     case 'practice_chosen':
       return takeIsAtRisk(state) || isBusy(state) ? microphone : { kind: 'off' };
     default:
