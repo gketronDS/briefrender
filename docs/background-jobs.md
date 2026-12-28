@@ -38,12 +38,12 @@ A project has at most one job that is queued, running or waiting for a person.
 | The worker is killed | Its lease ends after a minute without a sign of life. Another worker takes the job and starts from the beginning, with the answers that are kept. After three such ends the job fails, because the job itself may be the cause. |
 | The worker only seemed dead | Every job has an attempt number that goes up when it is taken. The older worker can change nothing any more, except to add an answer it was still waiting for. |
 | The worker is shut down | It waits for the answers under way, sends nothing new and puts the job back. |
-| The database is away for a moment | Keeping an answer is tried for about a minute. The worker stops by itself before its lease ends. |
+| The database is away for a moment | Keeping an answer is tried for about a minute. If it takes longer than the lease, the worker stops by itself before the lease ends, and the job goes back to the queue. |
 | It dies after saving the plan and before ending the job | The plan was saved under the id of the job, so the next worker finds it and does not save it twice. |
 
 ## Never paying twice, and its limit
 
-A program cannot send a request and write down that it was sent in one step. So the job writes first. If a worker dies after that, the record says `sent` and there is no answer: perhaps the request was paid for, perhaps it never left. Nobody can tell, and guessing could cost money. The job then stops at `needs_input` and shows how many requests would be sent again and the most they can cost. `resumeJob` takes exactly that price as the approval and raises the limits of the job by it.
+A program cannot send a request and write down that it was sent in one step. So the job writes first. If a worker dies after that, the record says `sent` and there is no answer: perhaps the request was paid for, perhaps it never left. Nobody can tell, and guessing could cost money. The job then stops at `needs_input` and shows how many requests would be sent again and the most they can cost. `resumeJob` takes exactly that price as the approval and raises the limits of the job by it. The approval holds for one more try: if that fails too, even at the same price, the person is asked again.
 
 The approved cost and number of requests count for all attempts of a job together. A request whose cost is not known counts with the most it can cost.
 

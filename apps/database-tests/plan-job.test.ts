@@ -8,7 +8,7 @@ import { after, afterEach, before, beforeEach, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { claimNextJob } from '../../packages/server/src/jobs/claim-job.ts';
-import type { JobView } from '../../packages/server/src/jobs/job-types.ts';
+import type { JobProgress, JobView } from '../../packages/server/src/jobs/job-types.ts';
 import { callRecordOf } from '../../packages/server/src/jobs/model-calls.ts';
 import { readJob } from '../../packages/server/src/jobs/read-job.ts';
 import { cancelJob, resumeJob } from '../../packages/server/src/jobs/request-job.ts';
@@ -182,6 +182,33 @@ test('a job that is done twice after its plan was saved gives the same version',
   await workHere();
   await assertPlanIsSaved(id);
   assertNoPromptWasSentTwice();
+});
+
+test('a worker that was told to stop does not save its plan', async () => {
+  await start();
+  const job = await claimNextJob(testDatabase.database, [PLAN_JOB], 60_000);
+  assert.ok(job !== null);
+  const stop = new AbortController();
+  // The last answer arrives, and at that moment the job is lost.
+  const report = (progress: JobProgress): void => {
+    if (progress.steps.every(({ state }) => state === 'done')) {
+      stop.abort();
+    }
+  };
+  await assert.rejects(handler()(job, { signal: stop.signal, report, calls: callRecordOf(testDatabase.database, job) }), { name: 'AbortError' });
+  const opened = await openProject(sample.services, LOCAL_PRINCIPAL, { projectId: first.projectId });
+  assert.ok(opened.status === 'opened' && opened.project.headVersion === 1);
+});
+
+test('nothing is sent while the deck would also go to LangSmith', async () => {
+  const { id } = await start();
+  process.env.LANGSMITH_TRACING = 'true';
+  try {
+    await workHere();
+  } finally {
+    delete process.env.LANGSMITH_TRACING;
+  }
+  assert.deepEqual([(await read(id)).problem?.code, model.prompts.length], ['foreign_tracing', 0]);
 });
 
 test('a job that failed goes on from the answers it has', async () => {

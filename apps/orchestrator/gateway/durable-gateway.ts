@@ -51,7 +51,16 @@ export function withDurableCalls(inner: ModelGateway, record: CallRecord, signal
   async function openThenSend(request: TextRequest, requestSha256: string, ceilingUsd: number, send: () => Promise<ModelReply<unknown>>): Promise<ModelReply<unknown>> {
     refuseWhenStopped(request);
     const callId = randomUUID();
-    const opened = await record.open({ callId, requestSha256, label: request.label, model: request.model, ceilingUsd });
+    let opened: OpenedCall;
+    try {
+      opened = await record.open({ callId, requestSha256, label: request.label, model: request.model, ceilingUsd });
+    } catch (error) {
+      await forgetUnsent(callId);
+      throw error;
+    }
+    if (opened.kind === 'stopped') {
+      await forgetUnsent(callId);
+    }
     if (opened.kind !== 'send') {
       return keptReply(request, opened);
     }
@@ -66,6 +75,12 @@ export function withDurableCalls(inner: ModelGateway, record: CallRecord, signal
     const { value, usage } = reply;
     await record.settle(callId, { kind: 'answered', costUsd: costUsd(request.model, usage, table), answer: { value, usage } satisfies KeptReply });
     return reply;
+  }
+
+  // open may have written the row although its reply was lost. Nothing was sent, so nobody should be
+  // asked about it later. When this fails too, they are asked: too careful, but not wrong.
+  async function forgetUnsent(callId: string): Promise<void> {
+    await record.settle(callId, { kind: 'not_sent' }).catch(() => {});
   }
 
   function refuseWhenStopped(request: TextRequest): void {

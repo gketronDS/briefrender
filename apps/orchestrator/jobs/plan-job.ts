@@ -21,7 +21,7 @@ import type { ProjectRefusal } from '../../../packages/server/src/projects/refus
 import { saveVersion } from '../../../packages/server/src/projects/save-version.ts';
 import { NextVersionRefSchema } from '../../../packages/server/src/projects/version-ref.ts';
 import type { NextVersionRef } from '../../../packages/server/src/projects/version-ref.ts';
-import { runDirector } from '../director/director-graph.ts';
+import { runDirector, tracingVariablesSet } from '../director/director-graph.ts';
 import type { DirectorStep } from '../director/director-graph.ts';
 import { PlanError } from '../director/plan-errors.ts';
 import { defaultPlanSettings } from '../director/plan-settings.ts';
@@ -80,6 +80,7 @@ export async function startPlanJob(services: ProjectServices, principal: Princip
 // `openGateway` gives the paid model service. It is asked for only when a job needs it.
 export function planJobHandler(services: ProjectServices, openGateway: () => ModelGateway): JobHandler {
   return async (job, tools) => {
+    refuseForeignTracing();
     const mutationId = `job:${job.jobId}`;
     // A worker may have died between saving the plan and ending the job.
     const earlier = await findReceipt(services.database, job.principal, mutationId);
@@ -88,8 +89,18 @@ export function planJobHandler(services: ProjectServices, openGateway: () => Mod
     }
     const project = await openForPlanning(services, job);
     const planJson = await writePlan(job, tools, project.deckText, openGateway());
+    // Another worker may have the job by now. The answers are kept, so stopping here costs nothing.
+    tools.signal.throwIfAborted();
     return savePlan(services, job, project, planJson, mutationId);
   };
+}
+
+// The graph would send the deck's text to LangSmith when one of these variables is set.
+function refuseForeignTracing(): void {
+  const names = tracingVariablesSet(process.env);
+  if (names.length > 0) {
+    throw new JobFailure('foreign_tracing', [`Planning is off while ${names.join(', ')} is set where the work is done: it would send the deck's text to LangSmith. Nothing was sent.`]);
+  }
 }
 
 // Everything that could make a paid plan useless is checked before the first request.

@@ -83,7 +83,14 @@ test('nothing is sent when the record does not allow it', async () => {
   for (const [opened, code] of cases) {
     await assert.rejects(gateway({ text: '' }, opened).sendText(QUESTION), hasCode(code));
   }
-  assert.ok(!events.includes('send') && outcomes.length === 0);
+  assert.ok(!events.includes('send'));
+});
+
+test('a request that could not be written down is not sent, and leaves nothing to ask about', async () => {
+  const record: CallRecord = { ...recordAnswering({ kind: 'send' }), open: async () => { throw new Error('the reply was lost'); } };
+  const paid = createAnthropicGateway({ apiKey: 'test-key-not-real', fetch: async () => { throw new Error('it was sent'); } });
+  await assert.rejects(withDurableCalls(paid, record, stop.signal).sendText(QUESTION), /the reply was lost/);
+  assert.deepEqual(events, ['not_sent']);
 });
 
 test('a reply that was billed but cannot be used is kept as a failure with its cost', async () => {
