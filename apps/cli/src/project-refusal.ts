@@ -24,7 +24,7 @@ export type FolderRefusalCode =
   | 'database_not_migrated'
   | 'database_too_new';
 
-export interface FolderRefusal extends Pick<ProjectRefusal, 'newest' | 'changedPaths'> {
+export interface FolderRefusal extends Pick<ProjectRefusal, 'newest' | 'changedPaths' | 'newestVoice'> {
   code: FolderRefusalCode;
   message: string;
 }
@@ -51,4 +51,12 @@ export function refusalForError(error: unknown): Refused {
     return refused('database_refused', `${error.message}.`);
   }
   throw error;
+}
+
+export async function returningRefusals<T>(work: () => Promise<T>): Promise<T | Refused> {
+  try {
+    return await work();
+  } catch (error) {
+    return refusalForError(error);
+  }
 }

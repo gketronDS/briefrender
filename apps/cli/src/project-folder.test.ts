@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, beforeEach, test } from 'node:test';
 import { MARKER_PICTURE_4X3, MARKER_PICTURE_16X9, writeMarkerJob } from '../../media-executor/src/testing/marker-job.ts';
-import { prepareFolder, readJobFolder } from './project-folder.ts';
+import { prepareFolder, readJobFolder, readLocalFile } from './project-folder.ts';
 
 const scratch = await mkdtemp(join(tmpdir(), 'briefrender-project-folder-'));
 after(() => rm(scratch, { recursive: true, force: true }));
@@ -25,6 +25,14 @@ test('the documents come as they are written, with each picture once', async () 
   assert.deepEqual(job.files.map((file) => [file.path, file.mediaType]), [[MARKER_PICTURE_16X9, 'image/png'], [MARKER_PICTURE_4X3, 'image/png']]);
   assert.equal(job.files[0]?.sizeBytes, (await readFile(pathIn(MARKER_PICTURE_16X9))).length);
   assert.equal((await prepareFolder(folder)).status, 'ready');
+});
+
+test('another kind of file is recognised by its own rule, from the first bytes that it asks for', async () => {
+  const mediaTypeOf = (bytes: Uint8Array, sizeBytes: number) => `${Buffer.from(bytes).toString()} of ${sizeBytes}`;
+  await writeFile(pathIn('sound'), 'ID3 and more');
+  const file = await readLocalFile(pathIn('sound'), 'voice/a.mp3', { firstBytes: 3, mediaTypeOf });
+  assert.ok(!('status' in file));
+  assert.deepEqual([file.path, file.mediaType, file.sizeBytes], ['voice/a.mp3', 'ID3 of 12', 12]);
 });
 
 test('a folder without a plan can be read', async () => {

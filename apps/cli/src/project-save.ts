@@ -1,27 +1,41 @@
-// Saves what changed in a job folder as the next version of its project.
+// Saves what changed in a job folder as the next version of its project, and keeps its voice.
 import type { Principal } from '../../../packages/server/src/ports.ts';
 import type { PreparedVersion } from '../../../packages/server/src/projects/prepare-version.ts';
+import { storeMissingFiles } from '../../../packages/server/src/projects/project-services.ts';
 import type { ProjectServices } from '../../../packages/server/src/projects/project-services.ts';
 import { saveRequest, saveVersion } from '../../../packages/server/src/projects/save-version.ts';
 import type { NextVersionRef } from '../../../packages/server/src/projects/version-ref.ts';
-import { readProjectLink, tryToLink } from './project-link.ts';
+import { readProjectLink, tryToLink, writeLink } from './project-link.ts';
 import type { ProjectLink } from './project-link.ts';
 import { reportOutcome, withJobFolder } from './project-outcome.ts';
 import type { EarlierSave, FailedSave, LeftLock, NotKnown } from './project-outcome.ts';
-import { refusalForError } from './project-refusal.ts';
+import { refusalForError, returningRefusals } from './project-refusal.ts';
 import type { Refused } from './project-refusal.ts';
-import { compareWithProject, readSettledLink, writeLink } from './project-status.ts';
+import { compareWithProject, readSettledLink } from './project-status.ts';
 import type { ComparedFolder, LinkedFolder } from './project-status.ts';
-import { storeMissingFiles } from './stored-files.ts';
+import { keepVoice } from './project-voice.ts';
+import type { KeptVoice } from './project-voice.ts';
 import type { NotKept } from './unstored-files.ts';
+
+// What a save that worked says besides. The version is saved, whatever became of the voice.
+interface SavedParts {
+  projectId: string;
+  versionNumber: number;
+  // Pictures that had gone missing from the objects folder.
+  storedAgain: string[];
+  voice: KeptVoice;
+  // The voice track that an interrupted save turned out to have made, or null.
+  recoveredTrack: number | null;
+  notKept: NotKept;
+}
 
 export type SavedFolder =
   // `linkProblem` says why project.json could not be written, or is null. The version is saved
-  // all the same. `storedAgain` names pictures that had gone missing from the objects folder.
-  // `otherDeckIn` is the project's name when this version holds another deck than the one before.
-  | { status: 'saved'; projectId: string; versionNumber: number; otherDeckIn: string | null; storedAgain: string[]; notKept: NotKept; linkProblem: string | null }
-  // The folder is the same as the version it came from, so there was nothing to save.
-  | { status: 'unchanged'; projectId: string; versionNumber: number; headVersion: number; storedAgain: string[]; notKept: NotKept };
+  // all the same. `otherDeckIn` is the project's name when this version holds another deck than
+  // the one before.
+  | SavedParts & { status: 'saved'; otherDeckIn: string | null; linkProblem: string | null }
+  // The deck and the plan are the same as in the version the folder came from.
+  | SavedParts & { status: 'unchanged'; headVersion: number };
 
 // Changes no file but project.json, and that only when something was saved or is not known.
 export async function saveFolder(services: ProjectServices, principal: Principal, folder: string): Promise<(SavedFolder | FailedSave) & LeftLock> {
@@ -36,22 +50,19 @@ async function saveLockedFolder(services: ProjectServices, principal: Principal,
     // Even a folder without a project may come from a `create` whose answer was lost.
     return { ...linked, earlierSave: { status: 'not_known' } };
   }
-  const { versionNumber } = linked.link;
-  const found: EarlierSave | null = linked.wasRecovered ? { status: 'found', versionNumber } : null;
   const compared = await returningRefusals(() => compareAndRepair(services, principal, folder, linked.link));
   if (compared.status === 'refused') {
-    return { ...compared, earlierSave: found ?? { status: 'not_compared', versionNumber } };
+    return { ...compared, earlierSave: earlierSaveOf(linked, { status: 'not_compared', versionNumber: linked.link.versionNumber }) };
   }
   const result = await returningRefusals(() => saveChanges(services, principal, folder, linked, compared));
-  return result.status === 'saved' || result.status === 'unchanged' ? result : { ...result, earlierSave: found ?? { status: 'none' } };
+  return result.status === 'saved' || result.status === 'unchanged' ? result : { ...result, earlierSave: earlierSaveOf(linked, { status: 'none' }) };
 }
 
-async function returningRefusals<T>(work: () => Promise<T>): Promise<T | Refused> {
-  try {
-    return await work();
-  } catch (error) {
-    return refusalForError(error);
+function earlierSaveOf({ link, wasRecovered, recoveredTrack }: LinkedFolder, whenNothingWasFound: EarlierSave): EarlierSave {
+  if (wasRecovered) {
+    return { status: 'found', versionNumber: link.versionNumber };
   }
+  return recoveredTrack === null ? whenNothingWasFound : { status: 'voice_found', trackNumber: recoveredTrack };
 }
 
 // For a save that could not even begin. A project.json that cannot be read may hold a note too.
@@ -80,23 +91,30 @@ async function compareAndRepair(services: ProjectServices, principal: Principal,
 async function saveChanges(
   services: ProjectServices, principal: Principal, folder: string, linked: LinkedFolder, compared: RepairedFolder,
 ): Promise<SavedFolder | Refused | NotKnown> {
-  const { link, wasRecovered, linkProblem } = linked;
+  const { link, wasRecovered, recoveredTrack } = linked;
   const { storedAgain } = compared;
-  const { projectId, versionNumber, headVersion, notKept, changed } = compared.state;
-  if (changed.length === 0) {
-    // After a lost answer the same command is typed again. It must say what it did save.
-    return wasRecovered
-      ? { status: 'saved', projectId, versionNumber, otherDeckIn: null, storedAgain, notKept, linkProblem }
-      : { status: 'unchanged', projectId, versionNumber, headVersion, storedAgain, notKept };
-  }
-  const sent = await sendVersion(services, principal, folder, link, compared.prepared);
-  if (sent.status !== 'committed') {
+  const { projectId, headVersion, notKept, changed } = compared.state;
+  const sent = changed.length === 0 ? null : await sendVersion(services, principal, folder, link, compared.prepared);
+  if (sent !== null && sent.status !== 'committed') {
     return sent;
   }
-  const { versionId } = sent.value;
-  const problem = await tryToLink(folder, { projectId, versionNumber: sent.value.versionNumber, versionId, pending: null });
-  const otherDeckIn = compared.state.hasOtherDeck ? compared.state.projectName : null;
-  return { status: 'saved', projectId, versionNumber: sent.value.versionNumber, otherDeckIn, storedAgain, notKept, linkProblem: problem };
+  const saved = sent === null ? linked : await noteVersion(folder, link, sent.value);
+  // Only now: from here on the version is saved, and nothing about the voice may hide that.
+  const voice = await keepVoice(services, principal, {
+    folder, link: saved.link, voice: compared.voice, stateBefore: compared.state.voice,
+  });
+  const parts = { projectId, versionNumber: saved.link.versionNumber, storedAgain, voice, recoveredTrack, notKept };
+  // After a lost answer the same command is typed again. It must say what it did save.
+  if (sent !== null || wasRecovered) {
+    const otherDeckIn = compared.state.hasOtherDeck ? compared.state.projectName : null;
+    return { ...parts, status: 'saved', otherDeckIn, linkProblem: saved.linkProblem };
+  }
+  return { ...parts, status: 'unchanged', headVersion };
+}
+
+async function noteVersion(folder: string, link: ProjectLink, { versionNumber, versionId }: NextVersionRef): Promise<Pick<LinkedFolder, 'link' | 'linkProblem'>> {
+  const savedLink: ProjectLink = { ...link, versionNumber, versionId, pending: null };
+  return { link: savedLink, linkProblem: await tryToLink(folder, savedLink) };
 }
 
 // Notes the request in project.json before it is sent. When this program is stopped, or no answer
