@@ -292,6 +292,16 @@ npm run try -- <folder> [--branch <name>] [--port <n>]
 
 `on` and `try` keep the page at the newest version of `main` or of the branch fixes are pushed to: a pushed fix runs on your computer about 15 seconds later. With `--branch` they follow that branch alone. They run what is pushed without asking, so read [who can put code on your Mac this way](docs/try-on-your-mac.md#who-can-put-code-on-your-mac-this-way) first.
 
+## Save a project (optional)
+
+```
+npm run cli -- project create <folder> [--name <name>] [--original <deck.pptx>]
+npm run cli -- project save <folder>
+npm run cli -- project open <project-id> --out <folder> [--with-original]
+```
+
+These keep a job folder, with every version you save, in a PostgreSQL database on your own computer, and write it back into a folder. No other command needs the database. The voice and the video are not kept yet. See [Save a project](docs/saved-projects.md).
+
 ## Check the narration against the deck (optional)
 
 ```

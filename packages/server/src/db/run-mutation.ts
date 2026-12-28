@@ -220,6 +220,44 @@ export async function findReceipt(database: Database, principal: Principal, muta
   return receipt === null ? null : { projectId: receipt.project_id, result: JSON.parse(receipt.result) };
 }
 
+export type SettledReceipt =
+  | { status: 'found'; result: unknown }
+  // The request was not carried out, and is not on its way either.
+  | { status: 'not_found' }
+  | { status: 'refused'; refusal: ProjectRefusal }
+  // Still not known: the database did not answer.
+  | { status: 'unavailable' };
+
+// What became of an earlier request whose answer never arrived. It takes the project's lock
+// before it looks, so it waits for a save that is still running; an unlocked look could miss it.
+export async function settleReceipt(
+  database: Database, principal: Principal, request: { projectId: string; mutationId: string; operation: string },
+): Promise<SettledReceipt> {
+  const { projectId, mutationId, operation } = request;
+  if (!isUuid(projectId)) {
+    return { status: 'refused', refusal: projectNotFound() };
+  }
+  try {
+    return await database.write(async (sql) => {
+      await lockProject(sql, principal, projectId);
+      const receipt = await readReceipt(sql, principal, mutationId);
+      const isThisRequest = receipt !== null && receipt.project_id === projectId && receipt.operation === operation;
+      return isThisRequest ? { status: 'found', result: JSON.parse(receipt.result) } : { status: 'not_found' };
+    });
+  } catch (error) {
+    if (error instanceof ConnectionLostError) {
+      return { status: 'unavailable' };
+    }
+    if (isLockTimeout(error)) {
+      return { status: 'refused', refusal: projectBusy() };
+    }
+    if (error instanceof RefusedError) {
+      return { status: 'refused', refusal: error.refusal };
+    }
+    throw error;
+  }
+}
+
 // The hash of what is asked for. JSON keeps the parts apart: ['ab', 'c'] is not ['a', 'bc'].
 export function requestSha256(operation: string, parts: readonly (string | number | null)[]): string {
   return sha256Hex(JSON.stringify([operation, ...parts]));
