@@ -182,6 +182,12 @@ test('while a payment is being confirmed nobody is asked to pay again', async ()
   assert.equal(codeOf(await startCheckout(services, owner, 'individual')), 'ready');
 });
 
+test('a payment that Stripe does not list yet is waited for too', async () => {
+  const subscription = await pay();
+  stripe.subscriptions.delete(subscription);
+  assert.equal(codeOf(await startCheckout(services, owner, 'individual')), 'payment_being_confirmed');
+});
+
 test('a page whose time is over is replaced', async () => {
   const first = pageOf(await startCheckout(services, owner, 'individual'));
   const page = stripe.pages.get(first);
