@@ -57,13 +57,16 @@ const PRICE_USED = refusalReply('price_used', 'This price was used already, perh
 const REPLACES_VIDEO = refusalReply('would_replace_video', 'There is a video already. Making it again replaces its slides and its words, also the words you changed in the editor. Audio that no longer fits has to be made again.');
 const NO_PICTURES = 'This video has no pictures of its slides: they could not be drawn when the source was read. LibreOffice and pdftoppm do that. Without the pictures it cannot be played; its words can be read and changed.';
 
+const COST_UNKNOWN = 'What it cost is not known; your Anthropic account shows it.';
+
 const isRefusal = (answer: object): answer is StoryRefusalReply => 'ok' in answer;
 
 // For the terminal: after Ctrl-C there is no page any more that could say it.
-function stoppedLine(title: string, run: StoryRunView): string {
-  const cost = run.state === 'ended' && run.cost !== null && run.cost !== 'unknown' ? `may have cost up to ${run.cost.atMost}` : 'cost nothing, because nothing was sent';
+export function stoppedLine(title: string, run: StoryRunView): string {
+  const cost = run.state === 'ended' ? run.cost : null;
+  const costLine = cost === null ? 'It cost nothing, because nothing was sent.' : cost === 'unknown' ? COST_UNKNOWN : `It may have cost up to ${cost.atMost}.`;
   const what = run.state === 'ended' && run.what === 'words' ? 'writing of the words' : 'story';
-  return `The ${what} of ${title} was stopped. It ${cost}.`;
+  return `The ${what} of ${title} was stopped. ${costLine}`;
 }
 
 export function createProjectStory({ id, store, principal, runCommand, tools, terminal, paidRuns, inEditorTurn }: ProjectStoryOptions): ProjectStory {
@@ -162,7 +165,8 @@ export function createProjectStory({ id, store, principal, runCommand, tools, te
     paidRuns.isRunning ||= isPaid;
     stopper = new AbortController();
     runStartedAt = performance.now();
-    making.forget();
+    // New words are for the same cut, so what is said about that cut stays.
+    if (what === 'story') making.forget();
     run = { state: 'running', what, isPaid, isStopping: false, seconds: 0 };
     accept();
     try {

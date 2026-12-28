@@ -4,7 +4,7 @@ import { findElement } from '../../script-editor/page/make-element.ts';
 import type { StoryPage, WordsPrice } from '../server/story-types.ts';
 import { askPriceOfWords, writeWords } from './story-calls.ts';
 import { askFirst, stopAsking } from './story-question.ts';
-import { spokenWordsLine } from './story-words.ts';
+import { canHaveNewWords, spokenWordsLine } from './story-words.ts';
 
 const askButton = findElement('ask-words-price', HTMLButtonElement);
 const offer = findElement('words-offer', HTMLElement);
@@ -33,16 +33,17 @@ export function showSpokenWords({ files, noPaidReason }: StoryPage): void {
   }
   const canPay = noPaidReason === null;
   showSentence('words-state', spokenWordsLine(words));
-  askButton.hidden = price !== null;
-  askButton.textContent = words.areCopied ? 'See what better words cost' : 'See what new words cost';
+  askButton.hidden = price !== null || !canHaveNewWords(words);
+  askButton.textContent = words.areCopied ? 'See what better words cost' : 'See what the first words cost';
   offer.hidden = price === null;
   if (price === null) {
     return;
   }
   showSentence('words-at-most', `at most ${price.atMost}`);
   showSentence('words-expected', `Expected: about ${price.expected}. The run stops before it can cost more than ${price.atMost}.`);
-  const answers = words.viewer === null ? '' : ', and for whom the video is and what they should be able to do,';
-  showSentence('words-sent', `${canPay ? 'What is sent' : 'What would be sent'}: the text on your slides${answers} to Anthropic. Pictures are not sent.`);
+  const sent = words.viewer === null ? 'the text on your slides and your speaker notes' : 'the text on your slides, your speaker notes and your two answers';
+  showSentence('words-sent', `${canPay ? 'What is sent' : 'What would be sent'}: ${sent}, to Anthropic. Pictures are not sent.`);
+  showSentence('words-audio', files?.hasVoice ? 'The audio of this video will not fit new words. It has to be made again.' : null);
   showSentence('words-tracking', canPay ? price.tracking : null);
   showSentence('words-no-paid', noPaidReason);
   approveButton.hidden = !canPay;
@@ -67,7 +68,8 @@ export function setUpSpokenWords(page: SpokenWordsPage): void {
     forgetWordsPrice();
     price = reply.price;
     page.show();
-    (approveButton.hidden ? findElement('not-now', HTMLElement) : approveButton).focus();
+    // Not the button that pays: a second press of Enter would approve a price that nobody has read.
+    findElement('words-at-most', HTMLElement).focus();
   }
 
   // Only after a press on the button that names the price.

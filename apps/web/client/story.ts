@@ -277,6 +277,8 @@ async function startProposal(digest: string | null, replace: boolean): Promise<v
     });
   } else if (reply.reason === 'approval_does_not_fit') {
     await showNewPrice(question);
+    // Away from the button that pays, whose price is another one now.
+    heading.focus();
     say(notice, `${reply.messages.join(' ')} This is the price now.`);
   } else {
     if (reply.reason === 'price_used') priced = null;

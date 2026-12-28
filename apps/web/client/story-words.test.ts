@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { StoryFiles, StoryPage, StoryRunView, StoryView } from '../server/story-types.ts';
-import { endedLine, headingFor, partsToShow, readingLine, runningWords, spokenWordsLine, storyIntro } from './story-words.ts';
+import { canHaveNewWords, endedLine, headingFor, partsToShow, readingLine, runningWords, spokenWordsLine, storyIntro } from './story-words.ts';
 
 const THIS_TAB = { hasPrice: false, wantsNewStory: false };
 
@@ -91,7 +91,8 @@ test('the spoken words are offered beside every video, and only there', () => {
   assert.deepEqual(partsToShow(makePage({ story: makeStory(true), video: 'of this story', words: copied }), THIS_TAB), ['making', 'words', 'story']);
   assert.deepEqual(partsToShow(makePage({ video: 'other', words: copied }), THIS_TAB), ['words', 'question']);
   assert.match(spokenWordsLine(copied), /repeat your slides.*for a client/);
-  assert.match(spokenWordsLine({ areCopied: false, areChanged: true, viewer: null }), /^A model wrote them\. You have changed/);
+  assert.deepEqual([true, false].map((areChanged) => canHaveNewWords({ areCopied: false, areChanged, viewer: null })), [true, false]);
+  assert.match(spokenWordsLine({ areCopied: false, areChanged: true, viewer: null }), /^A model wrote them, and you have changed/);
   const run = { state: 'running', what: 'words', isPaid: true, isStopping: false, seconds: 1 } as const;
   assert.match(headingFor(makePage(null, { run }), ['running']).heading, /spoken words/);
   assert.equal(endedLine({ state: 'ended', what: 'words', isPaid: true, result: 'written', messages: [], cost: { known: '$0.05', atMost: '$0.05' } }), 'These words cost $0.05.');

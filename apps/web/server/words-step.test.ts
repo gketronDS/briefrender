@@ -1,13 +1,17 @@
 // The spoken words of a video through the web app: their price, the approval, and that nothing is
 // sent or replaced without it. The model is always a fake one.
 import assert from 'node:assert/strict';
-import { readFile, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import type { TestContext } from 'node:test';
 import type { MessagesRequestBody } from '../../orchestrator/gateway/model-gateway.ts';
 import { createFakeAnthropicFetch } from '../../orchestrator/gateway/testing/fake-anthropic.ts';
 import type { FakeAnswer } from '../../orchestrator/gateway/testing/fake-anthropic.ts';
+import { connectEditor, saveBody } from '../../script-editor/testing/editor-client.ts';
+import { createFolderProjects } from './folder-projects.ts';
+import { stoppedLine } from './project-story.ts';
+import { LOCAL_PRINCIPAL } from './web-app.ts';
 import type { StoryDoneReply, WordsPrice, WordsPriceReply } from './story-types.ts';
 import { FAKE_KEY, openStoryApp, QUESTION, removeScratch } from './testing/story-app.ts';
 import type { StoryApp } from './testing/story-app.ts';
@@ -28,7 +32,7 @@ function speaker({ messages }: MessagesRequestBody): FakeAnswer {
   return units.length === 0 ? { text: 'A chart.', usage } : { text: JSON.stringify({ outline: 'All slides.', scenes: units, dropped_unit_ids: [] }), usage };
 }
 
-async function openVideo(t: TestContext, options: { key?: string; fetch?: typeof fetch }): Promise<StoryApp> {
+async function openVideo(t: TestContext, options: { key?: string; env?: Record<string, string>; fetch?: typeof fetch }): Promise<StoryApp> {
   const app = await openStoryApp(t, options);
   assert.deepEqual(await app.post('keep-slides', {}), DONE);
   assert.equal((await app.settled()).making.state, 'ready');
@@ -82,7 +86,12 @@ test('the words are written for the viewer of the story', async (t) => {
   const { files, run } = await app.settled();
   assert.equal(files?.words?.areCopied, false, JSON.stringify(run));
   assert.equal(files?.video, 'of this story');
-  assert.ok(fake.requests.some(({ body }) => body.messages[0].content[0].text.includes(QUESTION.outcome)));
+  const narrations = fake.requests.map(({ body }) => body.messages[0].content[0].text).filter((prompt) => prompt.includes('\n<evidence>\n'));
+  assert.ok(narrations.length > 0);
+  for (const prompt of narrations) {
+    assert.match(prompt, /The viewer is a client/);
+    assert.ok(prompt.includes(QUESTION.outcome));
+  }
 });
 
 test('nothing is sent without the key, with another digest, or over words of the person', async (t) => {
@@ -100,6 +109,25 @@ test('nothing is sent without the key, with another digest, or over words of the
   assert.equal(fake.requests.length, 0);
 });
 
+// A model that answers only after letGo(). sent() waits for the first request.
+function heldModel() {
+  let count = 0;
+  let letGo = () => {};
+  const answer = new Promise<void>((resolve) => (letGo = resolve));
+  const fetchHeld = (async () => {
+    count += 1;
+    await answer;
+    return new Response('{}', { status: 400 });
+  }) as unknown as typeof fetch;
+  async function sent(): Promise<number> {
+    while (count === 0) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    return count;
+  }
+  return { fetch: fetchHeld, sent, letGo: () => letGo() };
+}
+
 async function sendable(app: StoryApp): Promise<{ turn: number; digest: string }> {
   const { turn, digest } = await priceOf(app);
   return { turn, digest };
@@ -114,21 +142,80 @@ test('a run that fails or is stopped keeps the words, and says what it may have 
   assert.notEqual(failed.cost.atMost, '$0.00');
   assert.equal(await planText(failing), before);
 
-  // Answers only at the end of the test, so Stop is what ends the run.
-  let sentCount = 0;
-  let letGo = () => {};
-  const held = new Promise<Response>((resolve) => (letGo = () => resolve(new Response('{}', { status: 400 }))));
-  const silent = (async () => ((sentCount += 1), held)) as unknown as typeof fetch;
-  const app = await openVideo(t, { key: FAKE_KEY, fetch: silent });
+  const held = heldModel();
+  const app = await openVideo(t, { key: FAKE_KEY, fetch: held.fetch });
   await app.post('write-words', { ...(await sendable(app)), replace: false });
-  while (sentCount === 0) {
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
-  const waiting = sentCount;
+  const waiting = await held.sent();
   assert.deepEqual(await app.post('stop', {}), DONE);
   const stopped = (await app.settled()).run;
   assert.ok(stopped.state === 'ended' && stopped.result === 'stopped' && stopped.cost !== null, JSON.stringify(stopped));
-  assert.equal(sentCount, waiting);
+  assert.equal(await held.sent(), waiting);
   assert.equal((await app.page()).files?.words?.areCopied, true);
-  letGo();
+  held.letGo();
+});
+
+test('during a run the editor saves nothing, and no other video starts a paid run', async (t) => {
+  const held = heldModel();
+  const app = await openVideo(t, { key: FAKE_KEY, fetch: held.fetch });
+  const other = join(app.folder, '..', 'Other');
+  await cp(app.folder, other, { recursive: true });
+  const editor = await connectEditor(app.server, app.prefix, () => '');
+  const view = await editor.view();
+  await app.post('write-words', { ...(await sendable(app)), replace: false });
+  const waiting = await held.sent();
+
+  assert.match((await editor.change('/api/save', saveBody(view, { scn_01: 'My words.' }))).text, /"busy"/);
+  const projects = await (await createFolderProjects(join(app.folder, '..'))).list(LOCAL_PRINCIPAL);
+  const otherPrefix = projects.map(({ id }) => `/projects/${id}`).find((prefix) => prefix !== app.prefix);
+  await app.switchTo(otherPrefix ?? assert.fail('no other project'));
+  assert.equal(reasonOf(await app.post('write-words', { ...(await sendable(app)), replace: false })), 'busy');
+  assert.equal(await held.sent(), waiting);
+  await app.switchTo(app.prefix);
+  await app.post('stop', {});
+  await app.settled();
+  held.letGo();
+});
+
+test('words are replaced only once the earlier ones are kept, and what was done is said', async (t) => {
+  // A folder stands where a file must be written.
+  const block = (app: StoryApp, name: string) => mkdir(join(app.folder, name));
+  const blocked = await openVideo(t, { key: FAKE_KEY, fetch: createFakeAnthropicFetch(speaker).fetch });
+  const before = await planText(blocked);
+  await block(blocked, 'plan.previous.json');
+  await blocked.post('write-words', { ...(await sendable(blocked)), replace: false });
+  const failed = (await blocked.settled()).run;
+  assert.ok(failed.state === 'ended' && failed.result === 'failed' && failed.cost !== null && failed.cost !== 'unknown', JSON.stringify(failed));
+  assert.equal(await planText(blocked), before);
+
+  // The cost record fails during the run, after the command has looked whether it can write.
+  let app: StoryApp | null = null;
+  const fake = createFakeAnthropicFetch(speaker);
+  const blocking = (async (url: URL, init: RequestInit) => {
+    if (fake.requests.length === 0 && app !== null) {
+      await rm(join(app.folder, 'plan-cost.json'), { force: true });
+      await block(app, 'plan-cost.json').catch(() => {});
+    }
+    return fake.fetch(url, init);
+  }) as unknown as typeof fetch;
+  app = await openVideo(t, { key: FAKE_KEY, fetch: blocking });
+  await app.post('write-words', { ...(await sendable(app)), replace: false });
+  const { run, files } = await app.settled();
+  assert.ok(run.state === 'ended' && run.result === 'written' && /Cannot write output/.test(run.messages.join()), JSON.stringify(run));
+  assert.equal(files?.words?.areCopied, false);
+  assert.equal(await readFile(join(app.folder, 'plan.previous.json'), 'utf8'), before);
+});
+
+test('LangSmith tracing stops a run before anything is sent', async (t) => {
+  const fake = createFakeAnthropicFetch(speaker);
+  const app = await openVideo(t, { key: FAKE_KEY, env: { LANGSMITH_TRACING: 'true' }, fetch: fake.fetch });
+  const reply = await app.post<StoryDoneReply>('write-words', { ...(await sendable(app)), replace: false });
+  assert.ok(!reply.ok && /LANGSMITH_TRACING/.test(reply.messages.join()));
+  assert.equal(fake.requests.length, 0);
+});
+
+test('the terminal does not call a run free when its cost is not known', () => {
+  const ended = { state: 'ended', what: 'words', isPaid: true, result: 'stopped', messages: [] as string[] } as const;
+  assert.match(stoppedLine('Pilot', { ...ended, cost: 'unknown' }), /not known/);
+  assert.match(stoppedLine('Pilot', { ...ended, cost: null }), /cost nothing/);
+  assert.match(stoppedLine('Pilot', { ...ended, cost: { known: '$0.01', atMost: '$0.05' } }), /up to \$0\.05/);
 });

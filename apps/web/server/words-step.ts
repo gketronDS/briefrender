@@ -70,6 +70,14 @@ export async function priceWords(folder: string, tools: StoryTools): Promise<Omi
   };
 }
 
+// The model's answers are kept in the project, so for the same slides it gives the same words again.
+function replacedLine({ areCopied, areChanged }: WordsView): string {
+  if (!areChanged) {
+    return 'A model has written the words of this video already. For the same slides you get the same words again.';
+  }
+  return areCopied ? 'You have changed the words of this video. New ones take their place.' : 'You have changed the words that a model wrote. For the same slides you get its first words back, in place of yours.';
+}
+
 // Why this run must not start, or null. The command checks the price and the key again; asked here,
 // the page hears of it at once, and nothing counts as a run that has begun.
 export async function findWordsProblem(folder: string, body: WordsBody, tools: StoryTools): Promise<StoryRefusalReply | null> {
@@ -78,7 +86,7 @@ export async function findWordsProblem(folder: string, body: WordsBody, tools: S
     return refusalReply('refused', 'There is no video yet whose words could be written.');
   }
   if ((words.areChanged || !words.areCopied) && !body.replace) {
-    return refusalReply('would_replace_words', words.areChanged ? 'You have changed the words of this video. New ones take their place.' : 'A model has written the words of this video already. New ones take their place.');
+    return refusalReply('would_replace_words', replacedLine(words));
   }
   const [langSmith] = tracingVariablesSet(tools.env);
   const reason = langSmith === undefined ? await noPaidReason(tools) : `LangSmith tracing is turned on (${langSmith}), which would send the text of your slides there. Turn it off and start the app again.`;
@@ -125,14 +133,20 @@ function onAbort(signal: AbortSignal): NonNullable<PlanEnvironment['onInterrupt'
   };
 }
 
-// The words that were there are kept once beside the new ones. A run that fails or is stopped
-// leaves plan.json as it was.
+// The words that were there are kept once beside the new ones, before these take their place. Whether
+// they did is read from the files: the command also fails when only its cost record was not written.
 export async function writeWords(folder: string, digest: string, tools: StoryTools, signal: AbortSignal): Promise<StoryRunView & { state: 'ended' }> {
-  const [planBefore, historyBefore] = [await readTextFile(planJsonPath(folder)), await readTextFile(planCostHistoryPath(folder))];
+  const historyBefore = await readTextFile(planCostHistoryPath(folder));
+  let planBefore: string | null = null;
+  const beforeReplacingPlan = async () => {
+    const text = await readTextFile(planJsonPath(folder));
+    await writeFileAtomically(join(folder, PREVIOUS_PLAN), text);
+    planBefore = text;
+  };
   let printed = '';
   let problems = '';
   const io = { stdout: { write: (text: string) => (printed += text) }, stderr: { write: (text: string) => (problems += text) } };
-  const exitCode = await runPlanCommand(['plan', folder, '--confirm-cost', digest], io, { ...tools, onInterrupt: onAbort(signal) });
+  const exitCode = await runPlanCommand(['plan', folder, '--confirm-cost', digest], io, { ...tools, onInterrupt: onAbort(signal), beforeReplacingPlan });
   const traceProblem = await flushTracing();
   const ended = { state: 'ended', what: 'words', isPaid: true, cost: await costOf(folder, historyBefore, printed) } as const;
   if (exitCode === interruptedExitCode('SIGINT')) {
@@ -140,9 +154,9 @@ export async function writeWords(folder: string, digest: string, tools: StoryToo
   }
   const lines = problems.split('\n').filter((line) => line.trim() !== '');
   const messages = lines.map((line) => sentenceWithoutFolder(line.replace(/^Plan failed: /, ''), folder));
-  if (exitCode !== 0) {
+  const wasReplaced = planBefore !== null && (await readTextFile(planJsonPath(folder))) !== planBefore;
+  if (exitCode !== 0 && !wasReplaced) {
     return { ...ended, result: 'failed', messages: ['The words were not written. The ones you had are as they were.', ...messages] };
   }
-  await writeFileAtomically(join(folder, PREVIOUS_PLAN), planBefore);
   return { ...ended, result: 'written', messages: traceProblem === null ? messages : [...messages, sentenceWithoutFolder(traceProblem, folder)] };
 }

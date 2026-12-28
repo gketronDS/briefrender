@@ -138,7 +138,7 @@ function costSentence({ what, isPaid, result, cost }: StoryRunView & { state: 'e
     return ['Nothing was sent, so it cost nothing.'];
   }
   if (cost === 'unknown') {
-    return ['It is not known whether anything was sent; your Anthropic account shows it.'];
+    return ['What it cost is not known; your Anthropic account shows it.'];
   }
   if (cost.atMost === '$0.00') {
     return ['It cost nothing: the answers of an earlier run were used again.'];
@@ -169,11 +169,17 @@ export function storyIntro({ question, passages, passagesRead }: StoryView): str
   return [`For ${VIEWERS[question.audience]}. Afterwards they can: ${question.outcome.replace(/[.\s]+$/, '')}.`, ...(reading === null ? [] : [reading])].join(' ');
 }
 
+// For the same slides a model's answers are used again, so asking once more would change nothing.
+export const canHaveNewWords = ({ areCopied, areChanged }: WordsView) => areCopied || areChanged;
+
 export function spokenWordsLine({ areCopied, areChanged, viewer }: WordsView): string {
   const forWhom = viewer === null ? '' : ` for ${VIEWERS[viewer.audience]}`;
   const changed = areChanged ? ' You have changed some of them in the editor.' : '';
+  if (!areCopied && areChanged) {
+    return `A model wrote them${forWhom}, and you have changed some of them in the editor. A model can be wrong: read them before you show the video.`;
+  }
   if (!areCopied) {
-    return `A model wrote them${forWhom}.${changed} Read them in the editor before you show the video: a model can be wrong.`;
+    return `A model wrote them${forWhom}. Read them in the editor before you show the video: a model can be wrong.`;
   }
   return `For now they repeat your slides.${changed} A model can write what a speaker would say${forWhom} instead. You see the price first.`;
 }
