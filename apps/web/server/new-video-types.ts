@@ -9,10 +9,27 @@ export const MAX_TITLE_LENGTH = 80;
 // encoded as in an address, because a header holds only plain letters.
 export const NEW_VIDEO_HEADER = 'x-new-video';
 
+// Both null for the sample, which the server has already.
 export interface NewVideoWords {
   title: string;
-  // Null for the sample, which the server has already.
   fileName: string | null;
+  link: string | null;
+  // For a link to a folder: read all of it, and do not ask for one of its notebooks.
+  wholeFolder: boolean;
+}
+
+// What a link leads to, for people, and a name for the video.
+export interface LinkWords {
+  sourceName: string;
+  title: string;
+}
+
+export type LinkReply = ({ ok: true } & LinkWords) | Refusal;
+
+// One of several in a folder on GitHub. Its link can be used like a pasted one.
+export interface NotebookLink {
+  name: string;
+  link: string;
 }
 
 // 'source' reads what the person chose, 'slides' makes new ones from an approved story.
@@ -25,6 +42,8 @@ export interface MakingWords {
   steps: readonly MakingStep[];
   // Why the slides have no pictures, or null. The video is then kept, but it cannot be played.
   noPictures: string | null;
+  // What the step does just now, as 'Reading the repository', or null.
+  doing: string | null;
 }
 
 export interface ReadyVideo {
@@ -44,4 +63,14 @@ export type MakingView =
   | (MakingWords & { state: 'failed'; step: MakingStep; messages: string[] })
   | (MakingWords & ReadyVideo & { state: 'ready' });
 
-export type NewVideoReply = { ok: true; sample: { sourceName: string; title: string }; making: MakingView } | Refusal;
+// The link led to a folder with notebooks. Nothing was made; the person picks one, or the whole folder.
+export interface NotebookChoice {
+  state: 'choose';
+  // Of the folder, which can also be read as a whole.
+  link: string;
+  notebooks: NotebookLink[];
+  // GitHub lists no more of the folder than these.
+  mayBeMore: boolean;
+}
+
+export type NewVideoReply = { ok: true; sample: { sourceName: string; title: string }; making: MakingView | NotebookChoice } | Refusal;

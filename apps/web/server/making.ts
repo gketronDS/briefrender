@@ -8,10 +8,13 @@ import type { MakingProgress } from './make-video.ts';
 import type { MakingView, MakingWords, ReadyVideo } from './new-video-types.ts';
 import { ProjectStoreProblem } from './project-store.ts';
 
+// What is known before the work begins.
+type StartWords = Omit<MakingWords, 'noPictures' | 'doing'>;
+
 export interface Making {
   view(): MakingView;
   // Never rejects: how it ended is in the view.
-  run(words: Omit<MakingWords, 'noPictures'>, work: (progress: MakingProgress) => Promise<ReadyVideo>): Promise<void>;
+  run(words: StartWords, work: (progress: MakingProgress) => Promise<ReadyVideo>): Promise<void>;
   // Forgets how the last one ended, when that is no longer of use.
   forget(): void;
 }
@@ -35,16 +38,20 @@ export function sentencesOf(terminal: CliIo, error: unknown): string[] {
 export function createMaking(terminal: CliIo): Making {
   let view: MakingView = { state: 'none' };
 
-  async function run(words: Omit<MakingWords, 'noPictures'>, work: (progress: MakingProgress) => Promise<ReadyVideo>): Promise<void> {
+  async function run(words: StartWords, work: (progress: MakingProgress) => Promise<ReadyVideo>): Promise<void> {
     const [firstStep = 'source'] = words.steps;
-    let latest: MakingView & { state: 'running' } = { ...words, noPictures: null, state: 'running', step: firstStep };
+    let latest: MakingView & { state: 'running' } = { ...words, noPictures: null, doing: null, state: 'running', step: firstStep };
     view = latest;
     const change = (changed: Partial<typeof latest>) => {
       latest = { ...latest, ...changed };
       view = latest;
     };
     try {
-      const video = await work({ onStep: (step) => change({ step }), onNoPictures: (noPictures) => change({ noPictures }) });
+      const video = await work({
+        onStep: (step) => change({ step, doing: null }),
+        onNoPictures: (noPictures) => change({ noPictures }),
+        onDoing: (doing) => change({ doing }),
+      });
       view = { ...latest, ...video, state: 'ready' };
     } catch (error) {
       view = { ...latest, state: 'failed', messages: sentencesOf(terminal, error) };

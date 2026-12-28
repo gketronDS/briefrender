@@ -244,7 +244,7 @@ describe('npm run on and npm run off', { concurrency: 6, timeout: 180_000 }, () 
     const local = await makeLocalWorld(t, { mac: false });
     await local.mark('langfuse-answers');
     const on = local.on();
-    assert.equal(await on.ended, 0);
+    assert.equal(await on.ended, 0, on.output);
     assert.equal(on.count('The password it was set up with is LANGFUSE_INIT_USER_PASSWORD in infra/langfuse/.env.'), 1);
     assert.equal(on.count('TOP-SECRET'), 0);
   });
@@ -304,7 +304,7 @@ describe('npm run on and npm run off', { concurrency: 6, timeout: 180_000 }, () 
     assert.equal(on.count('The page is already on. npm run try started it.'), 1);
     assert.equal(on.count('Langfuse is on'), 1);
     const off = local.off();
-    assert.equal(await off.ended, 0);
+    assert.equal(await off.ended, 0, off.output);
     assert.equal(off.count('The page that npm run try started has ended.'), 1);
     assert.equal(await loop.ended, 143);
     assert.match(loop.output, /^Stopped: another command asked it to end/m);
@@ -314,7 +314,7 @@ describe('npm run on and npm run off', { concurrency: 6, timeout: 180_000 }, () 
     const local = await makeLocalWorld(t, { running: false });
     for (const _ of [1, 2]) {
       const off = local.off([], { platform: 'darwin' });
-      assert.equal(await off.ended, 0);
+      assert.equal(await off.ended, 0, off.output);
       assert.match(off.output, /^The page was not on\.\nDocker is not running/);
     }
     assert.equal(await local.log('open.log'), '');
@@ -323,7 +323,7 @@ describe('npm run on and npm run off', { concurrency: 6, timeout: 180_000 }, () 
     await rm(join(local.serviceFolder, '.env'));
     await local.mark('docker-runs');
     const never = local.off();
-    assert.equal(await never.ended, 0);
+    assert.equal(await never.ended, 0, never.output);
     assert.match(never.output, /infra\/langfuse\/\.env is missing/);
   });
 
@@ -341,7 +341,7 @@ describe('npm run on and npm run off', { concurrency: 6, timeout: 180_000 }, () 
     await writeFile(statusPath, JSON.stringify({ ...status, processId: stranger.pid }));
 
     const off = local.off();
-    assert.equal(await off.ended, 0);
+    assert.equal(await off.ended, 0, off.output);
     assert.match(off.output, /^The page was not on\./);
     assert.equal(stranger.signalCode, null);
     assert.equal(isRunning(stranger.pid as number), true);
@@ -356,10 +356,10 @@ describe('npm run on and npm run off', { concurrency: 6, timeout: 180_000 }, () 
     t.after(() => older.close());
     older.exec('BEGIN EXCLUSIVE');
     const on = local.on();
-    assert.equal(await on.ended, 1);
+    assert.equal(await on.ended, 1, on.output);
     assert.match(on.output, /^Stopped: a page is on that an older version/m);
     const off = local.off();
-    assert.equal(await off.ended, 1);
+    assert.equal(await off.ended, 1, off.output);
     assert.match(off.output, /^The page is still on\. .*older version/);
     assert.match(off.output, /The page is still on; the command above ends it\.\n$/);
   });
@@ -383,7 +383,7 @@ describe('npm run on and npm run off', { concurrency: 6, timeout: 180_000 }, () 
       const loop = local.world.run(join(code, 'infra/try-loop/testing/try-local.ts'), {}, [local.world.jobFolder, ...local.usualArgs().slice(1)]);
       const page = await local.world.pageIs('v1');
       const refused = command === 'on' ? local.on() : local.off();
-      assert.equal(await refused.ended, 1);
+      assert.equal(await refused.ended, 1, refused.output);
       assert.equal(isRunning(page.pid), true);
       const typed = /^ {2}(kill .*)$/m.exec(refused.output)?.[1];
       assert.ok(typed !== undefined, refused.output);
@@ -413,7 +413,7 @@ describe('npm run on and npm run off', { concurrency: 6, timeout: 180_000 }, () 
     const late = local.on(undefined, { pageWaitMs: 1 });
     await late.says('Running ');
     await local.mark('langfuse-answers');
-    assert.equal(await late.ended, 0);
+    assert.equal(await late.ended, 0, late.output);
     assert.equal(late.count('The page is on:'), 1, late.output);
     await local.off().ended;
 
@@ -432,7 +432,7 @@ describe('npm run on and npm run off', { concurrency: 6, timeout: 180_000 }, () 
     await on.says('on the clipboard');
     assert.equal(on.child.exitCode, null);
     assert.equal(await local.log('clipboard'), PASSWORD);
-    assert.equal(await on.ended, 0);
+    assert.equal(await on.ended, 0, on.output);
     assert.match(on.output, /Langfuse was started but does not answer yet.*\n.*on the clipboard/);
     assert.equal(await local.log('pbcopy.log'), 'called with: \n');
   });
@@ -442,7 +442,7 @@ describe('npm run on and npm run off', { concurrency: 6, timeout: 180_000 }, () 
     await local.mark('up-fails');
     await local.mark('langfuse-answers');
     const on = local.on();
-    assert.equal(await on.ended, 0);
+    assert.equal(await on.ended, 0, on.output);
     assert.match(on.output, /Docker could not start Langfuse.*\n.*may be a Langfuse that runs already.*\n.*on the clipboard/);
     assert.equal(await local.log('clipboard'), PASSWORD);
   });
@@ -472,15 +472,15 @@ describe('npm run on and npm run off', { concurrency: 6, timeout: 180_000 }, () 
     const page = await local.world.pageIs('slow');
 
     const impatient = local.off([], { endWaitMs: 300 });
-    assert.equal(await impatient.ended, 1);
+    assert.equal(await impatient.ended, 1, impatient.output);
     assert.match(impatient.output, /^The page is still ending\. .*tail -f/);
     const meanwhile = local.on();
-    assert.equal(await meanwhile.ended, 1);
+    assert.equal(await meanwhile.ended, 1, meanwhile.output);
     assert.match(meanwhile.output, /^Stopped: the page is just ending/m);
     const off = local.off();
     await off.says('The page is finishing work that has begun.');
     await local.mark('may-end');
-    assert.equal(await off.ended, 0);
+    assert.equal(await off.ended, 0, off.output);
     assert.equal(isRunning(page.pid), false);
   });
 
@@ -489,7 +489,7 @@ describe('npm run on and npm run off', { concurrency: 6, timeout: 180_000 }, () 
     await local.mark('langfuse-answers');
     await local.world.pushFiles('broken', { 'apps/cli/src/main.ts': 'console.error("the fault"); process.exit(1);' });
     const on = local.on();
-    assert.equal(await on.ended, 1);
+    assert.equal(await on.ended, 1, on.output);
     assert.match(on.output, /the fault[^]*The page is NOT running\. .*briefrender\.log/);
     assert.equal(on.count('Langfuse is on'), 1);
     await local.world.pushPage('v3');
@@ -501,7 +501,7 @@ describe('npm run on and npm run off', { concurrency: 6, timeout: 180_000 }, () 
     await local.mark('up-hangs');
     await writeFile(join(local.world.folder, 'install-hangs'), '');
     const on = local.on(undefined, { pageWaitMs: 1_500, servicesWaitMs: 2_000 });
-    assert.equal(await on.ended, 0);
+    assert.equal(await on.ended, 0, on.output);
     assert.match(on.output, /The page is still starting; .*tail -f/);
     assert.equal(on.count('Langfuse is still starting; it will be at'), 1);
 
@@ -515,15 +515,15 @@ describe('npm run on and npm run off', { concurrency: 6, timeout: 180_000 }, () 
     const local = await makeLocalWorld(t);
     const port = new URL(local.address).port;
     const taken = local.on([local.videos, '--branch', BRANCH, '--port', port]);
-    assert.equal(await taken.ended, 1);
+    assert.equal(await taken.ended, 1, taken.output);
     assert.match(taken.output, new RegExp(`Stopped: port ${port} is in use`));
     assert.match(taken.output, /Stopped: nothing was turned on/);
 
     const oneVideo = local.on([local.world.jobFolder]);
-    assert.equal(await oneVideo.ended, 1);
+    assert.equal(await oneVideo.ended, 1, oneVideo.output);
     assert.match(oneVideo.output, /is a single video\. .*npm run on -- '.*my videos'\n$/);
     const nowhere = local.on([join(local.videos, 'nowhere')]);
-    assert.equal(await nowhere.ended, 1);
+    assert.equal(await nowhere.ended, 1, nowhere.output);
     assert.match(nowhere.output, /^Stopped: there is no folder/);
     assert.equal(await local.log('docker.log'), '');
     assert.deepEqual(lookAtLoop(local.stateFolder), { isOn: false });
@@ -532,7 +532,7 @@ describe('npm run on and npm run off', { concurrency: 6, timeout: 180_000 }, () 
   test('without the .env file says how to make it, leaves Docker alone, and runs the page', async (t) => {
     const local = await makeLocalWorld(t, { envFile: false });
     const on = local.on();
-    assert.equal(await on.ended, 0);
+    assert.equal(await on.ended, 0, on.output);
     await local.world.pageIs('v1');
     assert.ok(on.output.includes('Langfuse is not started: infra/langfuse/.env is missing. If you set up Langfuse before in another folder, copy infra/langfuse/.env and infra/langfuse/.env.cli from there. Only if you never did, make new ones: node infra/langfuse/make-env.ts'));
     await assert.rejects(access(join(local.serviceFolder, '.env')));
@@ -543,7 +543,7 @@ describe('npm run on and npm run off', { concurrency: 6, timeout: 180_000 }, () 
   test('without Docker the page runs', async (t) => {
     const local = await makeLocalWorld(t, { installed: false });
     const on = local.on();
-    assert.equal(await on.ended, 0);
+    assert.equal(await on.ended, 0, on.output);
     await local.world.pageIs('v1');
     assert.ok(on.count('Docker is not installed') > 0);
   });
@@ -558,7 +558,7 @@ describe('npm run on and npm run off', { concurrency: 6, timeout: 180_000 }, () 
     await on.says('Still waiting for Docker');
     assert.equal(await local.log('open.log'), '-a Docker\n');
     await local.mark('docker-runs');
-    assert.equal(await on.ended, 0);
+    assert.equal(await on.ended, 0, on.output);
     assert.equal(on.count('Langfuse is on'), 1);
   });
 
@@ -566,13 +566,13 @@ describe('npm run on and npm run off', { concurrency: 6, timeout: 180_000 }, () 
     const local = await makeLocalWorld(t, { running: false });
     await local.mark('open-does-nothing');
     const mac = local.on(undefined, { platform: 'darwin', limitMs: 200 });
-    assert.equal(await mac.ended, 0);
+    assert.equal(await mac.ended, 0, mac.output);
     assert.ok(mac.count('Docker is still not ready') > 0);
     await local.world.pageIs('v1');
     await rm(join(local.world.folder, 'open.log'));
 
     const linux = local.on();
-    assert.equal(await linux.ended, 0);
+    assert.equal(await linux.ended, 0, linux.output);
     assert.ok(linux.count('sudo systemctl start docker') > 0);
     assert.equal(await local.log('open.log'), '');
     assert.doesNotMatch(await local.log('docker.log'), /compose/);
@@ -581,7 +581,7 @@ describe('npm run on and npm run off', { concurrency: 6, timeout: 180_000 }, () 
   test('says how to look when Langfuse does not answer in time', async (t) => {
     const local = await makeLocalWorld(t);
     const on = local.on(undefined, { limitMs: 200 });
-    assert.equal(await on.ended, 0);
+    assert.equal(await on.ended, 0, on.output);
     assert.ok(on.count('docker compose --project-directory infra/langfuse logs') > 0);
   });
 
@@ -589,7 +589,7 @@ describe('npm run on and npm run off', { concurrency: 6, timeout: 180_000 }, () 
     const local = await makeLocalWorld(t);
     await local.mark('stop-fails');
     const off = local.off();
-    assert.equal(await off.ended, 1);
+    assert.equal(await off.ended, 1, off.output);
     assert.match(off.output, /^Docker could not stop Langfuse/m);
     assert.equal(off.count('TOP-SECRET'), 0);
   });
@@ -601,7 +601,7 @@ describe('npm run on and npm run off', { concurrency: 6, timeout: 180_000 }, () 
     const args = local.usualArgs().slice(1);
 
     const none = local.on(args);
-    assert.equal(await none.ended, 1);
+    assert.equal(await none.ended, 1, none.output);
     assert.match(none.output, /npm run cli -- brief .* --out '?\/.*briefrender-videos\/first'?\n.*npm run cli -- plan .* --stand-in\n/);
 
     // The page follows by itself once there is a video.
@@ -641,11 +641,11 @@ describe('npm run on and npm run off', { concurrency: 6, timeout: 180_000 }, () 
     const local = await makeLocalWorld(t);
     for (const args of [['a', 'b'], ['--force'], ['--port', '0']]) {
       const on = local.on(args);
-      assert.equal(await on.ended, 2);
+      assert.equal(await on.ended, 2, on.output);
       assert.match(on.output, /^Usage: npm run on -- /m);
     }
     const off = local.off(['x']);
-    assert.equal(await off.ended, 2);
+    assert.equal(await off.ended, 2, off.output);
     assert.match(off.output, /^Usage: npm run off$/m);
   });
 });
