@@ -103,13 +103,17 @@ begins with `rehearsal / `: such a score says nothing about quality.
 | `person / <reviewer> / <claim>` | what a person decided. It stands beside the automatic mark and never replaces it |
 | `summary / finished` | 0 when the attempt crashed. Look at this first: a crashed attempt has no marks, so it lowers no share |
 | `summary / <who> / share_met` | the share of met claims among those that `code`, `ai_judge` or this person decided |
-| `summary / <who> / decided`, `… / not_decided` | how many claims that share rests on, and how many it leaves out |
-| `summary / <who> / critical_failures` | critical claims that were not met |
+| `summary / <who> / decided`, `… / not_decided` | how many claims that share rests on, and how many it leaves out. `code` and `ai_judge` each count the claims that are the other's to judge as not decided, so with both kinds neither is ever complete |
+| `summary / <who> / critical_failures` | critical claims that were not met. Missing when no critical claim was decided: that is not the same as no failure |
+| `summary / <who> / critical_decided`, `… / critical_not_decided` | how many critical claims that number rests on, and how many it leaves out |
 | `cost / model_estimated_usd`, `cost / model_at_most_usd`, `cost / model_paid_usd` | the three costs of the record. Do not add them up. The last is missing while the bill is not known |
 
 The environment is `stand-in` or `paid`, as on the traces. Each score also holds, as metadata, the
 variant, the kind of run, the commit, the case, the attempt and the run's id; a mark holds the
-evaluator's version too. In a rehearsal the code may have had changes on top of that commit. An
+evaluator's version too. `case_approved` is `false` when nobody approved what the case expects: then
+the run is a trial and no benchmark. A person's scores hold `was_blind`, which is `false` when that
+person saw the version or the other marks in any of their reviews of the claim; for a summary, of any
+claim in it. In a rehearsal the code may have had changes on top of that commit. An
 undecided claim without an opinion gets no score of its own.
 
 The reasons for a mark, comments, corrections, messages of failures, the question and what a case
@@ -124,9 +128,10 @@ Send both runs, the baseline and the candidate, then:
 1. Open the session whose id is the `experiment_id`. It holds the traces of all runs of the experiment.
 2. To see one variant alone, filter the list of traces by that session, by the metadata
    `variant` = `baseline` and by the environment `paid`. Then do the same with `candidate`.
-3. Compare the same score names on both sides: `summary / finished` first, then
-   `summary / <who> / critical_failures`, and `summary / <who> / share_met` only together with
-   `decided` and `not_decided`.
+3. Compare the same score names on both sides: `summary / finished` first. Then compare
+   `summary / <who> / critical_failures`, only together with `critical_decided` and
+   `critical_not_decided`, and `summary / <who> / share_met`, only together with `decided` and
+   `not_decided`. A variant for which less was decided can look better than it is.
 4. Add the metadata `case_id` to see where a difference comes from. Then look at the scores of the
    single claims, and open the traces.
 
@@ -140,7 +145,10 @@ records on disk. The command does not fill Langfuse's own pages for datasets and
 
 - An attempt without a trace, for example because tracking was off, is named by the command and is
   not in Langfuse. If it crashed, the version looks better there than it was.
+- When two attempts of a record name the same trace, the command refuses the record and sends nothing.
 - A score can arrive before its trace. It shows once the trace is there.
+- When one reviewer answers the same claim twice in different ways, the later answer counts here,
+  while `show` and `compare-runs` treat the claim as undecided.
 - When a review is deleted, its scores stay in Langfuse until you delete them there.
 - For a short while after a repeat, Langfuse may show an old and a new copy.
 
