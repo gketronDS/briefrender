@@ -70,7 +70,7 @@ test('a brief becomes a video, step by step, with the free words only', async ()
   assert.equal(sceneTitles[0], "The checkout team's week in review");
   assert.deepEqual([made.steps, made.noPictures], [['source', 'scenes', 'words'], []]);
   assert.deepEqual(made.commands.at(-1), ['plan', made.folder, '--stand-in']);
-  assert.deepEqual((await readdir(made.folder)).sort(), ['deck.json', 'plan-cost.json', 'plan.json']);
+  assert.deepEqual((await readdir(made.folder)).sort(), ['deck.json', 'plan-cost.json', 'plan-written.json', 'plan.json']);
   assert.match(await readFile(join(made.folder, 'deck.json'), 'utf8'), /"week\.json"/);
 });
 
