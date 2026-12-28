@@ -18,7 +18,7 @@ function folderWith(voiceText: string, files: LocalFile[] = [], clips: LocalFile
 const savedTrack = (number: number, voiceText: string, files: OpenedFile[] = []): OpenedVoice => ({ id: `track-${number}`, number, voiceText, files });
 
 const SILENT: FolderVoice = { track: { status: 'none' }, clips: [], leftBehind: [] };
-const NOTHING: FoundVoiceTracks = { startedFrom: null, newest: null, paidClips: [], everKept: [] };
+const NOTHING: FoundVoiceTracks = { startedFrom: null, newest: null, paidClips: [], everKept: [], filesOfTracks: [] };
 const [ann, bob] = [savedTrack(1, 'Ann'), savedTrack(2, 'Bob')];
 
 // The status, and the numbers of the track the folder is or came from and of a newer one.
@@ -65,7 +65,7 @@ test('the older clip of the voice that the folder came from is not new, unless i
   const everKept = [{ path: 's1.mp3', sha256: 'before' }, { path: 's1.mp3', sha256: 'edited' }];
   const startedFrom = savedTrack(1, 'Ann', [stored('s1.mp3', 'before')]);
   const newClipsWith = (saved: Partial<FoundVoiceTracks>) => (
-    compareVoice({ ...SILENT, clips }, { startedFrom, newest: startedFrom, paidClips, everKept, ...saved }).newClips);
+    compareVoice({ ...SILENT, clips }, { ...NOTHING, startedFrom, newest: startedFrom, paidClips, everKept, ...saved }).newClips);
   assert.deepEqual(newClipsWith({}), []);
   assert.deepEqual(newClipsWith({ everKept: everKept.slice(1) }), ['s1.mp3']);
   assert.deepEqual(newClipsWith({ startedFrom: bob }), ['s1.mp3']);

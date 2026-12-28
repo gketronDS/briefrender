@@ -14,7 +14,7 @@ import { sampleVoice } from '../src/testing/sample-voice.ts';
 import { createTestDatabase } from '../src/testing/test-database.ts';
 import type { TestDatabase } from '../src/testing/test-database.ts';
 
-const NONE = { startedFrom: null, newest: null, paidClips: [], everKept: [] };
+const NONE = { startedFrom: null, newest: null, paidClips: [], everKept: [], filesOfTracks: [] };
 
 let testDatabase: TestDatabase;
 let sample: SampleProject;
@@ -50,12 +50,14 @@ test('a folder finds the track it started from and the newest one, each with its
   assert.deepEqual(onlyOne.startedFrom, onlyOne.newest);
 
   const second = await record(bob, first);
-  const { startedFrom, newest } = await find(first.toUpperCase());
+  const { startedFrom, newest, filesOfTracks } = await find(first.toUpperCase());
   assert.deepEqual([startedFrom?.number, startedFrom?.voiceText], [1, ann.voiceText]);
   assert.deepEqual(startedFrom?.files.map((file) => file.path), ann.files.map((file) => file.path).sort());
   assert.deepEqual([newest?.id, newest?.number, newest?.voiceText], [second, 2, bob.voiceText]);
+  const everyFile = [...ann.files, ...bob.files].map(({ path, sha256 }) => ({ path, sha256 }));
+  assert.deepEqual(filesOfTracks, everyFile.sort((one, other) => (one.path < other.path ? -1 : 1)));
   for (const unknown of [null, randomUUID(), 'not-an-id']) {
-    assert.deepEqual(await find(unknown), { startedFrom: null, newest, paidClips: [], everKept: [] });
+    assert.deepEqual(await find(unknown), { startedFrom: null, newest, paidClips: [], everKept: [], filesOfTracks });
   }
   for (const projectId of [randomUUID(), 'not-an-id']) {
     assert.deepEqual(await find(first, projectId), NONE);

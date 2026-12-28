@@ -4,6 +4,7 @@ import type { ReadResult } from '../db/read-before-saving.ts';
 import { isUuid } from '../db/run-mutation.ts';
 import type { Principal } from '../ports.ts';
 import { insertObjects } from './insert-version.ts';
+import type { KeptClip } from './paid-clip-rows.ts';
 import type { PreparedVoice } from './prepare-voice.ts';
 import { projectNotFound, staleVoice } from './refusals.ts';
 
@@ -72,6 +73,15 @@ export async function findVoicePlace(sql: SqlRunner, principal: Principal, place
 // A malformed id is one that no row has.
 function uuidOrNull(id: string | null): string | null {
   return id !== null && isUuid(id) ? id : null;
+}
+
+// Each file that any track of the project uses, under the path it has there.
+export function readFilesOfTracks(sql: SqlRunner, principal: Principal, projectId: string): Promise<KeptClip[]> {
+  return sql.query<KeptClip>(
+    `SELECT DISTINCT path, object_sha256 AS sha256 FROM voice_files
+     WHERE workspace_id = $1 AND project_id = $2 ORDER BY path, sha256`,
+    [principal.workspaceId, projectId],
+  );
 }
 
 export async function insertVoiceTrack(

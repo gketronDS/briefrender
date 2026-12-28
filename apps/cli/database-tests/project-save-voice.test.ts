@@ -124,7 +124,7 @@ test('sound that changes while it is being saved is refused, and nothing half ol
   const result = await saveFolder({ ...job.services, objects: { ...objects, putFile } }, LOCAL_PRINCIPAL, job.folder);
   assert.ok(result.status === 'unchanged' && result.voice.clips.status === 'refused' && result.voice.track.status === 'refused', JSON.stringify(result));
   assert.equal(result.voice.track.refusal.code, 'content_mismatch');
-  assert.deepEqual(await saved(), { startedFrom: null, newest: null, paidClips: [], everKept: [] });
+  assert.deepEqual(await saved(), { startedFrom: null, newest: null, paidClips: [], everKept: [], filesOfTracks: [] });
 });
 
 const CLIP_OF_ANN = 'voice/elevenlabs/s1-Ann.mp3';

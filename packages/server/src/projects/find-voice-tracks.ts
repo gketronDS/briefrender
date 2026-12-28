@@ -10,6 +10,7 @@ import { readEveryKeptClip, readNewestPaidClips } from './paid-clip-rows.ts';
 import type { KeptClip } from './paid-clip-rows.ts';
 import type { ProjectServices } from './project-services.ts';
 import { normalizedId } from './version-ref.ts';
+import { readFilesOfTracks } from './voice-rows.ts';
 
 export interface FoundVoiceTracks {
   // Null when the folder started from none, or from one that this project does not have: after a
@@ -21,6 +22,8 @@ export interface FoundVoiceTracks {
   paidClips: OpenedFile[];
   // Those and every earlier file. So a caller can tell an old clip from one the project never had.
   everKept: KeptClip[];
+  // The files of every track, also of those between the two above, which nothing else here names.
+  filesOfTracks: KeptClip[];
 }
 
 // `startedFrom` is the id of a track. Throws a ConnectionLostError when the database cannot be
@@ -32,14 +35,15 @@ export function findVoiceTracks(
   const startedFromId = input.startedFrom === null ? null : normalizedId(input.startedFrom);
   return services.database.readSnapshot(async (sql) => {
     if (!isUuid(projectId)) {
-      return { startedFrom: null, newest: null, paidClips: [], everKept: [] };
+      return { startedFrom: null, newest: null, paidClips: [], everKept: [], filesOfTracks: [] };
     }
     const newest = await readNewestTrack(sql, principal, projectId);
     const isNewest = newest !== null && newest.id === startedFromId;
     const startedFrom = isNewest ? newest : await readTrack(sql, principal, projectId, startedFromId);
     const paidClips = (await readNewestPaidClips(sql, principal, projectId)).map(openedFile);
     const everKept = await readEveryKeptClip(sql, principal, projectId);
-    return { startedFrom, newest, paidClips, everKept };
+    const filesOfTracks = await readFilesOfTracks(sql, principal, projectId);
+    return { startedFrom, newest, paidClips, everKept, filesOfTracks };
   });
 }
 
