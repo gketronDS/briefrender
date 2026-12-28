@@ -68,7 +68,14 @@ export function makeDeck(input: MakeDeckInput): MadeDeck {
   const deck = parseDeck({
     schema_version: CURRENT_SCHEMA_VERSION,
     id: deckIdOf(briefSha256, slides.flat()),
-    source: { format: 'brief', filename: input.briefFileName, sha256: briefSha256, title: brief.title, facts: brief.facts },
+    source: {
+      format: 'brief',
+      filename: input.briefFileName,
+      sha256: briefSha256,
+      title: brief.title,
+      ...(brief.viewer === undefined ? {} : { viewer: brief.viewer }),
+      facts: brief.facts,
+    },
     brand: deckBrand,
     units: slides.map((elements, index) => ({
       id: `unit_${index + 1}`,

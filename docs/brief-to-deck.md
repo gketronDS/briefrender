@@ -23,6 +23,8 @@ What `brief` replaces:
 
 `title`, an optional `subtitle`, 1 to 200 `facts` and 1 to 20 `slides`. The subtitle is shown on the first title slide; a brief with a subtitle and no title slide is refused. The title is kept in `deck.json` and is not shown on a slide.
 
+An optional `viewer` says who the video is for: `{"audience": "client", "outcome": "choose a plan"}`. The `audience` is `client`, `public` or `executive`, and the `outcome`, up to 200 characters, is what they should be able to do afterwards. It is not shown on a slide. `plan` gives it to the model, which then chooses the emphasis and the words for this viewer and is told to keep the order of your slides. The facts stay the only source of what is said. The free stand-in ignores it.
+
 A fact has an `id` (`f` and then 1 to 32 lower-case letters, digits or `_`), a `statement` (up to 300 characters), an optional `value` and a `source`:
 
 | `kind` | Fields |

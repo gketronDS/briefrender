@@ -67,6 +67,20 @@ export interface AudioView {
   clip: { url: string; seconds: number; madeBy: string } | null;
 }
 
+// One recording of a scene. Every take is kept; at most one is the scene's audio.
+export interface TakeView {
+  // 1, 2, 3 ... within the scene; never used again for another recording.
+  number: number;
+  url: string;
+  seconds: number;
+  // Whether the scene's recording in the voice folder is this take and voice.json names it.
+  inUse: boolean;
+  // False when the scene's saved words have changed since the take was recorded.
+  forTheseWords: boolean;
+  // 'recorded' on the page, or 'added': a file the person had put in the voice folder.
+  origin: 'recorded' | 'added';
+}
+
 export interface SceneCheckView {
   // 'not_compared' must never look like a good result.
   result: 'not_checked' | 'not_compared' | 'problem' | 'nothing_found';
@@ -83,12 +97,23 @@ export interface SceneView {
   slide: SlideView;
   slideText: string;
   narration: string;
+  // Names these words. It goes back with a recording, to say which words were read.
+  wordsSha256: string;
   // False for an id with a '/', which no edit can name.
   canEdit: boolean;
   // How long the scene lasts in the video, and what decides that. Null when it has no usable length.
   length: { seconds: number; from: 'plan' | 'audio' } | null;
+  // The same as the plan alone has it, without any audio.
+  plannedSeconds: number | null;
   sources: SourcesView;
   audio: AudioView;
+  // Whether voice.json names a recording of the person's own for this scene, usable or not, or a
+  // voice run would take one that lies in the folder.
+  usesRecording: boolean;
+  // Newest first.
+  takes: TakeView[];
+  // False for a scene without words, or with an id that cannot be a file name.
+  canRecord: boolean;
   check: SceneCheckView;
 }
 
@@ -104,6 +129,8 @@ export interface VoiceSetupView {
 
 export interface ScriptView {
   folderName: string;
+  // Names the folder itself, also after a restart of the editor; see job-id.ts.
+  jobId: string;
   // Which plan this is; a save sends both back.
   revision: number;
   fingerprint: string;
@@ -114,6 +141,8 @@ export interface ScriptView {
   checkLines: string[] | null;
   // Set when voice.json as a whole cannot be used.
   voiceFileProblem: string | null;
+  // Set when takes.json cannot be used.
+  takesProblem: string | null;
   voice: VoiceSetupView;
 }
 
@@ -201,6 +230,21 @@ export interface PrepareVideoRequest {
   without_sound: boolean;
 }
 
+// A recording itself is sent as it is, to /api/take, with the scene, the plan and
+// the words that were read in headers.
+export interface TakeChoiceRequest {
+  base_fingerprint: string;
+  scene_id: string;
+  take: number;
+  // Whether the take may be used although the scene's words have changed since.
+  accept_other_words: boolean;
+}
+
+export interface TakeClearRequest {
+  base_fingerprint: string;
+  scene_id: string;
+}
+
 // ── Replies ──────────────────────────────────────────────────────────────────
 
 // 'conflict': plan.json is not the plan the page was loaded with. 'busy': other work is running.
@@ -213,6 +257,7 @@ export interface Refusal {
 
 export type ViewReply = { ok: true; view: ScriptView; notes: string[] } | Refusal;
 
+export type TakeSavedReply = { ok: true; take: number; view: ScriptView; notes: string[] } | Refusal;
 export type PlayerReply = { ok: true; video: PlayerVideo } | Refusal;
 
 export type VoicePreviewReply =
