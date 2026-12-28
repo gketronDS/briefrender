@@ -42,6 +42,26 @@
       </div>
     </section>
 
+    <section id="words" aria-labelledby="words-heading" hidden>
+      <div class="card">
+        <h2 id="words-heading">The spoken words</h2>
+        <p id="words-state"></p>
+        <div class="actions"><button id="ask-words-price" type="button" class="button"></button></div>
+        <div id="words-offer" class="offer" hidden>
+          <p id="words-at-most" class="at-most"></p>
+          <p id="words-expected" class="quiet"></p>
+          <p id="words-sent"></p>
+          <p id="words-tracking" hidden></p>
+          <p id="words-no-paid" class="problem" hidden></p>
+          <div id="words-question" class="ask" role="group" hidden></div>
+          <div id="words-actions" class="actions">
+            <button id="approve-words" type="button" class="button primary"></button>
+            <button id="not-now" type="button" class="button">Not now</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <section id="question" hidden>
       <p id="source-problem" class="problem" hidden></p>
       <p id="story-problem" class="problem" hidden></p>

@@ -9,6 +9,7 @@ import { makeLink, showSteps } from './making-list.ts';
 import { approve, askPrice, changeStory, keepSlides, projectAddress, propose, readPage, stopRun } from './story-calls.ts';
 import { focusOn, hasTypedText, keepingFocus, showPoints, takeAllTexts, takeTextOfRemoved } from './story-points.ts';
 import { askFirst, fillQuestion, forgetQuestion, setUpQuestion, showPrice, showQuestion, stopAsking } from './story-question.ts';
+import { forgetWordsPrice, setUpSpokenWords, showSpokenWords } from './story-spoken.ts';
 import { endedLine, headingFor, partsToShow, pointCount, runningWords } from './story-words.ts';
 import type { PartName } from './story-words.ts';
 
@@ -16,6 +17,7 @@ const POLL_EVERY_MS = 500;
 
 const parts: Record<PartName, HTMLElement> = {
   making: findElement('making', HTMLElement),
+  words: findElement('words', HTMLElement),
   question: findElement('question', HTMLElement),
   price: findElement('price', HTMLElement),
   running: findElement('running', HTMLElement),
@@ -116,6 +118,7 @@ function show(): void {
   showNames(shownPage);
   showMaking(shownPage);
   showRunning(run);
+  showSpokenWords(shownPage);
   keepingFocus(() => {
     if (files !== null) {
       showQuestion(files);
@@ -150,6 +153,10 @@ function isWorking(): boolean {
   return page?.run.state === 'running' || page?.making.state === 'running';
 }
 
+function isStoryRun(run: StoryPage['run']): boolean {
+  return run.state === 'none' || run.what === 'story';
+}
+
 // Gives the refusal, if there is one.
 async function refresh(): Promise<StoryRefusalReply | null> {
   const wasRunning = page?.run.state === 'running';
@@ -162,7 +169,8 @@ async function refresh(): Promise<StoryRefusalReply | null> {
     say(notice, 'The app was started again, so this page cannot say how the last run ended. If it was a paid one, the terminal says what it may have cost, and your Anthropic account shows it.');
   }
   const isChanged = JSON.stringify(reply) !== JSON.stringify(page);
-  const isOtherStory = page !== null && page.turn !== reply.turn;
+  // Also a new text for the spoken words goes up by one; the story is then the same.
+  const isOtherStory = page !== null && page.turn !== reply.turn && isStoryRun(reply.run);
   page = reply;
   const story = reply.files?.story ?? null;
   const keptTexts = story === null ? [] : takeTextOfRemoved(story);
@@ -170,7 +178,7 @@ async function refresh(): Promise<StoryRefusalReply | null> {
   if (lostTexts.length > 0) {
     say(notice, `What you were rewording is not in the story any more. Your text was: ${lostTexts.map((text) => `“${text}”`).join(', ')}`);
   }
-  if (wasRunning && reply.run.state === 'ended' && reply.run.result === 'proposed') {
+  if (wasRunning && reply.run.state === 'ended' && reply.run.result === 'written' && reply.run.what === 'story') {
     // The story says from now on for whom it is.
     forgetQuestion();
   }
@@ -178,6 +186,7 @@ async function refresh(): Promise<StoryRefusalReply | null> {
     // Whoever started it: what this tab was about to do no longer fits.
     priced = null;
     wantsNewStory = false;
+    forgetWordsPrice();
   }
   if (isChanged) {
     show();
@@ -338,6 +347,7 @@ function onPress(id: string, work: () => Promise<void>): void {
 }
 
 function setUpControls(): void {
+  setUpSpokenWords({ alone, show, refresh, showAfterRefusal, say: (sentence) => say(notice, sentence) });
   setUpQuestion((question) => void alone(() => showNewPrice(question)));
   onPress('approve-price', () => startProposal(priced?.price.digest ?? null, false));
   onPress('try-free', () => startProposal(null, false));
