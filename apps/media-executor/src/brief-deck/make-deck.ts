@@ -115,8 +115,8 @@ export function elementOf(placed: PlacedElement, slideNumber: number, index: num
 }
 
 // The slide is drawn once here, for its refusals only, so a brief that cannot be drawn never
-// becomes a deck.
-function drawingIssues(elements: VisualElement[], slideNumber: number, brand: DeckBrand): DeckIssue[] {
+// becomes a deck. The `update` command asks the same of a slide it has changed.
+export function drawingIssues(elements: VisualElement[], slideNumber: number, brand: DeckBrand): DeckIssue[] {
   const result = drawUnit(elements, brand);
   if (result.status === 'drawn') {
     return [];
