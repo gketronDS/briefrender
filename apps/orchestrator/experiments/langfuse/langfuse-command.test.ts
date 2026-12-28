@@ -94,6 +94,8 @@ test('an attempt gets a score per decided mark, its shares with their counts, an
     'rehearsal / code / claim_words / csv_default': 0,
     'rehearsal / summary / code / decided': 2,
     'rehearsal / summary / code / not_decided': 0,
+    'rehearsal / summary / code / critical_decided': 1,
+    'rehearsal / summary / code / critical_not_decided': 0,
     'rehearsal / summary / code / critical_failures': 1,
     'rehearsal / summary / code / share_met': 0.5,
     'rehearsal / cost / model_estimated_usd': 0.01,
@@ -104,7 +106,7 @@ test('an attempt gets a score per decided mark, its shares with their counts, an
   assert.equal(mark?.dataType, 'BOOLEAN');
   assert.equal(mark?.environment, 'stand-in');
   assert.deepEqual(mark?.metadata, {
-    run_id: record.run_id, experiment_id: record.experiment_id, variant: 'candidate', kind: 'rehearsal', commit: 'b'.repeat(40), case_id: 'case-1', case_version: 1, attempt: 1,
+    run_id: record.run_id, experiment_id: record.experiment_id, variant: 'candidate', kind: 'rehearsal', commit: 'b'.repeat(40), case_id: 'case-1', case_version: 1, case_approved: true, attempt: 1,
     evaluator: 'claim_words', evaluator_version: '1', evaluator_kind: 'code',
     claim_id: 'csv_default', dimension: 'factual_accuracy', capability: 'conflict_resolution', critical: true, is_opinion: false,
   });
@@ -141,6 +143,61 @@ test('an opinion is a score of its own, and an undecided mark without one is onl
   assert.equal(values['rehearsal / summary / ai_judge / not_decided'], 2);
   assert.ok(!Object.keys(values).some((name) => name.endsWith('share_met')));
   assert.match(stdout, /1 mark is undecided and has no opinion/);
+});
+
+// The scores of the first attempt whose name ends with this, by name.
+function detailsOf(server: FakeLangfuse, nameEnd: string): Record<string, unknown> {
+  const found = [...server.scores.values()].find((score) => score.traceId === FIRST_TRACE && score.name.endsWith(nameEnd));
+  return (found?.metadata ?? assert.fail(`no score ends with ${nameEnd}`)) as Record<string, unknown>;
+}
+
+test('critical failures are left out when no critical claim was decided, and otherwise say what they rest on', async (t) => {
+  const server = await startServer(t);
+  // csv_default is the critical claim of each case. The evaluator decides it in one case only.
+  const record = smallRun((run) => changeMarks(run, 'case-1', [1], 'csv_default', { outcome: 'undecided', evaluator: null }));
+  const folder = await savedRun(t, record);
+  await addReview(folder, [personMark()]);
+  await sendTo(server, folder);
+  const undecided = valuesOf(server, FIRST_TRACE);
+  for (const who of ['code', 'person / owner']) {
+    assert.equal(undecided[`rehearsal / summary / ${who} / critical_failures`], undefined, who);
+    assert.equal(undecided[`rehearsal / summary / ${who} / critical_decided`], 0, who);
+    assert.equal(undecided[`rehearsal / summary / ${who} / critical_not_decided`], 1, who);
+  }
+  const ofCase2 = [...server.scores.values()].find((score) => score.traceId === '3'.repeat(32) && score.name.endsWith('/ critical_failures'));
+  assert.equal(ofCase2?.value, 0);
+  const { critical_decided, critical_not_decided } = ofCase2?.metadata as Record<string, unknown>;
+  assert.deepEqual({ critical_decided, critical_not_decided }, { critical_decided: 1, critical_not_decided: 0 });
+});
+
+test("a person's scores say whether the review was blind, and seeing once is remembered", async (t) => {
+  const server = await startServer(t);
+  const folder = await savedRun(t, smallRun());
+  await addReview(folder, [personMark(), personMark({ claim_id: 'csv_default' })], {}, 'a.json');
+  await sendTo(server, folder);
+  assert.equal(detailsOf(server, 'person / owner / json_default').was_blind, true);
+  assert.equal(detailsOf(server, 'person / owner / share_met').was_blind, true);
+  assert.ok(!('was_blind' in detailsOf(server, 'claim_words / json_default')));
+
+  await addReview(folder, [personMark()], { was_blind: false, reviewed_at: '2026-12-28T10:00:00Z' }, 'b.json');
+  await addReview(folder, [personMark()], { reviewed_at: '2026-12-28T11:00:00Z' }, 'c.json');
+  await sendTo(server, folder);
+  assert.equal(detailsOf(server, 'person / owner / json_default').was_blind, false);
+  assert.equal(detailsOf(server, 'person / owner / csv_default').was_blind, true);
+  // A share is blind only when every mark in it is.
+  assert.equal(detailsOf(server, 'person / owner / share_met').was_blind, false);
+});
+
+test('every score says whether a person approved what the case expects', async (t) => {
+  const server = await startServer(t);
+  await sendTo(server, await savedRun(t, smallRun((run) => (run.exam.cases[0]!.approved = false))));
+  const seen = new Set(
+    [...server.scores.values()].map(({ metadata }) => {
+      const { case_id, case_approved } = metadata as Record<string, unknown>;
+      return `${case_id} ${case_approved}`;
+    }),
+  );
+  assert.deepEqual([...seen].sort(), ['case-1 false', 'case-2 true']);
 });
 
 test('what people think stands beside the automatic mark, each reviewer apart', async (t) => {
@@ -251,8 +308,8 @@ test('many scores go in batches of at most 100', async (t) => {
   record.attempts.forEach((item, index) => (item.trace_id = index.toString(16).padStart(32, '0')));
   await sendTo(server, await savedRun(t, record));
   const sizes = server.received.filter(({ path }) => path === '/api/public/scores').map(({ body }) => (body as unknown[]).length);
-  assert.deepEqual(sizes, [100, 100, 40]);
-  assert.equal(server.scores.size, 240);
+  assert.deepEqual(sizes, [100, 100, 88]);
+  assert.equal(server.scores.size, 288);
 });
 
 test('a sending that takes long says how far it is', async (t) => {
@@ -261,7 +318,7 @@ test('a sending that takes long says how far it is', async (t) => {
   let time = 0;
   t.mock.method(performance, 'now', () => (time += 3_000));
   const { stdout } = await sendTo(server, folder);
-  assert.match(stdout, /Still sending: 40 scores so far\./);
+  assert.match(stdout, /Still sending: 48 scores so far\./);
 });
 
 const failures: [name: string, answer: FakeAnswer, expected: RegExp][] = [
@@ -269,8 +326,8 @@ const failures: [name: string, answer: FakeAnswer, expected: RegExp][] = [
   ['the server is too old for a list of scores', { status: 400, body: SECRET_KEY }, /answered with HTTP 400\. 0 scores/],
   ['the server redirects', { status: 307, headers: { location: 'http://127.0.0.1:1/' } }, /HTTP 307/],
   ['another program answers', { status: 200, body: '{}' }, /not the answer of a Langfuse server/],
-  ['some scores are rejected', { status: 207, body: `{"accepted":38,"rejected":2,"errors":[{"message":"${SECRET_KEY}"}]}` }, /did not take 2 scores\. 38 scores arrived/],
-  ['the counts are impossible', { status: 207, body: '{"accepted":41,"rejected":-1,"errors":[]}' }, /not the answer of a Langfuse server/],
+  ['some scores are rejected', { status: 207, body: `{"accepted":46,"rejected":2,"errors":[{"message":"${SECRET_KEY}"}]}` }, /did not take 2 scores\. 46 scores arrived/],
+  ['the counts are impossible', { status: 207, body: '{"accepted":49,"rejected":-1,"errors":[]}' }, /not the answer of a Langfuse server/],
 ];
 
 for (const [name, answer, expected] of failures) {

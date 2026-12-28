@@ -6,7 +6,7 @@
 import type { CreateScoreRequest } from '@langfuse/core';
 import type { Ask } from '../run-record.ts';
 import { attemptKey, stableId } from './run-results.ts';
-import type { Outcome, RunCase, RunResults, TracedAttempt } from './run-results.ts';
+import type { Outcome, PersonMark, RunCase, RunResults, TracedAttempt } from './run-results.ts';
 
 type EvaluatorKind = RunResults['record']['exam']['evaluators'][number]['kind'];
 
@@ -47,7 +47,7 @@ function score({ results, runCase, attempt }: Subject, dataType: 'BOOLEAN' | 'NU
     // Langfuse replaces a score only when id, name and day are the same. So this is the day of the
     // run also for a review that was written later.
     timestamp: finished_at,
-    metadata: { run_id, experiment_id, variant, kind, commit: version_tested.commit, case_id: attempt.case_id, case_version: runCase.version, attempt: attempt.attempt, ...details },
+    metadata: { run_id, experiment_id, variant, kind, commit: version_tested.commit, case_id: attempt.case_id, case_version: runCase.version, case_approved: runCase.approved, attempt: attempt.attempt, ...details },
   };
 }
 
@@ -56,19 +56,23 @@ function markScore(subject: Subject, source: string[], ask: Ask, outcome: Outcom
   return score(subject, 'BOOLEAN', [...source, id], outcome === 'met' ? 1 : 0, { ...details, claim_id: id, dimension, capability, critical });
 }
 
-// A share says little without how much of the work it covers, so the counts are always beside it.
-function summaryScores(subject: Subject, source: string[], outcomes: Outcomes): CreateScoreRequest[] {
+// A share or a number of failures says little without how much was decided, so the counts are always
+// beside it. Without any decision it is left out: no failures would look like a safe version.
+function summaryScores(subject: Subject, source: string[], outcomes: Outcomes, details: Record<string, unknown> = {}): CreateScoreRequest[] {
   const { asks } = subject.runCase;
   const decided = asks.filter((ask) => outcomes.has(ask.id));
   const met = decided.filter((ask) => outcomes.get(ask.id) === 'met');
-  const criticalFailures = decided.filter((ask) => ask.critical && outcomes.get(ask.id) === 'not_met');
+  const critical = asks.filter((ask) => ask.critical);
+  const criticalDecided = decided.filter((ask) => ask.critical);
+  const criticalFailures = criticalDecided.filter((ask) => outcomes.get(ask.id) === 'not_met');
   const counts = { decided: decided.length, not_decided: asks.length - decided.length };
-  const numbers = {
-    ...counts,
-    critical_failures: criticalFailures.length,
-    ...(decided.length === 0 ? {} : { share_met: met.length / decided.length }),
-  };
-  return Object.entries(numbers).map(([name, value]) => score(subject, 'NUMERIC', ['summary', ...source, name], value, name === 'share_met' ? counts : {}));
+  const criticalCounts = { critical_decided: criticalDecided.length, critical_not_decided: critical.length - criticalDecided.length };
+  const summaryScore = (name: string, value: number, basis: Record<string, number> = {}) => score(subject, 'NUMERIC', ['summary', ...source, name], value, { ...details, ...basis });
+  return [
+    ...Object.entries({ ...counts, ...criticalCounts }).map(([name, value]) => summaryScore(name, value)),
+    ...(criticalDecided.length === 0 ? [] : [summaryScore('critical_failures', criticalFailures.length, criticalCounts)]),
+    ...(decided.length === 0 ? [] : [summaryScore('share_met', met.length / decided.length, counts)]),
+  ];
 }
 
 function automaticScores(subject: Subject): CreateScoreRequest[] {
@@ -91,14 +95,16 @@ function automaticScores(subject: Subject): CreateScoreRequest[] {
 }
 
 function personScores(subject: Subject): CreateScoreRequest[] {
-  const people = subject.results.peopleByAttempt.get(attemptKey(subject.attempt)) ?? new Map<string, Outcomes>();
-  return [...people].flatMap(([reviewer, outcomes]) => {
+  const people = subject.results.peopleByAttempt.get(attemptKey(subject.attempt)) ?? new Map<string, Map<string, PersonMark>>();
+  return [...people].flatMap(([reviewer, personMarks]) => {
     const name = reviewerName(reviewer);
     const marks = subject.runCase.asks.flatMap((ask) => {
-      const outcome = outcomes.get(ask.id);
-      return outcome === undefined ? [] : [markScore(subject, ['person', name], ask, outcome, { evaluator: name, evaluator_kind: 'person', is_opinion: false })];
+      const mark = personMarks.get(ask.id);
+      return mark === undefined ? [] : [markScore(subject, ['person', name], ask, mark.outcome, { evaluator: name, evaluator_kind: 'person', is_opinion: false, was_blind: mark.wasBlind })];
     });
-    return [...marks, ...summaryScores(subject, ['person', name], outcomes)];
+    const outcomes = new Map([...personMarks].map(([claimId, mark]) => [claimId, mark.outcome]));
+    const wasAllBlind = [...personMarks.values()].every((mark) => mark.wasBlind);
+    return [...marks, ...summaryScores(subject, ['person', name], outcomes, { was_blind: wasAllBlind })];
   });
 }
 

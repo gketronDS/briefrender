@@ -5,10 +5,17 @@ import type { Attempt, RunRecord } from '../run-record.ts';
 
 export type Outcome = PersonReview['marks'][number]['outcome'];
 
+export interface PersonMark {
+  outcome: Outcome;
+  // False as soon as this reviewer marked the claim once while seeing the version or the other
+  // marks: a later blind review cannot undo that.
+  wasBlind: boolean;
+}
+
 export interface RunResults {
   record: RunRecord;
   // What people decided: by attempt (see attemptKey), then by reviewer, then by claim.
-  peopleByAttempt: Map<string, Map<string, Map<string, Outcome>>>;
+  peopleByAttempt: Map<string, Map<string, Map<string, PersonMark>>>;
 }
 
 export type RunCase = RunRecord['exam']['cases'][number];
@@ -28,11 +35,12 @@ export function runResults(record: RunRecord, reviews: readonly PersonReview[]):
   const peopleByAttempt: RunResults['peopleByAttempt'] = new Map();
   // The oldest first, so that what a reviewer said last about a claim is what stays.
   const inOrder = reviews.toSorted((first, second) => Date.parse(first.reviewed_at) - Date.parse(second.reviewed_at));
-  for (const { reviewer, marks } of inOrder) {
+  for (const { reviewer, was_blind, marks } of inOrder) {
     for (const mark of marks) {
-      const byReviewer = peopleByAttempt.get(attemptKey(mark)) ?? new Map<string, Map<string, Outcome>>();
-      const byClaim = byReviewer.get(reviewer) ?? new Map<string, Outcome>();
-      byClaim.set(mark.claim_id, mark.outcome);
+      const byReviewer = peopleByAttempt.get(attemptKey(mark)) ?? new Map<string, Map<string, PersonMark>>();
+      const byClaim = byReviewer.get(reviewer) ?? new Map<string, PersonMark>();
+      const wasBlindBefore = byClaim.get(mark.claim_id)?.wasBlind ?? true;
+      byClaim.set(mark.claim_id, { outcome: mark.outcome, wasBlind: wasBlindBefore && was_blind });
       byReviewer.set(reviewer, byClaim);
       peopleByAttempt.set(attemptKey(mark), byReviewer);
     }
