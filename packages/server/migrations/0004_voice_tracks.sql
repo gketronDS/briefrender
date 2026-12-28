@@ -1,3 +1,9 @@
+-- First of all, wait for the saves that are under way, and let new ones wait. The keys below lock
+-- several tables, one after another. A save that had written to one of them would wait for the next,
+-- while this file waited for the first. Every save begins by locking its project, so this one lock
+-- keeps them all out. Opening and listing projects goes on.
+LOCK TABLE projects IN EXCLUSIVE MODE;
+
 -- One saved voice.json and the files it names. A track belongs to the project and not to one
 -- version: after an edit of one scene, the recordings of the others are still good.
 CREATE TABLE voice_tracks (
