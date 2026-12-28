@@ -9,6 +9,7 @@ import { AUDIO_ENCODER, REQUIRED_AUDIO_FILTERS } from './audio-steps.ts';
 import { escapeFilterPath } from './escape.ts';
 import { buildFfmpegInvocation, buildFilterGraph } from './filter-graph.ts';
 import { inputPictures, lowerManifest } from './lower.ts';
+import { REQUIRED_PRESENTER_FILTERS } from './presenter-steps.ts';
 import { DEFAULT_ENCODER_SETTINGS, OUTPUT_SIZES, REQUIRED_FILTERS } from './run-plan.ts';
 
 const SIZE = OUTPUT_SIZES['720p'];
@@ -110,6 +111,8 @@ test('the README names every encoder and filter that FFmpeg must have', async ()
   const forSound = /A video with sound also needs the (`\w+`) encoder and the filters (.*?)\. /.exec(readme);
   assert.deepEqual(namesInBackticks(forSound?.[1]), [AUDIO_ENCODER]);
   assert.deepEqual(namesInBackticks(forSound?.[2]), [...REQUIRED_AUDIO_FILTERS].sort());
+  const forFaces = /A video that shows the speaker's face also needs the filter (.*?)\. /.exec(readme);
+  assert.deepEqual(namesInBackticks(forFaces?.[1]), [...REQUIRED_PRESENTER_FILTERS].sort());
 });
 
 test('frameAt hands out the drawing in place of the picture', () => {

@@ -129,8 +129,18 @@ function oldVoiceNotes(voiceEntries: VoiceEntry[], before: VideoPlan, after: Vid
   return isStale ? ['The audio in voice.json was not made with the new voice_id; run voice again.'] : [];
 }
 
+// The `files` driver uses the person's own recordings. For those `voice` is the wrong advice: with
+// `say` or `silence` it would take every one of them out of the video. A recording made in the script
+// editor is used at once; a file that a person put in voice/ has no take, and `voice` must read it again.
+function oldWordsAdvice(entry: VoiceEntry): string {
+  return entry.driver === 'files'
+    ? 'your recording speaks the earlier words; record it again (for a file that you put in voice/ yourself, then run voice --driver files), ' +
+      'or use its take again in the script editor if it still fits.'
+    : 'the audio in voice.json speaks the earlier words; run voice again.';
+}
+
 function oldWordsNotes(voiceEntries: VoiceEntry[], edited: EditedPlan): string[] {
-  const spokenHashes = new Map(voiceEntries.map((entry) => [entry.scene_id, entry.narration_sha256]));
+  const entries = new Map(voiceEntries.map((entry) => [entry.scene_id, entry]));
   const editedTextIds = new Set(edited.sceneChanges.filter((change) => change.textChanged).map((change) => change.sceneId));
 
   const notes: string[] = [];
@@ -138,10 +148,10 @@ function oldWordsNotes(voiceEntries: VoiceEntry[], edited: EditedPlan): string[]
     if (scene.narration.audio !== null) {
       notes.push(`Scene ${quoted(scene.id)}: narration.audio in plan.json speaks the earlier words; record it again.`);
     }
-    const spokenHash = spokenHashes.get(scene.id);
+    const entry = entries.get(scene.id);
     const narrationHash = createHash('sha256').update(scene.narration.text).digest('hex');
-    if (spokenHash !== undefined && spokenHash !== narrationHash) {
-      notes.push(`Scene ${quoted(scene.id)}: the audio in voice.json speaks the earlier words; run voice again.`);
+    if (entry !== undefined && entry.narration_sha256 !== narrationHash) {
+      notes.push(`Scene ${quoted(scene.id)}: ${oldWordsAdvice(entry)}`);
     }
   }
   return notes;

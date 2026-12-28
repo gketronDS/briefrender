@@ -171,6 +171,17 @@ export function captionsNotByWord(sceneId: string, reason: string): string {
   return `Note: scene ${quoted(sceneId)}: its captions are timed by word count, because the word times of its audio cannot be used (${reason}).`;
 }
 
+// Not a refusal either: without the sound recorded with the face, the lips would not match. The scene has
+// other audio, or none that can be used, or the video is made without a voice.
+export function presenterLeftOut(sceneId: string): string {
+  return `Note: scene ${quoted(sceneId)}: it is shown without the speaker's face, because the video does not use the sound recorded with the camera.`;
+}
+
+// Nor this: presenter.json can be older than the plan, as when a video is made again from a shorter story.
+export function goneSceneFaceLeftOut(sceneId: string): string {
+  return `Note: scene ${quoted(sceneId)} is no longer in the plan, so its face is left out.`;
+}
+
 export function watermarkTooLong(): RenderIssue {
   return { code: 'watermark_too_long', sceneId: null, message: 'The watermark text is too wide for the corner; use at most about 40 characters.' };
 }

@@ -14,9 +14,15 @@ export interface SceneWindow<Media> {
 }
 
 // `load` rejects with an Error whose message can be shown. `onSettled` is called when a scene that
-// is still held has loaded or failed. `earlier` is what the scene had before a reload.
+// is still held has loaded or failed. `earlier` is what the scene had before a reload. `signal` ends
+// when the scene is dropped, loaded again or has failed, so whatever it holds open can be closed then.
 export function makeSceneWindow<Media>(load: (sceneIndex: number, signal: AbortSignal, earlier: Media | null) => Promise<Media>, onSettled: () => void): SceneWindow<Media> {
   const held = new Map<number, { scene: HeldScene<Media>; loading: AbortController }>();
+
+  function drop(sceneIndex: number): void {
+    held.get(sceneIndex)?.loading.abort();
+    held.delete(sceneIndex);
+  }
 
   function start(sceneIndex: number, earlier: Media | null): void {
     const entry = { scene: { state: 'loading' } as HeldScene<Media>, loading: new AbortController() };
@@ -27,6 +33,9 @@ export function makeSceneWindow<Media>(load: (sceneIndex: number, signal: AbortS
         return;
       }
       entry.scene = scene;
+      if (scene.state === 'failed') {
+        entry.loading.abort();
+      }
       onSettled();
     }
     load(sceneIndex, entry.loading.signal, earlier).then(
@@ -37,12 +46,7 @@ export function makeSceneWindow<Media>(load: (sceneIndex: number, signal: AbortS
 
   return {
     keep: (sceneIndexes) => {
-      for (const [sceneIndex, entry] of held) {
-        if (!sceneIndexes.includes(sceneIndex)) {
-          held.delete(sceneIndex);
-          entry.loading.abort();
-        }
-      }
+      [...held.keys()].filter((sceneIndex) => !sceneIndexes.includes(sceneIndex)).forEach(drop);
       sceneIndexes.filter((sceneIndex) => !held.has(sceneIndex)).forEach((sceneIndex) => start(sceneIndex, null));
     },
     at: (sceneIndex) => held.get(sceneIndex)?.scene ?? { state: 'loading' },
@@ -56,7 +60,8 @@ export function makeSceneWindow<Media>(load: (sceneIndex: number, signal: AbortS
     reload: (lacksSomething) => {
       for (const [sceneIndex, { scene }] of held) {
         if (scene.state === 'ready' && lacksSomething(scene.media)) {
-          // Takes the place of the old entry, also in this loop: it is then loading, so it is not met twice.
+          drop(sceneIndex);
+          // Met again in this loop, but it is loading then.
           start(sceneIndex, scene.media);
         }
       }
