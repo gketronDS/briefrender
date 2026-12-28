@@ -19,8 +19,18 @@ test('the setting is there only when a take has a face', () => {
 test('a choice that is not saved yet stays, unless the saved one has changed', () => {
   const saved = { corner: 'bottom_right', size: 'medium' } as const;
   const chosen = { corner: 'top_left', size: 'medium' } as const;
-  assert.deepEqual(choiceAfterUpdate(null, null, saved), saved);
-  assert.deepEqual(choiceAfterUpdate(chosen, saved, { ...saved }), chosen);
+  assert.deepEqual(choiceAfterUpdate(null, null, null, saved), saved);
+  assert.deepEqual(choiceAfterUpdate(chosen, saved, null, { ...saved }), chosen);
   const savedElsewhere = { corner: 'top_right', size: 'large' } as const;
-  assert.deepEqual(choiceAfterUpdate(chosen, saved, savedElsewhere), savedElsewhere);
+  assert.deepEqual(choiceAfterUpdate(chosen, saved, null, savedElsewhere), savedElsewhere);
+});
+
+test('a choice made while an earlier one is being saved stays', () => {
+  const before = { corner: 'bottom_right', size: 'medium' } as const;
+  const sent = { corner: 'top_left', size: 'medium' } as const;
+  const chosenMeanwhile = { corner: 'bottom_left', size: 'medium' } as const;
+  assert.deepEqual(choiceAfterUpdate(chosenMeanwhile, before, sent, { ...sent }), chosenMeanwhile);
+  // Something else was saved, and not what this page has sent.
+  const savedElsewhere = { corner: 'top_right', size: 'large' } as const;
+  assert.deepEqual(choiceAfterUpdate(chosenMeanwhile, before, sent, savedElsewhere), savedElsewhere);
 });

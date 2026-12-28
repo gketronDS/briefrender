@@ -2,7 +2,7 @@
 // main.ts saves.
 import type { ScriptView } from '../../script-types.ts';
 import { findElement, makeElement } from '../make-element.ts';
-import { choiceAfterUpdate, CORNER_NAMES, hasFaceTake, SIZE_NAMES } from './face-look.ts';
+import { choiceAfterUpdate, CORNER_NAMES, hasFaceTake, isSameLook, SIZE_NAMES } from './face-look.ts';
 import type { FaceLook } from './face-look.ts';
 
 export interface FaceSetting {
@@ -46,12 +46,20 @@ export function makeFaceSetting(onSave: (look: FaceLook) => void): FaceSetting {
 
   const chosen = (): FaceLook => ({ corner: corner.chosen(), size: size.chosen() });
   let savedLook: FaceLook | null = null;
-  saveButton.addEventListener('click', () => onSave(chosen()));
+  // Set from the press on the button until the page is shown with it.
+  let sentLook: FaceLook | null = null;
+  saveButton.addEventListener('click', () => {
+    sentLook = chosen();
+    onSave(sentLook);
+  });
 
   return {
     update: ({ presenter, scenes }) => {
-      const look = choiceAfterUpdate(savedLook === null ? null : chosen(), savedLook, presenter);
+      const look = choiceAfterUpdate(savedLook === null ? null : chosen(), savedLook, sentLook, presenter);
       savedLook = { corner: presenter.corner, size: presenter.size };
+      if (isSameLook(savedLook, sentLook)) {
+        sentLook = null;
+      }
       corner.list.value = look.corner;
       size.list.value = look.size;
       problem.textContent = presenter.problem ?? '';

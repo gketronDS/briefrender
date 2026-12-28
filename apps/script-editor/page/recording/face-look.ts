@@ -16,9 +16,14 @@ export function hasFaceTake(scenes: { takes: Pick<TakeView, 'video'>[] }[]): boo
   return scenes.some(({ takes }) => takes.some((take) => take.video !== null));
 }
 
+export function isSameLook(one: FaceLook | null, other: FaceLook | null): boolean {
+  return one?.corner === other?.corner && one?.size === other?.size;
+}
+
 // The page is shown anew after every save, also of something else. `chosen` and `savedBefore` are null
-// the first time.
-export function choiceAfterUpdate(chosen: FaceLook | null, savedBefore: FaceLook | null, savedNow: FaceLook): FaceLook {
-  const isSavedAsBefore = savedBefore?.corner === savedNow.corner && savedBefore.size === savedNow.size;
-  return chosen !== null && isSavedAsBefore ? chosen : { corner: savedNow.corner, size: savedNow.size };
+// the first time. `sent` is what this page has sent to be saved, if anything: the person may have
+// chosen something else since.
+export function choiceAfterUpdate(chosen: FaceLook | null, savedBefore: FaceLook | null, sent: FaceLook | null, savedNow: FaceLook): FaceLook {
+  const isKnownHere = isSameLook(savedNow, savedBefore) || isSameLook(savedNow, sent);
+  return chosen !== null && isKnownHere ? chosen : { corner: savedNow.corner, size: savedNow.size };
 }
