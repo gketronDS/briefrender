@@ -5,12 +5,16 @@ import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { after, afterEach, before, beforeEach, test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
+import type { Database } from '../../../packages/server/src/db/database.ts';
+import { claimNextJob } from '../../../packages/server/src/jobs/claim-job.ts';
 import type { JobState, JobView } from '../../../packages/server/src/jobs/job-types.ts';
 import { readLatestJob } from '../../../packages/server/src/jobs/read-job.ts';
 import { LOCAL_PRINCIPAL } from '../../../packages/server/src/ports.ts';
 import { createProject } from '../../../packages/server/src/projects/create-project.ts';
 import { openProject } from '../../../packages/server/src/projects/open-project.ts';
 import { prepareVersion } from '../../../packages/server/src/projects/prepare-version.ts';
+import { saveVersion } from '../../../packages/server/src/projects/save-version.ts';
+import { letLeaseRunOut } from '../../../packages/server/src/testing/sample-jobs.ts';
 import { createSampleProject } from '../../../packages/server/src/testing/sample-project.ts';
 import type { SampleProject } from '../../../packages/server/src/testing/sample-project.ts';
 import { createTestDatabase } from '../../../packages/server/src/testing/test-database.ts';
@@ -19,8 +23,10 @@ import { readInputDeck, readReferenceRun } from '../../orchestrator/director/tes
 import type { ReferenceRun } from '../../orchestrator/director/testing/reference-runs.ts';
 import { createFakeAnthropicFetch } from '../../orchestrator/gateway/testing/fake-anthropic.ts';
 import type { FakeAnswer } from '../../orchestrator/gateway/testing/fake-anthropic.ts';
+import { PRACTICE_PLAN_JOB } from '../../orchestrator/jobs/practice-plan-job.ts';
 import { runJobCommand } from '../src/job-command.ts';
 import type { InterruptSignal } from '../src/plan-command.ts';
+import { losingAnswers } from '../src/testing/project-jobs.ts';
 
 const ANY_ID = /[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/g;
 const POLL_MS = 10;
@@ -73,20 +79,26 @@ interface Running {
   ended: Promise<{ exitCode: number; stdout: string; stderr: string }>;
 }
 
+interface BeginOptions {
+  withKey?: boolean;
+  env?: Record<string, string>;
+  wrapDatabase?: (database: Database) => Database;
+}
+
 // Starts `job <argv>`. The id of the project is replaced by a word in what it prints.
-function begin(argv: string[], { withKey = false } = {}): Running {
+function begin(argv: string[], { withKey = false, env = {}, wrapDatabase }: BeginOptions = {}): Running {
   let stdout = '';
   let stderr = '';
   let listener: ((signal: InterruptSignal) => void) | null = null;
   const io = { stdout: { write: (text: string) => (stdout += text) }, stderr: { write: (text: string) => (stderr += text) } };
   const settings = { BRIEFRENDER_DATABASE_URL: testDatabase.url, BRIEFRENDER_OBJECTS_FOLDER: join(sample.folder, 'store') };
   const environment = {
-    env: withKey ? { ...settings, ANTHROPIC_API_KEY: 'test-key-not-real' } : settings,
+    env: { ...settings, ...(withKey ? { ANTHROPIC_API_KEY: 'test-key-not-real' } : {}), ...env },
     fetch: service.fetch,
     onInterrupt: (heard: (signal: InterruptSignal) => void) => { listener = heard; return () => { listener = null; }; },
   };
   const readable = (text: string) => text.replaceAll(projectId, 'PROJECT').replaceAll(ANY_ID, 'ID');
-  const ended = runJobCommand(argv, io, environment, { pollMs: POLL_MS }).then((exitCode) => ({ exitCode, stdout: readable(stdout), stderr: readable(stderr) }));
+  const ended = runJobCommand(argv, io, environment, { pollMs: POLL_MS, wrapDatabase }).then((exitCode) => ({ exitCode, stdout: readable(stdout), stderr: readable(stderr) }));
   const command: Running = { interrupt: () => listener?.('SIGINT'), output: () => stdout, ended: ended.finally(() => running.delete(command)) };
   running.add(command);
   return command;
@@ -135,11 +147,12 @@ test('a practice run is started, followed and saved without a key, a price or a 
   });
   const following = begin(['follow', projectId]);
   const printed = await workUntil('succeeded', { withKey: false });
-  assert.match(printed, /^Waiting for jobs\. Press Ctrl-C to stop\.\nThis worker does free practice runs only\. ANTHROPIC_API_KEY is not set\./);
-  assert.match(printed, /Job ID \(practice-plan\), attempt 1: started\.\nJob ID: succeeded\.\nStopping\. .*\nStopped\. /);
+  assert.match(printed, /^This worker does free practice runs only\. ANTHROPIC_API_KEY is not set\..*\nWaiting for jobs\. Press Ctrl-C to stop\.\n/);
+  assert.match(printed, /Job ID \(practice-plan\), attempt 1: started\.\nJob ID: succeeded\.\nStopping\. .*\nStopped\.\n$/);
   const { exitCode, stdout } = await following.ended;
   assert.equal(exitCode, 0);
-  assert.match(stdout, /The plan is saved as version 2\. To open it: npm run cli -- project open PROJECT --out <new folder>\n$/);
+  assert.equal(stdout, ['Done: Read the charts and tables', 'Done: Choose the story', 'Done: Write the narration', 'Done: Put the plan together',
+    'The plan is saved as version 2. To open it: npm run cli -- project open PROJECT --version 2 --out <new folder>', ''].join('\n'));
   const opened = await openProject(sample.services, LOCAL_PRINCIPAL, { projectId });
   assert.ok(opened.status === 'opened' && opened.project.planText !== null);
   assert.match(opened.project.planText, /Written by the free stand-in, not by a model\./);
@@ -165,7 +178,7 @@ test('a paid plan starts only with the code of its price, and a code is good for
   assert.equal(await priceCode(), code);
   assert.equal((await run(['plan', projectId, '--confirm-cost', code])).exitCode, 0);
   const again = await run(['plan', projectId, '--confirm-cost', code]);
-  assert.match(again.stderr, /^A plan is already being written for this project, so nothing was started\./);
+  assert.match(again.stderr, /^A plan is already on its way for this project, so nothing was started\./);
 
   await workUntil('succeeded');
   const { stdout } = await run(['status', projectId]);
@@ -189,7 +202,7 @@ test('a worker without a key leaves a paid plan in the queue', { timeout: 60_000
   worker.interrupt();
   await worker.ended;
   assert.equal((await latestJob()).state, 'queued');
-  assert.match((await run(['status', projectId])).stdout, /^Plan: waiting for a worker\.\nA worker has to be running\./);
+  assert.match((await run(['status', projectId])).stdout, /^Plan: waiting for a worker\.\nA worker that has ANTHROPIC_API_KEY set has to be running\./);
 });
 
 test('a refused request is sent again only with the code of what that can cost', { timeout: 60_000 }, async () => {
@@ -206,7 +219,7 @@ test('a refused request is sent again only with the code of what that can cost',
   assert.equal((await latestJob()).state, 'failed');
 
   const code = /--confirm-cost ([0-9a-f]{12})\n/.exec(asked.stderr)?.[1] ?? '';
-  assert.match((await run(['resume', projectId, '--confirm-cost', code])).stdout, /^It goes on from what was already answered\.\n/);
+  assert.match((await run(['resume', projectId, '--confirm-cost', code])).stdout, /^It goes on\.\n/);
   assert.match((await run(['resume', projectId, '--confirm-cost', code])).stdout, /^It is already going on\.\n/);
   await workUntil('succeeded');
   assert.equal(service.requests.length - sentBefore, reference.calls.filter(({ stage }) => stage !== 'annotate').length);
@@ -226,7 +239,7 @@ test('an answer that is missing after a crash is a question, and following it en
   await workUntil('needs_input');
   const { exitCode, stdout } = await run(['follow', projectId]);
   assert.equal(exitCode, 1);
-  assert.match(stdout, /An AI request was sent and its answer never arrived.*\nGoing on sends 1 request again, .*\nTo agree and go on: .* --confirm-cost [0-9a-f]{12}\nTo give up: npm run cli -- job stop PROJECT\n$/);
+  assert.match(stdout, /An AI request was sent and its answer never arrived.*\nGoing on sends 1 request again, .*\nTo agree and go on: .* --confirm-cost [0-9a-f]{12}\nTo give up, also what was already answered: npm run cli -- job stop PROJECT\n$/);
   assert.equal(service.requests.length, sentBefore);
   assert.equal((await run(['stop', projectId])).stdout, 'Stopped.\n');
 });
@@ -236,7 +249,7 @@ test('Ctrl-C ends the following and not the work', { timeout: 60_000 }, async ()
   const following = begin(['follow', projectId]);
   await sleep(POLL_MS * 20);
   following.interrupt();
-  assert.deepEqual(await following.ended, { exitCode: 130, stdout: 'The work goes on. To stop it: npm run cli -- job stop PROJECT\n', stderr: '' });
+  assert.deepEqual(await following.ended, { exitCode: 130, stdout: 'You no longer watch it, but it goes on. To stop it: npm run cli -- job stop PROJECT\n', stderr: '' });
   assert.equal((await latestJob()).state, 'queued');
 });
 
@@ -254,4 +267,51 @@ test('a project without work, and one that does not exist, are named', { timeout
     assert.deepEqual(await run(['status', id]), { exitCode: 1, stdout: '', stderr: 'There is no saved project with this id, or no work was ever started for it.\n' });
   }
   assert.equal((await run(['plan', 'no-id'])).exitCode, 1);
+});
+
+test('a new plan is refused while a failed one holds paid answers', { timeout: 60_000 }, async () => {
+  await run(['plan', projectId, '--confirm-cost', await priceCode()]);
+  refusedStage = 'outline';
+  await workUntil('failed');
+  for (const argv of [['plan', projectId], ['plan', projectId, '--stand-in']]) {
+    const { exitCode, stderr } = await run(argv);
+    assert.equal(exitCode, 1);
+    assert.match(stderr, /^An earlier plan is not finished, .*\nGoing on sends 1 request again.*\nTo agree and go on: .*\nTo give up, also what was already answered: .* job stop PROJECT\n$/);
+  }
+  await run(['stop', projectId]);
+  await priceCode();
+});
+
+test('a plan that a person has edited gets no price and no job', { timeout: 60_000 }, async () => {
+  const opened = await openProject(sample.services, LOCAL_PRINCIPAL, { projectId });
+  assert.ok(opened.status === 'opened');
+  const edited = prepareVersion({ deckJson: await readInputDeck('charts'), planJson: { ...(reference.video_plan as object), revision: 1 }, files: [] });
+  assert.ok(edited.status === 'ready');
+  await saveVersion(sample.services, LOCAL_PRINCIPAL, { projectId, expectedVersionId: opened.project.version.versionId, prepared: edited.prepared });
+  assert.deepEqual(await run(['plan', projectId]), {
+    exitCode: 1, stdout: '', stderr: 'This plan holds changes that a person made, and a new plan would replace them. Nothing was sent.\n',
+  });
+});
+
+test('a job whose worker has died asks for another one', { timeout: 60_000 }, async () => {
+  await run(['plan', projectId, '--stand-in']);
+  const job = await claimNextJob(testDatabase.database, [PRACTICE_PLAN_JOB], 60_000);
+  assert.ok(job !== null);
+  await letLeaseRunOut(testDatabase.database, job.jobId);
+  assert.match((await run(['status', projectId])).stdout, /^Plan \(free practice run\): begun, but its worker has gone silent\.\nA worker has to be running\./);
+  assert.match((await run(['stop', projectId])).stdout, /^Nothing new is sent\. Its worker has gone silent/);
+  assert.match((await run(['resume', projectId])).stderr, /^It is being stopped, so it cannot go on\.\n/);
+});
+
+test('when the answer to a start is lost, that is said', { timeout: 60_000 }, async () => {
+  const wrapDatabase = (database: Database) => losingAnswers({ ...sample.services, database }).database;
+  const { exitCode, stderr } = await begin(['plan', projectId, '--stand-in'], { wrapDatabase }).ended;
+  assert.equal(exitCode, 1);
+  assert.match(stderr, /\nIt is not known whether the work was started\. Look before you do anything else: npm run cli -- job status PROJECT\n$/);
+  assert.equal((await latestJob()).state, 'queued');
+});
+
+test('a worker does not start while decks would also go to LangSmith', async () => {
+  const { exitCode, stderr } = await begin(['work'], { env: { LANGSMITH_TRACING: 'true' } }).ended;
+  assert.deepEqual([exitCode, stderr], [1, 'LANGSMITH_TRACING is set, which would send the text of every deck to LangSmith. Unset it and start the worker again.\n']);
 });
