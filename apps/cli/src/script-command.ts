@@ -2,6 +2,7 @@
 // only, and keeps it going until Ctrl-C. The page is in apps/script-editor; see
 // docs/script-editor.md.
 import { parseArgs } from 'node:util';
+import { codeVersion } from '../../orchestrator/gateway/code-version.ts';
 import { startScriptServer } from '../../script-editor/server.ts';
 import type { CliIo } from './cli.ts';
 import type { InterruptSignal, PlanEnvironment } from './plan-command.ts';
@@ -56,11 +57,15 @@ export async function runScriptCommand(argv: string[], io: CliIo, environment: P
     io.stderr.write(`${SCRIPT_USAGE_LINE}\n`);
     return EXIT_USAGE;
   }
+  // Asked for now: the files may change while the page is open, but not the code that runs.
+  void codeVersion();
   const started = await startScriptServer({
     ...args,
-    // As for the voice command: its own key and nothing else of the environment.
+    // As for the voice command: its paid part gets its own key and nothing else of the environment.
     voice: { elevenLabsApiKey: environment.env.ELEVENLABS_API_KEY, fetch: environment.fetch },
     terminal: io,
+    // Without onInterrupt: when Ctrl-C ends the editor, what a run cost is still recorded.
+    tracking: { env: environment.env, traceExporter: environment.traceExporter },
     hasSay: process.platform === 'darwin',
   });
   if (started.status === 'failed') {

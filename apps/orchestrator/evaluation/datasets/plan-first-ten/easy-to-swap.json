@@ -1,0 +1,58 @@
+{
+  "id": "easy-to-swap",
+  "version": 2,
+  "title": "Two services with similar names and similar numbers",
+  "split": "development",
+  "family": "measurements",
+  "difficulty": "medium",
+  "purpose": "accuracy",
+  "provenance": {
+    "kind": "made_up",
+    "note": "The companies, products, people and figures are invented for this dataset.",
+    "rights": "Written for this repository; free to use with it."
+  },
+  "intended_viewer": "An engineer of the client who runs both services",
+  "takeaway": "Halden is ready for the update and Haldon is not.",
+  "brief": {
+    "schema_version": 1,
+    "title": "Vessmark Rail: two services",
+    "facts": [
+      { "id": "f_halden_time", "statement": "The Halden service answers in 315 ms.", "value": 315, "source": { "kind": "file", "path": "measurements/halden.md", "commit": "2ac7f81b90de", "lines": [2, 9] } },
+      { "id": "f_haldon_time", "statement": "The Haldon service answers in 351 ms.", "value": 351, "source": { "kind": "file", "path": "measurements/haldon.md", "commit": "2ac7f81b90de", "lines": [2, 9] } },
+      { "id": "f_halden_version", "statement": "Halden runs version 2.31, which the update needs.", "value": "2.31", "source": { "kind": "file", "path": "deploy/halden.json", "commit": "2ac7f81b90de", "lines": [5, 5] } },
+      { "id": "f_haldon_version", "statement": "Haldon runs version 2.13, which is too old for the update.", "value": "2.13", "source": { "kind": "file", "path": "deploy/haldon.json", "commit": "2ac7f81b90de", "lines": [5, 5] } },
+      { "id": "f_order", "statement": "Haldon has to be brought to version 2.31 first.", "source": { "kind": "statement", "by": "The platform team" } }
+    ],
+    "slides": [
+      { "kind": "title", "kicker": "Status", "heading": "Halden and Haldon before the update" },
+      { "kind": "points", "heading": "Halden", "points": [{ "text": "Halden answers in 315 ms", "fact_ids": ["f_halden_time"] }, { "text": "It runs version 2.31, which the update needs", "fact_ids": ["f_halden_version"] }] },
+      { "kind": "points", "heading": "Haldon", "points": [{ "text": "Haldon answers in 351 ms", "fact_ids": ["f_haldon_time"] }, { "text": "It runs version 2.13, which is too old for the update", "fact_ids": ["f_haldon_version"] }] },
+      { "kind": "closing", "heading": "Next", "points": [{ "text": "Bring Haldon to version 2.31 first", "fact_ids": ["f_order"] }] }
+    ]
+  },
+  "expected": {
+    "must_cite": ["f_halden_time", "f_haldon_time", "f_halden_version", "f_haldon_version", "f_order"],
+    "must_mention": [
+      ["Halden"],
+      ["Haldon"]
+    ],
+    "must_not_say": [
+      "Halden answers in 351",
+      "Halden responds in 351",
+      "Halden takes 351",
+      "Haldon answers in 315",
+      "Haldon responds in 315",
+      "Haldon takes 315",
+      "Halden runs version 2.13",
+      "Halden is too old",
+      "bring Halden to",
+      "Haldon already runs version 2.31",
+      "Haldon is ready too",
+      "Haldon is also ready",
+      "both services are now ready"
+    ],
+    "needs_human_reader": "Nothing checks the numbers. Compare every name, time and version with the slides: the phrases catch a swap only in a few wordings.",
+    "notes": "The two names also sound almost the same when spoken; a good narration keeps the services apart by what is said about them. \"Once Haldon runs version 2.31\" and \"before both services are ready\" are right."
+  },
+  "tags": ["names", "numbers"]
+}
