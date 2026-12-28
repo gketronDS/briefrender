@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta name="script-token" content="{{token}}">
+  <meta name="script-prefix" content="{{prefix}}">
+  <title>Story – briefrender</title>
+  <link rel="icon" href="/page/icon.svg">
+  <link rel="stylesheet" href="/app/app.css">
+  <link rel="stylesheet" href="/app/new-video.css">
+  <link rel="stylesheet" href="/app/story.css">
+  <script type="module" src="/app/story.ts"></script>
+</head>
+<body>
+  <header>
+    <p class="brand">briefrender</p>
+    <p id="place" class="place">Story</p>
+    <p class="note">On this computer</p>
+  </header>
+  <nav aria-label="Projects">
+    <a class="button" href="/">All projects</a>
+    <a class="button" href="/new">New video</a>
+    <div class="side-source">
+      <p id="side-title" class="side-title"></p>
+      <p class="small-heading">SOURCE</p>
+      <p id="side-name"></p>
+    </div>
+    <a id="open-video" class="button" hidden>Open video</a>
+  </nav>
+  <main>
+    <h1 id="heading" tabindex="-1">Your story</h1>
+    <p id="intro" class="intro">Loading…</p>
+    <p id="notice" class="problem" role="alert" hidden></p>
+    <p id="ended" class="ended" role="status" hidden></p>
+
+    <section id="making" hidden>
+      <div class="card">
+        <ol id="making-steps" class="steps"></ol>
+        <div id="making-result" class="result" role="status"></div>
+      </div>
+    </section>
+
+    <section id="question" hidden>
+      <p id="source-problem" class="problem" hidden></p>
+      <p id="story-problem" class="problem" hidden></p>
+      <form id="question-form" class="card">
+        <fieldset class="choices">
+          <legend>Who is watching</legend>
+          <label class="choice"><input type="radio" name="audience" value="client" required><span><b>A client</b>They pay for this or may buy it. They want to know what it does for them and what is still open.</span></label>
+          <label class="choice"><input type="radio" name="audience" value="public"><span><b>The public</b>They know nothing about it yet. They want to know what it is and why it matters.</span></label>
+          <label class="choice"><input type="radio" name="audience" value="executive"><span><b>An executive</b>They have two minutes and a decision to make. They want the result first.</span></label>
+        </fieldset>
+        <div class="field">
+          <label for="outcome">What should they be able to do afterwards?</label>
+          <textarea id="outcome" rows="2" required></textarea>
+        </div>
+        <div class="actions" role="group" aria-label="Fill in an example">
+          <button id="example-onboarding" type="button" class="button">Customer onboarding</button>
+          <button id="example-feature" type="button" class="button">Feature overview</button>
+        </div>
+        <p class="hint">A story writes new, simple slides: about six points in the words your viewers need, each with the place in your source that supports it. You see the price first, and nothing is sent before you approve it.</p>
+        <div class="actions">
+          <button id="ask-price" type="submit" class="button primary">Propose a story</button>
+          <button id="back-to-story" type="button" class="button" hidden>Back to my story</button>
+        </div>
+      </form>
+      <div id="keep" class="card" hidden>
+        <h2>Or keep my slides as they are</h2>
+        <p>The video shows your slides just as they look, and the narration repeats what stands on them. This is free and nothing is sent.</p>
+        <p id="keep-warning" class="problem" hidden>The pictures of your slides could not be drawn when they were read, so a video of them could not be played. A story does not need them.</p>
+        <div class="actions"><button id="keep-slides" type="button" class="button">Keep my slides as they are</button></div>
+      </div>
+    </section>
+
+    <section id="price" hidden>
+      <div class="card">
+        <div id="paid-offer" class="offer">
+          <p id="at-most" class="at-most"></p>
+          <p id="expected" class="quiet"></p>
+          <p id="what-is-sent"></p>
+          <p id="tracking" hidden></p>
+        </div>
+        <p id="how-much-is-read" hidden></p>
+        <details id="gaps" hidden>
+          <summary id="gaps-heading"></summary>
+          <ul id="gaps-list"></ul>
+        </details>
+        <p id="no-paid" class="problem" hidden></p>
+        <div id="price-question" class="ask" role="group" hidden></div>
+        <div id="price-actions" class="actions">
+          <button id="approve-price" type="button" class="button primary"></button>
+          <button id="try-free" type="button" class="button">Try it free with copied sentences</button>
+          <button id="change-answers" type="button" class="button">Change my answers</button>
+        </div>
+        <p class="hint">The free story only copies sentences from your source, without understanding it. It shows how the next steps work, not how good a story can be. For it nothing is sent.</p>
+      </div>
+    </section>
+
+    <section id="running" hidden>
+      <div class="card">
+        <p id="running-what"></p>
+        <p id="running-time" class="running-time"></p>
+        <div class="actions"><button id="stop" type="button" class="button">Stop</button></div>
+        <p id="stop-hint" class="hint">After Stop nothing more is sent. What was sent before that may still be charged.</p>
+      </div>
+    </section>
+
+    <section id="story" hidden>
+      <p id="copied-line" class="copied" hidden>These are copied sentences, chosen for free without understanding your source. Use them to try the steps, not to judge the story.</p>
+      <div id="story-title" class="story-title"></div>
+      <ol id="points" class="points"></ol>
+      <details id="left-out" hidden>
+        <summary>Left out</summary>
+        <ul id="left-out-list"></ul>
+      </details>
+      <details id="taken-out" hidden>
+        <summary>Taken out because the source does not support it</summary>
+        <ul id="taken-out-list"></ul>
+      </details>
+      <p id="after-approval" class="quiet"></p>
+      <div class="actions"><button id="ask-again" type="button" class="button">Ask for another story</button></div>
+      <div id="approval" class="approval">
+        <div id="approval-question" class="ask" role="group" hidden></div>
+        <div id="approval-actions" class="actions">
+          <button id="approve" type="button" class="button primary"></button>
+          <p id="approval-hint" class="hint"></p>
+        </div>
+      </div>
+    </section>
+  </main>
+  <noscript>This page needs JavaScript.</noscript>
+</body>
+</html>

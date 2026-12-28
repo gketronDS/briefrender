@@ -223,10 +223,10 @@ export async function runCli(argv: string[], io: CliIo, planEnvironment?: PlanEn
       });
     case 'script':
       return runScriptCommand(commandArguments, io, environment);
-    case 'story':
-      return runStoryCommand(commandArguments, io, environment);
     case 'app':
       return runAppCommand(commandArguments, io, environment, runCli);
+    case 'story':
+      return runStoryCommand(commandArguments, io, environment);
     case 'render':
       return runRenderCommand(commandArguments, io, { onInterrupt: environment.onInterrupt });
     case 'tracking':
