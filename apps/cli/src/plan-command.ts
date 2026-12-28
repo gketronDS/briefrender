@@ -118,9 +118,12 @@ function environmentRefusal(args: PlanArguments, env: PlanEnvironment['env'], tr
   if (tracing.kind === 'refused') {
     return tracing.refusal.message;
   }
-  if (args.mode.kind === 'stand-in') {
-    return null;
-  }
+  return args.mode.kind === 'stand-in' ? null : paidRunRefusal(env);
+}
+
+// Why no paid request can be sent from this environment, or null when it can. The story step
+// (story-folder.ts) asks the same question.
+export function paidRunRefusal(env: PlanEnvironment['env']): string | null {
   if (!isSet(env.ANTHROPIC_API_KEY)) {
     return 'ANTHROPIC_API_KEY is not set. Nothing was sent.';
   }

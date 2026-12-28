@@ -9,7 +9,7 @@ import type {
   MessagesRequestBody,
   ModelGateway,
   ModelReply,
-  PlanStage,
+  ModelStage,
   TextRequest,
 } from '../gateway/model-gateway.ts';
 import { isRetryLabel } from './narrate.ts';
@@ -33,7 +33,7 @@ const OUTLINE_REPLY_LENGTH = 1000;
 const UNKNOWN_EVIDENCE_ID = 'sizing:unknown';
 
 export interface SizedRequest {
-  stage: PlanStage;
+  stage: ModelStage;
   label: string;
   // A narration retry (a scene's second request).
   retry: boolean;

@@ -170,3 +170,23 @@ test('an edit ended by a signal removes its lock and leaves the plan', { timeout
     assert.equal(await readFile(planPath, 'utf8'), JSON.stringify(startPlan));
   }
 });
+
+test('a process that holds two locks ends on a signal and removes both', { timeout: 60_000 }, async (t) => {
+  const script = join(folder, 'two-locks.ts');
+  await writeFile(
+    script,
+    `import { withPlanLock } from ${JSON.stringify(new URL('./plan-lock.ts', import.meta.url).href)};
+const hold = () => new Promise(() => { setInterval(() => {}, 1_000); });
+void withPlanLock(process.argv[2], hold, 'plan.json');
+void withPlanLock(process.argv[2], hold, 'story.json');
+setTimeout(() => process.stdout.write('holding'), 100);
+`,
+  );
+  const child = spawn(process.execPath, [script, folder], { stdio: ['ignore', 'pipe', 'ignore'] });
+  t.after(() => child.kill('SIGKILL'));
+  await once(child.stdout as NodeJS.ReadableStream, 'data');
+  assert.equal((await readdir(folder)).filter((name) => name.endsWith('.lock')).length, 2);
+  child.kill('SIGTERM');
+  assert.deepEqual(await once(child, 'exit'), [null, 'SIGTERM']);
+  assert.deepEqual((await readdir(folder)).filter((name) => name.endsWith('.lock')), []);
+});

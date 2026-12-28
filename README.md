@@ -41,6 +41,14 @@ npm run cli -- brief <brief.json> --out <folder> [--brand <brand.json>]
 
 If you have no deck, write a brief instead: a JSON file of facts, each with its source, and the slides that use them. This command turns it into a job folder that `plan` and `render` read, in the place of `decompose`. No `.pptx` is made at any point: the slides are drawn when the video is rendered, and the narration can cite the facts. It needs no key and no network. See [From a brief to a video](docs/brief-to-deck.md).
 
+## Turn a source into a short story (optional)
+
+```
+npm run cli -- story <folder> --audience client|public|executive --outcome "<text>" (--preview | --stand-in | --confirm-cost <digest>)
+```
+
+This reads the folder's `deck.json` (or `source.json`) and proposes about six points for one kind of viewer, each with the words of the source that support it. You reword or remove points, then approve the story with `--approve`, which writes `brief.json`. Writing the story is a paid AI step: `--preview` shows the price and sends nothing, and `--stand-in` tries it for free with copied sentences. See [A story from any source](docs/story-from-a-source.md).
+
 ## Collect what a GitHub repository delivered (optional)
 
 ```
