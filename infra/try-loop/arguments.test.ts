@@ -4,11 +4,15 @@ import { DEFAULT_BRANCHES, parseTryArguments } from './arguments.ts';
 import { gitEnvironment, installEnvironment, pageEnvironment } from './environment.ts';
 
 test('a relative folder starts from where the user typed the command', () => {
-  assert.deepEqual(parseTryArguments(['videos/first'], '/home/me'), { jobFolder: '/home/me/videos/first', branches: DEFAULT_BRANCHES, port: 4180 });
-  assert.deepEqual(parseTryArguments(['/a b/c', '--branch', 'x/y', '--port', '5000'], '/home/me'), { jobFolder: '/a b/c', branches: ['x/y'], port: 5000 });
+  assert.deepEqual(parseTryArguments(['videos/first'], '/home/me'), { folder: '/home/me/videos/first', branches: DEFAULT_BRANCHES, port: 4180 });
+  assert.deepEqual(parseTryArguments(['/a b/c', '--branch', 'x/y', '--port', '5000'], '/home/me'), { folder: '/a b/c', branches: ['x/y'], port: 5000 });
 });
 
-for (const argv of [[], [''], ['a', 'b'], ['a', '--port', '0'], ['a', '--port', '65536'], ['a', '--port', '1e3'], ['a', '--force'], ['a', '--branch', '-x'], ['a', '--branch']]) {
+test('without a folder there is none', () => {
+  assert.equal(parseTryArguments([], '/home/me')?.folder, null);
+});
+
+for (const argv of [[''], ['a', 'b'], ['a', '--port', '0'], ['a', '--port', '65536'], ['a', '--port', '1e3'], ['a', '--force'], ['a', '--branch', '-x'], ['a', '--branch']]) {
   test(`bad usage: ${JSON.stringify(argv)}`, () => {
     assert.equal(parseTryArguments(argv, '/home/me'), null);
   });
