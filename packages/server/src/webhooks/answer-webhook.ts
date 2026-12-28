@@ -3,7 +3,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Database } from '../db/database.ts';
 import { storeReceipt } from './receipts.ts';
-import type { WebhookSource } from './webhook-types.ts';
+import type { VerifiedEvent, WebhookDelivery, WebhookSource } from './webhook-types.ts';
 
 // Far more than Resend or Stripe send.
 const MAX_BODY_BYTES = 1_000_000;
@@ -29,7 +29,7 @@ export async function answerWebhook(options: AnswerWebhookOptions, request: Inco
     // The rest is not read: this may be anybody.
     return answer(response.setHeader('connection', 'close'), 413);
   }
-  const event = source.verify({ body, headers: request.headers, now: now() });
+  const event = verifySafely(source, { body, headers: request.headers, now: now() });
   if (event === null) {
     log(`A ${source.provider} webhook was refused: its signature is wrong or too old.`);
     return answer(response, 400);
@@ -42,6 +42,15 @@ export async function answerWebhook(options: AnswerWebhookOptions, request: Inco
     return answer(response, 503);
   }
   answer(response, 200);
+}
+
+// Anybody can send anything here. What breaks the check is not genuine, and must not end the program.
+function verifySafely(source: WebhookSource, delivery: WebhookDelivery): VerifiedEvent | null {
+  try {
+    return source.verify(delivery);
+  } catch {
+    return null;
+  }
 }
 
 function answer(response: ServerResponse, status: number): void {

@@ -303,6 +303,14 @@ npm run cli -- project open <project-id> --out <folder> [--with-original]
 
 These keep a job folder, with every version you save, in a PostgreSQL database on your own computer, and write it back into a folder. No other command needs the database. The voice and the video are not kept yet. See [Save a project](docs/saved-projects.md).
 
+## Send emails and receive webhooks
+
+```sh
+npm run messages
+```
+
+This sends the emails that other parts of Briefrender have queued in the database, and receives what services such as Resend report back. Without further settings each email becomes a file in a folder and nothing leaves your computer. Nothing in the app queues an email yet. See [Emails and webhooks](docs/email-and-webhooks.md).
+
 ## Check the narration against the deck (optional)
 
 ```

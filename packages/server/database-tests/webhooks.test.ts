@@ -80,6 +80,11 @@ test('an event with a wrong signature leaves nothing behind', async () => {
   assert.equal((await run('SELECT 1 FROM webhook_receipts')).length, 0);
 });
 
+test('a signature check that breaks refuses the event and leaves the server running', async () => {
+  assert.equal(await deliver('evt-1', 'not json'), 400);
+  assert.equal(await deliver('evt-1'), 200);
+});
+
 test('anything but POST and any body over the limit is refused', async () => {
   assert.equal((await fetch(address)).status, 405);
   assert.equal(await deliver('evt-1', JSON.stringify({ type: 'x'.repeat(1_100_000) })), 413);
