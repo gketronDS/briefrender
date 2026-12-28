@@ -1,12 +1,13 @@
-// Which of the three sections of the page "New video" is shown, and what stands around it.
+// Which of the four sections of the page "New video" is shown, and what stands around it.
 import { findElement } from '../../script-editor/page/make-element.ts';
 
-type SectionName = 'start' | 'name' | 'making';
+type SectionName = 'start' | 'name' | 'making' | 'choose';
 
 export const sections: Record<SectionName, HTMLElement> = {
   start: findElement('start', HTMLElement),
   name: findElement('name', HTMLElement),
   making: findElement('making', HTMLElement),
+  choose: findElement('choose', HTMLElement),
 };
 export const startProblem = findElement('start-problem', HTMLElement);
 

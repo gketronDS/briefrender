@@ -27,9 +27,11 @@ import { PLAN_USAGE_LINE } from './plan-arguments.ts';
 import { interruptedExitCode, runPlanCommand } from './plan-command.ts';
 import type { InterruptSignal, PlanEnvironment } from './plan-command.ts';
 import { PROJECT_USAGE_LINES } from './project-arguments.ts';
+import { READ_USAGE_LINE, runReadCommand } from './read-command.ts';
 import { RENDER_USAGE_LINE, runRenderCommand } from './render-command.ts';
 import { SCRIPT_USAGE_LINE, runScriptCommand } from './script-command.ts';
 import { STORY_USAGE_LINE, runStoryCommand } from './story-command.ts';
+import { TAKE_USAGE_LINE, runTakeCommand } from './take-command.ts';
 import { TRACKING_USAGE_LINE, runTrackingCommand } from './tracking-command.ts';
 import { UPDATE_USAGE_LINE, runUpdateCommand } from './update-command.ts';
 import { VOICE_USAGE_LINE, runVoiceCommand } from './voice-command.ts';
@@ -45,6 +47,8 @@ const DECOMPOSE_USAGE_LINE = 'Usage: npm run cli -- decompose <deck.pptx | file.
 // In the order a user meets the commands.
 const USAGE_LINES = [
   DECOMPOSE_USAGE_LINE,
+  TAKE_USAGE_LINE,
+  READ_USAGE_LINE,
   STORY_USAGE_LINE,
   COLLECT_USAGE_LINE,
   DRAFT_USAGE_LINE,
@@ -73,7 +77,7 @@ function usageText(): string {
 
 // Used when the caller passes no environment: no key and a fetch that refuses, so a
 // plan run started this way can preview or use the stand-in but never send anything,
-// and `collect` cannot reach GitHub.
+// and `collect` and `read` cannot reach GitHub.
 const NO_NETWORK_ENVIRONMENT: PlanEnvironment = {
   env: {},
   fetch: async () => {
@@ -179,6 +183,8 @@ export async function runCli(argv: string[], io: CliIo, planEnvironment?: PlanEn
       return runBriefCommand(commandArguments, io);
     case 'collect':
       return runCollectCommand(commandArguments, io, environment);
+    case 'read':
+      return runReadCommand(commandArguments, io, environment);
     case 'draft':
       return runDraftCommand(commandArguments, io);
     case 'facts':
@@ -207,6 +213,8 @@ export async function runCli(argv: string[], io: CliIo, planEnvironment?: PlanEn
       return runStoryCommand(commandArguments, io, environment);
     case 'render':
       return runRenderCommand(commandArguments, io, { onInterrupt: environment.onInterrupt });
+    case 'take':
+      return runTakeCommand(commandArguments, io, { fetch: environment.fetch });
     case 'tracking':
       return runTrackingCommand(commandArguments, io, environment.env);
     case 'project': {
