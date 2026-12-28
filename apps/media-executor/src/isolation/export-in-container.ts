@@ -58,6 +58,8 @@ interface JobFile {
   size: number;
 }
 
+// The message of a failure can hold words that the container chose, so it is not safe to print as it
+// is, and `failed` is never proof that a video cannot be made.
 export async function exportVideoInContainer(request: ExportRequest, options: ContainerExportOptions = {}): Promise<ExportResult> {
   if (basename(request.outputFileName) !== request.outputFileName || request.outputFileName.startsWith('.')) {
     throw new Error(`outputFileName must be a plain file name, not ${JSON.stringify(request.outputFileName)}`);
@@ -74,7 +76,8 @@ export async function exportVideoInContainer(request: ExportRequest, options: Co
 }
 
 // Why the video cannot be made, or null when nothing stands in the way. Asked before an earlier
-// video is removed, so that it stays when, for example, Docker is not running.
+// video is removed, so that it stays when, for example, Docker is not running. Same warning about the
+// words.
 export async function findContainerExportProblem(request: ExportRequest, options: ContainerExportOptions = {}): Promise<string | null> {
   try {
     return await checkInContainer(request, options);

@@ -214,7 +214,7 @@ export async function runCli(argv: string[], io: CliIo, planEnvironment?: PlanEn
     case 'render':
       return runRenderCommand(commandArguments, io, { isolation: { image: environment.env.BRIEFRENDER_READER_IMAGE }, onInterrupt: environment.onInterrupt });
     case 'take':
-      return runTakeCommand(commandArguments, io, { fetch: environment.fetch, isolation: { image: environment.env.BRIEFRENDER_READER_IMAGE } });
+      return runTakeCommand(commandArguments, io, { fetch: environment.fetch, isolation: { image: environment.env.BRIEFRENDER_READER_IMAGE }, onInterrupt: environment.onInterrupt });
     case 'tracking':
       return runTrackingCommand(commandArguments, io, environment.env);
     case 'project': {

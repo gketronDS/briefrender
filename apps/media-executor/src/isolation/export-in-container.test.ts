@@ -115,6 +115,7 @@ const WRONG_ANSWERS: Record<string, Uint8Array> = {
   'no sound': encodeMessage({ ...GOOD, audioProbe: undefined }, [MP4_START]),
   'sound of another length': encodeMessage({ ...GOOD, audioProbe: { ...AUDIO_PROBE, durationSeconds: 1 } }, [MP4_START]),
   'an unknown failure': encodeMessage({ status: 'failed', code: 'made_up', message: '' }, []),
+  'an interruption that nobody asked for': encodeMessage({ status: 'failed', code: 'interrupted', message: '' }, []),
   'the answer to the other question': encodeMessage({ status: 'usable' }, []),
 };
 

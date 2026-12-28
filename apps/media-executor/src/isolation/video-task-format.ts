@@ -7,6 +7,7 @@
 import { resolve, sep } from 'node:path';
 import { z } from 'zod';
 import { EXPORT_FAILURE_CODES } from '../ffmpeg-tools.ts';
+import type { ExportFailureCode } from '../ffmpeg-tools.ts';
 
 const NEWLINE = 0x0a;
 // A manifest of a long video is a few megabytes at most.
@@ -23,6 +24,11 @@ export const VideoRequestSchema = z.strictObject({
   files: z.array(z.strictObject({ path: z.string(), size: z.number().int().nonnegative() })),
 });
 export type VideoRequest = z.input<typeof VideoRequestSchema>;
+
+// What only this side can say. From the container, 'interrupted' would be a lie: nobody tells it to
+// stop, and a caller would think that a person or a worker did.
+const HOST_ONLY_CODES: readonly ExportFailureCode[] = ['interrupted', 'container_failed', 'files_too_large'];
+const failureCode = z.enum(EXPORT_FAILURE_CODES).refine((code) => !HOST_ONLY_CODES.includes(code));
 
 const word = z.string().max(100);
 
@@ -44,7 +50,7 @@ export const VideoAnswerSchema = z.discriminatedUnion('status', [
     }),
     audioProbe: z.strictObject({ codec: word, sampleRate: z.number(), channels: z.number(), durationSeconds: z.number() }).optional(),
   }),
-  z.strictObject({ status: z.literal('failed'), code: z.enum(EXPORT_FAILURE_CODES), message: z.string().max(2000) }),
+  z.strictObject({ status: z.literal('failed'), code: failureCode, message: z.string().max(2000) }),
 ]);
 export type VideoAnswer = z.output<typeof VideoAnswerSchema>;
 

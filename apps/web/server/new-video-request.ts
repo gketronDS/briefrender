@@ -71,6 +71,11 @@ async function readBytes(request: IncomingMessage): Promise<Uint8Array | Request
 // The bytes decide, so a deck with a wrong name is still a deck. For what the bytes do not tell, the
 // name does; whoever reads the file then says what is wrong with it.
 async function kindOf(bytes: Uint8Array, fileName: string): Promise<SourceKind['id']> {
+  // A zip is never a brief. Which kind it is shows only when it is opened, and with isolation that
+  // happens in the container alone.
+  if (Buffer.from(bytes.subarray(0, 2)).toString('latin1') === 'PK') {
+    return 'source';
+  }
   if ((await sniffDeckFormat(bytes, fileName)) !== null) {
     return 'source';
   }

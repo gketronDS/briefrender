@@ -5,10 +5,13 @@ import { fileURLToPath } from 'node:url';
 
 const REPOSITORY = fileURLToPath(new URL('../../../..', import.meta.url)).replace(/\/$/, '');
 
-// `body` is what it does for `docker run`. It lists no containers and "removes" any.
+// findIsolationProblem asks with `test -f`. The answer is yes.
+const CHECK_OF_IMAGE = 'case "$*" in *" test -f "*) exit 0;; esac';
+
+// `body` is what it does for `docker run`, apart from the question whether the image can be used. It lists no containers and "removes" any.
 export async function writeStandInDocker(folder: string, body: string): Promise<string> {
   const docker = join(folder, 'stand-in-docker');
-  await writeFile(docker, `#!/bin/sh\nif [ "$1" = ps ]; then exit 0; fi\nif [ "$1" = rm ]; then echo "$4"; exit 0; fi\n${body}\n`);
+  await writeFile(docker, `#!/bin/sh\nif [ "$1" = ps ]; then exit 0; fi\nif [ "$1" = rm ]; then echo "$4"; exit 0; fi\n${CHECK_OF_IMAGE}\n${body}\n`);
   await chmod(docker, 0o755);
   return docker;
 }

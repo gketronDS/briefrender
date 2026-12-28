@@ -9,7 +9,7 @@
 import { z } from 'zod';
 
 const NEWLINE = 0x0a;
-// Room for the longest list of files allowed below, and for a long video's manifest. Longer JSON is not even parsed: a few hundred
+// Room for the longest list of files allowed below. Longer JSON is not even parsed: a few hundred
 // megabytes of it would keep this process busy for minutes.
 const MAX_HEADER_BYTES = 4_000_000;
 

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -206,7 +207,7 @@ test('with --isolated and no Docker nothing is opened, and the person is told', 
   const folder = await temporaryFolder(t);
   const { code, stderr } = await run(['https://example.com/', '--out', join(folder, 'new'), '--isolated'], { safeFetch: site(PAGE, 'text/html'), isolation: { docker: join(folder, 'no-docker') } });
   assert.equal(code, 1);
-  assert.match(stderr, /^Files are opened only in a sealed container here/);
+  assert.match(stderr, /^Docker was not found/);
   assert.deepEqual(await readdir(folder), []);
 });
 
@@ -237,4 +238,20 @@ test('a document that the container made up is not kept', async (t) => {
     }
     await rm(join(folder, 'new'), { recursive: true, force: true });
   }
+});
+
+test('Ctrl-C stops the container, and nothing is written', async (t) => {
+  const folder = await temporaryFolder(t);
+  const calls = join(folder, 'calls');
+  const docker = await writeStandInDocker(folder, `echo started > '${calls}'; exec sleep 30`);
+  // Interrupts as soon as the container runs.
+  const onInterrupt = (listener: (signal: 'SIGINT') => void) => {
+    const timer = setInterval(() => existsSync(calls) && listener('SIGINT'), 20);
+    return () => clearInterval(timer);
+  };
+  const startedAt = Date.now();
+  const { code, stderr } = await run(['https://example.com/', '--out', join(folder, 'new'), '--isolated'], { safeFetch: site(PAGE, 'text/html'), isolation: { docker }, onInterrupt });
+  assert.deepEqual([code, stderr], [130, 'Interrupted by SIGINT. Nothing was written.\n']);
+  assert.ok(Date.now() - startedAt < 15_000);
+  assert.equal((await readdir(folder)).includes('new'), false);
 });

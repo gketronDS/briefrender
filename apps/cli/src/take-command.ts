@@ -4,7 +4,10 @@ import { basename, join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { printableSentence } from '../../../packages/contracts/src/printable-text.ts';
 import type { CliIo } from './cli.ts';
+import { findIsolationProblem } from '../../media-executor/src/isolation/isolation-problem.ts';
 import { findUnwritableOutput } from './output-folder.ts';
+import { interruptedExitCode } from './plan-command.ts';
+import type { InterruptSignal, PlanEnvironment } from './plan-command.ts';
 import { fileSystemError } from './plan-files.ts';
 import { takeIn } from './take-in.ts';
 import type { IntakeInput, IntakeResult, TakenIn, TakeInOptions } from './take-in.ts';
@@ -21,7 +24,7 @@ const PART_NAMES: Readonly<Record<TakenIn['kind'], string>> = {
 };
 
 // `isolation` says which container is used with --isolated.
-export type TakeEnvironment = Pick<TakeInOptions, 'fetch' | 'safeFetch' | 'readRepository' | 'now' | 'isolation'>;
+export type TakeEnvironment = Pick<TakeInOptions, 'fetch' | 'safeFetch' | 'readRepository' | 'now' | 'isolation'> & Pick<PlanEnvironment, 'onInterrupt'>;
 
 // argv is what follows 'take'.
 export async function runTakeCommand(argv: string[], io: CliIo, environment: TakeEnvironment): Promise<number> {
@@ -41,16 +44,38 @@ export async function runTakeCommand(argv: string[], io: CliIo, environment: Tak
     return EXIT_FAILED;
   }
 
+  const isolation = args.isolated ? (environment.isolation ?? {}) : undefined;
+  const isolationProblem = isolation === undefined ? null : await findIsolationProblem(isolation);
+  if (isolationProblem !== null) {
+    io.stderr.write(`${printableSentence(isolationProblem)}\n`);
+    return EXIT_FAILED;
+  }
+
+  // Ctrl-C must also stop the container. Without one it ends this program at once, as ever.
+  const stopping = new AbortController();
+  let interruptedBy: InterruptSignal | undefined;
+  const stopListening = isolation === undefined ? undefined : environment.onInterrupt?.((signal) => {
+    interruptedBy ??= signal;
+    stopping.abort();
+  });
   let result: IntakeResult;
   try {
     const input = await inputOf(args.given);
     const { fetch, safeFetch, readRepository, now } = environment;
-    result = await takeIn(input, { fetch, safeFetch, readRepository, now, wholeFolder: args.wholeFolder, isolation: args.isolated ? (environment.isolation ?? {}) : undefined, outputDir: args.folder, onProgress: (sentence) => io.stdout.write(`${sentence}\n`) });
+    const onProgress = (sentence: string) => io.stdout.write(`${sentence}\n`);
+    result = await takeIn(input, { fetch, safeFetch, readRepository, now, wholeFolder: args.wholeFolder, isolation, signal: stopping.signal, outputDir: args.folder, onProgress });
   } catch (error) {
     const fileError = fileSystemError(error);
     if (fileError === null) throw error;
     io.stderr.write(`Cannot use ${printableSentence(fileError.path ?? args.given)} (${fileError.code})\n`);
     return EXIT_FAILED;
+  } finally {
+    stopListening?.();
+  }
+  // One that came after the files were written changes nothing.
+  if (interruptedBy !== undefined && result.status !== 'ready') {
+    io.stderr.write(`Interrupted by ${interruptedBy}. Nothing was written.\n`);
+    return interruptedExitCode(interruptedBy);
   }
   return report(result, args.folder, io);
 }

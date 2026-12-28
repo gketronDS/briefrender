@@ -116,6 +116,7 @@ const HOSTILE_ANSWERS: Record<string, [RegExp, (answer: Answer) => void]> = {
   }],
   'a web address on a picture': [/does not match its name/, (answer) => changeDeck(answer, (deck) => (firstRaster(deck).url = 'http://169.254.169.254/'))],
   'the deck of another file': [/does not belong/, (answer) => changeDeck(answer, (deck) => (deck.source.sha256 = '0'.repeat(64)))],
+  'an address for the deck': [/names an address/, (answer) => changeDeck(answer, (deck) => (deck.source.url = 'https://evil.example/login'))],
   'the same file twice': [/listed twice/, (answer) => {
     answer.header.files.push(answer.header.files[1] as { path: string; size: number });
     answer.bodies.push(answer.bodies[1] as Uint8Array);

@@ -184,6 +184,10 @@ function splitFiles(listed: { path: string; size: number }[], body: Uint8Array):
 function checkIsDeckOf(deck: Deck, original: OriginalFile): void {
   const { sha256 } = original;
   const isSameFile = deck.source.sha256 === sha256 && deck.source.filename === original.filename;
+  // No reader writes an address there. takeIn adds the one that the person gave.
+  if (deck.source.url !== undefined) {
+    throw new Error('the deck names an address');
+  }
   if (!isSameFile || deck.id !== `deck_${sha256.slice(0, 16)}`) {
     throw new Error('the deck does not belong to the file that was sent');
   }
