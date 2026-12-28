@@ -54,7 +54,7 @@ test('a folder that cannot hold the lock is refused', async () => {
 const childScript = join(scratch, 'child.mjs');
 await writeFile(childScript, `
 import { withVoiceLock } from ${JSON.stringify(new URL('./voice-lock.ts', import.meta.url).href)};
-const [folder, mode] = process.argv.slice(2);
+const [folder, mode, holder] = process.argv.slice(2);
 await withVoiceLock(folder, () => new Promise((resolve) => {
   const keepAlive = setInterval(() => {}, 1000);
   if (mode === 'finishes') {
@@ -64,11 +64,11 @@ await withVoiceLock(folder, () => new Promise((resolve) => {
     });
   }
   process.stdout.write('held');
-}));
+}), holder);
 `);
 
-async function startHolder(t: TestContext, folder: string, mode: string): Promise<ChildProcess> {
-  const child = spawn(process.execPath, [childScript, folder, mode], { stdio: ['ignore', 'pipe', 'inherit'] });
+async function startHolder(t: TestContext, folder: string, mode: string, holder = 'voice'): Promise<ChildProcess> {
+  const child = spawn(process.execPath, [childScript, folder, mode, holder], { stdio: ['ignore', 'pipe', 'inherit'] });
   t.after(() => child.kill('SIGKILL'));
   await once(child.stdout as NodeJS.ReadableStream, 'data');
   return child;
@@ -84,6 +84,19 @@ test('a lock left by a killed process says what to do, and stays', { timeout: 60
     `An earlier voice command (process ${child.pid}, no longer running on this computer) was stopped before it finished. Nothing was sent now, but its last request may have been billed; voice-cost.json lists what it sent. ${DELETE_IT}`,
   );
   assert.deepStrictEqual(await readdir(folder), ['voice.lock']);
+});
+
+test('a lock that a change of a recording holds, or left behind, says so and nothing of a bill', { timeout: 60_000 }, async (t) => {
+  const folder = await mkdtemp(join(scratch, 'job-'));
+  const deleteIt = 'If no voice command and no script editor is working in this folder, delete the file voice.lock there and try again.';
+  const child = await startHolder(t, folder, 'waits', 'recordings');
+  assert.equal(await refusalIn(folder), `The script editor (process ${child.pid}) is changing a recording in this folder. Nothing was sent. Wait for it to end. ${deleteIt}`);
+  child.kill('SIGKILL');
+  await once(child, 'exit');
+  assert.equal(
+    await refusalIn(folder),
+    `The script editor (process ${child.pid}, no longer running on this computer) was stopped while it changed a recording. It had sent nothing, and nothing was sent now. ${deleteIt}`,
+  );
 });
 
 test('Ctrl-C removes the lock at once, or when the run that is still ending has ended', { timeout: 60_000 }, async (t) => {

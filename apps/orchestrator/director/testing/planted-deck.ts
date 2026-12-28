@@ -47,7 +47,7 @@ export function fullDeck(): Deck {
   ];
   return parseDeck({
     id: 'deck_1',
-    source: { filename: 'orders.pptx', url: 'https://example.com/orders.pptx' },
+    source: { filename: 'orders.pptx', url: 'https://example.com/orders.pptx', viewer: { audience: 'client', outcome: 'Order in time' } },
     units: [
       {
         id: 'unit_1',

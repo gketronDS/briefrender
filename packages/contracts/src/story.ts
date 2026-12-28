@@ -5,7 +5,7 @@
 // Every statement carries the source's own words that support it, with their place, so the story
 // can be judged without opening the source.
 import { z } from 'zod';
-import { FactSourceSchema, text } from './brief.ts';
+import { FactSourceSchema, ViewerSchema, text } from './brief.ts';
 import type { FactSource } from './brief.ts';
 import { printableLine, quoted } from './printable-text.ts';
 
@@ -21,13 +21,8 @@ export const MAX_HEADING_CHARACTERS = 70;
 export const MAX_STATEMENT_CHARACTERS = 90;
 export const MAX_QUOTE_CHARACTERS = 300;
 
-export const AUDIENCES = ['client', 'public', 'executive'] as const;
-
-export const StoryRequestSchema = z.strictObject({
-  audience: z.enum(AUDIENCES, 'must be client, public or executive'),
-  // What the viewer should be able to do afterwards, in the person's words.
-  outcome: text(200),
-});
+// Who is watching and what they should be able to do afterwards; the brief carries it on.
+export const StoryRequestSchema = ViewerSchema;
 
 export const QuoteSchema = z.strictObject({
   passage_id: z.string().max(40),
@@ -117,7 +112,7 @@ export const StoryChangeSchema = z.discriminatedUnion('kind', [
 export const StoryChangesSchema = z.array(StoryChangeSchema).min(1).max(100);
 
 export type StoryChange = z.output<typeof StoryChangeSchema>;
-export type Audience = (typeof AUDIENCES)[number];
+export type { Audience } from './brief.ts';
 export type StoryRequest = z.output<typeof StoryRequestSchema>;
 export type Quote = z.output<typeof QuoteSchema>;
 export type Statement = z.output<typeof StatementSchema>;

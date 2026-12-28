@@ -6,21 +6,26 @@ import { join } from 'node:path';
 import { fileSystemError } from './plan-files.ts';
 
 const LOCK_FILE = 'voice.lock';
-// A process id and a line end; anything longer was not written here.
-const MAX_LOCK_BYTES = 20;
+// A process id, what holds the lock, and a line end; anything longer was not written here.
+const MAX_LOCK_BYTES = 30;
 const ENDING_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
 
 export type VoiceLockResult<T> = { ok: true; value: T } | { ok: false; message: string };
 
-// The process that the lock names, or null when it names none.
-function readProcessId(path: string): number | null {
+// What the lock is held for: a voice command, or the script editor while it changes which recording
+// a scene uses. Only the first one can have sent something.
+export type LockHolder = 'voice' | 'recordings';
+
+// What the lock says, or null when it says nothing that was written here.
+function readLock(path: string): { processId: number; holder: LockHolder } | null {
   try {
     const status = lstatSync(path);
     if (!status.isFile() || status.size > MAX_LOCK_BYTES) {
       return null;
     }
     const text = readFileSync(path, 'utf8');
-    return /^[1-9]\d{0,9}\n$/.test(text) ? Number(text) : null;
+    const [, processId, isForRecordings] = /^([1-9]\d{0,9})( recordings)?\n$/.exec(text) ?? [];
+    return processId === undefined ? null : { processId: Number(processId), holder: isForRecordings === undefined ? 'voice' : 'recordings' };
   } catch {
     // The command that held it may just have ended.
     return null;
@@ -37,13 +42,28 @@ function isRunning(processId: number): boolean {
   }
 }
 
+function recordingsLockMessage(processId: number): string {
+  const deleteIt = `If no voice command and no script editor is working in this folder, delete the file ${LOCK_FILE} there and try again.`;
+  if (isRunning(processId)) {
+    return `The script editor (process ${processId}) is changing a recording in this folder. Nothing was sent. Wait for it to end. ${deleteIt}`;
+  }
+  return (
+    `The script editor (process ${processId}, no longer running on this computer) was stopped while it changed a recording. ` +
+    `It had sent nothing, and nothing was sent now. ${deleteIt}`
+  );
+}
+
 // A lock is never taken over, also when its process has ended: a request of that run may have
 // been paid for, and process ids mean nothing on another computer that shares the folder.
 function lockedMessage(path: string): string {
   const deleteIt = `If no voice command is running in this folder, delete the file ${LOCK_FILE} there and run this again.`;
-  const processId = readProcessId(path);
-  if (processId === null) {
+  const lock = readLock(path);
+  if (lock === null) {
     return `Another voice command seems to be working in this folder. Nothing was sent. ${deleteIt}`;
+  }
+  const { processId } = lock;
+  if (lock.holder === 'recordings') {
+    return recordingsLockMessage(processId);
   }
   if (isRunning(processId)) {
     return `Another voice command (process ${processId}) is working in this folder. Nothing was sent. Wait for it to end. ${deleteIt}`;
@@ -55,11 +75,11 @@ function lockedMessage(path: string): string {
 }
 
 // The flag 'wx' creates the file or fails when it exists, in one step of the file system.
-function createLockFile(path: string): void {
+function createLockFile(path: string, holder: LockHolder): void {
   const file = openSync(path, 'wx');
   let isWritten = false;
   try {
-    writeSync(file, `${process.pid}\n`);
+    writeSync(file, holder === 'voice' ? `${process.pid}\n` : `${process.pid} ${holder}\n`);
     isWritten = true;
   } finally {
     closeSync(file);
@@ -72,10 +92,10 @@ function createLockFile(path: string): void {
 
 // Runs `work` while holding the lock, and removes the lock however the work ends. Only a
 // kill -9, a crash of Node itself or a power loss leaves it behind.
-export async function withVoiceLock<T>(folder: string, work: () => Promise<T>): Promise<VoiceLockResult<T>> {
+export async function withVoiceLock<T>(folder: string, work: () => Promise<T>, holder: LockHolder = 'voice'): Promise<VoiceLockResult<T>> {
   const path = join(folder, LOCK_FILE);
   try {
-    createLockFile(path);
+    createLockFile(path, holder);
   } catch (error) {
     const problem = fileSystemError(error);
     if (problem === null) throw error;
