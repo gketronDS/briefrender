@@ -9,6 +9,7 @@ import type { PixelSize } from '../frame-pixels.ts';
 import { lowerAudio } from './audio-steps.ts';
 import { ffmpegColor, lowerDrawing } from './drawing-steps.ts';
 import type { TextFile } from './drawing-steps.ts';
+import { addPresenters, presenterPaths } from './presenter-steps.ts';
 import { DEFAULT_ENCODER_SETTINGS } from './run-plan.ts';
 import type { CameraStep, Corners, EncoderSettings, FfmpegRunPlan, Overlay, SceneSource, SceneSteps } from './run-plan.ts';
 
@@ -165,17 +166,21 @@ export function lowerManifest(manifest: RenderManifest, size: PixelSize, encoder
   }
   lowerWatermark(manifest, size, drawn);
   const audio = lowerAudio(manifest);
+  const picturePaths = inputPictures(manifest).map((picture) => picture.path);
+  const facePaths = presenterPaths(manifest);
+  const firstPresenterInput = picturePaths.length + (audio?.clips.length ?? 0);
   return {
     width: size.width,
     height: size.height,
     fps: 30,
     totalFrames: manifest.total_frames,
     canvasColor: ffmpegColor(manifest.canvas_color),
-    picturePaths: inputPictures(manifest).map((picture) => picture.path),
-    scenes,
+    picturePaths,
+    scenes: addPresenters(scenes, manifest, size, firstPresenterInput),
     overlays: drawn.overlays,
     textFiles: drawn.textFiles,
     encoder: { ...encoder },
     ...(audio === null ? {} : { audio }),
+    ...(facePaths.length === 0 ? {} : { presenterPaths: facePaths }),
   };
 }

@@ -1,5 +1,6 @@
 // takes.json and the folder of takes.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,6 +8,7 @@ import { after, test } from 'node:test';
 import { addTakes, MAX_TAKES, readTakes } from './takes.ts';
 import type { NewTake, Take } from './takes.ts';
 
+const sha256 = (content: string): string => createHash('sha256').update(content).digest('hex');
 const scratch = await realpath(await mkdtemp(join(tmpdir(), 'briefrender-takes-')));
 after(() => rm(scratch, { recursive: true, force: true }));
 const newJob = (): Promise<string> => mkdtemp(join(scratch, 'job-'));
@@ -45,8 +47,29 @@ test('each take gets a file and a line of its own, and a number never used befor
   assert.equal(await readFile(join(folder, 'voice/takes/scn_01/take-7.mp3'), 'utf8'), 'unlisted');
 });
 
+test('a take with a picture gets both files under one number, and both hashes are of the copies', async () => {
+  const folder = await newJob();
+  // Left by a crash: its number is not used again, for the picture's sake too.
+  await mkdir(join(folder, 'voice/takes/scn_01'), { recursive: true });
+  await writeFile(join(folder, 'voice/takes/scn_01/take-3.mp4'), 'unlisted');
+  const { sourcePath } = await newTake('picture');
+  const added = await addTakes(folder, [await newTake('sound', { video: { sourcePath, widthPx: 640, heightPx: 480, pictureCount: 30 } }), await newTake('sound only')]);
+  assert.ok('added' in added);
+  const [withPicture, without] = await takesOf(folder);
+  assert.deepEqual(withPicture?.video, { file: 'voice/takes/scn_01/take-4.mp4', sha256: sha256('picture'), width_px: 640, height_px: 480, picture_count: 30 });
+  assert.deepEqual([withPicture?.sha256, withPicture?.number, without?.number, without !== undefined && 'video' in without], [sha256('sound'), 4, 5, false]);
+  assert.equal(await readFile(join(folder, 'voice/takes/scn_01/take-4.mp4'), 'utf8'), 'picture');
+  assert.equal(await readFile(join(folder, 'voice/takes/scn_01/take-3.mp4'), 'utf8'), 'unlisted');
+
+  const video = { sourcePath: join(scratch, 'nothing'), widthPx: 640, heightPx: 480, pictureCount: 30 };
+  await assert.rejects(addTakes(folder, [await newTake('sound', { video })]));
+  assert.deepEqual((await readdir(join(folder, 'voice/takes/scn_01'))).sort(), ['take-3.mp4', 'take-4.mp4', 'take-4.wav', 'take-5.wav']);
+  assert.equal((await takesOf(folder)).length, 2);
+});
+
 test('a takes.json that cannot be used is a problem, never an empty list', async () => {
   const good: Take = { scene_id: 'scn_01', number: 1, file: 'voice/takes/scn_01/take-1.wav', sha256: 'a'.repeat(64), duration_ms: 1000, narration_sha256: 'b'.repeat(64), origin: 'recorded' };
+  const video = { file: 'voice/takes/scn_01/take-1.mp4', sha256: 'c'.repeat(64), width_px: 640, height_px: 480, picture_count: 30 };
   const text = (...takes: unknown[]) => JSON.stringify({ format: 'briefrender-takes/1', takes });
   const broken = [
     '{',
@@ -59,7 +82,12 @@ test('a takes.json that cannot be used is a problem, never an empty list', async
     text({ ...good, file: 'voice/takes/scn_01/take-2.wav' }),
     text({ ...good, file: 'voice/takes/scn_01/take-1.sh' }),
     text({ ...good, duration_ms: 120_001 }),
-    ' '.repeat(1_000_001),
+    text({ ...good, video: { ...video, file: '../secret.mp4' } }),
+    text({ ...good, video: { ...video, file: 'voice/takes/scn_01/take-2.mp4' } }),
+    text({ ...good, video: { ...video, width_px: 1282 } }),
+    text({ ...good, video: { ...video, height_px: 481 } }),
+    text({ ...good, video: { ...video, picture_count: 0 } }),
+    ' '.repeat(2_000_001),
   ];
   for (const content of broken) {
     const folder = await newJob();

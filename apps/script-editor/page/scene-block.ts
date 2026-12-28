@@ -300,7 +300,7 @@ export function makeSceneBlock(
   }
 
   function showTakes(scene: SceneView): void {
-    const list = takeListOf(scene);
+    const list = takeListOf(scene, actions.faceProblem());
     takes.show(list, () => {
       const isListOpen = takes.place.querySelector<HTMLDetailsElement>('.take-list')?.open ?? false;
       return makeTakeList(list, isListOpen, actions);

@@ -36,6 +36,9 @@ export interface TeleprompterListener {
   closed?(lastSceneId: string): void;
 }
 
+// What the teleprompter wants to do after a run. 'next_by_itself': go on without being asked.
+export type LeaveWish = 'close' | 'other_scene' | 'next_by_itself';
+
 // Asked before the teleprompter does something that a recorder may have to hold back. Without a
 // guard, nothing is.
 export interface TeleprompterGuard {
@@ -50,9 +53,9 @@ export interface TeleprompterGuard {
   // Null: the run ends with the last word. A sentence: it is shown, and the run goes on until the
   // person ends it.
   afterLastWord(): string | null;
-  // After a run, before another scene is shown or the dialog closes. `byItself`: the teleprompter
-  // wants to go on without being asked.
-  mayLeave(byItself: boolean): boolean | Promise<boolean>;
+  // After a run, before another scene is shown or the dialog closes. A later wish takes the place of
+  // one that still waits for its answer.
+  mayLeave(wish: LeaveWish): boolean | Promise<boolean>;
 }
 
 export interface Teleprompter {
@@ -61,6 +64,8 @@ export interface Teleprompter {
   // To be called when the page shows another plan, also while the dialog is open.
   planChanged(): void;
   slot: HTMLElement;
+  // Empty: a place beside the line that is read, for what a recorder sees.
+  besideWords: HTMLElement;
   listen(listener: TeleprompterListener): void;
   setGuard(guard: TeleprompterGuard): void;
   // Begins with the countdown.

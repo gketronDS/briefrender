@@ -1,6 +1,8 @@
 // Which files of a job folder a saved project keeps, and which it does not keep yet: the one
 // place that says so. When projects begin to keep another file, move its name from the second
 // list to the first, here and in docs/saved-projects.md. A folder's name ends in a slash.
+import { PRESENTER_FILE } from '../../media-executor/src/voice/presenter-file.ts';
+import { TAKES_FILE } from '../../media-executor/src/voice/takes.ts';
 import { VOICE_FILE } from '../../media-executor/src/voice/voice-file.ts';
 import { DRAFT_FILE, RENDER_COUNT_FILE } from './draft-record.ts';
 import { PLAN_FINGERPRINT_FILE, REPLY_CACHE_FOLDER } from './plan-files.ts';
@@ -11,6 +13,8 @@ export const KEPT_NAMES = ['deck.json', 'plan.json', 'assets/'];
 
 export const UNSTORED_NAMES = [
   VOICE_FILE,
+  // The list of a person's recordings, and whose face is shown.
+  TAKES_FILE, PRESENTER_FILE,
   'voice/',
   // What `render` writes.
   'video.mp4', 'manifest.json', 'captions.vtt', 'captions.srt', 'render-report.json',
