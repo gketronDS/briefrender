@@ -18,7 +18,7 @@ function folderWith(voiceText: string, files: LocalFile[] = [], clips: LocalFile
 const savedTrack = (number: number, voiceText: string, files: OpenedFile[] = []): OpenedVoice => ({ id: `track-${number}`, number, voiceText, files });
 
 const SILENT: FolderVoice = { track: { status: 'none' }, clips: [], leftBehind: [] };
-const NOTHING: FoundVoiceTracks = { startedFrom: null, newest: null, paidClips: [] };
+const NOTHING: FoundVoiceTracks = { startedFrom: null, newest: null, paidClips: [], everKept: [] };
 const [ann, bob] = [savedTrack(1, 'Ann'), savedTrack(2, 'Bob')];
 
 // The status, and the numbers of the track the folder is or came from and of a newer one.

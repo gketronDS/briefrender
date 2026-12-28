@@ -124,7 +124,7 @@ test('sound that changes while it is being saved is refused, and nothing half ol
   const result = await saveFolder({ ...job.services, objects: { ...objects, putFile } }, LOCAL_PRINCIPAL, job.folder);
   assert.ok(result.status === 'unchanged' && result.voice.clips.status === 'refused' && result.voice.track.status === 'refused', JSON.stringify(result));
   assert.equal(result.voice.track.refusal.code, 'content_mismatch');
-  assert.deepEqual(await saved(), { startedFrom: null, newest: null, paidClips: [] });
+  assert.deepEqual(await saved(), { startedFrom: null, newest: null, paidClips: [], everKept: [] });
 });
 
 test('a copy from before a clip was edited does not put the earlier clip back without saying so', async () => {

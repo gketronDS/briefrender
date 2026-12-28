@@ -6,7 +6,8 @@ import { isUuid } from '../db/run-mutation.ts';
 import type { Principal } from '../ports.ts';
 import { openedFile, withVoiceFiles } from './open-project.ts';
 import type { OpenedFile, OpenedVoice, VoiceTrackRow } from './open-project.ts';
-import { readNewestPaidClips } from './paid-clip-rows.ts';
+import { readEveryKeptClip, readNewestPaidClips } from './paid-clip-rows.ts';
+import type { KeptClip } from './paid-clip-rows.ts';
 import type { ProjectServices } from './project-services.ts';
 import { normalizedId } from './version-ref.ts';
 
@@ -18,6 +19,8 @@ export interface FoundVoiceTracks {
   newest: OpenedVoice | null;
   // The newest file of each path. Unlike in openProject, one that a track uses is here too.
   paidClips: OpenedFile[];
+  // Those and every earlier file. So a caller can tell an old clip from one the project never had.
+  everKept: KeptClip[];
 }
 
 // `startedFrom` is the id of a track. Throws a ConnectionLostError when the database cannot be
@@ -29,13 +32,14 @@ export function findVoiceTracks(
   const startedFromId = input.startedFrom === null ? null : normalizedId(input.startedFrom);
   return services.database.readSnapshot(async (sql) => {
     if (!isUuid(projectId)) {
-      return { startedFrom: null, newest: null, paidClips: [] };
+      return { startedFrom: null, newest: null, paidClips: [], everKept: [] };
     }
     const newest = await readNewestTrack(sql, principal, projectId);
     const isNewest = newest !== null && newest.id === startedFromId;
     const startedFrom = isNewest ? newest : await readTrack(sql, principal, projectId, startedFromId);
     const paidClips = (await readNewestPaidClips(sql, principal, projectId)).map(openedFile);
-    return { startedFrom, newest, paidClips };
+    const everKept = await readEveryKeptClip(sql, principal, projectId);
+    return { startedFrom, newest, paidClips, everKept };
   });
 }
 

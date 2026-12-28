@@ -8,13 +8,13 @@ import { keepPaidClips } from '../src/projects/keep-paid-clips.ts';
 import type { PreparedVoice } from '../src/projects/prepare-voice.ts';
 import { recordVoiceTrack } from '../src/projects/record-voice-track.ts';
 import type { VersionRef } from '../src/projects/version-ref.ts';
-import { createSampleProject, sampleVersion } from '../src/testing/sample-project.ts';
+import { createSampleProject, sampleVersion, writeLocalFile } from '../src/testing/sample-project.ts';
 import type { SampleProject } from '../src/testing/sample-project.ts';
 import { sampleVoice } from '../src/testing/sample-voice.ts';
 import { createTestDatabase } from '../src/testing/test-database.ts';
 import type { TestDatabase } from '../src/testing/test-database.ts';
 
-const NONE = { startedFrom: null, newest: null, paidClips: [] };
+const NONE = { startedFrom: null, newest: null, paidClips: [], everKept: [] };
 
 let testDatabase: TestDatabase;
 let sample: SampleProject;
@@ -55,7 +55,7 @@ test('a folder finds the track it started from and the newest one, each with its
   assert.deepEqual(startedFrom?.files.map((file) => file.path), ann.files.map((file) => file.path).sort());
   assert.deepEqual([newest?.id, newest?.number, newest?.voiceText], [second, 2, bob.voiceText]);
   for (const unknown of [null, randomUUID(), 'not-an-id']) {
-    assert.deepEqual(await find(unknown), { startedFrom: null, newest, paidClips: [] });
+    assert.deepEqual(await find(unknown), { startedFrom: null, newest, paidClips: [], everKept: [] });
   }
   for (const projectId of [randomUUID(), 'not-an-id']) {
     assert.deepEqual(await find(first, projectId), NONE);
@@ -70,4 +70,18 @@ test('the paid clips are found, also those that the newest track uses', async ()
   await keepPaidClips(sample.services, LOCAL_PRINCIPAL, { projectId: version.projectId, files: cat.files });
   const { paidClips } = await find(null);
   assert.deepEqual(paidClips.map(({ path, object }) => [path, object.sha256]), cat.files.map((file) => [file.path, file.sha256]).sort());
+});
+
+test('a clip that is not the newest of its path any more is still told', async () => {
+  const path = 'paid-voice-s1.mp3';
+  const hashes: string[] = [];
+  for (const content of ['ID3 paid', 'ID3 edited']) {
+    const clip = await writeLocalFile(sample.folder, path, content, 'audio/mpeg');
+    await keepPaidClips(sample.services, LOCAL_PRINCIPAL, { projectId: version.projectId, files: [clip] });
+    hashes.push(clip.sha256);
+  }
+  const { paidClips, everKept } = await find(null);
+  assert.deepEqual(paidClips.filter((clip) => clip.path === path).map(({ object }) => object.sha256), hashes.slice(1));
+  const kept = everKept.filter((clip) => clip.path === path).map((clip) => clip.sha256);
+  assert.deepEqual(kept.sort(), hashes.sort());
 });

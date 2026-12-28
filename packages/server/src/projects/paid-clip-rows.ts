@@ -21,6 +21,20 @@ export function readNewestPaidClips(sql: SqlRunner, principal: Principal, projec
   );
 }
 
+export interface KeptClip {
+  path: string;
+  sha256: string;
+}
+
+// Each file that was ever kept under each path, the newest too.
+export function readEveryKeptClip(sql: SqlRunner, principal: Principal, projectId: string): Promise<KeptClip[]> {
+  return sql.query<KeptClip>(
+    `SELECT DISTINCT path, object_sha256 AS sha256 FROM paid_clips
+     WHERE workspace_id = $1 AND project_id = $2 ORDER BY path, sha256`,
+    [principal.workspaceId, projectId],
+  );
+}
+
 // Those that are not the newest file of their path. A clip that was kept before a newer one is
 // among them: it is what the folder holds now, so it becomes the newest again.
 export function clipsToAdd(clips: readonly LocalFile[], newest: readonly PaidClipRow[]): LocalFile[] {
