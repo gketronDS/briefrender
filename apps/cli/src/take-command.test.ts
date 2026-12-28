@@ -12,9 +12,9 @@ import { writeDockerWithoutContainer, writeStandInDocker } from '../../media-exe
 import { GitHubError } from '../../orchestrator/sources/github/github-errors.ts';
 import { IntakeError } from '../../orchestrator/sources/intake/intake-error.ts';
 import type { SafeFetch } from '../../orchestrator/sources/intake/safe-fetch.ts';
+import { takeIn } from './take-in.ts';
 import { runTakeCommand } from './take-command.ts';
 import type { TakeEnvironment } from './take-command.ts';
-import { takeIn } from './take-in.ts';
 
 async function temporaryFolder(t: TestContext): Promise<string> {
   const folder = await mkdtemp(join(tmpdir(), 'briefrender-take-'));
@@ -268,9 +268,15 @@ test('while the given file is still being read, Ctrl-C ends the program as ever'
   assert.deepEqual([code, isListening], [1, false]);
 });
 
-test('a file that could not be written is told, also after Ctrl-C', async (t) => {
+test('after Ctrl-C it does not say that nothing was written when something was', async (t) => {
   const folder = await temporaryFolder(t);
-  await writeFile(join(folder, 'a-file'), '');
-  const input = { filename: 'plans.txt', bytes: Buffer.from('Two plans.') };
-  await assert.rejects(takeIn(input, { fetch: noFetch, outputDir: join(folder, 'a-file', 'new'), signal: AbortSignal.abort() }), { code: 'ENOTDIR' });
+  const output = join(folder, 'new');
+  // Stands for a disk that got full after the first file.
+  const docker = await writeStandInDocker(folder, `mkdir '${output}'; echo > '${output}/part'; exec sleep 30`);
+  const onInterrupt = (listener: (signal: 'SIGINT') => void) => {
+    const timer = setInterval(() => existsSync(join(output, 'part')) && listener('SIGINT'), 20);
+    return () => clearInterval(timer);
+  };
+  const { code, stderr } = await run(['https://example.com/', '--out', output, '--isolated'], { safeFetch: site(PAGE, 'text/html'), isolation: { docker }, onInterrupt });
+  assert.deepEqual([code, stderr], [130, `Interrupted by SIGINT. What is in ${output} is not complete; delete it.\n`]);
 });

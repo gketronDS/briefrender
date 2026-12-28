@@ -5,6 +5,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { DeckSchema, parseDeck, skippedShapes } from '../../../../packages/contracts/src/deck.ts';
 import type { AssetRef, Deck } from '../../../../packages/contracts/src/deck.ts';
+import { sourceGaps } from '../../../../packages/contracts/src/source-gaps.ts';
 import { readSourceMaterial } from '../../../../packages/contracts/src/source-material.ts';
 import type { SourceMaterial } from '../../../../packages/contracts/src/source-material.ts';
 import { isNestedTooDeeply } from '../../../../packages/server/src/projects/json-nesting.ts';
@@ -79,7 +80,7 @@ export function checkReadAnswer(answer: Uint8Array, original: OriginalFile): Che
 }
 
 // Besides the deck's own rules, this makes sure that the steps after this one can use the deck:
-// list the shapes that were left out, and write it to deck.json.
+// list the shapes and parts that were left out, and write it to deck.json.
 function readDeck(deckBytes: Uint8Array): Deck {
   if (deckBytes.length > MAX_DECK_BYTES) {
     throw new Error('deck.json is too large');
@@ -96,6 +97,7 @@ function readDeck(deckBytes: Uint8Array): Deck {
   }
   const deck = parseDeck(json);
   skippedShapes(deck);
+  sourceGaps(deck);
   // The text that decompose writes. Throws when it would be longer than a string can be.
   void (JSON.stringify(deck, null, 2) + '\n');
   return deck;

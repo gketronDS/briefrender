@@ -123,6 +123,7 @@ const HOSTILE_ANSWERS: Record<string, [RegExp, (answer: Answer) => void]> = {
       element.fact_ids = ['f1'];
     }
   })],
+  'left-out parts that are no list': [/array/, (answer) => changeDeck(answer, (deck) => (deck.source.gaps = 'x'))],
   'a deck that passes for a brief': [/does not belong/, (answer) => changeDeck(answer, (deck) => (deck.source.format = 'brief'))],
   'the same file twice': [/listed twice/, (answer) => {
     answer.header.files.push(answer.header.files[1] as { path: string; size: number });
