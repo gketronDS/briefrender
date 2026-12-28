@@ -15,10 +15,11 @@ test('the chosen microphone and camera are remembered apart', () => {
   assert.equal(devices.read('camera'), 'cam-2');
 });
 
-test('a browser that refuses to store anything leaves the choice to itself', () => {
+test('a browser that refuses to store anything still keeps the choice as long as the page is open', () => {
   const devices = makeRememberedDevices(() => {
     throw new Error('not allowed');
   });
-  devices.write('camera', 'cam-2');
   assert.equal(devices.read('camera'), '');
+  devices.write('camera', 'cam-2');
+  assert.equal(devices.read('camera'), 'cam-2');
 });

@@ -1,5 +1,5 @@
-// The microphone and the camera that a person chose, kept in the browser for the next time. A browser
-// may refuse to store anything. Then its own choice counts.
+// The microphone and the camera that a person chose from the list, kept in the browser for the next
+// time. A browser may refuse to store anything. Then the choice holds as long as the page is open.
 import type { Device } from './voice-recorder.ts';
 
 export interface RememberedDevices {
@@ -12,8 +12,13 @@ const KEYS: Record<Device, string> = { microphone: 'teleprompter-microphone', ca
 
 // `openStorage` is a function because even asking a browser for its localStorage can throw.
 export function makeRememberedDevices(openStorage: () => Pick<Storage, 'getItem' | 'setItem'>): RememberedDevices {
+  const chosenHere = new Map<Device, string>();
   return {
     read: (device) => {
+      const chosen = chosenHere.get(device);
+      if (chosen !== undefined) {
+        return chosen;
+      }
       try {
         return openStorage().getItem(KEYS[device]) ?? '';
       } catch {
@@ -24,6 +29,7 @@ export function makeRememberedDevices(openStorage: () => Pick<Storage, 'getItem'
       if (id === '') {
         return;
       }
+      chosenHere.set(device, id);
       try {
         openStorage().setItem(KEYS[device], id);
       } catch {

@@ -35,7 +35,7 @@ export function recordTakes(teleprompter: Teleprompter, host: TakeRecorderHost, 
   const remembered = makeRememberedDevices(() => window.localStorage);
   const saver = makeTakeSaver(host, happen);
   const panel = makeRecorderPanel(
-    { practise, record: openDevices, tryAgain, download: downloadTake, throwAway, useSaved, recordAgain: teleprompter.start, goToNext: teleprompter.goToNext },
+    { practise, record: openDevices, chooseDevice: remembered.write, tryAgain, download: downloadTake, throwAway, useSaved, recordAgain: teleprompter.start, goToNext: teleprompter.goToNext },
     teleprompter.focus,
   );
   const preview = makeFacePreview();
@@ -73,12 +73,6 @@ export function recordTakes(teleprompter: Teleprompter, host: TakeRecorderHost, 
 
   // ── The microphone and the camera ──────────────────────────────────────────
 
-  // What was chosen in the list just now, or else the last time.
-  function wantedId(device: Device): string {
-    const chosen = panel.chosen(device);
-    return chosen === '' ? remembered.read(device) : chosen;
-  }
-
   // Whatever is on goes off first, so the camera does not stay on for a recording of the voice alone.
   async function openDevices(withCamera: boolean): Promise<void> {
     recorder.close();
@@ -87,7 +81,9 @@ export function recordTakes(teleprompter: Teleprompter, host: TakeRecorderHost, 
       happen({ kind: 'microphone_failed', problem: cannotRecord(withCamera) });
       return;
     }
-    const opened = await recorder.open({ microphoneId: wantedId('microphone'), withCamera, cameraId: wantedId('camera') });
+    // Not what the lists show: when the chosen device is not connected, that is another one, and the
+    // chosen one is to be used again as soon as it is back.
+    const opened = await recorder.open({ microphoneId: remembered.read('microphone'), withCamera, cameraId: remembered.read('camera') });
     if (opened === null) {
       // The person has gone back to practising, or has chosen another device meanwhile.
       return;
@@ -95,10 +91,6 @@ export function recordTakes(teleprompter: Teleprompter, host: TakeRecorderHost, 
     if (!opened.ok) {
       happen({ kind: 'microphone_failed', problem: openingProblem(opened.error, withCamera) });
       return;
-    }
-    remembered.write('microphone', panel.chosen('microphone'));
-    if (withCamera) {
-      remembered.write('camera', panel.chosen('camera'));
     }
     happen({ kind: 'microphone_opened' });
     if (panel.root.contains(document.activeElement)) {

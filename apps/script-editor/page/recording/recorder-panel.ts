@@ -21,16 +21,16 @@ export interface PanelView extends TakeResultView {
 
 export interface PanelActions extends TakeResultActions {
   practise(): void;
-  // Opens the devices that are chosen in the lists.
+  // Opens the microphone, and the camera when it is wanted.
   record(withCamera: boolean): void;
+  // Another one was chosen from its list. `record` follows.
+  chooseDevice(device: Device, id: string): void;
 }
 
 export interface RecorderPanel {
   root: HTMLElement;
   show(view: PanelView): void;
   showDevices(device: Device, choices: DeviceChoice[], usedId: string): void;
-  // Empty while there is none to choose from.
-  chosen(device: Device): string;
   showLevel(level: number, isSilent: boolean): void;
   // Brings what the person has to see or press into view.
   callAttention(): void;
@@ -60,10 +60,10 @@ function makeModeChoice(text: string, onChoose: () => void): { label: HTMLElemen
   return { label, input };
 }
 
-function makeDeviceList(name: string, onChoose: () => void): HTMLSelectElement {
+function makeDeviceList(name: string, onChoose: (id: string) => void): HTMLSelectElement {
   const list = makeElement('select');
   list.setAttribute('aria-label', name);
-  list.addEventListener('change', onChoose);
+  list.addEventListener('change', () => onChoose(list.value));
   return list;
 }
 
@@ -73,7 +73,14 @@ export function makeRecorderPanel(actions: PanelActions, focusTeleprompter: () =
   const recordVoice = makeModeChoice('Record my voice', () => actions.record(false));
   const recordFace = makeModeChoice('Record my voice and face', () => actions.record(true));
   const openAgain = () => actions.record(recordFace.input.checked);
-  const lists: Record<Device, HTMLSelectElement> = { microphone: makeDeviceList('Microphone', openAgain), camera: makeDeviceList('Camera', openAgain) };
+  function chooseDevice(device: Device, id: string): void {
+    actions.chooseDevice(device, id);
+    openAgain();
+  }
+  const lists: Record<Device, HTMLSelectElement> = {
+    microphone: makeDeviceList('Microphone', (id) => chooseDevice('microphone', id)),
+    camera: makeDeviceList('Camera', (id) => chooseDevice('camera', id)),
+  };
   const openButton = makeButton('');
   openButton.addEventListener('click', openAgain);
   // Turned off as a whole during a run, but not while the browser asks for the microphone: a person
@@ -163,7 +170,6 @@ export function makeRecorderPanel(actions: PanelActions, focusTeleprompter: () =
     root,
     show,
     showDevices,
-    chosen: (device) => lists[device].value,
     showLevel: (level, isSilent) => {
       const decibels = 20 * Math.log10(Math.max(level, 0.000_01));
       meter.value = Math.max(0, 1 - decibels / LOWEST_DECIBELS);
