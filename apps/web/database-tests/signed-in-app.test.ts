@@ -15,7 +15,7 @@ import { connectProvider } from '../server/accounts/sign-in-provider.ts';
 import type { AccountReply, AccountView, InviteReply } from '../server/accounts/account-types.ts';
 import { runCli } from '../../cli/src/cli.ts';
 import { writeMarkerJob } from '../../media-executor/src/testing/marker-job.ts';
-import type { ScriptServer } from '../../script-editor/server.ts';
+import { findFreePort } from '../server/testing/free-port.ts';
 import { NO_NETWORK } from '../../script-editor/testing/editor-client.ts';
 import type { AccountServices } from '../../../packages/server/src/accounts/account-services.ts';
 import { ConnectionLostError, StatementRefusedError } from '../../../packages/server/src/db/database.ts';
@@ -23,13 +23,12 @@ import type { Database } from '../../../packages/server/src/db/database.ts';
 import { createTestDatabase } from '../../../packages/server/src/testing/test-database.ts';
 import type { TestDatabase } from '../../../packages/server/src/testing/test-database.ts';
 
-const PORT = 42_000 + (process.pid % 2_000);
+const PORT = await findFreePort();
 const ORIGIN = `http://127.0.0.1:${PORT}`;
 let scratch: string;
 let videosFolder: string;
 let testDatabase: TestDatabase;
 let service: PretendService;
-let server: ScriptServer;
 let databaseError: Error | null = null;
 const terminalLines: string[] = [];
 
@@ -39,10 +38,16 @@ const webhook: PublicRoute = {
   answer: async (_request, response) => void response.writeHead(204).end(),
 };
 
+// What was started, to be ended in the opposite order. Also when the start failed half way: what is
+// left running would keep this file from ever ending, and Node may then not show the failure.
+const endings: (() => unknown)[] = [];
+
 before(async () => {
   scratch = await mkdtemp(join(tmpdir(), 'briefrender-accounts-'));
   videosFolder = join(scratch, 'videos');
+  endings.push(() => rm(scratch, { recursive: true }));
   testDatabase = await createTestDatabase({ migrated: true });
+  endings.push(() => testDatabase.drop());
   const real = testDatabase.database;
   const database: Database = {
     write: (work) => (databaseError === null ? real.write(work) : Promise.reject(databaseError)),
@@ -51,6 +56,7 @@ before(async () => {
   };
   const services: AccountServices = { database, clock: { now: () => new Date() }, ids: { newId: randomUUID } };
   service = await startPretendService({ port: 0, mayReturnTo: `${ORIGIN}/sign-in/done` });
+  endings.push(() => service.close());
   const write = (line: string) => terminalLines.push(line) > 0;
   const started = await startSignedInApp({
     publicAddress: new URL(ORIGIN), port: PORT, services, provider: connectProvider(service.settings), publicRoutes: [webhook],
@@ -58,13 +64,12 @@ before(async () => {
     terminal: { stdout: { write }, stderr: { write } }, hasSay: false,
   });
   assert.ok(started.status === 'listening', JSON.stringify(started));
-  server = started.server;
+  endings.push(() => started.server.close('SIGTERM'));
 });
 after(async () => {
-  await server.close('SIGTERM');
-  service.close();
-  await testDatabase.drop();
-  await rm(scratch, { recursive: true });
+  for (const end of endings.reverse()) {
+    await end();
+  }
 });
 
 // As much of a browser as signing in needs: it keeps cookies, and shows where it is sent on.

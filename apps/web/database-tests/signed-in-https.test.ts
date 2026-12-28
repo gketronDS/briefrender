@@ -17,12 +17,12 @@ import { connectProvider, SignInFailed } from '../server/accounts/sign-in-provid
 import type { AccountReply } from '../server/accounts/account-types.ts';
 import { startAppWithAccounts } from '../../cli/src/app-accounts.ts';
 import { runCli } from '../../cli/src/cli.ts';
-import type { ScriptServer } from '../../script-editor/server.ts';
+import { findFreePort } from '../server/testing/free-port.ts';
 import { NO_NETWORK } from '../../script-editor/testing/editor-client.ts';
 import { createTestDatabase } from '../../../packages/server/src/testing/test-database.ts';
 import type { TestDatabase } from '../../../packages/server/src/testing/test-database.ts';
 
-const PORT = 44_000 + (process.pid % 2_000);
+const PORT = await findFreePort();
 const HOST = 'app.example.com';
 const tools = {
   runCommand: runCli, links: { fetch: NO_NETWORK }, story: { env: {}, fetch: NO_NETWORK }, voice: { elevenLabsApiKey: undefined, fetch: NO_NETWORK },
@@ -31,22 +31,27 @@ const tools = {
 let scratch: string;
 let testDatabase: TestDatabase;
 let service: PretendService;
-let server: ScriptServer;
+
+// What was started, to be ended in the opposite order. Also when the start failed half way: what is
+// left running would keep this file from ever ending, and Node may then not show the failure.
+const endings: (() => unknown)[] = [];
 
 before(async () => {
   scratch = await mkdtemp(join(tmpdir(), 'briefrender-https-'));
+  endings.push(() => rm(scratch, { recursive: true }));
   testDatabase = await createTestDatabase({ migrated: true });
+  endings.push(() => testDatabase.drop());
   service = await startPretendService({ port: 0, mayReturnTo: `https://${HOST}/sign-in/done` });
+  endings.push(() => service.close());
   const services = { database: testDatabase.database, clock: { now: () => new Date() }, ids: { newId: randomUUID } };
   const started = await startSignedInApp({ ...tools, publicAddress: new URL(`https://${HOST}`), port: PORT, services, provider: connectProvider(service.settings), videosFolder: join(scratch, 'videos') });
   assert.ok(started.status === 'listening', JSON.stringify(started));
-  server = started.server;
+  endings.push(() => started.server.close('SIGTERM'));
 });
 after(async () => {
-  await server.close('SIGTERM');
-  service.close();
-  await testDatabase.drop();
-  await rm(scratch, { recursive: true });
+  for (const end of endings.reverse()) {
+    await end();
+  }
 });
 
 interface Reply {
@@ -139,7 +144,7 @@ test('an answer that the service did not sign lets nobody in', async () => {
 });
 
 test('with the pretend service a person is the same one after a restart', async () => {
-  const port = PORT - 2_100;
+  const port = await findFreePort();
   const origin = `http://127.0.0.1:${port}`;
   const seen: string[] = [];
   for (let start = 0; start < 2; start += 1) {
