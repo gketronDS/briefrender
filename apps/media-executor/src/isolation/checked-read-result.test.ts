@@ -14,7 +14,7 @@ import { decodeMessage, encodeMessage } from './read-task-format.ts';
 const FILENAME = 'deck.pptx';
 
 function askToRead(bytes: Uint8Array, filename = FILENAME): Promise<Buffer> {
-  return answerReadRequest(encodeMessage({ filename, render_slide_images: false }, [bytes]));
+  return answerReadRequest(encodeMessage({ filename, render_slide_images: false, document: null }, [bytes]));
 }
 
 for (const name of FIXTURE_DECK_NAMES) {
@@ -157,7 +157,7 @@ test('every changed answer is turned down', async (t) => {
         position += size;
       }
       change(answer);
-      const changed = encodeMessage(answer.header as Parameters<typeof encodeMessage>[0], answer.bodies);
+      const changed = encodeMessage(answer.header, answer.bodies);
       assert.throws(() => checkReadAnswer(changed, { sha256: sha256Hex(bytes), filename: FILENAME }), reason);
     });
   }
@@ -170,7 +170,7 @@ test('a deck with our own brand, as a notebook has, is accepted', async () => {
   const deckSize = files[0]?.size ?? 0;
   const answer: Answer = { header: header as Answer['header'], bodies: [body.subarray(0, deckSize), body.subarray(deckSize)] };
   changeDeck(answer, (deck) => Object.assign(deck, { brand: OWN_DECK_BRAND }));
-  const changed = encodeMessage(answer.header as Parameters<typeof encodeMessage>[0], answer.bodies);
+  const changed = encodeMessage(answer.header, answer.bodies);
   assert.equal(checkReadAnswer(changed, { sha256: sha256Hex(bytes), filename: FILENAME }).status, 'read');
 });
 

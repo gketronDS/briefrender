@@ -9,7 +9,7 @@ import { fileSystemError } from './plan-files.ts';
 import { takeIn } from './take-in.ts';
 import type { IntakeInput, IntakeResult, TakenIn, TakeInOptions } from './take-in.ts';
 
-export const TAKE_USAGE_LINE = 'Usage: npm run cli -- take <link or file> --out <new folder> [--whole-folder]';
+export const TAKE_USAGE_LINE = 'Usage: npm run cli -- take <link or file> --out <new folder> [--whole-folder] [--isolated]';
 
 const EXIT_OK = 0;
 const EXIT_FAILED = 1;
@@ -20,7 +20,8 @@ const PART_NAMES: Readonly<Record<TakenIn['kind'], string>> = {
   deck: 'slides', pdf: 'pages', notebook: 'parts', document: 'passages', web_page: 'passages', repository: 'passages',
 };
 
-export type TakeEnvironment = Pick<TakeInOptions, 'fetch' | 'safeFetch' | 'readRepository' | 'now'>;
+// `isolation` says which container is used with --isolated.
+export type TakeEnvironment = Pick<TakeInOptions, 'fetch' | 'safeFetch' | 'readRepository' | 'now' | 'isolation'>;
 
 // argv is what follows 'take'.
 export async function runTakeCommand(argv: string[], io: CliIo, environment: TakeEnvironment): Promise<number> {
@@ -44,7 +45,7 @@ export async function runTakeCommand(argv: string[], io: CliIo, environment: Tak
   try {
     const input = await inputOf(args.given);
     const { fetch, safeFetch, readRepository, now } = environment;
-    result = await takeIn(input, { fetch, safeFetch, readRepository, now, wholeFolder: args.wholeFolder, outputDir: args.folder, onProgress: (sentence) => io.stdout.write(`${sentence}\n`) });
+    result = await takeIn(input, { fetch, safeFetch, readRepository, now, wholeFolder: args.wholeFolder, isolation: args.isolated ? (environment.isolation ?? {}) : undefined, outputDir: args.folder, onProgress: (sentence) => io.stdout.write(`${sentence}\n`) });
   } catch (error) {
     const fileError = fileSystemError(error);
     if (fileError === null) throw error;
@@ -54,12 +55,12 @@ export async function runTakeCommand(argv: string[], io: CliIo, environment: Tak
   return report(result, args.folder, io);
 }
 
-function parseTakeArguments(argv: string[]): { given: string; folder: string; wholeFolder: boolean } | null {
+function parseTakeArguments(argv: string[]): { given: string; folder: string; wholeFolder: boolean; isolated: boolean } | null {
   try {
-    const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: { out: { type: 'string' }, 'whole-folder': { type: 'boolean', default: false } } });
+    const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: { out: { type: 'string' }, 'whole-folder': { type: 'boolean', default: false }, isolated: { type: 'boolean', default: false } } });
     const [given] = positionals;
     const isComplete = positionals.length === 1 && given !== undefined && values.out !== undefined && values.out.trim() !== '';
-    return isComplete ? { given, folder: values.out as string, wholeFolder: values['whole-folder'] } : null;
+    return isComplete ? { given, folder: values.out as string, wholeFolder: values['whole-folder'], isolated: values.isolated } : null;
   } catch {
     // parseArgs throws on an unknown option or a missing option value.
     return null;

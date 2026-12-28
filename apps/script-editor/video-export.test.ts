@@ -12,6 +12,7 @@ import { runTestFfmpeg } from '../media-executor/src/testing/audio.ts';
 import { writeNumberedCamera } from '../media-executor/src/testing/camera-file.ts';
 import { writeFakeFfmpeg } from '../media-executor/src/testing/fake-ffmpeg.ts';
 import { writeMarkerJob } from '../media-executor/src/testing/marker-job.ts';
+import { writeDockerWithoutContainer } from '../media-executor/src/testing/stand-in-docker.ts';
 import type { DownloadReply, DownloadView, VideoRunView } from './script-types.ts';
 import { openEditor, saveBody } from './testing/editor-client.ts';
 import type { EditorClient, EditorOptions } from './testing/editor-client.ts';
@@ -155,6 +156,17 @@ test('a file that render made with other options is compared with the same optio
   assert.equal(await runCli(['render', folder, '--size', '720p', '--no-burned-captions', '--watermark', 'Draft'], silentIo), 0);
   const { file } = await download(await open(t, folder));
   assert.deepEqual([file?.hasCaptions, file?.isCurrent], [false, true]);
+});
+
+test('with isolation the video of the page is made in the container only', async (t) => {
+  const folder = await copyOf(markerJob);
+  const noTools = { ffmpeg: '/no/such/ffmpeg', ffprobe: '/no/such/ffprobe' };
+  const dockerFolder = await mkdtemp(join(tmpdir(), 'briefrender-docker-'));
+  t.after(() => rm(dockerFolder, { recursive: true, force: true }));
+  const editor = await open(t, folder, { tools: noTools, isolation: { docker: await writeDockerWithoutContainer(dockerFolder) } });
+  await prepare(editor);
+  assert.deepEqual(await finishedRun(editor), { state: 'finished', result: 'done', lines: [] });
+  assert.equal((await download(editor)).file?.isCurrent, true);
 });
 
 // ── One piece of work, and stopping it ───────────────────────────────────────

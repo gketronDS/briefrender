@@ -17,8 +17,10 @@ import { CAPTION_FONT_PATH } from '../../../packages/render/src/font-metrics.ts'
 import { goneSceneFaceLeftOut, presenterLeftOut } from '../../../packages/render/src/render-issues.ts';
 import { toSrt, toWebVtt } from '../../../packages/render/src/sidecars.ts';
 import { exportVideo, findPresenterProblem } from '../../media-executor/src/ffmpeg-export.ts';
-import type { ExportResult } from '../../media-executor/src/ffmpeg-export.ts';
+import type { ExportRequest, ExportResult } from '../../media-executor/src/ffmpeg-export.ts';
 import type { FfmpegTools } from '../../media-executor/src/ffmpeg-tools.ts';
+import { exportVideoInContainer, findContainerExportProblem } from '../../media-executor/src/isolation/export-in-container.ts';
+import type { Isolation } from '../../media-executor/src/isolation/read-untrusted-file.ts';
 import { writeFileAtomically } from '../../media-executor/src/job-files.ts';
 import type { VoiceEntry } from '../../media-executor/src/voice/voice-file.ts';
 import { damageWarning } from '../../media-executor/src/voice/voice-issues.ts';
@@ -28,7 +30,7 @@ import type { JobManifest } from './job-manifest.ts';
 import { interruptedExitCode } from './plan-command.ts';
 import type { InterruptSignal, PlanEnvironment } from './plan-command.ts';
 
-export const RENDER_USAGE_LINE = 'Usage: npm run cli -- render <folder> [--size 1080p|720p] [--no-burned-captions] [--watermark <text>] [--no-voice]';
+export const RENDER_USAGE_LINE = 'Usage: npm run cli -- render <folder> [--size 1080p|720p] [--no-burned-captions] [--watermark <text>] [--no-voice] [--isolated]';
 
 const EXIT_OK = 0;
 const EXIT_FAILED = 1;
@@ -47,6 +49,8 @@ export interface RenderArguments {
   burnedCaptions: boolean;
   watermarkText: string | null;
   noVoice: boolean;
+  // Run FFmpeg only inside a container; see docs/untrusted-files.md.
+  isolated: boolean;
 }
 
 function isOutputSizeName(value: string): value is OutputSizeName {
@@ -66,6 +70,7 @@ export function parseRenderArguments(argv: string[]): RenderArguments | null {
         'no-burned-captions': { type: 'boolean' },
         watermark: { type: 'string' },
         'no-voice': { type: 'boolean' },
+        isolated: { type: 'boolean' },
       },
     });
   } catch {
@@ -89,6 +94,7 @@ export function parseRenderArguments(argv: string[]): RenderArguments | null {
     burnedCaptions: parsed.values['no-burned-captions'] !== true,
     watermarkText: watermark ?? null,
     noVoice: parsed.values['no-voice'] === true,
+    isolated: parsed.values.isolated === true,
   };
 }
 
@@ -221,6 +227,8 @@ function writeRefusal(io: CliIo, problems: string[]): void {
 
 export interface RenderOptions {
   tools?: Partial<FfmpegTools>;
+  // Which container is used with --isolated.
+  isolation?: Isolation;
   // Registers a listener for the signals that end a program, as for the plan command. Without it
   // a signal ends this process at once, and FFmpeg goes on alone.
   onInterrupt?: PlanEnvironment['onInterrupt'];
@@ -232,9 +240,29 @@ async function writeRender(
   job: Extract<JobManifest, { status: 'ready' }>,
   args: RenderArguments,
   io: CliIo,
-  tools: Partial<FfmpegTools> | undefined,
+  options: RenderOptions,
   signal: AbortSignal,
 ): Promise<number | 'interrupted'> {
+  const exportRequest: ExportRequest = {
+    jobFolder: args.folder,
+    manifest: job.manifest,
+    size: OUTPUT_SIZES[args.size],
+    encoder: DEFAULT_ENCODER_SETTINGS,
+    outputFileName: VIDEO_FILE,
+    fontPath: CAPTION_FONT_PATH,
+  };
+  const containerOptions = { ...options.isolation, signal };
+  if (args.isolated) {
+    // Asked before anything is removed, as findPresenterProblem is for a direct render.
+    const problem = await findContainerExportProblem(exportRequest, containerOptions);
+    if (signal.aborted) {
+      return 'interrupted';
+    }
+    if (problem !== null) {
+      writeRefusal(io, [printableSentence(problem)]);
+      return EXIT_FAILED;
+    }
+  }
   const { manifest, voice, facelessSceneIds, goneFaceSceneIds } = job;
   const folder = args.folder;
   // The manifest and the caption files are correct without a video, so they are written first
@@ -278,9 +306,7 @@ async function writeRender(
     io.stderr.write(`${damageWarning(entry.scene_id, entry.file)}\n`);
   }
 
-  const size = OUTPUT_SIZES[args.size];
-  const exportRequest = { jobFolder: folder, manifest, size, encoder: DEFAULT_ENCODER_SETTINGS, outputFileName: VIDEO_FILE, fontPath: CAPTION_FONT_PATH };
-  const exported = await exportVideo(exportRequest, { tools, signal });
+  const exported = args.isolated ? await exportVideoInContainer(exportRequest, containerOptions) : await exportVideo(exportRequest, { tools: options.tools, signal });
   if (exported.status === 'failed' && exported.code === 'interrupted') {
     return 'interrupted';
   }
@@ -300,7 +326,7 @@ async function writeRender(
   const encoder = exported.encoder;
   const megabytes = (exported.fileSizeBytes / 1_000_000).toFixed(1);
   const seconds = (exported.wallClockMs / 1000).toFixed(1);
-  io.stdout.write(`Exported ${exported.videoPath}: ${size.width}x${size.height}, ${encoder.encoder} ${encoder.preset} crf ${encoder.crf}, ${megabytes} MB in ${seconds} s\n`);
+  io.stdout.write(`Exported ${exported.videoPath}: ${exportRequest.size.width}x${exportRequest.size.height}, ${encoder.encoder} ${encoder.preset} crf ${encoder.crf}, ${megabytes} MB in ${seconds} s\n`);
   io.stdout.write(`Wrote ${reportPath}\n`);
   return EXIT_OK;
 }
@@ -324,7 +350,8 @@ export async function runRenderCommand(argv: string[], io: CliIo, options: Rende
   }
   // Asked before anything is removed: with a camera file that cannot be used, the earlier video
   // could not be made again. The export asks again, because a file can change between the two.
-  const presenterProblem = await findPresenterProblem(folder, read.manifest, options.tools);
+  // With --isolated ffprobe must not open them here, and writeRender asks in the container.
+  const presenterProblem = args.isolated ? null : await findPresenterProblem(folder, read.manifest, options.tools);
   if (presenterProblem !== null) {
     writeRefusal(io, [presenterProblem]);
     return EXIT_FAILED;
@@ -340,7 +367,7 @@ export async function runRenderCommand(argv: string[], io: CliIo, options: Rende
   });
   let ending: number | 'interrupted';
   try {
-    ending = await writeRender(read, args, io, options.tools, stopping.signal);
+    ending = await writeRender(read, args, io, options, stopping.signal);
   } finally {
     stopListening?.();
   }

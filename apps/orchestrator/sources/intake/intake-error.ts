@@ -18,6 +18,8 @@ export type IntakeErrorCode =
   | 'unreadable_reply'
   | 'nothing_to_read'
   | 'unreadable_file'
+  // Files are opened in a container only, and that did not work.
+  | 'container_unusable'
   | 'stopped';
 
 export class IntakeError extends Error {

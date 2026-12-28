@@ -1,7 +1,7 @@
 # Start from a link or a file
 
 ```
-npm run cli -- take <link or file> --out <new folder> [--whole-folder]
+npm run cli -- take <link or file> --out <new folder> [--whole-folder] [--isolated]
 ```
 
 This is the first step of a new video when you have something to explain. It works out what you gave it, reads it, and writes what it says into a new folder. It uses no AI and costs nothing.

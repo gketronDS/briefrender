@@ -212,9 +212,9 @@ export async function runCli(argv: string[], io: CliIo, planEnvironment?: PlanEn
     case 'story':
       return runStoryCommand(commandArguments, io, environment);
     case 'render':
-      return runRenderCommand(commandArguments, io, { onInterrupt: environment.onInterrupt });
+      return runRenderCommand(commandArguments, io, { isolation: { image: environment.env.BRIEFRENDER_READER_IMAGE }, onInterrupt: environment.onInterrupt });
     case 'take':
-      return runTakeCommand(commandArguments, io, { fetch: environment.fetch });
+      return runTakeCommand(commandArguments, io, { fetch: environment.fetch, isolation: { image: environment.env.BRIEFRENDER_READER_IMAGE } });
     case 'tracking':
       return runTrackingCommand(commandArguments, io, environment.env);
     case 'project': {

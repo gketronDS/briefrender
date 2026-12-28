@@ -9,13 +9,20 @@
 import { z } from 'zod';
 
 const NEWLINE = 0x0a;
-// Room for the longest list of files allowed below. Longer JSON is not even parsed: a few hundred
+// Room for the longest list of files allowed below, and for a long video's manifest. Longer JSON is not even parsed: a few hundred
 // megabytes of it would keep this process busy for minutes.
 const MAX_HEADER_BYTES = 4_000_000;
+
+// The kinds of file there is a reader for.
+const DeckFormatSchema = z.enum(['pptx', 'pdf', 'ipynb']);
+const DocumentFormatSchema = z.enum(['docx', 'html', 'markdown', 'text']);
 
 export const ReadRequestSchema = z.strictObject({
   filename: z.string(),
   render_slide_images: z.boolean(),
+  // Where a document came from, which its source.json records. Null when only a deck, a PDF or a
+  // notebook is wanted: a document is then refused as an unknown format.
+  document: z.strictObject({ content_type: z.string(), url: z.string().optional(), read_at: z.string() }).nullable(),
 });
 export type ReadRequest = z.output<typeof ReadRequestSchema>;
 
@@ -36,13 +43,16 @@ const SlideImagesReportSchema = z.discriminatedUnion('status', [
 ]);
 
 export const ReadAnswerSchema = z.discriminatedUnion('status', [
-  z.strictObject({ status: z.literal('read'), slide_images: SlideImagesReportSchema, files: z.array(ListedFileSchema).max(20_000) }),
+  z.strictObject({ status: z.literal('read'), format: DeckFormatSchema, slide_images: SlideImagesReportSchema, files: z.array(ListedFileSchema).max(20_000) }),
+  // A document. Its source.json is all that follows.
+  z.strictObject({ status: z.literal('document') }),
   // The file was read and turned down, for example because it is damaged.
-  z.strictObject({ status: z.literal('refused'), code: CodeSchema, message: z.string().max(2000) }),
+  z.strictObject({ status: z.literal('refused'), code: CodeSchema, message: z.string().max(2000), format: DeckFormatSchema.or(DocumentFormatSchema).nullable() }),
 ]);
 export type ReadAnswer = z.output<typeof ReadAnswerSchema>;
 
-export function encodeMessage(header: ReadRequest | ReadAnswer, bodies: readonly Uint8Array[]): Buffer {
+// `header` is a request or an answer of this file or of video-task-format.ts.
+export function encodeMessage(header: object, bodies: readonly Uint8Array[]): Buffer {
   const headerLine = Buffer.from(`${JSON.stringify(header)}\n`, 'utf8');
   return Buffer.concat([headerLine, ...bodies]);
 }

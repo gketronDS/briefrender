@@ -5,8 +5,12 @@
 import { isDeepStrictEqual } from 'node:util';
 import { DeckSchema, parseDeck, skippedShapes } from '../../../../packages/contracts/src/deck.ts';
 import type { AssetRef, Deck } from '../../../../packages/contracts/src/deck.ts';
+import { readSourceMaterial } from '../../../../packages/contracts/src/source-material.ts';
+import type { SourceMaterial } from '../../../../packages/contracts/src/source-material.ts';
 import { isNestedTooDeeply } from '../../../../packages/server/src/projects/json-nesting.ts';
 import { DEFAULT_BRAND } from '../brief-deck/brand.ts';
+import { documentPlace } from '../document/blocks.ts';
+import type { DocumentOrigin } from '../document/blocks.ts';
 import { assetRefFor, sniffMediaType } from '../pptx/assets.ts';
 import { deckAssets } from './deck-assets.ts';
 import { decodeMessage, ReadAnswerSchema } from './read-task-format.ts';
@@ -27,7 +31,8 @@ const MAX_DECK_BYTES = 50_000_000;
 // written in, also in the process that gets the checked deck.
 const MAX_DECK_CONTAINERS = 1_000_000;
 
-export type SlideImagesReport = Extract<ReadAnswer, { status: 'read' }>['slide_images'];
+type DeckAnswer = Extract<ReadAnswer, { status: 'read' }>;
+export type SlideImagesReport = DeckAnswer['slide_images'];
 
 export interface CheckedPicture {
   bytes: Uint8Array;
@@ -38,11 +43,14 @@ export interface CheckedPicture {
 export interface OriginalFile {
   sha256: string;
   filename: string;
+  // Only when a document was allowed too; see ReadRequestSchema.
+  document?: Pick<DocumentOrigin, 'url' | 'readAt'>;
 }
 
 export type CheckedAnswer =
-  | { status: 'read'; deck: Deck; pictures: CheckedPicture[]; slideImages: SlideImagesReport }
-  | { status: 'refused'; code: string; message: string };
+  | { status: 'read'; format: DeckAnswer['format']; deck: Deck; pictures: CheckedPicture[]; slideImages: SlideImagesReport }
+  | { status: 'document'; material: SourceMaterial }
+  | Extract<ReadAnswer, { status: 'refused' }>;
 
 // Throws an Error with a plain reason for an answer that fails any check. A hostile answer can
 // make this use far more memory than its own size, so call it through check-in-worker.ts.
@@ -51,6 +59,9 @@ export function checkReadAnswer(answer: Uint8Array, original: OriginalFile): Che
   const header = ReadAnswerSchema.parse(uncheckedHeader);
   if (header.status === 'refused') {
     return header;
+  }
+  if (header.status === 'document') {
+    return { status: 'document', material: readMaterialOf(body, original) };
   }
   const files = splitFiles(header.files, body);
   const deckBytes = files.get(DECK_FILE);
@@ -64,7 +75,7 @@ export function checkReadAnswer(answer: Uint8Array, original: OriginalFile): Che
   if (header.slide_images.status === 'rendered' && deck.units.some((unit) => unit.background === null)) {
     throw new Error('a slide has no picture although all were reported as made');
   }
-  return { status: 'read', deck, pictures, slideImages: header.slide_images };
+  return { status: 'read', format: header.format, deck, pictures, slideImages: header.slide_images };
 }
 
 // Besides the deck's own rules, this makes sure that the steps after this one can use the deck:
@@ -88,6 +99,33 @@ function readDeck(deckBytes: Uint8Array): Deck {
   // The text that decompose writes. Throws when it would be longer than a string can be.
   void (JSON.stringify(deck, null, 2) + '\n');
   return deck;
+}
+
+// What a document says cannot be checked, but where it says it comes from can: every address and
+// name in it is one that is known here, so no link in it leads a person anywhere else.
+function readMaterialOf(body: Uint8Array, original: OriginalFile): SourceMaterial {
+  if (original.document === undefined) {
+    throw new Error('a document was not asked for');
+  }
+  const reading = readSourceMaterial(body);
+  if (reading.status === 'refused') {
+    throw new Error(reading.reason);
+  }
+  const { material } = reading;
+  const { sha256, filename, document } = original;
+  const place = documentPlace({ filename, ...document });
+  const expectedOrigin = { filename: place.filename, sha256, ...(place.url === undefined ? {} : { url: place.url }), read_at: document.readAt };
+  const isDocument = material.kind === 'document' || material.kind === 'web_page';
+  if (!isDocument || material.id !== `src_${sha256.slice(0, 16)}` || !isDeepStrictEqual(material.origin, expectedOrigin) || material.licence !== undefined) {
+    throw new Error('the document does not belong to the file that was sent');
+  }
+  for (const { url, source } of material.passages) {
+    const isOfPage = url === undefined ? place.url === undefined : place.url !== undefined && (url === place.url || url.startsWith(`${place.url}#`));
+    if (!isOfPage || source.kind !== 'document' || source.name !== material.title) {
+      throw new Error('a passage names another place than the file that was sent');
+    }
+  }
+  return material;
 }
 
 function hasTooManyContainers(json: unknown): boolean {

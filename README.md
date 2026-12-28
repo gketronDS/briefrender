@@ -38,10 +38,10 @@ Run `npm run demo:scene -- /path/to/preview.json /path/to/results.json` and open
 ## Start from a link or a file
 
 ```
-npm run cli -- take <link or file> --out <new folder> [--whole-folder]
+npm run cli -- take <link or file> --out <new folder> [--whole-folder] [--isolated]
 ```
 
-This reads a public web page, a file on GitHub, or a Word, Markdown, text, PDF, PowerPoint or notebook file into a new folder, without AI and at no cost. [Start from a link or a file](docs/links-and-files.md) says what it accepts and how it opens a link safely.
+This reads a public web page, a file on GitHub, or a Word, Markdown, text, PDF, PowerPoint or notebook file into a new folder, without AI and at no cost. [Start from a link or a file](docs/links-and-files.md) says what it accepts and how it opens a link safely. With `--isolated` it opens the file only inside a [container](docs/untrusted-files.md).
 
 ## Start from a brief (no deck needed)
 
@@ -282,7 +282,7 @@ This prints the address of a page on your own computer. The page shows each scen
 ## Open all your videos in a browser (optional)
 
 ```
-npm run cli -- app [<videos folder>] [--port <n>]
+npm run cli -- app [<videos folder>] [--port <n>] [--isolated]
 ```
 
 This prints the address of a page on your own computer, by default `http://127.0.0.1:4181/`. It lists the videos in the folder, by default `briefrender-videos` in your home folder, opens each one in the script editor, and makes new ones: from a brief at once, and from a link, a PowerPoint, PDF, Word, notebook, text or web page file with a story that you approve first. See [the web app](docs/web-app.md).
@@ -333,7 +333,7 @@ This makes one audio file per scene with the `say` program of macOS, takes your 
 This turns a folder holding step 1's `deck.json` (with slide pictures) and step 2's `plan.json` into a video. It makes no model call and no network call, and it costs nothing.
 
 ```
-npm run cli -- render <folder> [--size 1080p|720p] [--no-burned-captions] [--watermark <text>] [--no-voice]
+npm run cli -- render <folder> [--size 1080p|720p] [--no-burned-captions] [--watermark <text>] [--no-voice] [--isolated]
 ```
 
 For example, from a deck to a video with the free stand-in plan:

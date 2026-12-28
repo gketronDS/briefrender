@@ -286,6 +286,15 @@ test('one video is made at a time, and a second request says so', async (t) => {
   assert.equal((await readdir(app.root)).length, 1);
 });
 
+test('with isolation a file is opened only in the container', async (t) => {
+  const app = await openApp(t, undefined, { fetch: NO_NETWORK, isolation: { docker: join(scratch, 'no-such-docker') } });
+  const page = Buffer.from('<title>Plans</title><p>Two plans.</p>');
+  assert.equal((await app.send({ ...WORDS, fileName: 'plans.html' }, page)).status, 202);
+  const ended = await app.ended();
+  assert.match(JSON.stringify(ended), /Files are opened only in a sealed container here/);
+  assert.deepEqual(await readdir(app.root), []);
+});
+
 // ── Ending ───────────────────────────────────────────────────────────────────
 
 test('Ctrl-C waits for the video that is being made', async (t) => {

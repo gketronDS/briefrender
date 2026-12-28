@@ -11,12 +11,12 @@ const original = { sha256: '', filename: 'deck.pptx' };
 
 function answerWithDeck(deckText: string): Buffer {
   const deck = Buffer.from(deckText);
-  return encodeMessage({ status: 'read', slide_images: { status: 'skipped' }, files: [{ path: 'deck.json', size: deck.length }] }, [deck]);
+  return encodeMessage({ status: 'read', format: 'pptx', slide_images: { status: 'skipped' }, files: [{ path: 'deck.json', size: deck.length }] }, [deck]);
 }
 
 test('a good answer gives the same result as a check in this thread', async () => {
   const bytes = await readFixtureDeck('groups-and-pictures');
-  const answer = await answerReadRequest(encodeMessage({ filename: 'deck.pptx', render_slide_images: false }, [bytes]));
+  const answer = await answerReadRequest(encodeMessage({ filename: 'deck.pptx', render_slide_images: false, document: null }, [bytes]));
   const file = { sha256: sha256Hex(bytes), filename: 'deck.pptx' };
   const checked = await checkInWorker(answer, file);
   const direct = checkReadAnswer(answer, file);
