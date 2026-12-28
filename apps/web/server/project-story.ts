@@ -28,7 +28,8 @@ export interface ProjectStoryOptions {
   runCommand: RunCommand;
   tools: StoryTools;
   terminal: CliIo;
-  // Shared by all projects: one paid run at a time, because only one run can be traced at a time.
+  // Shared by all projects: one paid run at a time, as docs/web-app.md says. Tracing does not need
+  // this limit.
   paidRuns: { isRunning: boolean };
   // Runs work that replaces a video while the video's editor does nothing else.
   inEditorTurn: <Result>(work: () => Promise<Result>) => Promise<Result | Refusal>;
@@ -43,7 +44,8 @@ export interface ProjectStory {
   keepSlides(): Promise<StoryDoneReply>;
   change(revision: number, changes: unknown): Promise<StoryDoneReply>;
   stop(): StoryDoneReply;
-  // Takes no new work, stops a paid run and waits for what has begun. Gives the exit code.
+  // Takes no new work, stops a paid run and waits for what has begun, also until the run's trace was
+  // sent, which takes at most 10 seconds. Gives the exit code.
   end(signal: InterruptSignal): Promise<number>;
 }
 
@@ -258,12 +260,16 @@ export function createProjectStory({ id, store, principal, runCommand, tools, te
     const isPaidRunning = run.state === 'running' && run.isPaid;
     stopper?.abort();
     await currentWork;
-    const wasStopped = run.state === 'ended' && run.result === 'stopped';
-    if (isPaidRunning && wasStopped) {
-      terminal.stdout.write(`${stoppedLine(title, run)}\n`);
-      return interruptedExitCode(signal);
+    if (!isPaidRunning || run.state !== 'ended') {
+      return 0;
     }
-    return 0;
+    const wasStopped = run.result === 'stopped';
+    if (wasStopped) {
+      terminal.stdout.write(`${stoppedLine(title, run)}\n`);
+    }
+    // No page can show these any more, such as that the trace did not arrive.
+    terminal.stdout.write(run.messages.map((message) => `${message}\n`).join(''));
+    return wasStopped ? interruptedExitCode(signal) : 0;
   }
 
   return { page, price, propose, approve, keepSlides, change, stop, end };

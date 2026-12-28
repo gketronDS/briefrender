@@ -55,7 +55,7 @@ A run of `story` that proposes a story (`--stand-in` or `--confirm-cost`) is a t
 
 When a story was made, `briefrender.story` has these numbers as metadata: `passages` (of the source), `passages_read` (by the writer), `points`, `statements`, `dropped` (texts taken out because the source does not support them) and `left_out` (topics the writer says it left out). Otherwise it has an error code instead: that of the request that failed, `nothing_supported` when nothing could be proven, or `stopped` after Ctrl-C. The source, its title, the audience, the outcome and the story are not on it.
 
-One program records one story at a time. If it proposes a second one meanwhile, that one goes on unrecorded and a line says so.
+Each story has a trace of its own, also when the app records the cost of a voice run at the same time. The trace is sent or saved when the story and its cost are written, which takes at most 10 seconds. If some of it does not arrive, a line says so; the story is not affected. Ctrl-C in that time ends only the waiting.
 
 ### What the check matched, and how much was changed
 

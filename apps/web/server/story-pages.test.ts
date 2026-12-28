@@ -1,9 +1,13 @@
 // The story of a project through the web app, as the page asks for it: free and paid, changed and
 // approved, and that no answer that is lost or sent twice starts a second paid run.
 import assert from 'node:assert/strict';
-import { readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
+import type { TestContext } from 'node:test';
 import { MAX_HEADING_CHARACTERS, MAX_STATEMENT_CHARACTERS, MAX_TITLE_CHARACTERS, StoryRequestSchema } from '../../../packages/contracts/src/story.ts';
 import { runCli } from '../../cli/src/cli.ts';
 import { createFakeAnthropicFetch } from '../../orchestrator/gateway/testing/fake-anthropic.ts';
@@ -254,6 +258,64 @@ test('Ctrl-C stops a paid run, writes down its cost and gives the exit code of a
   assert.equal(held.requests.length, 1);
   // main.ts does not wait for an answer that is still to come; a test would.
   held.letGo();
+});
+
+// A home folder without a tracking choice, and a trace storage in it.
+async function trackingFolder(t: TestContext) {
+  const home = await mkdtemp(join(tmpdir(), 'briefrender-story-tracking-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const store = join(home, 'traces');
+  await mkdir(store);
+  return { store, env: { HOME: home, BRIEFRENDER_TRACE_STORE: store } };
+}
+
+test('with a trace storage the price says where the records go, and the run leaves its trace there without a word', async (t) => {
+  const { store, env } = await trackingFolder(t);
+  const app = await openStoryApp(t, { key: FAKE_KEY, env, fetch: createFakeAnthropicFetch(goodAnswer).fetch });
+  const { turn, digest, tracking } = await app.price();
+  assert.equal(tracking, `Tracking is turned on: the cost and the times of the run, but not the text, are also saved at ${store}.`);
+  await app.post('propose', { ...QUESTION, turn, digest, replace: false });
+  const { run } = await app.settled();
+  assert.ok(run.state === 'ended' && run.result === 'proposed', JSON.stringify(run));
+  assert.deepEqual(run.messages, []);
+  const [name = '', ...others] = await readdir(store);
+  assert.deepEqual(others, []);
+  assert.match(await readFile(join(store, name), 'utf8'), /"briefrender\.story"/);
+
+  const withText = await openStoryApp(t, { key: FAKE_KEY, env: { ...env, BRIEFRENDER_TRACE_CONTENT: '1' } });
+  assert.equal((await withText.price()).tracking, `Tracking is turned on: the same text and the answers are also saved at ${store}.`);
+});
+
+test('the end of the app waits until the trace of a stopped run was sent, and says when it was not', async (t) => {
+  for (const status of [200, 401]) {
+    let answered = 0;
+    const server = createServer((request, response) => {
+      request.resume();
+      setTimeout(() => {
+        answered += 1;
+        response.writeHead(status, { 'content-type': 'application/json' }).end('{}');
+      }, 200);
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    t.after(() => server.close());
+    const address = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const { env } = await trackingFolder(t);
+    const tracked = { HOME: env.HOME, LANGFUSE_BASE_URL: address, LANGFUSE_PUBLIC_KEY: 'public-not-real', LANGFUSE_SECRET_KEY: 'secret-not-real' };
+    let printed = '';
+    const stream = { write: (text: string) => (printed += text) };
+    const held = heldAnswers();
+    const app = await openStoryApp(t, { key: FAKE_KEY, env: tracked, fetch: held.fetch, terminal: { stdout: stream, stderr: stream } });
+    t.after(held.letGo);
+    assert.equal((await app.settled()).title, 'Charts');
+    const { turn, digest } = await app.price();
+    await app.post('propose', { ...QUESTION, turn, digest, replace: false });
+    await untilSent(held.requests);
+
+    assert.equal(await app.server.close('SIGINT'), 130);
+    assert.equal(answered, 1);
+    assert.match(printed, /The story of Charts was stopped\. It may have cost up to /);
+    assert.equal(printed.includes(`The trace of this run could not be sent to ${address} (HTTP 401).`), status === 401, printed);
+  }
 });
 
 test('nothing paid starts without the key, with another digest or after the source has changed', async (t) => {

@@ -8,7 +8,7 @@ npm run cli -- app [<videos folder>] [--port <n>]
 
 The videos folder is `briefrender-videos` in your home folder when you name none. That one need not exist yet: it is made with your first video. A folder that you name must exist. The command prints an address, by default `http://127.0.0.1:4181/`; open it in a browser on the same computer. The command never opens one. `--port 0` takes any free port. The `script` command uses 4180, so both can run.
 
-Press Ctrl-C in the terminal to end the app. Work that has begun in any video is finished first, and a paid voice run sends nothing more. With tracking set up, the cost of paid voice runs is still recorded, which can take up to about 20 seconds when the tracking server does not answer; see [What a paid voice run cost](tracing-with-langfuse.md#what-a-paid-voice-run-cost). If your traces are saved in [a folder on a drive that does not answer](collecting-traces.md#when-the-drive-of-the-trace-folder-does-not-answer), the process can stay longer.
+Press Ctrl-C in the terminal to end the app. Work that has begun in any video is finished first, and a paid voice run sends nothing more. With tracking set up, the trace of a paid story and the cost of paid voice runs are still recorded, which can take up to about 20 seconds when the tracking server does not answer; see [What a paid voice run cost](tracing-with-langfuse.md#what-a-paid-voice-run-cost). If your traces are saved in [a folder on a drive that does not answer](collecting-traces.md#when-the-drive-of-the-trace-folder-does-not-answer), the process can stay longer.
 
 ## What is a video
 
@@ -57,7 +57,7 @@ Only a story that a model writes. It needs `ANTHROPIC_API_KEY` in the environmen
 - One paid story is written at a time in the whole app.
 - "Stop" and Ctrl-C send nothing more. What was sent already may still be charged, so the page then says the most it may have cost. Amounts are rounded up to a whole cent.
 - The cost stays on record in the project's folder, in `story-cost.json` and `story-cost-history.jsonl`. They are written when a run ends. If the computer or the program is killed during one, there is no record; your Anthropic account shows it.
-- If you turned on [tracking](tracing-with-langfuse.md), a paid story sends its texts there too. The page says so beside the price.
+- If you turned on [tracking](tracing-with-langfuse.md), a paid story is recorded there too: its cost and times, and its texts only if you set `BRIEFRENDER_TRACE_CONTENT=1`. The page says beside the price what is recorded and where.
 
 ## Working on a video
 
