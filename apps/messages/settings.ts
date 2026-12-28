@@ -21,8 +21,10 @@ export interface MessagesSettings {
 
 const DEFAULT_PORT = 4190;
 const STAND_IN_FROM = 'Briefrender <briefrender@example.com>';
-// 'name@example.com' or 'Name <name@example.com>'.
-const FROM = /^([^<>\r\n]+<[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+>|[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+)$/;
+// 'name@example.com' or 'Name <name@example.com>'. A name with a comma must stand in quotes, or it
+// would be read as two addresses.
+const ADDRESS = '[^\\s<>@,;:"]+@[^\\s<>@,;:"]+\\.[^\\s<>@,;:"]+';
+const FROM = new RegExp(`^(?:(?:"[^"\\r\\n]+" ?|[^<>@,;:"\\r\\n]+)<${ADDRESS}>|${ADDRESS})$`);
 
 // Lists everything that is wrong at once. A problem names the setting and never repeats its value,
 // because some of them are secret.

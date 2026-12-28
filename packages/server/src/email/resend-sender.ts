@@ -72,11 +72,11 @@ function readAnswer(response: Response, answer: unknown): SendResult {
   // Only the short name of the error. Its message can repeat the address.
   const name = textIn(answer, 'name');
   const reason = `Resend answered ${status}${/^[a-z_]{1,60}$/.test(name) ? ` ${name}` : ''}`;
-  const isAboutTheKey = saysWrongKey(textIn(answer, 'message'));
-  if (willNeverBeTaken(status, name) && !isAboutTheKey) {
+  const isOurSettings = name === 'invalid_from_address' || saysWrongKey(textIn(answer, 'message'));
+  if (willNeverBeTaken(status, name) && !isOurSettings) {
     return { kind: 'refused', reason };
   }
-  const saidNo = isAboutTheKey || [401, 403, 429].includes(status);
+  const saidNo = isOurSettings || [401, 403, 429].includes(status);
   return { kind: 'try_again', reason, mayBeTaken: !saidNo, afterMs: readRetryAfter(response) };
 }
 

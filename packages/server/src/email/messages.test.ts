@@ -48,7 +48,8 @@ test('only a web address becomes a link', () => {
 
 test('a name in an invitation cannot bring its own link, or turn the text around', () => {
   const mail = invitationEmail({ workspaceName: 'www.evil.example', invitedBy: 'Act now at https://evil.example/pay \u202Eadl', role: 'member', link: LINK, expiresAt: new Date() });
-  for (const part of [mail.subject, mail.text, mail.html]) {
+  const split = invitationEmail({ workspaceName: 'http:\u200e//evil.\u200fexample', invitedBy: 'evil.\u200eexample/login', role: 'member', link: LINK, expiresAt: new Date() });
+  for (const part of [mail.subject, mail.text, mail.html, split.subject, split.text]) {
     assert.doesNotMatch(part, /https:\/\/evil|evil\.example|www\.evil|\u202E/);
   }
 });

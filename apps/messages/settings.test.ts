@@ -29,7 +29,10 @@ test('a key alone sends nothing: real mail has to be asked for', () => {
 test('real mail needs a key and an address to send from', () => {
   assert.equal(problemsOf(REAL), '');
   assert.match(problemsOf({ ...REAL, RESEND_API_KEY: '' }), /RESEND_API_KEY/);
-  assert.match(problemsOf({ ...REAL, BRIEFRENDER_EMAIL_FROM: 'hello' }), /BRIEFRENDER_EMAIL_FROM/);
+  for (const from of ['hello', 'Acme, Inc. <hello@example.com>', 'Briefrender <hello@example.com,>', 'a@example.com, b@example.com']) {
+    assert.match(problemsOf({ ...REAL, BRIEFRENDER_EMAIL_FROM: from }), /BRIEFRENDER_EMAIL_FROM/);
+  }
+  assert.equal(problemsOf({ ...REAL, BRIEFRENDER_EMAIL_FROM: '"Acme, Inc." <hello@example.com>' }), '');
 });
 
 test('two webhook secrets may stand side by side while one replaces the other', () => {

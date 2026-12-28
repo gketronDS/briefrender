@@ -85,9 +85,10 @@ test('a signature check that breaks refuses the event and leaves the server runn
   assert.equal(await deliver('evt-1'), 200);
 });
 
-test('a genuine event that could never be stored is refused, not asked for again and again', async () => {
-  assert.equal(await deliver('x'.repeat(256)), 400);
-  assert.equal(await deliver('evt-1', '{"type":"a\\u0000b"}'), 400);
+test('a genuine event that could never be stored is dropped, and not sent for days', async () => {
+  assert.equal(await deliver('x'.repeat(256)), 200);
+  assert.equal(await deliver('evt-1', '{"type":"a\\u0000b"}'), 200);
+  assert.equal((await run('SELECT 1 FROM webhook_receipts')).length, 0);
 });
 
 test('anything but POST and any body over the limit is refused', async () => {

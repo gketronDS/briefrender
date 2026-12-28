@@ -33,8 +33,13 @@ export async function answerWebhook(options: AnswerWebhookOptions, request: Inco
   }
   const event = verifySafely(source, { body, headers: request.headers, now: now() });
   if (event === null) {
-    log(`A ${source.provider} webhook was refused: its signature is wrong or too old, or its form is.`);
+    log(`A ${source.provider} webhook was refused: its signature is wrong or too old.`);
     return answer(response, 400);
+  }
+  if (!canBeStored(event, body)) {
+    // Refusing it would only make the provider send it for days.
+    log(`A genuine ${source.provider} webhook was dropped: the database cannot hold it.`);
+    return answer(response, 200);
   }
   try {
     await storeReceipt(database, source, event, body.toString('utf8'));
@@ -47,16 +52,15 @@ export async function answerWebhook(options: AnswerWebhookOptions, request: Inco
 }
 
 // Anybody can send anything here. What breaks the check is not genuine, and must not end the program.
-// An event that the table could never hold is refused too, or the provider would send it for days.
 function verifySafely(source: WebhookSource, delivery: WebhookDelivery): VerifiedEvent | null {
   try {
-    const event = source.verify(delivery);
-    return event !== null && canBeStored(event, delivery.body) ? event : null;
+    return source.verify(delivery);
   } catch {
     return null;
   }
 }
 
+// Null characters and very long ids. No provider sends them.
 function canBeStored({ eventId, eventType }: VerifiedEvent, body: Buffer): boolean {
   const hasRoom = eventId.length >= 1 && eventId.length <= LONGEST_EVENT_ID;
   return hasRoom && !eventId.includes('\0') && !eventType.includes('\0') && !body.includes(0);

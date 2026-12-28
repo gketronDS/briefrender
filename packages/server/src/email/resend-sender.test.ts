@@ -58,6 +58,7 @@ test('what may pass by itself, or be put right in the settings, is tried again',
   const cases: [number, string, boolean][] = [
     [500, 'application_error', true], [503, 'service_unavailable', true], [409, 'concurrent_idempotent_requests', true],
     [429, 'rate_limit_exceeded', false], [429, 'daily_quota_exceeded', false], [401, 'missing_api_key', false], [403, 'validation_error', false],
+    [422, 'invalid_from_address', false],
   ];
   for (const [status, name, mayBeTaken] of cases) {
     answerWith(status, { name, message: 'about ada@example.com' });

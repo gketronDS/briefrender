@@ -85,13 +85,18 @@ function quoted(name: string): string {
 // Mail programs turn anything that looks like an address into a link. In an invitation a stranger
 // chose the names, and "Act now at evil.example" must not become one in a mail from us.
 function withoutLinks(name: string): string {
-  return name.replaceAll('://', ' ').replace(/\.(?=\p{L}{2})/gu, '. ');
+  return withoutTurns(name).replaceAll('://', ' ').replace(/\.(?=\p{L}{2})/gu, '. ');
 }
 
-// On one line, because a line break in a subject could begin another header. Characters that turn
-// the direction of the text around could make it read as something else.
+// Without the unseen characters that turn the direction of the text around: they can make a name read
+// as something else, and hide an address from the check above.
+function withoutTurns(name: string): string {
+  return name.replace(/\p{Bidi_Control}/gu, '');
+}
+
+// On one line, because a line break in a subject could begin another header.
 function shortened(name: string): string {
-  const oneLine = name.replace(/\p{Bidi_Control}/gu, '').replace(/[\s\p{Cc}]+/gu, ' ').trim();
+  const oneLine = withoutTurns(name).replace(/[\s\p{Cc}]+/gu, ' ').trim();
   const letters = [...oneLine];
   return letters.length <= LONGEST_NAME ? oneLine : `${letters.slice(0, LONGEST_NAME - 1).join('')}…`;
 }
