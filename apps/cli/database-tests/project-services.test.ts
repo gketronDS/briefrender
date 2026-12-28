@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { openPgDatabase } from '../../../packages/server/src/db/pg-database.ts';
 import { createTestDatabase } from '../../../packages/server/src/testing/test-database.ts';
@@ -32,6 +35,22 @@ test('a setting that is missing or cannot be right is named, and never shown', a
     const refusal = await refusalOf(url, folder);
     assert.equal(refusal.code, 'setting_invalid');
     assert.doesNotMatch(refusal.message, /hunter2/);
+  }
+});
+
+test('an objects folder that cannot be used is named by its setting, and one that is not there yet is fine', async (t) => {
+  const scratch = await mkdtemp(join(tmpdir(), 'briefrender-objects-'));
+  t.after(() => rm(scratch, { recursive: true, force: true }));
+  const file = join(scratch, 'a-file');
+  await writeFile(file, 'x');
+  for (const folder of [file, join(file, 'below')]) {
+    assert.deepEqual(await refusalOf('postgresql://x', folder), {
+      code: 'setting_invalid',
+      message: 'BRIEFRENDER_OBJECTS_FOLDER names a place that cannot be used as a folder (ENOTDIR). See docs/saved-projects.md.',
+    });
+  }
+  for (const folder of [scratch, join(scratch, 'new/folder')]) {
+    assert.equal((await refusalOf('postgresql://hunter2@127.0.0.1:1/projects', folder)).code, 'database_unavailable');
   }
 });
 

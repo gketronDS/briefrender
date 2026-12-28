@@ -34,7 +34,7 @@ export function openFolderObjectStore(rootFolder: string): ObjectStore {
     has: (object) => reportingFailures(async () => {
       const found = await stat(pathOf(rootFolder, object)).catch(nullIfMissing);
       return found !== null && found.isFile() && found.size === object.sizeBytes;
-    }),
+    }, 'It could not be found out whether the file is stored'),
   };
 }
 
@@ -116,7 +116,7 @@ function nullIfMissing(error: NodeJS.ErrnoException): null {
 }
 
 // A file system error names private paths, so only its short code is passed on.
-async function reportingFailures<T>(work: () => Promise<T>): Promise<T> {
+async function reportingFailures<T>(work: () => Promise<T>, problem = 'The file could not be copied'): Promise<T> {
   try {
     return await work();
   } catch (error) {
@@ -124,6 +124,6 @@ async function reportingFailures<T>(work: () => Promise<T>): Promise<T> {
       throw error;
     }
     const code = (error as NodeJS.ErrnoException).code ?? 'unknown reason';
-    throw new ObjectStoreError('storage_failed', `The file could not be copied (${code}).`);
+    throw new ObjectStoreError('storage_failed', `${problem} (${code}).`);
   }
 }
