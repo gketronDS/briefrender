@@ -1,0 +1,57 @@
+// The two voice tracks that matter to a job folder: the one it started from and the project's
+// newest. A folder that knows both can tell whether its own voice changed, or somebody else's.
+import type { SqlRunner } from '../db/database.ts';
+import { isUuid } from '../db/run-mutation.ts';
+import type { Principal } from '../ports.ts';
+import { withVoiceFiles } from './open-project.ts';
+import type { OpenedVoice, VoiceTrackRow } from './open-project.ts';
+import type { ProjectServices } from './project-services.ts';
+import { normalizedId } from './version-ref.ts';
+
+export interface FoundVoiceTracks {
+  // Null when the folder started from none, or from one that this project does not have: after a
+  // backup is restored, a folder can be ahead of its project.
+  startedFrom: OpenedVoice | null;
+  // Null when the project has no voice, and for a project that does not exist.
+  newest: OpenedVoice | null;
+}
+
+// `startedFrom` is the id of a track. Throws a ConnectionLostError when the database cannot be
+// reached.
+export function findVoiceTracks(
+  services: ProjectServices, principal: Principal, input: { projectId: string; startedFrom: string | null },
+): Promise<FoundVoiceTracks> {
+  const projectId = normalizedId(input.projectId);
+  const startedFromId = input.startedFrom === null ? null : normalizedId(input.startedFrom);
+  return services.database.readSnapshot(async (sql) => {
+    if (!isUuid(projectId)) {
+      return { startedFrom: null, newest: null };
+    }
+    const newest = await readNewestTrack(sql, principal, projectId);
+    const isNewest = newest !== null && newest.id === startedFromId;
+    const startedFrom = isNewest ? newest : await readTrack(sql, principal, projectId, startedFromId);
+    return { startedFrom, newest };
+  });
+}
+
+async function readNewestTrack(sql: SqlRunner, principal: Principal, projectId: string): Promise<OpenedVoice | null> {
+  const [track] = await sql.query<VoiceTrackRow>(
+    `SELECT id, number, body::text AS "voiceText" FROM voice_tracks
+     WHERE workspace_id = $1 AND project_id = $2 ORDER BY number DESC LIMIT 1`,
+    [principal.workspaceId, projectId],
+  );
+  return track === undefined ? null : withVoiceFiles(sql, principal, projectId, track);
+}
+
+async function readTrack(sql: SqlRunner, principal: Principal, projectId: string, id: string | null): Promise<OpenedVoice | null> {
+  // PostgreSQL refuses a malformed id with an error; no track has one.
+  if (id === null || !isUuid(id)) {
+    return null;
+  }
+  const [track] = await sql.query<VoiceTrackRow>(
+    `SELECT id, number, body::text AS "voiceText" FROM voice_tracks
+     WHERE workspace_id = $1 AND project_id = $2 AND id = $3`,
+    [principal.workspaceId, projectId, id],
+  );
+  return track === undefined ? null : withVoiceFiles(sql, principal, projectId, track);
+}

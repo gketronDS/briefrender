@@ -88,14 +88,17 @@ async function readDeckFiles(sql: SqlRunner, principal: Principal, projectId: st
 // newest track. An older version does not get a later voice, which was made for other words:
 // recorded again from there, it would hide that later voice without anyone being told.
 async function readVoiceOfVersion(sql: SqlRunner, principal: Principal, projectId: string, versionNumber: number): Promise<OpenedVoice | null> {
-  const [track] = await sql.query<{ id: string; number: number; voiceText: string }>(
+  const [track] = await sql.query<VoiceTrackRow>(
     `SELECT id, number, body::text AS "voiceText" FROM voice_tracks
      WHERE workspace_id = $1 AND project_id = $2 AND version_number <= $3 ORDER BY number DESC LIMIT 1`,
     [principal.workspaceId, projectId, versionNumber],
   );
-  if (track === undefined) {
-    return null;
-  }
+  return track === undefined ? null : withVoiceFiles(sql, principal, projectId, track);
+}
+
+export type VoiceTrackRow = Omit<OpenedVoice, 'files'>;
+
+export async function withVoiceFiles(sql: SqlRunner, principal: Principal, projectId: string, track: VoiceTrackRow): Promise<OpenedVoice> {
   const rows = await sql.query<FileRow>(
     `SELECT file.path, object.object_key AS key, object.sha256, object.size_bytes, object.media_type
      FROM voice_files AS file

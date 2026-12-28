@@ -1,0 +1,63 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { after, before, test } from 'node:test';
+import { LOCAL_PRINCIPAL } from '../src/ports.ts';
+import { createProject } from '../src/projects/create-project.ts';
+import { findVoiceTracks } from '../src/projects/find-voice-tracks.ts';
+import type { PreparedVoice } from '../src/projects/prepare-voice.ts';
+import { recordVoiceTrack } from '../src/projects/record-voice-track.ts';
+import type { VersionRef } from '../src/projects/version-ref.ts';
+import { createSampleProject, sampleVersion } from '../src/testing/sample-project.ts';
+import type { SampleProject } from '../src/testing/sample-project.ts';
+import { sampleVoice } from '../src/testing/sample-voice.ts';
+import { createTestDatabase } from '../src/testing/test-database.ts';
+import type { TestDatabase } from '../src/testing/test-database.ts';
+
+const NONE = { startedFrom: null, newest: null };
+
+let testDatabase: TestDatabase;
+let sample: SampleProject;
+let version: VersionRef;
+
+before(async () => {
+  testDatabase = await createTestDatabase({ migrated: true });
+  sample = await createSampleProject(testDatabase.database);
+  const created = await createProject(sample.services, LOCAL_PRINCIPAL, { name: randomUUID(), prepared: sampleVersion(sample.picture), original: null });
+  assert.ok(created.status === 'committed');
+  version = created.value;
+});
+after(async () => {
+  await sample.remove();
+  await testDatabase.drop();
+});
+
+async function record(prepared: PreparedVoice, replaces: string | null): Promise<string> {
+  const outcome = await recordVoiceTrack(sample.services, LOCAL_PRINCIPAL, { ...version, prepared, replaces });
+  assert.ok(outcome.status === 'committed');
+  return outcome.value.id;
+}
+
+const find = (startedFrom: string | null, projectId = version.projectId, principal = LOCAL_PRINCIPAL) => (
+  findVoiceTracks(sample.services, principal, { projectId, startedFrom }));
+
+test('a folder finds the track it started from and the newest one, each with its files', async () => {
+  assert.deepEqual(await find(null), NONE);
+  const [ann, bob] = [await sampleVoice(sample.folder, 'Ann'), await sampleVoice(sample.folder, 'Bob')];
+  const first = await record(ann, null);
+  const onlyOne = await find(first);
+  assert.ok(onlyOne.newest !== null);
+  assert.deepEqual(onlyOne.startedFrom, onlyOne.newest);
+
+  const second = await record(bob, first);
+  const { startedFrom, newest } = await find(first.toUpperCase());
+  assert.deepEqual([startedFrom?.number, startedFrom?.voiceText], [1, ann.voiceText]);
+  assert.deepEqual(startedFrom?.files.map((file) => file.path), ann.files.map((file) => file.path).sort());
+  assert.deepEqual([newest?.id, newest?.number, newest?.voiceText], [second, 2, bob.voiceText]);
+  for (const unknown of [null, randomUUID(), 'not-an-id']) {
+    assert.deepEqual(await find(unknown), { startedFrom: null, newest });
+  }
+  for (const projectId of [randomUUID(), 'not-an-id']) {
+    assert.deepEqual(await find(first, projectId), NONE);
+  }
+  assert.deepEqual(await find(first, version.projectId, { ...LOCAL_PRINCIPAL, workspaceId: randomUUID() }), NONE);
+});
