@@ -39,30 +39,40 @@ export function partsToShow(page: StoryPage, tab: TabState): PartName[] {
     }
     return page.making.state === 'failed' ? ['making', 'question'] : ['question'];
   }
-  const hasCut = page.making.state !== 'none' || page.files?.video === 'of this story';
-  return hasCut && story.isApproved ? ['making', 'story'] : ['story'];
+  // How the latest making ended is told in any case, also when it was "Keep my slides as they are".
+  const hasCut = page.making.state !== 'none' || (story.isApproved && page.files?.video === 'of this story');
+  return hasCut ? ['making', 'story'] : ['story'];
 }
 
 const LEAVE_PAGE = 'You can leave this page: the work goes on, and you find it here again.';
-const NO_VOICE_YET = 'It has no voice yet: you can add one in the editor.';
 
-function storyHeading(page: StoryPage, story: StoryView): { heading: string; intro: string } {
-  if (!story.isApproved) {
-    return { heading: 'Is this the story you want to tell?', intro: storyIntro(story) };
-  }
-  if (page.making.state === 'failed') {
-    return { heading: 'Your first cut was not made.', intro: 'Your story is approved and kept. You can try again below.' };
-  }
-  const isMade = page.files?.video === 'of this story';
-  return isMade ? { heading: 'Your first cut is ready to watch.', intro: NO_VOICE_YET } : { heading: 'Your story is approved.', intro: 'The first cut of it is not made yet.' };
+function voiceLine({ files }: StoryPage): string {
+  return files?.hasVoice === false ? 'It has no voice yet: you can add one in the editor.' : '';
 }
 
-function makingHeading({ making }: StoryPage): { heading: string; intro: string } {
+function storyHeading(page: StoryPage, story: StoryView): { heading: string; intro: string } {
+  const { isApproved } = story;
+  if (page.making.state === 'failed') {
+    const kept = isApproved ? 'Your story is approved and kept.' : 'Your story below is as it was.';
+    return { heading: 'Your first cut was not made.', intro: `${kept} You can try again.` };
+  }
+  if (!isApproved && page.making.state === 'ready') {
+    return makingHeading(page);
+  }
+  if (!isApproved) {
+    return { heading: 'Is this the story you want to tell?', intro: storyIntro(story) };
+  }
+  const isMade = page.files?.video === 'of this story';
+  return isMade ? { heading: 'Your first cut is ready to watch.', intro: voiceLine(page) } : { heading: 'Your story is approved.', intro: 'The first cut of it is not made yet.' };
+}
+
+function makingHeading(page: StoryPage): { heading: string; intro: string } {
+  const { making } = page;
   if (making.state === 'running') {
     return { heading: 'Your first cut is being made.', intro: LEAVE_PAGE };
   }
   const canPlay = making.state === 'ready' && making.noPictures === null;
-  return canPlay ? { heading: 'Your first cut is ready to watch.', intro: NO_VOICE_YET } : { heading: 'The words are ready, but the video cannot be played yet.', intro: '' };
+  return canPlay ? { heading: 'Your first cut is ready to watch.', intro: voiceLine(page) } : { heading: 'The words are ready, but the video cannot be played yet.', intro: '' };
 }
 
 export function headingFor(page: StoryPage, parts: PartName[]): { heading: string; intro: string } {
@@ -74,7 +84,7 @@ export function headingFor(page: StoryPage, parts: PartName[]): { heading: strin
     return { heading: 'Your story is being written.', intro: LEAVE_PAGE };
   }
   if (parts.includes('price')) {
-    return { heading: 'What this story can cost', intro: 'For this story nothing has been sent and nothing was paid yet.' };
+    return { heading: 'What this story can cost', intro: 'Nothing is sent before you approve.' };
   }
   if (parts.includes('question')) {
     if (page.files !== null && page.files.sourceProblem !== null) {

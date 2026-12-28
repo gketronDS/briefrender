@@ -125,7 +125,7 @@ export async function writeWords(tools: MakingTools, folder: string): Promise<{ 
 const WORK_FOLDER = '.first-cut';
 
 // Makes slides and words from the brief.json that approving a story wrote. An earlier video is
-// replaced only when the new one is finished; until then, and after any failure, it stays as it was.
+// replaced only when the new one is finished; until then, and when the making fails, it stays as it was.
 export async function makeFromStory(tools: MakingTools, folder: string): Promise<{ sceneTitles: string[] }> {
   const workFolder = join(folder, WORK_FOLDER);
   await rm(workFolder, { recursive: true, force: true });

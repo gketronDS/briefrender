@@ -7,7 +7,7 @@ import type { StoryChange } from '../../cli/src/story-results.ts';
 import type { ApproveReplacement, StoryPage, StoryPrice, StoryQuestion, StoryRefusalReply, StoryView } from '../server/story-types.ts';
 import { makeLink, showSteps } from './making-list.ts';
 import { approve, askPrice, changeStory, keepSlides, projectAddress, propose, readPage, stopRun } from './story-calls.ts';
-import { focusOn, hasTypedText, keepingFocus, showPoints, takeTextOfRemoved } from './story-points.ts';
+import { focusOn, hasTypedText, keepingFocus, showPoints, takeAllTexts, takeTextOfRemoved } from './story-points.ts';
 import { askFirst, fillQuestion, forgetQuestion, setUpQuestion, showPrice, showQuestion, stopAsking } from './story-question.ts';
 import { endedLine, headingFor, partsToShow, pointCount, runningWords } from './story-words.ts';
 import type { PartName } from './story-words.ts';
@@ -99,7 +99,7 @@ function showStory(story: StoryView, video: string): void {
   findElement('approval-hint', HTMLElement).textContent = `${pointCount(story.points.length)}. Free, and nothing is sent.`;
   findElement('after-approval', HTMLElement).textContent = isMade
     ? 'You can still change the story. That takes your approval back, and the video stays as it is until you approve again.'
-    : 'When you approve, new slides are made from these points, and the narration is copied from them. The slides of your source are not used.';
+    : 'When you approve, new slides are made from these points, and the narration is copied from them, cut short where a point is long. The slides of your source are not used.';
 }
 
 function show(): void {
@@ -159,16 +159,18 @@ async function refresh(): Promise<StoryRefusalReply | null> {
     return reply;
   }
   if (wasRunning && reply.run.state === 'none') {
-    say(notice, 'The app was started again, so this page cannot say how the last run ended. If it was paid for, your Anthropic account shows what it cost.');
+    say(notice, 'The app was started again, so this page cannot say how the last run ended. If it was a paid one, the terminal says what it may have cost, and your Anthropic account shows it.');
   }
   const isChanged = JSON.stringify(reply) !== JSON.stringify(page);
+  const isOtherStory = page !== null && page.turn !== reply.turn;
   page = reply;
   const story = reply.files?.story ?? null;
-  const lostTexts = story === null ? [] : takeTextOfRemoved(story);
+  const keptTexts = story === null ? [] : takeTextOfRemoved(story);
+  const lostTexts = isOtherStory ? [...keptTexts, ...takeAllTexts()] : keptTexts;
   if (lostTexts.length > 0) {
-    say(notice, `What you were rewording was removed in the meantime. Your text was: ${lostTexts.map((text) => `“${text}”`).join(', ')}`);
+    say(notice, `What you were rewording is not in the story any more. Your text was: ${lostTexts.map((text) => `“${text}”`).join(', ')}`);
   }
-  if (reply.run.state === 'ended' && reply.run.result === 'proposed') {
+  if (wasRunning && reply.run.state === 'ended' && reply.run.result === 'proposed') {
     // The story says from now on for whom it is.
     forgetQuestion();
   }
@@ -299,14 +301,21 @@ const ANSWERS: Record<ApproveReplacement, { goOn: string; goBack: string }> = {
   would_replace_brief: { goOn: 'Replace the brief', goBack: 'Keep the brief' },
 };
 
+// What is typed and not saved would not be in the video, or would be lost with the story.
+function isStillRewording(): boolean {
+  if (hasTypedText()) {
+    say(notice, 'You are still rewording something. Save or cancel it first.');
+    document.querySelector<HTMLElement>('.rewording textarea')?.focus();
+  }
+  return hasTypedText();
+}
+
 async function startApproval(replace: ApproveReplacement[]): Promise<void> {
   const story = currentStory();
   if (story === null) {
     return;
   }
-  if (hasTypedText()) {
-    say(notice, 'You are still rewording something. Save or cancel it first, then approve.');
-    document.querySelector<HTMLElement>('.rewording textarea')?.focus();
+  if (isStillRewording()) {
     return;
   }
   const reply = await approve({ revision: story.revision, replace });
@@ -341,6 +350,9 @@ function setUpControls(): void {
     show();
   });
   findElement('ask-again', HTMLElement).addEventListener('click', () => {
+    if (isStillRewording()) {
+      return;
+    }
     fillQuestion(currentStory()?.question ?? null);
     wantsNewStory = true;
     show();

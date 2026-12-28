@@ -31,6 +31,13 @@ export function takeTextOfRemoved(story: StoryView): string[] {
   return removed.map(([, { text }]) => text);
 }
 
+// For another story: its texts have the same ids, so what was typed for this one would stand there.
+export function takeAllTexts(): string[] {
+  const changed = [...typed.values()].filter(({ text, before }) => text !== before);
+  typed.clear();
+  return changed.map(({ text }) => text);
+}
+
 // ── The keyboard ─────────────────────────────────────────────────────────────
 
 // Elements are replaced by new ones, so what has the focus is known by a name of its own.
@@ -214,7 +221,7 @@ function makeStatement(statement: StatementView, position: string, isLastText: b
     isLastText ? [] : [makeRemoveButton(id, label, host)],
   );
   claim.classList.add('claim');
-  claim.prepend(makeElement('p', 'small-heading', 'YOUR VIDEO SAYS'));
+  claim.prepend(makeElement('p', 'small-heading', 'THE STORY SAYS'));
   const question = makeRemoveQuestion(id, 'Remove this sentence and its quotes?', { kind: 'remove_statement', statement_id: id }, `reword-${id.replace(/_.*/, '')}`, host);
   if (question !== null) {
     claim.append(question);

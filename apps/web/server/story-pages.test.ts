@@ -55,7 +55,7 @@ test('a draft leads to its story: free, changed, approved, and then a video that
   const first = await app.page();
   assert.deepEqual([first.title, first.run.state, first.making.state], ['Charts', 'none', 'none']);
   assert.match(first.noPaidReason ?? '', /ANTHROPIC_API_KEY/);
-  assert.deepEqual(first.files, { sourceName: 'charts.pptx', sourceProblem: null, story: null, storyProblem: null, video: 'none', canKeepSlides: true, slidesHavePictures: false });
+  assert.deepEqual(first.files, { sourceName: 'charts.pptx', sourceProblem: null, story: null, storyProblem: null, video: 'none', canKeepSlides: true, slidesHavePictures: false, hasVoice: false });
 
   await proposeFree(app);
   const story = await app.story();
@@ -160,6 +160,22 @@ test('a story and an approval that were left are found again by another run of t
   assert.deepEqual([files?.story?.isApproved, files?.video, files?.canKeepSlides], [true, 'none', false]);
   assert.deepEqual(await third.post('approve', { revision, replace: [] }), DONE);
   assert.equal((await third.settled()).files?.video, 'of this story');
+});
+
+test('an answer without the files always says that work is going on', async (t) => {
+  const app = await openStoryApp(t);
+  for (let round = 0; round < 5; round += 1) {
+    const { turn } = await app.price();
+    await app.post('propose', { ...QUESTION, turn, digest: null, replace: false });
+    // Many at once, so that some are being answered in the moment in which the run ends.
+    let isRunning = true;
+    while (isRunning) {
+      const pages = await Promise.all(Array.from({ length: 20 }, app.page));
+      assert.ok(pages.every(({ files, run }) => files !== null || run.state === 'running'));
+      assert.ok(pages.every(({ files, run }) => run.state !== 'ended' || files?.story !== null));
+      isRunning = pages.some(({ run }) => run.state === 'running');
+    }
+  }
 });
 
 // ── Money ────────────────────────────────────────────────────────────────────

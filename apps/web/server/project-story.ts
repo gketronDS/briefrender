@@ -54,6 +54,12 @@ const PRICE_USED = refusalReply('price_used', 'A story was already asked for wit
 const REPLACES_VIDEO = refusalReply('would_replace_video', 'There is a video already. Making it again replaces its slides and its words, also the words you changed in the editor. Audio that no longer fits has to be made again.');
 const NO_PICTURES = 'This video has no pictures of its slides: they could not be drawn when the source was read. LibreOffice and pdftoppm do that. Without the pictures it cannot be played; its words can be read and changed.';
 
+// For the terminal: after Ctrl-C there is no page any more that could say it.
+function stoppedLine(title: string, run: StoryRunView): string {
+  const cost = run.state === 'ended' && run.cost !== null && run.cost !== 'unknown' ? `may have cost up to ${run.cost.atMost}` : 'cost nothing, because nothing was sent';
+  return `The story of ${title} was stopped. It ${cost}.`;
+}
+
 export function createProjectStory({ id, store, principal, runCommand, tools, terminal, paidRuns, inEditorTurn }: ProjectStoryOptions): ProjectStory {
   let currentWork: Promise<unknown> | null = null;
   let isEnding = false;
@@ -107,18 +113,23 @@ export function createProjectStory({ id, store, principal, runCommand, tools, te
   }
 
   async function page(): Promise<StoryPageReply> {
-    let files: StoryFiles | null = null;
+    const noPaid = await noPaidReason(tools);
     // While work goes on the files are changing, and a page that asks again and again should not
-    // read them all.
-    if (!isWorking()) {
+    // read them all. Without work they are always in the answer: the page then stops asking.
+    let files: StoryFiles | null = null;
+    while (!isWorking() && files === null) {
+      const before = [run, making.view()];
       try {
         files = await readFiles();
       } catch (error) {
         return refusalOf(error);
       }
+      // Work began or ended meanwhile, so these may be the files from before it.
+      if (before[0] !== run || before[1] !== making.view()) {
+        files = null;
+      }
     }
-    const noPaid = await noPaidReason(tools);
-    return { ok: true, title, files: isWorking() ? null : files, run: runView(), making: making.view(), noPaidReason: noPaid };
+    return { ok: true, title, files, run: runView(), making: making.view(), turn, noPaidReason: noPaid };
   }
 
   async function price(question: StoryQuestion): Promise<StoryPriceReply> {
@@ -248,7 +259,11 @@ export function createProjectStory({ id, store, principal, runCommand, tools, te
     stopper?.abort();
     await currentWork;
     const wasStopped = run.state === 'ended' && run.result === 'stopped';
-    return isPaidRunning && wasStopped ? interruptedExitCode(signal) : 0;
+    if (isPaidRunning && wasStopped) {
+      terminal.stdout.write(`${stoppedLine(title, run)}\n`);
+      return interruptedExitCode(signal);
+    }
+    return 0;
   }
 
   return { page, price, propose, approve, keepSlides, change, stop, end };

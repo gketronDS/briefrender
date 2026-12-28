@@ -9,6 +9,8 @@ import { approveStory, changeStory, previewStory, proposeStory, readStory } from
 import type { StoryEnvironment } from '../../cli/src/story-folder.ts';
 import type { Quote, StoryCost, StoryPoint, StoryRefusal, StoryState } from '../../cli/src/story-results.ts';
 import { readTrackingChoice } from '../../cli/src/tracking-choice.ts';
+import { resolveJobFile } from '../../media-executor/src/job-files.ts';
+import { VOICE_FILE } from '../../media-executor/src/voice/voice-file.ts';
 import { flushTracing, NOT_RECORDED_LINE, readTracingSettings } from '../../orchestrator/gateway/langfuse-setup.ts';
 import { sentenceWithoutFolder } from './problem-sentence.ts';
 import type { ProjectState } from './project-store.ts';
@@ -82,6 +84,7 @@ export async function readStoryFiles(folder: string, state: ProjectState): Promi
     video: state === 'draft' ? 'none' : video,
     canKeepSlides: state === 'draft' && deck !== null && !isDeckOfStory,
     // Slides made from a brief have a brand and are drawn by the player itself.
+    hasVoice: typeof (await resolveJobFile(folder, VOICE_FILE)) !== 'string',
     slidesHavePictures: deck !== null && (deck.brand !== undefined || deck.units.every((unit) => unit.background !== null)),
   };
 }
@@ -172,14 +175,17 @@ export async function runProposal(folder: string, body: ProposeBody, tools: Stor
   // Without any setting nothing is traced, so the free run sends nothing at all.
   const environment = isPaid ? { ...tools, signal } : { env: {}, fetch: refuseNetwork, signal };
   const result = await proposeStory(folder, questionOf(body), mode, environment, { replace: body.replace });
-  const traceProblem = await flushTracing();
+  // Only after a paid run: this ends the one traced run of the whole app, and another project may
+  // have one that is still going on.
+  const traceProblem = isPaid ? await flushTracing() : null;
   const cost = result.cost === null || !isPaid ? null : costView(result.cost);
   if (result.status === 'refused') {
     const ending = result.code === 'stopped' ? 'stopped' : 'failed';
     return { state: 'ended', isPaid, result: ending, messages: [sentenceWithoutFolder(result.message, folder)], cost };
   }
   const notes = isPaid ? [...result.notes, ...(traceProblem === null ? [] : [traceProblem])] : [];
-  const messages = notes.filter((note) => note !== NOT_RECORDED_LINE).map((note) => sentenceWithoutFolder(note, folder));
+  // The page said beside the price whether the run is tracked.
+  const messages = notes.filter((note) => note !== NOT_RECORDED_LINE && !note.startsWith('Tracing this run to ')).map((note) => sentenceWithoutFolder(note, folder));
   return { state: 'ended', isPaid, result: 'proposed', messages, cost };
 }
 

@@ -47,7 +47,7 @@ The page "Story" takes a source to an approved [story](story-from-a-source.md) a
 3. **The points.** Each sentence stands beside the words of your source that support it, with the place. You can reword, move and remove. Texts of your own are marked, with a warning when a number in them is not in the quotes. What was left out or taken out is folded below.
 4. **The first cut.** "Approve and make my first cut" makes new slides from the points and copies the narration from them. It is free.
 
-In the script editor of a video that has a story, "Story" leads back to this page. A changed story needs your approval again, and the video stays as it is until then. Making it again asks first, because it replaces the slides and the words, also the ones you changed in the editor. The earlier `plan.json` and `deck.json` are kept once, as `plan.previous.json` and `deck.previous.json`; the slides of your PowerPoint are in the latter after the first cut. If making the new video fails, the old one is untouched.
+In the script editor of a video that has a story, "Story" leads back to this page. A changed story needs your approval again, and the video stays as it is until then. Making it again asks first, because it replaces the slides and the words, also the ones you changed in the editor. The earlier `plan.json` and `deck.json` are kept once, as `plan.previous.json` and `deck.previous.json`; the slides of your PowerPoint are in the latter after the first cut. If making the new slides or words fails, the old video is untouched.
 
 ### What can cost money
 

@@ -70,6 +70,7 @@ export interface StoryFiles {
   canKeepSlides: boolean;
   // False when the slides could not be drawn here: a video of them can then not be played.
   slidesHavePictures: boolean;
+  hasVoice: boolean;
 }
 
 export type RunCost = { known: string; atMost: string };
@@ -88,6 +89,8 @@ export interface StoryPage {
   files: StoryFiles | null;
   run: StoryRunView;
   making: MakingView;
+  // Goes up when a proposal starts: another number means that the story is another one.
+  turn: number;
   // Why a paid proposal is not possible here, or null when it is.
   noPaidReason: string | null;
 }
