@@ -33,6 +33,7 @@ h1 { max-height: 2.8em; overflow: hidden; }
 #status { flex: 0 1 auto; max-width: 360px; margin-left: auto; color: var(--quiet); font-size: 12px; }
 header button { flex: none; min-width: 120px; }
 .back { display: none; flex: none; width: 40px; padding: 0; }
+.narrow-story { display: none; }
 
 nav { grid-area: side; position: sticky; top: var(--header-height); height: calc(100vh - var(--header-height)); overflow-y: auto; display: grid; align-content: start; gap: 16px; padding: 16px; background: var(--panel); }
 #project-name { font-size: 16px; font-weight: 600; }
@@ -122,7 +123,8 @@ main { grid-area: work; display: grid; align-content: start; gap: 12px; padding:
   #scene-title { order: 2; }
   #strip { order: 3; }
   #tools { order: 4; }
-  #hint { order: 5; }
+  #hint, .narrow-story { order: 5; }
+  .narrow-story { display: inline-flex; justify-self: start; }
   #player-notes, #check-result { order: 6; }
   #tools button { flex: 1 1 0; width: auto; padding-inline: 4px; }
 

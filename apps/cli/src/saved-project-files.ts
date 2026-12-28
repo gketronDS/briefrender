@@ -3,6 +3,7 @@
 // list to the first, here and in docs/saved-projects.md. A folder's name ends in a slash.
 import { VOICE_FILE } from '../../media-executor/src/voice/voice-file.ts';
 import { REPLY_CACHE_FOLDER } from './plan-files.ts';
+import { TRACE_SESSION_FILE } from './trace-session.ts';
 import { VOICE_COST_FILE, VOICE_COST_HISTORY_FILE } from './voice-cost.ts';
 
 export const KEPT_NAMES = ['deck.json', 'plan.json', 'assets/'];
@@ -18,6 +19,7 @@ export const UNSTORED_NAMES = [
   'repository-evidence.json', 'repository-evidence.partial.json',
   // The files that `brief` and `update` replaced.
   'deck.previous.json', 'plan.previous.json',
-  // What the web app notes about a new video.
-  'video-goal.json',
+  // What `story` reads and makes, and what `facts` finds.
+  'source.json', 'story.json', 'brief.json', 'story-cost.json', 'story-cost-history.jsonl', 'facts-check.json',
+  TRACE_SESSION_FILE,
 ];

@@ -31,6 +31,7 @@ import type { InterruptSignal, PlanEnvironment } from './plan-command.ts';
 import { PROJECT_USAGE_LINES } from './project-arguments.ts';
 import { RENDER_USAGE_LINE, runRenderCommand } from './render-command.ts';
 import { SCRIPT_USAGE_LINE, runScriptCommand } from './script-command.ts';
+import { STORY_USAGE_LINE, runStoryCommand } from './story-command.ts';
 import { TRACKING_USAGE_LINE, runTrackingCommand } from './tracking-command.ts';
 import { UPDATE_USAGE_LINE, runUpdateCommand } from './update-command.ts';
 import { VOICE_USAGE_LINE, runVoiceCommand } from './voice-command.ts';
@@ -46,6 +47,7 @@ const DECOMPOSE_USAGE_LINE = 'Usage: npm run cli -- decompose <deck.pptx> --out 
 // In the order a user meets the commands.
 const USAGE_LINES = [
   DECOMPOSE_USAGE_LINE,
+  STORY_USAGE_LINE,
   COLLECT_USAGE_LINE,
   DRAFT_USAGE_LINE,
   BRIEF_USAGE_LINE,
@@ -225,6 +227,8 @@ export async function runCli(argv: string[], io: CliIo, planEnvironment?: PlanEn
       return runScriptCommand(commandArguments, io, environment);
     case 'app':
       return runAppCommand(commandArguments, io, environment, runCli);
+    case 'story':
+      return runStoryCommand(commandArguments, io, environment);
     case 'render':
       return runRenderCommand(commandArguments, io, { onInterrupt: environment.onInterrupt });
     case 'tracking':

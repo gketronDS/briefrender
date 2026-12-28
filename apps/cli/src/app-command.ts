@@ -97,6 +97,8 @@ export async function runAppCommand(argv: string[], io: CliIo, environment: Plan
     store,
     runCommand: (commandArguments, commandIo) => runCli(commandArguments, commandIo, newVideoEnvironment),
     port: args.port,
+    // Only a story that the person paid for uses these; see story-step.ts.
+    story: { env: environment.env, fetch: environment.fetch },
     // As for the script command: the voice's key and nothing else of the environment.
     voice: { elevenLabsApiKey: environment.env.ELEVENLABS_API_KEY, fetch: environment.fetch },
     terminal: io,

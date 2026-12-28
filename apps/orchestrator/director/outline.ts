@@ -143,6 +143,7 @@ export async function requestOutline(deck: Deck, gateway: ModelGateway, settings
     model: settings.model,
     maxTokens: settings.maxTokens,
     prompt: buildOutlinePrompt(deck),
+    promptTemplate: { id: OUTLINE_PROMPT_ID, version: OUTLINE_PROMPT_VERSION },
     schemaName: 'OutlineResponse',
     schema: OutlineReplySchema,
   });
