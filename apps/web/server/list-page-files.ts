@@ -10,7 +10,7 @@ const CLIENT_FOLDER = fileURLToPath(new URL('../client/', import.meta.url));
 const TOKEN_PLACE = '{{token}}';
 const PREFIX_PLACE = '{{prefix}}';
 const REASONS_PLACE = '{{reasons}}';
-const CLIENT_SCRIPTS = ['main.ts', 'making-list.ts', 'making-section.ts', 'new-video-calls.ts', 'new-video-words.ts', 'new-video.ts', 'page-sections.ts', 'project-card.ts', 'project-words.ts', 'source-kinds.ts', 'story-calls.ts', 'story-points.ts', 'story-question.ts', 'story-words.ts', 'story.ts'];
+const CLIENT_SCRIPTS = ['main.ts', 'making-list.ts', 'making-section.ts', 'new-video-calls.ts', 'new-video-words.ts', 'new-video.ts', 'page-sections.ts', 'project-card.ts', 'project-words.ts', 'source-kinds.ts', 'story-calls.ts', 'story-points.ts', 'story-question.ts', 'story-spoken.ts', 'story-words.ts', 'story.ts'];
 const CLIENT_STYLES = ['app.css', 'new-video.css', 'story.css'];
 const CLIENT_FONTS = ['source-serif-4-latin-400-normal.woff2', 'source-serif-4-latin-600-normal.woff2'];
 // The client imports the first as '../../script-editor/page/make-element.ts', and seen from /app/

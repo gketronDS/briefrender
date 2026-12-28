@@ -5,6 +5,7 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { printableSentence } from '../../../packages/contracts/src/printable-text.ts';
+import { codeVersion } from '../../orchestrator/gateway/code-version.ts';
 import { TRACING_ENVIRONMENT_VARIABLES } from '../../orchestrator/director/director-graph.ts';
 import { createFolderProjects } from '../../web/server/folder-projects.ts';
 import { ProjectStoreProblem } from '../../web/server/project-store.ts';
@@ -92,6 +93,8 @@ export async function runAppCommand(argv: string[], io: CliIo, environment: Plan
     io.stderr.write(`${store.problem}\n`);
     return EXIT_FAILED;
   }
+  // Asked for now, as in the script command: the code that runs does not change any more.
+  void codeVersion();
   const newVideoEnvironment = environmentForNewVideos(environment.env);
   const started = await startWebApp({
     store,
@@ -103,6 +106,8 @@ export async function runAppCommand(argv: string[], io: CliIo, environment: Plan
     // As for the script command: the voice's key and nothing else of the environment.
     voice: { elevenLabsApiKey: environment.env.ELEVENLABS_API_KEY, fetch: environment.fetch },
     terminal: io,
+    // As for the script command, without onInterrupt.
+    tracking: { env: environment.env, traceExporter: environment.traceExporter },
     hasSay: process.platform === 'darwin',
   });
   if (started.status === 'failed') {

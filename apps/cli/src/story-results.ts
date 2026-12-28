@@ -25,7 +25,7 @@ export type StoryRefusalCode =
   | 'would_replace_brief'
   // The price that was approved is not the price of this run: show a new preview.
   | 'approval_does_not_fit'
-  // The key or the tracking settings do not allow a run.
+  // The key, the tracking settings or the file of an experiment do not allow a run.
   | 'not_set_up'
   | 'busy'
   | 'cannot_write'

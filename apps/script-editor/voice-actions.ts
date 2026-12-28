@@ -4,11 +4,13 @@
 import { z } from 'zod';
 import { dollarsRoundedUp } from '../orchestrator/gateway/usage-ledger.ts';
 import type { CliIo } from '../cli/src/cli.ts';
+import type { OutcomeTracking } from '../cli/src/outcome-recording.ts';
 import { ELEVENLABS_VOICE_ID, runVoiceCommand } from '../cli/src/voice-command.ts';
 import type { VoiceTools } from '../cli/src/voice-command.ts';
 import type { ShownPreview, VoiceEnvironment } from '../cli/src/voice-elevenlabs.ts';
 import { findOtherPlan, fingerprint, readRequest, refusal } from './plan-actions.ts';
 import type { FreeVoiceRequest, Refusal, VoicePreviewReply, VoicePreviewRequest, VoiceRunView, VoiceSendRequest } from './script-types.ts';
+import { recordInTurn } from './voice-traces.ts';
 
 const voiceId = z.string().regex(ELEVENLABS_VOICE_ID, 'a voice id has 1 to 64 letters, digits, hyphens or underscores');
 const model = z.string().max(100);
@@ -21,6 +23,11 @@ export interface VoiceContext {
   folder: string;
   environment: VoiceEnvironment;
   tools: VoiceTools | undefined;
+  // For what a paid run cost. Nothing else about the page is recorded.
+  tracking: OutcomeTracking | undefined;
+  // Told of each recording that is on its way. The page does not wait for it: a tracking server that
+  // does not answer must not hold up the page, or a voice run in another video.
+  onRecording: (traceSent: Promise<void>) => void;
   // Where the command's own lines also go while it makes audio, so they are not lost with the page.
   terminal: CliIo;
   // Puts a line of the command in the page's words.
@@ -54,8 +61,10 @@ async function runCommand(context: VoiceContext, options: string[], io: { repeat
       }
     },
   });
-  const { terminal, tools, folder } = context;
-  const exitCode = await runVoiceCommand([folder, ...options], { stdout: collect(terminal.stdout), stderr: collect(terminal.stderr) }, { environment, tools });
+  const { terminal, tools, folder, tracking } = context;
+  // Also after an error in this program: what was paid before it is recorded all the same.
+  const recordLater = (record: () => Promise<void>) => context.onRecording(recordInTurn(terminal, record));
+  const exitCode = await runVoiceCommand([folder, ...options], { stdout: collect(terminal.stdout), stderr: collect(terminal.stderr) }, { environment, tools, tracking, recordLater });
   const lines = printed.split('\n').filter((line) => line !== '');
   return { exitCode, lines: lines.map(context.forPage) };
 }
