@@ -8,11 +8,15 @@ import { join } from 'node:path';
 import { buffer } from 'node:stream/consumers';
 import type { AssetRef, Deck } from '../../../../packages/contracts/src/deck.ts';
 import { decomposeFile } from '../decompose-file.ts';
+import { documentFormat, readDocument } from '../document/read-document.ts';
+import type { DocumentFormat } from '../document/read-document.ts';
 import { DeckReadError } from '../errors.ts';
 import type { SlideImagesResult } from '../slide-images.ts';
+import { sniffDeckFormat } from '../sniff.ts';
+import type { DeckFormat } from '../sniff.ts';
 import { deckAssets } from './deck-assets.ts';
 import { decodeMessage, encodeMessage, ReadRequestSchema } from './read-task-format.ts';
-import type { ReadAnswer } from './read-task-format.ts';
+import type { ReadAnswer, ReadRequest } from './read-task-format.ts';
 
 const MAX_MESSAGE_LENGTH = 2000;
 
@@ -20,28 +24,53 @@ export async function answerReadRequest(message: Uint8Array): Promise<Buffer> {
   const { header, body } = decodeMessage(message);
   const request = ReadRequestSchema.parse(header);
 
+  const deckFormat = await sniffDeckFormat(body, request.filename);
+  if (deckFormat === null && request.document !== null) {
+    return answerWithDocument(body, request.filename, request.document);
+  }
+  return answerWithDeck(body, request, deckFormat);
+}
+
+async function answerWithDocument(bytes: Uint8Array, filename: string, from: NonNullable<ReadRequest['document']>): Promise<Buffer> {
+  const format = await documentFormat(bytes, filename, from.content_type);
+  if (format === null) {
+    return refusal(new DeckReadError('unknown_format', 'it is no kind of file that can be read'), null);
+  }
+  const origin = { filename, readAt: from.read_at, ...(from.url === undefined ? {} : { url: from.url }) };
+  try {
+    const material = await readDocument(bytes, format, origin, from.content_type);
+    return encodeMessage({ status: 'document' }, [Buffer.from(JSON.stringify(material), 'utf8')]);
+  } catch (error) {
+    return refusal(error, format);
+  }
+}
+
+// `format` is null for a file of another kind, which decomposeFile refuses.
+async function answerWithDeck(bytes: Uint8Array, request: ReadRequest, format: DeckFormat | null): Promise<Buffer> {
   const outputDir = await mkdtemp(join(tmpdir(), 'briefrender-read-'));
   try {
-    const { deck, slideImages } = await decomposeFile(body, request.filename, {
+    const { deck, slideImages } = await decomposeFile(bytes, request.filename, {
       outputDir,
       renderSlideImages: request.render_slide_images,
     });
-    return await encodeDeck(deck, slideImages, outputDir);
+    // decomposeFile has refused a file without a format.
+    return await encodeDeck(deck, format as DeckFormat, slideImages, outputDir);
   } catch (error) {
-    if (error instanceof DeckReadError) {
-      return refusal(error.code, error.message);
-    }
-    throw error;
+    return refusal(error, format);
   } finally {
     await rm(outputDir, { recursive: true, force: true });
   }
 }
 
-function refusal(code: string, message: string): Buffer {
-  return encodeMessage({ status: 'refused', code, message: message.slice(0, MAX_MESSAGE_LENGTH) }, []);
+// Any other error is a fault of ours: it ends the program, and the caller sees the exit code.
+function refusal(error: unknown, format: DeckFormat | DocumentFormat | null): Buffer {
+  if (!(error instanceof DeckReadError)) {
+    throw error;
+  }
+  return encodeMessage({ status: 'refused', code: error.code, message: error.message.slice(0, MAX_MESSAGE_LENGTH), format }, []);
 }
 
-async function encodeDeck(deck: Deck, slideImages: SlideImagesResult, outputDir: string): Promise<Buffer> {
+async function encodeDeck(deck: Deck, format: DeckFormat, slideImages: SlideImagesResult, outputDir: string): Promise<Buffer> {
   const bodies: Uint8Array[] = [Buffer.from(JSON.stringify(deck), 'utf8')];
   const files = [{ path: 'deck.json', size: bodies[0]?.length ?? 0 }];
   // The same picture can be on many slides; it is sent once.
@@ -51,7 +80,7 @@ async function encodeDeck(deck: Deck, slideImages: SlideImagesResult, outputDir:
     bodies.push(bytes);
     files.push({ path, size: bytes.length });
   }
-  return encodeMessage({ status: 'read', slide_images: slideImagesReport(slideImages), files }, bodies);
+  return encodeMessage({ status: 'read', format, slide_images: slideImagesReport(slideImages), files }, bodies);
 }
 
 function slideImagesReport(slideImages: SlideImagesResult): Extract<ReadAnswer, { status: 'read' }>['slide_images'] {

@@ -3,10 +3,10 @@
 The web app lists your videos, makes new ones, with a story that you approve, and opens each one in the [script editor](script-editor.md), with its player.
 
 ```
-npm run cli -- app [<videos folder>] [--port <n>]
+npm run cli -- app [<videos folder>] [--port <n>] [--isolated]
 ```
 
-The videos folder is `briefrender-videos` in your home folder when you name none. That one need not exist yet: it is made with your first video. A folder that you name must exist. The command prints an address, by default `http://127.0.0.1:4181/`; open it in a browser on the same computer. The command never opens one. `--port 0` takes any free port. The `script` command uses 4180, so both can run.
+The videos folder is `briefrender-videos` in your home folder when you name none. That one need not exist yet: it is made with your first video. A folder that you name must exist. The command prints an address, by default `http://127.0.0.1:4181/`; open it in a browser on the same computer. The command never opens one. `--port 0` takes any free port. The `script` command uses 4180, so both can run. With `--isolated` the app opens files and web pages, and makes videos, only inside a container. A brief and a repository it still reads itself, as text; see [untrusted-files.md](untrusted-files.md).
 
 Press Ctrl-C in the terminal to end the app. Work that has begun in any video is finished first, and a paid voice run sends nothing more. A recording that a page is still sending is not waited for; it stays on the page. With tracking set up, the trace of a paid story and the cost of paid voice runs are still recorded, which can take up to about 20 seconds when the tracking server does not answer; see [What a paid voice run cost](tracing-with-langfuse.md#what-a-paid-voice-run-cost). If your traces are saved in [a folder on a drive that does not answer](collecting-traces.md#when-the-drive-of-the-trace-folder-does-not-answer), the process can stay longer.
 

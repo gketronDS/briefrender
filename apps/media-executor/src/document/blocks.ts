@@ -55,11 +55,17 @@ interface OpenHeading {
 
 type PassageDraft = Pick<Passage, 'kind' | 'text' | 'rows' | 'section'> & { anchor?: string };
 
+// The name and the address as the material records them. An address that people cannot open safely,
+// or that is too long, is left out.
+export function documentPlace(origin: DocumentOrigin): { filename: string; url: string | undefined } {
+  const isUsable = origin.url !== undefined && origin.url.startsWith('https://') && origin.url.length <= MAX_URL;
+  return { filename: oneLine(origin.filename, 300) || 'document', url: isUsable ? origin.url : undefined };
+}
+
 export function blocksToMaterial(read: ReadBlocks, kind: 'document' | 'web_page', bytes: Uint8Array, origin: DocumentOrigin): SourceMaterial {
-  const filename = oneLine(origin.filename, 300) || 'document';
+  const { filename, url: pageUrl } = documentPlace(origin);
   const title = oneLine(read.title ?? '', MAX_TITLE) || oneLine(filename, MAX_TITLE);
   const gaps = [...read.gaps];
-  const pageUrl = origin.url !== undefined && origin.url.startsWith('https://') && origin.url.length <= MAX_URL ? origin.url : undefined;
   const drafts = joinedNeighbours(draftsOf(read.blocks, title));
   const passages = keptWithinLimits(drafts.map((draft, index) => passageOf(draft, index + 1, title, pageUrl)), gaps);
   if (passages.length === 0) {

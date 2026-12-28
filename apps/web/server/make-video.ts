@@ -20,8 +20,8 @@ import { sentenceWithoutFolder } from './problem-sentence.ts';
 // without any key: cli.ts imports the app, so the app cannot import it.
 export type RunCommand = (argv: string[], io: CliIo) => Promise<number>;
 
-// Opens links, and never gets a key. The tests hand in readers that reach no network.
-export type LinkTools = Pick<TakeInOptions, 'fetch' | 'safeFetch' | 'readRepository'>;
+// Opens links and files, with `isolation` only inside a container, and never gets a key. The tests hand in readers that reach no network.
+export type LinkTools = Pick<TakeInOptions, 'fetch' | 'safeFetch' | 'readRepository' | 'isolation'>;
 
 // `sourceName` is for people: the name of the file, or what the link leads to.
 export type VideoSource = { sourceName: string } & ({ kind: 'brief'; fileName: string; bytes: Uint8Array } | { kind: 'source'; input: IntakeInput; wholeFolder?: boolean });

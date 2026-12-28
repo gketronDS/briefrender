@@ -5,6 +5,7 @@ import { MAX_INTAKE_TEXT_BYTES } from '../../../packages/contracts/src/intake-fi
 import { printableSentence } from '../../../packages/contracts/src/printable-text.ts';
 import type { DocumentFormat } from '../../media-executor/src/document/read-document.ts';
 import { DeckReadError } from '../../media-executor/src/errors.ts';
+import type { ReadFailureCode } from '../../media-executor/src/isolation/read-untrusted-file.ts';
 import type { DeckFormat } from '../../media-executor/src/sniff.ts';
 import type { GitHubError } from '../../orchestrator/sources/github/github-errors.ts';
 import { IntakeError } from '../../orchestrator/sources/intake/intake-error.ts';
@@ -64,6 +65,24 @@ function whyPdfUnreadable(error: DeckReadError): string {
 
 function ownSentence(error: DeckReadError): string {
   return `That file cannot be read: ${printableSentence(error.message)}.`;
+}
+
+// The container did not give an answer that can be used. Why is for whoever runs the program.
+export function isolatedReadError(code: ReadFailureCode): IntakeError {
+  switch (code) {
+    case 'file_too_large':
+    case 'answer_too_large':
+      return new IntakeError('too_large', 'That file is too large to read. Save a copy with only the parts that matter.');
+    case 'timed_out':
+      return new IntakeError('took_too_long', 'Reading that file took too long, so it was stopped. Save a simpler copy of it, and use the copy.');
+    case 'interrupted':
+      return new IntakeError('stopped', 'Reading the file was stopped.');
+    case 'answer_invalid':
+      return new IntakeError('unreadable_file', 'That file could not be read safely. Save it as a PDF and use that.');
+    case 'docker_missing':
+    case 'container_failed':
+      return new IntakeError('container_unusable', 'Files are opened only in a sealed container here, and it did not work this time. Nothing was opened. If it happens again, tell the person who runs Briefrender.');
+  }
 }
 
 export function githubSentence(error: GitHubError): string {

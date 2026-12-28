@@ -507,7 +507,7 @@ const COMMAND_USAGE_LINES = {
   check: 'Usage: npm run cli -- check <folder> [--strict]',
   voice: 'Usage: npm run cli -- voice <folder> (--driver say|files|silence [--voice <name>] | --driver elevenlabs --voice <voice id> [--model <id>] [--confirm-cost <digest>])',
   script: 'Usage: npm run cli -- script <folder> [--port <n>]',
-  render: 'Usage: npm run cli -- render <folder> [--size 1080p|720p] [--no-burned-captions] [--watermark <text>] [--no-voice]',
+  render: 'Usage: npm run cli -- render <folder> [--size 1080p|720p] [--no-burned-captions] [--watermark <text>] [--no-voice] [--isolated]',
 };
 
 for (const [name, usageLine] of Object.entries(COMMAND_USAGE_LINES)) {

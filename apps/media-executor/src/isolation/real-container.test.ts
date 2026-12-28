@@ -2,7 +2,7 @@
 // when BRIEFRENDER_READER_IMAGE names an image that is on this computer (docs/untrusted-files.md).
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { decomposeFile } from '../decompose-file.ts';
@@ -11,9 +11,16 @@ import { readFixtureDeck } from '../testing/fixture-decks.ts';
 import { codeCell, notebookBytes, PNG_BASE64, printed, shown } from '../testing/notebook.ts';
 import { pdfBytes } from '../testing/pdf.ts';
 import { withTempDir } from '../testing/temp-dir.ts';
+import { DEFAULT_ENCODER_SETTINGS, OUTPUT_SIZES } from '../../../../packages/render/src/ffmpeg/run-plan.ts';
+import { CAPTION_FONT_PATH } from '../../../../packages/render/src/font-metrics.ts';
+import { writeToneClip } from '../testing/audio.ts';
+import { writeNumberedCamera } from '../testing/camera-file.ts';
+import { compileMarkerJob, writeMarkerJob } from '../testing/marker-job.ts';
 import { runInContainer } from './container-run.ts';
 import type { ContainerRun, ContainerTask } from './container-run.ts';
-import { readUntrustedFile } from './read-untrusted-file.ts';
+import { exportVideoInContainer, findContainerExportProblem } from './export-in-container.ts';
+import { findIsolationProblem } from './isolation-problem.ts';
+import { readUntrustedFile, readUntrustedSource } from './read-untrusted-file.ts';
 
 const image = process.env.BRIEFRENDER_READER_IMAGE ?? '';
 const options = { skip: image === '' ? 'BRIEFRENDER_READER_IMAGE is not set' : false };
@@ -129,5 +136,42 @@ test('a notebook read in the container is the deck a direct read gives, with its
     const chart = Object.values(isolated.deck.elements).find((element) => element.raster !== null)?.raster;
     assert.ok(chart?.path);
     assert.deepEqual(await readFile(join(folder, 'isolated', chart.path)), Buffer.from(PNG_BASE64, 'base64'));
+  });
+});
+
+test('a web page is read in the container', options, async () => {
+  await withTempDir(async (outputDir) => {
+    const page = Buffer.from('<title>Plans</title><p>Two plans.</p>');
+    const source = { filename: 'plans', contentType: 'text/html', url: 'https://example.com/plans', readAt: '2026-01-02T03:04:05.000Z' };
+    const read = await readUntrustedSource(page, source, { outputDir, image });
+    assert.ok(read.status === 'document', JSON.stringify(read));
+    assert.deepEqual(read.material.passages.map(({ text, url }) => [text, url]), [['Two plans.', 'https://example.com/plans']]);
+  });
+});
+
+test('a missing image is noticed, and this one can be used', options, async () => {
+  assert.equal(await findIsolationProblem({ image }), null);
+  assert.match((await findIsolationProblem({ image: 'briefrender-no-such-image:local' })) ?? '', /cannot be used/);
+});
+
+test('a video with sound and a face is made in the container, and hostile files are only refused', options, async () => {
+  await withTempDir(async (jobFolder) => {
+    await writeMarkerJob(jobFolder);
+    const sounds = await Promise.all(['scn_01', 'scn_02', 'scn_03'].map(async (id) => [id, await writeToneClip(jobFolder, `voice/${id}.wav`, 440, 700)] as const));
+    const clips = new Map(sounds);
+    const face = await writeNumberedCamera(jobFolder, 'voice/face.mp4', { widthPx: 640, heightPx: 480, pictureCount: 21, audioSha256: clips.get('scn_01')?.sha256 ?? '' });
+    const manifest = await compileMarkerJob(jobFolder, { burnedCaptions: true, watermarkText: null }, clips, { corner: 'top_left', size: 'small', faces: new Map([['scn_01', face]]) });
+    const request = { jobFolder, manifest, size: OUTPUT_SIZES['720p'], encoder: DEFAULT_ENCODER_SETTINGS, outputFileName: 'video.mp4', fontPath: CAPTION_FONT_PATH };
+    assert.equal(await findContainerExportProblem(request, { image }), null);
+    const made = await exportVideoInContainer(request, { image });
+    assert.ok(made.status === 'exported', JSON.stringify(made));
+    assert.equal(made.probe.frames, manifest.total_frames);
+    assert.deepEqual((await readFile(made.videoPath)).subarray(4, 8).toString(), 'ftyp');
+
+    // A playlist under the name of a sound: FFmpeg would open the files that it names.
+    await writeFile(join(jobFolder, 'voice/scn_02.wav'), '#EXTM3U\n#EXTINF:1,\nfile:///etc/passwd\n');
+    const refused = await exportVideoInContainer(request, { image });
+    assert.ok(refused.status === 'failed' && refused.code === 'ffmpeg_failed', JSON.stringify(refused));
+    assert.equal(namesOfOurContainers(), '');
   });
 });

@@ -10,6 +10,7 @@ import type { InterruptSignal } from '../cli/src/plan-command.ts';
 import { runRenderCommand } from '../cli/src/render-command.ts';
 import { checkFfmpeg, DEFAULT_FFMPEG_TOOLS } from '../media-executor/src/ffmpeg-tools.ts';
 import type { ExportFailureCode, FfmpegTools } from '../media-executor/src/ffmpeg-tools.ts';
+import type { Isolation } from '../media-executor/src/isolation/read-untrusted-file.ts';
 import { findOtherPlan, fingerprint, readRequest } from './plan-actions.ts';
 import type { PrepareVideoRequest, Refusal, VideoRunView } from './script-types.ts';
 
@@ -29,6 +30,8 @@ export interface VideoExportOptions {
   // What a test replaces.
   tools?: Partial<FfmpegTools> | undefined;
   size?: OutputSizeName | undefined;
+  // Make the video only inside a container (docs/untrusted-files.md).
+  isolation?: Isolation | undefined;
 }
 
 export interface VideoExport {
@@ -56,7 +59,11 @@ export function createVideoExport(options: VideoExportOptions): VideoExport {
 
   // `render` removes the earlier video before it starts FFmpeg. Asked here first, a computer
   // without a usable FFmpeg keeps that video. What only sound needs is left for `render` to ask.
+  // With a container this computer's FFmpeg is not used, and `render` asks the container in time.
   async function findToolProblem(signal: AbortSignal): Promise<string[]> {
+    if (options.isolation !== undefined) {
+      return [];
+    }
     const tools = { ...DEFAULT_FFMPEG_TOOLS, ...options.tools };
     const checked = await checkFfmpeg(tools, DEFAULT_ENCODER_SETTINGS.encoder, { signal });
     return checked.status === 'ready' ? [] : [checked.message, ...installAdvice(checked.code, process.platform)];
@@ -78,8 +85,8 @@ export function createVideoExport(options: VideoExportOptions): VideoExport {
       stderr.write(toolProblem.map((line) => `${line}\n`).join(''));
       return { exitCode: 1, lines: toolProblem };
     }
-    const args = [folder, `--size=${options.size ?? '1080p'}`, ...(request.without_sound ? ['--no-voice'] : [])];
-    const exitCode = await runRenderCommand(args, { stdout: terminal.stdout, stderr }, { tools: options.tools, onInterrupt });
+    const args = [folder, `--size=${options.size ?? '1080p'}`, ...(request.without_sound ? ['--no-voice'] : []), ...(options.isolation === undefined ? [] : ['--isolated'])];
+    const exitCode = await runRenderCommand(args, { stdout: terminal.stdout, stderr }, { tools: options.tools, isolation: options.isolation, onInterrupt });
     const lines = problems.split('\n').filter((line) => line !== '');
     return { exitCode, lines: lines.map((line) => options.forPage(line.replace(/^Export failed: /, ''))) };
   }

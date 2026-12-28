@@ -50,8 +50,9 @@ export interface FolderEditorOptions {
   tracesLimitMs?: number;
   // The programs a test replaces.
   tools?: EditorTools;
-  // For the video file: a test also takes a smaller size, which is quicker.
-  video?: Pick<VideoExportOptions, 'tools' | 'size'>;
+  // For the video file: whether a container makes it. A test also takes a smaller size, which is
+  // quicker.
+  video?: Pick<VideoExportOptions, 'tools' | 'size' | 'isolation'>;
   // Whether this computer has the `say` program of macOS.
   hasSay: boolean;
   // Where a recording lies until it is a take. The system's folder for temporary files when left out.

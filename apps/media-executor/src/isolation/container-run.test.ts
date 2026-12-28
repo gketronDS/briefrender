@@ -1,9 +1,11 @@
 // How the container is started and stopped, with a stand-in for the Docker program. What a real
 // container can reach is tested in real-container.test.ts.
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import { chmod, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { withTempDir } from '../testing/temp-dir.ts';
 import { containerArguments, runInContainer } from './container-run.ts';
 import type { ContainerRun, ContainerTask } from './container-run.ts';
@@ -14,7 +16,7 @@ import { readUntrustedFile } from './read-untrusted-file.ts';
 async function runWithFakeDocker(folder: string, body: string, limits: Partial<ContainerTask> = {}): Promise<{ run: ContainerRun; calls: string[] }> {
   const docker = join(folder, 'docker');
   const log = join(folder, 'calls');
-  await writeFile(docker, `#!/bin/sh\necho "$@" >> '${log}'\nenv > '${folder}/environment'\nif [ "$1" = ps ]; then echo "expired-one 1\nstill-at-work 99999999999"; exit 0; fi\nif [ "$1" = rm ]; then echo "$4"; exit 0; fi\n${body}\n`);
+  await writeFile(docker, `#!/bin/sh\necho "$@" >> '${log}'\nenv > '${folder}/environment'\nif [ "$1" = ps ]; then echo "expired-one 1\nstill-at-work 99999999999"; exit 0; fi\nif [ "$1" = rm ]; then echo "$4"; exit 0; fi\necho $$ > '${folder}/pid'\n${body}\n`);
   await chmod(docker, 0o755);
   const task = { docker, image: 'an-image', command: ['true'], input: Buffer.from('in'), timeoutMs: 20_000, maxOutputBytes: 1000, ...limits };
   const run = await runInContainer(task);
@@ -112,5 +114,41 @@ test('without Docker, or without the image, the file is not opened and nothing i
 
     const { run } = await runWithFakeDocker(folder, 'echo "No such image: an-image" >&2; exit 125');
     assert.deepEqual(run, { outcome: 'failed', exitCode: 125, stderr: 'No such image: an-image\n' });
+  });
+});
+
+test('when the input itself fails, the container is removed and the caller gets the reason', async () => {
+  await withTempDir(async (folder) => {
+    async function* broken(): AsyncGenerator<Uint8Array> {
+      yield Buffer.from('a beginning');
+      while (!existsSync(join(folder, 'pid'))) await sleep(10);
+      throw new Error('the file is gone');
+    }
+    const startedAt = Date.now();
+    await assert.rejects(runWithFakeDocker(folder, 'exec sleep 30', { input: broken() }), /the file is gone/);
+    assert.ok(Date.now() - startedAt < 10_000);
+    const calls = (await readFile(join(folder, 'calls'), 'utf8')).trim().split('\n');
+    const name = /--name=(\S+)/.exec(calls.join('\n'))?.[1];
+    assert.equal(calls.at(-1), `rm --force --volumes ${name}`);
+    // The stand-in put its own number there, and `exec` kept it.
+    const pid = Number(await readFile(join(folder, 'pid'), 'utf8'));
+    assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+  });
+});
+
+test('input that a stopped container no longer takes is let go of', async () => {
+  await withTempDir(async (folder) => {
+    let letGo = (): void => {};
+    const isLetGo = new Promise<void>((resolve) => (letGo = resolve));
+    async function* endless(): AsyncGenerator<Uint8Array> {
+      try {
+        for (;;) yield Buffer.alloc(100_000);
+      } finally {
+        letGo();
+      }
+    }
+    const { run } = await runWithFakeDocker(folder, 'exec sleep 30', { input: endless(), signal: AbortSignal.timeout(300) });
+    assert.equal(run.outcome, 'interrupted');
+    await isLetGo;
   });
 });

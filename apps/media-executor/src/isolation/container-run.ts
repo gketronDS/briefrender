@@ -4,6 +4,7 @@
 // output. There is no other way in or out, and no fallback: without Docker, nothing runs.
 import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import type { Writable } from 'node:stream';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { programSearchPath } from '../program-search-path.ts';
 
@@ -12,9 +13,12 @@ export interface ContainerTask {
   docker: string;
   image: string;
   command: readonly string[];
-  input: Uint8Array;
+  // Pieces are asked for only as fast as the container takes them.
+  input: Uint8Array | AsyncIterable<Uint8Array>;
   timeoutMs: number;
   maxOutputBytes: number;
+  // Threads count too. Default 256.
+  maxProcesses?: number;
   // Aborting this stops the container, for example on Ctrl-C.
   signal?: AbortSignal | undefined;
 }
@@ -34,6 +38,7 @@ const STDERR_KEPT_CHARACTERS = 2000;
 // so the next run also removes containers that are past it (removeExpiredContainers).
 const CONTAINER_TIMEOUT_MARGIN_SECONDS = 30;
 const EXPIRY_LABEL = 'briefrender.reader.expires';
+const DEFAULT_MAX_PROCESSES = 256;
 const DOCKER_COMMAND_TIMEOUT_MS = 10_000;
 // When Docker hangs, no further clean-up command is started after this. It is longer than one
 // command, so a first removal that hangs is tried again.
@@ -45,7 +50,7 @@ const REMOVAL_WAITS_MS = [0, 500, 1000, 2000];
 const PROXY_VARIABLES = ['HTTP_PROXY', 'HTTPS_PROXY', 'FTP_PROXY', 'ALL_PROXY', 'NO_PROXY'];
 const BLANK_PROXY_ARGUMENTS = PROXY_VARIABLES.flatMap((name) => ['--env', `${name}=`, '--env', `${name.toLowerCase()}=`]);
 
-export function containerArguments(task: Pick<ContainerTask, 'image' | 'command' | 'timeoutMs'>, name: string): string[] {
+export function containerArguments(task: Pick<ContainerTask, 'image' | 'command' | 'timeoutMs' | 'maxProcesses'>, name: string): string[] {
   const timeoutSeconds = Math.ceil(task.timeoutMs / 1000) + CONTAINER_TIMEOUT_MARGIN_SECONDS;
   const expiresAt = Math.ceil(Date.now() / 1000) + timeoutSeconds;
   return [
@@ -70,7 +75,7 @@ export function containerArguments(task: Pick<ContainerTask, 'image' | 'command'
     '--memory=4g',
     '--memory-swap=4g',
     '--cpus=2',
-    '--pids-limit=256',
+    `--pids-limit=${task.maxProcesses ?? DEFAULT_MAX_PROCESSES}`,
     '--ulimit=core=0',
     // Otherwise Docker keeps a copy of the output, the customer's content, in its log.
     '--log-driver=none',
@@ -117,8 +122,14 @@ class OutputCollector {
   }
 }
 
+// What a failed container printed, as one short line.
+export function shortReason(stderr: string): string {
+  return stderr.trim().replace(/\s+/g, ' ').slice(0, 300);
+}
+
 type StopReason = 'timed_out' | 'output_too_large' | 'interrupted';
 
+// Rejects only with an error of the task's own `input`.
 export async function runInContainer(task: ContainerTask): Promise<ContainerRun> {
   await removeExpiredContainers(task.docker);
   // Checked after the wait above, so an interruption during it counts too.
@@ -126,7 +137,13 @@ export async function runInContainer(task: ContainerTask): Promise<ContainerRun>
     return { outcome: 'interrupted' };
   }
   const name = `briefrender-read-${randomUUID()}`;
-  const run = await runClient(task, name);
+  let run: ContainerRun;
+  try {
+    run = await runClient(task, name);
+  } catch (error) {
+    await removeContainer(task.docker, name);
+    throw error;
+  }
   const wasStopped = run.outcome === 'timed_out' || run.outcome === 'output_too_large' || run.outcome === 'interrupted';
   if (wasStopped) {
     // Ending the client leaves the container running, so it is removed by its name.
@@ -138,18 +155,24 @@ export async function runInContainer(task: ContainerTask): Promise<ContainerRun>
 // Runs the Docker client until it ends or has to be stopped.
 function runClient(task: ContainerTask, name: string): Promise<ContainerRun> {
   const child = spawn(task.docker, containerArguments(task, name), { stdio: 'pipe', shell: false, env: dockerEnvironment() });
-  return new Promise((resolve) => {
-    const settle = (run: ContainerRun): void => {
+  return new Promise((resolve, reject) => {
+    const stopWaiting = (): void => {
       clearTimeout(timer);
       task.signal?.removeEventListener('abort', interrupt);
+    };
+    const settle = (run: ContainerRun): void => {
+      stopWaiting();
       resolve(run);
     };
     // Does not wait for the client: something it started could hold its pipes open for ever.
-    const stop = (outcome: StopReason): void => {
+    const endClient = (): void => {
       child.kill('SIGKILL');
       child.stdin.destroy();
       child.stdout.destroy();
       child.stderr.destroy();
+    };
+    const stop = (outcome: StopReason): void => {
+      endClient();
       settle({ outcome });
     };
     const timer = setTimeout(() => stop('timed_out'), task.timeoutMs);
@@ -179,8 +202,38 @@ function runClient(task: ContainerTask, name: string): Promise<ContainerRun> {
     // A container that ends before it has read everything closes this pipe. The exit code says
     // what happened, so the write error itself is not needed.
     child.stdin.on('error', () => {});
-    child.stdin.end(task.input);
+    if (task.input instanceof Uint8Array) {
+      child.stdin.end(task.input);
+      return;
+    }
+    sendPieces(task.input, child.stdin).catch((error: unknown) => {
+      endClient();
+      stopWaiting();
+      reject(error as Error);
+    });
   });
+}
+
+// Fails only when the pieces themselves cannot be had; that the container takes no more of them is
+// no error here either.
+async function sendPieces(pieces: AsyncIterable<Uint8Array>, stdin: Writable): Promise<void> {
+  for await (const piece of pieces) {
+    if (stdin.destroyed) {
+      return;
+    }
+    if (!stdin.write(piece)) {
+      await new Promise<void>((resolve) => {
+        const goOn = (): void => {
+          stdin.off('drain', goOn);
+          stdin.off('close', goOn);
+          resolve();
+        };
+        stdin.on('drain', goOn);
+        stdin.on('close', goOn);
+      });
+    }
+  }
+  stdin.end();
 }
 
 // One short Docker command. Gives what it printed, or '' when it failed or took too long.

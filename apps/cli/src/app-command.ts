@@ -7,6 +7,7 @@ import { parseArgs } from 'node:util';
 import { printableSentence } from '../../../packages/contracts/src/printable-text.ts';
 import { codeVersion } from '../../orchestrator/gateway/code-version.ts';
 import { TRACING_ENVIRONMENT_VARIABLES } from '../../orchestrator/director/director-graph.ts';
+import { findIsolationProblem } from '../../media-executor/src/isolation/isolation-problem.ts';
 import { createFolderProjects } from '../../web/server/folder-projects.ts';
 import { ProjectStoreProblem } from '../../web/server/project-store.ts';
 import type { ProjectStore } from '../../web/server/project-store.ts';
@@ -16,7 +17,7 @@ import type { PlanEnvironment } from './plan-command.ts';
 import { fileSystemError } from './plan-files.ts';
 import { firstSignal, readPort } from './script-command.ts';
 
-export const APP_USAGE_LINE = 'Usage: npm run cli -- app [<videos folder>] [--port <n>]';
+export const APP_USAGE_LINE = 'Usage: npm run cli -- app [<videos folder>] [--port <n>] [--isolated]';
 
 const EXIT_FAILED = 1;
 const EXIT_USAGE = 2;
@@ -30,13 +31,15 @@ interface AppArguments {
   // Whether the person named the folder. The default one need not be there yet.
   isNamed: boolean;
   port: number;
+  // Open files and links, and make videos, only inside a container; see docs/untrusted-files.md.
+  isolated: boolean;
 }
 
 // argv is what follows 'app'. Null for bad usage.
 export function parseAppArguments(argv: string[]): AppArguments | null {
   let parsed;
   try {
-    parsed = parseArgs({ args: argv, allowPositionals: true, options: { port: { type: 'string' } } });
+    parsed = parseArgs({ args: argv, allowPositionals: true, options: { port: { type: 'string' }, isolated: { type: 'boolean' } } });
   } catch {
     return null;
   }
@@ -46,7 +49,7 @@ export function parseAppArguments(argv: string[]): AppArguments | null {
   if (parsed.positionals.length > 1 || videosFolder.trim() === '' || port === null) {
     return null;
   }
-  return { videosFolder: resolve(videosFolder), isNamed: parsed.positionals.length === 1, port };
+  return { videosFolder: resolve(videosFolder), isNamed: parsed.positionals.length === 1, port, isolated: parsed.values.isolated === true };
 }
 
 // cli.ts hands in its runCli, because it imports this file.
@@ -93,13 +96,21 @@ export async function runAppCommand(argv: string[], io: CliIo, environment: Plan
     io.stderr.write(`${store.problem}\n`);
     return EXIT_FAILED;
   }
+  const isolation = args.isolated ? { image: environment.env.BRIEFRENDER_READER_IMAGE } : undefined;
+  // Asked once here, so that whoever starts the app hears of it and not the first person to use it.
+  const isolationProblem = isolation === undefined ? null : await findIsolationProblem(isolation);
+  if (isolationProblem !== null) {
+    io.stderr.write(`${printableSentence(isolationProblem)}\n`);
+    return EXIT_FAILED;
+  }
   // Asked for now, as in the script command: the code that runs does not change any more.
   void codeVersion();
   const newVideoEnvironment = environmentForNewVideos(environment.env);
   const started = await startWebApp({
     store,
     runCommand: (commandArguments, commandIo) => runCli(commandArguments, commandIo, newVideoEnvironment),
-    links: { fetch: environment.fetch },
+    links: { fetch: environment.fetch, isolation },
+    video: { isolation },
     port: args.port,
     // Only a story that the person paid for uses these; see story-step.ts.
     story: { env: environment.env, fetch: environment.fetch },

@@ -1,17 +1,20 @@
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 import { readSourceMaterial } from '../../../packages/contracts/src/source-material.ts';
+import { encodeMessage } from '../../media-executor/src/isolation/read-task-format.ts';
 import { makeDocx, paragraph } from '../../media-executor/src/testing/docx.ts';
+import { writeDockerWithoutContainer, writeStandInDocker } from '../../media-executor/src/testing/stand-in-docker.ts';
 import { GitHubError } from '../../orchestrator/sources/github/github-errors.ts';
 import { IntakeError } from '../../orchestrator/sources/intake/intake-error.ts';
 import type { SafeFetch } from '../../orchestrator/sources/intake/safe-fetch.ts';
+import { takeIn } from './take-in.ts';
 import { runTakeCommand } from './take-command.ts';
 import type { TakeEnvironment } from './take-command.ts';
-import { takeIn } from './take-in.ts';
 
 async function temporaryFolder(t: TestContext): Promise<string> {
   const folder = await mkdtemp(join(tmpdir(), 'briefrender-take-'));
@@ -170,4 +173,110 @@ test('wrong words, a missing file and a folder in use', async (t) => {
   assert.match((await run(['missing.pdf', '--out', folder])).stderr, /Cannot use missing\.pdf \(ENOENT\)/);
   await writeFile(join(folder, 'deck.json'), '{}');
   assert.match((await run(['https://a.com', '--out', folder])).stderr, /already holds files/);
+});
+
+// ── --isolated ───────────────────────────────────────────────────────────────
+
+const now = () => new Date('2026-01-02T03:04:05Z');
+const PAGE = '<title>Plans</title><h1 id="top">Plans</h1><p>Two plans.</p><h2 id="b">Big</h2><p>Costs 5.</p>';
+const SOURCES: Record<string, { given: string; safeFetch: SafeFetch }> = {
+  'a web page': { given: 'https://example.com/plans', safeFetch: site(PAGE, 'text/html') },
+  'a page without a safe address': { given: 'http://example.com/plans', safeFetch: site(PAGE, 'text/html') },
+  'a notebook': { given: 'https://github.com/a/b/blob/main/churn.ipynb', safeFetch: site(NOTEBOOK, 'text/plain') },
+  'an empty page': { given: 'https://example.com/', safeFetch: site('<title>Plans</title>', 'text/html') },
+  'a damaged notebook': { given: 'https://example.com/a.ipynb', safeFetch: site('{"cells": 1}', 'text/plain') },
+  'a file of another kind': { given: 'https://example.com/a.csv', safeFetch: site('a,b', 'text/csv') },
+};
+
+for (const [name, { given, safeFetch }] of Object.entries(SOURCES)) {
+  test(`${name}: the container gives what a direct reading gives`, async (t) => {
+    const folder = await temporaryFolder(t);
+    const [direct, isolated] = [join(folder, 'direct'), join(folder, 'isolated')];
+    const expected = await run([given, '--out', direct], { safeFetch, now });
+    const actual = await run([given, '--out', isolated, '--isolated'], { safeFetch, now, isolation: { docker: await writeDockerWithoutContainer(folder) } });
+    assert.deepEqual([actual.code, actual.stderr], [expected.code, expected.stderr]);
+    if (expected.code === 0) {
+      const [file] = await readdir(direct);
+      assert.deepEqual(await readdir(isolated), [file]);
+      assert.equal(await readFile(join(isolated, file as string), 'utf8'), await readFile(join(direct, file as string), 'utf8'));
+    }
+  });
+}
+
+test('with --isolated and no Docker nothing is opened, and the person is told', async (t) => {
+  const folder = await temporaryFolder(t);
+  const { code, stderr } = await run(['https://example.com/', '--out', join(folder, 'new'), '--isolated'], { safeFetch: site(PAGE, 'text/html'), isolation: { docker: join(folder, 'no-docker') } });
+  assert.equal(code, 1);
+  assert.match(stderr, /^Docker was not found/);
+  assert.deepEqual(await readdir(folder), []);
+});
+
+test('a document that the container made up is not kept', async (t) => {
+  const folder = await temporaryFolder(t);
+  await run(['https://example.com/plans', '--out', join(folder, 'good')], { safeFetch: site(PAGE, 'text/html'), now });
+  const good = await readFile(join(folder, 'good', 'source.json'), 'utf8');
+  const changes: Record<string, (text: string) => string> = {
+    nothing: (text) => text,
+    'a passage that opens another site': (text) => text.replace('"https://example.com/plans#b"', '"https://evil.example/#b"'),
+    'a passage that opens a site with a longer name': (text) => text.replace('"https://example.com/plans#b"', '"https://example.com/plans.evil"'),
+    'another address': (text) => text.replaceAll('https://example.com/plans', 'https://evil.example/plans'),
+    'another file': (text) => text.replace(/"sha256": "../, '"sha256": "00'),
+    'another time': (text) => text.replace('2026-01-02', '2020-01-02'),
+    'another kind of source': (text) => text.replace('"kind": "web_page"', '"kind": "repository"'),
+    'the name of another document': (text) => text.replace('"name": "Plans"', '"name": "The law"'),
+    'a licence': (text) => text.replace('"kind": "web_page"', '"kind": "web_page", "licence": "MIT"'),
+  };
+  for (const [name, change] of Object.entries(changes)) {
+    const changed = change(good);
+    assert.equal(changed === good, name === 'nothing', name);
+    await writeFile(join(folder, 'answer'), encodeMessage({ status: 'document' }, [Buffer.from(changed)]));
+    const docker = await writeStandInDocker(folder, `cat > /dev/null; cat '${folder}/answer'`);
+    const { code, stderr } = await run(['https://example.com/plans', '--out', join(folder, 'new'), '--isolated'], { safeFetch: site(PAGE, 'text/html'), now, isolation: { docker } });
+    assert.equal(code, name === 'nothing' ? 0 : 1, name);
+    if (name !== 'nothing') {
+      assert.match(stderr, /could not be read safely/, name);
+    }
+    await rm(join(folder, 'new'), { recursive: true, force: true });
+  }
+});
+
+test('Ctrl-C stops the container, and nothing is written', async (t) => {
+  const folder = await temporaryFolder(t);
+  const calls = join(folder, 'calls');
+  const docker = await writeStandInDocker(folder, `echo started > '${calls}'; exec sleep 30`);
+  // Interrupts as soon as the container runs.
+  const onInterrupt = (listener: (signal: 'SIGINT') => void) => {
+    const timer = setInterval(() => existsSync(calls) && listener('SIGINT'), 20);
+    return () => clearInterval(timer);
+  };
+  const startedAt = Date.now();
+  const { code, stderr } = await run(['https://example.com/', '--out', join(folder, 'new'), '--isolated'], { safeFetch: site(PAGE, 'text/html'), isolation: { docker }, onInterrupt });
+  assert.deepEqual([code, stderr], [130, 'Interrupted by SIGINT. Nothing was written.\n']);
+  assert.ok(Date.now() - startedAt < 15_000);
+  assert.equal((await readdir(folder)).includes('new'), false);
+});
+
+test('while the given file is still being read, Ctrl-C ends the program as ever', async (t) => {
+  const folder = await temporaryFolder(t);
+  const docker = await writeStandInDocker(folder, 'exit 0');
+  let isListening = false;
+  const onInterrupt = () => {
+    isListening = true;
+    return () => {};
+  };
+  const { code } = await run([join(folder, 'missing.pdf'), '--out', join(folder, 'new'), '--isolated'], { isolation: { docker }, onInterrupt });
+  assert.deepEqual([code, isListening], [1, false]);
+});
+
+test('after Ctrl-C it does not say that nothing was written when something was', async (t) => {
+  const folder = await temporaryFolder(t);
+  const output = join(folder, 'new');
+  // Stands for a disk that got full after the first file.
+  const docker = await writeStandInDocker(folder, `mkdir '${output}'; echo > '${output}/part'; exec sleep 30`);
+  const onInterrupt = (listener: (signal: 'SIGINT') => void) => {
+    const timer = setInterval(() => existsSync(join(output, 'part')) && listener('SIGINT'), 20);
+    return () => clearInterval(timer);
+  };
+  const { code, stderr } = await run(['https://example.com/', '--out', output, '--isolated'], { safeFetch: site(PAGE, 'text/html'), isolation: { docker }, onInterrupt });
+  assert.deepEqual([code, stderr], [130, `Interrupted by SIGINT. ${output} is not empty: what this command left there is not complete.\n`]);
 });
