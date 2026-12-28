@@ -164,7 +164,9 @@ test('a job that keeps ending its workers is given up, until a person starts it 
   const { id } = await startSampleJob(database);
   for (let count = 0; count < MAX_TAKEOVERS; count += 1) {
     await claimSampleJob(database);
+    assert.equal((await read(id)).isAbandoned, false);
     await letLeaseRunOut(database, id);
+    assert.equal((await read(id)).isAbandoned, true);
   }
   assert.equal(await claimNextJob(database, ['test'], 60_000), null);
   const givenUp = await read(id);

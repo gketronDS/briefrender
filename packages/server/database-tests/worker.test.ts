@@ -209,4 +209,5 @@ test('the loop goes on after the database was away or refused a statement', asyn
   assert.equal((await read(id)).result, 'done');
   // One line for each new trouble, and not for each try.
   assert.equal(logged.filter((line) => line.includes('Trying again')).length, 2);
+  assert.match(logged.slice(2).join('\n'), /^The database answers again\.\nJob .*: started\.\n/);
 });

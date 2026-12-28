@@ -12,6 +12,7 @@ interface JobRow {
   state: JobState;
   progress: string | null;
   is_stopping: boolean;
+  is_abandoned: boolean;
   attempt: number;
   result: string | null;
   problem: string | null;
@@ -52,6 +53,7 @@ export async function readJobView(sql: SqlRunner, principal: Principal, jobId: s
   const [row] = await sql.query<JobRow>(
     `SELECT job.id, job.attempt, job.kind, job.project_id, job.state, job.progress::text AS progress, job.result::text AS result, job.problem::text AS problem,
        job.state = 'running' AND job.cancel_requested_at IS NOT NULL AS is_stopping,
+       job.state = 'running' AND job.lease_until < clock_timestamp() AS is_abandoned,
        job.max_cost_usd::float8 AS max_cost_usd, job.max_requests, job.created_at, job.ended_at,
        calls.requests_sent, calls.known_usd, calls.at_most_usd, calls.resend_requests, calls.resend_usd
      FROM jobs AS job
@@ -79,6 +81,7 @@ function viewOf(row: JobRow): JobView {
     state: row.state,
     progress: row.progress === null ? null : (JSON.parse(row.progress) as JobProgress),
     isStopping: row.is_stopping,
+    isAbandoned: row.is_abandoned,
     result: row.result === null ? null : JSON.parse(row.result),
     problem: row.problem === null ? null : (JSON.parse(row.problem) as JobProblem),
     budget: { maxCostUsd: row.max_cost_usd, maxRequests: row.max_requests },

@@ -40,6 +40,8 @@ export interface JobView {
   progress: JobProgress | null;
   // The person has asked to stop, and the worker has not stopped yet.
   isStopping: boolean;
+  // The worker has given no sign of life for too long. The job goes on when another one takes it.
+  isAbandoned: boolean;
   result: unknown;
   problem: JobProblem | null;
   budget: JobBudget;
