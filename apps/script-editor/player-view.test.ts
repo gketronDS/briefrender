@@ -140,7 +140,7 @@ test('the camera file of a shown face has an address, and a scene left without i
   await addFaces(folder);
   const video = await videoOf(editor);
   assert.deepEqual(video.presenters.map((face) => face.file), ['voice/takes/scn_01.mp4']);
-  assert.deepEqual(video.facelessNotes, ["Note: scene 2: it is shown without the speaker's face, because its audio is not the sound recorded with the camera."]);
+  assert.deepEqual(video.facelessNotes, ["Note: scene 2: it is shown without the speaker's face, because the video does not use the sound recorded with the camera."]);
 
   const url = video.presenters[0]?.url ?? '';
   const whole = await editor.send('GET', url);

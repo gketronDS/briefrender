@@ -171,9 +171,10 @@ export function captionsNotByWord(sceneId: string, reason: string): string {
   return `Note: scene ${quoted(sceneId)}: its captions are timed by word count, because the word times of its audio cannot be used (${reason}).`;
 }
 
-// Not a refusal either: the face was recorded with other sound, so its lips would not match.
+// Not a refusal either: without the sound recorded with the face, the lips would not match. The scene has
+// other audio, or none that can be used, or the video is made without a voice.
 export function presenterLeftOut(sceneId: string): string {
-  return `Note: scene ${quoted(sceneId)}: it is shown without the speaker's face, because its audio is not the sound recorded with the camera.`;
+  return `Note: scene ${quoted(sceneId)}: it is shown without the speaker's face, because the video does not use the sound recorded with the camera.`;
 }
 
 export function watermarkTooLong(): RenderIssue {

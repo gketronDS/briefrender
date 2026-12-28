@@ -103,7 +103,7 @@ function collectingIo() {
   return { io, printed };
 }
 
-const FACELESS_NOTE = 'Note: scene "scn_02": it is shown without the speaker\'s face, because its audio is not the sound recorded with the camera.\n';
+const FACELESS_NOTE = 'Note: scene "scn_02": it is shown without the speaker\'s face, because the video does not use the sound recorded with the camera.\n';
 
 test('render shows the face recorded with the scene audio, and names the scene that keeps none', async () => {
   const folder = await jobWithFaces('faces');
