@@ -11,7 +11,7 @@ import { tryToLink, writeLink } from './project-link.ts';
 import type { ProjectLink } from './project-link.ts';
 import { reportOutcome } from './project-outcome.ts';
 import type { NotKnown } from './project-outcome.ts';
-import { refusalForError } from './project-refusal.ts';
+import { returningRefusals } from './project-refusal.ts';
 import type { Refused } from './project-refusal.ts';
 import { storeMissingFiles } from './stored-files.ts';
 import type { FolderVoice } from './voice-in-folder.ts';
@@ -50,14 +50,6 @@ export async function keepVoice(services: ProjectServices, principal: Principal,
   return { clips, track, withoutTimes };
 }
 
-async function returningRefusals<T>(work: () => Promise<T>): Promise<T | Refused> {
-  try {
-    return await work();
-  } catch (error) {
-    return refusalForError(error);
-  }
-}
-
 async function keepClips(services: ProjectServices, principal: Principal, { link, voice }: VoiceToKeep): Promise<KeptClips> {
   const { clips } = voice;
   if (clips.length === 0) {
@@ -77,7 +69,13 @@ async function keepTrack(services: ProjectServices, principal: Principal, input:
     return voice.track;
   }
   const { projectId, voiceTrackId } = link;
-  const state = compareVoice(voice, await findVoiceTracks(services, principal, { projectId, startedFrom: voiceTrackId }));
+  const saved = await returningRefusals(() => findVoiceTracks(services, principal, { projectId, startedFrom: voiceTrackId }));
+  if ('status' in saved) {
+    // A folder without a voice loses nothing by it, so nothing is called "not kept".
+    const nothingToKeep: VoiceState = { status: 'none', track: null, newerTrack: null, newClips: [] };
+    return voice.track.status === 'none' ? { status: 'unchanged', state: nothingToKeep, storedAgain: [], linkProblem: null } : saved;
+  }
+  const state = compareVoice(voice, saved);
   if (voice.track.status === 'ready' && state.status === 'changed') {
     return sendTrack(services, principal, input, voice.track.prepared, state);
   }

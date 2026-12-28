@@ -85,6 +85,11 @@ test('a newer voice of somebody else is not hidden; both are named, and no file 
   assert.deepEqual(refusalOf((await keep(other)).track), ['stale_voice', 'your folder came from voice track 1 of the project, but its newest is track 2.']);
 });
 
+test('a silent database is no problem of a voice that the folder does not have', async () => {
+  const { clips, track } = await keep(job.folder, unreachable(job.services));
+  assert.deepEqual([clips.status, track.status], ['kept', 'unchanged']);
+});
+
 test('a lost answer stays noted, and a silent or full store is a refusal that notes nothing', async () => {
   await changeVoice(job.folder, 'Ann');
   const putFile = async () => { throw new ObjectStoreError('storage_failed', 'The file could not be copied (ENOSPC).'); };

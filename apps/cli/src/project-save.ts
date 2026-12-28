@@ -8,7 +8,7 @@ import { readProjectLink, tryToLink, writeLink } from './project-link.ts';
 import type { ProjectLink } from './project-link.ts';
 import { reportOutcome, withJobFolder } from './project-outcome.ts';
 import type { EarlierSave, FailedSave, LeftLock, NotKnown } from './project-outcome.ts';
-import { refusalForError } from './project-refusal.ts';
+import { refusalForError, returningRefusals } from './project-refusal.ts';
 import type { Refused } from './project-refusal.ts';
 import { compareWithProject, readSettledLink } from './project-status.ts';
 import type { LinkedFolder } from './project-status.ts';
@@ -62,14 +62,6 @@ function earlierSaveOf({ link, wasRecovered, recoveredTrack }: LinkedFolder): Ea
     return { status: 'found', versionNumber: link.versionNumber };
   }
   return recoveredTrack === null ? { status: 'none' } : { status: 'voice_found', trackNumber: recoveredTrack };
-}
-
-async function returningRefusals<T>(work: () => Promise<T>): Promise<T | Refused> {
-  try {
-    return await work();
-  } catch (error) {
-    return refusalForError(error);
-  }
 }
 
 // For a save that could not even begin. A project.json that cannot be read may hold a note too.

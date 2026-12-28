@@ -52,3 +52,11 @@ export function refusalForError(error: unknown): Refused {
   }
   throw error;
 }
+
+export async function returningRefusals<T>(work: () => Promise<T>): Promise<T | Refused> {
+  try {
+    return await work();
+  } catch (error) {
+    return refusalForError(error);
+  }
+}
