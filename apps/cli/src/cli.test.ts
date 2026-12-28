@@ -15,6 +15,7 @@ import { openPptxPackage } from '../../media-executor/src/pptx/zip.ts';
 import { codeCell, markdownCell, notebookBytes, PNG_BASE64, shown } from '../../media-executor/src/testing/notebook.ts';
 import { pdfBytes } from '../../media-executor/src/testing/pdf.ts';
 import { fixtureDeckPath, readFixtureDeck, readReferenceDeckJson } from '../../media-executor/src/testing/fixture-decks.ts';
+import { PROJECT_USAGE_LINES } from './project-arguments.ts';
 
 const MAIN_TS_PATH = fileURLToPath(new URL('./main.ts', import.meta.url));
 const USAGE_LINE = 'Usage: npm run cli -- decompose <deck.pptx | file.pdf | notebook.ipynb> --out <folder> [--skip-slide-images] [--isolated]';
@@ -424,7 +425,8 @@ test('usage errors exit 2 and print the usage line', async () => {
     assert.ok(unknownCommand.stderr.startsWith(USAGE_LINE), unknownCommand.stderr);
     // The usage text shows every command, in the order a user meets them.
     const commandNames = [...unknownCommand.stderr.matchAll(/npm run cli -- (\w+)/g)].map(([, name]) => name);
-    assert.deepEqual(commandNames, ['decompose', 'story', 'collect', 'draft', 'brief', 'facts', 'plan', 'edit', 'update', 'inspect', 'check', 'voice', 'script', 'app', 'render', 'tracking', 'tracking']);
+    const projectCommands = PROJECT_USAGE_LINES.map(() => 'project');
+    assert.deepEqual(commandNames, ['decompose', 'take', 'read', 'story', 'collect', 'draft', 'brief', 'facts', 'plan', 'edit', 'update', 'inspect', 'check', 'voice', 'script', 'app', 'render', 'tracking', 'tracking', ...projectCommands]);
     assert.equal(unknownCommand.stderr.match(/Usage: /g)?.length, 1, unknownCommand.stderr);
 
     // An empty or blank --out (an unset shell variable, say) is bad usage too.

@@ -28,6 +28,11 @@ input[type='text'], textarea {
   resize: vertical;
 }
 
+.with-button { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; }
+.with-button .button { padding: 0 16px; }
+.notebooks { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.notebooks .button { width: 100%; justify-content: flex-start; padding: 10px 16px; text-align: left; overflow-wrap: anywhere; }
+
 .steps { display: grid; gap: 16px; margin: 0; padding: 0; list-style: none; }
 .steps li { display: grid; grid-template-columns: 28px minmax(0, 1fr); row-gap: 6px; }
 .steps li > :not(.mark) { grid-column: 2; }
@@ -45,4 +50,6 @@ input[type='text'], textarea {
   .actions .button, .result .button { width: auto; }
   .actions .button { flex: 1 1 100%; }
   .result { justify-items: stretch; }
+  .with-button { grid-template-columns: minmax(0, 1fr); }
+  .with-button .button { width: 100%; }
 }

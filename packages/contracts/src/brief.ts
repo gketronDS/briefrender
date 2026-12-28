@@ -169,14 +169,26 @@ export const SlideSchema = z.discriminatedUnion(
   { error: 'kind must be title, points, chart, code or closing' },
 );
 
+export const AUDIENCES = ['client', 'public', 'executive'] as const;
+
+// Who the video is for. The narration is written for them; the slides do not show it.
+export const ViewerSchema = z.strictObject({
+  audience: z.enum(AUDIENCES, 'must be client, public or executive'),
+  // What the viewer should be able to do afterwards, in a person's words.
+  outcome: text(200),
+});
+
 export const BriefSchema = z.strictObject({
   schema_version: z.literal(BRIEF_SCHEMA_VERSION, `must be ${BRIEF_SCHEMA_VERSION}`),
   title: text(120),
   subtitle: text(120).optional(),
+  viewer: ViewerSchema.optional(),
   facts: z.array(FactSchema).min(1).max(200),
   slides: z.array(SlideSchema).min(1).max(20),
 });
 
+export type Audience = (typeof AUDIENCES)[number];
+export type Viewer = z.output<typeof ViewerSchema>;
 export type FactSource = z.output<typeof FactSourceSchema>;
 export type Fact = z.output<typeof FactSchema>;
 export type BriefPoint = z.output<typeof PointSchema>;

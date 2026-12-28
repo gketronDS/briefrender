@@ -3,8 +3,17 @@
 // everything around it is built again from each answer of the server.
 import type { AudioView, SceneCheckView, SceneView, SourceLine, SourcesView, SourceView } from '../script-types.ts';
 import { makeElement } from './make-element.ts';
+import { makeTakeList, takeListOf } from './recording/take-list.ts';
+import type { TakeActions } from './recording/take-list.ts';
+import type { RecordableScene } from './recording/take-saver.ts';
+import type { TeleprompterScene } from './recording/teleprompter-types.ts';
 import { sceneName } from './scene-times.ts';
 import { makeSlidePicture } from './slide-picture.ts';
+
+// What the buttons of a scene ask of the page.
+export interface SceneActions extends TakeActions {
+  openTeleprompter(sceneId: string, opener: HTMLElement): void;
+}
 
 export interface SceneBlock {
   id: string;
@@ -15,6 +24,10 @@ export interface SceneBlock {
   root: HTMLElement;
   typedText(): string;
   hasUnsavedText(): boolean;
+  // The scene as the teleprompter needs it, with the words of the text box.
+  toPractise(): TeleprompterScene;
+  toRecord(): RecordableScene;
+  focusTeleprompterButton(): void;
   // Whether the plan got other words while there was unsaved text here, so that a save replaces them.
   hidesOtherWords(): boolean;
   // Tells the block that this text is now in plan.json.
@@ -89,7 +102,7 @@ function makeAudioPart(audio: AudioView, sceneNumber: number): HTMLElement {
   if (audio.clip === null) {
     return part;
   }
-  const player = makeElement('audio');
+  const player = makeElement('audio', 'scene-sound');
   player.controls = true;
   player.preload = 'none';
   player.setAttribute('aria-label', audioLabel(sceneNumber));
@@ -176,7 +189,13 @@ function makeChangingPlace(className: string) {
 
 // ── The block ────────────────────────────────────────────────────────────────
 
-export function makeSceneBlock(first: SceneView, firstNumber: number, wordsPerSecond: number, onType: () => void): SceneBlock {
+export function makeSceneBlock(
+  first: SceneView,
+  firstNumber: number,
+  wordsPerSecond: number,
+  onType: () => void,
+  actions: SceneActions,
+): SceneBlock {
   const root = makeElement('article', 'scene');
   const heading = makeElement('h2');
   const headingName = makeElement('span');
@@ -188,6 +207,10 @@ export function makeSceneBlock(first: SceneView, firstNumber: number, wordsPerSe
   const unsavedTag = makeTag('warn', 'Not saved');
   const wordCount = makeElement('p', 'quiet');
   const length = makeElement('p', 'quiet');
+  // main.ts leaves this button alone when it turns the others off: it asks nothing of the server.
+  const practiseButton = makeElement('button', 'open-prompter', 'Teleprompter');
+  practiseButton.type = 'button';
+  practiseButton.addEventListener('click', () => actions.openTeleprompter(first.id, practiseButton));
   const otherVersion = makeElement('div', 'warning');
   otherVersion.hidden = true;
   const goneNote = makeElement('p', 'warning');
@@ -198,15 +221,19 @@ export function makeSceneBlock(first: SceneView, firstNumber: number, wordsPerSe
   const labelLine = makeElement('div', 'label-line');
   labelLine.append(label, unsavedTag);
   const wordsPlace = makeElement('div', 'words for-narration');
-  wordsPlace.append(labelLine, goneNote, box, wordCount, length, otherVersion);
+  wordsPlace.append(labelLine, goneNote, box, wordCount, length, practiseButton, otherVersion);
   if (!first.canEdit) {
     box.readOnly = true;
     wordsPlace.append(makeElement('p', 'warning', 'These words cannot be changed here, because the id of this scene has a “/” in it.'));
   }
-  const audio = makeChangingPlace('for-narration');
+  const audio = makeChangingPlace('');
+  // A place of its own, so that a new take does not stop the scene's audio while it plays.
+  const takes = makeChangingPlace('');
+  const soundPlace = makeElement('div', 'for-narration');
+  soundPlace.append(audio.place, takes.place);
   const check = makeChangingPlace('for-narration');
   const sources = makeChangingPlace('for-visual');
-  root.append(heading, wordsPlace, audio.place, check.place, slide.place, sources.place);
+  root.append(heading, wordsPlace, soundPlace, check.place, slide.place, sources.place);
 
   let sceneNumber = firstNumber;
   let title = first.title;
@@ -219,6 +246,7 @@ export function makeSceneBlock(first: SceneView, firstNumber: number, wordsPerSe
     label.htmlFor = box.id;
     wordCount.id = `count-${idEnd}`;
     box.setAttribute('aria-describedby', wordCount.id);
+    practiseButton.setAttribute('aria-label', `Teleprompter for ${name.toLowerCase()}`);
   }
 
   let isGone = false;
@@ -233,7 +261,7 @@ export function makeSceneBlock(first: SceneView, firstNumber: number, wordsPerSe
     showName(`Scene ${sceneNumber}`, String(sceneNumber));
     showHeading();
     // Changed in place, so that sound goes on playing.
-    audio.place.querySelector('audio')?.setAttribute('aria-label', audioLabel(sceneNumber));
+    audio.place.querySelector('.scene-sound')?.setAttribute('aria-label', audioLabel(sceneNumber));
     goneNote.hidden = true;
     goneNote.textContent = '';
   }
@@ -254,6 +282,7 @@ export function makeSceneBlock(first: SceneView, firstNumber: number, wordsPerSe
   function showTyped(): void {
     const words = countWords(box.value);
     wordCount.textContent = `${words} ${words === 1 ? 'word' : 'words'}, about ${seconds(words / wordsPerSecond)} to speak.`;
+    practiseButton.disabled = words === 0;
     unsavedTag.hidden = !hasUnsavedText();
     if (!hasUnsavedText()) {
       otherVersion.hidden = true;
@@ -270,6 +299,15 @@ export function makeSceneBlock(first: SceneView, firstNumber: number, wordsPerSe
     otherVersion.hidden = false;
   }
 
+  function showTakes(scene: SceneView): void {
+    const list = takeListOf(scene);
+    takes.show(list, () => {
+      const isListOpen = takes.place.querySelector<HTMLDetailsElement>('.take-list')?.open ?? false;
+      return makeTakeList(list, isListOpen, actions);
+    });
+  }
+
+  let shownScene = first;
   function update(scene: SceneView): void {
     const planText = asTextBoxShowsIt(scene.narration);
     if (!hasUnsavedText()) {
@@ -278,12 +316,14 @@ export function makeSceneBlock(first: SceneView, firstNumber: number, wordsPerSe
       showOtherVersion(planText);
     }
     savedText = planText;
+    shownScene = scene;
     length.textContent = lengthText(scene.length);
     title = scene.title;
     showHeading();
 
     slide.show([scene.slide, scene.slideText, sceneNumber], () => makeSlidePicture(scene.slide, sceneNumber, scene.slideText));
     audio.show(scene.audio, () => makeAudioPart(scene.audio, sceneNumber));
+    showTakes(scene);
     check.show(scene.check, () => makeCheckPart(scene.check));
     sources.show(scene.sources, () => makeSourcesPart(scene.sources));
     showTyped();
@@ -302,6 +342,9 @@ export function makeSceneBlock(first: SceneView, firstNumber: number, wordsPerSe
     root,
     typedText: () => box.value,
     hasUnsavedText,
+    toPractise: () => ({ id: first.id, name: `Scene ${sceneNumber}`, text: box.value, savedText, plannedSeconds: shownScene.plannedSeconds, wordsPerSecond }),
+    toRecord: () => ({ isSaved: !hasUnsavedText(), canRecord: shownScene.canRecord, wordsSha256: shownScene.wordsSha256 }),
+    focusTeleprompterButton: () => practiseButton.focus(),
     hidesOtherWords: () => !otherVersion.hidden,
     markSaved: (text) => {
       savedText = text;

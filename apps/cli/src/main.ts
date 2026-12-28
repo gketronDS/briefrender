@@ -44,7 +44,8 @@ function onInterrupt(listener: (signal: InterruptSignal) => void): () => void {
 // these and the check, render, voice and script commands read the tracing variables, and `tracking
 // collect` reads those and the ones of the trace storage; all of them and the other tracking
 // commands find the user's configuration folder in it (tracking-choice.ts); the voice, script and
-// app commands use ELEVENLABS_API_KEY, and the collect command reads GITHUB_TOKEN or GH_TOKEN.
+// app commands use ELEVENLABS_API_KEY, and the collect and read commands read GITHUB_TOKEN or
+// GH_TOKEN.
 const io = { stdout: process.stdout, stderr: process.stderr };
 const planEnvironment: PlanEnvironment = { env: process.env, fetch: globalThis.fetch, onInterrupt };
 process.exitCode = await runCommand();

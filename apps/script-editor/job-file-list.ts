@@ -1,6 +1,6 @@
-// The files of the job folder that the page may load: only those that deck.json or voice.json
-// name, each under an address made from a hash. No path ever comes from a request, so a request
-// cannot ask for another file.
+// The files of the job folder that the page may load: only those that deck.json, voice.json or
+// takes.json name, each under an address made from a hash. No path ever comes from a request, so a
+// request cannot ask for another file.
 import { createHash } from 'node:crypto';
 import { open } from 'node:fs/promises';
 import type { FileHandle } from 'node:fs/promises';

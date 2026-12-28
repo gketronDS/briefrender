@@ -25,8 +25,9 @@ import { PRICE_TABLE, costUsd, priceFor } from '../gateway/model-prices.ts';
 import type { ModelPrice, PriceTable } from '../gateway/model-prices.ts';
 import { MAX_REQUEST_INPUT_TOKENS, ceilingCostUsd, estimateInputTokens, maxInputTokens } from '../gateway/token-estimate.ts';
 import { CHART_ONELINER_PROMPT_TEMPLATE, TABLE_SUMMARY_PROMPT_TEMPLATE } from './annotate.ts';
-import { NARRATION_PROMPT_TEMPLATE, NARRATION_RETRY_SUFFIX_TEMPLATE, NarrationReplySchema } from './narrate.ts';
-import { OUTLINE_PROMPT_TEMPLATE, OutlineReplySchema } from './outline.ts';
+import { NARRATION_PROMPT_TEMPLATE, NARRATION_RETRY_SUFFIX_TEMPLATE, NARRATION_VIEWER_TEMPLATE, NarrationReplySchema } from './narrate.ts';
+import { OUTLINE_PROMPT_TEMPLATE, OUTLINE_VIEWER_TEMPLATE, OutlineReplySchema } from './outline.ts';
+import { AUDIENCE_WORDS } from './viewer.ts';
 import { planDeck } from './plan-deck.ts';
 import { PlanError } from './plan-errors.ts';
 import { DEFAULT_STAGE_MODELS } from './plan-settings.ts';
@@ -170,6 +171,9 @@ function previewDigest(
     OUTLINE_PROMPT_TEMPLATE,
     NARRATION_PROMPT_TEMPLATE,
     NARRATION_RETRY_SUFFIX_TEMPLATE,
+    OUTLINE_VIEWER_TEMPLATE,
+    NARRATION_VIEWER_TEMPLATE,
+    ...AUDIENCE_WORDS,
   ];
   const digestInput = {
     format: PREVIEW_FORMAT,
@@ -289,12 +293,15 @@ export function shellWord(text: string): string {
   return `'${escapedQuotes}'`;
 }
 
-function runCommand(preview: RunPreview, deckFolder: string): string {
+function runCommand(preview: RunPreview, deckFolder: string, replace: boolean): string {
   const parts = [`To run it: npm run cli -- plan ${shellWord(deckFolder)} --confirm-cost ${preview.digest}`];
   for (const stage of preview.stages) {
     if (stage.model !== DEFAULT_STAGE_MODELS[stage.stage].model) {
       parts.push(`--${stage.stage}-model ${stage.model}`);
     }
+  }
+  if (replace) {
+    parts.push('--replace');
   }
   return parts.join(' ');
 }
@@ -303,6 +310,8 @@ export function formatPreview(
   preview: RunPreview,
   deckFolder: string,
   table: PriceTable = PRICE_TABLE,
+  // Whether the run may replace a plan that a person changed.
+  options: { replace: boolean } = { replace: false },
 ): string[] {
   return [
     `Plan preview for ${preview.deckId} (${preview.unitCount} slides, ${preview.elementCount} elements). Nothing has been sent.`,
@@ -313,7 +322,7 @@ export function formatPreview(
     '"At most" counts one token per byte and every reply at full length. A run is stopped before it can cost more.',
     'Narration requests depend on the outline, so they are bounded, not listed.',
     `Prices: ${table.source}.`,
-    runCommand(preview, deckFolder),
+    runCommand(preview, deckFolder, options.replace),
     `Digest: ${preview.digest}`,
   ];
 }
