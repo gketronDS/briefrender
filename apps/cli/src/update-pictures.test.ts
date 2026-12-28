@@ -123,6 +123,14 @@ test('an update that stops halfway leaves a deck and a plan that no command take
   assert.doesNotMatch(again.all, /nothing to update/);
 });
 
+test('the same brief does not hide that the video cannot be rendered', async () => {
+  const job = await newJob(sampleText, firstPng);
+  await rm(join(job.folder, 'assets'), { recursive: true });
+  const result = await update(job);
+  assert.equal(result.exitCode, 1);
+  assert.match(result.all, /cannot be rendered as it is now/);
+});
+
 test('a digest does not count for a picture that changed after the preview', async () => {
   const job = await newJob(sampleText.replaceAll('22.50', '24.00'), firstPng);
   const preview = await update(job);

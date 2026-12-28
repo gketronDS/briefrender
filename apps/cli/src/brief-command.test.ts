@@ -222,7 +222,7 @@ async function deckIdIn(folder: string): Promise<string> {
   return (JSON.parse(await readFile(join(folder, 'deck.json'), 'utf8')) as { id: string }).id;
 }
 
-test('beside a plan, deck.json is replaced only by the deck that the plan names', async () => {
+test('a planned deck is replaced only by a deck from the same brief', async () => {
   const folder = await freshFolder();
   const deckPath = join(folder, 'deck.json');
   await writeFile(deckPath, '{"id": "deck_of_a_pptx"}');
@@ -233,18 +233,38 @@ test('beside a plan, deck.json is replaced only by the deck that the plan names'
   const rebranded = await brief(SAMPLE_BRIEF, '--out', folder, '--brand', join(SAMPLES, 'night-shift.brand.json'));
   assert.equal(rebranded.exitCode, 0, rebranded.stderr);
 
-  // As after an update that stopped halfway: the old brief gives the old deck back.
-  await writeFile(deckPath, '{"id": "deck_of_a_new_brief"}');
-  assert.equal((await brief(SAMPLE_BRIEF, '--out', folder)).exitCode, 0);
-  assert.equal(await deckIdIn(folder), deckId);
-
-  const before = await readFile(deckPath, 'utf8');
-  for (const plan of ['{"deck_id": "deck_of_a_pptx"}', '{}', 'not json', 'null']) {
-    await writeFile(join(folder, 'plan.json'), plan);
+  const refusedWith = async (reason: RegExp) => {
+    const before = await readFile(deckPath, 'utf8');
     const run = await brief(SAMPLE_BRIEF, '--out', folder);
     assert.equal(run.exitCode, 1);
-    assert.match(run.stderr, /holds a plan that was made for another brief or another picture; .* use the update command, .* Nothing was written\.\n$/);
+    assert.match(run.stderr, reason);
+    assert.match(run.stderr, /Nothing was written\.\n$/);
     assert.equal(await readFile(deckPath, 'utf8'), before);
+  };
+  for (const plan of ['{}', 'not json', 'null']) {
+    await writeFile(join(folder, 'plan.json'), plan);
+    await refusedWith(/cannot be read as a plan/);
+  }
+  await writeFile(deckPath, '{"id": "deck_of_a_pptx"}');
+  await writePlanFor(folder, 'deck_of_a_pptx');
+  await refusedWith(/holds a plan for another deck; choose another folder/);
+});
+
+test('after an update that stopped halfway, neither brief writes over the kept files', async () => {
+  const folder = await freshFolder();
+  const deckPath = join(folder, 'deck.json');
+  await brief(SAMPLE_BRIEF, '--out', folder);
+  const deckId = await deckIdIn(folder);
+  const keptPath = join(folder, 'deck.previous.json');
+  await writeFile(keptPath, 'the old deck with changes by hand');
+  // First as the old brief finds the folder, then as the new one does.
+  for (const [idInDeck, idInPlan] of [['deck_other', deckId], [deckId, 'deck_other']] as const) {
+    await writeFile(deckPath, JSON.stringify({ id: idInDeck }));
+    await writePlanFor(folder, idInPlan);
+    const run = await brief(SAMPLE_BRIEF, '--out', folder);
+    assert.equal(run.exitCode, 1);
+    assert.match(run.stderr, /do not belong together\. If an update stopped halfway, copy deck\.previous\.json over deck\.json/);
+    assert.equal(await readFile(keptPath, 'utf8'), 'the old deck with changes by hand');
   }
 });
 

@@ -114,26 +114,41 @@ async function assetsLeadOutside(folder: string): Promise<boolean> {
   }
 }
 
-// The rule: when a deck.json has a plan.json beside it, it is replaced only by the deck which that
-// plan names, so from the same brief with the same pictures of an app. The plan is asked and not
-// the old deck: after an update that stopped halfway, the two do not belong together. (Without a
-// plan, deck.json is always replaced, and a different one is kept as deck.previous.json.)
-async function holdsAnotherPlannedDeck(folder: string, deckId: string): Promise<boolean> {
-  const planPath = join(folder, 'plan.json');
-  const plan = await fileAt(planPath);
-  if (plan === null || (await fileAt(join(folder, 'deck.json'))) === null) {
-    return false;
+// The rule: when a deck.json has a plan.json beside it, it is replaced only if both are from this
+// same brief with the same pictures of an app. Otherwise the plan would not fit, or, after an
+// update that stopped halfway, deck.previous.json would be written over while it is the only copy
+// of the slides that the plan is about. (Without a plan, deck.json is always replaced, and a
+// different one is kept as deck.previous.json.) Gives the reason not to replace it, or null.
+async function planInTheWay(folder: string, deckId: string): Promise<string | null> {
+  const [deckPath, planPath] = [join(folder, 'deck.json'), join(folder, 'plan.json')];
+  if ((await fileAt(planPath)) === null || (await fileAt(deckPath)) === null) {
+    return null;
   }
+  const plannedId = await textFieldIn(planPath, 'deck_id');
+  if (plannedId === null) {
+    return `${planPath} cannot be read as a plan; choose another folder, or move that file away first`;
+  }
+  if ((await textFieldIn(deckPath, 'id')) !== plannedId) {
+    return `the deck.json and plan.json in ${folder} do not belong together. If an update stopped halfway, copy deck.previous.json over deck.json and plan.previous.json over plan.json. Otherwise choose another folder`;
+  }
+  if (plannedId !== deckId) {
+    return `${folder} holds a plan for another deck; choose another folder for a new video. If that video was made from an earlier version of this brief or its pictures, the update command can take the change into it`;
+  }
+  return null;
+}
+
+// Null when the file is not a JSON object with a text under that name.
+async function textFieldIn(path: string, name: string): Promise<string | null> {
   // Reading a named pipe would wait for a writer.
-  if (!plan.isFile()) {
-    return true;
+  if ((await fileAt(path))?.isFile() !== true) {
+    return null;
   }
   try {
-    const existing: unknown = JSON.parse(await readFile(planPath, 'utf8'));
-    const isForThisDeck = typeof existing === 'object' && existing !== null && 'deck_id' in existing && existing.deck_id === deckId;
-    return !isForThisDeck;
+    const content = JSON.parse(await readFile(path, 'utf8')) as Record<string, unknown> | null;
+    const value = content?.[name];
+    return typeof value === 'string' ? value : null;
   } catch {
-    return true; // not a plan that can be read
+    return null;
   }
 }
 
@@ -167,10 +182,7 @@ async function outputProblem(folder: string, outputPaths: string[], inputPaths: 
   if (outputPaths.length > 1 && (await assetsLeadOutside(folder))) {
     return `${join(folder, 'assets')} is a link that leads out of the folder`;
   }
-  if (await holdsAnotherPlannedDeck(folder, deckId)) {
-    return `${folder} holds a plan that was made for another brief or another picture; to take the change into that video, use the update command, or choose another folder for a new video`;
-  }
-  return null;
+  return planInTheWay(folder, deckId);
 }
 
 // Fills a temporary file and renames it to `path`, so a reader never sees half a file.
