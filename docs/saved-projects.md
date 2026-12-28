@@ -220,4 +220,6 @@ export BRIEFRENDER_OBJECTS_FOLDER="$PWD/my-backup/objects"
 npm run cli -- project open <project-id> --out from-backup
 ```
 
+These two `export` lines count only for this terminal too. To go on with the restored database in every new one, put them in `~/.zshrc` in the place of the old ones, with the full path of `my-backup/objects` instead of `$PWD`.
+
 A folder whose version was saved after the backup does not fit the restored database, and `status` and `save` say so. Nothing in that folder is lost: take its `project.json` away and create a new project from it.
