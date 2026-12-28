@@ -182,14 +182,15 @@ async function runStatus({ folder }: ArgumentsOf<'status'>, io: CliIo, services:
   const { state } = result;
   const version = `version ${state.versionNumber} of ${quoted(state.projectName)} (${state.projectId})`;
   const unsaved = unsavedParts(state);
-  const saved = state.missingFiles.length === 0 ? 'Saved' : 'Saved, but not all of its files';
+  const { inFolder, elsewhere } = state.missingFiles;
+  const saved = inFolder.length + elsewhere.length === 0 ? 'Saved' : 'Saved, but not all of its files';
   const answer = unsaved === null ? `${saved}: ${folder} is ${version}.` : `Not saved: ${unsaved} changed since ${version}.`;
   printLines(io.stdout, [
     answer,
     ...(state.hasOtherDeck ? [otherDeckLine(state.projectName)] : []),
     ...(state.voiceProblem === null ? [] : [`The voice cannot be kept as it is: ${reasonOf(state.voiceProblem)}`]),
     ...voiceStateLines(state.voice),
-    ...missingLines(state.missingFiles, folder, state.canStoreMissing),
+    ...missingLines(state.missingFiles, folder),
     ...newerLines(state),
     ...notKeptLines(state.notKept, folder),
   ]);

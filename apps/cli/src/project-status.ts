@@ -25,6 +25,16 @@ import type { FolderVoice } from './voice-in-folder.ts';
 import { compareVoice } from './voice-state.ts';
 import type { VoiceState } from './voice-state.ts';
 
+// Paths of pictures and sound that are kept but are not in the objects folder. One path can be in
+// both lists, because it can stand for two stored files: a clip that was edited after the voice
+// was made.
+export interface MissingFiles {
+  // Those that a save stores again from this folder.
+  inFolder: string[];
+  // Those that this folder does not hold, or holds with other contents.
+  elsewhere: string[];
+}
+
 export interface FolderState {
   projectId: string;
   projectName: string;
@@ -39,10 +49,7 @@ export interface FolderState {
   voice: VoiceState;
   // Why the folder's voice cannot be kept, or null.
   voiceProblem: Refused | null;
-  // Pictures and sound that are kept but are not in the objects folder.
-  missingFiles: string[];
-  // Whether a save can store all of those again from this folder.
-  canStoreMissing: boolean;
+  missingFiles: MissingFiles;
   notKept: NotKept;
 }
 
@@ -188,20 +195,19 @@ export async function compareWithProject(services: ProjectServices, principal: P
   // Of the deck in the folder, which may come from another PowerPoint file than the saved one.
   const original = await readOriginalState(services, principal, projectId, job.deckJson);
   const savedVoice = await findVoiceTracks(services, principal, { projectId, startedFrom: link.voiceTrackId });
-  const voiceFilesNotKept = await withoutKeptCopies(folder, folderVoice.leftBehind, savedVoice.paidClips);
-  const notKept = await whatIsNotKept(folder, job, original, voiceFilesNotKept);
   const voice = compareVoice(folderVoice, savedVoice);
   const voiceFiles = [voice.track, voice.newerTrack].flatMap((track) => track?.files ?? []);
   const missing = await findMissingFiles(services.objects, [...project.files, ...voiceFiles, ...savedVoice.paidClips]);
-  // A path can stand for two stored files: a clip that was edited after the voice was made.
-  const missingFiles = [...new Set(missing.map((file) => file.path))];
-  const canStoreMissing = holdsAll(missing, [...prepared.files, ...filesOf(folderVoice)]);
+  const missingFiles = sortMissing(missing, [...prepared.files, ...filesOf(folderVoice)]);
+  const storedClips = savedVoice.paidClips.filter((clip) => !missing.includes(clip));
+  const voiceFilesNotKept = await withoutKeptCopies(folder, folderVoice.leftBehind, storedClips);
+  const notKept = await whatIsNotKept(folder, job, original, voiceFilesNotKept);
   const { name: projectName, headVersion } = project;
   const savedDeck = JSON.parse(project.deckText) as { id: string };
   const hasOtherDeck = savedDeck.id !== prepared.deckId;
   const voiceProblem = folderVoice.track.status === 'refused' ? folderVoice.track : null;
   const state: FolderState = {
-    projectId, projectName, versionNumber, headVersion, changed, hasOtherDeck, voice, voiceProblem, missingFiles, canStoreMissing, notKept,
+    projectId, projectName, versionNumber, headVersion, changed, hasOtherDeck, voice, voiceProblem, missingFiles, notKept,
   };
   return { status: 'compared', prepared, voice: folderVoice, state };
 }
@@ -210,7 +216,16 @@ function filesOf({ track, clips }: FolderVoice): LocalFile[] {
   return track.status === 'ready' ? [...track.prepared.files, ...clips] : clips;
 }
 
-function holdsAll(savedFiles: OpenedFile[], localFiles: LocalFile[]): boolean {
+function sortMissing(missing: OpenedFile[], localFiles: LocalFile[]): MissingFiles {
   const localHashes = new Set(localFiles.map((file) => file.sha256));
-  return savedFiles.every(({ object }) => localHashes.has(object.sha256));
+  const isInFolder = ({ object }: OpenedFile) => localHashes.has(object.sha256);
+  return {
+    inFolder: pathsOf(missing.filter(isInFolder)),
+    elsewhere: pathsOf(missing.filter((file) => !isInFolder(file))),
+  };
+}
+
+// Each once: a voice and a paid clip can be the same file.
+function pathsOf(files: OpenedFile[]): string[] {
+  return [...new Set(files.map((file) => file.path))];
 }

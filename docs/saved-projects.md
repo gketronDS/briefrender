@@ -152,7 +152,7 @@ If you delete `voice.json`, the project still keeps the voice.
 | `Missing from the objects folder, and now stored again from your folder: …` | Stored pictures or sound had gone missing. They are there again. | Check that nobody deletes files in that folder. |
 | `Waiting for the database ...` | No answer has come for five seconds. | Wait. The command ends by itself, and says what is true then. |
 
-`status` also looks whether the stored pictures and sound are there, and names the ones that are missing. Do not delete your folder then: `save` stores them again from it. When all of them are missing, look first whether `BRIEFRENDER_OBJECTS_FOLDER` names the right folder.
+`status` also looks whether the stored pictures and sound are there, and names the ones that are missing. Do not delete your folder then: `save` stores those again that it holds. The others are named apart; only a folder that still holds them can store them again. When all of them are missing, look first whether `BRIEFRENDER_OBJECTS_FOLDER` names the right folder.
 
 One "not saved" needs more than a second try: `the project is now at version 3 …, and your copy started from version 2`. Somebody saved another copy of the project in the meantime. Saving yours would undo that work, so it is refused. Open the project into a new folder, make your change there, and save that folder. Your old folder stays as it is, to look things up.
 

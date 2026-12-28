@@ -4,6 +4,7 @@ import type { CliIo } from './cli.ts';
 import { EARLIER_TRY_NOT_KNOWN, UNAVAILABLE } from './project-outcome.ts';
 import type { FailedSave, LeftLock, NotKnown } from './project-outcome.ts';
 import type { Refused } from './project-refusal.ts';
+import type { MissingFiles } from './project-status.ts';
 import type { NotKept } from './unstored-files.ts';
 
 export const EXIT_OK = 0;
@@ -100,15 +101,16 @@ export function storedAgainLines(paths: readonly string[]): string[] {
   return paths.length === 0 ? [] : [`Missing from the objects folder, and now stored again from your folder: ${shortList(paths)}`];
 }
 
-// `canBeStoredAgain` is false for a folder that does not hold those files any more, as after its
-// own deck or voice has changed.
-export function missingLines(paths: readonly string[], folder: string, canBeStoredAgain: boolean): string[] {
-  if (paths.length === 0) {
-    return [];
-  }
-  const missing = `Missing from the objects folder, so keep your folder: ${shortList(paths, paths.length)}`;
-  const advice = `If BRIEFRENDER_OBJECTS_FOLDER names the right folder, this stores them again: ${saveCommand(folder)}`;
-  return canBeStoredAgain ? [missing, advice] : [missing];
+// The advice to save is given only for what the folder holds. Another folder may hold the rest.
+export function missingLines({ inFolder, elsewhere }: MissingFiles, folder: string): string[] {
+  const inFolderLines = inFolder.length === 0 ? [] : [
+    `Missing from the objects folder, so keep your folder: ${shortList(inFolder, inFolder.length)}`,
+    `If BRIEFRENDER_OBJECTS_FOLDER names the right folder, this stores them again: ${saveCommand(folder)}`,
+  ];
+  const elsewhereLines = elsewhere.length === 0 ? [] : [
+    `Missing from the objects folder, and saving your folder does not store them again: ${shortList(elsewhere, elsewhere.length)}`,
+  ];
+  return [...inFolderLines, ...elsewhereLines];
 }
 
 export function notKeptLines(notKept: NotKept, folder: string): string[] {

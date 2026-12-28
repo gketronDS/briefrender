@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { notKeptLines, printNothingNow, printUnsaved } from './project-output.ts';
+import { missingLines, notKeptLines, printNothingNow, printUnsaved } from './project-output.ts';
 import { reportOutcome } from './project-outcome.ts';
 import type { FailedSave } from './project-outcome.ts';
 import { refused } from './project-refusal.ts';
@@ -46,4 +46,16 @@ test('what is not kept is named, and the command to add the original can be copi
     'Not kept, so only in this folder: video.mp4, plan-cost.json, "voice/old take.wav"',
     String.raw`The original PowerPoint file of this deck is not kept; to add it, run: npm run cli -- project save 'Ann'\''s job' --original <deck.pptx>`,
   ]);
+});
+
+test('missing files that the folder holds come with the advice to save, and the others apart from them', () => {
+  assert.deepEqual(missingLines({ inFolder: [], elsewhere: [] }, 'job'), []);
+  const held = [
+    'Missing from the objects folder, so keep your folder: "a.png"',
+    'If BRIEFRENDER_OBJECTS_FOLDER names the right folder, this stores them again: npm run cli -- project save job',
+  ];
+  const notHeld = ['Missing from the objects folder, and saving your folder does not store them again: "b.mp3"'];
+  assert.deepEqual(missingLines({ inFolder: ['a.png'], elsewhere: [] }, 'job'), held);
+  assert.deepEqual(missingLines({ inFolder: [], elsewhere: ['b.mp3'] }, 'job'), notHeld);
+  assert.deepEqual(missingLines({ inFolder: ['a.png'], elsewhere: ['b.mp3'] }, 'job'), [...held, ...notHeld]);
 });

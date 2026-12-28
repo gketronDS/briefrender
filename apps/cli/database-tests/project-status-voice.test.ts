@@ -58,7 +58,9 @@ test('missing sound is named, and can be stored again only from a folder that ho
   assert.ok(all.startsWith('Saved, but not all of its files: ') && all.includes(`${named}If BRIEFRENDER_OBJECTS_FOLDER`), all);
   await rm(join(job.folder, 'voice/elevenlabs/s1-Ann.json'));
   const some = await status();
-  assert.ok(some.includes(named) && !some.includes('If BRIEFRENDER_OBJECTS_FOLDER'), some);
+  const inFolder = missing.replace('"voice/elevenlabs/s1-Ann.json", ', '');
+  assert.ok(some.includes(`Missing from the objects folder, so keep your folder: ${inFolder}\nIf BRIEFRENDER_OBJECTS_FOLDER names the right folder, this stores them again: `), some);
+  assert.ok(some.includes('\nMissing from the objects folder, and saving your folder does not store them again: "voice/elevenlabs/s1-Ann.json"\n'), some);
 });
 
 test('a voice that was kept after all is named, also when the folder cannot be compared then', async () => {
@@ -93,5 +95,19 @@ test('missing sound of a newer voice is named, although this folder never held i
   await writeFile(join(other, 'voice.json'), await ownVoice(other));
   await runProject(job, ['save', other]);
   await removeStored((await saved()).newest?.files[0]);
-  assert.ok((await status()).includes('\nMissing from the objects folder, so keep your folder: "voice/s1.mp3"\n'));
+  const answer = await status();
+  assert.ok(answer.includes('\nMissing from the objects folder, and saving your folder does not store them again: "voice/s1.mp3"\n'), answer);
+  assert.doesNotMatch(answer, /keep your folder|this stores them again/);
+});
+
+test('the copy of an edited clip is called unkept when the stored file of that clip is gone', async () => {
+  await changeVoice(job.folder, 'Ann');
+  await save();
+  await appendFile(join(job.folder, SOUND_OF_ANN), ' edited');
+  await save();
+  const copy = await openCopy(job);
+  await removeStored((await saved()).paidClips.find(({ path }) => path === SOUND_OF_ANN));
+  const { stdout } = await runProject(job, ['status', copy]);
+  assert.ok(stdout.includes(`\nMissing from the objects folder, and saving your folder does not store them again: "${SOUND_OF_ANN}"\n`), stdout);
+  assert.ok(stdout.includes('\nNot kept, so only in this folder: "voice/elevenlabs/newest/s1-Ann.mp3"\n'), stdout);
 });
