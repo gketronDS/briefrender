@@ -16,6 +16,8 @@ export interface PageOptions {
   folder: string;
   // From page-command.ts; the port follows it.
   command: string[];
+  // Given to the page besides what environment.ts lets through.
+  variables: Record<string, string>;
   port: number;
   stop: AbortSignal;
   say: (line: string) => void;
@@ -38,7 +40,7 @@ export async function startPage(options: PageOptions): Promise<PageStart> {
   const args = [...options.command, '--port', String(options.port)];
   const child = startInOwnGroup(process.execPath, args, {
     cwd: options.folder,
-    env: pageEnvironment(process.env),
+    env: { ...pageEnvironment(process.env), ...options.variables },
     isKillable: true,
   });
 

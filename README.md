@@ -295,7 +295,7 @@ npm run off
 npm run try -- <folder> [--branch <name>] [--port <n>]
 ```
 
-`on` starts everything in the background: Langfuse in Docker, if you have set it up, and the page with your videos. `off` ends it and keeps the data. `try` runs the page alone, in the terminal. See [the steps](docs/try-on-your-mac.md).
+`on` starts everything in the background: PostgreSQL and, if you have set it up, Langfuse in Docker, and the page with your videos. `off` ends it and keeps the data. `try` runs the page alone, in the terminal. See [the steps](docs/try-on-your-mac.md).
 
 `on` and `try` keep the page at the newest version of `main` or of the branch fixes are pushed to: a pushed fix runs on your computer about 15 seconds later. With `--branch` they follow that branch alone. They run what is pushed without asking, so read [who can put code on your Mac this way](docs/try-on-your-mac.md#who-can-put-code-on-your-mac-this-way) first.
 
