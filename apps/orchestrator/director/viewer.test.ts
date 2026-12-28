@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Viewer } from '../../../packages/contracts/src/brief.ts';
-import { parseBrief } from '../../../packages/contracts/src/brief.ts';
+import { AUDIENCES, parseBrief } from '../../../packages/contracts/src/brief.ts';
 import type { Deck } from '../../../packages/contracts/src/deck.ts';
 import { DEFAULT_BRAND } from '../../media-executor/src/brief-deck/brand.ts';
 import { makeDeck } from '../../media-executor/src/brief-deck/make-deck.ts';
@@ -11,6 +11,7 @@ import { createFreeStandInGateway } from './free-stand-in.ts';
 import { planDeck } from './plan-deck.ts';
 import { defaultPlanSettings } from './plan-settings.ts';
 import { previewPlanRun } from './preview.ts';
+import { AUDIENCE_DESCRIPTIONS } from './viewer.ts';
 
 function deckFor(viewer?: Viewer): Deck {
   const reading = parseBrief({
@@ -47,6 +48,15 @@ test('the outline and every narration are written for the viewer', async () => {
   for (const [label, prompt] of prompts) {
     assert.match(prompt, /The viewer is an executive who has two minutes/, label);
     assert.match(prompt, /<outcome>approve the budget<\/outcome>/, label);
+  }
+});
+
+test('each audience is described in its own words', async () => {
+  for (const audience of AUDIENCES) {
+    const prompts = await promptsFor(deckFor({ audience, outcome: 'order bread' }));
+    for (const [label, prompt] of prompts) {
+      assert.ok(prompt.includes(`The viewer is ${AUDIENCE_DESCRIPTIONS[audience]}\n`), `${audience}, ${label}`);
+    }
   }
 });
 
