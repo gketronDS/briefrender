@@ -1,0 +1,56 @@
+// Which microphone and camera the recorder asks the browser for.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { askForDevices } from './page/recording/voice-recorder.ts';
+
+const stream = {} as MediaStream;
+const refusal = (name: string): Error => Object.assign(new Error('refused'), { name });
+const exactIdOf = (wish: boolean | MediaTrackConstraints | undefined): string | null => {
+  const deviceId = typeof wish === 'object' ? wish.deviceId : undefined;
+  return typeof deviceId === 'object' && 'exact' in deviceId ? String(deviceId.exact) : null;
+};
+
+// A browser with these devices. It notes the ids that each request insists on.
+function makeBrowser(connected: string[]) {
+  const insisted: (string | null)[][] = [];
+  async function ask({ audio, video }: MediaStreamConstraints): Promise<MediaStream> {
+    const ids = [exactIdOf(audio), exactIdOf(video)];
+    insisted.push(ids);
+    if (ids.some((id) => id !== null && !connected.includes(id))) {
+      throw refusal('OverconstrainedError');
+    }
+    return stream;
+  }
+  return { ask, insisted };
+}
+const CHOSEN = { microphoneId: 'mic-2', withCamera: true, cameraId: 'cam-2' };
+
+test('the chosen microphone and camera are insisted on', async () => {
+  const { ask, insisted } = makeBrowser(['mic-2', 'cam-2']);
+  assert.equal(await askForDevices(CHOSEN, ask), stream);
+  assert.deepEqual(insisted, [['mic-2', 'cam-2']]);
+});
+
+test('a device that is not connected gives way, and the other choice still holds', async () => {
+  for (const [connected, last] of [[['mic-2'], ['mic-2', null]], [['cam-2'], [null, 'cam-2']], [[], [null, null]]] as [string[], (string | null)[]][]) {
+    const { ask, insisted } = makeBrowser(connected);
+    assert.equal(await askForDevices(CHOSEN, ask), stream);
+    assert.deepEqual(insisted.at(-1), last);
+  }
+  const { ask, insisted } = makeBrowser([]);
+  await askForDevices({ ...CHOSEN, withCamera: false }, ask);
+  assert.deepEqual(insisted.at(-1), [null, null]);
+});
+
+test('without a choice the browser takes its own, and any other refusal is not asked again', async () => {
+  const { ask, insisted } = makeBrowser([]);
+  await askForDevices({ microphoneId: '', withCamera: true, cameraId: '' }, ask);
+  assert.deepEqual(insisted, [[null, null]]);
+  let requests = 0;
+  const refuse = async (): Promise<MediaStream> => {
+    requests += 1;
+    throw refusal('NotAllowedError');
+  };
+  await assert.rejects(askForDevices(CHOSEN, refuse), { name: 'NotAllowedError' });
+  assert.equal(requests, 1);
+});

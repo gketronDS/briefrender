@@ -82,6 +82,8 @@ export async function listDevices(): Promise<{ microphones: DeviceChoice[]; came
   return { microphones: choicesOf('audioinput', 'Microphone'), cameras: choicesOf('videoinput', 'Camera') };
 }
 
+type AskBrowser = (constraints: MediaStreamConstraints) => Promise<MediaStream>;
+
 interface OpenDevices {
   stream: MediaStream;
   microphone: MediaStreamTrack;
@@ -98,14 +100,14 @@ interface RunningRecorder {
   whenStopped: Promise<void>;
 }
 
-async function askForStream({ microphoneId, withCamera, cameraId }: WantedDevices): Promise<MediaStream> {
+// `insistOn`: the devices that must be the chosen ones.
+function constraintsFor({ microphoneId, withCamera, cameraId }: WantedDevices, insistOn: Device[]): MediaStreamConstraints {
   // Echo cancellation and noise suppression are made for calls: they can dull a voice and swallow the
   // ends of words, and nothing plays here that could echo. The level control stays on, because a
   // narration that is too quiet is the likelier fault, and nobody here has to find the right level.
   const audio: MediaTrackConstraints = { echoCancellation: false, noiseSuppression: false, autoGainControl: true };
   if (microphoneId !== '') {
-    // 'ideal': when the remembered microphone is not there, the browser takes another one.
-    audio.deviceId = { ideal: microphoneId };
+    audio.deviceId = insistOn.includes('microphone') ? { exact: microphoneId } : { ideal: microphoneId };
   }
   // Wishes, not demands: with another size or pace the recording is as good as the camera is.
   const video: MediaTrackConstraints = { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } };
@@ -113,9 +115,32 @@ async function askForStream({ microphoneId, withCamera, cameraId }: WantedDevice
     // Of the two cameras of a phone, the one beside the screen.
     video.facingMode = { ideal: 'user' };
   } else {
-    video.deviceId = { ideal: cameraId };
+    video.deviceId = insistOn.includes('camera') ? { exact: cameraId } : { ideal: cameraId };
   }
-  return navigator.mediaDevices.getUserMedia(withCamera ? { audio, video } : { audio });
+  return withCamera ? { audio, video } : { audio };
+}
+
+// Not `instanceof Error`: in some browsers this error is none.
+function isNotConnected(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && 'name' in error && error.name === 'OverconstrainedError';
+}
+
+// Chromium may take another device than an 'ideal' one, although that is connected, so the chosen
+// ones are insisted on. When one is not connected, the browser refuses and does not say which it was.
+// Then the other choice alone is tried, and in the end the browser takes what there is.
+const INSIST_ON: Device[][] = [['microphone', 'camera'], ['microphone'], ['camera']];
+
+export async function askForDevices(wanted: WantedDevices, ask: AskBrowser): Promise<MediaStream> {
+  for (const insistOn of INSIST_ON) {
+    try {
+      return await ask(constraintsFor(wanted, insistOn));
+    } catch (error) {
+      if (!isNotConnected(error)) {
+        throw error;
+      }
+    }
+  }
+  return ask(constraintsFor(wanted, []));
 }
 
 function listenToLevel(stream: MediaStream): Pick<OpenDevices, 'context' | 'analyser'> {
@@ -157,7 +182,7 @@ export function makeVoiceRecorder(onLost: (lost: Device) => void): VoiceRecorder
     close();
     const thisCall = latestCall;
     try {
-      const stream = await askForStream(wanted);
+      const stream = await askForDevices(wanted, (constraints) => navigator.mediaDevices.getUserMedia(constraints));
       const [microphone] = stream.getAudioTracks();
       const [camera = null] = stream.getVideoTracks();
       if (thisCall !== latestCall || microphone === undefined) {
