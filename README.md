@@ -178,7 +178,7 @@ A real run is stopped before it can pass "At most": a budget guard checks every 
 
 ### Planning again after an edit
 
-`plan` does not write over a `plan.json` that was changed since it was planned, for example with `edit`, in the script editor or in a text editor. It says so and sends nothing; the preview says it too. Copy the folder to keep both plans, or add `--replace` to lose the changes. `plan` recognizes its own plan by the fingerprint in `plan-written.json`. A plan from before this file existed is treated as changed. Anything under `fact_check` does not count as a change. If you change `plan.json` in a text editor while `plan` runs, your version stays and the new plan is not written.
+`plan` does not write over a `plan.json` that was changed since it was planned, for example with `edit`, in the script editor or in a text editor. It says so and sends nothing; the preview says it too. Use `update` to take a changed brief into that plan, plan in another folder to have both, or add `--replace` to lose the changes. `plan` recognizes its own plan by the fingerprint in `plan-written.json`. A plan from before this file existed is treated as changed. Anything under `fact_check` does not count as a change. If you change `plan.json` in a text editor while `plan` runs, your version stays and the new plan is not written.
 
 ### Approval, reruns and the reply cache
 

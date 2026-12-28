@@ -302,7 +302,7 @@ async function writePlan(io: CliIo, { folder, replace }: PlanArguments, plan: Vi
 
 const AFTER_A_LATE_CHANGE = 'To replace it, run again with --replace; replies that a model already gave are saved and cost nothing again.';
 
-const HOW_TO_REPLACE = 'Planning again would replace it. To keep it, copy it first or plan in another folder. To replace it, add --replace.';
+const HOW_TO_REPLACE = 'Planning again would replace it. To take a changed brief into it, use the update command. For a new plan, choose another folder, or add --replace.';
 
 // ── The three modes ──────────────────────────────────────────────────────────
 
