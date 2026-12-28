@@ -4,13 +4,13 @@ import type { PreparedVersion } from '../../../packages/server/src/projects/prep
 import type { ProjectServices } from '../../../packages/server/src/projects/project-services.ts';
 import { saveRequest, saveVersion } from '../../../packages/server/src/projects/save-version.ts';
 import type { NextVersionRef } from '../../../packages/server/src/projects/version-ref.ts';
-import { readProjectLink, tryToLink } from './project-link.ts';
+import { readProjectLink, tryToLink, writeLink } from './project-link.ts';
 import type { ProjectLink } from './project-link.ts';
 import { reportOutcome, withJobFolder } from './project-outcome.ts';
 import type { EarlierSave, FailedSave, LeftLock, NotKnown } from './project-outcome.ts';
 import { refusalForError } from './project-refusal.ts';
 import type { Refused } from './project-refusal.ts';
-import { compareWithProject, readSettledLink, writeLink } from './project-status.ts';
+import { compareWithProject, readSettledLink } from './project-status.ts';
 import type { LinkedFolder } from './project-status.ts';
 import { storeMissingFiles } from './stored-files.ts';
 import type { NotKept } from './unstored-files.ts';

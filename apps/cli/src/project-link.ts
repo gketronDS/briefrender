@@ -98,3 +98,15 @@ export async function tryToLink(folder: string, link: ProjectLink): Promise<stri
     return `${PROJECT_FILE} could not be written (${fileError.code}), so this folder does not say yet what was saved. Run the same command again; it cannot save twice.`;
   }
 }
+
+// For noting a request before it is sent: without the note, nothing is sent.
+export async function writeLink(folder: string, link: ProjectLink): Promise<Refused | null> {
+  try {
+    await writeProjectLink(folder, link);
+    return null;
+  } catch (error) {
+    const fileError = fileSystemError(error);
+    if (fileError === null) throw error;
+    return refused('file_unwritable', `Cannot write output: ${join(folder, PROJECT_FILE)} (${fileError.code})`);
+  }
+}

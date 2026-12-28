@@ -1,13 +1,11 @@
 // Compares a job folder with the saved version it came from.
-import { join } from 'node:path';
 import type { Principal } from '../../../packages/server/src/ports.ts';
 import { openProject } from '../../../packages/server/src/projects/open-project.ts';
 import type { PreparedVersion } from '../../../packages/server/src/projects/prepare-version.ts';
 import type { ProjectServices } from '../../../packages/server/src/projects/project-services.ts';
 import { settleSave } from '../../../packages/server/src/projects/save-version.ts';
-import { fileSystemError } from './plan-files.ts';
 import { prepareFolder } from './project-folder.ts';
-import { PROJECT_FILE, readProjectLink, tryToLink, writeProjectLink } from './project-link.ts';
+import { readProjectLink, tryToLink } from './project-link.ts';
 import type { ProjectLink } from './project-link.ts';
 import { folderProblem, withJobFolder } from './project-outcome.ts';
 import type { NotKnown } from './project-outcome.ts';
@@ -97,17 +95,6 @@ export async function readSettledLink(services: ProjectServices, principal: Prin
   const problem = await tryToLink(folder, link);
   // When nothing had been saved, the note that stays behind is only looked up once more.
   return { status: 'linked', link, wasRecovered, linkProblem: wasRecovered ? problem : null };
-}
-
-export async function writeLink(folder: string, link: ProjectLink): Promise<Refused | null> {
-  try {
-    await writeProjectLink(folder, link);
-    return null;
-  } catch (error) {
-    const fileError = fileSystemError(error);
-    if (fileError === null) throw error;
-    return refused('file_unwritable', `Cannot write output: ${join(folder, PROJECT_FILE)} (${fileError.code})`);
-  }
 }
 
 export interface ComparedFolder {
