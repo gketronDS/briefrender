@@ -1,8 +1,8 @@
 # Running an experiment
 
 An experiment tries one version of Briefrender on a fixed set of cases, several times each, and
-keeps everything that is needed to look into the result later. Only the `plan` step can be tried so
-far. A paid run has not been made yet: all of this was tested with stand-in replies.
+keeps everything that is needed to look into the result later. Two steps can be tried so far: `plan`
+and `story`. A paid run has not been made yet: all of this was tested with stand-in replies.
 
 ```sh
 npm run experiment -- price  <experiment folder>                          # sends nothing
@@ -38,6 +38,7 @@ of each crash before you believe a comparison.
 case names a folder beside it with `deck.json`, and `source.json` and `assets` if there are any.
 Nothing else may be in there: an earlier plan or a saved reply would make each repeat a copy.
 
+- `command` is `{"name": "plan"}`, or `{"name": "story", "audience": …, "outcome": …}`.
 - Write the question down before the run, with the smallest change that would matter.
 - `approved` is true only when a person approved what the case expects. Any other run is a trial,
   and its report says so.
@@ -53,7 +54,7 @@ committed by mistake.
 ## What a run leaves
 
 `runs/<run id>/` in the experiment folder holds `record.json` with its fingerprint, a copy of
-`experiment.json`, and one folder per attempt: the input, the plan, its costs, and what the command
+`experiment.json`, and one folder per attempt: the input, the plan or story, its costs, and what the command
 printed. The command never sees what the case expects. `attempts.jsonl` is written as the run goes on,
 in case the program is killed before it can write the record.
 
@@ -79,8 +80,8 @@ examined in the same way.
 
 ## In Langfuse
 
-`plan` sends its traces to Langfuse as always, when tracking is on. Each attempt's folder also holds
-`trace-session.json`, which puts all traces of the experiment into one session, and
+Both commands send their traces to Langfuse as always, when tracking is on. Each attempt's folder also holds
+`trace-session.json`, with which `plan` puts its traces of one experiment into one session, and
 `experiment-attempt.json`. The tracing code does not read that second file yet: with it, it can label
 each trace, and tell the record which trace belongs to which attempt.
 Langfuse is for looking into one attempt. The record on disk is what counts.
