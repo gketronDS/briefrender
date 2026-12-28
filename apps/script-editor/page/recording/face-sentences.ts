@@ -6,6 +6,7 @@ export interface UseChoice {
   showFace: boolean;
 }
 
+type SceneForSentence = Pick<SceneView, 'face' | 'takes'> & { isAudioOutdated: boolean };
 type SceneForChoices = Pick<SceneView, 'canRecord' | 'face'> & { isAudioOutdated: boolean };
 
 // The buttons of a take: only those that would change something.
@@ -29,7 +30,11 @@ export function useChoices({ canRecord, face, isAudioOutdated }: SceneForChoices
 
 // `problem`: why presenter.json cannot be used as it is. Null for a scene that has nothing to do with
 // a face.
-export function faceSentence({ face, takes }: Pick<SceneView, 'face' | 'takes'>, problem: string | null): string | null {
+export function faceSentence({ face, takes, isAudioOutdated }: SceneForSentence, problem: string | null): string | null {
+  if (face === 'shown' && isAudioOutdated) {
+    // The face still belongs to the sound, but `render` refuses the sound, and the player leaves out both.
+    return 'Your face is not shown in this scene: the recording was made for earlier words, and the video cannot use it.';
+  }
   if (face === 'shown') {
     return 'The video shows your face in this scene.';
   }

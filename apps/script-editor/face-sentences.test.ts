@@ -29,13 +29,18 @@ test('a take in use offers only what would change something', () => {
 });
 
 test('a scene says whether its face is shown, and why not', () => {
-  const sentence = (face: SceneView['face'], takes: TakeView[], problem: string | null = null) => faceSentence({ face, takes }, problem);
+  const sentence = (face: SceneView['face'], takes: TakeView[], problem: string | null = null) => faceSentence({ face, takes, isAudioOutdated: false }, problem);
   assert.equal(sentence('none', [voice]), null);
   assert.equal(sentence('shown', [filmed]), 'The video shows your face in this scene.');
   assert.match(sentence('other_audio', [filmed]) ?? '', /not shown.*another sound.*lips/);
   assert.match(sentence('none', [{ ...filmed, inUse: true }]) ?? '', /not shown.*only the voice/);
   assert.match(sentence('none', [filmed, { ...voice, inUse: true }]) ?? '', /not shown.*no take with your face is in use/);
   assert.match(sentence('none', [{ ...filmed, inUse: true }], 'Broken.') ?? '', /not shown.*“Your face in the video”/);
+});
+
+test('a face recorded for earlier words is not said to be shown', () => {
+  const sentence = faceSentence({ face: 'shown', takes: [{ ...filmed, inUse: true, forTheseWords: false }], isAudioOutdated: true }, null);
+  assert.equal(sentence, 'Your face is not shown in this scene: the recording was made for earlier words, and the video cannot use it.');
 });
 
 test('after a take was put in use the page says what the scene has now', () => {
