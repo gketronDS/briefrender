@@ -74,7 +74,11 @@ export type GatewayErrorCode =
   | 'over_approved_budget'
   | 'too_large'
   | 'unknown_model'
-  | 'invalid_request';
+  | 'invalid_request'
+  // From durable-gateway.ts: it was sent before, and what became of it is not known.
+  | 'answer_missing'
+  // The job was cancelled, or its worker is being shut down.
+  | 'stopped';
 
 // A typed error with a code callers can branch on and a plain sentence that
 // can be shown to a person. `options.cause` carries a library's technical reason.
@@ -107,6 +111,8 @@ const CODES_RAISED_BEFORE_SENDING: readonly GatewayErrorCode[] = [
   'too_large',
   'unknown_model',
   'invalid_request',
+  'answer_missing',
+  'stopped',
 ];
 
 export function failedBeforeSending(error: unknown): boolean {

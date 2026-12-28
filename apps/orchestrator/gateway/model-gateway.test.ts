@@ -99,13 +99,15 @@ test('canonicalJson refuses values that are not plain JSON data', () => {
   assert.equal(canonicalJson(Object.create(null)), '{}');
 });
 
-test('failedBeforeSending is true only for the six codes raised before sending', () => {
+test('failedBeforeSending is true only for the eight codes raised before sending', () => {
   const beforeSending = ['no_scripted_reply',
     'cache_corrupt',
     'over_approved_budget',
     'too_large',
     'unknown_model',
     'invalid_request',
+    'answer_missing',
+    'stopped',
   ] as const;
   for (const code of beforeSending) {
     assert.equal(failedBeforeSending(new GatewayError(code, 'Refused.')), true, code);
