@@ -10,8 +10,10 @@ ignoreReaderGone(process.stderr);
 
 const INTERRUPT_SIGNALS: readonly InterruptSignal[] = ['SIGINT', 'SIGTERM', 'SIGHUP'];
 
-// Set when the plan or voice command heard an interruption during a paid run, the render command
-// during an export, or the script command while its page was open.
+// Set when the plan, story or voice command heard an interruption during a paid run, the render command
+// during an export, or the script or app command while its page was open. Also when check, render or
+// voice heard one after its work, while its counts or its cost were recorded or sent, or story while
+// its trace was sent.
 let heardInterruption = false;
 
 // Listens for the three signals on the real process until the returned function is
@@ -39,23 +41,78 @@ function onInterrupt(listener: (signal: InterruptSignal) => void): () => void {
 }
 
 // The only place the real environment and the real fetch enter the program: the plan
-// command reads ANTHROPIC_API_KEY and its tracing variables from `env` (the story command and the
-// app's story page do too), the plan and tracking commands find the user's configuration folder
-// in it (tracking-choice.ts), `tracking collect` reads the tracing variables and those of the
-// trace storage, the voice and script commands use ELEVENLABS_API_KEY alone, and the collect and
-// read commands read GITHUB_TOKEN or GH_TOKEN.
+// command reads ANTHROPIC_API_KEY from `env` (the story command and the app's story page do too);
+// these and the check, render, voice and script commands read the tracing variables, and `tracking
+// collect` reads those and the ones of the trace storage; all of them and the other tracking
+// commands find the user's configuration folder in it (tracking-choice.ts); the voice, script and
+// app commands use ELEVENLABS_API_KEY, and the collect and read commands read GITHUB_TOKEN or
+// GH_TOKEN.
 const io = { stdout: process.stdout, stderr: process.stderr };
 const planEnvironment: PlanEnvironment = { env: process.env, fetch: globalThis.fetch, onInterrupt };
-const exitCode = await runCli(process.argv.slice(2), io, planEnvironment);
-process.exitCode = exitCode;
+process.exitCode = await runCommand();
 
-// Sends the traces still in memory, also after an interruption. Waits at most 10 seconds.
-const traceProblem = await flushTracing();
+const command = process.argv[2];
+
+const whatMayBeMissing = command === 'voice' ? 'the cost to be sent or saved, so it' : 'the counts to be sent or saved, so they';
+const STOPPED_SENDING = `Stopped waiting for ${whatMayBeMissing} may be missing from the trace. The command itself had finished.`;
+
+async function runCommand(): Promise<number> {
+  try {
+    return await runCli(process.argv.slice(2), io, planEnvironment);
+  } catch (error) {
+    // An error in this program. Node prints it and ends the process, so what was recorded, such as
+    // the cost of a voice run, is sent first.
+    const problem = await flushTracing();
+    if (problem !== null) {
+      process.stderr.write(`${problem}\n`);
+    }
+    throw error;
+  }
+}
+
+// Like flushTracing, but the next signal ends the wait. The process then ends below with the
+// command's own exit code.
+async function flushUntilInterrupted(): Promise<string | null> {
+  const interrupted = new Promise<string>((resolve) => {
+    // Never removed: a closed terminal often sends two signals, and the second must not change the
+    // exit code either. It ends the process at once, so nothing can hold up a second Ctrl-C.
+    let isEnding = false;
+    onInterrupt(() => {
+      if (isEnding) {
+        process.exit();
+      }
+      isEnding = true;
+      resolve(STOPPED_SENDING);
+    });
+  });
+  return Promise.race([flushTracing(), interrupted]);
+}
+
+// Sends the traces still in memory. Waits at most 10 seconds. A plan run and a paid voice run wait
+// also after an interruption, because their trace shows what was paid for. check and render only
+// add a few counts after their work is done, which is not worth holding anybody up. A signal during
+// the wait itself ends it for voice too: its files are written.
+// A story run has sent its trace itself by now, so for it nothing is left here.
+async function sendTraces(): Promise<string | null> {
+  switch (command) {
+    case 'check':
+    case 'render':
+      return heardInterruption ? null : flushUntilInterrupted();
+    case 'voice':
+      return flushUntilInterrupted();
+    default:
+      return flushTracing();
+  }
+}
+
+const traceProblem = await sendTraces();
 if (traceProblem !== null) {
   process.stderr.write(`${traceProblem}\n`);
 }
 
-if (heardInterruption || traceProblem !== null) {
+// The story command waits for its own trace and says in its output what was lost.
+const mayStillBeSending = traceProblem !== null || command === 'story';
+if (heardInterruption || mayStillBeSending) {
   // An interrupted run returns without waiting for the requests still in flight, and traces
   // that could not be sent may still be waiting for a slow server. Their open connections and
   // timeout timers would keep Node running until each reply arrived or timed out, so the

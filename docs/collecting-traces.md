@@ -25,13 +25,33 @@ Saving the trace of this run to s3://my-bucket/traces/ at AWS (prompt and reply 
 ```
 
 - With `LANGFUSE_…` keys set, the run sends its traces to Langfuse itself and saves nothing. So the laptop may set `BRIEFRENDER_TRACE_STORE` for the collector and still record its own runs directly.
-- Your choice counts here too. After `tracking off`, or with `DO_NOT_TRACK=1`, nothing is saved and no folder is made. If the choice cannot be read, or the server has no home folder to look in, the run stops with one sentence before it plans anything. A service often runs without `HOME`, so set it.
-- A place that can never work stops the run as well: a wrong address, something that is not a folder, no region. A storage that is only out of reach does not, because tracking must not make a run fail.
+- Your choice counts here too. After `tracking off`, or with `DO_NOT_TRACK=1`, nothing is saved and no folder is made. If the choice cannot be read, or the server has no home folder to look in, a `plan` run or an evaluation stops with one sentence before it plans anything. A service often runs without `HOME`, so set it.
+- A place that can never work stops them as well: a wrong address, something that is not a folder, no region. A storage that is only out of reach does not, because tracking must not make a run fail.
 - If records could not be saved, the run says so in one line at the end, with the reason, and is not affected. Those records are lost; they are not tried again later.
 
 ```
 The trace of this run could not be saved. The sign-in for the trace storage s3://my-bucket/traces/ at AWS is missing or has expired; sign in again. The run itself is not affected.
 ```
+
+### Check and render
+
+When the plan was written by a recorded run, `check` and `render` save their counts in the same storage, in one small file each, and never any text (see [What the check matched, and how much was changed](tracing-with-langfuse.md#what-the-check-matched-and-how-much-was-changed)). They do so whether that run was saved or sent. Tracking never stops these two: where a `plan` run would stop, for example because the place can never work, they do their work, save nothing and print one line that says why. If the counts are lost later, the line says that:
+
+```
+The counts of this check could not be saved. The sign-in for the trace storage s3://my-bucket/traces/ at AWS is missing or has expired; sign in again. The check itself is not affected.
+```
+
+### Paid voice runs
+
+A paid ElevenLabs run, from the `voice` command or the script editor page (`script` or `app`), saves its cost in the same storage, in one small file and without any text. Unlike `check` and `render` it does so also when no recorded run wrote the plan (see [What a paid voice run cost](tracing-with-langfuse.md#what-a-paid-voice-run-cost)). Tracking does not stop it either: if the place can never work, the voice run goes on and one line says why nothing is recorded. If the cost is lost later, the line says that:
+
+```
+The cost of this voice run is missing from the trace: its records could not be saved. The sign-in for the trace storage s3://my-bucket/traces/ at AWS is missing or has expired; sign in again. The voice run itself is not affected.
+```
+
+### Evaluation runs
+
+`npm run evaluate -- <dataset> --stand-in` ([Test datasets](test-datasets.md)) saves its records in the same storage under the same rules. **Its files hold the full prompts and replies of the made-up and public cases in the repository's own datasets folder, without `BRIEFRENDER_TRACE_CONTENT`.** They hold no text of `anonymised` cases, nor of any case in a folder of your own, and that setting does not change it. The command prints how many cases have their text saved, and where. See [Evaluation runs](tracing-with-langfuse.md#evaluation-runs).
 
 ## Load what is there
 
@@ -57,7 +77,7 @@ Always write a plain folder the same way: a path through a link counts as anothe
 
 | Variable | Meaning |
 | --- | --- |
-| `BRIEFRENDER_TRACE_STORE` | For `plan`: where to save, when no Langfuse keys are set. For `tracking collect`: the storage to load from, when the command does not name it. |
+| `BRIEFRENDER_TRACE_STORE` | For `plan`, `check`, `render`, a paid `voice` run and `npm run evaluate`: where to save, when no Langfuse keys are set. For `tracking collect`: the storage to load from, when the command does not name it. |
 | `BRIEFRENDER_TRACE_STORE_REGION` | The bucket's region. Unset means the one in your AWS settings. Cloudflare R2 uses `auto`. |
 | `BRIEFRENDER_TRACE_STORE_ENDPOINT` | The address of a provider other than AWS. Unset means AWS itself. This is the only setting that names another server: `AWS_ENDPOINT_URL`, `AWS_ENDPOINT_URL_S3` and `endpoint_url` in an AWS profile are not used. Use an `https://` address: over `http://` the traces travel unencrypted. |
 | `BRIEFRENDER_TRACE_STORE_PATH_STYLE` | `1` puts the bucket's name into the path of the address, which MinIO usually needs. |
@@ -86,6 +106,16 @@ These states are normal, and pass:
 | Langfuse does not accept the keys, or something else answers at its address | exit code 1 | The same. |
 
 Exit code 0 means that everything new was loaded, apart from files that an earlier round has reported. Exit code 1 also stands for a file that was set aside in this round, and 2 for a wrong command line. A sign-in kept in environment variables cannot be renewed while the collector runs; start it again.
+
+## When the drive of the trace folder does not answer
+
+A trace folder may be on a network drive, and such a drive can stop answering without an error. `check`, `render` and a paid `voice` run look at the folder after their own work. After 10 seconds without an answer they give up and say, for example, "This voice run is not recorded: the trace storage … did not answer in time." If the drive stops only while the records are being written, the line says that they could not be saved.
+
+The process can still stay after that line, also for `script` and `app` when you end them. The operating system has not given up the file call, and Node cannot end before it does. The process ends, with the command's own exit code, when the drive answers or the system gives up. Ctrl-C may not end it; `kill -9 <process id>` normally does, and a script that waits for the command then sees that instead of the exit code. Nothing you paid for is lost: the audio, `voice-cost.json`, the plan and the video were written before. Only the record in the trace is missing.
+
+`plan` and `npm run evaluate` look at the folder before they send or pay for anything, and have no such limit: they wait there until the drive answers.
+
+To avoid this, save to a folder on the computer's own disk and let another program copy the files, or use S3-style storage.
 
 ## When one file fails
 
@@ -131,4 +161,4 @@ Neither the server nor the collector ever deletes a file. Give the storage a rul
 
 Most providers call this a lifecycle rule or an expiry rule and have a page for it. In a bucket that keeps old versions, the rule must also delete those. A plain folder has no such rule, so clean it up yourself. A laptop that is asleep for longer than this time misses the files that expired.
 
-With `BRIEFRENDER_TRACE_CONTENT=1` the files hold the full prompts and replies, and so the deck's text. Everyone who can read the storage can then read the deck. A folder that Briefrender makes is open to its owner only; in a folder that was already there, the files get the usual permissions, so close that folder to others yourself.
+With `BRIEFRENDER_TRACE_CONTENT=1` the files of a plan run hold the full prompts and replies, and so the deck's text. Everyone who can read the storage can then read the deck. The files of `check` and `render` never hold text. The files of an evaluation hold the text of made-up and public cases even without it (see [Evaluation runs](#evaluation-runs)). A folder that Briefrender makes is open to its owner only; in a folder that was already there, the files get the usual permissions, so close that folder to others yourself.

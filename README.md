@@ -139,6 +139,8 @@ npm run test:pipeline
 
 The tests need both `soffice` and `pdftoppm` installed: the slide-picture tests run the real programs and are not allowed to skip.
 
+`npm run evaluate -- plan-first-ten --stand-in` plans ten made-up briefs for free and checks each plan against what the case expects. See [Test datasets](docs/test-datasets.md).
+
 [The fixture decks README](apps/media-executor/fixtures/decks/README.md) has three lists: the quirks of the earlier Python version that this step copies instead of fixing, the places where it differs from that version, and its known limits.
 
 If you have no deck yet, write a brief instead: a JSON file of facts and slides. The `brief` command makes `deck.json` from it, with no PowerPoint file. See [From a brief to a video](docs/brief-to-deck.md).
@@ -332,7 +334,7 @@ This makes one audio file per scene with the `say` program of macOS, takes your 
 
 ## Render a video (pipeline step 3a)
 
-This turns a folder holding step 1's `deck.json` (with slide pictures) and step 2's `plan.json` into a video. It makes no model call and no network call, and it costs nothing.
+This turns a folder holding step 1's `deck.json` (with slide pictures) and step 2's `plan.json` into a video. It makes no model call, and it costs nothing. It makes no network call either, unless the plan run was recorded and tracking is set up when you render: then it adds a few counts, and no text, on your own tracking server or in your trace storage, which can be a bucket (see [Tracking of plan runs](docs/tracing-with-langfuse.md#what-the-check-matched-and-how-much-was-changed)).
 
 ```
 npm run cli -- render <folder> [--size 1080p|720p] [--no-burned-captions] [--watermark <text>] [--no-voice]

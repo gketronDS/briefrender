@@ -9,7 +9,7 @@ import { findChangeProblem, readJsonBody } from '../../script-editor/request-gua
 import { sendJson, sendPageFile, sendRefusal } from '../../script-editor/server.ts';
 import { createProjectStory } from './project-story.ts';
 import type { ProjectStory, ProjectStoryOptions } from './project-story.ts';
-import type { StoryDoneReply, StoryPageReply, StoryPriceReply } from './story-types.ts';
+import type { StoryDoneReply, StoryPageReply, StoryPriceReply, WordsPriceReply } from './story-types.ts';
 
 export interface StoryPagesOptions extends Omit<ProjectStoryOptions, 'id' | 'paidRuns' | 'inEditorTurn'> {
   html: (token: string, prefix: string) => PageFile;
@@ -29,16 +29,19 @@ const revision = z.number().int().min(1);
 const question = { audience: z.enum(['client', 'public', 'executive']), outcome: z.string().max(1_000) };
 const QuestionSchema = z.strictObject(question);
 const ProposeSchema = z.strictObject({ ...question, turn: z.number().int().min(0), digest: z.string().max(200).nullable(), replace: z.boolean() });
+const WordsSchema = z.strictObject({ turn: z.number().int().min(0), digest: z.string().max(200), replace: z.boolean() });
 const ApproveSchema = z.strictObject({ revision, replace: z.array(z.enum(['would_replace_brief', 'would_replace_video'])).max(2) });
 const ChangeSchema = z.strictObject({ revision, changes: z.array(z.unknown()).max(100) });
 const NothingSchema = z.strictObject({});
 
-type Reply = StoryDoneReply | StoryPriceReply | StoryPageReply;
+type Reply = StoryDoneReply | StoryPriceReply | WordsPriceReply | StoryPageReply;
 type Change = (story: ProjectStory, body: unknown) => Promise<Reply> | Reply;
 
 const CHANGES: ReadonlyMap<string, Change> = new Map<string, Change>([
   ['/story/price', (story, body) => story.price(QuestionSchema.parse(body))],
   ['/story/propose', (story, body) => story.propose(ProposeSchema.parse(body))],
+  ['/story/words-price', (story, body) => (NothingSchema.parse(body), story.wordsPrice())],
+  ['/story/write-words', (story, body) => story.writeWords(WordsSchema.parse(body))],
   ['/story/stop', (story, body) => (NothingSchema.parse(body), story.stop())],
   ['/story/approve', (story, body) => story.approve(ApproveSchema.parse(body))],
   ['/story/keep-slides', (story, body) => (NothingSchema.parse(body), story.keepSlides())],

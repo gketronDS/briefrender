@@ -12,7 +12,7 @@ import type { JsonRequest, ModelGateway } from '../gateway/model-gateway.ts';
 import { droppedText, lostWithHeading, numberProblem } from './check-proposal.ts';
 import type { CheckedPoint, CheckedProposal, CheckedStatement } from './check-proposal.ts';
 import { MAX_CLAIMS_BYTES, byteLength } from './story-limits.ts';
-import { STORY_CHECK_PROMPT_TEMPLATE, StoryCheckReplySchema } from './story-prompts.ts';
+import { STORY_CHECK_PROMPT_ID, STORY_CHECK_PROMPT_TEMPLATE, STORY_CHECK_PROMPT_VERSION, StoryCheckReplySchema } from './story-prompts.ts';
 import type { StoryCheckReply } from './story-prompts.ts';
 
 const TITLE_ID = 'title';
@@ -44,6 +44,7 @@ export function checkRequestFor(claims: string, settings: StageSettings): JsonRe
   return {
     stage: 'story.check',
     label: 'check',
+    promptTemplate: { id: STORY_CHECK_PROMPT_ID, version: STORY_CHECK_PROMPT_VERSION },
     model: settings.model,
     maxTokens: settings.maxTokens,
     prompt: fillPromptTemplate(STORY_CHECK_PROMPT_TEMPLATE, { claims }),

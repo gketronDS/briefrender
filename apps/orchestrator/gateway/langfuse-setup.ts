@@ -13,7 +13,8 @@ import type { SpanExporter } from '@opentelemetry/sdk-trace-node';
 import { openTraceStore } from '../trace-store/store-location.ts';
 import { TraceStoreError } from '../trace-store/trace-store.ts';
 import type { TraceStore } from '../trace-store/trace-store.ts';
-import type { LangfuseRun, RunFacts, RunTracing } from './langfuse-run.ts';
+import { codeVersion } from './code-version.ts';
+import type { EvaluationFacts, EvaluationTracing, LangfuseRun, RunFacts, RunTracing, StoryRun } from './langfuse-run.ts';
 
 type Environment = Readonly<Record<string, string | undefined>>;
 
@@ -57,6 +58,10 @@ export type Recording =
   | { kind: 'on'; settings: LangfuseSettings }
   // Saved as files, for a collector to load. No server and no keys are known here.
   | { kind: 'save'; store: TraceStore; includeContent: boolean };
+
+export function isRecorded(decision: TracingDecision): decision is Recording {
+  return decision.kind === 'on' || decision.kind === 'save';
+}
 
 export type TracingDecision =
   // The person turned tracking off.
@@ -214,30 +219,78 @@ function normalisedAddress(url: URL): string {
 }
 
 // The traced run whose spans may still be in memory, or null. Kept here so that main.ts
-// can flush it before the process ends without knowing whether there was one.
+// can flush it before the process ends without knowing whether there was one. A story run is never
+// here: it has a trace of its own beside this one, and whoever starts it finishes it.
 let activeRun: LangfuseRun | null = null;
 
 // Starts tracing one run as readTracingSettings decided, or returns null when tracking is turned
 // off or not set up. Tests pass an exporter that keeps the spans in memory; without one they are
 // sent to the server or saved in the storage that was decided on. `readRunFacts` is called only
 // once the libraries are loaded, because the plan command writes a file in it, and only a run
-// that is traced may leave one.
+// that is traced may leave one. Aborting `givenUp` means that nobody waits for the run any more: if
+// it has not started by then, it never does, and the result is null.
 export async function startTracing(
   decision: TracingDecision,
   exporter?: SpanExporter,
   readRunFacts?: () => Promise<RunFacts>,
+  givenUp?: AbortSignal,
 ): Promise<RunTracing | null> {
-  if (decision.kind === 'off' || decision.kind === 'not-set-up') {
+  return startRun(decision, exporter, readRunFacts, givenUp);
+}
+
+// The same for an evaluation, whose cases are traced one by one. `sessionId` groups them. The
+// setting that records the text of plan runs is left behind here: each case decides for itself.
+export async function startEvaluationTracing(
+  decision: TracingDecision,
+  sessionId: string,
+  exporter?: SpanExporter,
+): Promise<EvaluationTracing | null> {
+  const readFacts = async (): Promise<EvaluationFacts> => ({ environment: 'evaluation', sessionId });
+  return startRun(withoutContent(decision), exporter, readFacts);
+}
+
+// A story run neither ends the active run nor becomes it, so several stories can be traced at once,
+// whatever else this process records. flushTracing() does not know of it: call its finish().
+export async function startStoryTracing(decision: TracingDecision, exporter?: SpanExporter, readRunFacts?: () => Promise<RunFacts>): Promise<StoryRun | null> {
+  if (!isToBeRecorded(decision)) {
     return null;
   }
+  const [{ startStoryRun }, version] = await Promise.all([import('./langfuse-run.ts'), codeVersion()]);
+  return startStoryRun(decision, exporter, await readRunFacts?.(), version);
+}
+
+function withoutContent(decision: TracingDecision): TracingDecision {
+  if (decision.kind === 'on') {
+    return { kind: 'on', settings: { ...decision.settings, includeContent: false } };
+  }
+  return decision.kind === 'save' ? { ...decision, includeContent: false } : decision;
+}
+
+function isToBeRecorded(decision: TracingDecision): decision is Recording {
   if (decision.kind === 'refused') {
     // The command checks this first and prints the sentence; this is a backstop.
     throw new Error(decision.refusal.message);
   }
+  return isRecorded(decision);
+}
+
+async function startRun(
+  decision: TracingDecision,
+  exporter?: SpanExporter,
+  readRunFacts?: () => Promise<RunFacts | EvaluationFacts>,
+  givenUp?: AbortSignal,
+): Promise<LangfuseRun | null> {
+  if (!isToBeRecorded(decision)) {
+    return null;
+  }
   await flushTracing();
-  const { startLangfuseRun } = await import('./langfuse-run.ts');
+  const [{ startLangfuseRun }, version] = await Promise.all([import('./langfuse-run.ts'), codeVersion()]);
   const runFacts = await readRunFacts?.();
-  activeRun = startLangfuseRun(decision, exporter, runFacts);
+  // Another run may be active by now, and must not be replaced.
+  if (givenUp?.aborted) {
+    return null;
+  }
+  activeRun = startLangfuseRun(decision, exporter, runFacts, version);
   return activeRun;
 }
 

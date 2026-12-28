@@ -204,11 +204,12 @@ export async function runCli(argv: string[], io: CliIo, planEnvironment?: PlanEn
     case 'inspect':
       return runInspectCommand(commandArguments, io);
     case 'check':
-      return runCheckCommand(commandArguments, io);
+      return runCheckCommand(commandArguments, io, { tracking: environment });
     case 'voice':
-      // The voice command gets its own key and nothing else of the environment.
+      // Its paid part gets its own key and nothing else of the environment.
       return runVoiceCommand(commandArguments, io, {
         environment: { elevenLabsApiKey: environment.env.ELEVENLABS_API_KEY, fetch: environment.fetch, onInterrupt: environment.onInterrupt },
+        tracking: environment,
       });
     case 'script':
       return runScriptCommand(commandArguments, io, environment);
@@ -217,7 +218,7 @@ export async function runCli(argv: string[], io: CliIo, planEnvironment?: PlanEn
     case 'story':
       return runStoryCommand(commandArguments, io, environment);
     case 'render':
-      return runRenderCommand(commandArguments, io, { onInterrupt: environment.onInterrupt });
+      return runRenderCommand(commandArguments, io, { onInterrupt: environment.onInterrupt, tracking: environment });
     case 'take':
       return runTakeCommand(commandArguments, io, { fetch: environment.fetch });
     case 'tracking':

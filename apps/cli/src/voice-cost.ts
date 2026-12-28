@@ -18,7 +18,8 @@ export function charactersWithOutcome(records: readonly SpeechCallRecord[], outc
   return records.filter((record) => outcomes.includes(record.outcome)).reduce((sum, record) => sum + record.characters, 0);
 }
 
-// The service reports no price with a reply, so every cost here is the listed price.
+// The service reports no price in dollars, so every cost here is the listed price. What it does
+// report stands beside it for comparison, as `reported_character_cost`.
 function costJson(preview: VoicePreview, records: readonly SpeechCallRecord[], outcome: VoiceRunOutcome) {
   const cost = (characters: number): number => (characters * preview.usdPer1000Characters) / 1000;
   return {
@@ -31,7 +32,13 @@ function costJson(preview: VoicePreview, records: readonly SpeechCallRecord[], o
     cost_of_saved_clips_usd: cost(charactersWithOutcome(records, ['saved'])),
     // Requests with no saved clip that may still have been billed.
     possible_further_cost_usd: cost(charactersWithOutcome(records, ['uncertain', 'waiting'])),
-    requests: records.map((record) => ({ scene_id: record.sceneId, characters: record.characters, outcome: record.outcome, reason: record.reason })),
+    requests: records.map((record) => ({
+      scene_id: record.sceneId,
+      characters: record.characters,
+      outcome: record.outcome,
+      reason: record.reason,
+      reported_character_cost: record.reportedCharacterCost,
+    })),
   };
 }
 

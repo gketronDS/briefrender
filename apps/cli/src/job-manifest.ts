@@ -104,10 +104,11 @@ export interface VoiceNotes {
 }
 
 export type JobManifest =
+  // `plan` is the one the manifest was compiled from.
   // `facelessSceneIds`: scenes with a camera file that is not shown, because their audio is not
   // the sound recorded with it.
   // `goneFaceSceneIds`: scenes with a camera file that the plan no longer has.
-  | { status: 'ready'; manifest: RenderManifest; voice: VoiceNotes; facelessSceneIds: string[]; goneFaceSceneIds: string[] }
+  | { status: 'ready'; manifest: RenderManifest; plan: VideoPlan; voice: VoiceNotes; facelessSceneIds: string[]; goneFaceSceneIds: string[] }
   // deck.json or plan.json cannot be read.
   | { status: 'unreadable'; problem: string }
   // Only the voice stands in the way: with noVoice the job may still compile.
@@ -172,7 +173,7 @@ export async function readJobManifest(folder: string, options: Readonly<JobManif
     maybeDamaged: voice.status === 'ready' ? voice.maybeDamaged : [],
   };
   const goneFaceSceneIds = presenter.status === 'ready' ? presenter.goneSceneIds : [];
-  return { status: 'ready', manifest: compiled.manifest, voice: voiceNotes, facelessSceneIds: compiled.facelessSceneIds, goneFaceSceneIds };
+  return { status: 'ready', manifest: compiled.manifest, plan, voice: voiceNotes, facelessSceneIds: compiled.facelessSceneIds, goneFaceSceneIds };
 }
 
 // The exact text of manifest.json.

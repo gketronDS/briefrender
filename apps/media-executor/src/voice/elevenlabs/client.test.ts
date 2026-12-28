@@ -80,9 +80,9 @@ test('sound without usable times is kept', async () => {
 
 test('a timeout, a broken connection and an interruption may all have been billed', async () => {
   const late = await send(neverAnswers, { timeoutMs: 20 });
-  assert.deepStrictEqual(late, { status: 'failed', mayBeBilled: true, reason: 'no reply arrived within 0.02 seconds' });
+  assert.deepStrictEqual(late, { status: 'failed', mayBeBilled: true, reason: 'no reply arrived within 0.02 seconds', reportedCharacterCost: null });
   const broken = await send(() => Promise.reject(new TypeError(`bad header ${FAKE_KEY}`)));
-  assert.deepStrictEqual(broken, { status: 'failed', mayBeBilled: true, reason: 'the connection failed or broke off' });
+  assert.deepStrictEqual(broken, { status: 'failed', mayBeBilled: true, reason: 'the connection failed or broke off', reportedCharacterCost: null });
   const halfway = await send(() => new Response(new ReadableStream({
     start(controller) {
       controller.enqueue(new Uint8Array([123]));
@@ -108,9 +108,33 @@ test('a redirect is not followed, so the key goes nowhere else', async () => {
     const { port } = server.address() as AddressInfo;
     const localFetch: typeof fetch = (_, init) => fetch(`http://127.0.0.1:${port}/first`, init);
     const result = await createSpeechClient({ apiKey: FAKE_KEY, fetch: localFetch })(REQUEST);
-    assert.deepStrictEqual(result, { status: 'failed', mayBeBilled: true, reason: 'ElevenLabs answered HTTP 307' });
+    assert.deepStrictEqual(result, { status: 'failed', mayBeBilled: true, reason: 'ElevenLabs answered HTTP 307', reportedCharacterCost: null });
     assert.deepStrictEqual(paths, ['/first']);
   } finally {
     server.close();
+  }
+});
+
+const withCost = (value: string, body: string, status = 200): Response => new Response(body, { status, headers: { 'character-cost': value } });
+const GOOD_BODY = JSON.stringify(speechReply(REQUEST.text, mp3, 1));
+
+test('what the service says a request cost is passed on, whatever became of the request', async () => {
+  for (const [text, cost] of [['12', 12], ['0', 0], ['6.5', 6.5], ['999999999.999999', 999_999_999.999999]] as const) {
+    const result = await send(() => withCost(text, GOOD_BODY));
+    assert.deepEqual([result.status, result.reportedCharacterCost], ['received', cost], text);
+  }
+  assert.equal((await send(() => withCost('12', '<html>'))).reportedCharacterCost, 12);
+  assert.equal((await send(() => withCost('12', '', 500))).reportedCharacterCost, 12);
+  // The connection breaks off after the headers.
+  const broken = new ReadableStream({ pull: (controller) => controller.error(new Error('gone')) });
+  const cutOff = await send(() => new Response(broken, { headers: { 'character-cost': '12' } }));
+  assert.deepEqual([cutOff.status, cutOff.reportedCharacterCost], ['failed', 12]);
+});
+
+test('a cost header that is missing or odd changes nothing else', async () => {
+  const plain = await send(() => new Response(GOOD_BODY));
+  assert.deepEqual([plain.status, plain.reportedCharacterCost], ['received', null]);
+  for (const odd of ['', '-1', '+1', '1e3', '0x10', 'NaN', 'Infinity', '1,5', '12, 13', '1 2', '.5', '5.', '1234567890', '1.1234567', 'secret words', '9'.repeat(100_000)]) {
+    assert.deepEqual(await send(() => withCost(odd, GOOD_BODY)), plain, odd.slice(0, 20));
   }
 });

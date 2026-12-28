@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -105,3 +107,31 @@ test('a program that ignores SIGTERM is killed after the time limit', { timeout:
     await killShell();
   }
 });
+
+// Runs `script` with a time limit in a Node process of its own, and gives what came of it and how
+// long that process lived. The helper that the script leaves behind sleeps for 20 seconds.
+async function lifeOfCaller(script: string): Promise<{ printed: string; livedMs: number }> {
+  const nativeProgram = new URL('./native-program.ts', import.meta.url).href;
+  const caller = `
+    const { runNativeProgram } = await import(${JSON.stringify(nativeProgram)});
+    const run = await runNativeProgram('sh', ['-c', ${JSON.stringify(script)}], { timeoutMs: 300 });
+    process.stdout.write(run.outcome);
+  `;
+  const startedAt = Date.now();
+  const child = spawn(NODE, ['--input-type=module', '-e', caller], { stdio: ['ignore', 'pipe', 'inherit'] });
+  let printed = '';
+  child.stdout.setEncoding('utf8').on('data', (text: string) => (printed += text));
+  await once(child, 'exit');
+  return { printed, livedMs: Date.now() - startedAt };
+}
+
+for (const { name, script } of [
+  { name: 'a stopped program', script: 'sleep 20 & wait' },
+  { name: 'a program that has ended', script: 'sleep 20 & exit 0' },
+]) {
+  test(`a helper that ${name} left behind, and that holds its output, keeps nobody waiting`, { timeout: 30_000 }, async () => {
+    const { printed, livedMs } = await lifeOfCaller(script);
+    assert.equal(printed, 'timed_out');
+    assert.ok(livedMs < 10_000, `${livedMs} ms`);
+  });
+}
