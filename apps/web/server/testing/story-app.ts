@@ -45,6 +45,8 @@ export interface StoryApp {
   folder: string;
   origin: string;
   server: ScriptServer;
+  // Speaks to another project of the same app from now on.
+  switchTo(prefix: string): Promise<void>;
   // '/projects/<id>'
   prefix: string;
   post<Reply = StoryDoneReply>(name: string, body: unknown, headers?: Record<string, string>): Promise<Reply>;
@@ -95,9 +97,14 @@ export async function openStoryApp(t: TestContext, options: StoryAppOptions = {}
   const { server } = started;
   t.after(() => server.close('SIGTERM'));
   const { origin } = new URL(server.address);
-  const prefix = `/projects/${(await store.list(LOCAL_PRINCIPAL))[0]?.id}`;
-  const html = await (await fetch(`${origin}${prefix}/story`)).text();
-  const token = /name="script-token" content="([0-9a-f]{64})"/.exec(html)?.[1] ?? assert.fail(html);
+  let prefix = `/projects/${(await store.list(LOCAL_PRINCIPAL))[0]?.id}`;
+  let token = '';
+  async function switchTo(newPrefix: string): Promise<void> {
+    prefix = newPrefix;
+    const html = await (await fetch(`${origin}${prefix}/story`)).text();
+    token = /name="script-token" content="([0-9a-f]{64})"/.exec(html)?.[1] ?? assert.fail(html);
+  }
+  await switchTo(prefix);
 
   async function post<Reply>(name: string, body: unknown, headers: Record<string, string> = {}): Promise<Reply> {
     const sent = { origin, 'x-script-token': token, 'content-type': 'application/json', ...headers };
@@ -122,5 +129,5 @@ export async function openStoryApp(t: TestContext, options: StoryAppOptions = {}
     const reply = await post<StoryPriceReply>('price', QUESTION);
     return reply.ok ? reply.price : assert.fail(reply.messages.join());
   }
-  return { folder, origin, server, prefix, post, page, settled, story, price };
+  return { folder, origin, server, prefix, switchTo, post, page, settled, story, price };
 }

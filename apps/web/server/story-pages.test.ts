@@ -59,7 +59,7 @@ test('a draft leads to its story: free, changed, approved, and then a video that
   const first = await app.page();
   assert.deepEqual([first.title, first.run.state, first.making.state], ['Charts', 'none', 'none']);
   assert.match(first.noPaidReason ?? '', /ANTHROPIC_API_KEY/);
-  assert.deepEqual(first.files, { sourceName: 'charts.pptx', sourceProblem: null, story: null, storyProblem: null, video: 'none', canKeepSlides: true, slideWord: 'slides', slidesHavePictures: false, hasVoice: false });
+  assert.deepEqual(first.files, { sourceName: 'charts.pptx', sourceProblem: null, story: null, storyProblem: null, video: 'none', canKeepSlides: true, slideWord: 'slides', slidesHavePictures: false, hasVoice: false, words: null });
 
   await proposeFree(app);
   const story = await app.story();
@@ -217,7 +217,7 @@ test('a price is paid once: a second press, a second tab and a request sent agai
   }
   held.letGo();
   const { run } = await app.settled();
-  assert.ok(run.state === 'ended' && run.result === 'proposed' && run.cost !== null, JSON.stringify(run));
+  assert.ok(run.state === 'ended' && run.result === 'written' && run.cost !== null, JSON.stringify(run));
   const sentCount = held.requests.length;
   assert.equal(sentCount, 2);
 
@@ -289,7 +289,7 @@ test('with a trace storage the price says where the records go, and the run leav
   assert.equal(tracking, `Tracking is turned on: the cost and the times of the run, but not the text, are also saved at ${store}.`);
   await app.post('propose', { ...QUESTION, turn, digest, replace: false });
   const { run } = await app.settled();
-  assert.ok(run.state === 'ended' && run.result === 'proposed', JSON.stringify(run));
+  assert.ok(run.state === 'ended' && run.result === 'written', JSON.stringify(run));
   assert.deepEqual(run.messages, []);
   const [name = '', ...others] = await readdir(store);
   assert.deepEqual(others, []);
