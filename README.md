@@ -118,7 +118,7 @@ If you have no deck yet, write a brief instead: a JSON file of facts and slides.
 This turns the `deck.json` that step 1 wrote into `plan.json`: the scenes of the video, each with its narration, duration and camera move. It asks Claude models for the outline and the narration, so a real run costs money. There is a free stand-in to try everything first, and every paid run must be previewed and then confirmed.
 
 ```
-npm run cli -- plan <folder> (--preview | --stand-in | --confirm-cost <digest>)
+npm run cli -- plan <folder> (--preview | --stand-in | --confirm-cost <digest>) [--replace]
     [--annotate-model <id>] [--outline-model <id>] [--narration-model <id>]
 ```
 
@@ -165,6 +165,10 @@ Change a stage's model with `--annotate-model`, `--outline-model` or `--narratio
 - **At most** is the most the run can cost. It counts one token per byte, the widest characters, every reply at its full allowance and every scene's narration retried once.
 
 A real run is stopped before it can pass "At most": a budget guard checks every request, before it is sent, against what is left of the approved count and cost. Narration requests depend on the outline's reply, so the preview cannot list them; it bounds them instead.
+
+### Planning again after an edit
+
+`plan` does not write over a `plan.json` that was changed since it was planned, for example with `edit`, in the script editor or in a text editor. It says so and sends nothing; the preview says it too. Copy the folder to keep both plans, or add `--replace` to lose the changes. `plan` recognizes its own plan by the fingerprint in `plan-written.json`. A plan from before this file existed is treated as changed. A report that `check` added is not a change.
 
 ### Approval, reruns and the reply cache
 

@@ -1,11 +1,11 @@
 // Reads the `plan` command's arguments:
 //   plan <folder> (--preview | --stand-in | --confirm-cost <digest>)
-//        [--annotate-model <id>] [--outline-model <id>] [--narration-model <id>]
+//        [--replace] [--annotate-model <id>] [--outline-model <id>] [--narration-model <id>]
 import { parseArgs } from 'node:util';
 import { PRICE_TABLE } from '../../orchestrator/gateway/model-prices.ts';
 
 export const PLAN_USAGE_LINE =
-  'npm run cli -- plan <folder> (--preview | --stand-in | --confirm-cost <digest>) ' +
+  'npm run cli -- plan <folder> (--preview | --stand-in | --confirm-cost <digest>) [--replace] ' +
   '[--annotate-model <id>] [--outline-model <id>] [--narration-model <id>]';
 
 export type PlanMode = { kind: 'preview' } | { kind: 'stand-in' } | { kind: 'confirm-cost'; digest: string };
@@ -22,6 +22,8 @@ export interface PlanArguments {
   folder: string;
   mode: PlanMode;
   models: ModelChoices;
+  // Whether a plan that a person changed may be replaced.
+  replace: boolean;
 }
 
 // Returns null for anything that is not exactly one folder and exactly one mode.
@@ -39,6 +41,7 @@ export function parsePlanArguments(argv: string[]): PlanArguments | null {
       options: {
         preview: { type: 'boolean' },
         'stand-in': { type: 'boolean' },
+        replace: { type: 'boolean' },
         'confirm-cost': { type: 'string' },
         'annotate-model': { type: 'string' },
         'outline-model': { type: 'string' },
@@ -72,7 +75,7 @@ export function parsePlanArguments(argv: string[]): PlanArguments | null {
     outline: parsed.values['outline-model'],
     narration: parsed.values['narration-model'],
   };
-  return { folder, mode, models };
+  return { folder, mode, models, replace: parsed.values.replace === true };
 }
 
 // The first model the person named that has no price, or null when all are priced.
