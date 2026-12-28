@@ -15,6 +15,7 @@ import { killRunningGroups } from './run-program.ts';
 import { shellWord } from './shell-word.ts';
 import { openTriedCopy } from './tried-copy.ts';
 import { runTryLoop } from './try-loop.ts';
+import type { InstalledVersion } from './try-loop.ts';
 
 const EXIT_FAILED = 1;
 const EXIT_USAGE = 2;
@@ -57,6 +58,10 @@ export interface Surroundings {
   // Called once, when all checks have passed and the page is about to start. Nothing waits for
   // it. `stop` fires when the command ends.
   onStart: (say: (line: string) => void, stop: AbortSignal, onServices: (services: ServiceState[]) => void) => void;
+  // Given to the page besides what environment.ts lets through.
+  pageVariables: Record<string, string>;
+  // See TryLoopOptions.
+  prepareVersion: (version: InstalledVersion, say: (line: string) => void, stop: AbortSignal) => Promise<void>;
   // What to say before the line "Stopped:".
   lastLines: () => string[];
 }
@@ -66,6 +71,8 @@ const IN_TERMINAL: Surroundings = {
   howToStop: 'Press Ctrl-C to stop.',
   restart: 'Ctrl-C and the same command',
   onStart: () => {},
+  pageVariables: {},
+  prepareVersion: async () => {},
   lastLines: () => [],
 };
 
@@ -201,6 +208,8 @@ async function runUntilStopped(readRequest: () => Promise<LoopRequest | CommandE
       ...settings,
       copy: opened.copy,
       restart: surroundings.restart,
+      pageVariables: surroundings.pageVariables,
+      prepareVersion: (version) => surroundings.prepareVersion(version, say, stop),
       now: () => new Date(),
       say,
       onOutput: (chunk) => process.stdout.write(chunk),

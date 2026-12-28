@@ -5,7 +5,7 @@ import { askLoopToEnd, lookAtLoop } from '../try-loop/loop-lock.ts';
 import { killRunningGroups } from '../try-loop/run-program.ts';
 import { openTriedCopy } from '../try-loop/tried-copy.ts';
 import { findGitProblem } from '../try-loop/try-command.ts';
-import { hasNeededFile, lookAtDocker, neededFileMissing, runCompose, typedCompose } from './docker.ts';
+import { findMissingSecrets, lookAtDocker, runCompose, typedCompose } from './docker.ts';
 import { shownLogPath } from './log-file.ts';
 import { endOlderLoop } from './older-loop.ts';
 import type { LocalService } from './services.ts';
@@ -101,8 +101,9 @@ async function stopServices(checkoutRoot: string, services: LocalService[]): Pro
   let isAllStopped = true;
   for (const service of services) {
     // Docker cannot read the compose file without it.
-    if (!(await hasNeededFile(checkoutRoot, service))) {
-      say(`${service.name} was not started from this folder: ${neededFileMissing(service)}.`);
+    const missing = await findMissingSecrets(checkoutRoot, service);
+    if (missing !== null) {
+      say(`${service.name} was not started from this folder: ${missing} is missing.`);
       continue;
     }
     say(`Stopping ${service.name}. This can take a minute.`);

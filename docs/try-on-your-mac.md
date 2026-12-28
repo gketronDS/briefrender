@@ -31,7 +31,7 @@ npm run cli -- brief apps/media-executor/src/brief-deck/samples/week-of-pull-req
 npm run cli -- plan ~/briefrender-videos/first --stand-in
 ```
 
-Langfuse, which keeps a record of planning runs, is optional; everything else works without it. To have it, install [Docker Desktop](https://docs.docker.com/desktop/setup/install/mac-install/), open it once, and make Langfuse's passwords, once:
+Two services run in Docker, and the page works without them: PostgreSQL, the database for [saved projects](saved-projects.md), and Langfuse, which keeps a record of planning runs. To have them, install [Docker Desktop](https://docs.docker.com/desktop/setup/install/mac-install/) and open it once. PostgreSQL needs nothing more. For Langfuse, make its passwords, once:
 
 ```
 cd ~/briefrender-try
@@ -49,10 +49,11 @@ cd ~/briefrender-try
 npm run on
 ```
 
-This opens Docker if it is not running, starts Langfuse in it, and starts the page. It shows how that goes, and then prints:
+This opens Docker if it is not running, starts Langfuse and PostgreSQL in it, and starts the page. It shows how that goes, and then prints:
 
 - the address of the page, normally <http://127.0.0.1:4180/>. Open it in your browser.
 - the address of Langfuse and the name to sign in with. As soon as Docker has started Langfuse, the password it was set up with is **on your clipboard**: paste it into the sign-in page. The password is never shown, and it replaces what you had copied before. If you changed the password in Langfuse itself, use the new one.
+- the address of the database. There is nothing to open there; see [the database](#the-database).
 
 Everything runs in the background, so you can close the window. To turn it all off, in any Terminal window:
 
@@ -61,16 +62,27 @@ cd ~/briefrender-try
 npm run off
 ```
 
-The page finishes work that has begun; that can take minutes, and the command says so. Then Langfuse is stopped. All data is kept, and Docker itself stays open.
+The page finishes work that has begun; that can take minutes, and the command says so. Then Langfuse and PostgreSQL are stopped. All data is kept, and Docker itself stays open.
 
-- **To get the password again,** type `npm run on` again. It changes nothing that runs, and it tries Langfuse again if that did not work before. That try is cut off after three minutes; `npm run off` and then `npm run on` gives a slow download all the time it needs.
+- **To get the password again,** type `npm run on` again. It changes nothing that runs, and it tries the services again if one did not work before. That try is cut off after three minutes; `npm run off` and then `npm run on` gives a slow download all the time it needs.
 - **To watch new versions arrive:** `tail -f ~/briefrender.log`. Ctrl-C ends only the watching. This file has all that the page prints; `~/briefrender.log.1` is the one before it.
 - **Another videos folder, branch or port:** first `npm run off`, then `npm run on -- <videos folder> --branch <name> --port <n>`, with only the parts you need. Without them it is `~/briefrender-videos`, the two branches [below](#which-version-runs), and 4180.
-- The first start of Langfuse downloads it, which takes some minutes. The page does not wait for that, and it works without Docker and Langfuse. The last lines say what is not on, and why.
-- Nothing starts by itself after a restart of the Mac, except that Docker, once it is open, starts Langfuse again if you did not turn it off. Type `npm run on` again.
-- **If you started Langfuse before `npm run on` existed,** its containers still have an older setting: they come back when Docker restarts, even after `npm run off`. The first `npm run on` that starts Langfuse replaces them and keeps the data; from then on, off stays off.
+- The first start of Langfuse and of PostgreSQL downloads them, which takes some minutes. The page does not wait for that, and it works without Docker. The last lines say what is not on, and why.
+- Nothing starts by itself after a restart of the Mac, except that Docker, once it is open, starts Langfuse and PostgreSQL again if you did not turn them off. Type `npm run on` again.
+- **If you started Langfuse or PostgreSQL yourself before `npm run on` did,** its containers can still have an older setting: they come back when Docker restarts, even after `npm run off`. The first `npm run on` that starts the service replaces them and keeps the data; from then on, off stays off.
 
-Langfuse is started from your own files in `~/briefrender-try`, not from the tried version, so a push does not change what runs in Docker. Your `git pull` does.
+Both are started from your own files in `~/briefrender-try`, not from the tried version, so a push does not change what runs in Docker. Your `git pull` does.
+
+### The database
+
+It is the same database as in [Save a project](saved-projects.md), and only your Mac can reach it. `npm run on` does two more things for it:
+
+- It tells the page where the database is, and that pictures of saved projects go to `~/briefrender-objects`. The web app does not save projects in it yet. Whatever `BRIEFRENDER_DATABASE_URL` and `BRIEFRENDER_OBJECTS_FOLDER` say in your Terminal, the page gets these two.
+- Before a version's page starts, it makes the tables which that version needs and which are missing, with the version's own `project migrate`. If the database is not ready yet, that follows when it is. If it does not work, the log says why. Only changes that are in `main` are made. A version with one that is not merged yet, or that you edited in `trying`, leaves your database as it is, and the log says so. Back up projects that matter all the same: [Save a project](saved-projects.md#make-a-backup) shows how.
+
+Both happen only for a page that this `npm run on` starts, not for one that `npm run try` or an older version of these commands started. If such a page is on, type `npm run off` and then `npm run on`.
+
+To use the `project` commands in Terminal, type the two `export` lines from that guide first.
 
 ### What the page shows
 
@@ -154,10 +166,10 @@ The page itself does change your video folder when you save, as always. A new ve
   ```
 
   Open that file yourself and do not send its lines to anyone: such an address often has a GitHub token in it.
-- **Remove it all:** `npm run off`. If you started Langfuse, also run `docker compose --project-directory infra/langfuse down --volumes`; this deletes its records. Then delete `~/briefrender-try` and `~/briefrender.log*`. Your videos are in `~/briefrender-videos`.
+- **Remove it all:** `npm run off`. If you started the services, also run `docker compose --project-directory infra/langfuse down --volumes`, which deletes Langfuse's records, and `docker compose --project-directory infra/postgres down --volumes`, which deletes **all saved projects**. Their pictures are in `~/briefrender-objects`. Then delete `~/briefrender-try` and `~/briefrender.log*`. Your videos are in `~/briefrender-videos`.
 
 ## For maintainers
 
 The loop is in `infra/try-loop`: `try-command.ts` checks what it needs and hears Ctrl-C, `try-loop.ts` decides what to do each round, `followed-branches.ts` and `tried-copy.ts` use Git, `install.ts` runs npm, `page-command.ts` chooses between the web app and the script editor, and `page-process.ts` runs the page. `loop-lock.ts` lets only one loop run and tells other commands about it.
 
-`npm run on` and `npm run off` are in `infra/local`: `on-command.ts` starts `background-loop.ts`, which is the same loop with the services beside it; `off-command.ts` ends it. `services.ts` is the list of what runs in Docker, and `sign-in.ts` alone reads a password. The tests use a local repository in place of GitHub and stand-ins for Docker and the clipboard; no test starts a container. To try the loop by hand without GitHub, see `testing/try-local.ts`.
+`npm run on` and `npm run off` are in `infra/local`: `on-command.ts` starts `background-loop.ts`, which is the same loop with the services beside it; `off-command.ts` ends it. `services.ts` is the list of what runs in Docker, `database-tables.ts` runs `project migrate`, and `sign-in.ts` alone reads a password. The tests use a local repository in place of GitHub and stand-ins for Docker and the clipboard; no test starts a container. To try the loop by hand without GitHub, see `testing/try-local.ts`.
