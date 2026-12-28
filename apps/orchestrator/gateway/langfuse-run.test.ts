@@ -19,6 +19,7 @@ import { createFreeStandInGateway } from '../director/free-stand-in.ts';
 import { defaultPlanSettings } from '../director/plan-settings.ts';
 import { readInputDeck } from '../director/testing/reference-runs.ts';
 import { createLangfuseExporter } from './langfuse-exporter.ts';
+import { codeVersion } from './code-version.ts';
 import { flushTracing, readTracingSettings, startTracing } from './langfuse-setup.ts';
 import type { TracingDecision } from './langfuse-setup.ts';
 import type { RunTracing } from './langfuse-run.ts';
@@ -249,7 +250,7 @@ test('each request says which prompt it used, in which version', async () => {
 const RUN_FACTS = { environment: 'stand-in', sessionId: '6f1c1f5e-0f0e-4f53-9d0c-0b7a1f6d2c11' } as const;
 
 for (const ending of ['done', 'failed', 'interrupted']) {
-  test(`every span of a run that was ${ending} carries the environment and the session`, async () => {
+  test(`every span of a run that was ${ending} carries the environment, the session and the code's version`, async () => {
     const deck = await readInputDeck('charts');
     const exporter = new MemoryTraceExporter();
     const tracing = await startTracing(decisionFor(TRACED_ENV), exporter, async () => RUN_FACTS);
@@ -268,10 +269,13 @@ for (const ending of ['done', 'failed', 'interrupted']) {
     await flushTracing();
 
     const spans = exporter.getFinishedSpans();
+    // Undefined where this repository's version cannot be known.
+    const version = (await codeVersion()) ?? undefined;
     assert.ok(spans.length > STEP_NAMES.length);
     for (const { name, attributes } of spans) {
       assert.equal(attributes['langfuse.environment'], RUN_FACTS.environment, name);
       assert.equal(attributes['session.id'], RUN_FACTS.sessionId, name);
+      assert.equal(attributes['langfuse.version'], version, name);
       assert.equal(attributes['langfuse.session.id'], RUN_FACTS.sessionId, name);
     }
   });
@@ -605,6 +609,18 @@ for (const { name, body, lost, reason } of [
     assert.equal(await flushTracing(), incompleteTrace(lost, 3, reason));
   });
 }
+
+test('when only some records of a voice run are kept, its cost is said to be incomplete', async (t) => {
+  fakeHttp(t, { status: 200, body: '{"partialSuccess":{"rejectedSpans":1}}' });
+  const tracing = await startTracing(decisionFor(TRACED_ENV));
+  const [start, end] = [new Date(0), new Date(1000)];
+  const request = { outcome: 'saved', characters: 10, reportedCharacterCost: null, sentAt: start, endedAt: end } as const;
+  tracing?.recordVoice(null, { outcome: 'ok', model: 'eleven_v3', usdPer1000Characters: 0.08, approvedRequests: 1, startedAt: start, endedAt: end, requests: [request] });
+  assert.equal(
+    await flushTracing(),
+    'The cost of this voice run is incomplete in the trace: 1 of its 2 records could not be sent to http://localhost:3000 (the server rejected them). The voice run itself is not affected.',
+  );
+});
 
 for (const body of [
   // The shape of Langfuse's own answer: the job it queued.

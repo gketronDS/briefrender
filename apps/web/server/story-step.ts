@@ -19,7 +19,7 @@ import type { PointView, ProposeBody, QuoteView, RunCost, StoryFiles, StoryPrice
 
 export type StoryTools = Pick<StoryEnvironment, 'env' | 'fetch'>;
 
-const NO_KEY = 'No Anthropic key is set, so a story cannot be written by a model here. The key is set where the app is started, as the environment variable ANTHROPIC_API_KEY.';
+const NO_KEY = 'No Anthropic key is set, so a model cannot write anything here. The key is set where the app is started, as the environment variable ANTHROPIC_API_KEY.';
 // Codes of the story step that the page answers with more than the sentence.
 const CODES_FOR_PAGE = ['busy', 'stale_revision', 'would_replace_changes', 'would_replace_brief', 'approval_does_not_fit'] as const;
 
@@ -74,7 +74,7 @@ function nameOf({ kind, title, origin }: SourceMaterial): string {
   return isWebPage ? title : (origin.filename ?? title);
 }
 
-export async function readStoryFiles(folder: string, state: ProjectState): Promise<StoryFiles> {
+export async function readStoryFiles(folder: string, state: ProjectState): Promise<Omit<StoryFiles, 'words'>> {
   const [reading, source, deckRead] = [await readStory(folder), await readFolderSource(folder), await readDeckFile(folder)];
   const hasStory = reading.status === 'proposed' || reading.status === 'approved';
   const deck = deckRead.ok ? deckRead.value : null;
@@ -125,7 +125,7 @@ export async function noPaidReason(tools: StoryTools): Promise<string | null> {
 }
 
 // The person's own server may record a paid run. That is told with the price, before they approve.
-async function trackingLine(tools: StoryTools): Promise<string | null> {
+export async function trackingLine(tools: StoryTools): Promise<string | null> {
   const decision = await readTracking(tools);
   if (decision.kind !== 'on') {
     return null;
@@ -190,12 +190,12 @@ export async function runProposal(folder: string, title: string, body: ProposeBo
   const cost = result.cost === null || !isPaid ? null : costView(result.cost);
   if (result.status === 'refused') {
     const ending = result.code === 'stopped' ? 'stopped' : 'failed';
-    return { state: 'ended', isPaid, result: ending, messages: [sentenceWithoutFolder(result.message, folder)], cost };
+    return { state: 'ended', what: 'story', isPaid, result: ending, messages: [sentenceWithoutFolder(result.message, folder)], cost };
   }
   const notes = isPaid ? [...result.notes, ...(traceProblem === null ? [] : [traceProblem])] : [];
   // The page said beside the price whether the run is tracked.
   const messages = notes.filter((note) => note !== NOT_RECORDED_LINE && !note.startsWith('Tracing this run to ')).map((note) => sentenceWithoutFolder(note, folder));
-  return { state: 'ended', isPaid, result: 'proposed', messages, cost };
+  return { state: 'ended', what: 'story', isPaid, result: 'written', messages, cost };
 }
 
 const refuseNetwork = (async () => {

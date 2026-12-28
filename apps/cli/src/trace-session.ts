@@ -14,9 +14,10 @@ const MAX_SESSION_FILE_BYTES = 1_000;
 // Version 4 is the random kind. Whatever else the file says is never sent.
 const TraceSessionSchema = z.object({ session_id: z.uuidv4() });
 
-// The folder's session id, made on first use. Call it only for a run that is really traced,
-// and while holding the plan lock, so that two runs cannot each make one. It never fails: a
-// file that cannot be used is left as it is, and this run gets an id of its own.
+// The folder's session id, made on first use. Call it only for a run that is really traced. A plan
+// run calls it while holding the plan lock, so that two cannot each make one. A paid voice run does
+// not hold that lock; at worst its trace is not grouped with the others. It never fails: a file that
+// cannot be used is left as it is, and this run gets an id of its own.
 export async function traceSessionId(folder: string): Promise<string> {
   const path = join(folder, TRACE_SESSION_FILE);
   const freshId = randomUUID();

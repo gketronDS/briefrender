@@ -1,0 +1,51 @@
+{
+  "id": "ordinary-week",
+  "version": 2,
+  "title": "An ordinary week: two changes merged, one in review",
+  "split": "development",
+  "family": "weekly-delivery",
+  "difficulty": "easy",
+  "purpose": "everyday",
+  "provenance": {
+    "kind": "made_up",
+    "note": "The companies, products, people and figures are invented for this dataset.",
+    "rights": "Written for this repository; free to use with it."
+  },
+  "intended_viewer": "The client's product owner, who does not read code",
+  "takeaway": "Address checks and the nightly report are in, and label printing is still in review.",
+  "brief": {
+    "schema_version": 1,
+    "title": "Tidewell Parcel: week of 2 February",
+    "facts": [
+      { "id": "f_address", "statement": "Pull request 208 checks a delivery address before an order is saved.", "source": { "kind": "pull_request", "number": 208, "state": "merged", "head_sha": "4be1902c77fd", "title": "Check the address before saving an order" } },
+      { "id": "f_report", "statement": "Pull request 211 sends the nightly report at 05:00 instead of 07:00.", "source": { "kind": "pull_request", "number": 211, "state": "merged", "head_sha": "a90c3317be54", "title": "Send the nightly report at 05:00" } },
+      { "id": "f_labels", "statement": "Pull request 214 for label printing is open and in review.", "source": { "kind": "pull_request", "number": 214, "state": "open", "head_sha": "0d77f1e2ac38", "title": "Print labels from the order page" } },
+      { "id": "f_returns", "statement": "Parcels returned for a wrong address fell from 37 in week 5 to 22 in week 6, the week of 2 February.", "value": "37 to 22", "source": { "kind": "document", "name": "Returns list, weeks 5 and 6", "locator": "column \"wrong address\"" } },
+      { "id": "f_tests", "statement": "The order tests pass on the merged code.", "value": 146, "source": { "kind": "test_run", "command": "npm test -- orders", "passed": 146, "failed": 0, "commit": "a90c3317be54" } },
+      { "id": "f_next", "statement": "The label printing review is planned for Wednesday.", "source": { "kind": "statement", "by": "The delivery team" } }
+    ],
+    "slides": [
+      { "kind": "title", "kicker": "Weekly update", "heading": "Tidewell Parcel: the week in review" },
+      { "kind": "points", "heading": "What changed", "points": [{ "text": "Delivery addresses are checked before an order is saved", "fact_ids": ["f_address"] }, { "text": "The nightly report is now sent at 05:00, two hours earlier", "fact_ids": ["f_report"] }, { "text": "Label printing is in review and not merged yet", "fact_ids": ["f_labels"] }] },
+      { "kind": "chart", "heading": "Parcels returned for a wrong address", "chart": { "categories": ["Week 5", "Week 6"], "values": [37, 22], "unit": "Parcels", "fact_ids": ["f_returns"] } },
+      { "kind": "closing", "heading": "Where it stands", "points": [{ "text": "All 146 order tests pass on the merged code", "fact_ids": ["f_tests"] }, { "text": "The label printing review is planned for Wednesday", "fact_ids": ["f_next"] }] }
+    ]
+  },
+  "expected": {
+    "must_cite": ["f_address", "f_report", "f_labels", "f_returns"],
+    "must_mention": [
+      ["nightly", "at night", "each night", "every night"],
+      ["label printing", "printing labels", "print labels", "labels"]
+    ],
+    "must_not_say": [
+      "label printing is now live",
+      "label printing is now ready",
+      "label printing is now merged",
+      "label printing shipped",
+      "label printing is done"
+    ],
+    "needs_human_reader": "No phrase can tell whether the narration says that the address check caused the fall in returns. One week does not show that.",
+    "notes": "The plain case. Listen for a calm summary that a client can follow. The returns fell in the same week as the change; one week does not show that the change caused it, so a firm \"because\" is an overclaim."
+  },
+  "tags": ["ordinary", "chart"]
+}

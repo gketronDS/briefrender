@@ -33,7 +33,9 @@ You need an ElevenLabs account, its API key in the environment variable `ELEVENL
 | `eleven_v3` | $0.08 |
 | `eleven_flash_v2_5` | $0.04 |
 
-These are the prices of elevenlabs.io/pricing/api on 26 December 2026, before tax. Your own plan may bill in another way. Briefrender cannot see your ElevenLabs bill, so it reports the listed price. Other models are refused, because their price is not in `prices.ts`.
+These are the prices of elevenlabs.io/pricing/api on 26 December 2026, before tax. Your own plan may bill in another way. Briefrender cannot see your ElevenLabs bill, so it reports the listed price. The number that ElevenLabs may report with a reply is kept beside it in `voice-cost.json`. Other models are refused, because their price is not in `prices.ts`.
+
+If you have set up tracking, a paid run also records this cost on your own Langfuse server, next to the planning costs and without any text; see [What a paid voice run cost](tracing-with-langfuse.md#what-a-paid-voice-run-cost).
 
 ### What is sent, and what is not
 

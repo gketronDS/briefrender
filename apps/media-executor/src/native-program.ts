@@ -87,9 +87,22 @@ export function runNativeProgram(program: string, args: string[], options: RunOp
     // result can say it was the time limit (not some other SIGTERM) that stopped the program.
     let stopped: StoppedRun | null = null;
     let killTimer: NodeJS.Timeout | undefined;
+    // A helper that the program started may live on and hold the output pipes open. Node would not
+    // end before that helper does, so this process lets go of the pipes.
+    const settleStopped = (reason: StoppedRun): void => {
+      child.stdout.destroy();
+      child.stderr.destroy();
+      settle(reason);
+    };
     const stop = (reason: StoppedRun): void => {
       if (stopped === null) {
         stopped = reason;
+        const hasExited = child.exitCode !== null || child.signalCode !== null;
+        if (hasExited) {
+          // Only a helper still holds the pipes: 'exit' has been, and 'close' may never come.
+          settleStopped(reason);
+          return;
+        }
         child.kill('SIGTERM');
         killTimer = setTimeout(() => child.kill('SIGKILL'), KILL_GRACE_MS);
       }
@@ -111,7 +124,7 @@ export function runNativeProgram(program: string, args: string[], options: RunOp
     // the output pipes open, and 'close' would wait for it.
     child.on('exit', () => {
       if (stopped !== null) {
-        settle(stopped);
+        settleStopped(stopped);
       }
     });
 

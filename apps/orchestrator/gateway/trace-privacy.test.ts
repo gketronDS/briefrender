@@ -3,9 +3,16 @@
 // in every place where a person can write one, and the test looks for those words in the
 // very JSON that would be sent to the server.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { JsonTraceSerializer } from '@opentelemetry/otlp-transformer';
 import type { Deck } from '../../../packages/contracts/src/deck.ts';
+import { runCli } from '../../cli/src/cli.ts';
+import { fakeElevenLabs, speechReply, toneMp3 } from '../../media-executor/src/testing/fake-elevenlabs.ts';
+import { writeMarkerJob } from '../../media-executor/src/testing/marker-job.ts';
 import { runDirector } from '../director/director-graph.ts';
 import { createFreeStandInGateway } from '../director/free-stand-in.ts';
 import { defaultPlanSettings } from '../director/plan-settings.ts';
@@ -224,3 +231,59 @@ for (const variable of LIBRARY_VARIABLES) {
     assert.equal(process.env[variable], value);
   });
 }
+
+// Words of a paid voice run, each in a place where a person or the service can write one.
+const VOICE_WORDS = {
+  spoken: 'Spokenzorb',
+  sceneId: 'Scenezorb',
+  folder: 'Folderzorb',
+  // The id of a cloned voice can point to a person.
+  voiceId: 'Voiceidzorb',
+  key: 'Keyzorb',
+  answer: 'Answerzorb',
+};
+
+test('a paid voice run sends no spoken text, hash, scene, file, folder, voice, key or reason, also with content capture on', async (t) => {
+  const scratch = await mkdtemp(join(tmpdir(), 'briefrender-voice-privacy-'));
+  t.after(() => rm(scratch, { recursive: true, force: true }));
+  const folder = join(scratch, VOICE_WORDS.folder);
+  await writeMarkerJob(folder);
+  const planPath = join(folder, 'plan.json');
+  const plan = JSON.parse(await readFile(planPath, 'utf8'));
+  for (const [index, scene] of plan.scenes.entries()) {
+    scene.id = `${VOICE_WORDS.sceneId}_${index}`;
+    scene.narration.text = `${VOICE_WORDS.spoken} number ${index}.`;
+  }
+  await writeFile(planPath, JSON.stringify(plan));
+
+  const mp3 = await toneMp3(1);
+  const service = fakeElevenLabs((request, index) => {
+    const headers = { 'character-cost': index === 0 ? '7' : VOICE_WORDS.answer, 'request-id': VOICE_WORDS.answer };
+    return index === 0 ? new Response(JSON.stringify(speechReply(request.text, mp3, 1)), { headers }) : new Response(VOICE_WORDS.answer, { headers });
+  });
+  const exporter = new MemoryTraceExporter();
+  const env = { ...TRACED_ENV, HOME: scratch, BRIEFRENDER_TRACE_CONTENT: '1', ELEVENLABS_API_KEY: VOICE_WORDS.key };
+  let printed = '';
+  const io = { stdout: { write: (text: string) => (printed += text) }, stderr: { write: (text: string) => (printed += text) } };
+  const argv = ['voice', folder, '--driver', 'elevenlabs', '--voice', VOICE_WORDS.voiceId];
+  const environment = { env, fetch: service.fetch, traceExporter: exporter };
+  assert.equal(await runCli(argv, io, environment), 0, printed);
+  const digest = /--confirm-cost ([0-9a-f]{64})/.exec(printed)?.[1] ?? assert.fail(printed);
+  assert.equal(await runCli([...argv, '--confirm-cost', digest], io, environment), 1);
+  assert.equal(await flushTracing(), null);
+
+  const spans = exporter.getFinishedSpans();
+  // One clip was saved, and the second answer could not be used.
+  assert.deepEqual(spans.map((span) => span.name), ['briefrender.voice_request', 'briefrender.voice_request', 'briefrender.voice']);
+  const json = new TextDecoder().decode(JsonTraceSerializer.serializeRequest(spans)).toLowerCase();
+  const costRecord = await readFile(join(folder, 'voice-cost.json'), 'utf8');
+  const { reason } = JSON.parse(costRecord).requests[1];
+  const clipNames = await readdir(join(folder, 'voice', 'elevenlabs'));
+  const clipHashes = clipNames.flatMap((name) => name.match(/[0-9a-f]{12}/g) ?? []);
+  const textHashes = service.requests.map((request) => createHash('sha256').update(request.text).digest('hex').slice(0, 12));
+  assert.ok(typeof reason === 'string' && clipHashes.length > 0 && textHashes.length === 2);
+  for (const secret of [...Object.values(VOICE_WORDS), reason, digest, ...clipNames, ...clipHashes, ...textHashes, plan.id]) {
+    assert.ok(!json.includes(secret.toLowerCase()), secret);
+  }
+  assert.ok(json.includes('eleven_multilingual_v2') && json.includes('reported_character_cost'));
+});

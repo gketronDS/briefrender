@@ -2,7 +2,7 @@
 
 The `plan` command keeps a record ("trace") of each run in [Langfuse](https://langfuse.com), an open-source tool for looking at model requests. A trace shows the four planning steps and, under each step, the model requests it made: which model, how many tokens, what it cost, how long it took and whether it failed.
 
-Tracking is on by default, and it goes to a Langfuse server of your own: this machine (`http://localhost:3000`), unless you name another address. Nothing goes to Briefrender's authors, and nothing goes to Langfuse's cloud unless you allow that on purpose. If you have not set up a server, nothing is recorded or sent; the run goes on and prints one line that says so.
+Tracking is on by default, and it goes to a Langfuse server of your own: this machine (`http://localhost:3000`), unless you name another address. Nothing goes to Briefrender's authors, and nothing goes to Langfuse's cloud unless you allow that on purpose. A run on a machine that cannot reach your server can save its records in a storage of yours instead; see [collecting-traces.md](collecting-traces.md). If you have set up neither, nothing is recorded or sent; the run goes on and prints one line that says so.
 
 ## Turn it off
 
@@ -45,11 +45,85 @@ On every record of a run: the environment, `stand-in` or `paid`, and a session i
 
 Each record also names the program (`briefrender`) and the tracing libraries with their versions.
 
+Langfuse's `version` field says which version of Briefrender's code ran: the git commit, with `-changed` after it when tracked files differed from that commit. It is missing where git or its data is not there, as in a zip download or a Docker image. `check`, `render` and a paid voice run look it up before their work begins. Branch, tag, folder and user names are not recorded.
+
 A reply from the cache is shown with the tokens it used when it was first fetched, and a cost of 0. `--preview` sends nothing and is not recorded.
+
+### What the check matched, and how much was changed
+
+A trace of the plan run alone shows cost and speed, not what became of the draft. So when a plan was written by a recorded run, two later commands add an observation to that run's trace, under `briefrender.plan`, with the same session and environment. Both hold only numbers and one yes or no (`edited`), as metadata. **Neither says whether the draft was good.**
+
+`check` adds `briefrender.check`, which says what a word-matching check did:
+
+| Number | Meaning |
+| --- | --- |
+| `sentences_audited` | sentences whose words were compared with the evidence |
+| `sentences_not_audited` | sentences that were not: all those of a scene that cites evidence, and those of one or two words |
+| `checker_matched_claims`, `checker_unmatched_claims` | the audited sentences that share enough words with a piece of evidence, and those that do not |
+| `questions_asked`, `questions_answered` | facts of the tables and charts that were looked for in the narration, and those found |
+| `questions_not_answered`, `questions_unanswerable` | those not found, and how many of these no narration could state, because the cell or label is empty |
+| `scenes`, `scenes_compared`, `scenes_not_compared` | all scenes, those where a sentence was audited or a question that has an answer was asked, and those where nothing was compared |
+| `elements_differing`, `elements_not_compared` | elements whose evidence is not the deck's, and those that could not be compared with the deck |
+| `checker_failures` | how many reasons the check had not to pass; 0 is a pass |
+| `plan_revision` | the plan's revision when it was checked |
+
+**Do not use these as a quality score.** The check matches words; it does not verify numbers, labels or years, so a matched claim can be false. In a review of 23 wrong narrations, comparing them caught 3, lowered a count for 2, and left no trace of the other 18; 14 of the 23 passed. Plans normally cite evidence in every scene, and then `sentences_audited` is 0: a scene counts as compared because a question was asked about its table or chart, although none of its sentences was. [The fact check](fact-check.md#what-it-cannot-do) lists what it misses. The Check button of the script editor page records nothing.
+
+`render`, when it has written the video, adds `briefrender.result`. **It measures how much people changed the draft's narration**, not how good the video is.
+
+| Number | Meaning |
+| --- | --- |
+| `draft_sentences` | sentences in the draft's narration |
+| `kept_sentences` | those still in the same scene, word for word; spacing and order do not count |
+| `rewritten_sentences` | in each scene, draft sentences that are gone and have a new sentence in their place: the smaller of the two counts |
+| `removed_sentences`, `added_sentences` | what is left over after that: draft sentences with nothing in their place, and extra new ones |
+| `edited` | `true` when an edit was saved since the draft, or a sentence is not as it was |
+| `share_kept` | `kept_sentences` divided by `draft_sentences`, from 0 to 1; missing when `edited` is `false`, or when the draft had no sentence |
+| `scenes`, `scenes_touched` | all scenes, and those with a sentence rewritten, removed or added |
+| `plan_revision`, `times_edited` | the plan's revision, and how many edits were saved since the draft with `edit` or on the script editor page (`script` or `app`) |
+| `seconds_since_draft` | from the draft to the end of the render |
+| `render_number` | 1 for the first recorded render of this draft, then 2, and so on; use the highest one of a trace |
+
+**No edit is missing data, not approval.** Nothing records whether anybody read the draft, so a render with `edited: false` says nothing about it, and has no `share_kept`. When you compare versions of a prompt, average `share_kept` over the edited drafts only and give the number of unedited ones beside it. Do not work out a share for those from `kept_sentences`: the version that was reviewed least would look best.
+
+One changed comma makes a sentence a rewritten one, and a sentence moved to another scene counts as gone from the first and new in the second. A sentence split in two counts as one rewritten and one added; two joined into one count as one rewritten and one removed. The plan that is rendered is compared with the draft, so it does not matter how the words were changed. Sentences that changed while `times_edited` is 0 mean that `plan.json` was changed outside these two commands. It may also be another plan, for example an older one copied back, and then the numbers do not describe this draft.
+
+To compare versions of a prompt, both observations also name the version of each prompt the plan run used: `plan_outline_version`, `plan_narration_version`, `annotate_chart_oneliner_version`, `annotate_table_summary_version`. Leave out the environment `stand-in`, whose drafts are filler. These observations come later than the run, so Langfuse may show the time from draft to video as the length of the whole trace; read the speed of a run on its `briefrender.plan` observation.
+
+For this a recorded plan run writes `trace-draft.json` into the output folder: the ids of its trace, the prompt versions, the time, and the scene ids with a fingerprint (a short hash) of each sentence. The fingerprints and scene ids never leave your computer. They hide the words, but someone who has the file can test whether a sentence they guess was in the draft. The next plan run replaces the file, or removes it when that run is not recorded. `trace-renders.json` holds the number of the last recorded render. If you delete `trace-draft.json`, or it is damaged or a link, `check` and `render` record nothing. A copy of the folder adds to the same trace.
+
+Both commands follow the choice made with `tracking on` or `off` when they are run. Unlike `plan`, they never stop because of tracking: where `plan` would refuse, they go on unrecorded and print one line that says why. Tracking changes neither their exit code nor `plan.json` or the video. Ctrl-C while the counts are being sent ends only the wait: the command had finished, and it keeps its own exit code. The counts may then be missing from the trace. With only a [trace storage](collecting-traces.md) set up, the counts are saved there instead of sent. There is one case in which the process stays: [a trace folder on a drive that does not answer](collecting-traces.md#when-the-drive-of-the-trace-folder-does-not-answer).
+
+### What a paid voice run cost
+
+A paid [ElevenLabs](choosing-a-voice.md#elevenlabs) run adds what it spent to the trace of the plan run that wrote the plan, so that one trace shows what the video cost: the model requests and the voice. This holds for the `voice` command and for the voice button of the script editor page, whether you opened it with `script` or in the [web app](web-app.md) (`app`). The free voices and the preview record nothing.
+
+`briefrender.voice` describes the run in metadata: how it ended (`ok`, `failed` or `interrupted`), the model, the listed price, how many requests were approved, sent, saved, refused and uncertain, and the characters sent. Under it is one `briefrender.voice_request` for each request that was sent, with the model, the times, the outcome and the number of characters. A scene that reuses a saved clip sends nothing and is not listed.
+
+| Outcome | Cost in Langfuse |
+| --- | --- |
+| `saved` | the characters times the listed price; it counts in the trace's total |
+| `uncertain`: it may have been billed, but no audio was saved | none, because it is not known. What it may have cost is in `possible_further_cost_usd`, on the request and summed on the run, and is **not** in the trace's total |
+| `refused` | 0 |
+
+**The dollars are calculated by Briefrender, not reported by ElevenLabs.** They are the characters times the listed price before tax, the same amounts as in `voice-cost.json`. Credits included in your plan and discounts are not known here. Your ElevenLabs invoice decides.
+
+ElevenLabs' documentation says that a reply names its cost in a `character-cost` header, but not in which unit. When it is there, the number is recorded as it came, as `reported_character_cost`, here and in `voice-cost.json`. It is not turned into dollars. **No real ElevenLabs reply has been seen yet**, so nobody knows whether the two numbers agree.
+
+The characters are usage of a kind of their own, `characters`. They are not tokens. Langfuse may add up all kinds of usage of a trace; read the number of tokens on the model requests.
+
+- If no recorded run wrote the plan (there is no usable `trace-draft.json`), the voice run is **a trace of its own**, named `briefrender.voice`, and stands apart from the planning costs. It has the session of the output folder, so the session still shows both. This can write `trace-session.json`.
+- The environment is always `paid`, also under a plan by the free stand-in, because this money was spent. Leave out neither environment when you add up what a video cost.
+- A run that failed, or that you ended with Ctrl-C, records what it had sent. Only a run whose process was killed records nothing; `voice-cost.json` still lists its requests.
+- The cost is sent after the audio and `voice-cost.json` are written. The command waits at most 10 seconds to start recording and 10 more to send, and Ctrl-C ends the wait. The script editor page does not wait; only ending `script` or `app` does, for at most about 20 seconds. The process itself can stay longer in one case: [a trace folder on a drive that does not answer](collecting-traces.md#when-the-drive-of-the-trace-folder-does-not-answer). What there is to say about the recording is then in the terminal, not on the page.
+- In the web app, paid runs of several videos can go on at once. Each cost goes into the trace of its own video.
+- The choice about tracking works as for `check` and `render`: where `plan` would refuse, the voice run goes on unrecorded and one line says why.
 
 ## What is not recorded
 
-- The deck, the plan, the prompts and the replies, unless you set `BRIEFRENDER_TRACE_CONTENT=1`.
+- The deck, the plan, the prompts and the replies, unless you set `BRIEFRENDER_TRACE_CONTENT=1`. Evaluation runs are different; see the next section.
+- Any sentence of the narration, or a fingerprint of one, with the numbers of `check` and `render`.
+- Of a paid voice run: the spoken text or a hash of it, scene ids, file names, the voice id (the id of a cloned voice can point to a person), your ElevenLabs key, and the reason why a request failed. `BRIEFRENDER_TRACE_CONTENT=1` changes none of this.
 - What a step read or produced, whatever the settings. Its numbers are the only thing recorded about it.
 - The name or path of the output folder.
 - Error messages. Only the code is sent, because a message can quote the deck.
@@ -57,6 +131,18 @@ A reply from the cache is shown with the tokens it used when it was first fetche
 - Text from variables meant for other programs' traces, such as `LANGFUSE_RELEASE`, `LANGFUSE_TRACING_ENVIRONMENT` and `OTEL_RESOURCE_ATTRIBUTES`. They are ignored.
 
 With `BRIEFRENDER_TRACE_CONTENT=1` each request's full prompt and reply are recorded as well. The prompts contain the deck's text, so everyone who can open the Langfuse project can then read the deck. The steps never carry text; look at the requests under them.
+
+## Evaluation runs
+
+`npm run evaluate -- <dataset> --stand-in` ([Test datasets](test-datasets.md)) follows the same choice and the same settings. When tracking is off, or neither a server nor a trace storage is set up, it runs unrecorded and does not mention tracking. When it is recorded, it first prints where the records go and the session's id.
+
+- Each case is one trace, named `briefrender.evaluation_case`, with the plan (`briefrender.plan`), its steps and its requests under it.
+- All cases of one evaluation are in one session, with a new random id each time. The environment is `evaluation`.
+- The case's own record has this metadata: `dataset_id`, `dataset_version`, `case_id`, `case_version`, `needs_human_reader` (`true` when passing the checks is not enough and a person has to read the narration), `could_not_run`, and for each check (`plan_valid`, `citations_kept`, `must_cite`, `must_mention`, `must_not_say`, `duration_in_target`) `true` if it passed and `false` if it failed. A case that could not run has no checks but an error code. Why a check failed is only in the results file.
+
+**The full prompts and replies of this repository's own evaluation cases are recorded without any setting**, because the cases are made up. This holds only for a case that the evaluation command itself read from the repository's datasets folder (`apps/orchestrator/evaluation/datasets/`, after following links) and whose `provenance` says `made_up` or `public`. Of an `anonymised` case, and of any case in a folder of your own, no text is recorded. `BRIEFRENDER_TRACE_CONTENT` changes neither. The command prints how many cases have their text recorded, and where. The `plan` command cannot use this exception. But inside the datasets folder the program believes what `provenance` says, so never call a customer's text `made_up`.
+
+A run stops before the first case when the settings are refused (see "When something is wrong"), or when a LangSmith tracing variable is set while tracking is on. After Ctrl-C, what was not sent yet is lost.
 
 ## Set up your own server
 
@@ -120,14 +206,15 @@ Whether runs are recorded at all is chosen with `npm run cli -- tracking on` or 
 | Variable | Meaning |
 | --- | --- |
 | `DO_NOT_TRACK` | `1` turns tracking off while it is set. Shared with other programs. |
-| `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` | The project's keys. With neither set, nothing is recorded. |
+| `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` | The project's keys. With neither set, nothing is sent. |
 | `LANGFUSE_BASE_URL` | The address of your server. Unset means `http://localhost:3000`. |
-| `BRIEFRENDER_TRACE_CONTENT` | `1` also records the prompt and reply text. Any other value leaves it out. |
+| `BRIEFRENDER_TRACE_STORE` | A folder or `s3://bucket/folder` in which runs save their records when no keys are set. See [collecting-traces.md](collecting-traces.md), also for the settings that belong to it. |
+| `BRIEFRENDER_TRACE_CONTENT` | `1` also records the prompt and reply text of `plan` runs. Any other value leaves it out. |
 | `BRIEFRENDER_TRACING_ALLOW_CLOUD` | `1` allows an address at `langfuse.com`. Without it such an address is refused. |
 
 ## When something is wrong
 
-With no keys set, the run is not recorded and says so:
+With no keys and no trace storage set, the run is not recorded and says so:
 
 ```
 Nothing is recorded about this run: no tracking server is set up. docs/tracing-with-langfuse.md shows how to set up your own. To turn tracking off, run: npm run cli -- tracking off
@@ -141,6 +228,8 @@ Once a run has started, tracking cannot make it fail, and it writes the same `pl
 The trace of this run could not be sent to http://localhost:3000 (HTTP 401). The run itself is not affected.
 The trace of this run is incomplete: 2 of its 16 records could not be sent to http://localhost:3000 (HTTP 400). The run itself is not affected.
 ```
+
+`check` and `render` add only counts, so their line begins "The counts of this check could not be" or "The counts of this render could not be". After a paid voice run it begins "The cost of this voice run is missing from the trace".
 
 A record is one step or one request. `HTTP 401` means the server did not accept the keys. The other reasons in brackets:
 
@@ -156,4 +245,4 @@ LangSmith is a different service, run by a third party. The command refuses to p
 
 ## Not built yet
 
-Datasets, experiments and scores in Langfuse come in the next wave of work.
+Experiments and scores in Langfuse come later. An evaluation's traces are not linked to the dataset that `--push` makes; look for the case by its `case_id`.
