@@ -15,12 +15,13 @@ import { shellWord } from '../try-loop/shell-word.ts';
 import { openTriedCopy } from '../try-loop/tried-copy.ts';
 import { failed, findGitProblem, NOT_UNDERSTOOD } from '../try-loop/try-command.ts';
 import type { CommandEnd, LoopRequest } from '../try-loop/try-command.ts';
+import { answers } from './answers.ts';
 import { LogFollower, openNewLog, shownLogPath } from './log-file.ts';
 import { endOlderLoop } from './older-loop.ts';
 import type { LocalService } from './services.ts';
 import type { LocalSettings } from './settings.ts';
 import { SignIns } from './sign-in.ts';
-import { answers, ServiceStarter } from './start-services.ts';
+import { ServiceStarter } from './start-services.ts';
 
 const USAGE_LINE = 'Usage: npm run on -- [<videos folder>] [--branch <name>] [--port <n>]';
 const LOOK_EVERY_MS = 200;
@@ -214,7 +215,7 @@ async function bringServicesUp(watched: Watched, signIns: SignIns, settings: Loc
   }
   const never = new AbortController().signal;
   const haveAnswered = known.length > 0 && known.every((service) => service.state === 'answers');
-  const stillAnswer = await Promise.all(settings.services.map((service) => answers(service.address, never)));
+  const stillAnswer = await Promise.all(settings.services.map((service) => answers(service, never)));
   if (haveAnswered && stillAnswer.every(Boolean)) {
     return known;
   }
@@ -255,7 +256,7 @@ async function describeService(service: LocalService, now: ServiceState | undefi
     return [problem, ...(await signIn())];
   }
   // Docker can report a fault about a service that runs all the same.
-  if ((await signIns.hasPassword(service)) && (await answers(service.address, new AbortController().signal))) {
+  if ((service.secrets === null || (await signIns.hasPassword(service))) && (await answers(service, new AbortController().signal))) {
     return [problem, `Something does answer at ${service.address}; it may be a ${service.name} that runs already.`, ...(await signIn())];
   }
   return [problem];

@@ -50,11 +50,12 @@ export function typedCompose(service: LocalService, args: string): string {
   return `docker compose --project-directory ${service.folder} ${args}`;
 }
 
-export async function hasNeededFile(root: string, service: LocalService): Promise<boolean> {
-  const found = await stat(join(root, service.folder, service.neededFile)).catch(() => null);
-  return found !== null && found.isFile();
-}
-
-export function neededFileMissing(service: LocalService): string {
-  return `${service.folder}/${service.neededFile} is missing`;
+// The file that the service needs and that is not there, as a path from the root of the
+// repository. Null when nothing is missing.
+export async function findMissingSecrets(root: string, { folder, secrets }: LocalService): Promise<string | null> {
+  if (secrets === null) {
+    return null;
+  }
+  const found = await stat(join(root, folder, secrets.neededFile)).catch(() => null);
+  return found !== null && found.isFile() ? null : `${folder}/${secrets.neededFile}`;
 }

@@ -8,6 +8,7 @@ import { after, test } from 'node:test';
 import { parseRenderManifest } from '../../../packages/contracts/src/render-manifest.ts';
 import { MARKER_PICTURE_4X3, writeMarkerJob } from '../../media-executor/src/testing/marker-job.ts';
 import { assertFfmpegInstalled } from '../../media-executor/src/testing/markers.ts';
+import { writeDockerWithoutContainer } from '../../media-executor/src/testing/stand-in-docker.ts';
 import { parseRenderArguments, RENDER_USAGE_LINE, reportJson, runRenderCommand } from './render-command.ts';
 import { sampleRenderManifest } from '../../../packages/contracts/src/testing/sample-render-manifest.ts';
 import type { CliIo } from './cli.ts';
@@ -259,8 +260,9 @@ test('usage errors exit 2', async () => {
 });
 
 test('parseRenderArguments defaults to 1080p with captions burned in', () => {
-  assert.deepStrictEqual(parseRenderArguments(['job']), { folder: 'job', size: '1080p', burnedCaptions: true, watermarkText: null, noVoice: false });
+  assert.deepStrictEqual(parseRenderArguments(['job']), { folder: 'job', size: '1080p', burnedCaptions: true, watermarkText: null, noVoice: false, isolated: false });
   assert.equal(parseRenderArguments(['job', '--no-voice'])?.noVoice, true);
+  assert.equal(parseRenderArguments(['job', '--isolated'])?.isolated, true);
 });
 
 test('a missing plan.json is Cannot read plan', async () => {
@@ -296,4 +298,26 @@ test('the report records the encoder the export used', () => {
   };
   const report = reportJson(manifest, 'abc', exported);
   assert.deepStrictEqual(report.encoder, { name: 'libx264', preset: 'ultrafast', crf: 28, tune: 'film', pixel_format: 'yuv420p' });
+});
+
+test('with --isolated this computer\'s FFmpeg is not started, and the video is the same', async () => {
+  const [direct, folder] = [await freshJob(), await freshJob()];
+  assert.equal((await render([direct, '--size', '720p'])).exitCode, 0);
+  const tools = { ffmpeg: '/no/such/ffmpeg', ffprobe: '/no/such/ffprobe' };
+  const run = await render([folder, '--size', '720p', '--isolated'], { tools, isolation: { docker: await writeDockerWithoutContainer(scratch) } });
+  assert.equal(run.exitCode, 0, run.stderr);
+  assert.deepEqual(await readFile(join(folder, 'video.mp4')), await readFile(join(direct, 'video.mp4')));
+  const withoutTime = (report: unknown) => ({ ...(report as object), wall_clock_seconds: 0 });
+  assert.deepEqual(withoutTime(await readJson(join(folder, 'render-report.json'))), withoutTime(await readJson(join(direct, 'render-report.json'))));
+});
+
+test('with --isolated and no Docker the earlier video stays, and FFmpeg is not used instead', async () => {
+  const folder = await freshJob();
+  await writeFile(join(folder, 'video.mp4'), 'earlier');
+  const before = await readdir(folder);
+  const run = await render([folder, '--isolated'], { isolation: { docker: join(scratch, 'no-such-docker') } });
+  assert.equal(run.exitCode, 1);
+  assert.match(run.stderr, /^Cannot render: 1 problem.*\n  Docker was not found/);
+  assert.equal(await readFile(join(folder, 'video.mp4'), 'utf8'), 'earlier');
+  assert.deepEqual(await readdir(folder), before);
 });

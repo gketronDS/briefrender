@@ -2,7 +2,8 @@
 // here reaches it: each problem becomes one line.
 import { setTimeout as wait } from 'node:timers/promises';
 import type { ServiceState } from '../try-loop/loop-lock.ts';
-import { hasNeededFile, isDockerRunning, lookAtDocker, neededFileMissing, runBesidePage, runCompose, typedCompose } from './docker.ts';
+import { answers } from './answers.ts';
+import { findMissingSecrets, isDockerRunning, lookAtDocker, runBesidePage, runCompose, typedCompose } from './docker.ts';
 import type { LocalService } from './services.ts';
 
 export interface ServiceTimes {
@@ -23,7 +24,6 @@ export interface ServiceSettings {
   times: ServiceTimes;
 }
 
-const ANSWER_LIMIT_MS = 5_000;
 const KEYS_NOTE = 'Look for keys in its output before you send it to anyone.';
 const AGAIN = 'Then type npm run on again.';
 
@@ -53,10 +53,11 @@ export class ServiceStarter {
     onStates(this.states);
     const startable: LocalService[] = [];
     for (const service of services) {
-      if (await hasNeededFile(checkoutRoot, service)) {
+      const missing = await findMissingSecrets(checkoutRoot, service);
+      if (missing === null) {
         startable.push(service);
       } else {
-        const line = `${service.name} is not started: ${neededFileMissing(service)}. ${service.howToGetFile} The page works without it.`;
+        const line = `${service.name} is not started: ${missing} is missing. ${service.secrets?.howToGetFile} The page works without it.`;
         say(line);
         this.note(service, 'problem', line);
       }
@@ -120,7 +121,7 @@ export class ServiceStarter {
     say(`Starting ${service.name} in Docker. The first time it is downloaded, which takes some minutes. You can use the page meanwhile.`);
     const reminder = setInterval(() => say(`Docker is still starting ${service.name}.`), times.sayEveryMs);
     const limit = this.startLimitMs === null ? null : AbortSignal.timeout(this.startLimitMs);
-    const isUp = await runCompose(checkoutRoot, service, ['up', '-d'], limit === null ? stop : AbortSignal.any([stop, limit]));
+    const isUp = await runCompose(checkoutRoot, service, service.upArguments, limit === null ? stop : AbortSignal.any([stop, limit]));
     clearInterval(reminder);
     if (stop.aborted) {
       return;
@@ -128,7 +129,7 @@ export class ServiceStarter {
     if (!isUp) {
       const line = limit?.aborted
         ? `Docker has not finished starting ${service.name}, so this was cut off; the page works without it. To let it take its time in the background, type npm run off and then npm run on.`
-        : `Docker could not start ${service.name}; the page works without it. To see why, type: ${typedCompose(service, 'up -d')}. ${KEYS_NOTE}`;
+        : `Docker could not start ${service.name}; the page works without it. To see why, type: ${typedCompose(service, service.upArguments.join(' '))}. ${KEYS_NOTE}`;
       say(line);
       this.note(service, 'problem', line);
       return;
@@ -137,7 +138,7 @@ export class ServiceStarter {
     this.started.add(service);
     this.note(service, 'starting', `${service.name} is still starting.`, true);
 
-    const hasAnswered = await this.waitUntil(() => answers(service.address, stop), times.answerLimitMs, stop);
+    const hasAnswered = await this.waitUntil(() => answers(service, stop), times.answerLimitMs, stop);
     if (hasAnswered) {
       const line = `${service.name} answers at ${service.address}`;
       say(line);
@@ -165,17 +166,5 @@ export class ServiceStarter {
     } finally {
       clearInterval(reminder);
     }
-  }
-}
-
-export async function answers(address: string, stop: AbortSignal): Promise<boolean> {
-  try {
-    const signal = AbortSignal.any([stop, AbortSignal.timeout(ANSWER_LIMIT_MS)]);
-    const response = await fetch(address, { redirect: 'manual', signal });
-    await response.body?.cancel();
-    // 5xx: the server is there but not ready.
-    return response.status < 500;
-  } catch {
-    return false;
   }
 }

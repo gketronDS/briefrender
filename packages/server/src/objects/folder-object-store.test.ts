@@ -39,3 +39,32 @@ test('a key that leads elsewhere is refused, and a refused file leaves nothing i
     await rm(folder, { recursive: true });
   }
 });
+
+test('a store that cannot be looked into does not speak of copying', async () => {
+  const folder = await mkdtemp(join(tmpdir(), 'briefrender-objects-'));
+  try {
+    await writeFile(join(folder, 'workspaces'), 'a file in the place of a folder');
+    const object = { key: objectKey('w1', HASH_OF_ABC), sha256: HASH_OF_ABC, sizeBytes: 3, mediaType: 'text/plain' };
+    await assert.rejects(openFolderObjectStore(folder).has(object), {
+      code: 'storage_failed', message: 'It could not be found out whether the file is stored (ENOTDIR).',
+    });
+  } finally {
+    await rm(folder, { recursive: true });
+  }
+});
+
+test('a file with the longest name that a disk takes is copied out', async () => {
+  const folder = await mkdtemp(join(tmpdir(), 'briefrender-objects-'));
+  try {
+    const store = openFolderObjectStore(join(folder, 'store'));
+    const sourcePath = join(folder, 'source');
+    await writeFile(sourcePath, 'abc');
+    const object = { key: objectKey('w1', HASH_OF_ABC), sha256: HASH_OF_ABC, sizeBytes: 3, mediaType: 'audio/wav' };
+    await store.putFile(object, sourcePath);
+    const longestName = `${'a'.repeat(251)}.wav`;
+    await store.getFile(object, join(folder, 'copies', longestName));
+    assert.deepEqual(await readdir(join(folder, 'copies')), [longestName]);
+  } finally {
+    await rm(folder, { recursive: true });
+  }
+});

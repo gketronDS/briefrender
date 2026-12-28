@@ -26,10 +26,10 @@ export async function insertNextVersion(sql: SqlRunner, projectId: string, numbe
 }
 
 // Returns when some other connection to this test database is waiting for a lock.
-export async function waitUntilBlocked(sql: SqlRunner): Promise<void> {
+export async function waitUntilBlocked(sql: SqlRunner, hasEnded: () => boolean = () => false): Promise<void> {
   const isBlocked = "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'";
   const giveUpAt = Date.now() + 5_000;
-  while ((await sql.query(isBlocked)).length === 0) {
+  while (!hasEnded() && (await sql.query(isBlocked)).length === 0) {
     assert.ok(Date.now() < giveUpAt, 'nothing ever waited for a lock');
     await sql.query('SELECT pg_sleep(0.02), pg_stat_clear_snapshot()');
   }

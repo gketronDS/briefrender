@@ -2,6 +2,8 @@
 import assert from 'node:assert/strict';
 import { request as httpRequest } from 'node:http';
 import type { TestContext } from 'node:test';
+import type { CliIo } from '../../cli/src/cli.ts';
+import type { OutcomeTracking } from '../../cli/src/outcome-recording.ts';
 import type { VoiceEnvironment } from '../../cli/src/voice-elevenlabs.ts';
 import type { ScriptView, ViewReply } from '../script-types.ts';
 import type { EditorTools } from '../take-actions.ts';
@@ -38,6 +40,10 @@ export interface EditorOptions {
   tools?: EditorTools;
   video?: ScriptServerOptions['video'];
   hasSay?: boolean;
+  tracking?: OutcomeTracking;
+  tracesLimitMs?: number;
+  // Takes the place of the terminal that `terminal()` reads.
+  terminal?: CliIo;
   uploadsFolder?: string;
 }
 
@@ -49,10 +55,12 @@ export async function openEditor(t: TestContext, folder: string, options: Editor
     port: 0,
     voice: { elevenLabsApiKey: undefined, fetch: NO_NETWORK, ...options.voice },
     tools: options.tools,
+    tracking: options.tracking,
+    tracesLimitMs: options.tracesLimitMs,
     video: options.video,
     hasSay: options.hasSay ?? false,
     uploadsFolder: options.uploadsFolder,
-    terminal: { stdout: stream, stderr: stream },
+    terminal: options.terminal ?? { stdout: stream, stderr: stream },
   });
   assert.equal(started.status, 'listening', JSON.stringify(started));
   const { server } = started as Extract<typeof started, { status: 'listening' }>;

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { cp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { after, before, beforeEach, test } from 'node:test';
 import { LOCAL_PRINCIPAL } from '../../../packages/server/src/ports.ts';
@@ -18,7 +18,7 @@ import type { CreatedProject } from '../src/project-create.ts';
 import { prepareFolder } from '../src/project-folder.ts';
 import { readProjectLink } from '../src/project-link.ts';
 import { UNAVAILABLE } from '../src/project-outcome.ts';
-import { changePlan, losingAnswers, unreachable, writePptxJob } from '../src/testing/project-jobs.ts';
+import { changePlan, changeVoice, losingAnswers, unreachable, writePptxJob } from '../src/testing/project-jobs.ts';
 
 let testDatabase: TestDatabase;
 let sample: SampleProject;
@@ -47,12 +47,14 @@ function created(result: Awaited<ReturnType<typeof create>>): CreatedProject {
 }
 
 test('create saves the folder under its own name, links it, and names what is not kept', async () => {
-  await writeFile(join(folder, 'voice.json'), '{}');
+  await writeFile(join(folder, 'video.mp4'), 'x');
+  await mkdir(join(folder, 'voice'));
+  await writeFile(join(folder, 'voice/unused.wav'), 'x');
   const result = created(await create());
-  assert.deepEqual(result.notKept, { files: ['voice.json'], original: 'not_kept' });
+  assert.deepEqual(result.notKept, { files: ['video.mp4'], voiceFiles: ['voice/unused.wav'], original: 'not_kept' });
   assert.deepEqual([result.alreadyAtVersion, result.linkProblem], [null, null]);
   const { projectId, versionId } = result.version;
-  assert.deepEqual(await readProjectLink(folder), { status: 'linked', link: { projectId, versionNumber: 1, versionId, pending: null } });
+  assert.deepEqual(await readProjectLink(folder), { status: 'linked', link: { projectId, versionNumber: 1, versionId, voiceTrackId: null, pending: null } });
   const opened = await openProject(sample.services, LOCAL_PRINCIPAL, { projectId });
   assert.ok(opened.status === 'opened');
   assert.equal(opened.project.name, folder.split('/').at(-1));
@@ -70,6 +72,24 @@ test('create keeps the original when it is given, and refuses another file', asy
   const other = await create({ originalPath: join(folder, 'deck.json') });
   assert.ok(other.status === 'refused');
   assert.equal(other.refusal.code, 'original_mismatch');
+});
+
+test('create keeps the voice; a repeat without project.json finds it, and one that cannot be kept is no failed create', async () => {
+  await changeVoice(folder, 'Ann');
+  const name = randomUUID();
+  const first = created(await create({ name }));
+  assert.ok(first.voice.track.status === 'kept' && first.voice.clips.status === 'kept');
+  assert.deepEqual([first.voice.track.number, first.voice.clips.added], [1, 2]);
+  const link = await readProjectLink(folder);
+  await rm(join(folder, 'project.json'));
+  assert.equal(created(await create({ name })).voice.track.status, 'unchanged');
+  assert.deepEqual(await readProjectLink(folder), link, 'the folder knows its track again');
+
+  await rm(join(folder, 'project.json'));
+  await writeFile(join(folder, 'voice.json'), '{}');
+  const broken = created(await create());
+  assert.equal(broken.voice.track.status, 'refused');
+  assert.equal((await readProjectLink(folder)).status, 'linked');
 });
 
 test('a folder that belongs to a project is refused', async () => {

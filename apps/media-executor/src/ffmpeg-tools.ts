@@ -20,28 +20,32 @@ export interface FfmpegBuild {
   configuration: string;
 }
 
-export type ExportFailureCode =
-  | 'ffmpeg_missing'
-  | 'ffprobe_missing'
-  | 'encoder_missing'
-  | 'filter_missing'
-  | 'font_mismatch'
-  | 'picture_missing'
-  | 'picture_outside_job_folder'
-  | 'audio_missing'
-  | 'audio_outside_job_folder'
-  | 'presenter_missing'
-  | 'presenter_outside_job_folder'
-  | 'presenter_unusable'
-  | 'picture_changed'
-  | 'work_folder_failed'
-  | 'ffmpeg_version_unreadable'
-  | 'ffmpeg_too_old'
-  | 'ffmpeg_failed'
-  | 'ffmpeg_timed_out'
-  | 'interrupted'
-  | 'output_check_failed'
-  | 'export_write_failed';
+export const EXPORT_FAILURE_CODES = [
+  'ffmpeg_missing',
+  'ffprobe_missing',
+  'encoder_missing',
+  'filter_missing',
+  'font_mismatch',
+  'picture_missing',
+  'picture_outside_job_folder',
+  'audio_missing',
+  'audio_outside_job_folder',
+  'presenter_missing',
+  'presenter_outside_job_folder',
+  'presenter_unusable',
+  'picture_changed',
+  'work_folder_failed',
+  'ffmpeg_version_unreadable',
+  'ffmpeg_too_old',
+  'ffmpeg_failed',
+  'ffmpeg_timed_out',
+  'interrupted',
+  'output_check_failed',
+  'export_write_failed',
+  'container_failed',
+  'files_too_large',
+] as const;
+export type ExportFailureCode = (typeof EXPORT_FAILURE_CODES)[number];
 
 export interface ExportFailure {
   status: 'failed';
@@ -56,7 +60,8 @@ export function exportFailure(code: ExportFailureCode, sentence: string): Export
   return { status: 'failed', code, message: `${sentence} ${NO_VIDEO_WRITTEN}` };
 }
 
-const TOOL_CHECK_TIMEOUT_MS = 10_000;
+// Loading a program for the first time from a slow disk, in a container too, can take over 10 s.
+const TOOL_CHECK_TIMEOUT_MS = 30_000;
 
 const FFMPEG_MISSING = 'FFmpeg was not found; install it (for example: sudo apt-get install ffmpeg) or put ffmpeg on PATH.';
 export const FFPROBE_MISSING = 'ffprobe was not found; it comes with FFmpeg, so install FFmpeg or put ffprobe on PATH.';

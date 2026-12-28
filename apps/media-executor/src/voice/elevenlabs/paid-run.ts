@@ -21,6 +21,12 @@ export interface SpeechCallRecord {
   characters: number;
   outcome: RequestOutcome;
   reason: string | null;
+  // See SpeechResult; null also while there is no answer.
+  reportedCharacterCost: number | null;
+  // Null when the request never left.
+  sentAt: Date | null;
+  // Null while there is no answer.
+  endedAt: Date | null;
 }
 
 export interface PaidRun {
@@ -43,7 +49,10 @@ export type PaidRunResult = { status: 'finished' } | { status: 'interrupted' } |
 
 async function sendScene(run: PaidRun, { scene, text }: SceneToSend, record: SpeechCallRecord): Promise<VoiceIssue | null> {
   const request: SpeechRequest = { voice: run.voice, model: run.model, text };
+  record.sentAt = new Date();
   const reply = await run.send(request, run.abandon);
+  record.endedAt = new Date();
+  record.reportedCharacterCost = reply.reportedCharacterCost;
   if (reply.status === 'failed') {
     record.outcome = reply.mayBeBilled ? 'uncertain' : 'refused';
     record.reason = reply.reason;
@@ -77,7 +86,15 @@ export async function sendApprovedScenes(run: PaidRun): Promise<PaidRunResult> {
       run.report(speechFailed(item.scene.id, overApproval, false));
       return { status: 'failed' };
     }
-    const record: SpeechCallRecord = { sceneId: item.scene.id, characters: item.characters, outcome: 'waiting', reason: null };
+    const record: SpeechCallRecord = {
+      sceneId: item.scene.id,
+      characters: item.characters,
+      outcome: 'waiting',
+      reason: null,
+      reportedCharacterCost: null,
+      sentAt: null,
+      endedAt: null,
+    };
     records.push(record);
     await run.saveRecords(records);
     // An interruption may have come while the record was written.

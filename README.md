@@ -38,10 +38,10 @@ Run `npm run demo:scene -- /path/to/preview.json /path/to/results.json` and open
 ## Start from a link or a file
 
 ```
-npm run cli -- take <link or file> --out <new folder> [--whole-folder]
+npm run cli -- take <link or file> --out <new folder> [--whole-folder] [--isolated]
 ```
 
-This reads a public web page, a file on GitHub, or a Word, Markdown, text, PDF, PowerPoint or notebook file into a new folder, without AI and at no cost. [Start from a link or a file](docs/links-and-files.md) says what it accepts and how it opens a link safely.
+This reads a public web page, a file on GitHub, or a Word, Markdown, text, PDF, PowerPoint or notebook file into a new folder, without AI and at no cost. [Start from a link or a file](docs/links-and-files.md) says what it accepts and how it opens a link safely. With `--isolated` it opens the file only inside a [container](docs/untrusted-files.md).
 
 ## Start from a brief (no deck needed)
 
@@ -137,6 +137,8 @@ npm run test:pipeline
 
 The tests need both `soffice` and `pdftoppm` installed: the slide-picture tests run the real programs and are not allowed to skip.
 
+`npm run evaluate -- plan-first-ten --stand-in` plans ten made-up briefs for free and checks each plan against what the case expects. See [Test datasets](docs/test-datasets.md).
+
 [The fixture decks README](apps/media-executor/fixtures/decks/README.md) has three lists: the quirks of the earlier Python version that this step copies instead of fixing, the places where it differs from that version, and its known limits.
 
 If you have no deck yet, write a brief instead: a JSON file of facts and slides. The `brief` command makes `deck.json` from it, with no PowerPoint file. See [From a brief to a video](docs/brief-to-deck.md).
@@ -152,7 +154,7 @@ npm run cli -- plan <folder> (--preview | --stand-in | --confirm-cost <digest>) 
 
 `<folder>` is the folder step 1 wrote. The command reads `deck.json` from it and writes `plan.json`, `plan-written.json`, `plan-cost.json`, `plan-cost-history.jsonl` (real runs only) and the reply cache `model-replies/` into it, so the plan's paths to the deck's pictures stay valid. The plan id is `plan_<deck id>`.
 
-Each run is tracked (models, tokens, cost, times; not the deck's text) on a [Langfuse](https://langfuse.com) server of your own, and nowhere else. Until you set one up, nothing is recorded. Turn it off with `npm run cli -- tracking off`: one choice for every run that uses the same home folder (`HOME`, or `XDG_CONFIG_HOME`); see [docs/tracing-with-langfuse.md](docs/tracing-with-langfuse.md).
+Each run is tracked (models, tokens, cost, times; not the deck's text) on a [Langfuse](https://langfuse.com) server of your own, or saved in a storage you name, and goes nowhere else. Until you set one up, nothing is recorded. Turn it off with `npm run cli -- tracking off`: one choice for every run that uses the same home folder (`HOME`, or `XDG_CONFIG_HOME`); see [docs/tracing-with-langfuse.md](docs/tracing-with-langfuse.md).
 
 ### The three modes
 
@@ -282,7 +284,7 @@ This prints the address of a page on your own computer. The page shows each scen
 ## Open all your videos in a browser (optional)
 
 ```
-npm run cli -- app [<videos folder>] [--port <n>]
+npm run cli -- app [<videos folder>] [--port <n>] [--isolated]
 ```
 
 This prints the address of a page on your own computer, by default `http://127.0.0.1:4181/`. It lists the videos in the folder, by default `briefrender-videos` in your home folder, opens each one in the script editor, and makes new ones: from a brief at once, and from a link, a PowerPoint, PDF, Word, notebook, text or web page file with a story that you approve first. See [the web app](docs/web-app.md).
@@ -295,7 +297,7 @@ npm run off
 npm run try -- <folder> [--branch <name>] [--port <n>]
 ```
 
-`on` starts everything in the background: Langfuse in Docker, if you have set it up, and the page with your videos. `off` ends it and keeps the data. `try` runs the page alone, in the terminal. See [the steps](docs/try-on-your-mac.md).
+`on` starts everything in the background: PostgreSQL and, if you have set it up, Langfuse in Docker, and the page with your videos. `off` ends it and keeps the data. `try` runs the page alone, in the terminal. See [the steps](docs/try-on-your-mac.md).
 
 `on` and `try` keep the page at the newest version of `main` or of the branch fixes are pushed to: a pushed fix runs on your computer about 15 seconds later. With `--branch` they follow that branch alone. They run what is pushed without asking, so read [who can put code on your Mac this way](docs/try-on-your-mac.md#who-can-put-code-on-your-mac-this-way) first.
 
@@ -307,7 +309,7 @@ npm run cli -- project save <folder>
 npm run cli -- project open <project-id> --out <folder> [--with-original]
 ```
 
-These keep a job folder, with every version you save, in a PostgreSQL database on your own computer, and write it back into a folder. No other command needs the database. The voice and the video are not kept yet. See [Save a project](docs/saved-projects.md).
+These keep a job folder, with every version you save, in a PostgreSQL database on your own computer, and write it back into a folder. No other command needs the database. The voice is kept too, with every clip you paid for. The video is not kept yet. See [Save a project](docs/saved-projects.md).
 
 ## Check the narration against the deck (optional)
 
@@ -330,10 +332,10 @@ This makes one audio file per scene with the `say` program of macOS, takes your 
 
 ## Render a video (pipeline step 3a)
 
-This turns a folder holding step 1's `deck.json` (with slide pictures) and step 2's `plan.json` into a video. It makes no model call and no network call, and it costs nothing.
+This turns a folder holding step 1's `deck.json` (with slide pictures) and step 2's `plan.json` into a video. It makes no model call, and it costs nothing. It makes no network call either, unless the plan run was recorded and tracking is set up when you render: then it adds a few counts, and no text, on your own tracking server or in your trace storage, which can be a bucket (see [Tracking of plan runs](docs/tracing-with-langfuse.md#what-the-check-matched-and-how-much-was-changed)).
 
 ```
-npm run cli -- render <folder> [--size 1080p|720p] [--no-burned-captions] [--watermark <text>] [--no-voice]
+npm run cli -- render <folder> [--size 1080p|720p] [--no-burned-captions] [--watermark <text>] [--no-voice] [--isolated]
 ```
 
 For example, from a deck to a video with the free stand-in plan:

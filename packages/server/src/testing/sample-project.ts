@@ -35,7 +35,7 @@ export async function createSampleProject(database: Database): Promise<SamplePro
   return { folder, services, picture, remove: () => rm(folder, { recursive: true }) };
 }
 
-export async function writeLocalFile(folder: string, path: string, content: string, mediaType = 'image/png'): Promise<LocalFile> {
+export async function writeLocalFile(folder: string, path: string, content: string | Buffer, mediaType = 'image/png'): Promise<LocalFile> {
   const sourcePath = join(folder, path);
   const bytes = Buffer.from(content);
   await mkdir(dirname(sourcePath), { recursive: true });

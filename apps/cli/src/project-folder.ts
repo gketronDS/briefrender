@@ -17,8 +17,14 @@ import { fileSystemError } from './plan-files.ts';
 import { refused } from './project-refusal.ts';
 import type { Refused } from './project-refusal.ts';
 
-// More than any picture type needs to be recognised.
-const FIRST_BYTES = 16;
+// How a file is recognised: from how many of its first bytes, and what they say.
+export interface FileKind {
+  firstBytes: number;
+  mediaTypeOf(firstBytes: Uint8Array, sizeBytes: number): string;
+}
+
+// 16 bytes are more than any picture type needs.
+const PICTURE: FileKind = { firstBytes: 16, mediaTypeOf: sniffMediaType };
 
 export interface JobFolder {
   status: 'read';
@@ -82,12 +88,12 @@ async function findDeckFiles(folder: string, references: readonly FileReference[
 }
 
 // `path` is the name that the document or the person gives the file at `sourcePath`.
-export async function readLocalFile(sourcePath: string, path: string): Promise<LocalFile | Refused> {
+export async function readLocalFile(sourcePath: string, path: string, kind: FileKind = PICTURE): Promise<LocalFile | Refused> {
   try {
     if (!(await stat(sourcePath)).isFile()) {
       return refused('file_unreadable', `Cannot read "${printableLine(path)}": it is not a file.`);
     }
-    return { path, sourcePath, ...(await describeBytes(sourcePath)) };
+    return { path, sourcePath, ...(await describeBytes(sourcePath, kind)) };
   } catch (error) {
     const fileError = fileSystemError(error);
     if (fileError === null) throw error;
@@ -97,16 +103,16 @@ export async function readLocalFile(sourcePath: string, path: string): Promise<L
 }
 
 // In pieces, because a file may be larger than the memory.
-async function describeBytes(sourcePath: string): Promise<Pick<LocalFile, 'sha256' | 'sizeBytes' | 'mediaType'>> {
+async function describeBytes(sourcePath: string, kind: FileKind): Promise<Pick<LocalFile, 'sha256' | 'sizeBytes' | 'mediaType'>> {
   const hash = createHash('sha256');
   let firstBytes = Buffer.alloc(0);
   let sizeBytes = 0;
   for await (const piece of createReadStream(sourcePath) as AsyncIterable<Buffer>) {
-    if (firstBytes.length < FIRST_BYTES) {
-      firstBytes = Buffer.concat([firstBytes, piece.subarray(0, FIRST_BYTES)]);
+    if (firstBytes.length < kind.firstBytes) {
+      firstBytes = Buffer.concat([firstBytes, piece.subarray(0, kind.firstBytes)]);
     }
     hash.update(piece);
     sizeBytes += piece.length;
   }
-  return { sha256: hash.digest('hex'), sizeBytes, mediaType: sniffMediaType(firstBytes) };
+  return { sha256: hash.digest('hex'), sizeBytes, mediaType: kind.mediaTypeOf(firstBytes, sizeBytes) };
 }

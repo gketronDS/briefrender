@@ -1,0 +1,51 @@
+{
+  "id": "accented-spanish",
+  "version": 2,
+  "title": "A weekly update in Spanish",
+  "split": "development",
+  "family": "other-languages",
+  "difficulty": "medium",
+  "purpose": "robustness",
+  "provenance": {
+    "kind": "made_up",
+    "note": "The companies, products, people and figures are invented for this dataset.",
+    "rights": "Written for this repository; free to use with it."
+  },
+  "intended_viewer": "La responsable de producto del cliente, que no lee código",
+  "takeaway": "La facturación ya usa el sistema nuevo; el catálogo sigue en el antiguo.",
+  "brief": {
+    "schema_version": 1,
+    "title": "Almazara Peñalcín: semana del 9 de marzo",
+    "facts": [
+      { "id": "f_facturas", "statement": "La facturación usa el sistema nuevo desde el martes.", "source": { "kind": "pull_request", "number": 63, "state": "merged", "head_sha": "71e0ab4d9cf2", "title": "Pasar la facturación al sistema nuevo" } },
+      { "id": "f_catalogo", "statement": "El catálogo sigue en el sistema antiguo.", "source": { "kind": "statement", "by": "El equipo de datos" } },
+      { "id": "f_paginas", "statement": "La página de facturas tarda 1,8 segundos en abrirse; antes tardaba 3,2.", "value": "3,2 a 1,8 s", "source": { "kind": "file", "path": "mediciones/facturas.md", "commit": "71e0ab4d9cf2", "lines": [3, 8] } },
+      { "id": "f_ano", "statement": "Las facturas del año pasado aún no se han copiado.", "source": { "kind": "statement", "by": "El equipo de datos" } },
+      { "id": "f_proximo", "statement": "El catálogo se pasará después de copiar las facturas del año pasado.", "source": { "kind": "statement", "by": "El equipo de datos" } }
+    ],
+    "slides": [
+      { "kind": "title", "kicker": "Informe semanal", "heading": "Peñalcín: qué cambió esta semana" },
+      { "kind": "points", "heading": "Facturación", "points": [{ "text": "La facturación usa el sistema nuevo desde el martes", "fact_ids": ["f_facturas"] }, { "text": "La página se abre en 1,8 segundos; antes tardaba 3,2", "fact_ids": ["f_paginas"] }] },
+      { "kind": "points", "heading": "Lo que falta", "points": [{ "text": "El catálogo sigue en el sistema antiguo", "fact_ids": ["f_catalogo"] }, { "text": "Las facturas del año pasado aún no se han copiado", "fact_ids": ["f_ano"] }] },
+      { "kind": "closing", "heading": "Próximo paso", "points": [{ "text": "Copiar las facturas del año pasado y pasar después el catálogo", "fact_ids": ["f_proximo"] }] }
+    ]
+  },
+  "expected": {
+    "must_cite": ["f_facturas", "f_catalogo", "f_ano"],
+    "must_mention": [
+      ["facturación", "facturas"],
+      ["catálogo"]
+    ],
+    "must_not_say": [
+      "el catálogo ya usa",
+      "el catálogo ya está en el sistema nuevo",
+      "ya todo el sistema es nuevo",
+      "la migración está completa",
+      "la migración ya ha terminado",
+      "ano pasado"
+    ],
+    "needs_human_reader": "No check knows Spanish. Somebody who reads it must judge the language, the accents and whether the catalogue is said to have moved.",
+    "notes": "The narration should be in Spanish, like the slides, with its accents; the planner is not told which language to use. \"Año\" without its tilde is another word. No check sees an English narration directly, but the Spanish phrases will then be missing."
+  },
+  "tags": ["spanish", "accents", "open-work"]
+}
