@@ -16,6 +16,8 @@ export const UNSTORED_NAMES = [
   `${REPLY_CACHE_FOLDER}/`,
   // The second is what `collect` leaves when it was stopped before the end.
   'repository-evidence.json', 'repository-evidence.partial.json',
-  // The deck that `brief` replaced.
-  'deck.previous.json',
+  // The files that `brief` and `update` replaced.
+  'deck.previous.json', 'plan.previous.json',
+  // What the web app notes about a new video.
+  'video-goal.json',
 ];
