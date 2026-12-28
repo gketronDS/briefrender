@@ -35,7 +35,7 @@ header { grid-area: header; display: flex; align-items: flex-start; gap: 16px; p
 .place { font-size: 18px; font-weight: 600; }
 .note { width: 240px; margin-left: auto; color: var(--quiet); font-size: 12px; }
 
-nav { grid-area: side; padding: 16px; background: var(--side); }
+nav { grid-area: side; display: grid; align-content: start; gap: 16px; padding: 16px; background: var(--side); }
 .button {
   display: flex;
   align-items: center;
@@ -55,14 +55,19 @@ main, .projects { display: grid; align-content: start; gap: 20px; grid-template-
 h1 { font: 400 36px/1.4 var(--serif); }
 .intro { color: var(--quiet); font-size: 17px; }
 
-.project { display: grid; gap: 16px; padding: 24px; border: 1px solid var(--line); border-radius: 8px; }
+.project, .card { display: grid; gap: 16px; padding: 24px; border: 1px solid var(--line); border-radius: 8px; }
 .project h2 { font: 400 26px/1.4 var(--serif); }
-.quiet { color: var(--quiet); }
+.make-new { width: 240px; }
+[hidden] { display: none !important; }
+.quiet, .hint, .small-heading { color: var(--quiet); }
+.hint { font-size: 12px; }
+.small-heading { font-size: 11px; }
 code { display: block; padding: 12px; border-radius: 6px; background: var(--side); font: 13px/1.5 ui-monospace, monospace; }
 
 @media (max-width: 720px) {
   body { grid-template: 'header' auto 'side' auto 'main' 1fr / minmax(0, 1fr); }
   header { flex-wrap: wrap; min-height: 64px; gap: 4px 16px; }
   .brand, .note { width: auto; }
+  nav { grid-template-columns: 1fr 1fr; gap: 8px; padding: 8px 16px; }
   main { padding: 24px 16px; }
 }
