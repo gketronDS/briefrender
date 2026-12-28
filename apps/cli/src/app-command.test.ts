@@ -16,8 +16,8 @@ const scratch = await realpath(await mkdtemp(join(tmpdir(), 'briefrender-app-com
 after(() => rm(scratch, { recursive: true, force: true }));
 
 test('the arguments are a folder and a port, and both have a default', () => {
-  assert.deepEqual(parseAppArguments([]), { videosFolder: join(homedir(), 'briefrender-videos'), isNamed: false, port: 4181 });
-  assert.deepEqual(parseAppArguments(['videos', '--port', '0']), { videosFolder: resolve('videos'), isNamed: true, port: 0 });
+  assert.deepEqual(parseAppArguments([]), { videosFolder: join(homedir(), 'briefrender-videos'), isNamed: false, port: 4181, signIn: null });
+  assert.deepEqual(parseAppArguments(['videos', '--port', '0']), { videosFolder: resolve('videos'), isNamed: true, port: 0, signIn: null });
   for (const argv of [[''], [' '], ['a', 'b'], ['--port', '65536'], ['--port', 'x'], ['--open']]) {
     assert.equal(parseAppArguments(argv), null, argv.join(' '));
   }
