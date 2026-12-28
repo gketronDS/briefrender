@@ -6,25 +6,14 @@ import { test } from 'node:test';
 import { setTimeout } from 'node:timers/promises';
 import { ConnectionLostError } from '../../../packages/server/src/db/database.ts';
 import { runCli } from '../src/cli.ts';
-import { runProjectCommand } from '../src/project-command.ts';
 import { UNAVAILABLE } from '../src/project-outcome.ts';
 import type { ConnectOptions } from '../src/project-services.ts';
 import { openCopy, useSavedJob } from '../src/testing/project-fixture.ts';
 import { changeJson, changePlan, losingAnswers, unreachable } from '../src/testing/project-jobs.ts';
+import { runProject } from '../src/testing/run-project.ts';
 
 const job = useSavedJob();
-const settings = () => ({ BRIEFRENDER_DATABASE_URL: job.url, BRIEFRENDER_OBJECTS_FOLDER: join(job.scratch, 'store') });
-
-// Runs `project <argv>`. What changes from run to run is replaced by a word.
-async function run(argv: string[], options?: ConnectOptions): Promise<{ exitCode: number; stdout: string; stderr: string }> {
-  let stdout = '';
-  let stderr = '';
-  const io = { stdout: { write: (text: string) => (stdout += text) }, stderr: { write: (text: string) => (stderr += text) } };
-  const exitCode = await runProjectCommand(argv, io, settings(), options);
-  assert.doesNotMatch(stdout + stderr, /postgresql:|briefrender_test|\/store/);
-  const readable = (text: string) => text.replaceAll(job.folder, 'JOB').replaceAll(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/g, 'ID');
-  return { exitCode, stdout: readable(stdout), stderr: readable(stderr) };
-}
+const run = (argv: string[], options?: ConnectOptions) => runProject(job, argv, options);
 
 const ORIGINAL_ADVICE = 'The original PowerPoint file of this deck is not kept; to add it, run: npm run cli -- project save JOB --original <deck.pptx>\n';
 
