@@ -74,17 +74,28 @@ export interface StoryFiles {
   // False when the slides could not be drawn here: a video of them can then not be played.
   slidesHavePictures: boolean;
   hasVoice: boolean;
+  // The spoken words of the video, or null while there is no video.
+  words: WordsView | null;
+}
+
+export interface WordsView {
+  // For free from the slides, not written by a model.
+  areCopied: boolean;
+  // By the person, in the editor.
+  areChanged: boolean;
+  // Null when the slides do not say for whom they are.
+  viewer: StoryQuestion | null;
 }
 
 export type RunCost = { known: string; atMost: string };
 
-// The latest proposal since the app started.
+// The latest run since the app started: a story that is proposed, or the spoken words of the video.
 export type StoryRunView =
   | { state: 'none' }
-  | { state: 'running'; isPaid: boolean; isStopping: boolean; seconds: number }
-  // `cost` is null when nothing was sent, and 'unknown' after an error in this program. `messages` say why there is no story, or for a finished
-  // one what else to know.
-  | { state: 'ended'; isPaid: boolean; result: 'proposed' | 'stopped' | 'failed'; messages: string[]; cost: RunCost | 'unknown' | null };
+  | { state: 'running'; what: 'story' | 'words'; isPaid: boolean; isStopping: boolean; seconds: number }
+  // `cost` is null when nothing was sent, and 'unknown' after an error in this program. `messages` say why nothing was
+  // written, or for a finished run what else to know.
+  | { state: 'ended'; what: 'story' | 'words'; isPaid: boolean; result: 'written' | 'stopped' | 'failed'; messages: string[]; cost: RunCost | 'unknown' | null };
 
 export interface StoryPage {
   title: string;
@@ -92,7 +103,7 @@ export interface StoryPage {
   files: StoryFiles | null;
   run: StoryRunView;
   making: MakingView;
-  // Goes up when a proposal starts: another number means that the story is another one.
+  // Goes up when a run starts, so each price is good for one run.
   turn: number;
   // Why a paid proposal is not possible here, or null when it is.
   noPaidReason: string | null;
@@ -114,6 +125,16 @@ export interface StoryPrice {
   tracking: string | null;
 }
 
+export type WordsPrice = Pick<StoryPrice, 'atMost' | 'expected' | 'digest' | 'turn' | 'tracking'>;
+
+export interface WordsBody {
+  turn: number;
+  // Of the approved price.
+  digest: string;
+  // Whether words that a person changed, or that a model wrote, may be replaced.
+  replace: boolean;
+}
+
 export type ProposeBody = StoryQuestion & {
   turn: number;
   // The digest of the approved price, or null for the free story.
@@ -132,9 +153,10 @@ export interface ApproveBody {
 
 export interface StoryRefusalReply extends Omit<Refusal, 'reason'> {
   // A code of the story step (story-results.ts), or one of these.
-  reason: Refusal['reason'] | 'would_replace_changes' | 'would_replace_brief' | 'would_replace_video' | 'stale_revision' | 'approval_does_not_fit' | 'price_used';
+  reason: Refusal['reason'] | 'would_replace_changes' | 'would_replace_brief' | 'would_replace_video' | 'would_replace_words' | 'stale_revision' | 'approval_does_not_fit' | 'price_used';
 }
 
 export type StoryPageReply = ({ ok: true } & StoryPage) | StoryRefusalReply;
 export type StoryPriceReply = { ok: true; price: StoryPrice } | StoryRefusalReply;
+export type WordsPriceReply = { ok: true; price: WordsPrice } | StoryRefusalReply;
 export type StoryDoneReply = { ok: true } | StoryRefusalReply;
