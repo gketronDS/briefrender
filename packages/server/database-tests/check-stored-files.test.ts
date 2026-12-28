@@ -131,6 +131,25 @@ test('a file that is deleted on purpose during the check is not a problem', asyn
   assert.deepEqual(problems, []);
 });
 
+test('a file that is deleted and then saved again during the check is not a problem', async () => {
+  const { picture } = sample;
+  await saveProject('First', picture);
+  await rm(storedPath(picture.sha256));
+  let looks = 0;
+  const objects: ObjectStore = {
+    ...sample.services.objects,
+    checkFile: async (object) => {
+      looks += 1;
+      if (looks === 2) {
+        await saveProject('Second', picture);
+      }
+      await sample.services.objects.checkFile(object);
+    },
+  };
+  const { problems } = await checkStoredFiles({ ...sample.services, objects }, null, NO_LIMITS);
+  assert.deepEqual(problems, []);
+});
+
 test('limits of zero or less are refused', async () => {
   for (const limits of [{ maxFiles: 0, maxBytes: 1 }, { maxFiles: 1, maxBytes: 0 }, { maxFiles: 1, maxBytes: Number.NaN }]) {
     await assert.rejects(checkStoredFiles(sample.services, null, limits), /limits above zero/);

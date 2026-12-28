@@ -145,6 +145,6 @@ async function reportingFailures<T>(work: () => Promise<T>): Promise<T> {
       throw error;
     }
     const code = (error as NodeJS.ErrnoException).code ?? 'unknown reason';
-    throw new ObjectStoreError('storage_failed', `The file could not be copied (${code}).`);
+    throw new ObjectStoreError('storage_failed', `The file could not be read or copied (${code}).`);
   }
 }

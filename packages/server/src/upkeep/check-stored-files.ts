@@ -2,7 +2,7 @@
 // lose or change a file without telling anyone. Found early, the file can still be put back from
 // a backup; found when the project is opened, the good copies may have expired.
 import { ObjectStoreError } from '../ports.ts';
-import type { StoredObject } from '../ports.ts';
+import type { ObjectStore, StoredObject } from '../ports.ts';
 import type { ProjectServices } from '../projects/project-services.ts';
 import { findProjectsUsingFile } from './file-uses.ts';
 
@@ -19,7 +19,8 @@ export interface FileCheckLimits {
 }
 
 export interface FileProblem extends FilePlace {
-  // 'unreadable' means that the storage gave an error, which may pass. The other two do not pass.
+  // 'unreadable' means that the storage gave an error instead of an answer. When nearly every file
+  // has a problem, suspect the storage first: a disk that is not connected makes them all 'missing'.
   kind: 'missing' | 'damaged' | 'unreadable';
   // Empty when the file is stored, but no project uses it.
   projectIds: string[];
@@ -87,19 +88,23 @@ function readObjectsAfter({ database }: CheckServices, after: FilePlace | null, 
 async function checkOne({ database, objects }: CheckServices, row: ObjectRow): Promise<FileProblem | null> {
   const { workspaceId, key, sha256, mediaType } = row;
   const object: StoredObject = { key, sha256, sizeBytes: Number(row.sizeBytes), mediaType };
-  const kind = await findProblem(() => objects.checkFile(object));
-  if (kind === null) {
+  if ((await findProblem(objects, object)) === null) {
     return null;
   }
   // Asked only now, after the file was read. If its row is gone, the file was deleted on purpose
-  // in the meantime, and nothing is wrong.
+  // in the meantime, and nothing is wrong. Whoever deletes a file must delete its row first.
   const projectIds = await database.readSnapshot((sql) => findProjectsUsingFile(sql, workspaceId, sha256));
-  return projectIds === null ? null : { workspaceId, sha256, kind, projectIds };
+  if (projectIds === null) {
+    return null;
+  }
+  // Read once more: the file may have been deleted and then saved again since the first look.
+  const kind = await findProblem(objects, object);
+  return kind === null ? null : { workspaceId, sha256, kind, projectIds };
 }
 
-async function findProblem(check: () => Promise<void>): Promise<FileProblem['kind'] | null> {
+async function findProblem(objects: ObjectStore, object: StoredObject): Promise<FileProblem['kind'] | null> {
   try {
-    await check();
+    await objects.checkFile(object);
     return null;
   } catch (error) {
     if (!(error instanceof ObjectStoreError)) {
