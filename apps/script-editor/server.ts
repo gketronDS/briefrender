@@ -1,6 +1,6 @@
 // The script editor's server: one page about one job folder, for the person at this computer.
-// request-guard.ts says which requests are answered, plan-actions.ts and voice-actions.ts do the
-// work. This file joins them and makes sure that only one piece of work runs at a time.
+// request-guard.ts says which requests are answered, plan-actions.ts, voice-actions.ts and
+// video-export.ts do the work. This file joins them and makes sure that only one piece of work runs at a time.
 // It has two parts: `openFolderEditor` answers for one folder, `listenLocally` holds the port. The
 // `script` command uses one of each, the web app (apps/web/server) one port for many folders.
 // See docs/script-editor.md.
@@ -19,16 +19,19 @@ import type { VoiceEnvironment } from '../cli/src/voice-elevenlabs.ts';
 import { createJobFileList } from './job-file-list.ts';
 import { loadEditorHtml, loadPageFiles } from './page-files.ts';
 import type { PageFile } from './page-files.ts';
-import { sentencesForPage } from './page-sentences.ts';
+import { notesForPage, sentencesForPage } from './page-sentences.ts';
 import { checkNarration, refusal, saveNarration } from './plan-actions.ts';
 import { readPlayerVideo } from './player-view.ts';
 import { findChangeProblem, findHostProblem, readJsonBody } from './request-guard.ts';
-import type { Refusal, ViewReply, VoiceRunView } from './script-types.ts';
+import type { DownloadReply, DownloadView, Refusal, ViewReply, VoiceRunView } from './script-types.ts';
 import { readScriptView } from './script-view.ts';
 import type { VoiceSetup } from './script-view.ts';
 import { prepareFreeVoice, preparePaidVoice, previewPaidVoice } from './voice-actions.ts';
 import type { ReadyRun, VoiceContext } from './voice-actions.ts';
 import { waitForTraces } from './voice-traces.ts';
+import { createVideoExport } from './video-export.ts';
+import type { VideoExportOptions } from './video-export.ts';
+import { readDownloadView, sendDownload } from './video-file.ts';
 
 export interface FolderEditorOptions {
   folder: string;
@@ -43,6 +46,8 @@ export interface FolderEditorOptions {
   tracesLimitMs?: number;
   // The programs a test replaces.
   tools?: VoiceTools;
+  // For the video file: a test also takes a smaller size, which is quicker.
+  video?: Pick<VideoExportOptions, 'tools' | 'size'>;
   // Whether this computer has the `say` program of macOS.
   hasSay: boolean;
   // Saves the changed words. Left out, they go into the folder's plan.json.
@@ -78,8 +83,8 @@ export type FolderEditorStart = { status: 'ready'; editor: FolderEditor } | { st
 export interface ScriptServer {
   address: string;
   // Ends the editor because of this signal: it answers no new request, tells a paid run to send
-  // nothing more, and waits for work that has begun. Gives the exit code of the voice run that was
-  // still going, or 0.
+  // nothing more, stops a video that is being made, and waits for work that has begun. Gives the
+  // exit code of the command that was still going, or 0.
   close(signal: InterruptSignal): Promise<number>;
 }
 
@@ -133,11 +138,13 @@ function sendReply(response: ServerResponse, reply: { ok: true } | Refusal): voi
 
 const BUSY = refusal('busy', ['The editor is still working on something else. Wait for it to end, then try again. Nothing was done.']);
 
+const STOP_VIDEO = '/api/download/stop';
+
 function isRefusal(done: SavedWords | Refusal): done is Refusal {
   return done.ok === false;
 }
 
-function reportCrash(terminal: CliIo, error: unknown): void {
+export function reportCrash(terminal: CliIo, error: unknown): void {
   const detail = error instanceof Error ? (error.stack ?? error.message) : String(error);
   terminal.stderr.write(`${detail.split('\n').map(printableSentence).join('\n')}\n`);
 }
@@ -181,7 +188,7 @@ export async function openFolderEditor(options: FolderEditorOptions): Promise<Fo
   // that arrive together only one gets to work: a double click cannot send twice.
   let currentWork: Promise<unknown> | null = null;
   let latestVoiceRun: VoiceRunView = { state: 'none' };
-  // Of the voice run that is going on, for close().
+  // Of the voice run or the video that is being made, for close().
   let runningExitCode: Promise<number> | null = null;
 
   async function alone<Result>(work: () => Promise<Result>): Promise<Result | Refusal> {
@@ -206,7 +213,7 @@ export async function openFolderEditor(options: FolderEditorOptions): Promise<Fo
       return refusal('refused', read.problems);
     }
     forPage = sentencesForPage(read.view.scenes.map((scene) => scene.id));
-    return { ok: true, view: read.view, notes: notes.map(forPage) };
+    return { ok: true, view: read.view, notes: notesForPage(notes).map(forPage) };
   }
 
   async function changePlan(change: () => Promise<SavedWords | Refusal>): Promise<ViewReply> {
@@ -217,6 +224,35 @@ export async function openFolderEditor(options: FolderEditorOptions): Promise<Fo
     const { notes, ...extra } = done;
     const reply = await currentView(notes);
     return reply.ok ? { ...extra, ...reply } : reply;
+  }
+
+  const videoExport = createVideoExport({
+    ...options.video,
+    folder,
+    terminal: options.terminal,
+    onInterrupt,
+    forPage: (line) => forPage(line),
+    reportCrash: (error) => reportCrash(options.terminal, error),
+  });
+
+  // Holds the place of the one piece of work until this command has ended.
+  function holdWork(finished: Promise<number>): void {
+    runningExitCode = finished;
+    currentWork = finished;
+    void finished.then(() => {
+      runningExitCode = null;
+      currentWork = null;
+    });
+  }
+
+  // As startVoiceRun: the page asks for /api/download/run until it has ended.
+  async function startVideo(body: unknown): Promise<{ ok: true } | Refusal> {
+    const prepared = await videoExport.prepare(body);
+    if ('ok' in prepared) {
+      return prepared;
+    }
+    holdWork(prepared.run());
+    return { ok: true };
   }
 
   // Starts the run and answers at once: it can last minutes, and a browser gives up on a request
@@ -238,12 +274,7 @@ export async function openFolderEditor(options: FolderEditorOptions): Promise<Fo
         return 1;
       },
     );
-    runningExitCode = finished;
-    currentWork = finished;
-    void finished.then(() => {
-      runningExitCode = null;
-      currentWork = null;
-    });
+    holdWork(finished);
     return { ok: true };
   }
 
@@ -254,7 +285,12 @@ export async function openFolderEditor(options: FolderEditorOptions): Promise<Fo
     ['/api/voice/preview', (body: unknown) => previewPaidVoice(voiceContext, body)],
     ['/api/voice/send', (body: unknown) => startVoiceRun(() => preparePaidVoice(voiceContext, body))],
     ['/api/voice/free', (body: unknown) => startVoiceRun(() => prepareFreeVoice(voiceContext, body, voiceSetup.freeDrivers))],
+    ['/api/download/prepare', startVideo],
   ]);
+
+  function withPageSentences({ next, ...download }: DownloadView): DownloadView {
+    return { ...download, next: next.state === 'ready' ? next : { ...next, problems: next.problems.map(forPage) } };
+  }
 
   async function answerRead(request: IncomingMessage, response: ServerResponse, path: string): Promise<void> {
     if (path === '/') {
@@ -266,7 +302,13 @@ export async function openFolderEditor(options: FolderEditorOptions): Promise<Fo
       sendReply(response, 'video' in read ? { ok: true, ...read } : refusal('refused', read.problems.map(forPage)));
     } else if (path === '/api/voice/run') {
       sendJson(response, 200, latestVoiceRun);
-    } else if (!(await jobFiles.send(request, response, path))) {
+    } else if (path === '/api/download') {
+      const download = await readDownloadView(folder, options.prefix);
+      const reply: DownloadReply = { ok: true, download: withPageSentences(download) };
+      sendReply(response, reply);
+    } else if (path === '/api/download/run') {
+      sendJson(response, 200, videoExport.latestRun());
+    } else if (!(await sendDownload(response, folder, path)) && !(await jobFiles.send(request, response, path))) {
       sendRefusal(response, 404, 'There is nothing at this address.');
     }
   }
@@ -277,12 +319,16 @@ export async function openFolderEditor(options: FolderEditorOptions): Promise<Fo
       return sendRefusal(response, problem.status, problem.message);
     }
     const change = changes.get(path);
-    if (change === undefined) {
+    if (change === undefined && path !== STOP_VIDEO) {
       return sendRefusal(response, 404, 'There is nothing at this address.');
     }
     const body = await readJsonBody(request);
     if ('status' in body) {
       return sendRefusal(response, body.status, body.message);
+    }
+    // Not `alone`: what it stops is the work that is going on.
+    if (change === undefined) {
+      return sendReply(response, videoExport.stop() ? { ok: true } : refusal('refused', ['No video is being made, so there is nothing to stop.']));
     }
     sendReply(response, await alone(() => change(body.value)));
   }
@@ -309,9 +355,9 @@ export async function openFolderEditor(options: FolderEditorOptions): Promise<Fo
     let exitCode = 0;
     // Again after the first: a request that was accepted may just have started a voice run.
     while (currentWork !== null) {
-      const voiceRun = runningExitCode;
+      const commandRun = runningExitCode;
       await (currentWork as Promise<unknown>).catch(() => undefined);
-      exitCode = (await voiceRun) ?? exitCode;
+      exitCode = (await commandRun) ?? exitCode;
       // Lets the work's own `finally` take it off.
       await new Promise((resolve) => setImmediate(resolve));
     }

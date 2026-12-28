@@ -19,7 +19,7 @@ import type { ScriptServer } from '../../script-editor/server.ts';
 import { connectEditor, NO_NETWORK, saveBody } from '../../script-editor/testing/editor-client.ts';
 import type { EditorClient } from '../../script-editor/testing/editor-client.ts';
 import { createFolderProjects } from './folder-projects.ts';
-import { loadListPageFiles } from './list-page-files.ts';
+import { loadListPageFiles, loadNewVideoPage } from './list-page-files.ts';
 import type { ProjectListReply } from './list-types.ts';
 import type { ProjectStore } from './project-store.ts';
 import { startWebApp } from './web-app.ts';
@@ -55,7 +55,7 @@ async function openApp(t: TestContext, names: string[], voice: Partial<VoiceEnvi
   const stream = { write: (text: string) => (printed += text) };
   const started = await startWebApp({
     store: await createFolderProjects(root),
-    firstVideo: { sentence: 'No video yet.', commands: ['make one'] },
+    runCommand: runCli,
     port: 0,
     voice: { elevenLabsApiKey: undefined, fetch: NO_NETWORK, ...voice },
     tracking,
@@ -77,12 +77,11 @@ async function openApp(t: TestContext, names: string[], voice: Partial<VoiceEnvi
 
 // ── The list ─────────────────────────────────────────────────────────────────
 
-test('the list has every video and says how to make the first one', async (t) => {
+test('the list has every video', async (t) => {
   const app = await openApp(t, ['one']);
   const reply = await app.list();
   assert.ok(reply.ok);
   assert.deepEqual(reply.projects.map(({ title, sceneCount }) => [title, sceneCount]), [['one', 3]]);
-  assert.deepEqual(reply.firstVideo.commands, ['make one']);
   assert.ok(!JSON.stringify(reply).includes(scratch));
 
   await rm(app.root, { recursive: true });
@@ -91,19 +90,20 @@ test('the list has every video and says how to make the first one', async (t) =>
   assert.match(await refused.text(), /Cannot read the videos folder/);
 });
 
-test('every script of the list page finds what it imports, and the page runs nothing inline', async () => {
+test('every script of the two pages finds what it imports, and the pages run nothing inline', async () => {
   const files = new Map([...(await loadPageFiles()), ...(await loadListPageFiles())]);
-  const pending = ['/app/main.ts'];
+  const pending = ['/app/main.ts', '/app/new-video.ts'];
   for (const address of pending) {
     const source = String(files.get(address)?.content ?? assert.fail(`${address} is not served`));
     assert.doesNotMatch(source, /innerHTML|insertAdjacentHTML/);
     const imported = ts.preProcessFile(source).importedFiles.map(({ fileName }) => new URL(fileName, `http://app${address}`).pathname);
     pending.push(...imported.filter((path) => !pending.includes(path)));
   }
-  assert.equal(pending.length, 4);
-  const html = String(files.get('/')?.content);
+  assert.equal(pending.length, 12);
+  const html = `${String(files.get('/')?.content)}${String((await loadNewVideoPage('token')).content)}`;
+  assert.ok(!html.includes('{{'));
   assert.doesNotMatch(html, /<script(?![^>]*\ssrc="\/)|<style|\sstyle=|\son\w+=|(src|href)="(?!\/)/);
-  const addresses = `${html}${String(files.get('/app/app.css')?.content)}`.matchAll(/(?:src|href)="(\/[^"]+)"|url\('([^']+)'\)/g);
+  const addresses = `${html.replaceAll('href="/new"', '')}${String(files.get('/app/app.css')?.content)}`.matchAll(/(?:src|href)="(\/[^"]+)"|url\('([^']+)'\)/g);
   for (const [, inHtml, inStyle] of addresses) {
     assert.ok(files.has(inHtml ?? inStyle ?? ''), inHtml ?? inStyle);
   }
@@ -117,6 +117,7 @@ test('a video is read, saved, checked, played and heard under its own address', 
   const page = await (await app.get(`${prefix}/`)).text();
   assert.ok(page.includes(`<meta name="script-prefix" content="${prefix}">`));
   assert.ok(page.includes('<a class="button" href="/">All projects</a>'));
+  assert.ok(page.includes('<a class="button" href="/new">New video</a>'));
 
   const editor = await app.open('one');
   const view = await editor.view();
@@ -279,8 +280,9 @@ test('the store is asked for the one local person each time', async (t) => {
   const store: ProjectStore = {
     list: async (...given) => (asked.push(['list', ...given]), []),
     open: async (...given) => (asked.push(['open', ...given]), { folder: markerJob }),
+    create: async () => assert.fail('nothing is made here'),
   };
-  const started = await startWebApp({ store, firstVideo: { sentence: '', commands: [] }, port: 0, voice: { elevenLabsApiKey: undefined, fetch: NO_NETWORK }, terminal: quiet, hasSay: false });
+  const started = await startWebApp({ store, runCommand: runCli, port: 0, voice: { elevenLabsApiKey: undefined, fetch: NO_NETWORK }, terminal: quiet, hasSay: false });
   assert.ok(started.status === 'listening');
   t.after(() => started.server.close('SIGTERM'));
   await fetch(new URL('/api/projects', started.server.address));
