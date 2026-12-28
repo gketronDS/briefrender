@@ -10,6 +10,7 @@
   <link rel="icon" href="/page/icon.svg">
   <link rel="stylesheet" href="/page/page.css">
   <link rel="stylesheet" href="/page/layout.css">
+  <link rel="stylesheet" href="/page/download.css">
   <link rel="stylesheet" href="/page/player/player.css">
   <link rel="stylesheet" href="/page/recording/recording.css">
   <script type="module" src="/page/main.ts"></script>
@@ -20,6 +21,7 @@
     <p class="brand">briefrender</p>
     <h1 id="folder-name">Script editor</h1>
     <p id="status" role="status" tabindex="-1">Loading…</p>
+    <button id="open-download" type="button" aria-controls="inspector" disabled>Download</button>
     <button id="check" type="button" disabled>Check</button>
     <button id="save" type="button" class="primary" disabled>Save</button>
   </header>
@@ -72,7 +74,7 @@
       <h2 id="inspector-title" tabindex="-1"></h2>
       <button id="inspector-close" type="button" aria-label="Close">×</button>
     </div>
-    <div id="scenes" class="not-for-voice"></div>
+    <div id="scenes" class="for-one-scene"></div>
     <section id="face" class="for-narration" aria-labelledby="face-heading" hidden></section>
     <div class="for-narration">
       <button id="go-to-voice" type="button" disabled>Make voice</button>
@@ -134,6 +136,35 @@
       <div id="voice-run" aria-live="polite" hidden>
         <h3 id="voice-run-heading"></h3>
         <ul id="voice-run-lines"></ul>
+      </div>
+    </section>
+    <section id="download" class="for-download" aria-labelledby="inspector-title">
+      <div id="download-file" hidden>
+        <p id="download-outdated" class="warning"></p>
+        <h3 id="download-summary" tabindex="-1"></h3>
+        <p id="download-details"></p>
+        <a id="download-link" class="button" download>Download MP4</a>
+        <a id="download-captions" download>Download the captions as a file (SRT)</a>
+        <ul id="download-notes" class="quiet"></ul>
+      </div>
+      <div id="download-problem" class="messages" role="alert" hidden>
+        <h3>This did not work</h3>
+        <ul id="download-problem-lines"></ul>
+        <button id="download-load-plan" type="button">Load the current plan and keep my text</button>
+      </div>
+      <div id="download-next" hidden>
+        <p id="download-contents"></p>
+        <ul id="download-reasons"></ul>
+        <p id="download-unsaved" class="warning"></p>
+        <button id="prepare-download" type="button" disabled></button>
+        <p id="download-replaces" class="quiet">Preparing it again takes the file above away first. Download it before that if you want to keep it.</p>
+        <p class="quiet">The video is made on this computer and costs nothing.</p>
+      </div>
+      <div id="download-run" hidden>
+        <h3 id="download-run-heading" tabindex="-1">Preparing your video…</h3>
+        <p id="download-run-time"></p>
+        <p>You can go on reading, playing and typing. You can also close this page: the video is made all the same. “Save”, “Check”, the voice and new recordings have to wait.</p>
+        <button id="stop-download" type="button">Stop</button>
       </div>
     </section>
   </aside>

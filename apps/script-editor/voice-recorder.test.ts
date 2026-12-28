@@ -80,3 +80,9 @@ test('only devices that the browser names by an id can be chosen', async (t) => 
   t.after(() => Reflect.deleteProperty(navigator, 'mediaDevices'));
   assert.deepEqual(await listDevices(), { microphones: [{ id: 'mic-1', name: 'Desk' }], cameras: [{ id: 'cam-1', name: 'Camera 1' }] });
 });
+
+test('after the person has closed the recorder no other microphone is asked for', async () => {
+  const { ask, insisted } = makeBrowser([]);
+  await assert.rejects(askForDevices({ ...CHOSEN, withCamera: false }, ask, () => false), { name: 'OverconstrainedError' });
+  assert.deepEqual(insisted, [['mic-2', null]]);
+});

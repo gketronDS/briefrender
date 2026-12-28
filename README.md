@@ -72,7 +72,7 @@ This turns a PowerPoint deck (`.pptx`) into a `deck.json` file that lists its sl
 You need Node 22.18+ (run `npm ci` once). For the slide pictures you also need LibreOffice (the `soffice` program) and poppler (the `pdftoppm` program; the package is `poppler-utils` on Debian and Ubuntu, `poppler` on Homebrew). Without them the deck is still read, only the slide pictures are missing. This step was tested with LibreOffice 24.2 and pdftoppm 24.02. Temporary files go to the folder that `TMPDIR` names, so `/tmp` may be read-only; LibreOffice still needs `/tmp` or `/var/tmp` to be writable for a socket it makes at start. Fonts installed for one user are used too (on Linux: `~/.fonts`, `~/.local/share/fonts` and the settings in `~/.config/fontconfig`; a folder that those settings name with `~` is not found, because `~` is then the home folder made for the run).
 
 ```
-npm run cli -- decompose path/to/deck.pptx --out path/to/output-folder [--skip-slide-images]
+npm run cli -- decompose path/to/deck.pptx --out path/to/output-folder [--skip-slide-images] [--isolated]
 ```
 
 The output folder holds `deck.json` and an `assets/` folder with the pictures taken out of the deck and one 1920-pixel-wide PNG per slide. Files are named by their content, so slides that look exactly alike share one picture file. A deck that cannot be read leaves no output folder behind (a folder that already existed keeps what it held, including an earlier `deck.json`). Running again into the same folder overwrites `deck.json`, writes this deck's pictures again (so a picture that was changed or emptied is repaired) and keeps the other pictures from earlier runs. Pictures are never written through an `assets` link that leads out of the output folder; the command exits 1 instead.
@@ -96,9 +96,11 @@ Skipped 1 shape:
 
 The other shapes keep their ids (`el_<slide>_<shape number>`) and their order. These problems still refuse the whole deck, with exit code 1: a file that is not a zip or is damaged, a deck or part that is too large (including a chart, or the deck's charts together, with more than 1,048,576 data points), a presentation, slide or notes part that cannot be parsed, a slide with no shape list, a presentation with no readable slides, and unreadable speaker notes. A chart part, or the slide layout or master that a placeholder takes its position from, that cannot be parsed or is missing does not refuse the deck: the shapes that need it are skipped, one record each.
 
-### Only use it on decks you trust, for now
+### For a deck you do not trust, use `--isolated`
 
-Nothing named inside the deck reaches a command line, but LibreOffice opens the deck as it is. A deck's own content, such as a picture linked to a file instead of embedded, can make LibreOffice read local files from this machine into the slide pictures, and possibly reach the network. LibreOffice is started with links to outside content blocked and macros turned off, which narrows this but does not remove it. LibreOffice and pdftoppm are started with only `PATH`, `TMPDIR` and a home folder of their own, not with the environment the command was started with, so a key in that environment is not handed to them. It is still not out of reach: they run as the same user, and on Linux such a program can normally read the environment of the command that started it from `/proc`. Do not have a key set when you run `decompose` on a deck you do not trust. Text from the deck that the command prints (skip reasons, refusal messages) has its control characters shown as `\uXXXX`, so a deck cannot colour the terminal or add lines of its own. A run of spaces in a skip reason is printed as one space, so that padding cannot push the rest onto a new line of the terminal. This step is not a sandbox; putting one around LibreOffice belongs to a later step.
+With `--isolated` the deck is opened only inside a throwaway Docker container with no network, no keys and none of your files. It needs Docker and the app image; see [docs/untrusted-files.md](docs/untrusted-files.md). Without it, only use decks you trust, for the reasons below.
+
+Nothing named inside the deck reaches a command line, but LibreOffice opens the deck as it is. A deck's own content, such as a picture linked to a file instead of embedded, can make LibreOffice read local files from this machine into the slide pictures, and possibly reach the network. LibreOffice is started with links to outside content blocked and macros turned off, which narrows this but does not remove it. LibreOffice and pdftoppm are started with only `PATH`, `TMPDIR` and a home folder of their own, not with the environment the command was started with, so a key in that environment is not handed to them. It is still not out of reach: they run as the same user, and on Linux such a program can normally read the environment of the command that started it from `/proc`. Do not have a key set when you run `decompose` on a deck you do not trust. Text from the deck that the command prints (skip reasons, refusal messages) has its control characters shown as `\uXXXX`, so a deck cannot colour the terminal or add lines of its own. A run of spaces in a skip reason is printed as one space, so that padding cannot push the rest onto a new line of the terminal. Without `--isolated` this step is not a sandbox.
 
 ### Checks
 
@@ -230,6 +232,14 @@ npm run cli -- edit <folder> --ops <file.json> [--reassemble]
 
 `inspect` lists the slides, elements, evidence and scenes in a job folder, and writes nothing. `edit` applies a list of changes to `plan.json`, all of them or none. With `--reassemble` it also works out the changed scenes' length and camera moves again. Neither calls a model. See [Edit a plan](docs/editing-a-plan.md).
 
+## Update one changed fact (optional)
+
+```
+npm run cli -- update <folder> --brief <brief.json> [--words <file.json>] [--apply <digest>]
+```
+
+When a fact in the brief changes, this updates only the slides and scenes the change reaches. It first shows the old and new words and a digest, and writes nothing; with `--apply` and that digest it makes exactly that update. Other scenes, your own edits and their audio stay. It calls no model. It works for videos made from a brief. See [Update one changed fact](docs/updating-a-fact.md).
+
 ## Edit the script in a browser (optional)
 
 ```
@@ -244,7 +254,7 @@ This prints the address of a page on your own computer. The page shows each scen
 npm run cli -- app [<videos folder>] [--port <n>]
 ```
 
-This prints the address of a page on your own computer, by default `http://127.0.0.1:4181/`. It lists the videos in the folder, by default `briefrender-videos` in your home folder, and opens each one in the script editor. See [the web app](docs/web-app.md).
+This prints the address of a page on your own computer, by default `http://127.0.0.1:4181/`. It lists the videos in the folder, by default `briefrender-videos` in your home folder, opens each one in the script editor, and makes new ones from a PowerPoint or a brief. See [the web app](docs/web-app.md).
 
 ## Try new versions on your Mac (optional)
 

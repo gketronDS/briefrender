@@ -5,11 +5,10 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { printableSentence } from '../../../packages/contracts/src/printable-text.ts';
+import { TRACING_ENVIRONMENT_VARIABLES } from '../../orchestrator/director/director-graph.ts';
 import { createFolderProjects } from '../../web/server/folder-projects.ts';
-import type { FirstVideoAdvice } from '../../web/server/list-types.ts';
 import { ProjectStoreProblem } from '../../web/server/project-store.ts';
 import type { ProjectStore } from '../../web/server/project-store.ts';
-import { shellWord } from '../../web/server/shell-word.ts';
 import { LOCAL_PRINCIPAL, startWebApp } from '../../web/server/web-app.ts';
 import type { CliIo } from './cli.ts';
 import type { PlanEnvironment } from './plan-command.ts';
@@ -24,7 +23,6 @@ const EXIT_USAGE = 2;
 // Next to the script editor's 4180, so that both can run.
 const DEFAULT_PORT = 4181;
 const DEFAULT_FOLDER_NAME = 'briefrender-videos';
-const SAMPLE_BRIEF = 'apps/media-executor/src/brief-deck/samples/week-of-pull-requests.brief.json';
 
 interface AppArguments {
   videosFolder: string;
@@ -50,11 +48,18 @@ export function parseAppArguments(argv: string[]): AppArguments | null {
   return { videosFolder: resolve(videosFolder), isNamed: parsed.positionals.length === 1, port };
 }
 
-export function firstVideoAdvice(videosFolder: string): FirstVideoAdvice {
-  const folder = shellWord(join(videosFolder, 'first-video'));
+// cli.ts hands in its runCli, because it imports this file.
+export type RunCli = (argv: string[], io: CliIo, environment: PlanEnvironment) => Promise<number>;
+
+// What a command gets that makes a new video: no network and no key. LangSmith's variables are the
+// exception: a library reads them from this process whatever is passed here, and would send the
+// deck's text. With them `plan` sees that they are set, and refuses.
+export function environmentForNewVideos(env: PlanEnvironment['env']): PlanEnvironment {
   return {
-    sentence: `There is no video in ${printableSentence(videosFolder)} yet. These two commands make a free one from a sample brief; run them in the folder of briefrender, then reload this page.`,
-    commands: [`npm run cli -- brief ${SAMPLE_BRIEF} --out ${folder}`, `npm run cli -- plan ${folder} --stand-in`],
+    env: Object.fromEntries(TRACING_ENVIRONMENT_VARIABLES.map((name) => [name, env[name]])),
+    fetch: async () => {
+      throw new Error('A new video is made without the network.');
+    },
   };
 }
 
@@ -76,7 +81,7 @@ async function openVideosFolder({ videosFolder, isNamed }: AppArguments): Promis
   }
 }
 
-export async function runAppCommand(argv: string[], io: CliIo, environment: PlanEnvironment): Promise<number> {
+export async function runAppCommand(argv: string[], io: CliIo, environment: PlanEnvironment, runCli: RunCli): Promise<number> {
   const args = parseAppArguments(argv);
   if (args === null) {
     io.stderr.write(`${APP_USAGE_LINE}\n`);
@@ -87,9 +92,10 @@ export async function runAppCommand(argv: string[], io: CliIo, environment: Plan
     io.stderr.write(`${store.problem}\n`);
     return EXIT_FAILED;
   }
+  const newVideoEnvironment = environmentForNewVideos(environment.env);
   const started = await startWebApp({
     store,
-    firstVideo: firstVideoAdvice(args.videosFolder),
+    runCommand: (commandArguments, commandIo) => runCli(commandArguments, commandIo, newVideoEnvironment),
     port: args.port,
     // As for the script command: the voice's key and nothing else of the environment.
     voice: { elevenLabsApiKey: environment.env.ELEVENLABS_API_KEY, fetch: environment.fetch },

@@ -135,7 +135,7 @@ export function statusSentence(state: FlowState, phase: Phase, whyNot: string | 
 export function saveProblem(refusal: Refusal): Problem {
   switch (refusal.reason) {
     case 'busy':
-      return { lines: ['The editor is busy with something else, such as making a voice. The recording waits here. When that has ended, press “Try again”.'], remedy: 'try_again' };
+      return { lines: ['The editor is busy with something else, such as making a voice or the video file. The recording waits here. When that has ended, press “Try again”.'], remedy: 'try_again' };
     case 'conflict':
       return { lines: ['plan.json has changed since this page read it. Load the current plan first; the text you have typed stays on the page.'], remedy: 'load_plan' };
     case 'refused':
@@ -148,7 +148,7 @@ export function saveProblem(refusal: Refusal): Problem {
 export function useProblem(refusal: Refusal): Problem {
   switch (refusal.reason) {
     case 'busy':
-      return { lines: ['The editor is busy with something else, such as making a voice. When that has ended, press “Use this take”.'], remedy: 'try_again' };
+      return { lines: ['The editor is busy with something else, such as making a voice or the video file. When that has ended, press “Use this take”.'], remedy: 'try_again' };
     case 'conflict':
       return { lines: ['plan.json has changed since this page read it. To load the current plan and use the take, press “Use this take”; the text you have typed stays on the page.'], remedy: 'load_plan' };
     case 'no_answer':

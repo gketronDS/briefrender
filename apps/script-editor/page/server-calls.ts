@@ -1,6 +1,6 @@
 // Every request the page makes. A request never throws: whatever goes wrong comes back as a
 // refusal with sentences to show.
-import type { CheckRequest, FreeVoiceRequest, PlayerReply, PresenterRequest, Refusal, SaveRequest, ScriptView, StartReply, TakeChoiceRequest, TakeClearRequest, TakeSavedReply, ViewReply, VoicePreviewReply, VoicePreviewRequest, VoiceRunView, VoiceSendRequest } from '../script-types.ts';
+import type { CheckRequest, DownloadReply, FreeVoiceRequest, PlayerReply, PrepareVideoRequest, PresenterRequest, Refusal, SaveRequest, ScriptView, StartReply, TakeChoiceRequest, TakeClearRequest, TakeSavedReply, VideoRunView, ViewReply, VoicePreviewReply, VoicePreviewRequest, VoiceRunView, VoiceSendRequest } from '../script-types.ts';
 
 // What the server wrote into the page.
 function pageSetting(name: string): string {
@@ -89,11 +89,15 @@ export const readScriptSoon = () => readScript(AbortSignal.timeout(LONGEST_READ_
 export const isOfThisPage = (view: ScriptView) => view.jobId === pageJobId;
 export const readPlayer = () => ask<PlayerReply>('/api/player', {});
 export const readVoiceRun = () => ask<VoiceRunView>('/api/voice/run', {});
+export const readDownload = () => ask<DownloadReply>('/api/download', {});
+export const readVideoRun = () => ask<VideoRunView>('/api/download/run', {});
 export const saveScenes = (save: SaveRequest) => change<ViewReply>('/api/save', save);
 export const checkScenes = (check: CheckRequest) => change<ViewReply>('/api/check', check);
 export const previewVoice = (preview: VoicePreviewRequest) => change<VoicePreviewReply>('/api/voice/preview', preview);
 export const sendVoice = (send: VoiceSendRequest) => change<StartReply>('/api/voice/send', send);
 export const makeFreeVoice = (request: FreeVoiceRequest) => change<StartReply>('/api/voice/free', request);
+export const prepareVideo = (request: PrepareVideoRequest) => change<StartReply>('/api/download/prepare', request);
+export const stopVideo = () => change<StartReply>('/api/download/stop', {});
 export const useTake = (choice: TakeChoiceRequest) =>
   askAlsoAfterRestart<Exclude<ViewReply, Refusal>>(() => change('/api/take/use', choice, AbortSignal.timeout(LONGEST_USE_MS)));
 export const clearTake = (clear: TakeClearRequest) => change<ViewReply>('/api/take/clear', clear);

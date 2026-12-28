@@ -177,6 +177,36 @@ export interface PlayerVideo {
   voiceProblems: string[];
 }
 
+// The finished video in the folder.
+export interface VideoFileView {
+  url: string;
+  // Null when the video has no captions.
+  captionsUrl: string | null;
+  height: number;
+  seconds: number;
+  bytes: number;
+  // In the picture, for everyone who watches.
+  hasCaptions: boolean;
+  hasSound: boolean;
+  // False when the words, the slides or the audio changed since it was made.
+  isCurrent: boolean;
+}
+
+// What would be made now.
+export type NextVideo =
+  | { state: 'ready'; hasSound: boolean }
+  // Some of the audio is missing or does not fit; `problems` says which.
+  | { state: 'only_without_sound'; problems: string[] }
+  | { state: 'refused'; problems: string[] };
+
+export interface DownloadView {
+  // Of the plan that this answer is about, which may no longer be the one on the page. Null when
+  // plan.json cannot be read; `next` then says why.
+  fingerprint: string | null;
+  file: VideoFileView | null;
+  next: NextVideo;
+}
+
 // ── Requests ─────────────────────────────────────────────────────────────────
 
 export interface SaveRequest {
@@ -203,6 +233,12 @@ export interface VoiceSendRequest extends VoicePreviewRequest {
 export interface FreeVoiceRequest {
   base_fingerprint: string;
   driver: 'say' | 'silence';
+}
+
+export interface PrepareVideoRequest {
+  base_fingerprint: string;
+  // The person was told that the video will have no sound, although there is some audio.
+  without_sound: boolean;
 }
 
 // A recording itself is sent as it is, to /api/take, with the scene, the plan and
@@ -253,3 +289,12 @@ export type StartReply = { ok: true } | Refusal;
 
 // The latest voice run of this server. A run can last minutes, so the page asks again and again.
 export type VoiceRunView = { state: 'none' } | { state: 'running' } | { state: 'finished'; succeeded: boolean; lines: string[] };
+
+export type DownloadReply = { ok: true; download: DownloadView } | Refusal;
+
+// The latest video that this server was asked to make.
+export type VideoRunView =
+  | { state: 'none' }
+  | { state: 'running'; seconds: number }
+  // `lines`: why it failed; for a finished video, what to know about it.
+  | { state: 'finished'; result: 'done' | 'stopped' | 'failed'; lines: string[] };

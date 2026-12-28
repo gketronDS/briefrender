@@ -12,10 +12,10 @@ import { DRAWING_FONT_FOLDER } from '../../packages/render/src/slide/drawing-fon
 import { measuredFaces } from '../../packages/render/src/slide/text-fit.ts';
 
 const PAGE_FOLDER = fileURLToPath(new URL('./page/', import.meta.url));
-const PAGE_SCRIPTS = ['inspector.ts', 'leftover-text.ts', 'main.ts', 'make-element.ts', 'plan-changes.ts', 'press-guard.ts', 'scene-block.ts', 'scene-captions.ts', 'scene-list.ts', 'scene-selection.ts', 'scene-strip.ts', 'scene-times.ts', 'server-calls.ts', 'slide-picture.ts', 'voice-panel.ts', 'workbench.ts'];
+const PAGE_SCRIPTS = ['download-panel.ts', 'download-words.ts', 'inspector.ts', 'leftover-text.ts', 'main.ts', 'make-element.ts', 'plan-changes.ts', 'press-guard.ts', 'scene-block.ts', 'scene-captions.ts', 'scene-list.ts', 'scene-selection.ts', 'scene-strip.ts', 'scene-times.ts', 'server-calls.ts', 'slide-picture.ts', 'voice-panel.ts', 'workbench.ts'];
 // The teleprompter and its recorder, in a folder of their own.
 const RECORDING_SCRIPTS = ['face-look.ts', 'face-preview.ts', 'face-sentences.ts', 'face-setting.ts', 'moving-words.ts', 'reading-lines.ts', 'reading-options.ts', 'reading-pace.ts', 'record-takes.ts', 'recorder-panel.ts', 'recording-formats.ts', 'remembered-devices.ts', 'take-clock.ts', 'take-flow.ts', 'take-list.ts', 'take-player.ts', 'take-result.ts', 'take-saver.ts', 'take-sentences.ts', 'teleprompter-controls.ts', 'teleprompter-keys.ts', 'teleprompter-notice.ts', 'teleprompter-settings.ts', 'teleprompter.ts', 'voice-recorder.ts'].map((name) => `recording/${name}`);
-const PAGE_STYLES = ['page.css', 'layout.css', 'player/player.css', 'recording/recording.css'];
+const PAGE_STYLES = ['page.css', 'layout.css', 'download.css', 'player/player.css', 'recording/recording.css'];
 const PLAYER_SCRIPTS = ['face-follower.ts', 'face-video.ts', 'frame-painter.ts', 'newest-answer.ts', 'playback.ts', 'player-clock.ts', 'player-elements.ts', 'player.ts', 'scene-media.ts', 'scene-window.ts', 'slide-canvas.ts', 'sound-start.ts', 'web-sound.ts'];
 // The code that decides what a frame of the video shows. The browser runs it too, under its path in
 // this repository, so that a page file imports it by the same relative path here and there. None of
@@ -33,6 +33,7 @@ const PREFIX_PLACE = '{{prefix}}';
 const ALL_VIDEOS_PLACE = '{{all-videos}}';
 const BACK_PLACE = '{{back}}';
 const ALL_VIDEOS_LINK = '<a class="button" href="/">All projects</a>';
+const NEW_VIDEO_LINK = '<a class="button" href="/new">New video</a>';
 // The same link for a narrow window, which has no side panel.
 const BACK_LINK = '<a class="button back" href="/" aria-label="All projects">‹</a>';
 // The web app keeps this font. It has the same address there, so there is one copy of it.
@@ -77,7 +78,7 @@ export async function loadEditorHtml(token: string, prefix: string): Promise<Pag
     .replace(TOKEN_PLACE, token)
     .replace(PREFIX_PLACE, prefix)
     .replace(BACK_PLACE, prefix === '' ? '' : BACK_LINK)
-    .replace(ALL_VIDEOS_PLACE, prefix === '' ? '' : ALL_VIDEOS_LINK);
+    .replace(ALL_VIDEOS_PLACE, prefix === '' ? '' : `${ALL_VIDEOS_LINK}\n    ${NEW_VIDEO_LINK}`);
   return { contentType: 'text/html; charset=utf-8', content };
 }
 
