@@ -99,7 +99,7 @@ function showStory(story: StoryView, video: string): void {
   findElement('approval-hint', HTMLElement).textContent = `${pointCount(story.points.length)}. Free, and nothing is sent.`;
   findElement('after-approval', HTMLElement).textContent = isMade
     ? 'You can still change the story. That takes your approval back, and the video stays as it is until you approve again.'
-    : 'When you approve, new slides are made from these points, and the narration is copied from them, cut short where a point is long. The slides of your source are not used.';
+    : 'When you approve, new slides are made from these points, and the narration is copied from them, cut short where a point is long. The look of your source is not used.';
 }
 
 function show(): void {
