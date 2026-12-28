@@ -7,7 +7,7 @@ import type { TrackingChoice } from '../../gateway/langfuse-setup.ts';
 import { readReviews, withReviews } from '../person-review.ts';
 import { readRunRecord } from '../record-files.ts';
 import type { Attempt, RunRecord } from '../run-record.ts';
-import { hasTrace, runResults } from './run-results.ts';
+import { attemptName, hasTrace, runResults, sharedTraceProblem } from './run-results.ts';
 import type { RunResults } from './run-results.ts';
 
 export const LANGFUSE_USAGE = 'Usage: npm run experiment -- langfuse <run folder>';
@@ -77,6 +77,10 @@ async function readResults(folder: string): Promise<RunResults | { message: stri
     return reading;
   }
   const { record, sha256 } = reading;
+  const traceProblem = sharedTraceProblem(record);
+  if (traceProblem !== null) {
+    return { message: traceProblem };
+  }
   const reviewReading = await readReviews(folder, record, sha256);
   if (reviewReading.status === 'refused') {
     return reviewReading;
@@ -103,7 +107,7 @@ function counted(count: number, one: string, many: string): string {
 }
 
 function named(attempts: Attempt[]): string {
-  const names = attempts.slice(0, MOST_NAMED).map(({ case_id, attempt }) => `${case_id} attempt ${attempt}`);
+  const names = attempts.slice(0, MOST_NAMED).map(attemptName);
   const more = attempts.length - names.length;
   return `${names.join(', ')}${more === 0 ? '' : ` and ${more} more`}`;
 }

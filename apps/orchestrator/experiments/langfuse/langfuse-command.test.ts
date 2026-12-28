@@ -200,6 +200,15 @@ test('every score says whether a person approved what the case expects', async (
   assert.deepEqual([...seen].sort(), ['case-1 false', 'case-2 true']);
 });
 
+test('two attempts that name one trace are refused, and nothing is sent', async (t) => {
+  const server = await startServer(t);
+  const folder = await savedRun(t, smallRun((run) => (run.attempts[2]!.trace_id = run.attempts[0]!.trace_id)));
+  const { exitCode, stdout, stderr } = await sendTo(server, folder);
+  assert.deepEqual([exitCode, stdout], [1, '']);
+  assert.equal(stderr, 'case-1 attempt 1 and case-2 attempt 1 name the same trace, so their scores would be mixed. Nothing was sent.\n');
+  assert.equal(server.received.length, 0);
+});
+
 test('what people think stands beside the automatic mark, each reviewer apart', async (t) => {
   const server = await startServer(t);
   const folder = await savedRun(t, smallRun());

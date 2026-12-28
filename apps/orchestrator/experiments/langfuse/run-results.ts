@@ -48,6 +48,23 @@ export function runResults(record: RunRecord, reviews: readonly PersonReview[]):
   return { record, peopleByAttempt };
 }
 
+// The sentence that names two attempts with one trace, or null. Langfuse would mix their scores.
+export function sharedTraceProblem({ attempts }: RunRecord): string | null {
+  const firstByTrace = new Map<string, Attempt>();
+  for (const attempt of attempts.filter(hasTrace)) {
+    const first = firstByTrace.get(attempt.trace_id);
+    if (first !== undefined) {
+      return `${attemptName(first)} and ${attemptName(attempt)} name the same trace, so their scores would be mixed.`;
+    }
+    firstByTrace.set(attempt.trace_id, attempt);
+  }
+  return null;
+}
+
+export function attemptName({ case_id, attempt }: Attempt): string {
+  return `${case_id} attempt ${attempt}`;
+}
+
 // The same parts always give the same id, which is what makes sending twice harmless.
 export function stableId(length: 16 | 32, ...parts: (string | number)[]): string {
   return createHash('sha256').update(JSON.stringify(['briefrender', ...parts])).digest('hex').slice(0, length);
