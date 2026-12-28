@@ -12,9 +12,7 @@ import type { DecomposeResult } from '../../media-executor/src/decompose-pptx.ts
 import { printableSentence } from '../../../packages/contracts/src/printable-text.ts';
 import { DeckReadError, OutputLinkError } from '../../media-executor/src/errors.ts';
 import { findOutsideLink, outsideLinkRefusal, writeFileAtomically } from '../../media-executor/src/job-files.ts';
-import type { SlideImagesResult } from '../../media-executor/src/slide-images.ts';
 import { APP_USAGE_LINE, runAppCommand } from './app-command.ts';
-import { sniffDeckFormat } from '../../media-executor/src/sniff.ts';
 import { BRIEF_USAGE_LINE, runBriefCommand } from './brief-command.ts';
 import { CHECK_USAGE_LINE, runCheckCommand } from './check-command.ts';
 import { COLLECT_USAGE_LINE, runCollectCommand } from './collect-command.ts';

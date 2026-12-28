@@ -58,3 +58,16 @@ test('an index of several signs is never taken for another power', () => {
   assert.equal(plainMath('e^{x^{2}} + 10^{65}'), 'e^(x²) + 10^65');
   assert.equal(plainMath('e^\\alpha\\beta'), 'e^α β');
 });
+
+test('an index keeps its brackets with a space before it, or an index or bracket in it', () => {
+  assert.equal(plainMath('z _ {1 - \\alpha / 2} x'), 'z_(1 - α / 2) x');
+  assert.equal(plainMath('\\sum _ {i=1} ^ {n} a'), '∑_(i=1)^n a');
+  assert.equal(plainMath('\\sum_{j=1}^{n_g} a'), '∑_(j=1)^(n_g) a');
+  assert.equal(plainMath('\\int_{0}^{f(x)} (y)'), '∫_0^(f(x)) (y)');
+  assert.equal(plainMath("x^{(1)} + x^{*} + x_{(a)b}"), 'x^(1) + x^* + x_((a)b)');
+});
+
+test('what is under a fraction keeps its brackets when it is a product', () => {
+  assert.equal(plainMath('\\frac{1}{2n} + \\frac{1}{2\\sigma^2}'), '1/(2n) + 1/(2σ²)');
+  assert.equal(plainMath('\\frac{2n}{3} + \\frac{a}{n_1} + \\frac{b}{f(x)}'), '2n/3 + a/n_1 + b/f(x)');
+});
