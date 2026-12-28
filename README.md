@@ -271,7 +271,7 @@ When a fact in the brief changes, this updates only the slides and scenes the ch
 npm run cli -- script <folder> [--port <n>]
 ```
 
-This prints the address of a page on your own computer. The page shows each scene with its slide, words, sources, audio and fact check. You can change the words, save, check, and remake the voice; a paid voice first shows its highest cost and is sent only after a second click. See [the script editor](docs/script-editor.md).
+This prints the address of a page on your own computer. The page shows each scene with its slide, words, sources, audio and fact check. You can change the words, save, check, practise with a teleprompter, record your own voice, and remake the voice; a paid voice first shows its highest cost and is sent only after a second click. See [the script editor](docs/script-editor.md).
 
 ## Open all your videos in a browser (optional)
 
@@ -320,7 +320,7 @@ npm run cli -- voice <folder> --driver say|files|silence [--voice <name>]
 npm run cli -- voice <folder> --driver elevenlabs --voice <voice id> [--model <id>] [--confirm-cost <digest>]
 ```
 
-This makes one audio file per scene with the `say` program of macOS, takes your own recordings (`files`), or writes silence to try the audio path. It records them in `voice.json`, and `render` then times the scenes from the audio and adds it to the video. Those three make no network call and cost nothing. `elevenlabs` makes the voice with ElevenLabs, which costs money: without `--confirm-cost` it only shows what would be sent and what it would cost, and the captions follow the words as they are spoken. See [A voice for the video](docs/voice.md).
+This makes one audio file per scene with the `say` program of macOS, takes your own recordings (`files`; the [script editor](docs/script-editor.md#record-your-voice) can make them), or writes silence to try the audio path. It records them in `voice.json`, and `render` then times the scenes from the audio and adds it to the video. Those three make no network call and cost nothing. `elevenlabs` makes the voice with ElevenLabs, which costs money: without `--confirm-cost` it only shows what would be sent and what it would cost, and the captions follow the words as they are spoken. See [A voice for the video](docs/voice.md).
 
 ## Render a video (pipeline step 3a)
 
