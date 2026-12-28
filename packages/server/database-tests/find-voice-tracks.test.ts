@@ -4,6 +4,7 @@ import { after, before, test } from 'node:test';
 import { LOCAL_PRINCIPAL } from '../src/ports.ts';
 import { createProject } from '../src/projects/create-project.ts';
 import { findVoiceTracks } from '../src/projects/find-voice-tracks.ts';
+import { keepPaidClips } from '../src/projects/keep-paid-clips.ts';
 import type { PreparedVoice } from '../src/projects/prepare-voice.ts';
 import { recordVoiceTrack } from '../src/projects/record-voice-track.ts';
 import type { VersionRef } from '../src/projects/version-ref.ts';
@@ -13,7 +14,7 @@ import { sampleVoice } from '../src/testing/sample-voice.ts';
 import { createTestDatabase } from '../src/testing/test-database.ts';
 import type { TestDatabase } from '../src/testing/test-database.ts';
 
-const NONE = { startedFrom: null, newest: null };
+const NONE = { startedFrom: null, newest: null, paidClips: [] };
 
 let testDatabase: TestDatabase;
 let sample: SampleProject;
@@ -54,10 +55,19 @@ test('a folder finds the track it started from and the newest one, each with its
   assert.deepEqual(startedFrom?.files.map((file) => file.path), ann.files.map((file) => file.path).sort());
   assert.deepEqual([newest?.id, newest?.number, newest?.voiceText], [second, 2, bob.voiceText]);
   for (const unknown of [null, randomUUID(), 'not-an-id']) {
-    assert.deepEqual(await find(unknown), { startedFrom: null, newest });
+    assert.deepEqual(await find(unknown), { startedFrom: null, newest, paidClips: [] });
   }
   for (const projectId of [randomUUID(), 'not-an-id']) {
     assert.deepEqual(await find(first, projectId), NONE);
   }
   assert.deepEqual(await find(first, version.projectId, { ...LOCAL_PRINCIPAL, workspaceId: randomUUID() }), NONE);
+});
+
+test('the paid clips are found, also those that the newest track uses', async () => {
+  const cat = await sampleVoice(sample.folder, 'Cat');
+  const { newest } = await find(null);
+  await record(cat, newest?.id ?? null);
+  await keepPaidClips(sample.services, LOCAL_PRINCIPAL, { projectId: version.projectId, files: cat.files });
+  const { paidClips } = await find(null);
+  assert.deepEqual(paidClips.map(({ path, object }) => [path, object.sha256]), cat.files.map((file) => [file.path, file.sha256]).sort());
 });

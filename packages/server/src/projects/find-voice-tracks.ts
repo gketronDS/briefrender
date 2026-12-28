@@ -1,10 +1,12 @@
-// The two voice tracks that matter to a job folder: the one it started from and the project's
-// newest. A folder that knows both can tell whether its own voice changed, or somebody else's.
+// What a project keeps of its voice, as a job folder needs it: the track the folder started from,
+// the project's newest, and the paid clips. A folder that knows both tracks can tell whether its
+// own voice changed, or somebody else's.
 import type { SqlRunner } from '../db/database.ts';
 import { isUuid } from '../db/run-mutation.ts';
 import type { Principal } from '../ports.ts';
-import { withVoiceFiles } from './open-project.ts';
-import type { OpenedVoice, VoiceTrackRow } from './open-project.ts';
+import { openedFile, withVoiceFiles } from './open-project.ts';
+import type { OpenedFile, OpenedVoice, VoiceTrackRow } from './open-project.ts';
+import { readNewestPaidClips } from './paid-clip-rows.ts';
 import type { ProjectServices } from './project-services.ts';
 import { normalizedId } from './version-ref.ts';
 
@@ -14,6 +16,8 @@ export interface FoundVoiceTracks {
   startedFrom: OpenedVoice | null;
   // Null when the project has no voice, and for a project that does not exist.
   newest: OpenedVoice | null;
+  // The newest file of each path. Unlike in openProject, one that a track uses is here too.
+  paidClips: OpenedFile[];
 }
 
 // `startedFrom` is the id of a track. Throws a ConnectionLostError when the database cannot be
@@ -25,12 +29,13 @@ export function findVoiceTracks(
   const startedFromId = input.startedFrom === null ? null : normalizedId(input.startedFrom);
   return services.database.readSnapshot(async (sql) => {
     if (!isUuid(projectId)) {
-      return { startedFrom: null, newest: null };
+      return { startedFrom: null, newest: null, paidClips: [] };
     }
     const newest = await readNewestTrack(sql, principal, projectId);
     const isNewest = newest !== null && newest.id === startedFromId;
     const startedFrom = isNewest ? newest : await readTrack(sql, principal, projectId, startedFromId);
-    return { startedFrom, newest };
+    const paidClips = (await readNewestPaidClips(sql, principal, projectId)).map(openedFile);
+    return { startedFrom, newest, paidClips };
   });
 }
 

@@ -110,6 +110,6 @@ export async function withVoiceFiles(sql: SqlRunner, principal: Principal, proje
   return { ...track, files: rows.map(openedFile) };
 }
 
-function openedFile({ path, key, sha256, size_bytes: sizeBytes, media_type: mediaType }: FileRow): OpenedFile {
+export function openedFile({ path, key, sha256, size_bytes: sizeBytes, media_type: mediaType }: FileRow): OpenedFile {
   return { path, object: { key, sha256, sizeBytes: Number(sizeBytes), mediaType } };
 }
