@@ -29,7 +29,7 @@ test('an address that was printed during sleep wins over the time limit', async 
   const code = "console.log('http://127.0.0.1:4180/'); setInterval(() => {}, 1000);";
   await writeFile(join(folder, 'apps/cli/src/main.ts'), code);
   const ignore = () => {};
-  const starting = startPage({ folder, command: ['apps/cli/src/main.ts'], port: 4180, stop: new AbortController().signal, say: ignore, onOutput: ignore, onUnexpectedEnd: ignore, startLimitMs: 500 });
+  const starting = startPage({ folder, command: ['apps/cli/src/main.ts'], variables: {}, port: 4180, stop: new AbortController().signal, say: ignore, onOutput: ignore, onUnexpectedEnd: ignore, startLimitMs: 500 });
   // The limit is a single tick of the clock here, so it is over at the moment of waking.
   sleepLikeAMac(2_000);
   const started = await starting;

@@ -7,7 +7,7 @@ import { printableLine } from '../../packages/contracts/src/printable-text.ts';
 import { pageEnvironment } from '../try-loop/environment.ts';
 import type { ServiceState } from '../try-loop/loop-lock.ts';
 import { runProgram } from '../try-loop/run-program.ts';
-import type { LocalService } from './services.ts';
+import type { LocalService, ServiceSecrets } from './services.ts';
 
 const COPY_LIMIT_MS = 5_000;
 
@@ -52,17 +52,22 @@ export class SignIns {
   }
 
   async hasPassword(service: LocalService): Promise<boolean> {
-    return readValue(await readEnvFile(this.settings.checkoutRoot, service), service.signIn.passwordName) !== '';
+    const { folder, secrets } = service;
+    return secrets !== null && readValue(await readEnvFile(this.settings.checkoutRoot, folder, secrets), secrets.signIn.passwordName) !== '';
   }
 }
 
-function readEnvFile(root: string, { folder, neededFile }: LocalService): Promise<string> {
+function readEnvFile(root: string, folder: string, { neededFile }: ServiceSecrets): Promise<string> {
   return readFile(join(root, folder, neededFile), 'utf8').catch(() => '');
 }
 
 async function describeSignIn(root: string, service: LocalService): Promise<string[]> {
-  const { folder, neededFile, signIn } = service;
-  const text = await readEnvFile(root, service);
+  const { folder, secrets } = service;
+  if (secrets === null) {
+    return [];
+  }
+  const { neededFile, signIn } = secrets;
+  const text = await readEnvFile(root, folder, secrets);
   const email = readValue(text, signIn.emailName);
   const password = readValue(text, signIn.passwordName);
 
