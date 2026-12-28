@@ -416,6 +416,9 @@ export interface ListenOptions {
   // By address: what is the same for everyone who asks. Everything else goes to `answer`.
   files: ReadonlyMap<string, PageFile>;
   answer: Answer;
+  // The Host that is answered when a program in front of this one takes the requests from outside
+  // and passes them on, such as 'app.example.com'. Left out, it is this computer's own address.
+  publicHost?: string | undefined;
 }
 
 export interface LocalListener {
@@ -432,7 +435,7 @@ export async function listenLocally(options: ListenOptions): Promise<{ status: '
       response.setHeader(name, value);
     }
     const { port } = httpServer.address() as AddressInfo;
-    const host = `127.0.0.1:${port}`;
+    const host = options.publicHost ?? `127.0.0.1:${port}`;
     const hostProblem = findHostProblem(request, host);
     if (hostProblem !== null) {
       return sendRefusal(response, hostProblem.status, hostProblem.message);
