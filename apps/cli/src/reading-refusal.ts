@@ -73,7 +73,7 @@ export function githubSentence(error: GitHubError): string {
       return 'GitHub does not show that to everyone, or it does not exist. Check that the link opens in a browser window where you are not signed in.';
     case 'allowance_used_up':
     case 'allowance_too_small':
-      return 'GitHub takes only so many requests an hour from us, and they are used up. Try again in an hour, or download the file and drop it here.';
+      return 'GitHub takes only so many requests an hour from us, and they are used up. Try again in an hour. Until then, use the link of one file, such as the README: that does not count.';
     case 'ref_not_found':
       return 'That repository has no branch, tag or commit with the name in the link. If the name of a branch holds a "/", use the link of the repository itself.';
     case 'folder_not_found':

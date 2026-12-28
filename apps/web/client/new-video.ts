@@ -236,6 +236,12 @@ window.addEventListener('pageshow', (event) => {
   }
 });
 
+// Only a reload goes on with a list of notebooks. Whoever opens "New video" wants to begin.
+function isReload(): boolean {
+  const [entry] = performance.getEntriesByType('navigation') as PerformanceNavigationTiming[];
+  return entry?.type === 'reload';
+}
+
 async function openPage(): Promise<void> {
   setUpControls();
   listenForDrops();
@@ -244,7 +250,7 @@ async function openPage(): Promise<void> {
   const reply = await readNewVideo();
   if (!reply.ok) {
     showStart(reply.messages.join(' '));
-  } else if (reply.making.state === 'running' || reply.making.state === 'choose') {
+  } else if (reply.making.state === 'running' || (reply.making.state === 'choose' && isReload())) {
     await followMaking({ toSource: changeSource, toChoices: null, toLink: useLink });
   } else if (reply.making.state === 'failed') {
     // Perhaps it failed while no tab was open.

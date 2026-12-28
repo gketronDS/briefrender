@@ -149,8 +149,10 @@ test('a link is described without opening it, or refused in a sentence', async (
   const app = await openApp(t);
   const described = [
     ['github.com/a/widget', 'The GitHub repository a/widget', 'widget'],
-    ['https://github.com/a/b/tree/main/my/notes', 'The folder my/notes in the GitHub repository a/b', 'notes'],
+    ['https://github.com/a/b/tree/main/my/notes', 'The folder my/notes in the GitHub repository a/b', 'b: notes'],
     ['https://github.com/a/b/blob/main/churn.ipynb', 'A notebook in the GitHub repository a/b', 'churn'],
+    ['https://github.com/a/b/blob/main/README.md', 'A Markdown document in the GitHub repository a/b', 'b'],
+    ['https://example.com/docs', 'The web page example.com/docs', 'Docs (example.com)'],
     ['https://www.example.com/blog/how-we-test.html', 'The web page example.com/blog/how-we-test.html', 'How we test'],
     ['https://example.com/', 'The web page example.com', 'example.com'],
   ] as const;

@@ -38,9 +38,12 @@ function titleFor(link: RecognisedLink): string {
     case 'repository':
       return link.name;
     case 'folder':
-      return link.path.split('/').at(-1) ?? link.name;
-    case 'repository_file':
-      return withoutEnding(link.filename);
+      return `${link.name}: ${link.path.split('/').at(-1) ?? ''}`;
+    case 'repository_file': {
+      // Every repository has a README, so its name alone says nothing.
+      const name = withoutEnding(link.filename);
+      return /^(readme|index)$/i.test(name) ? link.name : name;
+    }
     case 'page':
       return titleOfPage(link.url);
   }
@@ -50,7 +53,13 @@ function titleFor(link: RecognisedLink): string {
 function titleOfPage(url: URL): string {
   const lastPart = url.pathname.split('/').findLast((part) => part !== '') ?? '';
   const words = withoutEnding(readable(lastPart)).replace(/[-_\s]+/g, ' ').trim();
-  return /\p{L}{2}/u.test(words) ? words.charAt(0).toUpperCase() + words.slice(1) : url.hostname.replace(/^www\./, '');
+  const site = url.hostname.replace(/^www\./, '');
+  if (!/\p{L}{2}/u.test(words)) {
+    return site;
+  }
+  const title = words.charAt(0).toUpperCase() + words.slice(1);
+  // One word, such as "Docs", could be of any site.
+  return words.includes(' ') ? title : `${title} (${site})`;
 }
 
 function readable(part: string): string {

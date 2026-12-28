@@ -28,7 +28,7 @@ The deck and the plan of every video are read for the list, and its audio too, b
 - A **brief** says already what the video tells, so the video is made at once, with `brief` and then `plan --stand-in`.
 - A **link or any other file** is only read, as the `take` command does. It becomes a draft: a project without a video, listed under "Your videos" with the button "Go on with the story". Its page "Story" opens at once.
 
-- A link to a **folder of notebooks** leads to a list first, to pick one from. "Use the whole folder" reads the folder as a part of its repository instead.
+- A link to a **folder of notebooks** leads to a list first, to pick one from. "Use the whole folder" reads the folder as a part of its repository instead. A reload keeps the list; opening "New video" anew begins with a new source.
 
 None of this uses a key, and the words are the free stand-in's. Only a link uses the network: this computer asks the site or GitHub for it. What a link leads to is said before it is opened, from its text alone.
 

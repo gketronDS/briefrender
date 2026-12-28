@@ -177,12 +177,13 @@ export async function findProposalProblem(folder: string, body: ProposeBody, too
   return body.digest === preview.digest ? null : refusalReply('approval_does_not_fit', 'The price has changed since it was shown. Nothing was sent.');
 }
 
-export async function runProposal(folder: string, body: ProposeBody, tools: StoryTools, signal: AbortSignal): Promise<StoryRunView & { state: 'ended' }> {
+// `title` is what the person called the project.
+export async function runProposal(folder: string, title: string, body: ProposeBody, tools: StoryTools, signal: AbortSignal): Promise<StoryRunView & { state: 'ended' }> {
   const isPaid = body.digest !== null;
   const mode = body.digest === null ? ({ kind: 'stand_in' } as const) : ({ kind: 'paid', digest: body.digest } as const);
   // Without any setting nothing is traced, so the free run sends nothing at all.
   const environment = isPaid ? { ...tools, signal } : { env: {}, fetch: refuseNetwork, signal };
-  const result = await proposeStory(folder, questionOf(body), mode, environment, { replace: body.replace });
+  const result = await proposeStory(folder, questionOf(body), mode, environment, { replace: body.replace, freeTitle: title });
   // Only after a paid run: this ends the one traced run of the whole app, and another project may
   // have one that is still going on.
   const traceProblem = isPaid ? await flushTracing() : null;

@@ -151,7 +151,7 @@ export function createProjectStory({ id, store, principal, runCommand, tools, te
   async function runToItsEnd(folder: string, body: ProposeBody, signal: AbortSignal): Promise<void> {
     const isPaid = body.digest !== null;
     try {
-      run = await runProposal(folder, body, tools, signal);
+      run = await runProposal(folder, (await store.open(principal, id))?.title ?? '', body, tools, signal);
     } catch (error) {
       run = { state: 'ended', isPaid, result: 'failed', messages: sentencesOf(terminal, error), cost: isPaid ? 'unknown' : null };
     }
