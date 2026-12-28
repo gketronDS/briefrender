@@ -114,20 +114,26 @@ async function assetsLeadOutside(folder: string): Promise<boolean> {
   }
 }
 
-// The rule: a plan.json in the folder belongs to the deck.json beside it. If that deck is not
-// from this same brief with these same pictures of an app, it is not replaced. (Without a plan,
-// deck.json is always replaced, and a different one is kept as deck.previous.json.)
+// The rule: when a deck.json has a plan.json beside it, it is replaced only by the deck which that
+// plan names, so from the same brief with the same pictures of an app. The plan is asked and not
+// the old deck: after an update that stopped halfway, the two do not belong together. (Without a
+// plan, deck.json is always replaced, and a different one is kept as deck.previous.json.)
 async function holdsAnotherPlannedDeck(folder: string, deckId: string): Promise<boolean> {
-  const deckPath = join(folder, 'deck.json');
-  if ((await fileAt(join(folder, 'plan.json'))) === null || (await fileAt(deckPath)) === null) {
+  const planPath = join(folder, 'plan.json');
+  const plan = await fileAt(planPath);
+  if (plan === null || (await fileAt(join(folder, 'deck.json'))) === null) {
     return false;
   }
+  // Reading a named pipe would wait for a writer.
+  if (!plan.isFile()) {
+    return true;
+  }
   try {
-    const existing: unknown = JSON.parse(await readFile(deckPath, 'utf8'));
-    const isSameDeck = typeof existing === 'object' && existing !== null && 'id' in existing && existing.id === deckId;
-    return !isSameDeck;
+    const existing: unknown = JSON.parse(await readFile(planPath, 'utf8'));
+    const isForThisDeck = typeof existing === 'object' && existing !== null && 'deck_id' in existing && existing.deck_id === deckId;
+    return !isForThisDeck;
   } catch {
-    return true; // not a deck this command wrote
+    return true; // not a plan that can be read
   }
 }
 
@@ -162,7 +168,7 @@ async function outputProblem(folder: string, outputPaths: string[], inputPaths: 
     return `${join(folder, 'assets')} is a link that leads out of the folder`;
   }
   if (await holdsAnotherPlannedDeck(folder, deckId)) {
-    return `${folder} holds a plan for another deck; choose another folder, or remove its plan.json first`;
+    return `${folder} holds a plan that was made for another brief or another picture; to take the change into that video, use the update command, or choose another folder for a new video`;
   }
   return null;
 }

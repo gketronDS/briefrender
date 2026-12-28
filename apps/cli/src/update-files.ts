@@ -68,8 +68,8 @@ export interface NewTexts {
 }
 
 // Both old files are kept first. Then deck.json is replaced, then plan.json. If the second fails,
-// the first is put back. If the computer stops between them, every command refuses the pair,
-// because the plan names another deck, and the kept files bring it back.
+// the first is put back. If the computer stops between them, no video is made from the
+// pair, because the plan names another deck, and the two kept files bring it back.
 // Pictures are written before both, so deck.json never names one that is not there. They replace
 // no other picture, so they may stay when the update stops.
 // Returns null when both were written.

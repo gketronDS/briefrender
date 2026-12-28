@@ -17,7 +17,7 @@ The exit code is 0 when the files were written, 1 when the brief, the brand or t
 What `brief` replaces:
 
 - It never replaces a file it reads: the brief, the brand file, the logo or a picture. The files are compared, not their names, so a link to the brief's folder is noticed too.
-- A `deck.json` already in the folder is replaced. If its content is different, for example because you edited it, the old one is first kept as `deck.previous.json`, and one line says so. **There is one backup**: the next different `deck.json` takes its place, so copy edits you want to keep. The one exception: when a `plan.json` is there too and that `deck.json` is not from this same brief with these same pictures of an app, nothing is written, because the plan belongs to the other deck. [`update`](updating-a-fact.md) takes a change into such a folder. Changing only the brand keeps the plan usable.
+- A `deck.json` already in the folder is replaced. If its content is different, for example because you edited it, the old one is first kept as `deck.previous.json`, and one line says so. **There is one backup**: the next different `deck.json` takes its place, so copy edits you want to keep. The one exception: when a `plan.json` is there too and that plan was not made for this same brief with these same pictures of an app, nothing is written. [`update`](updating-a-fact.md) takes a change into such a folder. Changing only the brand keeps the plan usable.
 
 ## The brief
 

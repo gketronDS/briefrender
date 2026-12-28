@@ -214,22 +214,37 @@ test('no input is ever replaced, however the output folder is spelled', async ()
   assert.deepEqual((await readdir(brandFolder)).sort(), ['deck.json', 'logo.png']);
 });
 
-test('a planned deck is replaced only by a deck from the same brief', async () => {
+async function writePlanFor(folder: string, deckId: string): Promise<void> {
+  await writeFile(join(folder, 'plan.json'), JSON.stringify({ deck_id: deckId }));
+}
+
+async function deckIdIn(folder: string): Promise<string> {
+  return (JSON.parse(await readFile(join(folder, 'deck.json'), 'utf8')) as { id: string }).id;
+}
+
+test('beside a plan, deck.json is replaced only by the deck that the plan names', async () => {
   const folder = await freshFolder();
   const deckPath = join(folder, 'deck.json');
   await writeFile(deckPath, '{"id": "deck_of_a_pptx"}');
   assert.equal((await brief(SAMPLE_BRIEF, '--out', folder)).exitCode, 0, 'without a plan it is replaced');
 
-  await writeFile(join(folder, 'plan.json'), '{}');
+  const deckId = await deckIdIn(folder);
+  await writePlanFor(folder, deckId);
   const rebranded = await brief(SAMPLE_BRIEF, '--out', folder, '--brand', join(SAMPLES, 'night-shift.brand.json'));
   assert.equal(rebranded.exitCode, 0, rebranded.stderr);
 
-  for (const other of ['{"id": "deck_of_a_pptx"}', 'not json', 'null']) {
-    await writeFile(deckPath, other);
+  // As after an update that stopped halfway: the old brief gives the old deck back.
+  await writeFile(deckPath, '{"id": "deck_of_a_new_brief"}');
+  assert.equal((await brief(SAMPLE_BRIEF, '--out', folder)).exitCode, 0);
+  assert.equal(await deckIdIn(folder), deckId);
+
+  const before = await readFile(deckPath, 'utf8');
+  for (const plan of ['{"deck_id": "deck_of_a_pptx"}', '{}', 'not json', 'null']) {
+    await writeFile(join(folder, 'plan.json'), plan);
     const run = await brief(SAMPLE_BRIEF, '--out', folder);
     assert.equal(run.exitCode, 1);
-    assert.match(run.stderr, /holds a plan for another deck; choose another folder, or remove its plan\.json first\. Nothing was written\.\n$/);
-    assert.equal(await readFile(deckPath, 'utf8'), other);
+    assert.match(run.stderr, /holds a plan that was made for another brief or another picture; .* use the update command, .* Nothing was written\.\n$/);
+    assert.equal(await readFile(deckPath, 'utf8'), before);
   }
 });
 
@@ -246,7 +261,7 @@ test('a deck.json with other content is kept as deck.previous.json, and one line
 
   // Hand edits, the second as long as the text it replaces, beside a plan. The later one
   // replaces the earlier backup.
-  await writeFile(join(folder, 'plan.json'), '{}');
+  await writePlanFor(folder, await deckIdIn(folder));
   for (const words of ['My hand edit', 'Five pull requests']) {
     const edited = untouched.replace('Four pull requests', words);
     await writeFile(deckPath, edited);

@@ -76,7 +76,7 @@ So `check` names every scene whose narration cites nothing but code (`Only code 
 
 ## Change the picture later
 
-Save the new PNG under the name the brief gives, or name another one in the brief, and run [`update`](updating-a-fact.md). It takes the new picture into the job folder and keeps the rest. If the sentence under the picture is the same, it asks you for the words of the scenes that cite the picture: the new picture may show something else, and no command can tell. Leave the words as they are if they are still true.
+Save the new PNG under the name the brief gives, or name another one in the brief, and run [`update`](updating-a-fact.md). It takes the new picture into the job folder and keeps the rest. If the sentence under the picture is the same, it asks you for the words of the scenes that cite the picture: the new picture may show something else, and no command can tell. Leave the words as they are if they are still true. Do not change the picture in `deck.json` itself: no command would notice that the words are about another one.
 
 ## What does not work yet
 

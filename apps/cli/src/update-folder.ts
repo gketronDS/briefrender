@@ -141,17 +141,18 @@ async function workOutUpdate(folder: string, files: JobFiles, brief: BriefFile &
   if (!factsBefore.success) {
     return refused('The facts in deck.json cannot be read, so they cannot be compared with the new brief.');
   }
-  const made = makeDeck({ brief: brief.brief, briefBytes: brief.bytes, briefFileName: brief.fileName, brand: brandOf(deck.brand), pictures: brief.pictures });
-  if (made.status === 'made' && made.deck.id === deck.id) {
-    return { status: 'same_brief' };
-  }
   // Compiled first: it finds what is wrong with the folder before the update is blamed for it.
   const compiledBefore = await compileJob(folder, deck, plan);
   if ('problems' in compiledBefore) {
     return refused('This video cannot be rendered as it is now, so it cannot be updated:', ...compiledBefore.problems);
   }
+
+  const made = makeDeck({ brief: brief.brief, briefBytes: brief.bytes, briefFileName: brief.fileName, brand: brandOf(deck.brand), pictures: brief.pictures });
   if (made.status === 'refused') {
     return refused(...made.issues.map((issue) => issue.message));
+  }
+  if (made.deck.id === deck.id) {
+    return { status: 'same_brief' };
   }
   const deckUpdate = updateDeck(deck, made.deck);
   if (deckUpdate.status === 'refused') {
