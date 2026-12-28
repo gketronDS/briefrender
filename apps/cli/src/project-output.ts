@@ -41,6 +41,9 @@ export function printUnsaved(io: CliIo, failure: FailedSave): number {
     printLines(io.stderr, isSaidAlready ? [] : [EARLIER_TRY_NOT_KNOWN]);
     return EXIT_FAILED;
   }
+  if (earlierSave.status === 'voice_found') {
+    printLines(io.stderr, [`The voice of the earlier save was kept: it is track ${earlierSave.trackNumber}.`]);
+  }
   return printWithStart(io, failure, 'Not saved');
 }
 

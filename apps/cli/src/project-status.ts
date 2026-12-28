@@ -16,6 +16,8 @@ import type { Refused } from './project-refusal.ts';
 import { findMissingFiles, readOriginalState } from './stored-files.ts';
 import { whatIsNotKept } from './unstored-files.ts';
 import type { NotKept } from './unstored-files.ts';
+import { readFolderVoice } from './voice-in-folder.ts';
+import type { FolderVoice } from './voice-in-folder.ts';
 
 export interface FolderState {
   projectId: string;
@@ -132,6 +134,8 @@ async function settlePending(services: ProjectServices, principal: Principal, pr
 export interface ComparedFolder {
   status: 'compared';
   prepared: PreparedVersion;
+  // As it was when the deck and the plan were read.
+  voice: FolderVoice;
   state: FolderState;
 }
 
@@ -140,6 +144,7 @@ export async function compareWithProject(services: ProjectServices, principal: P
   if (ready.status === 'refused') {
     return ready;
   }
+  const voice = await readFolderVoice(folder);
   const { projectId, versionNumber, versionId } = link;
   const opened = await openProject(services, principal, { projectId, versionNumber });
   if (opened.status === 'refused') {
@@ -164,5 +169,5 @@ export async function compareWithProject(services: ProjectServices, principal: P
   const { name: projectName, headVersion } = project;
   const savedDeck = JSON.parse(project.deckText) as { id: string };
   const hasOtherDeck = savedDeck.id !== prepared.deckId;
-  return { status: 'compared', prepared, state: { projectId, projectName, versionNumber, headVersion, changed, hasOtherDeck, missingFiles, notKept } };
+  return { status: 'compared', prepared, voice, state: { projectId, projectName, versionNumber, headVersion, changed, hasOtherDeck, missingFiles, notKept } };
 }

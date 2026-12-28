@@ -1,4 +1,4 @@
-// Saves what changed in a job folder as the next version of its project.
+// Saves what changed in a job folder as the next version of its project, and keeps its voice.
 import type { Principal } from '../../../packages/server/src/ports.ts';
 import type { PreparedVersion } from '../../../packages/server/src/projects/prepare-version.ts';
 import type { ProjectServices } from '../../../packages/server/src/projects/project-services.ts';
@@ -12,16 +12,30 @@ import { refusalForError } from './project-refusal.ts';
 import type { Refused } from './project-refusal.ts';
 import { compareWithProject, readSettledLink } from './project-status.ts';
 import type { LinkedFolder } from './project-status.ts';
+import { keepVoice } from './project-voice.ts';
+import type { KeptVoice } from './project-voice.ts';
 import { storeMissingFiles } from './stored-files.ts';
 import type { NotKept } from './unstored-files.ts';
 
+// What a save that worked says besides. The version is saved, whatever became of the voice.
+interface SavedParts {
+  projectId: string;
+  versionNumber: number;
+  // Pictures that had gone missing from the objects folder.
+  storedAgain: string[];
+  voice: KeptVoice;
+  // The voice track that an interrupted save turned out to have made, or null.
+  recoveredTrack: number | null;
+  notKept: NotKept;
+}
+
 export type SavedFolder =
   // `linkProblem` says why project.json could not be written, or is null. The version is saved
-  // all the same. `storedAgain` names pictures that had gone missing from the objects folder.
-  // `otherDeckIn` is the project's name when this version holds another deck than the one before.
-  | { status: 'saved'; projectId: string; versionNumber: number; otherDeckIn: string | null; storedAgain: string[]; notKept: NotKept; linkProblem: string | null }
-  // The folder is the same as the version it came from, so there was nothing to save.
-  | { status: 'unchanged'; projectId: string; versionNumber: number; headVersion: number; storedAgain: string[]; notKept: NotKept };
+  // all the same. `otherDeckIn` is the project's name when this version holds another deck than
+  // the one before.
+  | SavedParts & { status: 'saved'; otherDeckIn: string | null; linkProblem: string | null }
+  // The deck and the plan are the same as in the version the folder came from.
+  | SavedParts & { status: 'unchanged'; headVersion: number };
 
 // Changes no file but project.json, and that only when something was saved or is not known.
 export async function saveFolder(services: ProjectServices, principal: Principal, folder: string): Promise<(SavedFolder | FailedSave) & LeftLock> {
@@ -40,8 +54,14 @@ async function saveLockedFolder(services: ProjectServices, principal: Principal,
   if (result.status === 'saved' || result.status === 'unchanged') {
     return result;
   }
-  const earlierSave: EarlierSave = linked.wasRecovered ? { status: 'found', versionNumber: linked.link.versionNumber } : { status: 'none' };
-  return { ...result, earlierSave };
+  return { ...result, earlierSave: earlierSaveOf(linked) };
+}
+
+function earlierSaveOf({ link, wasRecovered, recoveredTrack }: LinkedFolder): EarlierSave {
+  if (wasRecovered) {
+    return { status: 'found', versionNumber: link.versionNumber };
+  }
+  return recoveredTrack === null ? { status: 'none' } : { status: 'voice_found', trackNumber: recoveredTrack };
 }
 
 async function returningRefusals<T>(work: () => Promise<T>): Promise<T | Refused> {
@@ -60,29 +80,34 @@ async function notedSave(folder: string): Promise<EarlierSave> {
 }
 
 async function saveSettledFolder(services: ProjectServices, principal: Principal, folder: string, linked: LinkedFolder): Promise<SavedFolder | Refused | NotKnown> {
-  const { link, wasRecovered, linkProblem } = linked;
+  const { link, wasRecovered, recoveredTrack } = linked;
   const compared = await compareWithProject(services, principal, folder, link);
   if (compared.status === 'refused') {
     return compared;
   }
-  const { projectId, versionNumber, headVersion, notKept, changed } = compared.state;
+  const { projectId, headVersion, notKept, changed } = compared.state;
   // Before anything is called saved. A new deck is stored with all of its pictures anyway.
   const hasNewDeck = changed.includes('deck.json');
   const storedAgain = hasNewDeck ? [] : await storeMissingFiles(services, principal, compared.prepared.files);
-  if (changed.length === 0) {
-    // After a lost answer the same command is typed again. It must say what it did save.
-    return wasRecovered
-      ? { status: 'saved', projectId, versionNumber, otherDeckIn: null, storedAgain, notKept, linkProblem }
-      : { status: 'unchanged', projectId, versionNumber, headVersion, storedAgain, notKept };
-  }
-  const sent = await sendVersion(services, principal, folder, link, compared.prepared);
-  if (sent.status !== 'committed') {
+  const sent = changed.length === 0 ? null : await sendVersion(services, principal, folder, link, compared.prepared);
+  if (sent !== null && sent.status !== 'committed') {
     return sent;
   }
-  const { versionId } = sent.value;
-  const problem = await tryToLink(folder, { ...link, versionNumber: sent.value.versionNumber, versionId, pending: null });
-  const otherDeckIn = compared.state.hasOtherDeck ? compared.state.projectName : null;
-  return { status: 'saved', projectId, versionNumber: sent.value.versionNumber, otherDeckIn, storedAgain, notKept, linkProblem: problem };
+  const saved = sent === null ? linked : await noteVersion(folder, link, sent.value);
+  // Only now: from here on the version is saved, and nothing about the voice may hide that.
+  const voice = await keepVoice(services, principal, { folder, link: saved.link, voice: compared.voice });
+  const parts = { projectId, versionNumber: saved.link.versionNumber, storedAgain, voice, recoveredTrack, notKept };
+  // After a lost answer the same command is typed again. It must say what it did save.
+  if (sent !== null || wasRecovered) {
+    const otherDeckIn = compared.state.hasOtherDeck ? compared.state.projectName : null;
+    return { ...parts, status: 'saved', otherDeckIn, linkProblem: saved.linkProblem };
+  }
+  return { ...parts, status: 'unchanged', headVersion };
+}
+
+async function noteVersion(folder: string, link: ProjectLink, { versionNumber, versionId }: NextVersionRef): Promise<Pick<LinkedFolder, 'link' | 'linkProblem'>> {
+  const savedLink: ProjectLink = { ...link, versionNumber, versionId, pending: null };
+  return { link: savedLink, linkProblem: await tryToLink(folder, savedLink) };
 }
 
 // Notes the request in project.json before it is sent. When this program is stopped, or no answer

@@ -18,6 +18,7 @@ import { refusalForError, refused } from './project-refusal.ts';
 import { saveFolder } from './project-save.ts';
 import { connectProjects, migrateProjects, readProjectSettings } from './project-services.ts';
 import type { ConnectOptions, ProjectSettings } from './project-services.ts';
+import { hadVoiceToSave, printKeptVoice, voiceStoredAgain } from './project-voice-output.ts';
 import { folderState } from './project-status.ts';
 
 const EXIT_USAGE = 2;
@@ -123,18 +124,23 @@ async function runSave({ folder, originalPath }: ArgumentsOf<'save'>, io: CliIo,
     printLines(io.stderr, originalPath === null ? [] : ['The original was not added either.']);
     return EXIT_FAILED;
   }
+  const { voice, recoveredTrack, projectId } = result;
   if (result.status === 'saved') {
     const { otherDeckIn } = result;
     printLines(io.stdout, [`Saved as version ${result.versionNumber}.`, ...(otherDeckIn === null ? [] : [otherDeckLine(otherDeckIn)])]);
     printLines(io.stderr, result.linkProblem === null ? [] : [result.linkProblem]);
   } else {
-    printLines(io.stdout, [`Nothing has changed since version ${result.versionNumber}, so there is nothing to save.`, ...newerLines(result)]);
+    const unchanged = hadVoiceToSave(voice) || recoveredTrack !== null
+      ? `The deck and the plan are the same as in version ${result.versionNumber}, so there is no new version.`
+      : `Nothing has changed since version ${result.versionNumber}, so there is nothing to save.`;
+    printLines(io.stdout, [unchanged, ...newerLines(result)]);
   }
-  printLines(io.stdout, storedAgainLines(result.storedAgain));
-  const exitCode = originalPath === null ? EXIT_OK : await runAddOriginal(folder, originalPath, io, services);
-  const wasAdded = originalPath !== null && exitCode === EXIT_OK;
+  const voiceIsKept = printKeptVoice(io, { voice, recoveredTrack, folder, projectId });
+  printLines(io.stdout, storedAgainLines([...result.storedAgain, ...voiceStoredAgain(voice)]));
+  const originalExitCode = originalPath === null ? EXIT_OK : await runAddOriginal(folder, originalPath, io, services);
+  const wasAdded = originalPath !== null && originalExitCode === EXIT_OK;
   printLines(io.stdout, notKeptLines(wasAdded ? { ...result.notKept, original: 'kept' } : result.notKept, folder));
-  return exitCode;
+  return voiceIsKept ? originalExitCode : EXIT_FAILED;
 }
 
 async function runAddOriginal(folder: string, originalPath: string, io: CliIo, services: ProjectServices): Promise<number> {
