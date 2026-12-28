@@ -152,7 +152,7 @@ A project keeps `deck.json`, `plan.json`, the pictures in `assets/` that the dec
 - the video and its files: `video.mp4`, `manifest.json`, `captions.vtt`, `captions.srt`, `render-report.json`;
 - the cost records: `plan-cost.json`, `plan-cost-history.jsonl`, `voice-cost.json`, `voice-cost-history.jsonl`;
 - the paid replies of the models in `model-replies/`;
-- `repository-evidence.json`, `repository-evidence.partial.json`, `deck.previous.json`, `plan.previous.json`, `facts-check.json`, `plan-written.json` and `trace-session.json`;
+- `repository-evidence.json`, `repository-evidence.partial.json`, `deck.previous.json`, `plan.previous.json`, `facts-check.json`, `plan-written.json`, `trace-session.json`, `trace-draft.json` and `trace-renders.json`;
 - the files of the story step: `source.json`, `story.json`, `brief.json`, `story-cost.json` and `story-cost-history.jsonl`.
 
 `create`, `save` and `status` name those that are in your folder. Copy them somewhere before you delete it.

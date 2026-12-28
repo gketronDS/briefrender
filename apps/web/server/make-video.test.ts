@@ -1,18 +1,20 @@
 // Filling a folder with a new video, with the real commands.
 import assert from 'node:assert/strict';
-import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { MAX_BRIEF_BYTES } from '../../../packages/contracts/src/brief.ts';
 import { runCli } from '../../cli/src/cli.ts';
+import type { CliIo } from '../../cli/src/cli.ts';
+import { DRAFT_FILE } from '../../cli/src/draft-record.ts';
 import { takeIn } from '../../cli/src/take-in.ts';
 import type { IntakeInput } from '../../cli/src/take-in.ts';
 import { fixtureDeckPath } from '../../media-executor/src/testing/fixture-decks.ts';
 import { pdfBytes } from '../../media-executor/src/testing/pdf.ts';
 import { NO_NETWORK } from '../../script-editor/testing/editor-client.ts';
 import { SOURCE_KINDS } from '../client/source-kinds.ts';
-import { MakingProblem, readSource, writeWords } from './make-video.ts';
+import { MakingProblem, makeFromStory, readSource, writeWords } from './make-video.ts';
 import type { ReadingTools, VideoSource } from './make-video.ts';
 import { loadSampleBrief } from './sample-brief.ts';
 import { readStoryFiles } from './story-step.ts';
@@ -72,6 +74,24 @@ test('a brief becomes a video, step by step, with the free words only', async ()
   assert.deepEqual(made.commands.at(-1), ['plan', made.folder, '--stand-in']);
   assert.deepEqual((await readdir(made.folder)).sort(), ['deck.json', 'plan-cost.json', 'plan-written.json', 'plan.json']);
   assert.match(await readFile(join(made.folder, 'deck.json'), 'utf8'), /"week\.json"/);
+});
+
+// `check` and `render` compare the plan with trace-draft.json and add to the trace it names.
+test('a video that is made again keeps the draft record of its own words, not of the earlier ones', async () => {
+  const draftOf = (run: string) => async (argv: string[], io: CliIo) => {
+    const exitCode = await runCli(argv, io);
+    if (argv[0] === 'plan') await writeFile(join(argv[1] ?? '', DRAFT_FILE), run);
+    return exitCode;
+  };
+  const { folder, tools } = await prepare(brief('week.json', sample.bytes));
+  await writeFile(join(folder, 'brief.json'), sample.bytes);
+  for (const run of ['first', 'second']) {
+    await makeFromStory({ ...tools, runCommand: draftOf(run) }, folder);
+    assert.equal(await readFile(join(folder, DRAFT_FILE), 'utf8'), run);
+  }
+  // Made without recording.
+  await makeFromStory(tools, folder);
+  assert.ok(!(await readdir(folder)).includes(DRAFT_FILE));
 });
 
 test('a PowerPoint becomes a video of its slides', async () => {

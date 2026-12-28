@@ -6,7 +6,7 @@
 // numbers of draft-comparison.ts, go to the tracking server.
 //
 // Nothing here ever fails: a file that cannot be used means that nothing is recorded.
-import { rm } from 'node:fs/promises';
+import { rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import * as z from 'zod';
 import { readFileSafely } from '../../media-executor/src/brief-deck/safe-file.ts';
@@ -81,6 +81,12 @@ export async function rememberDraft(folder: string, plan: DraftedPlan, planTrace
 // of that plan. A link is removed itself, not what it leads to.
 export async function forgetDraft(folder: string): Promise<void> {
   await rm(join(folder, DRAFT_FILE), { force: true }).catch(() => {});
+}
+
+// Called when a plan that was made in one folder has been put into another, where forgetDraft
+// was called before. Moves nothing when the plan's run was not recorded.
+export async function moveDraft(fromFolder: string, toFolder: string): Promise<void> {
+  await rename(join(fromFolder, DRAFT_FILE), join(toFolder, DRAFT_FILE)).catch(() => {});
 }
 
 export async function readDraft(folder: string): Promise<DraftRecord | null> {
