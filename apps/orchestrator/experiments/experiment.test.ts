@@ -1,6 +1,8 @@
 // Runs whole experiments with stand-ins: the `plan` command runs in this process, with a key that
 // is not real and a fetch that answers from a recorded run. Nothing here can reach a model.
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -63,7 +65,7 @@ async function bench(t: TestContext, runCommand: CommandRunner, answers: string[
   const started: string[][] = [];
   const environment: ExperimentEnvironment = {
     readCode: async () => ({ commit: 'a'.repeat(40), branch: 'main', changes: null }),
-    hasKey: true,
+    paidRunRefusal: async () => null,
     runCommand: (args, options) => {
       started.push(args);
       return runCommand(args, options);
@@ -271,10 +273,10 @@ test('two runs that start together with one approval pay once', async (t) => {
   assert.equal(table.started.length, 2);
 });
 
-test('without a key the approval is not used up', async (t) => {
+test('when a paid run would be refused, the approval is not used up', async (t) => {
   const table = await bench(t, sendsNothing);
   const digest = await digestOf(table);
-  assert.equal(await experimentCommand(['run', table.folder, '--confirm-cost', digest], { ...table.environment, hasKey: false }), 1);
+  assert.equal(await experimentCommand(['run', table.folder, '--confirm-cost', digest], { ...table.environment, paidRunRefusal: async () => 'There is no key.' }), 1);
   assert.equal(await digestOf(table), digest);
   assert.deepEqual(table.started, []);
 });
@@ -367,4 +369,75 @@ test('two versions from two commits can be compared', async (t) => {
   const candidate = (await readdir(join(folder, 'runs'))).map((runId) => join(folder, 'runs', runId)).find((path) => path !== baseline);
   const { exitCode, lines } = await compareCommand([baseline, candidate!]);
   assert.equal(exitCode, 0, lines.join('\n'));
+});
+
+test('an input that changes during the run is not tried', async (t) => {
+  const table = await bench(t, sendsNothing);
+  const changing: CommandRunner = async (args, options) => {
+    const result = await sendsNothing(args, options);
+    const path = join(table.folder, 'charts-input', 'deck.json');
+    await writeFile(path, `${await readFile(path, 'utf8')} `);
+    return result;
+  };
+  assert.equal(await experimentCommand(['run', table.folder, '--stand-in'], { ...table.environment, runCommand: changing }), 1);
+  const [first, second] = (await table.record()).record.attempts;
+  assert.equal(first?.status, 'finished');
+  assert.deepEqual([second?.status, second?.failure?.message], ['not_run', 'The input of charts changed during the run.']);
+});
+
+test('when git fails, the finished attempt counts and the run stops', async (t) => {
+  const { folder, environment, record: read } = await bench(t, sendsNothing);
+  let reads = 0;
+  const readCode = async () => {
+    reads += 1;
+    if (reads > 1) {
+      throw new Error('git failed');
+    }
+    return { commit: 'a'.repeat(40), branch: 'main', changes: null };
+  };
+  await experimentCommand(['run', folder, '--stand-in'], { ...environment, readCode });
+  assert.deepEqual((await read()).record.attempts.map((attempt) => attempt.status), ['finished', 'not_run']);
+});
+
+test('a plan that was written before the command was killed counts', async (t) => {
+  const { run, folder, record: read } = await bench(t, async (args, options) => ({ ...(await sendsNothing(args, options)), exitCode: null }));
+  assert.equal(await run('run', folder, '--stand-in'), 0);
+  assert.equal((await read()).record.attempts[0]?.marks.length, 2);
+});
+
+test('a reviewer name that could not be read back is refused at once', async (t) => {
+  const { run, folder, lines, record: read } = await bench(t, sendsNothing, ['n', 'y', 'q']);
+  await run('run', folder, '--stand-in');
+  assert.equal(await run('review', (await read()).folder, '--reviewer', 'x'.repeat(81)), 1);
+  assert.match(lines.at(-1) ?? '', /80 characters at most/);
+});
+
+// The real program, with the free stand-in. Its home folder is empty, so nothing is traced.
+function startProgram(folder: string) {
+  const main = new URL('./experiment-main.ts', import.meta.url).pathname;
+  const env = { PATH: process.env.PATH, HOME: folder };
+  return spawn(process.execPath, [main, 'run', folder, '--stand-in'], { env, stdio: ['ignore', 'pipe', 'inherit'] });
+}
+
+test('the real program finishes its record when nobody reads its output', async (t) => {
+  const { folder, record: read } = await bench(t, sendsNothing);
+  const child = startProgram(folder);
+  child.stdout.destroy();
+  const [exitCode] = await once(child, 'close');
+  assert.equal(exitCode, 0);
+  assert.deepEqual((await read()).record.attempts.map((attempt) => attempt.status), ['finished', 'finished']);
+});
+
+test('the real program writes its record after Ctrl-C', async (t) => {
+  const { folder, change, record: read } = await bench(t, sendsNothing);
+  await change({ ...EXPERIMENT, repeats: 9 });
+  const child = startProgram(folder);
+  await once(child.stdout, 'data');
+  child.kill('SIGINT');
+  child.stdout.resume();
+  const [exitCode] = await once(child, 'close');
+  assert.equal(exitCode, 1);
+  const { attempts } = (await read()).record;
+  assert.equal(attempts[0]?.status, 'finished');
+  assert.equal(attempts.at(-1)?.failure?.message, 'The run was stopped.');
 });

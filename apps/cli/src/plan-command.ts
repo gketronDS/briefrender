@@ -106,8 +106,8 @@ const DIGEST_PATTERN = /^[0-9a-f]{64}$/;
 
 // The sentence that refuses this mode in this environment, or null when it may go on.
 // Tracing matters only where the LangGraph graph runs (the preview does not run it).
-function environmentRefusal(args: PlanArguments, env: PlanEnvironment['env'], tracing: TracingDecision): string | null {
-  if (args.mode.kind === 'preview') {
+function environmentRefusal(mode: PlanArguments['mode']['kind'], env: PlanEnvironment['env'], tracing: TracingDecision): string | null {
+  if (mode === 'preview') {
     return null;
   }
   const tracingVariable = tracingVariablesSet(env)[0];
@@ -117,7 +117,7 @@ function environmentRefusal(args: PlanArguments, env: PlanEnvironment['env'], tr
   if (tracing.kind === 'refused') {
     return tracing.refusal.message;
   }
-  if (args.mode.kind === 'stand-in') {
+  if (mode === 'stand-in') {
     return null;
   }
   if (!isSet(env.ANTHROPIC_API_KEY)) {
@@ -128,6 +128,11 @@ function environmentRefusal(args: PlanArguments, env: PlanEnvironment['env'], tr
     return 'ANTHROPIC_CUSTOM_HEADERS is set, which would add headers to every request. Unset it and run again. Nothing was sent.';
   }
   return null;
+}
+
+// For a program that starts several paid runs, and wants to know before the first one.
+export async function paidRunRefusal(env: PlanEnvironment['env']): Promise<string | null> {
+  return environmentRefusal('confirm-cost', env, readTracingSettings(env, await readTrackingChoice(env)));
 }
 
 function isSet(value: string | undefined): value is string {
@@ -501,7 +506,7 @@ export async function runPlanCommand(argv: string[], io: CliIo, environment: Pla
 
   // Decided once, so the whole run follows the same choice.
   const tracingDecision = readTracingSettings(environment.env, await readTrackingChoice(environment.env));
-  const refusal = environmentRefusal(args, environment.env, tracingDecision);
+  const refusal = environmentRefusal(args.mode.kind, environment.env, tracingDecision);
   if (refusal !== null) {
     io.stderr.write(`${refusal}\n`);
     return EXIT_FAILED;

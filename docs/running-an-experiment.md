@@ -24,9 +24,10 @@ is given twice by mistake does not pay twice. That holds for this folder: in a c
 A paid run is refused while the code has changes that are not committed, because nobody could repeat
 it. A rehearsal is allowed. It keeps the changes in `changes.diff`, but of new files only the names.
 
-Ctrl-C ends the attempt under way and writes the record. The run also ends when three attempts in a
+Ctrl-C ends the attempt under way and writes the record. A stopped run cannot be continued: a new one
+pays for every attempt again. The run also ends when three attempts in a
 row failed, or when the code changes while it goes on: leave the folder of Briefrender alone until it
-is done. An attempt that takes longer than 15 minutes is ended and counts as crashed.
+is done, and the experiment folder too. An attempt that takes longer than 15 minutes is ended and counts as crashed.
 
 A crash counts against the version, whatever caused it. If the provider was down, look at the reason
 of each crash before you believe a comparison.
@@ -46,7 +47,8 @@ Nothing else may be in there: an earlier plan or a saved reply would make each r
   them, leave them out and let a person decide.
 
 Keep private sources, and the runs made from them, outside the repository. A public experiment can
-live in `experiments/<name>/`, where git ignores its runs and approvals.
+live in `experiments/<name>/`, where git ignores its runs and approvals, so that they are not
+committed by mistake.
 
 ## What a run leaves
 
@@ -67,7 +69,8 @@ the answers beside the record. It does not say which answer is wanted. It can be
 continued. A second person adds `--reviewer <name>`; use a role or a made-up name.
 
 Review before you `show`. The report holds the marks of the evaluators, and only a person who has not
-seen them can tell whether they are any good.
+seen them can tell whether they are any good. `review` asks whether you know them or the version. If
+you started the run yourself, you know the version, so only a second person can review it blind.
 
 To find out whether a change helped, run the same experiment on both versions, the second time with
 `--candidate` for `price` and `run`, and compare them as in `docs/comparing-runs.md`. If the code in
@@ -77,6 +80,7 @@ examined in the same way.
 ## In Langfuse
 
 `plan` sends its traces to Langfuse as always, when tracking is on. Each attempt's folder also holds
-`trace-session.json` and `experiment-attempt.json`. The tracing code does not read them yet: with them
-it can group the traces by experiment, and tell the record which trace belongs to which attempt.
+`trace-session.json`, which puts all traces of the experiment into one session, and
+`experiment-attempt.json`. The tracing code does not read that second file yet: with it, it can label
+each trace, and tell the record which trace belongs to which attempt.
 Langfuse is for looking into one attempt. The record on disk is what counts.

@@ -97,7 +97,11 @@ async function runAttempts(order: ExperimentOrder, runFolder: string): Promise<A
       }
       const casePrice = price === null ? null : price.cases[index]!;
       let result = await runAttempt(runFolder, { item, attempt, price: casePrice, experimentId: experiment.experiment_id, variant, isStopped }, runCommand);
-      if (await hasCodeChanged(order)) {
+      const now = await order.readCode().catch(() => null);
+      if (now === null) {
+        // Nothing shows that the code changed, so what was paid for still counts.
+        whyStopped = 'Git could not say whether the code is still the same.';
+      } else if (!isSameCode(now, order.code)) {
         whyStopped = 'The code changed during the run.';
         result = { ...result, status: 'not_run', marks: [], failure: { step: null, code: 'code_changed', message: whyStopped } };
       } else if (result.status === 'crashed' && isStopped()) {
@@ -117,9 +121,8 @@ async function runAttempts(order: ExperimentOrder, runFolder: string): Promise<A
   return attempts;
 }
 
-async function hasCodeChanged({ code, readCode }: ExperimentOrder): Promise<boolean> {
-  const now = await readCode().catch(() => null);
-  return now === null || now.commit !== code.commit || now.changes !== code.changes;
+function isSameCode(first: CodeVersion, second: CodeVersion): boolean {
+  return first.commit === second.commit && first.changes === second.changes;
 }
 
 // ── The record ───────────────────────────────────────────────────────────────

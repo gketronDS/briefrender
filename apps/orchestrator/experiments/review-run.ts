@@ -6,7 +6,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { printableSentence } from '../../../packages/contracts/src/printable-text.ts';
 import { readExperimentFile } from './experiment-file.ts';
-import { REVIEWS_FOLDER, markKey, readReviews } from './person-review.ts';
+import { REVIEWS_FOLDER, ReviewSchema, markKey, readReviews } from './person-review.ts';
 import type { PersonReview } from './person-review.ts';
 import { readRunRecord } from './record-files.ts';
 import { attemptPath, readScenes } from './run-attempt.ts';
@@ -18,7 +18,12 @@ export interface Conversation {
   ask(question: string): Promise<string | null>;
 }
 
+const LONGEST_REVIEWER_NAME = 80;
+
 export async function reviewRun(runFolder: string, reviewer: string, conversation: Conversation): Promise<{ isDone: boolean; message: string }> {
+  if (reviewer.length > LONGEST_REVIEWER_NAME) {
+    return { isDone: false, message: `The name of the reviewer may have ${LONGEST_REVIEWER_NAME} characters at most.` };
+  }
   const reading = await readRunRecord(runFolder);
   if (reading.status === 'refused') {
     return { isDone: false, message: reading.message };
@@ -48,7 +53,7 @@ export async function reviewRun(runFolder: string, reviewer: string, conversatio
   };
   const path = join(runFolder, REVIEWS_FOLDER, `${randomUUID()}.json`);
   await mkdir(join(runFolder, REVIEWS_FOLDER), { recursive: true });
-  await writeFile(path, `${JSON.stringify(review, null, 2)}\n`, { flag: 'wx' });
+  await writeFile(path, `${JSON.stringify(ReviewSchema.parse(review), null, 2)}\n`, { flag: 'wx' });
   return { isDone: true, message: printableSentence(`Saved ${marks.length} answers in ${path}`) };
 }
 

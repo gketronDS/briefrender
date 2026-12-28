@@ -13,7 +13,7 @@ import type { Conversation } from './review-run.ts';
 import type { CommandRunner } from './run-attempt.ts';
 import { runExperiment } from './run-experiment.ts';
 import type { CodeVersion } from './run-experiment.ts';
-import type { RunRecord } from './run-record.ts';
+import type { Attempt, RunRecord } from './run-record.ts';
 import { markLines, summaryLines } from './show-run.ts';
 
 export const EXPERIMENT_USAGE = [
@@ -24,9 +24,10 @@ export const EXPERIMENT_USAGE = [
 ];
 
 export interface ExperimentEnvironment {
-  readCode(): Promise<CodeVersion>;
-  // Whether the commands will find a key for the model.
-  hasKey: boolean;
+  // Without the runs and approvals of this experiment, which are no part of the code.
+  readCode(experimentFolder: string): Promise<CodeVersion>;
+  // Why the commands would refuse a paid run here, such as a missing key. Null when they would not.
+  paidRunRefusal(): Promise<string | null>;
   runCommand: CommandRunner;
   isStopped: () => boolean;
   conversation: Conversation;
@@ -87,7 +88,7 @@ function readRunFlags(flags: string[]): HowToRun | null {
 
 async function showPrice(folder: string, variant: RunRecord['variant'], { readCode, conversation }: ExperimentEnvironment): Promise<number> {
   const experiment = await readExperiment(folder);
-  const code = await readCode();
+  const code = await readCode(folder);
   const price = await priceExperiment(experiment, folder, code.commit, variant);
   priceLines(experiment, price, folder, variant).forEach(conversation.say);
   if (code.changes !== null) {
@@ -112,18 +113,19 @@ function priceLines({ question, repeats, cases }: Experiment, price: ExperimentP
 async function run(folder: string, { digest, variant }: HowToRun, environment: ExperimentEnvironment): Promise<number> {
   const { say } = environment.conversation;
   const experiment = await readExperiment(folder);
-  const code = await environment.readCode();
+  const code = await environment.readCode(folder);
   const price = digest === null ? null : await priceExperiment(experiment, folder, code.commit, variant);
   if (price !== null && code.changes !== null) {
     say('This version has changes that are not committed, so nobody could repeat the run. Nothing was sent.');
     return 1;
   }
-  if (price !== null && !environment.hasKey) {
-    say('There is no ANTHROPIC_API_KEY, so nothing was sent.');
-    return 1;
-  }
   if (price !== null && digest !== price.digest) {
     say('The approved price does not belong to this experiment as it is now, or it was used already. Nothing was sent. Look at the price again.');
+    return 1;
+  }
+  const refusal = price === null ? null : await environment.paidRunRefusal();
+  if (refusal !== null) {
+    say(refusal);
     return 1;
   }
   const { folder: runFolder, record } = await runExperiment({
@@ -132,11 +134,11 @@ async function run(folder: string, { digest, variant }: HowToRun, environment: E
     resultsFolder: join(folder, RUNS_FOLDER),
     variant,
     code,
-    readCode: environment.readCode,
+    readCode: () => environment.readCode(folder),
     price,
     runCommand: environment.runCommand,
     isStopped: environment.isStopped,
-    onAttempt: ({ case_id, attempt, status, costs }, done, total) => say(`${done} of ${total}: ${case_id} attempt ${attempt} ${status}, $${costs.model_estimated_usd.toFixed(4)}`),
+    onAttempt: (attempt, done, total) => say(progressLine(attempt, done, total)),
   });
   [
     '',
@@ -147,6 +149,12 @@ async function run(folder: string, { digest, variant }: HowToRun, environment: E
     'Next: `review` this folder, and only then `show` it.',
   ].forEach(say);
   return record.attempts.every((attempt) => attempt.status === 'finished') ? 0 : 1;
+}
+
+function progressLine({ case_id, attempt, status, costs }: Attempt, done: number, total: number): string {
+  const { model_estimated_usd: estimated, model_at_most_usd: atMost } = costs;
+  const range = atMost > estimated ? `, at most $${atMost.toFixed(4)}` : '';
+  return `${done} of ${total}: ${case_id} attempt ${attempt} ${status}, $${estimated.toFixed(4)}${range}`;
 }
 
 async function show(folder: string, say: (line: string) => void): Promise<number> {

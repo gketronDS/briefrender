@@ -7,6 +7,7 @@ import { clipped, printableSentence } from '../../../packages/contracts/src/prin
 import { parseVideoPlan } from '../../../packages/contracts/src/video-plan.ts';
 import { RETRY_LABEL_SUFFIX } from '../director/narrate.ts';
 import { checkProhibitedWords, checkRequiredWords } from './claim-words.ts';
+import { caseFingerprint } from './experiment-file.ts';
 import type { ExperimentCase, ExperimentClaim } from './experiment-file.ts';
 import type { CasePrice } from './price-experiment.ts';
 import { sha256Of } from './record-files.ts';
@@ -69,6 +70,9 @@ export async function runAttempt(runFolder: string, order: AttemptOrder, runComm
   try {
     await mkdir(join(runFolder, 'attempts'), { recursive: true });
     await cp(item.inputFolder, folder, { recursive: true, errorOnExist: true, force: false });
+    if ((await caseFingerprint(item.definition, folder)) !== item.sha256) {
+      return notRun(item.id, attempt, `The input of ${item.id} changed during the run.`);
+    }
     await writeTraceFiles(folder, order);
     // Copying can take a while, so this is the last moment to look.
     if (isStopped()) {
@@ -96,7 +100,9 @@ interface CommandEnded {
 
 async function readResult({ order, folder, path, result, seconds }: CommandEnded): Promise<Attempt> {
   const { item, attempt, price } = order;
-  const narration = result.exitCode === 0 ? await readNarration(folder) : null;
+  // The plan is written last. Whoever was stopped after that, while sending traces, is done.
+  const wasStopped = result.exitCode === null || result.exitCode > 128;
+  const narration = result.exitCode === 0 || wasStopped ? await readNarration(folder) : null;
   const code = result.exitCode === 0 ? 'no_plan' : `exit_${result.exitCode ?? 'killed'}`;
   return {
     case_id: item.id,

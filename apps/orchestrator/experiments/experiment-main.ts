@@ -1,11 +1,14 @@
 // npm run experiment: connects the command to git, the terminal and the real Briefrender commands.
-import { execFile, spawn } from 'node:child_process';
-import type { ChildProcess } from 'node:child_process';
+import { spawn } from 'node:child_process';
+import type { ChildProcess, ChildProcessByStdio } from 'node:child_process';
+import { realpath } from 'node:fs/promises';
+import { isAbsolute, join, relative } from 'node:path';
 import { createInterface } from 'node:readline';
 import type { Interface } from 'node:readline';
+import type { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
-import { promisify } from 'node:util';
-import { ignoreReaderGone } from '../../cli/src/output-drain.ts';
+import { ignoreWriteErrors } from '../../cli/src/output-drain.ts';
+import { paidRunRefusal } from '../../cli/src/plan-command.ts';
 import { experimentCommand } from './experiment-command.ts';
 import type { Conversation } from './review-run.ts';
 import type { CommandRunner } from './run-attempt.ts';
@@ -14,37 +17,16 @@ import type { CodeVersion } from './run-experiment.ts';
 const REPOSITORY = fileURLToPath(new URL('../../../', import.meta.url));
 const CLI = fileURLToPath(new URL('../../cli/src/main.ts', import.meta.url));
 const LONGEST_ATTEMPT_MS = 15 * 60_000;
-const runFile = promisify(execFile);
 
-// Without the locks that a status takes, so that it does not disturb a person at work.
-async function git(...args: string[]): Promise<string> {
-  const { stdout } = await runFile('git', ['--no-optional-locks', ...args], { cwd: REPOSITORY, maxBuffer: 100_000_000 });
-  return stdout.trim();
+interface Ended {
+  exitCode: number | null;
+  output: string;
+  errors: string;
 }
 
-async function readCode(): Promise<CodeVersion> {
-  const [commit, branch, status, difference] = await Promise.all([git('rev-parse', 'HEAD'), git('branch', '--show-current'), git('status', '--porcelain'), git('diff', 'HEAD')]);
-  // The status names new files, which a diff leaves out. Their content is not kept.
-  return { commit, branch: branch || null, changes: status === '' ? null : `${status}\n\n${difference}\n` };
-}
-
-let running: ChildProcess | null = null;
-let isStopped = false;
-
-const runCommand: CommandRunner = (args, { contentInTraces }) =>
-  new Promise((resolve) => {
-    // Set or removed for each command, so that a value left in the terminal decides nothing.
-    const { BRIEFRENDER_TRACE_CONTENT: _, ...env } = process.env;
-    const child = spawn(process.execPath, [CLI, ...args], {
-      stdio: ['ignore', 'pipe', 'pipe'],
-      // In a group of its own, so that Ctrl-C reaches it once, from here, and not from the terminal too.
-      detached: true,
-      env: contentInTraces ? { ...env, BRIEFRENDER_TRACE_CONTENT: '1' } : env,
-      // Asks it to end, which leaves it time to write down what it cost.
-      timeout: LONGEST_ATTEMPT_MS,
-    });
-    running = child;
-    const lastResort = setTimeout(() => child.kill('SIGKILL'), LONGEST_ATTEMPT_MS + 60_000);
+// `output` holds what the program printed, errors included, in the order in which it came.
+function untilEnd(child: ChildProcessByStdio<null, Readable, Readable>): Promise<Ended> {
+  return new Promise((resolve) => {
     let output = '';
     let errors = '';
     child.stdout.setEncoding('utf8').on('data', (text: string) => (output += text));
@@ -52,17 +34,58 @@ const runCommand: CommandRunner = (args, { contentInTraces }) =>
       output += text;
       errors += text;
     });
-    const end = (exitCode: number | null) => {
-      clearTimeout(lastResort);
-      running = null;
-      resolve({ exitCode, output, lastError: errors.trim().split('\n').slice(-3).join(' ') });
-    };
-    child.on('error', (error) => {
-      errors += error.message;
-      end(null);
-    });
-    child.on('close', end);
+    child.on('error', (error) => resolve({ exitCode: null, output, errors: `${errors}\n${error.message}` }));
+    child.on('close', (exitCode) => resolve({ exitCode, output, errors }));
   });
+}
+
+async function git(...args: string[]): Promise<string> {
+  // Without the locks that a status takes, so that it does not disturb a person at work. `detached`
+  // keeps Ctrl-C away from it: a run that is being stopped still has to know what it tested.
+  const child = spawn('git', ['--no-optional-locks', ...args], { cwd: REPOSITORY, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+  const { exitCode, output, errors } = await untilEnd(child);
+  if (exitCode !== 0) {
+    throw new Error(`git ${args[0]} failed: ${errors.trim()}`);
+  }
+  return output.trim();
+}
+
+async function readCode(experimentFolder: string): Promise<CodeVersion> {
+  // An experiment may be kept in the repository. What it leaves there is no change of the code.
+  const place = relative(await realpath(REPOSITORY), await realpath(experimentFolder));
+  const isInside = !place.startsWith('..') && !isAbsolute(place);
+  const ownFolders = isInside ? ['runs', 'approvals'].map((name) => `:(exclude,literal)${join(place, name)}`) : [];
+  const [commit, branch, status, difference] = await Promise.all([
+    git('rev-parse', 'HEAD'),
+    git('branch', '--show-current'),
+    git('status', '--porcelain', '--untracked-files=all', '--', '.', ...ownFolders),
+    git('diff', 'HEAD'),
+  ]);
+  // The status names new files, which a diff leaves out. Their content is not kept.
+  return { commit, branch: branch || null, changes: status === '' ? null : `${status}\n\n${difference}\n` };
+}
+
+let running: ChildProcess | null = null;
+let isStopped = false;
+
+const runCommand: CommandRunner = async (args, { contentInTraces }) => {
+  // Set or removed for each command, so that a value left in the terminal decides nothing.
+  const { BRIEFRENDER_TRACE_CONTENT: _, ...env } = process.env;
+  const child = spawn(process.execPath, [CLI, ...args], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+    // In a group of its own, so that Ctrl-C reaches it once, from here, and not from the terminal too.
+    detached: true,
+    env: contentInTraces ? { ...env, BRIEFRENDER_TRACE_CONTENT: '1' } : env,
+    // Asks it to end, which leaves it time to write down what it cost.
+    timeout: LONGEST_ATTEMPT_MS,
+  });
+  running = child;
+  const lastResort = setTimeout(() => child.kill('SIGKILL'), LONGEST_ATTEMPT_MS + 60_000);
+  const { exitCode, output, errors } = await untilEnd(child);
+  clearTimeout(lastResort);
+  running = null;
+  return { exitCode, output, lastError: errors.trim().split('\n').slice(-3).join(' ') };
+};
 
 // Reads the answers of a person line by line. Opened by the first question, because an open terminal
 // keeps the program from ending.
@@ -91,9 +114,9 @@ const conversation: Conversation = {
   },
 };
 
-// `run … | head -1` must not end a run that costs money.
-ignoreReaderGone(process.stdout);
-ignoreReaderGone(process.stderr);
+// A closed terminal, or `run … | head -1`, must not end a run before its record is written.
+ignoreWriteErrors(process.stdout);
+ignoreWriteErrors(process.stderr);
 
 const argv = process.argv.slice(2);
 if (argv[0] === 'run' || argv[0] === 'review') {
@@ -108,5 +131,5 @@ if (argv[0] === 'run' || argv[0] === 'review') {
   }
 }
 
-process.exitCode = await experimentCommand(argv, { readCode, hasKey: Boolean(process.env.ANTHROPIC_API_KEY), runCommand, isStopped: () => isStopped, conversation });
+process.exitCode = await experimentCommand(argv, { readCode, paidRunRefusal: () => paidRunRefusal(process.env), runCommand, isStopped: () => isStopped, conversation });
 answers.close();
