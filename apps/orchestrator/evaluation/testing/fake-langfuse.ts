@@ -1,8 +1,8 @@
 // A small stand-in for a Langfuse server on this machine's loopback address. It keeps datasets
 // and items the way the endpoints are described in @langfuse/core: an item is written over when
-// its id is already there. Scores and spans are told apart as Langfuse's documentation says: a score
-// by its id, its name and the day of its timestamp; a span by its ids and its start time. Nobody has
-// compared it with a real server.
+// its id is already there. Scores are told apart as Langfuse's documentation says: by id, name and
+// the day of the timestamp. Of the traces it only keeps the spans. Nobody has compared it with a real
+// server.
 import { createServer } from 'node:http';
 import type { IncomingMessage } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -19,8 +19,6 @@ export interface ReceivedSpan {
   traceId: string;
   spanId: string;
   name: string;
-  parentSpanId?: string;
-  startTimeUnixNano: string;
   attributes: { key: string; value: { stringValue?: string } }[];
 }
 
@@ -70,9 +68,8 @@ export async function startFakeLangfuse(override: (request: ReceivedRequest) => 
       return dataset === undefined ? { status: 404, body: '{"message":"Dataset not found"}' } : { status: 200, body: JSON.stringify(dataset) };
     }
     if (method === 'POST' && path === DATASETS_PATH) {
-      const dataset = { id: 'made-by-the-server', ...record };
-      datasets.set(String(record.name), dataset);
-      return { status: 200, body: JSON.stringify(dataset) };
+      datasets.set(String(record.name), record);
+      return { status: 200, body: JSON.stringify({ id: 'made-by-the-server', ...record }) };
     }
     if (method === 'POST' && path === '/api/public/scores') {
       const batch = body as CreateScoreRequest[];
@@ -87,7 +84,7 @@ export async function startFakeLangfuse(override: (request: ReceivedRequest) => 
     if (method === 'POST' && path === '/api/public/otel/v1/traces') {
       const batch = (body as TraceBody).resourceSpans.flatMap((resource) => resource.scopeSpans.flatMap((scope) => scope.spans));
       for (const span of batch) {
-        spans.set([span.traceId, span.spanId, span.startTimeUnixNano].join(' '), span);
+        spans.set([span.traceId, span.spanId].join(' '), span);
       }
       return { status: 200, body: '{}' };
     }

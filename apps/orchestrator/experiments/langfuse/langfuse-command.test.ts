@@ -104,11 +104,11 @@ test('an attempt gets a score per decided mark, its shares with their counts, an
   assert.equal(mark?.dataType, 'BOOLEAN');
   assert.equal(mark?.environment, 'stand-in');
   assert.deepEqual(mark?.metadata, {
-    run_id: record.run_id, experiment_id: record.experiment_id, variant: 'candidate', kind: 'rehearsal', case_id: 'case-1', case_version: 1, attempt: 1,
+    run_id: record.run_id, experiment_id: record.experiment_id, variant: 'candidate', kind: 'rehearsal', commit: 'b'.repeat(40), case_id: 'case-1', case_version: 1, attempt: 1,
     evaluator: 'claim_words', evaluator_version: '1', evaluator_kind: 'code',
     claim_id: 'csv_default', dimension: 'factual_accuracy', capability: 'conflict_resolution', critical: true, is_opinion: false,
   });
-  for (const place of [server.baseUrl, record.experiment_id, `briefrender-experiment-${record.experiment_id}`]) {
+  for (const place of [server.baseUrl, `session ${record.experiment_id}`, 'variant = candidate', 'environment = stand-in']) {
     assert.ok(stdout.includes(place), stdout);
   }
 });
@@ -162,9 +162,9 @@ test('sending again doubles nothing, and a changed review replaces its own score
   const server = await startServer(t);
   const folder = await savedRun(t, smallRun());
   await sendTo(server, folder);
-  const [scores, spans, items] = [server.scores.size, server.spans.size, server.items.size];
+  const scores = server.scores.size;
   await sendTo(server, folder);
-  assert.deepEqual([server.scores.size, server.spans.size, server.items.size, server.datasets.size], [scores, spans, items, 1]);
+  assert.equal(server.scores.size, scores);
 
   await addReview(folder, [personMark()], {}, 'b.json');
   await sendTo(server, folder);
@@ -177,31 +177,31 @@ test('sending again doubles nothing, and a changed review replaces its own score
   assert.equal(valuesOf(server, FIRST_TRACE)['rehearsal / person / owner / json_default'], 1);
 });
 
-test('each repeat is an experiment of its own that holds every case once, crashes included', async (t) => {
+test('a crashed attempt is marked as not finished and gets no share', async (t) => {
+  const server = await startServer(t);
+  await sendTo(server, await savedRun(t, smallRun((run) => crash(run.attempts[1]!))));
+  const values = valuesOf(server, '2'.repeat(32));
+  assert.equal(values['rehearsal / summary / finished'], 0);
+  assert.ok(!Object.keys(values).some((name) => name.endsWith('share_met')));
+});
+
+test('only scores are sent: no dataset, and nothing is added to a trace', async (t) => {
+  const server = await startServer(t);
+  await sendTo(server, await savedRun(t, smallRun()));
+  assert.deepEqual(server.received.map(({ method, path }) => `${method} ${path}`), ['POST /api/public/scores']);
+});
+
+test('every score says which attempt of which version it belongs to', async (t) => {
   const server = await startServer(t);
   const record = smallRun((run) => crash(run.attempts[1]!));
-  await sendTo(server, await savedRun(t, record));
-  assert.equal(server.spans.size, 4);
-  const spans = [...server.spans.values()];
-  const experimentIds = new Set(spans.map((span) => attributesOf(span)['langfuse.experiment.id']));
-  assert.equal(experimentIds.size, 2);
-  for (const id of experimentIds) {
-    const own = spans.filter((span) => attributesOf(span)['langfuse.experiment.id'] === id);
-    const items = own.map((span) => attributesOf(span)['langfuse.experiment.item.id']!);
-    assert.deepEqual(items.toSorted(), [...server.items.keys()].toSorted());
-    assert.equal(new Set(own.map((span) => attributesOf(span)['langfuse.experiment.name'])).size, 1);
+  const folder = await savedRun(t, record);
+  await addReview(folder, [personMark()]);
+  await sendTo(server, folder);
+  for (const { name, traceId, metadata } of server.scores.values()) {
+    const { case_id, attempt } = record.attempts.find((item) => item.trace_id === traceId)!;
+    const { variant, kind, commit, case_id: scoreCase, attempt: scoreAttempt } = metadata as Record<string, unknown>;
+    assert.deepEqual({ variant, kind, commit, case_id: scoreCase, attempt: scoreAttempt }, { variant: 'candidate', kind: 'rehearsal', commit: 'b'.repeat(40), case_id, attempt }, name);
   }
-  const crashed = spans.find((span) => span.traceId === '2'.repeat(32))!;
-  const attributes = attributesOf(crashed);
-  assert.equal(attributes['langfuse.experiment.name'], `rehearsal candidate bbbbbbbbbbbb attempt 2 (run ${record.run_id.slice(0, 8)})`);
-  assert.equal(attributes['langfuse.experiment.item.root_observation_id'], crashed.spanId);
-  assert.equal(attributes['langfuse.experiment.dataset.id'], 'made-by-the-server');
-  assert.equal(attributes['langfuse.observation.output'], '{"status":"crashed"}');
-  assert.equal(attributes['session.id'], record.experiment_id);
-  assert.equal(valuesOf(server, crashed.traceId)['rehearsal / summary / finished'], 0);
-  const [item] = server.items.values();
-  assert.deepEqual(item?.input, { case_id: 'case-1', case_version: 1, case_sha256: '0'.repeat(64) });
-  assert.deepEqual(item?.metadata, { family: 'family-1', split: 'development' });
 });
 
 test('attempts without a trace and attempts that did not run are named, and send nothing', async (t) => {
@@ -241,7 +241,7 @@ test('no word of a reason, a comment, a correction, a failure or the question is
   await addReview(folder, [personMark({ comment: 'UNMISTAKABLE comment', correction: 'UNMISTAKABLE correction' })]);
   const { exitCode, stdout } = await sendTo(server, folder);
   assert.equal(exitCode, 0);
-  assert.ok(server.scores.size > 0 && server.spans.size > 0 && server.items.size > 0);
+  assert.ok(server.scores.size > 0);
   assert.doesNotMatch(JSON.stringify(server.received) + stdout, /UNMISTAKABLE/i);
 });
 
@@ -261,23 +261,21 @@ test('a sending that takes long says how far it is', async (t) => {
   let time = 0;
   t.mock.method(performance, 'now', () => (time += 3_000));
   const { stdout } = await sendTo(server, folder);
-  assert.match(stdout, /Still sending: 40 scores, 1 of 2 cases and 0 of 4 links .* so far\./);
+  assert.match(stdout, /Still sending: 40 scores so far\./);
 });
 
-const failures: [name: string, path: string, answer: FakeAnswer, expected: RegExp][] = [
-  ['the keys are wrong', 'scores', { status: 401, body: SECRET_KEY }, /did not accept the keys \(HTTP 401\)\. 0 scores/],
-  ['the server is too old for a list of scores', 'scores', { status: 400, body: SECRET_KEY }, /answered with HTTP 400\. 0 scores/],
-  ['the server redirects', 'scores', { status: 307, headers: { location: 'http://127.0.0.1:1/' } }, /HTTP 307/],
-  ['another program answers', 'scores', { status: 200, body: '{}' }, /not the answer of a Langfuse server/],
-  ['some scores are rejected', 'scores', { status: 207, body: `{"accepted":38,"rejected":2,"errors":[{"message":"${SECRET_KEY}"}]}` }, /did not take 2 scores\. 38 scores, 2 of 2 cases and 4 of 4 links/],
-  ['the counts are impossible', 'scores', { status: 207, body: '{"accepted":41,"rejected":-1,"errors":[]}' }, /not the answer of a Langfuse server/],
-  ['an item fails', 'dataset-items', { status: 503 }, /HTTP 503\. 40 scores, 0 of 2 cases and 0 of 4 links/],
-  ['the links are refused', 'otel/v1/traces', { status: 400, body: SECRET_KEY }, /did not take .*\(HTTP 400\)\. 40 scores, 2 of 2 cases and 0 of 4 links/],
+const failures: [name: string, answer: FakeAnswer, expected: RegExp][] = [
+  ['the keys are wrong', { status: 401, body: SECRET_KEY }, /did not accept the keys \(HTTP 401\)\. 0 scores/],
+  ['the server is too old for a list of scores', { status: 400, body: SECRET_KEY }, /answered with HTTP 400\. 0 scores/],
+  ['the server redirects', { status: 307, headers: { location: 'http://127.0.0.1:1/' } }, /HTTP 307/],
+  ['another program answers', { status: 200, body: '{}' }, /not the answer of a Langfuse server/],
+  ['some scores are rejected', { status: 207, body: `{"accepted":38,"rejected":2,"errors":[{"message":"${SECRET_KEY}"}]}` }, /did not take 2 scores\. 38 scores arrived/],
+  ['the counts are impossible', { status: 207, body: '{"accepted":41,"rejected":-1,"errors":[]}' }, /not the answer of a Langfuse server/],
 ];
 
-for (const [name, path, answer, expected] of failures) {
+for (const [name, answer, expected] of failures) {
   test(`when ${name}, one sentence says what arrived and that repeating is safe`, async (t) => {
-    const server = await startServer(t, (request) => (request.path === `/api/public/${path}` ? answer : null));
+    const server = await startServer(t, (request) => (request.path === '/api/public/scores' ? answer : null));
     const { exitCode, stderr } = await sendTo(server, await savedRun(t, smallRun()));
     assert.equal(exitCode, 1);
     assert.match(stderr, expected);
@@ -373,10 +371,11 @@ test('a rehearsal and then this command put the scores on the traces that the re
   const sent = await runMain(['langfuse', runFolder], env);
   assert.equal(sent.exitCode, 0, sent.stderr);
   assert.deepEqual(new Set([...server.scores.values()].map((score) => score.traceId)), traces);
-  const links = [...server.spans.values()].filter((span) => span.name === 'briefrender.experiment_item');
-  assert.deepEqual(new Set(links.map((span) => span.traceId)), traces);
-  // The labels that find the traces of the run find the new observation too.
+  // What the command says to filter by is on the traces that "plan" sent.
   const planSpan = [...server.spans.values()].find((span) => span.name === 'briefrender.plan')!;
-  const labels = (span: ReceivedSpan) => Object.entries(attributesOf(span)).filter(([key]) => /^langfuse\.trace\.metadata\.|session|environment/.test(key) && !key.endsWith('.attempt'));
-  assert.deepEqual(Object.fromEntries(labels(links[0]!)), Object.fromEntries(labels(planSpan)));
+  const labels = attributesOf(planSpan);
+  assert.equal(labels['session.id'], EXPERIMENT.experiment_id);
+  assert.equal(labels['langfuse.trace.metadata.variant'], '"baseline"');
+  assert.equal(labels['langfuse.environment'], 'stand-in');
+  assert.ok(sent.stdout.includes(`session ${EXPERIMENT.experiment_id}`) && sent.stdout.includes('variant = baseline') && sent.stdout.includes('environment = stand-in'), sent.stdout);
 });

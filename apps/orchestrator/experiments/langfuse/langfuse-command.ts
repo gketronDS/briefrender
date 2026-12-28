@@ -53,21 +53,20 @@ export async function langfuseCommand(args: readonly string[], io: CommandIo, en
     return 0;
   }
   // Loaded only now, so that a run which is not tracked never loads Langfuse's library.
-  const { sendRun, sentLine } = await import('./send-run.ts');
+  const { sendRun } = await import('./send-run.ts');
   const { settings } = decision;
-  const { sent, problem } = await sendRun(results, settings, environment.fetch, say);
-  const whatArrived = sentLine(sent, record.exam.cases.length, traced.length);
+  const { sentScores, problem } = await sendRun(results, settings, environment.fetch, say);
+  const whatArrived = `${counted(sentScores, 'score', 'scores')} arrived`;
   if (problem !== null) {
     return refuse(`${problem} ${whatArrived}. Sending again is safe.`);
   }
-  const { datasetName, experimentName } = await import('./experiment-view.ts');
+  const { ENVIRONMENT } = await import('./attempt-scores.ts');
   [
     `${whatArrived}. Sending again replaces them.`,
     'A score can arrive before its trace, and shows once the trace is there.',
     `Where to look: ${printableLine(settings.baseUrl, LONG_TEXT)}`,
-    `  Traces with their scores: filter by the metadata experiment_id = ${record.experiment_id}, which is also the session.`,
-    `  Dataset: ${datasetName(record.experiment_id)}`,
-    `  Its experiments, one for each repeat: ${experimentName(record, 1)}${record.exam.repeats === 1 ? '' : `, and so on to attempt ${record.exam.repeats}`}`,
+    `  All runs of the experiment: the session ${record.experiment_id}, which is also the metadata experiment_id of each trace.`,
+    `  This version: filter the traces by the metadata variant = ${record.variant} and the environment = ${ENVIRONMENT[record.kind]}. case_id and attempt narrow it down.`,
   ].forEach(say);
   return 0;
 }

@@ -49,10 +49,9 @@ export async function pushDataset(dataset: Dataset, settings: LangfuseSettings, 
 
 // Whether making a dataset a second time is allowed is not said in the library, so it is
 // looked up first. A dataset that is there keeps the description it was made with.
-export async function makeDatasetUnlessThere(request: CreateDatasetRequest, settings: LangfuseSettings, fetchFunction: typeof fetch): Promise<unknown> {
+async function makeDatasetUnlessThere(request: CreateDatasetRequest, settings: LangfuseSettings, fetchFunction: typeof fetch): Promise<void> {
   const path = `/api/public/v2/datasets/${encodeURIComponent(request.name)}`;
   const existing = await requestLangfuse('GET', path, undefined, settings, fetchFunction);
   const dataset = existing ?? (await requestLangfuse('POST', '/api/public/v2/datasets', request, settings, fetchFunction));
   requireField(dataset, 'name', request.name, settings);
-  return dataset;
 }

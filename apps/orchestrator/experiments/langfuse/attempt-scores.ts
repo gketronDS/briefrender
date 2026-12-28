@@ -35,7 +35,7 @@ export function scoresOfAttempt(results: RunResults, runCase: RunCase, attempt: 
 
 // No part can hold a space, so two different scores never get the same name.
 function score({ results, runCase, attempt }: Subject, dataType: 'BOOLEAN' | 'NUMERIC', nameParts: string[], value: number, details: Record<string, unknown> = {}): CreateScoreRequest {
-  const { run_id, experiment_id, variant, kind, finished_at } = results.record;
+  const { run_id, experiment_id, variant, kind, finished_at, version_tested } = results.record;
   const name = [...(kind === 'rehearsal' ? ['rehearsal'] : []), ...nameParts].join(' / ');
   return {
     id: stableId(32, 'score', run_id, attempt.case_id, attempt.attempt, name),
@@ -47,7 +47,7 @@ function score({ results, runCase, attempt }: Subject, dataType: 'BOOLEAN' | 'NU
     // Langfuse replaces a score only when id, name and day are the same. So this is the day of the
     // run also for a review that was written later.
     timestamp: finished_at,
-    metadata: { run_id, experiment_id, variant, kind, case_id: attempt.case_id, case_version: runCase.version, attempt: attempt.attempt, ...details },
+    metadata: { run_id, experiment_id, variant, kind, commit: version_tested.commit, case_id: attempt.case_id, case_version: runCase.version, attempt: attempt.attempt, ...details },
   };
 }
 

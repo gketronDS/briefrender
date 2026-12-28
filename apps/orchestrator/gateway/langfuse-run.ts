@@ -470,7 +470,7 @@ class CaseHandler extends StepHandler {
 // The labels as metadata of the whole trace. Each is named here, so nothing else can reach the
 // trace. Langfuse's library writes metadata as JSON text, one attribute per key, and leaves out a
 // value of more than 200 characters; the longest here has 82.
-export function experimentAttributes(attempt: ExperimentAttempt): Record<string, string> {
+function experimentAttributes(attempt: ExperimentAttempt): Record<string, string> {
   const { experiment_id, variant, case_id, case_version, case_sha256, attempt: attemptNumber, kind } = attempt;
   const labels = { experiment_id, variant, case_id, case_version, case_sha256, attempt: attemptNumber, kind };
   const attributes = Object.entries(labels).map(([key, value]) => [`${LangfuseOtelSpanAttributes.TRACE_METADATA}.${key}`, JSON.stringify(value)]);
