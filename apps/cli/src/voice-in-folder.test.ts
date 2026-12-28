@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdtemp, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, beforeEach, test } from 'node:test';
 import type { LocalFile } from '../../../packages/server/src/projects/deck-files.ts';
 import { writeLocalFile } from '../../../packages/server/src/testing/sample-project.ts';
 import { voiceEntry, voiceJsonText } from '../../../packages/server/src/testing/sample-voice.ts';
+import { readLocalFile } from './project-folder.ts';
 import { readFolderVoice } from './voice-in-folder.ts';
 import type { FolderVoice } from './voice-in-folder.ts';
 
@@ -76,4 +77,26 @@ test('a voice that cannot be kept says why, is named, and does not hide the paid
   }
   await writeFile(join(folder, 'voice.json'), Buffer.from([0xff]));
   assert.deepEqual(problemOf(await readFolderVoice(folder)), { code: 'file_not_utf8', message: 'Cannot read voice: JOB/voice.json is not UTF-8 text; save it as UTF-8' });
+});
+
+test('a voice command that finishes while the folder is read is noticed', async () => {
+  const [ann, bob] = [await write('voice/ann.wav', `${WAV}ann`), await write('voice/bob.wav', `${WAV}bob`)];
+  await writeVoice(voiceEntry('s1', ann));
+  const replacing: typeof readLocalFile = async (...input) => {
+    const file = await readLocalFile(...input);
+    await writeVoice(voiceEntry('s1', bob));
+    return file;
+  };
+  const result = await readFolderVoice(folder, replacing);
+  assert.equal(problemOf(result).message, 'voice.json changed while it was being read. Wait until no voice command is running, then save again.');
+  assert.equal((await readFolderVoice(folder)).track.status, 'ready');
+});
+
+test('a paid clip that disappears while the folder is read is left out', async () => {
+  const clip = await write('voice/elevenlabs/s1.mp3', 'ID3 paid');
+  const vanishing: typeof readLocalFile = async (...input) => {
+    await rename(clip.sourcePath, join(folder, 'elsewhere.mp3'));
+    return readLocalFile(...input);
+  };
+  assert.deepEqual((await readFolderVoice(folder, vanishing)).clips, []);
 });

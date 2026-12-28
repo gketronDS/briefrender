@@ -54,11 +54,16 @@ export async function readFolderVoice(folder: string, readFile: typeof readLocal
       problem ??= file;
     }
   }
-  const track = problem ?? prepareTrack(voiceText, files);
+  const hasChanged = JSON.stringify(await readVoiceText(folder)) !== JSON.stringify(voiceText);
+  const track = hasChanged ? changedMeanwhile() : (problem ?? prepareTrack(voiceText, files));
   const { clips } = choosePaidClips(files);
   const named = track.status === 'refused' ? [VOICE_FILE, ...files.map((file) => file.path)] : [];
   const keptFiles = track.status === 'ready' ? [...clips, ...track.prepared.files] : clips;
   return { track, clips, leftBehind: await withoutKept(realFolder, [...new Set([...named, ...listedPaths])], keptFiles) };
+}
+
+function changedMeanwhile(): Refused {
+  return refused('file_changed', 'voice.json changed while it was being read. Wait until no voice command is running, then save again.');
 }
 
 // Null when there is none.
