@@ -43,7 +43,8 @@ export function checkOriginal(deckText: string, file: OriginalFile): OriginalChe
   return { status: 'accepted', file: { ...file, mediaType: ORIGINAL_MEDIA_TYPE } };
 }
 
-function isUsableFileName(name: string): boolean {
+// Also asked before a kept file is written under its name: a database can be changed by other hands.
+export function isUsableFileName(name: string): boolean {
   const isPath = name.includes('/') || name.includes('\\') || name === '.' || name === '..';
   const hasBadCharacter = CANNOT_BE_STORED.test(name) || CONTROL_OR_FORMAT.test(name);
   return CAN_BE_SEEN.test(name) && [...name].length <= LONGEST_FILE_NAME && !isPath && !hasBadCharacter;
