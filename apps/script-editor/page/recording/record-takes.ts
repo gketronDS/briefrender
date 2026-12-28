@@ -8,7 +8,7 @@ import { makeFacePreview } from './face-preview.ts';
 import { makeRecorderPanel } from './recorder-panel.ts';
 import { makeRememberedDevices } from './remembered-devices.ts';
 import { makeSilenceWatch, makeTakeClock, QUIETEST_VOICE, secondsLeft, TAKE_LIMITS } from './take-clock.ts';
-import { FIRST_STATE, isWithCamera, mayGoOnByItself, mayRecord, nextState, takeIsAtRisk } from './take-flow.ts';
+import { FIRST_STATE, isBusy, isWithCamera, mayGoOnByItself, mayRecord, nextState, takeIsAtRisk } from './take-flow.ts';
 import type { FlowEvent, FlowState } from './take-flow.ts';
 import { makeTakeSaver } from './take-saver.ts';
 import type { RecordedTake, TakeRecorderHost } from './take-saver.ts';
@@ -235,7 +235,7 @@ export function recordTakes(teleprompter: Teleprompter, host: TakeRecorderHost, 
   }
 
   // Ends a take that the person has not ended.
-  function endTake(end: 'limit' | 'lost' | 'camera_lost'): void {
+  function endTake(end: 'left' | 'limit' | 'lost' | 'camera_lost'): void {
     if (state.take.kind === 'recording' && recorded !== null) {
       recorded.end = end;
       teleprompter.stop();
@@ -396,8 +396,17 @@ export function recordTakes(teleprompter: Teleprompter, host: TakeRecorderHost, 
       event.preventDefault();
     }
   });
-  // The browser may keep the page to come back to it; its camera must not stay on meanwhile.
-  window.addEventListener('pagehide', practise);
+  // The browser may keep the page to come back to it; its camera must not stay on meanwhile, and the
+  // page must not say then that it is on.
+  window.addEventListener('pagehide', () => {
+    // While its devices are on: a take cannot end without them.
+    endTake('left');
+    if (takeIsAtRisk(state) || isBusy(state)) {
+      releaseDevices();
+    } else {
+      practise();
+    }
+  });
   if (browserCanRecord(false)) {
     navigator.mediaDevices.addEventListener('devicechange', () => void showDevices());
   }
