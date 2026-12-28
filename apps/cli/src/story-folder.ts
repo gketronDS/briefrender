@@ -21,7 +21,6 @@ import { findOutsideLink, outsideLinkRefusal, writeFileAtomically } from '../../
 import { createAnthropicGateway } from '../../orchestrator/gateway/anthropic-gateway.ts';
 import { withBudgetGuard } from '../../orchestrator/gateway/budget-guard.ts';
 import type { BudgetGuardedGateway } from '../../orchestrator/gateway/budget-guard.ts';
-import { NOT_RECORDED_LINE, readTracingSettings, startTracing } from '../../orchestrator/gateway/langfuse-setup.ts';
 import { GatewayError, sha256Hex } from '../../orchestrator/gateway/model-gateway.ts';
 import type { ModelGateway } from '../../orchestrator/gateway/model-gateway.ts';
 import { withReplyCache } from '../../orchestrator/gateway/reply-cache.ts';
@@ -32,6 +31,8 @@ import { materialSha256, previewStory as priceStory } from '../../orchestrator/s
 import { proposeStory as proposeFrom } from '../../orchestrator/story/propose-story.ts';
 import type { ProposedStory } from '../../orchestrator/story/propose-story.ts';
 import { StoryError } from '../../orchestrator/story/story-error.ts';
+import { storyFacts } from '../../orchestrator/story/story-facts.ts';
+import type { StoryEnding, StoryFailureCode } from '../../orchestrator/story/story-facts.ts';
 import { defaultStorySettings } from '../../orchestrator/story/story-limits.ts';
 import { slideTextProblem } from '../../orchestrator/story/check-proposal.ts';
 import { createStoryStandInGateway } from '../../orchestrator/story/story-stand-in.ts';
@@ -53,7 +54,8 @@ import type {
   StoryRequest,
   StoryState,
 } from './story-results.ts';
-import { readTrackingChoice } from './tracking-choice.ts';
+import { planStoryTracing, startStoryRecording } from './story-tracing.ts';
+import type { StoryRecording } from './story-tracing.ts';
 
 const BRIEF_FILE = 'brief.json';
 const COST_FILE = 'story-cost.json';
@@ -68,9 +70,12 @@ export interface StoryEnvironment {
   fetch: typeof fetch;
   // Stops the run: nothing more is sent, and the call returns with the code 'stopped'.
   signal?: AbortSignal;
-  // Only tests set it, to keep the traces in memory. The caller of a traced run ends its work
-  // with flushTracing() (langfuse-setup.ts), as main.ts does.
+  // Only tests set it, to keep the traces in memory.
   traceExporter?: SpanExporter;
+  // How the caller waits for the trace to be sent or saved, which takes at most 10 seconds and begins
+  // when the story and its cost are on disk. `sending` never rejects; it gives the sentence that says
+  // what did not arrive, or null. Without this function, `sending` is waited for to its end.
+  waitForTrace?: (sending: Promise<string | null>) => Promise<string | null>;
 }
 
 export interface ProposeOptions {
@@ -134,6 +139,8 @@ function readRequest(raw: unknown): StoryRequest | StoryRefusal {
 
 // ── Proposing ────────────────────────────────────────────────────────────────
 
+// Each run has a trace of its own and sends it before this returns, so several can go on at once in
+// one process. What did not arrive is said in the last note, or at the end of a refusal's message.
 export async function proposeStory(
   folder: string,
   rawRequest: unknown,
@@ -149,6 +156,38 @@ export async function proposeStory(
   if (outsideLink !== null) {
     return refusal('cannot_write', outsideLinkRefusal(outsideLink, 'sent or written'));
   }
+  // The trace is sent when the folder is free again: that may take a while.
+  let sendTrace: StoryRecording['send'] = async () => null;
+  const onRecording = (recording: StoryRecording): void => {
+    sendTrace = recording.send;
+  };
+  const waitForTrace = environment.waitForTrace ?? ((sending) => sending);
+  let traceProblem: string | null = null;
+  let result: ProposeStoryResult;
+  try {
+    result = await proposeInFolder(folder, request, mode, environment, options, onRecording);
+  } finally {
+    // Also after an error in this program: the trace shows what was paid for.
+    traceProblem = await waitForTrace(sendTrace());
+  }
+  return traceProblem === null ? result : withTraceProblem(result, traceProblem);
+}
+
+function withTraceProblem(result: ProposeStoryResult, traceProblem: string): ProposeStoryResult {
+  if (result.status === 'refused') {
+    return { ...result, message: `${result.message} ${traceProblem}` };
+  }
+  return { ...result, notes: [...result.notes, traceProblem] };
+}
+
+async function proposeInFolder(
+  folder: string,
+  request: StoryRequest,
+  mode: StoryMode,
+  environment: StoryEnvironment,
+  options: ProposeOptions,
+  onRecording: (recording: StoryRecording) => void,
+): Promise<ProposeStoryResult> {
   return underStoryLock(folder, async () => {
     const source = await readFolderSource(folder);
     if ('status' in source) {
@@ -160,7 +199,7 @@ export async function proposeStory(
     if (holdsWork && options.replace !== true) {
       return refusal('would_replace_changes', 'The story in this folder was changed or approved by a person, or cannot be read. A new proposal would replace it.');
     }
-    return propose(folder, request, source.material, 'story' in earlier ? earlier.story : null, mode, environment, options.freeTitle);
+    return propose(folder, request, source.material, 'story' in earlier ? earlier.story : null, mode, environment, options.freeTitle, onRecording);
   });
 }
 
@@ -172,8 +211,13 @@ async function propose(
   mode: StoryMode,
   environment: StoryEnvironment,
   freeTitle: string | undefined,
+  onRecording: (recording: StoryRecording) => void,
 ): Promise<ProposeStoryResult> {
   const settings = defaultStorySettings();
+  const tracingPlan = await planStoryTracing(folder, mode, environment.env);
+  if ('status' in tracingPlan) {
+    return tracingPlan;
+  }
   let approved: ApprovedRun | null = null;
   if (mode.kind === 'paid') {
     const environmentRefusal = paidRunRefusal(environment.env);
@@ -192,39 +236,50 @@ async function propose(
     approved = { digest: price.digest, maxRequests: price.maxRequests, maxCostUsd: price.maxCostUsd };
   }
 
-  const tracingDecision = readTracingSettings(environment.env, await readTrackingChoice(environment.env));
-  if (tracingDecision.kind === 'refused') {
-    return refusal('not_set_up', tracingDecision.refusal.message);
-  }
-  const tracing = await startTracing(tracingDecision, environment.traceExporter);
-  const notes = tracing !== null ? [tracing.startLine] : tracingDecision.kind === 'not-set-up' ? [NOT_RECORDED_LINE] : [];
-
   // The same layers as a paid plan: the client, the guard that holds the price, the saved
   // replies, the record of calls, and tracing outermost.
   const ledger = createUsageLedger();
   const guard = approved === null ? null : withBudgetGuard(createAnthropicGateway({ apiKey: environment.env.ANTHROPIC_API_KEY ?? '', fetch: environment.fetch }), approved);
   const model = guard === null ? createStoryStandInGateway() : withReplyCache(guard, join(folder, REPLY_CACHE_FOLDER));
   const recorded: ModelGateway = withUsageLedger(model, ledger);
+  const recording = await startStoryRecording(folder, mode, tracingPlan, environment.traceExporter);
+  if ('status' in recording) {
+    return recording;
+  }
+  onRecording(recording);
+  const { tracing, notes, finish } = recording;
   const gateway = tracing === null ? recorded : tracing.traceGateway(recorded);
 
-  const outcome = await outcomeOf(proposeFrom(material, request, gateway, settings), guard, environment.signal);
-  // Read once: a reply still under way may arrive later.
-  const records = [...ledger.records];
-  const counted = guard?.readCount() ?? null;
-  const cost: StoryCost = { currency: 'USD', known: totalCostUsd(records), atMost: counted?.countedCostUsd ?? 0 };
+  let outcome: ProposalOutcome;
+  let cost: StoryCost;
+  let wasSent = false;
   let costProblem: string | null = null;
-  if (approved !== null) {
-    const costFile = costFileJson(gateway.name, approved, counted, records);
-    costProblem =
-      (await writeProblem(() => writeFileAtomically(join(folder, COST_FILE), `${JSON.stringify(costFile, null, 2)}\n`), COST_FILE)) ??
-      (await writeProblem(() => appendJsonLine(join(folder, COST_HISTORY_FILE), { ...costFile, outcome: outcome.kind }), COST_HISTORY_FILE));
+  let traceProblem: string | null = null;
+  // What the trace says if an error in this program ends the run.
+  let ending: StoryEnding = { status: 'failed', code: 'unexpected_error' };
+  try {
+    outcome = await outcomeOf(proposeFrom(material, request, gateway, settings), guard, environment.signal);
+    ending = endingOf(outcome, material);
+    // Read once: a reply still under way may arrive later.
+    const records = [...ledger.records];
+    const counted = guard?.readCount() ?? null;
+    cost = { currency: 'USD', known: totalCostUsd(records), atMost: counted?.countedCostUsd ?? 0 };
+    wasSent = (counted?.requestsSent ?? 0) > 0;
+    if (approved !== null) {
+      const costFile = costFileJson(gateway.name, approved, counted, records);
+      costProblem =
+        (await writeProblem(() => writeFileAtomically(join(folder, COST_FILE), `${JSON.stringify(costFile, null, 2)}\n`), COST_FILE)) ??
+        (await writeProblem(() => appendJsonLine(join(folder, COST_HISTORY_FILE), { ...costFile, outcome: outcome.kind }), COST_HISTORY_FILE));
+    }
+  } finally {
+    traceProblem = await finish(ending);
   }
-  if (costProblem !== null) {
-    notes.push(`What this run cost could not be written down: ${costProblem}`);
-  }
+  const costNote = costProblem === null ? null : `What this run cost could not be written down: ${costProblem}`;
+  const missingFiles = [costNote, traceProblem].filter((note) => note !== null);
+  // A refusal has no notes, so its message says which files are missing.
+  const withMissingFiles = (message: string) => [message, ...missingFiles].join(' ');
   if (outcome.kind !== 'ok') {
-    const wasSent = (counted?.requestsSent ?? 0) > 0;
-    return { ...refusal(outcome.code, outcome.message), cost: wasSent ? cost : null };
+    return { ...refusal(outcome.code, withMissingFiles(outcome.message)), cost: wasSent ? cost : null };
   }
 
   const proposal = storyOf(outcome.proposed, material, request, earlier, approved === null ? null : settings.propose.model);
@@ -234,13 +289,27 @@ async function propose(
     // Kept beside the story, because `brief` will replace the deck.json it may come from.
     (await writeProblem(() => writeFileAtomically(join(folder, SOURCE_MATERIAL_FILE), `${printableJson(material, 2)}\n`), SOURCE_MATERIAL_FILE)) ??
     (await writeStory(folder, story));
-  return problem === null ? { ...stateOf(story), cost, notes } : { ...refusal('cannot_write', problem), cost: approved === null ? null : cost };
+  if (problem !== null) {
+    return { ...refusal('cannot_write', withMissingFiles(problem)), cost: approved === null ? null : cost };
+  }
+  return { ...stateOf(story), cost, notes: [...notes, ...missingFiles] };
 }
 
 type ProposalOutcome =
   | { kind: 'ok'; proposed: ProposedStory }
-  | { kind: 'failed'; code: 'nothing_supported' | 'model_failed'; message: string }
+  | { kind: 'failed'; code: 'nothing_supported' | 'model_failed'; traceCode: StoryFailureCode; message: string }
   | { kind: 'stopped'; code: 'stopped'; message: string };
+
+function endingOf(outcome: ProposalOutcome, material: SourceMaterial): StoryEnding {
+  switch (outcome.kind) {
+    case 'ok':
+      return { status: 'proposed', facts: storyFacts(outcome.proposed, material.passages.length) };
+    case 'failed':
+      return { status: 'failed', code: outcome.traceCode };
+    case 'stopped':
+      return { status: 'failed', code: 'stopped' };
+  }
+}
 
 // Waits for the proposal or for the signal, whichever comes first. The guard is stopped before
 // anything else can run, so no request starts after the signal.
@@ -249,10 +318,10 @@ async function outcomeOf(proposing: Promise<ProposedStory>, guard: BudgetGuarded
     (proposed): ProposalOutcome => ({ kind: 'ok', proposed }),
     (error: unknown): ProposalOutcome => {
       if (error instanceof StoryError) {
-        return { kind: 'failed', code: 'nothing_supported', message: error.message };
+        return { kind: 'failed', code: 'nothing_supported', traceCode: error.code, message: error.message };
       }
       if (error instanceof GatewayError) {
-        return { kind: 'failed', code: 'model_failed', message: `No story was made. ${printableSentence(error.message)}` };
+        return { kind: 'failed', code: 'model_failed', traceCode: error.code, message: `No story was made. ${printableSentence(error.message)}` };
       }
       throw error;
     },

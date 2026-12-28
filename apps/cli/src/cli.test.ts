@@ -427,7 +427,7 @@ test('usage errors exit 2 and print the usage line', async () => {
     // The usage text shows every command, in the order a user meets them.
     const commandNames = [...unknownCommand.stderr.matchAll(/npm run cli -- (\w+)/g)].map(([, name]) => name);
     const databaseCommands = [...PROJECT_USAGE_LINES.map(() => 'project'), ...JOB_USAGE_LINES.map(() => 'job')];
-    assert.deepEqual(commandNames, ['decompose', 'take', 'read', 'story', 'collect', 'draft', 'brief', 'facts', 'plan', 'edit', 'update', 'inspect', 'check', 'voice', 'script', 'app', 'render', 'tracking', ...databaseCommands]);
+    assert.deepEqual(commandNames, ['decompose', 'take', 'read', 'story', 'collect', 'draft', 'brief', 'facts', 'plan', 'edit', 'update', 'inspect', 'check', 'voice', 'script', 'app', 'render', 'tracking', 'tracking', ...databaseCommands]);
     assert.equal(unknownCommand.stderr.match(/Usage: /g)?.length, 1, unknownCommand.stderr);
 
     // An empty or blank --out (an unset shell variable, say) is bad usage too.

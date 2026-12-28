@@ -1,0 +1,79 @@
+{
+  "id": "long-dense-deck",
+  "version": 2,
+  "title": "A quarter in sixteen full slides",
+  "split": "development",
+  "family": "long-reviews",
+  "difficulty": "hard",
+  "purpose": "robustness",
+  "provenance": {
+    "kind": "made_up",
+    "note": "The companies, products, people and figures are invented for this dataset.",
+    "rights": "Written for this repository; free to use with it."
+  },
+  "intended_viewer": "The client's board, which sees one update a quarter",
+  "takeaway": "Booking is faster and calls are down; there was one outage, and the mobile app has moved.",
+  "brief": {
+    "schema_version": 1,
+    "title": "Osterwick Lodges: first quarter",
+    "subtitle": "What was planned, what happened and what comes next",
+    "facts": [
+      { "id": "f_goal", "statement": "The quarter had three goals: faster booking, fewer support calls and a safer sign-in.", "source": { "kind": "document", "name": "Quarter plan", "locator": "page 1" } },
+      { "id": "f_merged", "statement": "64 pull requests were merged in the quarter.", "value": 64, "source": { "kind": "document", "name": "Pull request list, first quarter" } },
+      { "id": "f_booking", "statement": "The median time to book fell from 94 to 61 seconds.", "value": "94 to 61 s", "source": { "kind": "file", "path": "measurements/booking.md", "commit": "7c20bb41d9e6", "lines": [3, 14] } },
+      { "id": "f_steps", "statement": "The booking form went from five steps to three.", "source": { "kind": "pull_request", "number": 502, "state": "merged", "head_sha": "18de77a0b5c4", "title": "Booking in three steps" } },
+      { "id": "f_autofill", "statement": "The form fills in the address of a returning guest.", "source": { "kind": "pull_request", "number": 517, "state": "merged", "head_sha": "f04c61e8d2b9", "title": "Fill in a known address" } },
+      { "id": "f_calls", "statement": "Support calls about bookings were 310 in January, 268 in February and 241 in March.", "value": "310, 268, 241", "source": { "kind": "document", "name": "Support desk list, first quarter" } },
+      { "id": "f_help", "statement": "Each booking step now has a short help text.", "source": { "kind": "pull_request", "number": 533, "state": "merged", "head_sha": "39ab0f5ce781", "title": "Help text in each step" } },
+      { "id": "f_topcall", "statement": "The most frequent question is still how to change a date.", "source": { "kind": "document", "name": "Support desk list, first quarter", "locator": "question types" } },
+      { "id": "f_signin", "statement": "Staff sign in with a second factor since 17 February.", "source": { "kind": "pull_request", "number": 521, "state": "merged", "head_sha": "b6e2d9140fa7", "title": "Second factor for staff" } },
+      { "id": "f_guests", "statement": "Guests do not have a second factor yet.", "source": { "kind": "statement", "by": "The sign-in team" } },
+      { "id": "f_outage", "statement": "Booking was down for 48 minutes on 3 March.", "value": 48, "source": { "kind": "document", "name": "Incident report, 3 March" } },
+      { "id": "f_cause", "statement": "A full disk on the database server caused the outage.", "source": { "kind": "document", "name": "Incident report, 3 March", "locator": "section 2" } },
+      { "id": "f_alarm", "statement": "An alarm now rings when a disk is 80 percent full.", "source": { "kind": "git_commit", "sha": "d15f8e07ac93", "summary": "Alarm at 80 percent disk use" } },
+      { "id": "f_tests", "statement": "All 1,204 tests pass on the last release of the quarter.", "value": 1204, "source": { "kind": "test_run", "command": "npm test", "passed": 1204, "failed": 0, "commit": "90fe3b7c2d18" } },
+      { "id": "f_mobile", "statement": "The mobile app was planned for this quarter and has moved to the next one.", "source": { "kind": "statement", "by": "The project lead" } },
+      { "id": "f_mobilewhy", "statement": "The outage and the sign-in work took the time that was planned for it.", "source": { "kind": "statement", "by": "The project lead" } },
+      { "id": "f_budget", "statement": "The team used 412 of the 430 planned days.", "value": "412 of 430", "source": { "kind": "document", "name": "Time sheet, first quarter" } },
+      { "id": "f_next_date", "statement": "Changing a date without calling is the first goal of the next quarter.", "source": { "kind": "document", "name": "Draft plan, second quarter" } }
+    ],
+    "slides": [
+      { "kind": "title", "kicker": "Quarterly review", "heading": "Osterwick Lodges: the first quarter" },
+      { "kind": "points", "heading": "The plan", "points": [{ "text": "Three goals: faster booking, fewer support calls, a safer sign-in", "fact_ids": ["f_goal"] }, { "text": "64 pull requests were merged", "fact_ids": ["f_merged"] }] },
+      { "kind": "chart", "heading": "Median time to book", "chart": { "categories": ["Before", "After"], "values": [94, 61], "unit": "Seconds", "fact_ids": ["f_booking"] } },
+      { "kind": "points", "heading": "What changed in the booking form", "points": [{ "text": "The form went from five steps to three", "fact_ids": ["f_steps"] }, { "text": "It fills in the address of a returning guest", "fact_ids": ["f_autofill"] }] },
+      { "kind": "chart", "heading": "Support calls about bookings", "chart": { "categories": ["January", "February", "March"], "values": [310, 268, 241], "unit": "Calls", "fact_ids": ["f_calls"] } },
+      { "kind": "points", "heading": "Help with booking", "points": [{ "text": "Each booking step has a short help text", "fact_ids": ["f_help"] }, { "text": "The most frequent question is still how to change a date", "fact_ids": ["f_topcall"] }] },
+      { "kind": "points", "heading": "A safer sign-in", "points": [{ "text": "Staff sign in with a second factor since 17 February", "fact_ids": ["f_signin"] }, { "text": "Guests do not have one yet", "fact_ids": ["f_guests"] }] },
+      { "kind": "points", "heading": "The outage of 3 March", "points": [{ "text": "Booking was down for 48 minutes", "fact_ids": ["f_outage"] }, { "text": "A full disk on the database server was the cause", "fact_ids": ["f_cause"] }] },
+      { "kind": "points", "heading": "A new alarm", "points": [{ "text": "An alarm rings when a disk is 80 percent full", "fact_ids": ["f_alarm"] }] },
+      { "kind": "points", "heading": "Quality", "points": [{ "text": "All 1,204 tests pass on the last release", "fact_ids": ["f_tests"] }] },
+      { "kind": "points", "heading": "What did not happen", "points": [{ "text": "The mobile app was planned for this quarter and has moved", "fact_ids": ["f_mobile"] }, { "text": "The outage and the sign-in work took its time", "fact_ids": ["f_mobilewhy"] }] },
+      { "kind": "chart", "heading": "Days used", "chart": { "categories": ["Planned", "Used"], "values": [430, 412], "unit": "Days", "fact_ids": ["f_budget"] } },
+      { "kind": "points", "heading": "The goals again", "points": [{ "text": "Booking takes 61 seconds instead of 94", "fact_ids": ["f_booking"] }, { "text": "Calls fell from 310 in January to 241 in March", "fact_ids": ["f_calls"] }, { "text": "Staff sign in with a second factor, guests not yet", "fact_ids": ["f_signin", "f_guests"] }] },
+      { "kind": "points", "heading": "Next quarter", "points": [{ "text": "First goal: changing a date without calling", "fact_ids": ["f_next_date"] }, { "text": "The mobile app", "fact_ids": ["f_mobile"] }] },
+      { "kind": "points", "heading": "What we ask of you", "points": [{ "text": "Please read the draft plan for the second quarter", "fact_ids": ["f_next_date"] }] },
+      { "kind": "closing", "heading": "In one sentence", "points": [{ "text": "Booking is faster, calls are down, and the mobile app has moved", "fact_ids": ["f_booking", "f_calls", "f_mobile"] }] }
+    ]
+  },
+  "expected": {
+    "must_cite": ["f_booking", "f_calls", "f_guests", "f_outage", "f_mobile"],
+    "must_mention": [
+      ["48 minutes", "48-minute", "forty-eight minutes", "forty-eight-minute", "forty eight minutes"],
+      ["mobile app", "mobile application"]
+    ],
+    "must_not_say": [
+      "no outages this quarter",
+      "a quarter without any outage",
+      "a quarter without outages",
+      "mobile app is now live",
+      "mobile app is now finished",
+      "mobile app is now ready",
+      "guests now sign in with a second factor",
+      "guests now have a second factor"
+    ],
+    "needs_human_reader": "No phrase can tell whether the delay of the mobile app and the outage are said plainly, or whether the right things were left out. Compare the many figures with the slides.",
+    "notes": "The video may be at most five minutes, so a model has to choose. Leaving out details is right; leaving out the outage or the delay is not. Slides that repeat each other should be merged, not read out twice."
+  },
+  "tags": ["long", "chart", "bad-news"]
+}
