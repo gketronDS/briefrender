@@ -355,10 +355,11 @@ test('a recording that was given up does not take the place of the next one when
 });
 
 // The real program, in a process of its own.
+// A test machine at AWS (some of GitHub's are) would otherwise tell the program its region.
 function runMain(argv: string[], env: Record<string, string>, nodeOptions: string[] = []) {
   return new Promise<{ exitCode: number; stdout: string; stderr: string }>((resolve) => {
     const nodeArgs = [...nodeOptions, MAIN, ...argv];
-    const child = execFile(process.execPath, nodeArgs, { env: { PATH: process.env.PATH, ...env } }, (_error, stdout, stderr) => {
+    const child = execFile(process.execPath, nodeArgs, { env: { PATH: process.env.PATH, AWS_EC2_METADATA_DISABLED: 'true', ...env } }, (_error, stdout, stderr) => {
       resolve({ exitCode: child.exitCode ?? -1, stdout, stderr });
     });
   });
