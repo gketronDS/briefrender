@@ -2,7 +2,7 @@
 // one. A subfolder that is a link is left out, wherever it leads: it could lead out of the folder, or
 // show one video twice. An editor that is already open does not ask here again before each change.
 import { createHash } from 'node:crypto';
-import { lstat, opendir, realpath, stat } from 'node:fs/promises';
+import { lstat, mkdir, opendir, realpath, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { printableSentence } from '../../../packages/contracts/src/printable-text.ts';
 import { isSafeRelativePath } from '../../../packages/contracts/src/safe-path.ts';
@@ -11,9 +11,10 @@ import { fileSystemError } from '../../cli/src/plan-files.ts';
 import { resolveJobFile } from '../../media-executor/src/job-files.ts';
 import { readVoiceEntries, VOICE_FILE } from '../../media-executor/src/voice/voice-file.ts';
 import { readVideoLength } from '../../script-editor/script-view.ts';
+import { addVideoFolder, UNFINISHED_PREFIX } from './add-video-folder.ts';
 import { sentenceWithoutFolder } from './problem-sentence.ts';
 import { ProjectStoreProblem } from './project-store.ts';
-import type { Principal, ProjectStore, ProjectSummary } from './project-store.ts';
+import type { CreatedProject, Principal, ProjectStore, ProjectSummary } from './project-store.ts';
 import { shellWord } from './shell-word.ts';
 
 // Far more than anyone's videos, but few enough for someone who names a wrong folder.
@@ -165,8 +166,8 @@ async function subfolderNames(root: string): Promise<string[]> {
       if (entryCount > MAX_ENTRIES) {
         throw new ProjectStoreProblem(`The folder ${printableSentence(root)} holds more than ${MAX_ENTRIES} files and folders, too many for a list of videos. Start the app with another folder.`);
       }
-      // A link is neither a folder nor a file here.
-      if (entry.isDirectory()) {
+      // A link is neither a folder nor a file here. A video that is still being made is no video yet.
+      if (entry.isDirectory() && !entry.name.startsWith(UNFINISHED_PREFIX)) {
         names.push(entry.name);
       }
     }
@@ -236,5 +237,22 @@ export async function createFolderProjects(videosFolder: string, { mayBeMissing 
     return canOpen ? { folder: video.folder } : null;
   }
 
-  return { list, open };
+  async function makeRoot(): Promise<string> {
+    try {
+      await mkdir(videosFolder, { recursive: true });
+      return await realpath(videosFolder);
+    } catch (error) {
+      const code = fileSystemError(error)?.code;
+      if (code === undefined) throw error;
+      throw new ProjectStoreProblem(`Cannot make the videos folder ${printableSentence(videosFolder)} (${code}).`);
+    }
+  }
+
+  async function create(_principal: Principal, { title }: { title: string }, fill: (folder: string) => Promise<void>): Promise<CreatedProject> {
+    const root = (await findRoot()) ?? (await makeRoot());
+    const name = await addVideoFolder(root, title, fill);
+    return { id: idOf(name), title: printableSentence(name) };
+  }
+
+  return { list, open, create };
 }

@@ -6,7 +6,7 @@ import type { VoiceTools } from '../../cli/src/voice-command.ts';
 import type { VoiceEnvironment } from '../../cli/src/voice-elevenlabs.ts';
 import type { ScriptView, ViewReply } from '../script-types.ts';
 import { startScriptServer } from '../server.ts';
-import type { ScriptServer } from '../server.ts';
+import type { ScriptServer, ScriptServerOptions } from '../server.ts';
 
 export interface Answer {
   status: number;
@@ -34,6 +34,7 @@ export const NO_NETWORK = (async () => {
 export interface EditorOptions {
   voice?: Partial<VoiceEnvironment>;
   tools?: VoiceTools;
+  video?: ScriptServerOptions['video'];
   hasSay?: boolean;
 }
 
@@ -45,6 +46,7 @@ export async function openEditor(t: TestContext, folder: string, options: Editor
     port: 0,
     voice: { elevenLabsApiKey: undefined, fetch: NO_NETWORK, ...options.voice },
     tools: options.tools,
+    video: options.video,
     hasSay: options.hasSay ?? false,
     terminal: { stdout: stream, stderr: stream },
   });

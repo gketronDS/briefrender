@@ -1,10 +1,10 @@
 // The inspector: the panel beside the video, or on a phone the sheet below it, that shows one part
-// of the selected scene. Every part stays on the page; layout.css hides those that are not open.
+// of the selected scene, or something about the whole video. Every part stays on the page; layout.css hides those that are not open.
 import { findElement } from './make-element.ts';
 
-export type InspectorPart = 'visual' | 'narration' | 'captions' | 'voice';
+export type InspectorPart = 'visual' | 'narration' | 'captions' | 'voice' | 'download';
 
-const TITLES: Record<InspectorPart, string> = { visual: 'Visual', narration: 'Narration', captions: 'Captions', voice: 'Voice' };
+const TITLES: Record<InspectorPart, string> = { visual: 'Visual', narration: 'Narration', captions: 'Captions', voice: 'Voice', download: 'Download your video' };
 
 export interface Inspector {
   open(part: InspectorPart): void;
@@ -20,6 +20,7 @@ export function makeInspector(onChange: (isOpen: boolean) => void): Inspector {
     visual: findElement('tool-visual', HTMLButtonElement),
     narration: findElement('tool-narration', HTMLButtonElement),
     captions: findElement('tool-captions', HTMLButtonElement),
+    download: findElement('open-download', HTMLButtonElement),
   };
   let openPart: InspectorPart | null = null;
 
@@ -72,6 +73,7 @@ export function makeInspector(onChange: (isOpen: boolean) => void): Inspector {
   tools.visual.addEventListener('click', () => pressTool('visual'));
   tools.narration.addEventListener('click', () => pressTool('narration'));
   tools.captions.addEventListener('click', () => pressTool('captions'));
+  tools.download.addEventListener('click', () => pressTool('download'));
   findElement('inspector-close', HTMLButtonElement).addEventListener('click', close);
   findElement('voice-back', HTMLButtonElement).addEventListener('click', () => open('narration'));
   document.addEventListener('keydown', (event) => {

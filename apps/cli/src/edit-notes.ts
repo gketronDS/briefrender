@@ -11,11 +11,13 @@ import { readOptionalJson } from './edit-files.ts';
 
 type EditedPlan = Extract<PlanEditResult, { status: 'edited' }>;
 
-export async function editNotes(folder: string, before: VideoPlan, edited: EditedPlan, options: { reassemble: boolean }): Promise<string[]> {
+export async function editNotes(folder: string, before: VideoPlan, edited: EditedPlan, options: { reassemble: boolean; leaveOutKeptTiming?: boolean }): Promise<string[]> {
   const timingNote = options.reassemble ? skippedNote : oldTimingNote;
+  // The update command has said it before the change, in words that do not speak of ops.
+  const timedChanges = options.leaveOutKeptTiming === true ? [] : edited.sceneChanges;
   return [
     ...factCheckNotes(before, edited.plan),
-    ...edited.sceneChanges.flatMap(timingNote),
+    ...timedChanges.flatMap(timingNote),
     ...oldMovesNotes(before, edited),
     ...(await voiceNotes(folder, before, edited)),
     ...(await renderedFileNotes(folder, edited.plan.revision)),
