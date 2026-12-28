@@ -1,6 +1,8 @@
 // The signs that HTML writes as names or numbers, such as '&lt;' or '&#39;'. The names that
 // ordinary pages use are known; another one stays as it is.
 
+import { withWindowsSigns } from './decode-text.ts';
+
 // The names of the characters 160 to 255, in their order.
 const LATIN_NAMES = `
   nbsp iexcl cent pound curren yen brvbar sect uml copy ordf laquo not shy reg macr deg plusmn sup2 sup3 acute micro para middot cedil sup1 ordm raquo
@@ -53,5 +55,5 @@ function characterOf(code: number): string {
     return REPLACEMENT;
   }
   // Old pages mean the Windows signs by these numbers, as in '&#150;' for a dash.
-  return code >= 0x80 && code <= 0x9f ? new TextDecoder('windows-1252').decode(Uint8Array.of(code)) : String.fromCodePoint(code);
+  return withWindowsSigns(String.fromCodePoint(code));
 }

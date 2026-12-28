@@ -6,6 +6,7 @@ import type { Passage } from '../../../../packages/contracts/src/source-material
 import { DeckReadError } from '../errors.ts';
 import { makeDocx, paragraph } from '../testing/docx.ts';
 import { makeStoredZip } from '../testing/stored-zip.ts';
+import { decodeText } from './decode-text.ts';
 import { documentFormat, readDocument } from './read-document.ts';
 import type { DocumentFormat } from './read-document.ts';
 
@@ -191,6 +192,12 @@ test('a page without a main part keeps its header, but not its footer', async ()
 test('signs written as names or numbers, also ones that stand for nothing', async () => {
   const material = await read('<h2 id="a&#xD800;">&alpha; &le; &frac12; &#150; &#xD800; &#0; &unknown;</h2><p>x</p>', 'html', 'https://a.com/');
   assert.deepEqual(material.passages[0]?.section, ['α ≤ ½ – \ufffd \ufffd &unknown;']);
+});
+
+test('an old Windows text keeps its dashes and curly quotes, whichever Node reads it', () => {
+  const bytes = Uint8Array.from([0x93, 0x47, 0x72, 0xfc, 0xdf, 0x65, 0x94, 0x20, 0x96, 0x20, 0x80, 0x35, 0x85, 0x9f]);
+  assert.equal(decodeText(bytes), '“Grüße” – €5…Ÿ');
+  assert.equal(decodeText(bytes, 'iso-8859-1'), '“Grüße” – €5…Ÿ');
 });
 
 test('Markdown: code in quotations and in sentences', async () => {
