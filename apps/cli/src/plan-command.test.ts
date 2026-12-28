@@ -954,10 +954,10 @@ test('plan.json is replaced whole, never written in place, and keeps its permiss
     // A second name for the same file: writing in place would change it too.
     await link(planPath, join(folder, 'earlier'));
     const captured = captureIo();
-    assert.equal(await runPlanCommand(['plan', folder, '--stand-in'], captured.io, environment({}, refusingFetch)), 0, captured.stderr());
+    assert.equal(await runPlanCommand(['plan', folder, '--stand-in', '--replace'], captured.io, environment({}, refusingFetch)), 0, captured.stderr());
     assert.equal(await readFile(join(folder, 'earlier'), 'utf8'), 'the earlier plan');
     parseVideoPlan(JSON.parse(await readFile(planPath, 'utf8')));
     assert.equal((await stat(planPath)).mode & 0o777, 0o600);
-    assert.deepEqual((await readdir(folder)).sort(), ['deck.json', 'earlier', 'plan-cost.json', 'plan.json']);
+    assert.deepEqual((await readdir(folder)).sort(), ['deck.json', 'earlier', 'plan-cost.json', 'plan-written.json', 'plan.json']);
   });
 });
