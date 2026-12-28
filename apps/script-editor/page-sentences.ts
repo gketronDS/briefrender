@@ -10,6 +10,7 @@ const PAGE_ADVICE: [commandSays: string, pageSays: string][] = [
   ['run the command again', 'use “Show scenes and cost” again'],
   ['render with --no-voice, or ', ''],
   ['run voice again', 'record it again or use “Remake voice” under “Narration”'],
+  ['use its take again in the script editor', 'use its take again under “Narration”'],
   ['run check again', 'use “Check” again'],
 ];
 

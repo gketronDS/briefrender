@@ -30,6 +30,7 @@ test('brackets are a list of scenes only where the check lists scenes', () => {
 
 test('advice for the command line becomes advice for the page', () => {
   assert.equal(forPage('It speaks the earlier words; run voice again.'), 'It speaks the earlier words; record it again or use “Remake voice” under “Narration”.');
+  assert.equal(forPage('Your recording speaks the earlier words; record it again, or use its take again in the script editor if it still fits.'), 'Your recording speaks the earlier words; record it again, or use its take again under “Narration” if it still fits.');
   assert.equal(forPage('Op 2: "x" is unknown.'), '"x" is unknown.');
 });
 
