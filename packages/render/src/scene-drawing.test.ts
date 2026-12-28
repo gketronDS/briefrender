@@ -6,6 +6,7 @@ import type { Deck } from '../../contracts/src/deck.ts';
 import { parseRenderManifest } from '../../contracts/src/render-manifest.ts';
 import { parseVideoPlan } from '../../contracts/src/video-plan.ts';
 import type { VideoPlan } from '../../contracts/src/video-plan.ts';
+import { viewportForBox } from './camera.ts';
 import { compileManifest, scenePicturePaths } from './compile-manifest.ts';
 import { loadCaptionFontMetrics } from './font-metrics.ts';
 
@@ -139,4 +140,44 @@ test('a slide with far too many elements is one problem, however many of them ar
   assert.deepEqual(messagesOf(deck, planOf('unit_1')), message(31));
   deck.units[0]!.element_ids = Array(30).fill('h');
   assert.equal(compile(deck, planOf('unit_1')).status, 'ready');
+});
+
+// Unit 1 with a picture beside the heading.
+function deckWithPlacedPicture(path = 'assets/page.png'): Deck {
+  const deck = mixedDeck();
+  const page = { id: 'pic', kind: 'image', role: 'picture', content_hash: SHA, text: 'The page after paying', bbox: { x: 0.05, y: 0.3, w: 0.4, h: 0.5 }, raster: { sha256: SHA, media_type: 'image/png', path } };
+  const units = deck.units.map((unit, index) => (index === 0 ? { ...unit, element_ids: ['h', 'pic'] } : unit));
+  return parseDeck({ ...deck, units, elements: { ...deck.elements, pic: page } });
+}
+
+test('a picture that a slide places is measured, kept in proportion and written to the manifest', () => {
+  const deck = deckWithPlacedPicture();
+  assert.deepEqual(scenePicturePaths(deck, planOf('unit_1', 'unit_1')), ['assets/page.png', LOGO_PATH]);
+  const result = compile(deck, planOf('unit_1'), new Map([...SIZES, ['assets/page.png', { width: 1000, height: 500 }]]));
+  assert.ok(result.status === 'ready', JSON.stringify(result));
+  const { drawing } = result.manifest.scenes[0]!;
+  const [placed] = drawing?.pictures ?? [];
+  assert.equal(drawing?.pictures?.length, 1);
+  assert.deepEqual(placed?.picture, { path: 'assets/page.png', sha256: SHA, width_px: 1000, height_px: 500 });
+  const { w = 0, h = 1 } = placed?.rect ?? {};
+  assert.ok(Math.abs((w * 1920) / (h * 1080) - 2) < 0.01);
+});
+
+test('a placed picture that is missing or lies outside the folder is refused, not left out', () => {
+  assert.match(messagesOf(deckWithPlacedPicture(), planOf('unit_1')).join(), /scn_01/);
+  assert.deepEqual(scenePicturePaths(deckWithPlacedPicture('../page.png'), planOf('unit_1')), [LOGO_PATH]);
+  assert.notDeepEqual(messagesOf(deckWithPlacedPicture('../page.png'), planOf('unit_1')), []);
+});
+
+test('the camera of a slide with no placed picture is the same as before', () => {
+  const plan = planOf('unit_1');
+  const low = { x: 0.05, y: 0.3, w: 0.39, h: 0.5 };
+  plan.scenes[0]!.focus_order = [{ kind: 'zoom_in', element_id: 'p', bbox: low, start: 0, duration: 0.5 }];
+  const zoomOf = (deck: Deck) => {
+    const result = compile(deck, plan, new Map([...SIZES, ['assets/page.png', { width: 1000, height: 500 }]]));
+    assert.ok(result.status === 'ready', JSON.stringify(result));
+    return Math.max(...result.manifest.scenes[0]!.camera.segments.map((segment) => segment.to.zoom));
+  };
+  assert.equal(zoomOf(mixedDeck()), viewportForBox(low).zoom);
+  assert.ok(zoomOf(deckWithPlacedPicture()) < viewportForBox(low).zoom);
 });

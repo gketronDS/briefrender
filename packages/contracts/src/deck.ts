@@ -49,7 +49,7 @@ export const VisualElementSchema = z.looseObject({
   role: z.string().max(40).optional(),
   // The facts behind what the element shows: ids from the deck's `source.facts`.
   fact_ids: z.array(z.string().max(40)).max(20).optional(),
-  // The small label above a code block.
+  // The small label above a code block: its language, or the file it is from.
   code_language: z.string().max(200).optional(),
   // Set by the readers of documents (PDF, notebook): narration may cite the element however
   // small it is. See source-gaps.ts.

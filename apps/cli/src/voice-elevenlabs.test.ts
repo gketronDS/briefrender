@@ -168,6 +168,18 @@ test('a confirmed run saves the clips, the cost and voice.json; the next run cos
   assert.equal(service.requests.length, 2);
 });
 
+test('what the service says each request cost stands beside our own number, which stays the same', async () => {
+  const folder = await freshJob();
+  const service = fakeElevenLabs((request) => {
+    const headers: Record<string, string> = request.text === NARRATIONS[0] ? { 'character-cost': '25' } : { 'character-cost': 'many' };
+    return new Response(JSON.stringify(speechReply(request.text, mp3, 2)), { headers });
+  });
+  assert.equal((await confirmed(folder, service)).exitCode, 0);
+  const cost = await readJson(folder, 'voice-cost.json');
+  assert.equal(cost.cost_of_saved_clips_usd, 0.00704);
+  assert.deepStrictEqual(cost.requests.map((request: any) => request.reported_character_cost), [25, null]);
+});
+
 test('of two confirmed runs at the same moment only one sends anything', async () => {
   const folder = await freshJob();
   const digest = await digestFor(folder);

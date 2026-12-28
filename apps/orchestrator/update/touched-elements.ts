@@ -10,7 +10,7 @@ import { hasOtherResult, saysSomethingElse } from './fact-changes.ts';
 import { isTelling, mentions, numbersGone } from './old-wording.ts';
 import { changedWords } from './swap-words.ts';
 import type { WordSwap } from './swap-words.ts';
-import { partName, shownText } from './update-deck.ts';
+import { partName, showsOtherContent, shownText } from './update-deck.ts';
 import type { UpdateIssue } from './update-deck.ts';
 
 export interface TouchedElement {
@@ -48,7 +48,7 @@ function touchedElement({ deckBefore, deckAfter, factsBefore, factsAfter }: Touc
   }
   const citedBefore = citedFacts(before, factsBefore);
   const citedAfter = citedFacts(after, factsAfter);
-  const slideChanged = shownText(before) !== shownText(after);
+  const slideChanged = showsOtherContent(before, after);
   const citations = changedCitations(before, after);
   const factsChanged = citedBefore.some((fact) => citedAfter.some((other) => other.id === fact.id && saysSomethingElse(fact, other)));
   if (!slideChanged && citations === null && !factsChanged) {
@@ -121,9 +121,11 @@ function swapsOfElement(before: VisualElement, after: VisualElement): WordSwap[]
     return swapsOfChart(before, after);
   }
   // Narration describes code, it does not repeat it, so a swap would prove nothing.
-  if (before.role === 'code') {
+  if (before.role === 'code' || before.role === 'side_code') {
     return null;
   }
+  // When only a picture's file changed, there are no changed words. Then a person must say whether
+  // the narration is still true of the new picture.
   const swap = changedWords(before.text ?? '', after.text ?? '');
   return swap === null ? null : [swap];
 }

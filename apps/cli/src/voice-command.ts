@@ -19,10 +19,12 @@ import type { VoiceDriver, VoiceDriverName } from '../../media-executor/src/voic
 import type { VoiceIssue } from '../../media-executor/src/voice/voice-issues.ts';
 import type { CliIo } from './cli.ts';
 import { readInput } from './job-manifest.ts';
+import type { OutcomeTracking } from './outcome-recording.ts';
 import { fileSystemError } from './plan-files.ts';
 import { runElevenLabsVoice } from './voice-elevenlabs.ts';
-import type { VoiceEnvironment } from './voice-elevenlabs.ts';
+import type { PaidVoiceRun, VoiceEnvironment } from './voice-elevenlabs.ts';
 import { printVoiceRefusal, printVoiceTrack } from './voice-output.ts';
+import { prepareVoiceRecording, recordPaidVoice } from './voice-recording.ts';
 
 export const VOICE_USAGE_LINE = 
   'Usage: npm run cli -- voice <folder> (--driver say|files|silence [--voice <name>] | --driver elevenlabs --voice <voice id> [--model <id>] [--confirm-cost <digest>])';
@@ -111,7 +113,39 @@ function cannotWrite(io: CliIo, folder: string, error: unknown): number {
   return EXIT_FAILED;
 }
 
-export async function runVoiceCommand(argv: string[], io: CliIo, options: { tools?: VoiceTools; environment?: VoiceEnvironment } = {}): Promise<number> {
+// Previews or sends; what was sent is added to the trace once the work and its files are done.
+async function runPaidDriver(args: VoiceArguments, plan: VideoPlan, io: CliIo, options: VoiceCommandOptions): Promise<number> {
+  const speech = { folder: args.folder, voice: args.voice ?? '', model: args.model, confirmedDigest: args.confirmedDigest };
+  const isPreview = args.confirmedDigest === null;
+  const recording = isPreview ? null : await prepareVoiceRecording(args.folder, options.tracking);
+  // One at most.
+  const paidRuns: PaidVoiceRun[] = [];
+  const environment = { ...(options.environment ?? NO_NETWORK), onPaidRun: (run: PaidVoiceRun) => void paidRuns.push(run) };
+  try {
+    return await runElevenLabsVoice(speech, plan, environment, io, options.tools?.ffprobe);
+  } catch (error) {
+    return cannotWrite(io, args.folder, error);
+  } finally {
+    // Also after an unexpected error, which cannotWrite throws again: the money is spent.
+    const [paidRun] = paidRuns;
+    if (recording !== null && paidRun !== undefined) {
+      const record = () => recordPaidVoice(io, recording, paidRun);
+      await (options.recordLater === undefined ? record() : options.recordLater(record));
+    }
+  }
+}
+
+export interface VoiceCommandOptions {
+  tools?: VoiceTools;
+  environment?: VoiceEnvironment;
+  // Only a paid run is recorded. The caller sends what was recorded, with flushTracing.
+  tracking?: OutcomeTracking;
+  // Takes over recording a paid run, for a caller in whose process other voice runs may end at the
+  // same moment. It is told before the command ends, and the command does not wait for it.
+  recordLater?: (record: () => Promise<void>) => void;
+}
+
+export async function runVoiceCommand(argv: string[], io: CliIo, options: VoiceCommandOptions = {}): Promise<number> {
   const args = parseVoiceArguments(argv);
   if (args === null) {
     io.stderr.write(`${VOICE_USAGE_LINE}\n`);
@@ -125,12 +159,7 @@ export async function runVoiceCommand(argv: string[], io: CliIo, options: { tool
   const plan = planRead.value;
   const tools = options.tools ?? {};
   if (args.driver === 'elevenlabs') {
-    const speech = { folder: args.folder, voice: args.voice ?? '', model: args.model, confirmedDigest: args.confirmedDigest };
-    try {
-      return await runElevenLabsVoice(speech, plan, options.environment ?? NO_NETWORK, io, tools.ffprobe);
-    } catch (error) {
-      return cannotWrite(io, args.folder, error);
-    }
+    return runPaidDriver(args, plan, io, options);
   }
   const chosen = chooseFreeDriver(args, args.driver, plan, tools);
   if ('issue' in chosen) {

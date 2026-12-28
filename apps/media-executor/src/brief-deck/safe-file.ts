@@ -49,3 +49,10 @@ export function fileErrorCode(error: unknown): string | null {
   const hasCode = error instanceof Error && 'code' in error && typeof error.code === 'string';
   return hasCode ? (error.code as string) : null;
 }
+
+// The rest of a sentence that starts with the file's name. `limit` is the size in words.
+export function readingProblem(reading: Extract<FileReading, { status: 'failed' }>, limit: string): string {
+  if (reading.reason === 'too_large') return `is larger than ${limit}`;
+  if (reading.reason === 'not_a_file') return 'is not an ordinary file';
+  return `cannot be read (${reading.reason.errorCode})`;
+}

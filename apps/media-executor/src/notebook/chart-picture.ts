@@ -2,7 +2,7 @@
 // inside, long after the plan was paid for, and it shows see-through parts in their hidden colour,
 // which is often black. So the picture is unpacked here, and see-through parts are laid on white.
 import { crc32, deflateSync, inflateSync } from 'node:zlib';
-import { isCompletePng } from '../brief-deck/brand.ts';
+import { isCompletePng } from '../brief-deck/png-check.ts';
 import { readPngSize } from '../slide-images.ts';
 
 export type ChartPicture = { png: Uint8Array } | { problem: 'unreadable' | 'see_through' };
@@ -23,11 +23,15 @@ const RGB_WITH_OPACITY = 6;
 
 export function usableChartPicture(bytes: Uint8Array | null): ChartPicture {
   const size = bytes === null ? null : readPngSize(bytes);
-  if (bytes === null || size === null || !isCompletePng(bytes)) {
+  if (bytes === null || size === null) {
     return UNREADABLE;
   }
   const { width, height } = size;
   if (width < 1 || height < 1 || Math.max(width, height) > MAX_SIDE_PX || width * height > MAX_PIXELS) {
+    return UNREADABLE;
+  }
+  // Only now that the size is known to be small, because this unpacks the picture.
+  if (!isCompletePng(bytes)) {
     return UNREADABLE;
   }
   const { imageData, hasPalette, hasSeeThroughColour } = readChunks(bytes);

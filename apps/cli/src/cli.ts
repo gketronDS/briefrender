@@ -17,6 +17,7 @@ import type { UntrustedReadResult } from '../../media-executor/src/isolation/rea
 import { APP_USAGE_LINE, runAppCommand } from './app-command.ts';
 import { BRIEF_USAGE_LINE, runBriefCommand } from './brief-command.ts';
 import { CHECK_USAGE_LINE, runCheckCommand } from './check-command.ts';
+import { CODE_USAGE_LINE, runCodeCommand } from './code-command.ts';
 import { COLLECT_USAGE_LINE, runCollectCommand } from './collect-command.ts';
 import { decomposeReport } from './decompose-report.ts';
 import { DRAFT_USAGE_LINE, runDraftCommand } from './draft-command.ts';
@@ -32,7 +33,7 @@ import { RENDER_USAGE_LINE, runRenderCommand } from './render-command.ts';
 import { SCRIPT_USAGE_LINE, runScriptCommand } from './script-command.ts';
 import { STORY_USAGE_LINE, runStoryCommand } from './story-command.ts';
 import { TAKE_USAGE_LINE, runTakeCommand } from './take-command.ts';
-import { TRACKING_USAGE_LINE, runTrackingCommand } from './tracking-command.ts';
+import { TRACKING_COLLECT_USAGE_LINE, TRACKING_USAGE_LINE, runTrackingCommand } from './tracking-command.ts';
 import { UPDATE_USAGE_LINE, runUpdateCommand } from './update-command.ts';
 import { VOICE_USAGE_LINE, runVoiceCommand } from './voice-command.ts';
 
@@ -52,6 +53,7 @@ const USAGE_LINES = [
   STORY_USAGE_LINE,
   COLLECT_USAGE_LINE,
   DRAFT_USAGE_LINE,
+  CODE_USAGE_LINE,
   BRIEF_USAGE_LINE,
   FACTS_USAGE_LINE,
   PLAN_USAGE_LINE,
@@ -64,6 +66,7 @@ const USAGE_LINES = [
   APP_USAGE_LINE,
   RENDER_USAGE_LINE,
   TRACKING_USAGE_LINE,
+  TRACKING_COLLECT_USAGE_LINE,
   ...PROJECT_USAGE_LINES,
 ];
 
@@ -181,6 +184,8 @@ export async function runCli(argv: string[], io: CliIo, planEnvironment?: PlanEn
   switch (argv[0]) {
     case 'brief':
       return runBriefCommand(commandArguments, io);
+    case 'code':
+      return runCodeCommand(commandArguments, io);
     case 'collect':
       return runCollectCommand(commandArguments, io, environment);
     case 'read':
@@ -199,11 +204,12 @@ export async function runCli(argv: string[], io: CliIo, planEnvironment?: PlanEn
     case 'inspect':
       return runInspectCommand(commandArguments, io);
     case 'check':
-      return runCheckCommand(commandArguments, io);
+      return runCheckCommand(commandArguments, io, { tracking: environment });
     case 'voice':
-      // The voice command gets its own key and nothing else of the environment.
+      // Its paid part gets its own key and nothing else of the environment.
       return runVoiceCommand(commandArguments, io, {
         environment: { elevenLabsApiKey: environment.env.ELEVENLABS_API_KEY, fetch: environment.fetch, onInterrupt: environment.onInterrupt },
+        tracking: environment,
       });
     case 'script':
       return runScriptCommand(commandArguments, io, environment);
@@ -212,11 +218,11 @@ export async function runCli(argv: string[], io: CliIo, planEnvironment?: PlanEn
     case 'story':
       return runStoryCommand(commandArguments, io, environment);
     case 'render':
-      return runRenderCommand(commandArguments, io, { onInterrupt: environment.onInterrupt });
+      return runRenderCommand(commandArguments, io, { onInterrupt: environment.onInterrupt, tracking: environment });
     case 'take':
       return runTakeCommand(commandArguments, io, { fetch: environment.fetch });
     case 'tracking':
-      return runTrackingCommand(commandArguments, io, environment.env);
+      return runTrackingCommand(commandArguments, io, environment);
     case 'project': {
       // Loaded only here: it brings the database driver, which no other command needs.
       const { runProjectCommand } = await import('./project-command.ts');

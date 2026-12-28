@@ -57,6 +57,56 @@ test('the logo is copied to assets under its sha256', async () => {
   assert.deepEqual(copied, await readFile(join(folder, 'logo.png')));
 });
 
+// The sample with a picture beside code, in a folder of its own. `change` edits the JSON first.
+async function pictureBrief(change: (content: any) => void = () => {}): Promise<{ folder: string; path: string }> {
+  const folder = await freshFolder();
+  const content = JSON.parse(await readFile(join(SAMPLES, 'code-beside-picture.brief.json'), 'utf8'));
+  change(content);
+  await writeFile(join(folder, 'brief.json'), JSON.stringify(content));
+  await copyFile(join(SAMPLES, 'order-paid.png'), join(folder, 'order-paid.png'));
+  return { folder, path: join(folder, 'brief.json') };
+}
+
+test('a picture that a slide names is copied to assets once, and the code stays text', async () => {
+  // The same picture on two slides.
+  const { folder, path } = await pictureBrief((content) => content.slides.push(content.slides[1]));
+  const run = await brief(path, '--out', join(folder, 'job'));
+  assert.equal(run.exitCode, 0, run.stderr);
+  const deck = parseDeck(JSON.parse(await readFile(join(folder, 'job', 'deck.json'), 'utf8')));
+  const pictures = Object.values(deck.elements).filter((element) => element.role === 'picture');
+  assert.equal(pictures.length, 2);
+  assert.deepEqual(pictures[0]?.fact_ids, ['f_seen']);
+  assert.deepEqual(await readdir(join(folder, 'job', 'assets')), [`${pictures[0]?.raster?.sha256}.png`]);
+  assert.deepEqual(await readFile(join(folder, 'job', pictures[1]?.raster?.path as string)), await readFile(join(folder, 'order-paid.png')));
+  const code = Object.values(deck.elements).find((element) => element.role === 'side_code');
+  assert.match(code?.text ?? '', /^const key = /);
+  assert.equal(code?.code_language, 'checkout.ts, lines 5 to 13');
+});
+
+test('a picture that cannot be used is refused by slide and name, and nothing is written', async () => {
+  const outside = join(await freshFolder(), 'outside.png');
+  await writeFile(outside, pngOf(30, 20));
+  const complete = pngOf(30, 20);
+  const cases: [RegExp, (picturePath: string) => Promise<void>][] = [
+    [/cannot be read \(ENOENT\)/, async () => {}],
+    [/symbolic link/, (picturePath) => symlink(outside, picturePath)],
+    [/not an ordinary file/, (picturePath) => mkdir(picturePath)],
+    [/not a complete PNG picture/, (picturePath) => writeFile(picturePath, 'GIF89a')],
+    [/not a complete PNG picture/, (picturePath) => writeFile(picturePath, complete.subarray(0, -20))],
+    [/larger than 10 MB/, (picturePath) => writeFile(picturePath, new Uint8Array(10_000_001))],
+  ];
+  for (const [problem, put] of cases) {
+    const { folder, path } = await pictureBrief();
+    await rm(join(folder, 'order-paid.png'));
+    await put(join(folder, 'order-paid.png'));
+    const run = await brief(path, '--out', join(folder, 'job'));
+    assert.equal(run.exitCode, 1);
+    assert.match(run.stderr, /Slide 2, the picture "order-paid\.png" .*\(picture_unusable\)/);
+    assert.match(run.stderr, problem);
+    assert.ok(!(await readdir(folder)).includes('job'));
+  }
+});
+
 test('bad usage prints the usage line and exits with 2', async () => {
   const cases = [
     [],
@@ -164,22 +214,67 @@ test('no input is ever replaced, however the output folder is spelled', async ()
   assert.deepEqual((await readdir(brandFolder)).sort(), ['deck.json', 'logo.png']);
 });
 
+async function writePlanFor(folder: string, deckId: string): Promise<void> {
+  await writeFile(join(folder, 'plan.json'), JSON.stringify({ deck_id: deckId }));
+}
+
+async function deckIdIn(folder: string): Promise<string> {
+  return (JSON.parse(await readFile(join(folder, 'deck.json'), 'utf8')) as { id: string }).id;
+}
+
 test('a planned deck is replaced only by a deck from the same brief', async () => {
   const folder = await freshFolder();
   const deckPath = join(folder, 'deck.json');
   await writeFile(deckPath, '{"id": "deck_of_a_pptx"}');
   assert.equal((await brief(SAMPLE_BRIEF, '--out', folder)).exitCode, 0, 'without a plan it is replaced');
 
-  await writeFile(join(folder, 'plan.json'), '{}');
+  const deckId = await deckIdIn(folder);
+  await writePlanFor(folder, deckId);
   const rebranded = await brief(SAMPLE_BRIEF, '--out', folder, '--brand', join(SAMPLES, 'night-shift.brand.json'));
   assert.equal(rebranded.exitCode, 0, rebranded.stderr);
 
-  for (const other of ['{"id": "deck_of_a_pptx"}', 'not json', 'null']) {
-    await writeFile(deckPath, other);
+  const refusedWith = async (reason: RegExp) => {
+    const before = await readFile(deckPath, 'utf8');
     const run = await brief(SAMPLE_BRIEF, '--out', folder);
     assert.equal(run.exitCode, 1);
-    assert.match(run.stderr, /holds a plan for another deck; choose another folder, or remove its plan\.json first\. Nothing was written\.\n$/);
-    assert.equal(await readFile(deckPath, 'utf8'), other);
+    assert.match(run.stderr, reason);
+    assert.match(run.stderr, /Nothing was written\.\n$/);
+    assert.equal(await readFile(deckPath, 'utf8'), before);
+  };
+  for (const plan of ['{}', 'not json', 'null']) {
+    await writeFile(join(folder, 'plan.json'), plan);
+    await refusedWith(/cannot be read as a plan/);
+  }
+  await writePlanFor(folder, deckId);
+  await writeFile(deckPath, 'not json');
+  await refusedWith(/cannot be read as a deck/);
+  await writeFile(deckPath, '{"id": "deck_of_a_pptx"}');
+  await writePlanFor(folder, 'deck_of_a_pptx');
+  await refusedWith(/holds a plan for another deck; choose another folder/);
+});
+
+test('after an update that stopped halfway, neither brief writes over the kept files', async () => {
+  const folder = await freshFolder();
+  const deckPath = join(folder, 'deck.json');
+  await brief(SAMPLE_BRIEF, '--out', folder);
+  const deckId = await deckIdIn(folder);
+  const keptPath = join(folder, 'deck.previous.json');
+  // First as the old brief finds the folder, then as the new one does. In the last one the kept
+  // deck is from an earlier update, so copying it back would not help.
+  const cases = [
+    { idInDeck: 'deck_other', idInPlan: deckId, keptId: deckId, advice: /deck\.previous\.json is the deck of that plan: copy it over deck\.json/ },
+    { idInDeck: deckId, idInPlan: 'deck_other', keptId: 'deck_other', advice: /deck\.previous\.json is the deck of that plan/ },
+    { idInDeck: 'deck_other', idInPlan: deckId, keptId: 'deck_older', advice: /do not belong together; choose another folder/ },
+  ];
+  for (const { idInDeck, idInPlan, keptId, advice } of cases) {
+    const kept = JSON.stringify({ id: keptId, note: 'changed by hand' });
+    await writeFile(keptPath, kept);
+    await writeFile(deckPath, JSON.stringify({ id: idInDeck }));
+    await writePlanFor(folder, idInPlan);
+    const run = await brief(SAMPLE_BRIEF, '--out', folder);
+    assert.equal(run.exitCode, 1);
+    assert.match(run.stderr, advice);
+    assert.equal(await readFile(keptPath, 'utf8'), kept);
   }
 });
 
@@ -196,7 +291,7 @@ test('a deck.json with other content is kept as deck.previous.json, and one line
 
   // Hand edits, the second as long as the text it replaces, beside a plan. The later one
   // replaces the earlier backup.
-  await writeFile(join(folder, 'plan.json'), '{}');
+  await writePlanFor(folder, await deckIdIn(folder));
   for (const words of ['My hand edit', 'Five pull requests']) {
     const edited = untouched.replace('Four pull requests', words);
     await writeFile(deckPath, edited);

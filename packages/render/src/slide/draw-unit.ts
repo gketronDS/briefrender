@@ -6,7 +6,8 @@ import { readDrawnChart, chartValueText } from '../../../contracts/src/drawn-dec
 import type { DrawnChart } from '../../../contracts/src/drawn-deck.ts';
 import type { DeckBrand, VisualElement } from '../../../contracts/src/deck.ts';
 import { describeCharacter, quoted } from '../../../contracts/src/printable-text.ts';
-import type { SlideDrawing } from '../../../contracts/src/render-manifest.ts';
+import type { PlacedPicture, SlideDrawing } from '../../../contracts/src/render-manifest.ts';
+import { isSafeRelativePath } from '../../../contracts/src/safe-path.ts';
 import { mixColors } from './colors.ts';
 import {
   CHART_CATEGORY_STYLE,
@@ -15,6 +16,7 @@ import {
   faceOf,
   LABEL_STYLE,
   POINT_INDENT,
+  SIDE_CODE_STYLE,
   SLIDE_HEIGHT_PT,
   SLIDE_WIDTH_PT,
   TEXT_STYLES,
@@ -46,6 +48,7 @@ export const MAX_ELEMENTS = 30;
 const MAX_TEXT_LENGTH = 2_000;
 const MAX_LINES = 120;
 const MAX_RECTANGLES = 60;
+const MAX_PICTURES = 4;
 
 interface Rectangle {
   box: Box;
@@ -63,16 +66,24 @@ interface Text {
 interface Parts {
   rectangles: Rectangle[];
   texts: Text[];
+  pictures?: PlacedPicture[];
 }
 
+// The size in pixels of each picture that could be read, by its path in the job folder.
+export type PictureSizes = ReadonlyMap<string, { width: number; height: number }>;
+
+// A small file can unpack to an enormous picture; FFmpeg would have to hold it in memory.
+export const MAX_PICTURE_SIDE_PX = 4000;
+
 // The brand's font must be a supported one (isSupportedFamily); the caller checks it once.
-export function drawUnit(elements: VisualElement[], brand: DeckBrand): UnitDrawing {
+export function drawUnit(elements: VisualElement[], brand: DeckBrand, pictureSizes: PictureSizes): UnitDrawing {
   const drawing: SlideDrawing = { background_color: brand.colors.background.toLowerCase(), rectangles: [], texts: [], logo: null };
   const faces = new Set<FontFace>();
   const problems: DrawProblem[] = [];
+  const pictures: PlacedPicture[] = [];
   for (const [index, element] of elements.entries()) {
     const name = elementName(elements, index);
-    const parts = elementParts(element, name, brand);
+    const parts = elementParts(element, name, brand, pictureSizes);
     if ('problem' in parts) {
       problems.push(parts);
       continue;
@@ -89,10 +100,14 @@ export function drawUnit(elements: VisualElement[], brand: DeckBrand): UnitDrawi
       faces.add(faceOf(text.style, brand.font_family));
       drawing.texts.push(...placedLines(text, lines, brand));
     }
-    if (drawing.texts.length > MAX_LINES || drawing.rectangles.length > MAX_RECTANGLES) {
+    pictures.push(...(parts.pictures ?? []));
+    if (drawing.texts.length > MAX_LINES || drawing.rectangles.length > MAX_RECTANGLES || pictures.length > MAX_PICTURES) {
       problems.push(notDrawable(element, name, 'puts more on the slide than can be drawn; remove some of it.'));
       break;
     }
+  }
+  if (pictures.length > 0) {
+    drawing.pictures = pictures;
   }
   return problems.length > 0 ? { status: 'refused', problems } : { status: 'drawn', drawing, faces };
 }
@@ -105,7 +120,10 @@ function elementName(elements: VisualElement[], index: number): string {
   if (role === 'title') {
     return 'heading'; // what a brief calls it
   }
-  const shownRole = isTextRole(role) || role === 'chart' || role === 'code' ? role : 'element';
+  if (role === 'side_code') {
+    return 'code';
+  }
+  const shownRole = isTextRole(role) || role === 'chart' || role === 'code' || role === 'picture' ? role : 'element';
   return isOneOfMany ? `${shownRole} ${sameRoleBefore + 1}` : shownRole;
 }
 
@@ -119,7 +137,7 @@ function notDrawable(element: VisualElement, name: string, problem: string): Dra
 
 // --- the elements --------------------------------------------------------------------------
 
-function elementParts(element: VisualElement, name: string, brand: DeckBrand): Parts | DrawProblem {
+function elementParts(element: VisualElement, name: string, brand: DeckBrand, pictureSizes: PictureSizes): Parts | DrawProblem {
   const box = slideBox(element);
   if (box === null) {
     return notDrawable(element, name, 'has a box that is not inside the slide.');
@@ -139,7 +157,13 @@ function elementParts(element: VisualElement, name: string, brand: DeckBrand): P
     return { code: 'text_does_not_fit', elementId: element.id, name, problem: `is longer than ${MAX_TEXT_LENGTH} characters; shorten it.` };
   }
   if (element.role === 'code') {
-    return codeParts(text, element.code_language, box, brand);
+    return codeParts(text, element.code_language, box, brand, CODE_STYLE);
+  }
+  if (element.role === 'side_code') {
+    return codeParts(text, element.code_language, box, brand, SIDE_CODE_STYLE);
+  }
+  if (element.role === 'picture') {
+    return pictureParts(element, name, text, box, brand, pictureSizes);
   }
   if (element.role === undefined || !isTextRole(element.role)) {
     return notDrawable(element, name, `has the role ${quoted(element.role ?? '')}, which cannot be drawn.`);
@@ -241,7 +265,7 @@ const CODE_PADDING_DOWN = 6;
 // How much of the muted colour the panel behind code has.
 const PANEL_TINT = 0.14;
 
-function codeParts(text: string, language: string | undefined, box: Box, brand: DeckBrand): Parts {
+function codeParts(text: string, label: string | undefined, box: Box, brand: DeckBrand, style: TextStyle): Parts {
   const { background, muted } = brand.colors;
   const panelTop = LABEL_HEIGHT + LABEL_GAP;
   // Never below zero, so a box that is too small ends as a text that does not fit.
@@ -252,11 +276,52 @@ function codeParts(text: string, language: string | undefined, box: Box, brand: 
     width: panel.width - 2 * CODE_PADDING_ACROSS,
     height: panel.height - 2 * CODE_PADDING_DOWN,
   };
-  const texts: Text[] = [{ name: 'code', text, box: codeBox, style: CODE_STYLE }];
-  if (language !== undefined) {
-    texts.unshift({ name: 'code language', text: language, box: labelBox(box), style: LABEL_STYLE });
+  const texts: Text[] = [{ name: 'code', text, box: codeBox, style }];
+  if (label !== undefined) {
+    texts.unshift({ name: 'code label', text: label, box: labelBox(box), style: LABEL_STYLE });
   }
   return { rectangles: [{ box: panel, color: mixColors(background, muted, PANEL_TINT) }], texts };
+}
+
+// Two lines of the sentence under a picture, and the space above them.
+const SENTENCE_HEIGHT = 40;
+const SENTENCE_GAP = 6;
+// A thin edge, so that a white picture does not melt into a white slide.
+const PICTURE_EDGE = 1;
+const SMALLEST_PICTURE = 24;
+const EDGE_TINT = 0.5;
+
+// The picture as large as its box allows, in its own proportions, with its sentence right below.
+function pictureParts(element: VisualElement, name: string, text: string, box: Box, brand: DeckBrand, pictureSizes: PictureSizes): Parts | DrawProblem {
+  const path = element.raster?.path ?? null;
+  const size = path === null || !isSafeRelativePath(path) ? undefined : pictureSizes.get(path);
+  const isUsable = size !== undefined && [size.width, size.height].every((side) => Number.isInteger(side) && side >= 1 && side <= MAX_PICTURE_SIDE_PX);
+  const sha256 = element.raster?.sha256 ?? '';
+  if (path === null || size === undefined || !isUsable || !/^[0-9a-f]{64}$/.test(sha256)) {
+    return notDrawable(element, name, `is missing, is not a PNG file, or is more than ${MAX_PICTURE_SIDE_PX} pixels on a side; run the brief step again.`);
+  }
+  const heightForPicture = box.height - SENTENCE_GAP - SENTENCE_HEIGHT;
+  const scale = Math.min(box.width / size.width, heightForPicture / size.height);
+  const shown: Box = { x: 0, y: box.y, width: size.width * scale, height: size.height * scale };
+  shown.x = box.x + (box.width - shown.width) / 2;
+  // A strip a hundred times as long as it is high would be a line, not a picture.
+  if (shown.width < SMALLEST_PICTURE || shown.height < SMALLEST_PICTURE) {
+    return notDrawable(element, name, 'is too long and narrow to be seen on a slide; cut it to the part that matters.');
+  }
+  const { background, muted } = brand.colors;
+  const edge: Box = {
+    x: Math.max(shown.x - PICTURE_EDGE, 0),
+    y: Math.max(shown.y - PICTURE_EDGE, 0),
+    width: shown.width + 2 * PICTURE_EDGE,
+    height: shown.height + 2 * PICTURE_EDGE,
+  };
+  const sentence: Box = { x: box.x, y: shown.y + shown.height + SENTENCE_GAP, width: box.width, height: SENTENCE_HEIGHT };
+  return {
+    // The second one is what shows through a transparent picture.
+    rectangles: [{ box: edge, color: mixColors(background, muted, EDGE_TINT) }, { box: shown, color: background }],
+    texts: [{ name: 'the sentence under the picture', text, box: sentence, style: LABEL_STYLE }],
+    pictures: [{ picture: { path, sha256, width_px: size.width, height_px: size.height }, rect: frameRect(shown) }],
+  };
 }
 
 // --- lines ---------------------------------------------------------------------------------

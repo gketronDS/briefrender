@@ -8,7 +8,7 @@ import type { Fact } from '../../../packages/contracts/src/brief.ts';
 import { LONG_TEXT, printableJson, printableLine, printableSentence, quoted } from '../../../packages/contracts/src/printable-text.ts';
 import type { VideoPlan } from '../../../packages/contracts/src/video-plan.ts';
 import { sourceResult } from '../../orchestrator/update/fact-changes.ts';
-import { shownText } from '../../orchestrator/update/update-deck.ts';
+import { hasOtherPicture, shownText } from '../../orchestrator/update/update-deck.ts';
 import type { CliIo } from './cli.ts';
 import { updateFolder } from './update-folder.ts';
 import type { FolderUpdate, ReadyUpdate, UpdatePreview, UpdateRequest } from './update-folder.ts';
@@ -105,7 +105,11 @@ function changeLines({ facts, elements, keptBoxNames, touched, possiblyStale }: 
   lines.push(...listed(factLines), `Slides: ${elements.length} ${elements.length === 1 ? 'part' : 'parts'} changed`);
   const elementLines = elements.flatMap(({ name, before, after }) => {
     const [textBefore, textAfter] = [shownText(before), shownText(after)];
-    return textBefore === textAfter ? [`  ${name} moves`] : [`  ${name} was ${quoted(textBefore, LONG_TEXT)}`, `  ${name} is  ${quoted(textAfter, LONG_TEXT)}`];
+    const pictureLines = hasOtherPicture(before, after) ? [`  ${name} is another picture file; look at it`] : [];
+    if (textBefore === textAfter) {
+      return pictureLines.length > 0 ? pictureLines : [`  ${name} moves`];
+    }
+    return [...pictureLines, `  ${name} was ${quoted(textBefore, NARRATION_TEXT)}`, `  ${name} is  ${quoted(textAfter, NARRATION_TEXT)}`];
   });
   lines.push(...listed(elementLines));
   lines.push(...listed(keptBoxNames.map((name) => `  ${name} stays where you put it, although the new text would move it; look at that slide`)));

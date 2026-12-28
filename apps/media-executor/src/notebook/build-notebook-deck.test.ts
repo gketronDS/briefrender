@@ -29,7 +29,7 @@ function gapCodes(deck: Deck): string[] {
 function checkDrawable(deck: Deck): void {
   assert.ok(deck.brand !== undefined);
   for (const unit of deck.units.filter((candidate) => candidate.background === null)) {
-    const drawn = drawUnit(elementsOf(deck, unit), deck.brand);
+    const drawn = drawUnit(elementsOf(deck, unit), deck.brand, new Map());
     assert.equal(drawn.status, 'drawn', JSON.stringify(drawn));
   }
 }

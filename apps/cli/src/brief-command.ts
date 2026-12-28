@@ -1,5 +1,6 @@
 // The `brief` command: a brief (and optionally a brand) -> a job folder with deck.json, whose
-// slides `render` draws, and the brand's logo in assets/. `plan` and `render` read the folder
+// slides `render` draws, and the pictures it uses (the brand's logo, and those the brief names) in
+// assets/. `plan` and `render` read the folder
 // like one that `decompose` made. Everything is read, checked and built in memory first; a
 // refusal writes nothing.
 import { randomBytes } from 'node:crypto';
@@ -9,6 +10,7 @@ import { basename, dirname, join, sep } from 'node:path';
 import { parseArgs } from 'node:util';
 import { MAX_BRIEF_BYTES, readBrief } from '../../../packages/contracts/src/brief.ts';
 import { DEFAULT_BRAND, loadBrand } from '../../media-executor/src/brief-deck/brand.ts';
+import { loadBriefPictures } from '../../media-executor/src/brief-deck/brief-pictures.ts';
 import type { AnyDeckIssue } from '../../media-executor/src/brief-deck/deck-issues.ts';
 import { deckJsonText, makeDeck } from '../../media-executor/src/brief-deck/make-deck.ts';
 import { fileErrorCode, readFileSafely } from '../../media-executor/src/brief-deck/safe-file.ts';
@@ -96,7 +98,7 @@ async function outputThatIsAnInput(outputPaths: string[], inputPaths: string[]):
   return null;
 }
 
-// `render` reads pictures only from inside the job folder, so the logo is not written through a
+// `render` reads pictures only from inside the job folder, so no picture is written through a
 // link that leads out of it.
 async function assetsLeadOutside(folder: string): Promise<boolean> {
   const assetsPath = join(folder, 'assets');
@@ -112,20 +114,48 @@ async function assetsLeadOutside(folder: string): Promise<boolean> {
   }
 }
 
-// The rule: a plan.json in the folder belongs to the deck.json beside it. If that deck is not
-// from this same brief, it is not replaced. (Without a plan, deck.json is always replaced, and
-// a different one is kept as deck.previous.json.)
-async function holdsAnotherPlannedDeck(folder: string, deckId: string): Promise<boolean> {
-  const deckPath = join(folder, 'deck.json');
-  if ((await fileAt(join(folder, 'plan.json'))) === null || (await fileAt(deckPath)) === null) {
-    return false;
+// The rule: when a deck.json has a plan.json beside it, it is replaced only if both are from this
+// same brief with the same pictures of an app. Otherwise the plan would not fit, or, after an
+// update that stopped halfway, deck.previous.json would be written over while it is the only copy
+// of the slides that the plan is about. (Without a plan, deck.json is always replaced, and a
+// different one is kept as deck.previous.json.) Gives the reason not to replace it, or null.
+async function planInTheWay(folder: string, deckId: string): Promise<string | null> {
+  const [deckPath, planPath] = [join(folder, 'deck.json'), join(folder, 'plan.json')];
+  if ((await fileAt(planPath)) === null || (await fileAt(deckPath)) === null) {
+    return null;
+  }
+  const plannedId = await textFieldIn(planPath, 'deck_id');
+  if (plannedId === null) {
+    return `${planPath} cannot be read as a plan; choose another folder`;
+  }
+  const currentId = await textFieldIn(deckPath, 'id');
+  if (currentId === null) {
+    return `${deckPath} cannot be read as a deck, and there is a plan beside it; correct that file, or choose another folder`;
+  }
+  if (currentId !== plannedId) {
+    // Only the deck is ever copied back, so this advice cannot cost anybody the words in the plan.
+    const isKeptDeckOfPlan = (await textFieldIn(join(folder, 'deck.previous.json'), 'id')) === plannedId;
+    const advice = isKeptDeckOfPlan ? 'deck.previous.json is the deck of that plan: copy it over deck.json, or choose another folder' : 'choose another folder';
+    return `the deck.json and plan.json in ${folder} do not belong together; ${advice}`;
+  }
+  if (plannedId !== deckId) {
+    return `${folder} holds a plan for another deck; choose another folder for a new video. If that video was made from an earlier version of this brief, with the same number of slides and points, the update command can take the change into it`;
+  }
+  return null;
+}
+
+// Null when the file is not a JSON object with a text under that name.
+async function textFieldIn(path: string, name: string): Promise<string | null> {
+  // Reading a named pipe would wait for a writer.
+  if ((await fileAt(path))?.isFile() !== true) {
+    return null;
   }
   try {
-    const existing: unknown = JSON.parse(await readFile(deckPath, 'utf8'));
-    const isSameDeck = typeof existing === 'object' && existing !== null && 'id' in existing && existing.id === deckId;
-    return !isSameDeck;
+    const content = JSON.parse(await readFile(path, 'utf8')) as Record<string, unknown> | null;
+    const value = content?.[name];
+    return typeof value === 'string' ? value : null;
   } catch {
-    return true; // not a deck this command wrote
+    return null;
   }
 }
 
@@ -159,10 +189,7 @@ async function outputProblem(folder: string, outputPaths: string[], inputPaths: 
   if (outputPaths.length > 1 && (await assetsLeadOutside(folder))) {
     return `${join(folder, 'assets')} is a link that leads out of the folder`;
   }
-  if (await holdsAnotherPlannedDeck(folder, deckId)) {
-    return `${folder} holds a plan for another deck; choose another folder, or remove its plan.json first`;
-  }
-  return null;
+  return planInTheWay(folder, deckId);
 }
 
 // Fills a temporary file and renames it to `path`, so a reader never sees half a file.
@@ -218,18 +245,26 @@ export async function runBriefCommand(argv: string[], io: CliIo): Promise<number
     inputPaths.push(...brandLoading.inputPaths);
   }
 
-  // 3. The deck, in memory.
+  // 3. The pictures the slides name.
   const { brief } = briefReading;
-  const made = makeDeck({ brief, briefBytes: briefFile.bytes, briefFileName: basename(args.briefPath), brand });
+  const pictureLoading = await loadBriefPictures(brief, args.briefPath);
+  if (pictureLoading.status === 'refused') {
+    return printRefusal(io, pictureLoading.issues);
+  }
+  const { pictures } = pictureLoading;
+  inputPaths.push(...pictureLoading.inputPaths);
+
+  // 4. The deck, in memory.
+  const made = makeDeck({ brief, briefBytes: briefFile.bytes, briefFileName: basename(args.briefPath), brand, pictures });
   if (made.status === 'refused') {
     return printRefusal(io, made.issues);
   }
 
-  // 4. The files. The logo comes first, so deck.json never names a picture that is not there.
-  const outputs: OutputFile[] = [];
-  if (made.logoFile !== null) {
-    outputs.push({ path: join(args.folder, made.logoFile.path), content: made.logoFile.png });
-  }
+  // 5. The files. The pictures come first, so deck.json never names one that is not there.
+  // The logo can be one of them.
+  const { logoFile } = made;
+  const pictureFiles = logoFile === null ? made.pictureFiles : [logoFile, ...made.pictureFiles.filter((file) => file.path !== logoFile.path)];
+  const outputs: OutputFile[] = pictureFiles.map((file) => ({ path: join(args.folder, file.path), content: file.png }));
   const deckPath = join(args.folder, 'deck.json');
   const previousDeckPath = join(args.folder, 'deck.previous.json');
   const deckText = deckJsonText(made.deck);

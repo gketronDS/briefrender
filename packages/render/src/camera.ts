@@ -31,6 +31,20 @@ export function viewportForBox(box: Rect | null): Viewport {
   return { zoom, x, y };
 }
 
+// Captions are drawn on the lowest 20 % of the screen, wherever the camera is.
+const CAPTION_FREE_SHARE = 0.8;
+
+// When the camera moves close to a box low on a slide, the box can fill the screen down to its
+// lower edge, under the captions. Such a box is made taller at its lower end, so that the camera
+// keeps a little further away and the part that matters ends above the captions. Any other box is
+// returned as it is. Not in the reference, so it is only used for slides with a picture placed on them.
+export function boxAboveCaptions(box: Rect): Rect {
+  const viewport = viewportForBox(box);
+  const lowerEdgeOnScreen = (box.y + box.h - viewport.y) * viewport.zoom;
+  const isCovered = lowerEdgeOnScreen > CAPTION_FREE_SHARE + 1e-6;
+  return isCovered ? { ...box, h: box.h / CAPTION_FREE_SHARE } : box;
+}
+
 // A camera move with its box already in frame fractions; start and duration in seconds.
 export interface TimedMove {
   kind: string;

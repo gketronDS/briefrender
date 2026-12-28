@@ -6,7 +6,8 @@
 // follow from an element's role. draw-unit.ts turns both into drawing instructions.
 //
 // Nothing here reaches below 80 % of the slide's height: the video draws captions there.
-import type { BriefPoint, BriefSlide } from '../../../contracts/src/brief.ts';
+import { isPlainRelativePath } from '../../../contracts/src/brief.ts';
+import type { BriefPoint, BriefSlide, CodeBesidePicture, Fact } from '../../../contracts/src/brief.ts';
 import type { DrawnChart } from '../../../contracts/src/drawn-deck.ts';
 import type { TextRoom } from './document-text.ts';
 import { breakLines, CODE_FONT_FAMILY, findFace, supportedFamilies, undrawableCharacters } from './text-fit.ts';
@@ -49,6 +50,8 @@ export const TEXT_STYLES = {
 export type TextRole = keyof typeof TEXT_STYLES;
 
 export const CODE_STYLE: TextStyle = { font: 'code', weight: 'regular', sizePt: 16, color: 'text', align: 'left' };
+// Code that shares the slide with a picture: about 56 columns fit in its box.
+export const SIDE_CODE_STYLE: TextStyle = { ...CODE_STYLE, sizePt: 13 };
 // The small label above a chart (its unit) or a code block (its language).
 export const LABEL_STYLE: TextStyle = { ...REGULAR, sizePt: 16, color: 'muted' };
 export const CHART_VALUE_STYLE: TextStyle = { ...BOLD, sizePt: 24, color: 'text', align: 'center' };
@@ -86,14 +89,24 @@ const HEADING_BOX: Box = { x: MARGIN, y: 62, width: HEADING_WIDTH, height: 90 };
 // A chart or a code block, with the label above it.
 const FIGURE_BOX: Box = { x: MARGIN, y: CONTENT_TOP, width: CONTENT_WIDTH, height: CONTENT_BOTTOM - CONTENT_TOP };
 
+// A picture of the app on the left, the code on the right. The code is wider: a line of code
+// cannot be broken, and a picture can be made smaller.
+const PICTURE_WIDTH = 372;
+const SIDE_GAP = 20;
+const PICTURE_BOX: Box = { ...FIGURE_BOX, width: PICTURE_WIDTH };
+const SIDE_CODE_BOX: Box = { ...FIGURE_BOX, x: MARGIN + PICTURE_WIDTH + SIDE_GAP, width: CONTENT_WIDTH - PICTURE_WIDTH - SIDE_GAP };
+
 export type PlacedElement =
   | { role: TextRole; box: Box; text: string; factIds: string[] }
   | { role: 'chart'; box: Box; chart: DrawnChart; factIds: string[] }
-  | { role: 'code'; box: Box; text: string; language: string | undefined; factIds: string[] };
+  | { role: 'code'; box: Box; text: string; language: string | undefined; factIds: string[] }
+  // `briefPath`: the picture's path as the brief gives it.
+  | { role: 'picture'; box: Box; briefPath: string; text: string; factIds: string[] }
+  | { role: 'side_code'; box: Box; text: string; label: string; factIds: string[] };
 
 // One slide of a brief, in reading order. The brief's subtitle is passed in for the slide that
 // shows it. Whether the texts fit their boxes is checked when the slide is drawn.
-export function layOutSlide(slide: BriefSlide, subtitle: string | undefined, fontFamily: string): PlacedElement[] {
+export function layOutSlide(slide: BriefSlide, subtitle: string | undefined, fontFamily: string, facts: Fact[]): PlacedElement[] {
   switch (slide.kind) {
     case 'title':
       return titleElements(slide.heading, slide.kicker, subtitle, fontFamily);
@@ -113,7 +126,34 @@ export function layOutSlide(slide: BriefSlide, subtitle: string | undefined, fon
       const { text, language, fact_ids } = slide.code;
       return [...headingElements(slide.heading, slide.kicker), { role: 'code', box: FIGURE_BOX, text, language, factIds: fact_ids }];
     }
+    case 'code_beside_picture':
+      return [...headingElements(slide.heading, slide.kicker), ...besidePictureElements(slide, facts, fontFamily)];
   }
+}
+
+function besidePictureElements({ picture, code }: CodeBesidePicture, facts: Fact[], fontFamily: string): PlacedElement[] {
+  return [
+    { role: 'picture', box: PICTURE_BOX, briefPath: picture.path, text: picture.shows, factIds: picture.fact_ids },
+    { role: 'side_code', box: SIDE_CODE_BOX, text: code.text, label: fileLabel(code.fact_ids, facts, fontFamily), factIds: code.fact_ids },
+  ];
+}
+
+// 'checkout.ts, lines 10 to 21', from the first `file` fact that the code cites.
+function fileLabel(factIds: string[], facts: Fact[], fontFamily: string): string {
+  const sources = factIds.map((id) => facts.find((fact) => fact.id === id)?.source);
+  const file = sources.find((source) => source?.kind === 'file' && isPlainRelativePath(source.path));
+  if (file?.kind !== 'file') {
+    throw new Error('the code cites no file'); // the brief's own check refuses this first
+  }
+  const [first, last] = file.lines ?? [null, null];
+  const lines = first === null ? '' : first === last ? `, line ${first}` : `, lines ${first} to ${last}`;
+  const face = faceOf(LABEL_STYLE, fontFamily);
+  // The user cannot change a file's name for a video, so a sign that the font lacks becomes '?'
+  // and a long name loses its start. Its end says what kind of file it is.
+  const name = [...(file.path.split('/').at(-1) ?? '')].map((sign) => (undrawableCharacters(sign, face).length > 0 ? '?' : sign));
+  const labels = name.map((_, cut) => `${cut === 0 ? '' : '...'}${name.slice(cut).join('')}${lines}`);
+  const measure = { face, sizePt: LABEL_STYLE.sizePt, widthPt: SIDE_CODE_BOX.width };
+  return labels.find((label) => breakLines(label, measure)?.length === 1) ?? `...${lines}`;
 }
 
 function headingElements(heading: string, kicker: string | undefined): PlacedElement[] {

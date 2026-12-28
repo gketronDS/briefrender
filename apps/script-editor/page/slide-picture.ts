@@ -42,8 +42,7 @@ function drawSlide(slide: DrawnSlideView, description: string): SVGElement {
     text.textContent = line.text;
     picture.append(text);
   }
-  if (slide.logo !== null) {
-    const { url, ...box } = slide.logo;
+  for (const { url, ...box } of slide.logo === null ? slide.pictures : [...slide.pictures, slide.logo]) {
     picture.append(makeShape('image', { ...box, href: url, preserveAspectRatio: 'none' }));
   }
   return picture;

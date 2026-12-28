@@ -31,7 +31,7 @@ Nothing was changed yet. Read the new words above, because code cannot tell whet
 To make exactly this update, repeat the command with: --apply 13b44387...
 ```
 
-**2. Apply exactly that.** Repeat the command with the digest. It is made from the old files and the new ones, so if the brief, the words, `deck.json` or `plan.json` changed after the preview, nothing is written.
+**2. Apply exactly that.** Repeat the command with the digest. It is made from the old files and the new ones, so if the brief, a picture, the words, `deck.json` or `plan.json` changed after the preview, nothing is written.
 
 **3. Make the voice and the video again.** `voice` keeps the audio of every scene whose words are the same and makes only the others. `render` refuses the old voice until you do.
 
@@ -58,6 +58,8 @@ Save this as a file, correct each text and add `--words <file>`. Leave a text as
 
 A scene is reached when its slide shows the changed part, or when it cites it. Its words are changed only if they cite that part, repeat an old value, or cite nothing at all. Otherwise they stay, and the preview prints them for you to check: "five times faster" can become false without naming a number.
 
+A new picture on a slide with [code beside the app](code-beside-the-app.md) counts as a change, also when the brief is the same and only the PNG file is another one. The preview names it, and asks for words when only the picture changed.
+
 ## What stays
 
 - Every scene that is not reached, word for word, and its audio.
@@ -65,11 +67,13 @@ A scene is reached when its slide shows the changed part, or when it cites it. I
 - Boxes you moved. If a new text would have moved one too, it stays where you put it and the preview says so, because the two may now overlap.
 - A length or camera moves you gave a scene, even when its words change. The planner's own are worked out again.
 
-The facts behind a slide always come from the brief. If they are not the same ones as before, the preview lists both.
+The facts behind a slide always come from the brief, and so does the file name above code beside a picture. If they are not the same ones as before, the preview lists both.
 
 A finished fact check is removed from the plan, because it was about the old words. Run `check` again.
 
-The files as they were are kept as `deck.previous.json` and `plan.previous.json`. There is one backup of each. To go back, copy both over `deck.json` and `plan.json`.
+The files as they were are kept as `deck.previous.json` and `plan.previous.json`. There is one backup of each. To go back, copy both over `deck.json` and `plan.json`, never only one. Whatever you changed after the update is then gone.
+
+If the computer stopped in the middle of an update, a command may say that `plan.json` and `deck.json` are not from the same deck. Then copy only `deck.previous.json` over `deck.json`, and run the update again. **Do not run `plan`**, even if the message suggests it: it writes a new plan over the words you have.
 
 ## When it refuses
 

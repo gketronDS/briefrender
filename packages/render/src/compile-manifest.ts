@@ -6,7 +6,7 @@ import { MAX_SCENE_AUDIO_MS, parseRenderManifest, RENDER_MANIFEST_FORMAT } from 
 import type { CameraSegment, Cue, Rect, RenderManifest, ScenePicture, ScenePresenter, SlideDrawing, Watermark } from '../../contracts/src/render-manifest.ts';
 import { isSafeRelativePath } from '../../contracts/src/safe-path.ts';
 import type { Scene, VideoPlan } from '../../contracts/src/video-plan.ts';
-import { cameraTimeline } from './camera.ts';
+import { boxAboveCaptions, cameraTimeline } from './camera.ts';
 import type { TimedMove } from './camera.ts';
 import { CAPTION_STYLE, cutSceneCues, normalizeCaptionText } from './captions.ts';
 import type { SceneCue } from './captions.ts';
@@ -18,7 +18,7 @@ import type { PresenterChoice } from './presenter-layout.ts';
 import { CONTENT_BOTTOM, SLIDE_HEIGHT_PT } from './slide/layout.ts';
 import * as issues from './render-issues.ts';
 import type { RenderIssue } from './render-issues.ts';
-import { drawingFonts, drawScene, isDrawnUnit, usableBrand } from './scene-drawing.ts';
+import { drawingFonts, drawScene, isDrawnUnit, placedPicturePaths, usableBrand } from './scene-drawing.ts';
 import type { UsableBrand } from './scene-drawing.ts';
 import type { FontFace } from './slide/text-fit.ts';
 import { AUDIO_TRACK, movesFitAudio, sceneTiming } from './scene-timing.ts';
@@ -89,9 +89,13 @@ export function scenePicturePaths(deck: Deck, plan: VideoPlan): string[] {
   const unitsById = new Map(deck.units.map((unit) => [unit.id, unit]));
   const paths: string[] = [];
   for (const scene of plan.scenes) {
-    const path = unitPicturePath(unitsById.get(scene.source_unit_id));
-    if (path !== null && isSafeRelativePath(path) && !paths.includes(path)) {
-      paths.push(path);
+    const unit = unitsById.get(scene.source_unit_id);
+    const slidePicture = unitPicturePath(unit);
+    const placedPictures = unit === undefined ? [] : placedPicturePaths(deck, unit);
+    for (const path of slidePicture === null ? placedPictures : [slidePicture]) {
+      if (isSafeRelativePath(path) && !paths.includes(path)) {
+        paths.push(path);
+      }
     }
   }
   const logoPath = deck.brand?.logo?.path ?? null;
@@ -188,7 +192,7 @@ const WHOLE_FRAME: Rect = { x: 0, y: 0, w: 1, h: 1 };
 
 // Stage 3a for a unit without a picture. `usable` is null when the brand itself was refused.
 function resolveDrawing(scene: Scene, unit: SourceUnit, input: CompileInput, usable: UsableBrand | null, found: RenderIssue[]): Visual | null {
-  const drawn = usable === null ? null : drawScene(scene, unit, input.deck, usable, found);
+  const drawn = usable === null ? null : drawScene(scene, unit, input.deck, usable, input.pictureSizes, found);
   return drawn === null ? null : { shown: { drawing: drawn.drawing }, pictureRect: { ...WHOLE_FRAME }, faces: drawn.faces };
 }
 
@@ -207,7 +211,15 @@ function resolveBrand(input: CompileInput, unitsById: ReadonlyMap<string, Source
 // The whole picture of a notebook's cell stands for the whole frame. Its place in the frame would
 // make the camera zoom until the picture fills the height, and end up under the captions again.
 function sceneSegments(scene: Scene, visual: Visual, isCell: boolean, timing: SceneTiming): CameraSegment[] {
-  const boxInFrame = (box: BBox): Rect => (isCell && coversPicture(box) ? { ...WHOLE_FRAME } : slideBoxToFrame(box, visual.pictureRect));
+  // Only these slides have boxes that the camera moves close to. The others stay as they were.
+  const hasPlacedPicture = 'drawing' in visual.shown && visual.shown.drawing.pictures !== undefined;
+  const boxInFrame = (box: BBox): Rect => {
+    if (isCell && coversPicture(box)) {
+      return { ...WHOLE_FRAME };
+    }
+    const inFrame = slideBoxToFrame(box, visual.pictureRect);
+    return hasPlacedPicture ? boxAboveCaptions(inFrame) : inFrame;
+  };
   const moves: TimedMove[] = scene.focus_order.map((move) => ({
     kind: move.kind,
     box: move.bbox === null ? null : boxInFrame(move.bbox),

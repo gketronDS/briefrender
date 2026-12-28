@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { parseBrief } from '../../../contracts/src/brief.ts';
+import type { Fact } from '../../../contracts/src/brief.ts';
 import { DeckBrandSchema, VisualElementSchema } from '../../../contracts/src/deck.ts';
 import type { VisualElement } from '../../../contracts/src/deck.ts';
 import type { SlideDrawing } from '../../../contracts/src/render-manifest.ts';
@@ -9,9 +10,9 @@ import { CAPTION_STYLE } from '../captions.ts';
 import { captionLayout } from '../frame-at.ts';
 import { drawUnit, frameRect } from './draw-unit.ts';
 import type { DrawProblem } from './draw-unit.ts';
-import { CONTENT_BOTTOM, layOutSlide, SLIDE_HEIGHT_PT } from './layout.ts';
+import { CONTENT_BOTTOM, LABEL_STYLE, layOutSlide, SLIDE_HEIGHT_PT, SLIDE_WIDTH_PT } from './layout.ts';
 import type { PlacedElement } from './layout.ts';
-import { supportedFamilies } from './text-fit.ts';
+import { breakLines, findFace, supportedFamilies, undrawableCharacters } from './text-fit.ts';
 
 const brand = DeckBrandSchema.parse({
   name: 'b',
@@ -19,30 +20,46 @@ const brand = DeckBrandSchema.parse({
   font_family: 'Liberation Sans',
 });
 
+// A picture as wide as a laptop's screen, a phone's, and a strip nobody could read.
+const SIZES = new Map([
+  ['wide.png', { width: 1600, height: 900 }],
+  ['phone.png', { width: 1170, height: 2532 }],
+  ['strip.png', { width: 4000, height: 10 }],
+  ['huge.png', { width: 4001, height: 900 }],
+]);
+
+function labelOf(placed: PlacedElement): string | undefined {
+  if (placed.role === 'side_code') {
+    return placed.label;
+  }
+  return placed.role === 'code' ? placed.language : undefined;
+}
+
 function elementOf(placed: PlacedElement, index: number): VisualElement {
   const content =
     placed.role === 'chart'
       ? { native_chart: { categories: placed.chart.categories, series: [{ values: placed.chart.values }], y_axis: placed.chart.unit === null ? undefined : { label: placed.chart.unit } } }
-      : { text: placed.text, code_language: placed.role === 'code' ? placed.language : undefined };
+      : { text: placed.text, code_language: labelOf(placed), raster: placed.role === 'picture' ? { sha256: 'a'.repeat(64), media_type: 'image/png', path: placed.briefPath } : null };
   return VisualElementSchema.parse({ id: `el_1_${index + 1}`, kind: 'text', role: placed.role, bbox: frameRect(placed.box), content_hash: '', ...content });
 }
 
 // The elements of a brief's one slide.
 function elementsOf(slide: unknown, subtitle?: string, fontFamily = brand.font_family): VisualElement[] {
   const fact = { id: 'f1', statement: 's', source: { kind: 'statement', by: 'x' } };
-  const parsed = parseBrief({ schema_version: 1, title: 'T', facts: [fact], slides: [slide] });
+  const file = { id: 'f2', statement: 's', source: { kind: 'file', path: `src/${'long-name-'.repeat(5)}.ts`, lines: [1000, 1013] } };
+  const parsed = parseBrief({ schema_version: 1, title: 'T', facts: [fact, file], slides: [slide] });
   assert.ok(parsed.status === 'valid', JSON.stringify(parsed));
-  return layOutSlide(parsed.brief.slides[0]!, subtitle, fontFamily).map(elementOf);
+  return layOutSlide(parsed.brief.slides[0]!, subtitle, fontFamily, parsed.brief.facts).map(elementOf);
 }
 
 function drawn(elements: VisualElement[], usedBrand = brand): SlideDrawing {
-  const result = drawUnit(elements, usedBrand);
+  const result = drawUnit(elements, usedBrand, SIZES);
   assert.ok(result.status === 'drawn', JSON.stringify(result));
   return result.drawing;
 }
 
 function problemsOf(elements: VisualElement[]): DrawProblem[] {
-  const result = drawUnit(elements, brand);
+  const result = drawUnit(elements, brand, SIZES);
   assert.ok(result.status === 'refused');
   return result.problems;
 }
@@ -53,6 +70,8 @@ const SEVENTY = 'What the platform team delivered this week and what comes after
 const CHART = { kind: 'chart', heading: SEVENTY, chart: { categories: ['a', 'b', 'c'], values: [10, 5, 0], unit: 'days', ...cite } };
 const POINTS = { kind: 'points', heading: SEVENTY, kicker: 'Done', points: Array(3).fill({ text: NINETY, ...cite }) };
 const CODE = { kind: 'code', heading: SEVENTY, code: { text: Array(12).fill('W'.repeat(80)).join('\n'), language: 'sh', ...cite } };
+const SIDE_CODE = { text: Array(14).fill('W'.repeat(56)).join('\n'), fact_ids: ['f2'] };
+const beside = (path: string) => ({ kind: 'code_beside_picture', heading: SEVENTY, kicker: 'How', picture: { path, shows: NINETY.slice(0, 80), ...cite }, code: SIDE_CODE });
 const EVERY_KIND = [
   { kind: 'title', heading: SEVENTY, kicker: 'Week 12' },
   POINTS,
@@ -60,6 +79,8 @@ const EVERY_KIND = [
   CODE,
   { kind: 'closing', heading: SEVENTY, points: [{ text: NINETY, ...cite }] },
   { kind: 'closing', heading: SEVENTY },
+  beside('wide.png'),
+  beside('phone.png'),
 ];
 
 test('each text is drawn in reading order, broken into lines', () => {
@@ -184,4 +205,53 @@ test('a slide with far too many lines is refused', () => {
 test('colours reach the drawing in the one form the manifest takes', () => {
   const { background_color, texts, rectangles } = drawn(elementsOf(CODE));
   assert.deepEqual([background_color, texts[0]?.color, rectangles[0]?.color], ['#ffffff', '#17202a', '#e8eaec']);
+});
+
+test('a picture keeps its proportions and stays on its own side of the code', () => {
+  for (const [path, size] of [['wide.png', SIZES.get('wide.png')], ['phone.png', SIZES.get('phone.png')]] as const) {
+    const drawing = drawn(elementsOf(beside(path)));
+    const placed = drawing.pictures?.[0];
+    const codePanel = drawing.rectangles.at(-1);
+    assert.ok(size && placed && codePanel);
+    assert.equal(placed.picture.path, path);
+    const shownRatio = (placed.rect.w * SLIDE_WIDTH_PT) / (placed.rect.h * SLIDE_HEIGHT_PT);
+    assert.ok(Math.abs(shownRatio - size.width / size.height) < 0.001);
+    assert.ok(placed.rect.x + placed.rect.w < codePanel.x);
+    // The file's name is 53 characters long; its end is shown.
+    assert.ok(drawing.texts.some(({ text }) => /^\.\.\..*-long-name-long-name-\.ts, lines 1000 to 1013$/.test(text)));
+  }
+});
+
+test('a picture that is missing, unsafe, too large or a mere strip is refused', () => {
+  const problemFor = (change: (element: VisualElement) => void) => {
+    const elements = elementsOf(beside('wide.png'));
+    change(elements[2]!);
+    return problemsOf(elements)[0]?.problem ?? '';
+  };
+  assert.match(problemFor((element) => (element.raster = null)), /^is missing, is not a PNG file/);
+  assert.match(problemFor((element) => (element.raster!.path = '../wide.png')), /^is missing/);
+  assert.match(problemFor((element) => (element.raster!.path = 'huge.png')), /more than 4000 pixels/);
+  assert.match(problemFor((element) => (element.raster!.sha256 = 'x')), /^is missing/);
+  assert.match(problemFor((element) => (element.raster!.path = 'strip.png')), /^is too long and narrow/);
+});
+
+test('a drawing without placed pictures has no such field', () => {
+  assert.ok(!('pictures' in drawn(elementsOf(CODE))));
+});
+
+test('any file name gives a label of one line, in every font', () => {
+  const names = ['ARCHITECTURE_DECISION_RECORD_MAIN.MD', `${'W'.repeat(60)}.ts`, '\u6ce8\u6587.ts', '\u{1f600}.ts', 'my long file name with many spaces in it for a test.ts', 'a'.repeat(200)];
+  for (const family of supportedFamilies()) {
+    for (const name of names) {
+      const facts: Fact[] = [{ id: 'f1', statement: 'x', source: { kind: 'file', path: `src/${name}`, lines: [1000, 1100] } }];
+      const picture = { path: 'a.png', shows: 'x', fact_ids: ['f1'] };
+      const placed = layOutSlide({ kind: 'code_beside_picture', heading: 'H', picture, code: { text: 'x', fact_ids: ['f1'] } }, undefined, family, facts);
+      const code = placed.find((one) => one.role === 'side_code');
+      assert.ok(code?.role === 'side_code');
+      assert.match(code.label, /, lines 1000 to 1100$/);
+      assert.deepEqual(undrawableCharacters(code.label, findFace(family, 'regular')), []);
+      const width = { face: findFace(family, 'regular'), sizePt: LABEL_STYLE.sizePt, widthPt: code.box.width };
+      assert.equal(breakLines(code.label, width)?.length, 1, `${family} ${name}`);
+    }
+  }
 });

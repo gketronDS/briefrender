@@ -10,7 +10,7 @@ import { UNSAFE_TEXT, findUnsafeCharacter } from '../../packages/contracts/src/t
 import { runCli } from '../cli/src/cli.ts';
 import { writeNumberedCamera } from '../media-executor/src/testing/camera-file.ts';
 import { MARKER_PICTURE_16X9, writeMarkerJob } from '../media-executor/src/testing/marker-job.ts';
-import type { PlayerReply, PlayerVideo } from './script-types.ts';
+import type { PlayerReply, PlayerVideo, ViewReply } from './script-types.ts';
 import { startTimes } from './page/scene-times.ts';
 import { openEditor } from './testing/editor-client.ts';
 import type { EditorClient } from './testing/editor-client.ts';
@@ -26,7 +26,11 @@ await writeMarkerJob(markerJob);
 const briefJob = join(scratch, 'brief');
 assert.equal(await runCli(['brief', join(SAMPLES, 'every-slide-kind.brief.json'), '--out', briefJob], silentIo), 0);
 assert.equal(await runCli(['plan', briefJob, '--stand-in'], silentIo), 0);
-for (const job of [markerJob, briefJob]) {
+// A brief whose slide has a picture beside code.
+const pictureJob = join(scratch, 'picture');
+assert.equal(await runCli(['brief', join(SAMPLES, 'code-beside-picture.brief.json'), '--out', pictureJob], silentIo), 0);
+assert.equal(await runCli(['plan', pictureJob, '--stand-in'], silentIo), 0);
+for (const job of [markerJob, briefJob, pictureJob]) {
   assert.equal(await runCli(['voice', job, '--driver', 'silence'], silentIo), 0);
 }
 
@@ -78,13 +82,14 @@ test('the digest is that of the manifest.json that render writes', async (t) => 
 });
 
 test('every picture, clip and font of the video has an address that is answered', async (t) => {
-  for (const job of [markerJob, briefJob]) {
+  for (const job of [markerJob, briefJob, pictureJob]) {
     const editor = await openEditor(t, job);
     const { manifest, pictures, clips, fonts } = await videoOf(editor);
     const has = (list: { file: string }[], file: string) => assert.ok(list.some((one) => one.file === file), file);
     has(fonts, manifest.font.file_name);
     for (const scene of manifest.scenes) {
       if (scene.picture !== undefined) has(pictures, scene.picture.path);
+      scene.drawing?.pictures?.forEach(({ picture }) => has(pictures, picture.path));
       if (scene.audio !== undefined) has(clips, scene.audio.path);
       scene.drawing?.texts.forEach((text) => has(fonts, text.font_file));
     }
@@ -186,4 +191,19 @@ test('hostile text reaches the sentences only as escapes', async (t) => {
   const { voiceProblems } = await videoOf(await openEditor(t, folder));
   assert.ok(voiceProblems.length > 0);
   assert.equal(findUnsafeCharacter(voiceProblems.join('')), null);
+});
+
+test('the still slide on the script page has the picture where the video has it', async (t) => {
+  const editor = await openEditor(t, pictureJob);
+  const { manifest } = await videoOf(editor);
+  const reply = JSON.parse((await editor.send('GET', '/api/script')).text) as ViewReply;
+  assert.ok(reply.ok);
+  const slide = reply.view.scenes[1]?.slide;
+  assert.ok(slide?.kind === 'drawing');
+  const { x, w } = manifest.scenes[1]!.drawing!.pictures![0]!.rect;
+  const [picture] = slide.drawing.pictures;
+  assert.equal(slide.drawing.pictures.length, 1);
+  assert.equal(picture?.x, Math.round(x * 1920));
+  assert.ok(Math.abs((picture?.width ?? 0) - w * 1920) <= 1);
+  assert.equal((await editor.send('GET', picture?.url ?? '')).status, 200);
 });
