@@ -130,7 +130,7 @@ test('plan holds the lock from its first step until plan.json is written', async
   const { io } = captureIo((text) => {
     if (text.startsWith('Done: ')) lockSeen.push(existsSync(planLockPath(folder)));
   });
-  assert.equal(await runPlanCommand(['plan', folder, '--stand-in'], io, { env: {}, fetch: failingFetch().fetch }), 0);
+  assert.equal(await runPlanCommand(['plan', folder, '--stand-in', '--replace'], io, { env: {}, fetch: failingFetch().fetch }), 0);
   assert.deepEqual(lockSeen, [true, true, true, true]);
   assert.ok(!existsSync(planLockPath(folder)));
 });
@@ -154,7 +154,7 @@ test('a paid run removes the lock when it is refused, when it fails and when it 
   assert.ok(!existsSync(planLockPath(folder)), 'refused');
 
   const { calls, fetch } = failingFetch();
-  const failed = await runPlanCommand(['plan', folder, '--confirm-cost', digest], captureIo().io, { env: KEY_ENV, fetch });
+  const failed = await runPlanCommand(['plan', folder, '--confirm-cost', digest, '--replace'], captureIo().io, { env: KEY_ENV, fetch });
   assert.equal(failed, 1);
   assert.ok(calls.count > 0);
   assert.ok(!existsSync(planLockPath(folder)), 'failed');
@@ -172,7 +172,7 @@ test('a paid run removes the lock when it is refused, when it fails and when it 
       return () => {};
     },
   };
-  assert.equal(await runPlanCommand(['plan', folder, '--confirm-cost', digest], captureIo().io, environment), 130);
+  assert.equal(await runPlanCommand(['plan', folder, '--confirm-cost', digest, '--replace'], captureIo().io, environment), 130);
   assert.ok(!existsSync(planLockPath(folder)), 'interrupted');
 });
 
@@ -250,7 +250,7 @@ const environment = {
   },
 };
 const io = { stdout: { write() {} }, stderr: process.stderr };
-process.exit(await runPlanCommand(['plan', folder, '--confirm-cost', digest], io, environment));
+process.exit(await runPlanCommand(['plan', folder, '--confirm-cost', digest, '--replace'], io, environment));
 `;
 
 test('a signal during a paid run still leaves the cost record, and no lock', { timeout: 60_000 }, async (t) => {
