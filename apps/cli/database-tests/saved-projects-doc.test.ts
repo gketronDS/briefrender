@@ -17,15 +17,25 @@ function blocks(document: string, language: string): string[] {
 }
 
 // Homebrew and Docker are left out, so the Homebrew way is run without its installation. The
-// address of the Docker way is replaced by the later one before anything uses it. The id that `create` prints is remembered for the lines after it, as the
-// reader would copy it, and the database is reached through the test server's own socket.
+// address of the Docker way is replaced by the later one before anything uses it. The id that `create`
+// prints and the fingerprint that `inspect` prints are remembered for the lines after them, as the
+// reader would copy them, and the database is reached through the test server's own socket.
 function asScript(commands: string): string {
   return commands
     .split('\n')
     .filter((line) => !/^(brew|docker) |brew --prefix/.test(line))
-    .map((line) => (line.includes(' project create ') ? `${line} > created; cat created; id=$(sed -n 's/^Created project \\([0-9a-f-]*\\).*/\\1/p' created)` : line))
+    .map((line) => {
+      if (line.includes(' project create ')) {
+        return `${line} > created; cat created; id=$(sed -n 's/^Created project \\([0-9a-f-]*\\).*/\\1/p' created)`;
+      }
+      if (line.includes(' inspect ')) {
+        return `${line} > inspected; cat inspected; fingerprint=$(sed -n 's/^For the next edit: .*"base_fingerprint": "\\([0-9a-f]*\\)".*/\\1/p' inspected)`;
+      }
+      return line;
+    })
     .join('\n')
     .replaceAll('<project-id>', '"$id"')
+    .replaceAll('<fingerprint>', '$fingerprint')
     .replaceAll('postgresql://localhost/', 'postgresql:///');
 }
 
