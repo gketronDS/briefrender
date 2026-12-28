@@ -2,7 +2,7 @@
 // place that says so. When projects begin to keep another file, move its name from the second
 // list to the first, here and in docs/saved-projects.md. A folder's name ends in a slash.
 import { VOICE_FILE } from '../../media-executor/src/voice/voice-file.ts';
-import { REPLY_CACHE_FOLDER } from './plan-files.ts';
+import { PLAN_FINGERPRINT_FILE, REPLY_CACHE_FOLDER } from './plan-files.ts';
 import { TRACE_SESSION_FILE } from './trace-session.ts';
 import { VOICE_COST_FILE, VOICE_COST_HISTORY_FILE } from './voice-cost.ts';
 
@@ -21,5 +21,6 @@ export const UNSTORED_NAMES = [
   'deck.previous.json', 'plan.previous.json',
   // What `story` reads and makes, and what `facts` finds.
   'source.json', 'story.json', 'brief.json', 'story-cost.json', 'story-cost-history.jsonl', 'facts-check.json',
-  TRACE_SESSION_FILE,
+  // In an opened project it is missing, so `plan` there wants --replace. That is the safe side.
+  PLAN_FINGERPRINT_FILE, TRACE_SESSION_FILE,
 ];
