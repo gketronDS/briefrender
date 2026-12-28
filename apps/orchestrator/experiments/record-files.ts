@@ -58,9 +58,9 @@ export async function readRunRecord(folder: string): Promise<RecordReading> {
   return { status: 'read', record: parsed.data, sha256: fingerprint.trim() };
 }
 
-async function fileProblems(folder: string, { version_tested, attempts }: RunRecord): Promise<string[]> {
-  const changes = version_tested.uncommitted_changes === null ? [] : [version_tested.uncommitted_changes];
-  const files = [...changes, ...attempts.flatMap((attempt) => attempt.artifacts)];
+async function fileProblems(folder: string, { version_tested, exam, attempts }: RunRecord): Promise<string[]> {
+  const kept = [version_tested.uncommitted_changes, exam.case_file].filter((file) => file !== null);
+  const files = [...kept, ...attempts.flatMap((attempt) => attempt.artifacts)];
   const problems = await Promise.all(
     files.map(async ({ path, sha256 }) => {
       const content = await readFile(join(folder, path)).catch(() => null);

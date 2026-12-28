@@ -72,7 +72,7 @@ export async function readReviews(runFolder: string, record: RunRecord, recordSh
   return { status: 'read', reviews };
 }
 
-function markKey({ case_id, attempt, claim_id }: { case_id: string; attempt: number; claim_id: string }): string {
+export function markKey({ case_id, attempt, claim_id }: { case_id: string; attempt: number; claim_id: string }): string {
   return `${case_id} ${attempt} ${claim_id}`;
 }
 

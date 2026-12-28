@@ -52,6 +52,9 @@ const MarkSchema = z.strictObject({
 const CostsSchema = z.strictObject({
   // From tokens and list prices, for the version being tested.
   model_estimated_usd: amount,
+  // What was counted against the approved maximum: also requests that failed without saying what
+  // they used, at their highest possible price. The bill cannot be higher.
+  model_at_most_usd: amount,
   // What the provider billed. Null when it is not known; 0 when nothing was sent.
   model_paid_usd: amount.nullable(),
   judge_estimated_usd: amount,
@@ -95,6 +98,14 @@ const EvaluatorSchema = z.discriminatedUnion('kind', [
   }),
 ]);
 
+// Written down before the run, so that nobody picks the question that fits the results.
+export const QuestionSchema = z.strictObject({
+  text,
+  decides: z.enum(DIMENSIONS),
+  // As a share. At most 20 points: with a larger one, a great loss would pass as "about the same".
+  smallest_change_that_matters: z.number().gt(0).max(0.2),
+});
+
 // The evaluator of a mark that a person gave: see person-review.ts. It is never in the record
 // itself, because the record is written before anybody reads the results.
 export const PERSON = 'person';
@@ -111,12 +122,7 @@ export const RunRecordSchema = z
     started_at: z.iso.datetime(),
     finished_at: z.iso.datetime(),
     // Written down before the run, so that nobody picks the question after seeing the answers.
-    question: z.strictObject({
-      text,
-      decides: z.enum(DIMENSIONS),
-      // As a share. At most 20 points: with a larger one, a great loss would pass as "about the same".
-      smallest_change_that_matters: z.number().gt(0).max(0.2),
-    }),
+    question: QuestionSchema,
     version_tested: z.strictObject({
       commit: COMMIT,
       branch: text.nullable(),
@@ -129,12 +135,17 @@ export const RunRecordSchema = z
       components: z.array(z.strictObject({ name, version: name })).max(50),
     }),
     exam: z.strictObject({
-      harness_commit: COMMIT,
+      // Of the code that runs and marks the exam, not of the version that is tested.
+      harness_sha256: SHA256,
+      // The file with the words of the claims, when it is kept in the run's folder.
+      case_file: z.strictObject({ path: pathInside, sha256: SHA256 }).nullable(),
       node_version: name,
       repeats: z.int().min(1).max(100),
       // Cases of one family come from the same material and count as one.
+      // `approved`: a person approved the expected results of this version. A draft may run too, but
+      // then the run is a trial and no benchmark.
       cases: z
-        .array(z.strictObject({ id: name, version: z.int().min(1), sha256: SHA256, family: name, split: name, asks: z.array(AskSchema).min(1).max(200) }))
+        .array(z.strictObject({ id: name, version: z.int().min(1), sha256: SHA256, family: name, split: name, approved: z.boolean(), asks: z.array(AskSchema).min(1).max(200) }))
         .min(1)
         .max(500),
       evaluators: z.array(EvaluatorSchema).min(1).max(50),

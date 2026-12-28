@@ -27,6 +27,7 @@ export interface Crash {
 
 export interface Spending {
   modelEstimatedUsd: number;
+  modelAtMostUsd: number;
   // Null when any attempt's bill is unknown.
   modelPaidUsd: number | null;
   judgeEstimatedUsd: number;
@@ -37,6 +38,8 @@ export interface Spending {
 
 export interface Comparison {
   isRehearsal: boolean;
+  // Cases whose expected results no person approved.
+  draftCases: string[];
   decides: Dimension;
   smallestChange: number;
   // The verdict on the question that was written down before the run.
@@ -80,6 +83,7 @@ export function compareRuns(baseline: RunRecord, candidate: RunRecord): Comparis
   const isOpen = markedOnOneSide.length > 0 || (openCritical.length > 0 && decisive !== 'worse');
   const comparison: Comparison = {
     isRehearsal: baseline.kind === 'rehearsal',
+    draftCases: baseline.exam.cases.filter((item) => !item.approved).map((item) => item.id),
     decides,
     smallestChange: smallest_change_that_matters,
     verdict: blockedBy.length > 0 ? 'blocked' : isOpen ? 'incomplete' : decisive,
@@ -158,7 +162,7 @@ function reasonsNotToCompare(baseline: RunRecord, candidate: RunRecord): string[
     ['the kind of run (rehearsal or real)', (record) => record.kind],
     ['the question', (record) => record.question],
     ['the number of repeats', (record) => record.exam.repeats],
-    ['the harness', (record) => [record.exam.harness_commit, record.exam.node_version]],
+    ['the harness', (record) => [record.exam.harness_sha256, record.exam.node_version]],
     ['the cases', (record) => byKey(record.exam.cases, (item) => item.id)],
     ['the evaluators', (record) => byKey(record.exam.evaluators, (item) => item.name)],
   ];
@@ -219,6 +223,7 @@ function spendingOf(attempts: readonly Attempt[]): Spending {
   const billIsKnown = attempts.every((attempt) => attempt.costs.model_paid_usd !== null);
   return {
     modelEstimatedUsd: total((attempt) => attempt.costs.model_estimated_usd),
+    modelAtMostUsd: total((attempt) => attempt.costs.model_at_most_usd),
     modelPaidUsd: billIsKnown ? total((attempt) => attempt.costs.model_paid_usd ?? 0) : null,
     judgeEstimatedUsd: total((attempt) => attempt.costs.judge_estimated_usd),
     voiceAndRenderEstimatedUsd: total((attempt) => attempt.costs.voice_and_render_estimated_usd),

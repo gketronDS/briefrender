@@ -18,11 +18,12 @@ const points = (share: number) => `${share > 0 ? '+' : ''}${(share * 100).toFixe
 const usd = (amount: number | null) => (amount === null ? 'not known' : `$${amount.toFixed(4)}`);
 
 export function reportLines(comparison: Comparison): string[] {
-  const { isRehearsal, verdict, decides, smallestChange, blockedBy, worseCritical, openCritical, markedOnOneSide, alsoWorse, versionDifferences, dimensions, changes, crashes, capabilities, spending } = comparison;
+  const { isRehearsal, draftCases, verdict, decides, smallestChange, blockedBy, worseCritical, openCritical, markedOnOneSide, alsoWorse, versionDifferences, dimensions, changes, crashes, capabilities, spending } = comparison;
   const worse = changes.filter((change) => change.change === 'worse');
   const better = changes.filter((change) => change.change === 'better');
   return [
     ...(isRehearsal ? ['REHEARSAL with stand-in replies. It shows that the machinery works and says nothing about quality.', ''] : []),
+    ...draftLines(draftCases),
     VERDICTS[verdict],
     ...(alsoWorse.length === 0 ? [] : [`But the candidate is worse in ${alsoWorse.map(plain).join(' and ')}.`]),
     ...(worse.length === 0 ? [] : [`${worse.length} ${worse.length === 1 ? 'claim' : 'claims'} got worse and ${better.length} got better: see below.`]),
@@ -43,6 +44,11 @@ export function reportLines(comparison: Comparison): string[] {
     'Cost and time (kinds of cost are never added up)',
     ...spendingLines(spending.before, spending.after),
   ];
+}
+
+// Shared with the report of a single run.
+export function draftLines(draftCases: readonly string[]): string[] {
+  return draftCases.length === 0 ? [] : [`TRIAL: no person approved the expected results of ${draftCases.join(', ')}. This is no benchmark.`, ''];
 }
 
 function section(title: string, blocks: string[][]): string[] {
@@ -92,6 +98,7 @@ function spendingLines(before: Spending, after: Spending): string[] {
   const line = (what: string, read: (spending: Spending) => string) => `  ${what}: ${read(before)} before, ${read(after)} after`;
   return [
     line('model, estimated', (spending) => usd(spending.modelEstimatedUsd)),
+    line('model, at most', (spending) => usd(spending.modelAtMostUsd)),
     line('model, billed', (spending) => usd(spending.modelPaidUsd)),
     line('judges, estimated', (spending) => usd(spending.judgeEstimatedUsd)),
     line('voice and rendering, estimated', (spending) => usd(spending.voiceAndRenderEstimatedUsd)),

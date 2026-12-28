@@ -34,7 +34,7 @@ function sampleAttempt(caseId: string, attempt: number): Attempt {
     judge_seed: null,
     trace_id: null,
     tokens: { input: 1000, output: 200 },
-    costs: { model_estimated_usd: 0.01, model_paid_usd: 0, judge_estimated_usd: 0, voice_and_render_estimated_usd: 0 },
+    costs: { model_estimated_usd: 0.01, model_at_most_usd: 0.01, model_paid_usd: 0, judge_estimated_usd: 0, voice_and_render_estimated_usd: 0 },
     seconds: 2,
     retries: 0,
   };
@@ -47,6 +47,7 @@ export function sampleRun(variant: RunRecord['variant']): RunRecord {
     sha256: String(index).repeat(64),
     family: `family-${index + 1}`,
     split: 'development',
+    approved: true,
     asks: structuredClone(ASKS),
   }));
   return {
@@ -67,7 +68,8 @@ export function sampleRun(variant: RunRecord['variant']): RunRecord {
       components: [],
     },
     exam: {
-      harness_commit: 'd'.repeat(40),
+      harness_sha256: 'd'.repeat(64),
+      case_file: null,
       node_version: 'v22.18.0',
       repeats: REPEATS,
       cases,
