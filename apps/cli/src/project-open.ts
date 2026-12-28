@@ -24,12 +24,12 @@ import { removingWhenInterrupted } from './remove-when-interrupted.ts';
 import { findStoredOriginal, readOriginalState } from './stored-files.ts';
 import type { OriginalState } from './unstored-files.ts';
 
-// The newest files of paid clips that the voice hides; see OpenedProject.hiddenClips.
-export interface NewestCopies {
+// Files of paid clips that the voice of the opened version does not use.
+export interface SpareClips {
   // Where they lie in the folder.
   places: string[];
-  // Paths of the clips whose newest stored file is missing or damaged. The voice does without it,
-  // so the project is opened all the same.
+  // Paths of the clips whose stored file is missing or damaged. The voice does without them, so the
+  // project is opened all the same.
   unreadable: string[];
 }
 
@@ -43,9 +43,10 @@ export interface OpenedFolder {
   originalName: string | null;
   // The number of the voice track that is in the folder, or null when the version has no voice.
   trackNumber: number | null;
-  // How many files of paid clips are there besides, for the voice command to find again.
-  otherPaidFiles: number;
-  newestCopies: NewestCopies;
+  // Those at their own paths, for the voice command to find again.
+  paidClips: SpareClips;
+  // The newest files of paid clips that the voice hides; see OpenedProject.hiddenClips.
+  newestCopies: SpareClips;
 }
 
 // Takes no plan lock: the folder is new, and the rename at the end fails when anything has
@@ -74,10 +75,10 @@ export async function openIntoFolder(
       return filled;
     }
     const original = await readOriginalState(services, principal, project.version.projectId, deckJson);
-    const { name, version, headVersion, voice, paidClips } = project;
+    const { name, version, headVersion, voice } = project;
     return {
       status: 'opened', name, version, headVersion, original, originalName: filled.originalName,
-      trackNumber: voice?.number ?? null, otherPaidFiles: paidClips.length, newestCopies: filled.newestCopies,
+      trackNumber: voice?.number ?? null, paidClips: filled.paidClips, newestCopies: filled.newestCopies,
     };
   } catch (error) {
     return refusalForError(error);
@@ -150,7 +151,7 @@ function notEmpty(folder: string): Refused {
   return refused('folder_not_empty', `Cannot open into ${folder}: it already holds files. Name a new folder.`);
 }
 
-type Filled = { status: 'filled'; originalName: string | null; newestCopies: NewestCopies };
+type Filled = { status: 'filled'; originalName: string | null; paidClips: SpareClips; newestCopies: SpareClips };
 
 async function fillPlace(objects: ObjectStore, project: OpenedProject, original: KeptFile | null, place: Place): Promise<Filled | Refused> {
   await mkdir(dirname(place.path), { recursive: true });
@@ -167,6 +168,10 @@ async function fillPartialFolder(
     if (refusal !== null) {
       return refusal;
     }
+    const paidClips = await writeSpareClips(objects, project.paidClips, project.paidClips.map((clip) => clip.path), partialFolder);
+    if ('status' in paidClips) {
+      return paidClips;
+    }
     const newestCopies = await writeNewestCopies(objects, project, partialFolder);
     if ('status' in newestCopies) {
       return newestCopies;
@@ -179,7 +184,7 @@ async function fillPartialFolder(
       await chmod(partialFolder, place.permissions);
     }
     await rename(partialFolder, place.path);
-    return { status: 'filled', originalName, newestCopies };
+    return { status: 'filled', originalName, paidClips, newestCopies };
   } finally {
     await rm(partialFolder, { recursive: true, force: true });
   }
@@ -195,10 +200,9 @@ async function writeWantedOriginal(objects: ObjectStore, original: KeptFile, fol
 }
 
 async function writeProject(objects: ObjectStore, project: OpenedProject, folder: string): Promise<Refused | null> {
-  const { voice, paidClips } = project;
+  const { voice } = project;
   const refusal = (await writeFiles(objects, project.files, folder, isPicturePath, 'a path inside the assets folder'))
-    ?? (await writeFiles(objects, voice?.files ?? [], folder, isVoicePath, 'a path for the sound of a voice'))
-    ?? (await writeFiles(objects, paidClips, folder, isPaidClipPath, PAID_CLIP_PATH));
+    ?? (await writeFiles(objects, voice?.files ?? [], folder, isVoicePath, 'a path for the sound of a voice'));
   if (refusal !== null) {
     return refusal;
   }
@@ -215,22 +219,27 @@ async function writeProject(objects: ObjectStore, project: OpenedProject, folder
   return null;
 }
 
-async function writeNewestCopies(objects: ObjectStore, { voice, paidClips, hiddenClips }: OpenedProject, folder: string): Promise<NewestCopies | Refused> {
+async function writeNewestCopies(objects: ObjectStore, { voice, paidClips, hiddenClips }: OpenedProject, folder: string): Promise<SpareClips | Refused> {
   const written = [...(voice?.files ?? []), ...paidClips].map((file) => file.path);
   const chosenPlaces = choosePlaces(hiddenClips.map((clip) => clip.path), written);
-  const copies: NewestCopies = { places: [], unreadable: [] };
-  for (const [index, clip] of hiddenClips.entries()) {
+  return writeSpareClips(objects, hiddenClips, chosenPlaces, folder);
+}
+
+// `chosenPlaces` has one place in the folder for each clip.
+async function writeSpareClips(objects: ObjectStore, clips: readonly OpenedFile[], chosenPlaces: readonly string[], folder: string): Promise<SpareClips | Refused> {
+  const spareClips: SpareClips = { places: [], unreadable: [] };
+  for (const [index, clip] of clips.entries()) {
     const place = chosenPlaces[index] as string;
     const refusal = await writeOneFile(objects, clip, folder, { place, isAllowed: isPaidClipPath, allowed: PAID_CLIP_PATH });
     if (refusal === null) {
-      copies.places.push(place);
+      spareClips.places.push(place);
     } else if (['object_missing', 'object_damaged'].includes(refusal.refusal.code)) {
-      copies.unreadable.push(clip.path);
+      spareClips.unreadable.push(clip.path);
     } else {
       return refusal;
     }
   }
-  return copies;
+  return spareClips;
 }
 
 const PAID_CLIP_PATH = 'a path for a paid voice clip';

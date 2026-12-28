@@ -2,7 +2,7 @@
 // saved, so none of them may sound as if the whole folder was not.
 import type { CliIo } from './cli.ts';
 import { earlierVoiceLine, printLines, reasonOf, saveCommand, shortList } from './project-output.ts';
-import type { NewestCopies } from './project-open.ts';
+import type { SpareClips } from './project-open.ts';
 import type { KeptVoice } from './project-voice.ts';
 import type { VoiceState } from './voice-state.ts';
 
@@ -85,8 +85,17 @@ function replacedLines(paths: readonly string[], advice: string): string[] {
   ];
 }
 
+// For `project open`.
+export function paidClipLines({ places, unreadable }: SpareClips): string[] {
+  const written = places.length === 0 ? [] : [`Files of other paid voice clips in it: ${places.length}.`];
+  const notWritten = unreadable.length === 0 ? [] : [
+    `These paid voice clips are missing from the objects folder or damaged there, so they are not in this folder. The voice does not use them: ${shortList(unreadable, unreadable.length)}`,
+  ];
+  return [...written, ...notWritten];
+}
+
 // For `project open`. Every place is one folder below the file that the voice uses.
-export function newestCopyLines({ places, unreadable }: NewestCopies): string[] {
+export function newestCopyLines({ places, unreadable }: SpareClips): string[] {
   const notUsed = 'The voice does not use the newest file of these paid clips. The newest';
   const copyLines = places.length === 0 ? [] : [
     `${notUsed} lies in a folder beside the one of the voice, where no command uses it: ${shortList(places, places.length)}`,

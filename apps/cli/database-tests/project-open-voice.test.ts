@@ -128,3 +128,26 @@ test('a newest file that is gone from the objects folder is named, and does not 
   assert.ok(stdout.includes(`\nThe voice does not use the newest file of these paid clips. The newest is missing from the objects folder or damaged there, so it is not in this folder: "${CLIP}"\n`), stdout);
   assert.deepEqual(await clipsIn(folder), CLIPS_OF_ANN);
 });
+
+test('a spare clip whose stored file is missing or damaged is named, and does not stop the opening', async () => {
+  await changeVoice(job.folder, 'Ann');
+  await save();
+  await changeVoice(job.folder, 'Bob');
+  await save();
+  const { paidClips } = await findVoiceTracks(job.services, LOCAL_PRINCIPAL, { projectId: job.first.projectId, startedFrom: null });
+  const storedFileOf = (path: string) => join(job.scratch, 'store', paidClips.find((clip) => clip.path === path)?.object.key ?? 'none');
+  await rm(storedFileOf(CLIP));
+  await writeFile(storedFileOf('voice/elevenlabs/s1-Ann.json'), 'damaged');
+  const { folder, stdout } = await openNew();
+  const lines = 'These paid voice clips are missing from the objects folder or damaged there, so they are not in this folder. The voice does not use them: '
+    + `"voice/elevenlabs/s1-Ann.json", "${CLIP}"\n`;
+  assert.ok(stdout.includes(`\n${lines}`), stdout);
+  assert.doesNotMatch(stdout, /Files of other paid voice clips/);
+  assert.deepEqual(await clipsIn(folder), ['s1-Bob.json', 's1-Bob.mp3']);
+  assert.deepEqual(await readFile(join(folder, 'voice.json')), await readFile(join(job.folder, 'voice.json')));
+
+  await rm(storedFileOf('voice/elevenlabs/s1-Bob.mp3'));
+  const refused = await runProject(job, ['open', job.first.projectId, '--out', join(job.scratch, randomUUID())]);
+  assert.equal(refused.exitCode, 1);
+  assert.equal(refused.stderr, 'Cannot open the project, because of "voice/elevenlabs/s1-Bob.mp3": The stored file is missing.\n');
+});
