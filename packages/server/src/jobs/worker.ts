@@ -60,16 +60,25 @@ const UNEXPECTED: JobProblem = { code: 'unexpected', messages: ['Something went 
 // Returns when `stop` is aborted and the job at hand has been put back.
 export async function runWorker(options: WorkerOptions): Promise<void> {
   const { stop, log, pollMs = POLL_MS } = options;
+  // While the database is away for hours, the same line every second would bury all others.
+  let trouble: string | null = null;
   while (!stop.aborted) {
     let didSomething = false;
     try {
       didSomething = await runNextJob(options);
+      if (trouble !== null) {
+        log('The database answers again.');
+        trouble = null;
+      }
     } catch (error) {
       // Neither message holds a value from a row. Any other error is a mistake in this program.
       if (!(error instanceof ConnectionLostError || error instanceof StatementRefusedError)) {
         throw error;
       }
-      log(`${error.message} Trying again.`);
+      if (error.message !== trouble) {
+        log(`${error.message} Trying again until it works.`);
+        trouble = error.message;
+      }
     }
     if (!didSomething) {
       await sleep(pollMs, undefined, { signal: stop }).catch(() => {}); // Only `stop` can end it early.
