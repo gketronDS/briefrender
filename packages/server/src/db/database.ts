@@ -67,6 +67,12 @@ function sentenceFor(code: string): string {
   }
 }
 
+// The database is there but could not do it now: too busy, or another change was in the way. The
+// same request can work a minute later.
+export function isTemporary(error: unknown): boolean {
+  return error instanceof StatementRefusedError && (['55P03', '57014', '40001', '40P01'].includes(error.code) || error.code.startsWith('53'));
+}
+
 // PostgreSQL's code for a statement that waited too long for a lock another transaction holds.
 export function isLockTimeout(error: unknown): boolean {
   return error instanceof Error && 'code' in error && error.code === '55P03';
