@@ -52,6 +52,9 @@ export interface FolderEditorOptions {
   uploadsFolder?: string | undefined;
   // Saves the changed words. Left out, they go into the folder's plan.json.
   save?: SaveWords;
+  // The address of the page with the video's story, or null when it has none. Asked each time the
+  // page is opened, because a story can come later. Only the web app has such a page.
+  storyAddress?: () => Promise<string | null>;
 }
 
 export interface SavedWords {
@@ -63,7 +66,7 @@ export interface SavedWords {
 // `body` is what the page sent, not checked yet; see SaveRequest in script-types.ts.
 export type SaveWords = (body: unknown) => Promise<SavedWords | Refusal>;
 
-export interface ScriptServerOptions extends Omit<FolderEditorOptions, 'prefix' | 'save'> {
+export interface ScriptServerOptions extends Omit<FolderEditorOptions, 'prefix' | 'save' | 'storyAddress'> {
   // 0 takes any free port.
   port: number;
 }
@@ -74,6 +77,9 @@ export type Answer = (request: IncomingMessage, response: ServerResponse, path: 
 
 export interface FolderEditor {
   answer: Answer;
+  // Runs work of someone else on this folder in the place of the editor's one piece of work, or
+  // refuses while the editor has work of its own.
+  alone<Result>(work: () => Promise<Result>): Promise<Result | Refusal>;
   // As ScriptServer.close, for this folder: also a recording for it is cut off.
   close(signal: InterruptSignal): Promise<number>;
 }
@@ -167,7 +173,7 @@ export async function openFolderEditor(options: FolderEditorOptions): Promise<Fo
   }
   const token = randomBytes(32).toString('hex');
   const jobFiles = createJobFileList(folder, options.prefix);
-  const html = await loadEditorHtml(token, options.prefix);
+  const htmlWith = await loadEditorHtml(token, options.prefix);
   const voiceSetup: VoiceSetup = { hasKey: (options.voice.elevenLabsApiKey ?? '') !== '', freeDrivers: options.hasSay ? ['say', 'silence'] : ['silence'] };
 
   const save: SaveWords = options.save ?? ((body) => saveNarration(folder, body));
@@ -323,7 +329,7 @@ export async function openFolderEditor(options: FolderEditorOptions): Promise<Fo
 
   async function answerRead(request: IncomingMessage, response: ServerResponse, path: string): Promise<void> {
     if (path === '/') {
-      sendPageFile(response, 200, html);
+      sendPageFile(response, 200, htmlWith((await options.storyAddress?.()) ?? null));
     } else if (path === '/api/script') {
       sendReply(response, await currentView([]));
     } else if (path === '/api/player') {
@@ -401,7 +407,7 @@ export async function openFolderEditor(options: FolderEditorOptions): Promise<Fo
     }
     return exitCode;
   }
-  return { status: 'ready', editor: { answer, close } };
+  return { status: 'ready', editor: { answer, alone, close } };
 }
 
 export interface ListenOptions {

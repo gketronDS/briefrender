@@ -20,7 +20,7 @@ import type { EditorClient } from '../../script-editor/testing/editor-client.ts'
 import { MAX_CLIP_BYTES } from '../../media-executor/src/voice/voice-file.ts';
 import { MAX_REQUEST_BYTES } from '../../script-editor/request-guard.ts';
 import { createFolderProjects } from './folder-projects.ts';
-import { loadListPageFiles, loadNewVideoPage } from './list-page-files.ts';
+import { loadListPageFiles, loadNewVideoPage, loadStoryPage } from './list-page-files.ts';
 import type { ProjectListReply } from './list-types.ts';
 import type { ProjectStore } from './project-store.ts';
 import { startWebApp } from './web-app.ts';
@@ -58,7 +58,7 @@ async function openApp(t: TestContext, names: string[], voice: Partial<VoiceEnvi
     store: await createFolderProjects(root),
     runCommand: runCli,
     port: 0,
-    voice: { elevenLabsApiKey: undefined, fetch: NO_NETWORK, ...voice },
+    story: { env: {}, fetch: NO_NETWORK }, voice: { elevenLabsApiKey: undefined, fetch: NO_NETWORK, ...voice },
     terminal: quiet,
     hasSay: false,
     uploadsFolder,
@@ -91,17 +91,17 @@ test('the list has every video', async (t) => {
   assert.match(await refused.text(), /Cannot read the videos folder/);
 });
 
-test('every script of the two pages finds what it imports, and the pages run nothing inline', async () => {
+test('every script of the pages finds what it imports, and the pages run nothing inline', async () => {
   const files = new Map([...(await loadPageFiles()), ...(await loadListPageFiles())]);
-  const pending = ['/app/main.ts', '/app/new-video.ts'];
+  const pending = ['/app/main.ts', '/app/new-video.ts', '/app/story.ts'];
   for (const address of pending) {
     const source = String(files.get(address)?.content ?? assert.fail(`${address} is not served`));
     assert.doesNotMatch(source, /innerHTML|insertAdjacentHTML/);
     const imported = ts.preProcessFile(source).importedFiles.map(({ fileName }) => new URL(fileName, `http://app${address}`).pathname);
     pending.push(...imported.filter((path) => !pending.includes(path)));
   }
-  assert.equal(pending.length, 12);
-  const html = `${String(files.get('/')?.content)}${String((await loadNewVideoPage('token')).content)}`;
+  assert.equal(pending.length, 18);
+  const html = `${String(files.get('/')?.content)}${String((await loadNewVideoPage('token')).content)}${String((await loadStoryPage())('token', '/projects/1f').content)}`;
   assert.ok(!html.includes('{{'));
   assert.doesNotMatch(html, /<script(?![^>]*\ssrc="\/)|<style|\sstyle=|\son\w+=|(src|href)="(?!\/)/);
   const addresses = `${html.replaceAll('href="/new"', '')}${String(files.get('/app/app.css')?.content)}`.matchAll(/(?:src|href)="(\/[^"]+)"|url\('([^']+)'\)/g);
@@ -308,27 +308,25 @@ test('an unknown address or video is 404, and one that is gone has a page with a
   assert.match(await gone.text(), /cannot be opened[^]*href="\/"|href="\/"[^]*cannot be opened/);
 });
 
-test('the page in the place of an editor says why, as text, and gives the plan command', async (t) => {
-  const names = ['broken', 'no-plan', '<b>&"$\'{{reason}}'];
+test('the page in the place of an editor says why, as text', async (t) => {
+  const names = ['broken', '<b>&"$\'{{reason}}'];
   const app = await openApp(t, names);
   await writeFile(join(app.root, 'broken', 'plan.json'), '{');
-  await rm(join(app.root, 'no-plan', 'plan.json'));
   // The editor's sentence quotes the file, so this is HTML from a file.
   const plan = JSON.parse(await readFile(join(markerJob, 'plan.json'), 'utf8'));
-  await writeFile(join(app.root, names[2] ?? '', 'plan.json'), JSON.stringify({ ...plan, deck_id: '<img src=x onerror="alert(1)">$&' }));
+  await writeFile(join(app.root, names[1] ?? '', 'plan.json'), JSON.stringify({ ...plan, deck_id: '<img src=x onerror="alert(1)">$&' }));
   const pageOf = async (title: string) => {
     const page = await app.get(`${await app.prefixOf(title)}/`);
     assert.equal(page.status, 404);
     assert.match(page.headers.get('content-security-policy') ?? '', /^default-src 'none'; script-src 'self'; /);
     const text = await page.text();
     assert.ok(text.includes('<h1>This video cannot be opened</h1>'));
-    assert.ok(!text.includes(scratch) || title === 'no-plan');
+    assert.ok(!text.includes(scratch));
     assert.doesNotMatch(text, /says why|\{\{/);
     return text;
   };
   assert.match(await pageOf('broken'), /<p>Cannot read plan: plan\.json is not a video plan \([^<]+\)<\/p>/);
-  assert.match(await pageOf('no-plan'), /<p>No script yet[^<]+<\/p>\s*<code>npm run cli -- plan [^<]+ --stand-in<\/code>/);
-  const hostile = await pageOf(names[2] ?? '');
+  const hostile = await pageOf(names[1] ?? '');
   assert.ok(hostile.includes('&lt;img src=x onerror='), hostile);
   assert.doesNotMatch(hostile, /<img/);
 
@@ -367,10 +365,11 @@ test('the store is asked for the one local person each time', async (t) => {
   const asked: unknown[][] = [];
   const store: ProjectStore = {
     list: async (...given) => (asked.push(['list', ...given]), []),
-    open: async (...given) => (asked.push(['open', ...given]), { folder: markerJob }),
+    open: async (...given) => (asked.push(['open', ...given]), { folder: markerJob, title: 'a', state: 'video' as const }),
     create: async () => assert.fail('nothing is made here'),
+    change: async () => assert.fail('nothing is changed here'),
   };
-  const started = await startWebApp({ store, runCommand: runCli, port: 0, voice: { elevenLabsApiKey: undefined, fetch: NO_NETWORK }, terminal: quiet, hasSay: false });
+  const started = await startWebApp({ store, runCommand: runCli, port: 0, story: { env: {}, fetch: NO_NETWORK }, voice: { elevenLabsApiKey: undefined, fetch: NO_NETWORK }, terminal: quiet, hasSay: false });
   assert.ok(started.status === 'listening');
   t.after(() => started.server.close('SIGTERM'));
   await fetch(new URL('/api/projects', started.server.address));

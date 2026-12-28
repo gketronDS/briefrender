@@ -28,11 +28,17 @@ export function isMakingShown(): boolean {
 }
 
 function showReady(making: ReadyMaking): void {
+  const address = `/projects/${encodeURIComponent(making.projectId)}/`;
+  if (making.made === 'draft') {
+    // In the place of this page, so that Back leads to the choice of a source.
+    location.replace(`${address}story`);
+    return;
+  }
   const canPlay = making.noPictures === null;
   makingIntro.textContent = 'The video is in your list. It has no voice yet: you can add one in the editor.';
   makingResult.replaceChildren(
     makeElement('h2', '', canPlay ? 'Your first cut is ready to watch.' : 'The words are ready, but the video cannot be played yet.'),
-    makeLink(canPlay ? 'Watch my first cut' : 'Open the words', `/projects/${encodeURIComponent(making.projectId)}/`, true),
+    makeLink(canPlay ? 'Watch my first cut' : 'Open the words', address, true),
     makeLink('All projects', '/'),
   );
 }
@@ -47,7 +53,7 @@ function showFailed(ways: WaysBack): void {
 function showMaking(making: ShownMaking, ways: WaysBack): void {
   showSide(making.title, making.sourceName);
   makingHeading.textContent = 'Your walkthrough is taking shape.';
-  makingIntro.textContent = 'You can leave this page: the work goes on, and the video will be in your list.';
+  makingIntro.textContent = 'You can leave this page: the work goes on, and you find it in your list.';
   showSteps(makingSteps, making);
   makingResult.replaceChildren();
   if (making.state === 'ready') {

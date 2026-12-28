@@ -153,6 +153,7 @@ export async function annotateChart(element: VisualElement, gateway: ModelGatewa
     model: settings.model,
     maxTokens: settings.maxTokens,
     prompt: chartOnelinerPrompt(element),
+    promptTemplate: { id: CHART_ONELINER_PROMPT_ID, version: CHART_ONELINER_PROMPT_VERSION },
   });
 
   const dataNarrative = `${chart.chartType} chart with ${chart.series.length} series over ${chart.categories.length} categories.`;

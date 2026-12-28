@@ -7,10 +7,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buffer } from 'node:stream/consumers';
 import type { AssetRef, Deck } from '../../../../packages/contracts/src/deck.ts';
-import { decomposePptx } from '../decompose-pptx.ts';
+import { decomposeFile } from '../decompose-file.ts';
 import { DeckReadError } from '../errors.ts';
 import type { SlideImagesResult } from '../slide-images.ts';
-import { sniffDeckFormat } from '../sniff.ts';
 import { deckAssets } from './deck-assets.ts';
 import { decodeMessage, encodeMessage, ReadRequestSchema } from './read-task-format.ts';
 import type { ReadAnswer } from './read-task-format.ts';
@@ -20,14 +19,10 @@ const MAX_MESSAGE_LENGTH = 2000;
 export async function answerReadRequest(message: Uint8Array): Promise<Buffer> {
   const { header, body } = decodeMessage(message);
   const request = ReadRequestSchema.parse(header);
-  const format = await sniffDeckFormat(body, request.filename);
-  if (format !== 'pptx') {
-    return refusal('unknown_format', `Only .pptx decks are supported in this step (detected: ${format ?? 'unknown'})`);
-  }
 
   const outputDir = await mkdtemp(join(tmpdir(), 'briefrender-read-'));
   try {
-    const { deck, slideImages } = await decomposePptx(body, request.filename, {
+    const { deck, slideImages } = await decomposeFile(body, request.filename, {
       outputDir,
       renderSlideImages: request.render_slide_images,
     });

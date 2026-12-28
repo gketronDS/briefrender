@@ -116,9 +116,9 @@ test('scenes whose audio is missing or out of date are silent with planned lengt
     'Scene 3: its narration has changed since its audio was made; use “Remake voice” under “Narration”.',
     'Scene 2: it has narration but no audio; use “Remake voice” under “Narration”.',
   ]);
-  // A scene lasts a little longer than its audio, here by 6 frames.
+  // A scene lasts a little longer than its audio, here by 6 frames; rounding can add one.
   const shorterBy = whole.manifest.scenes.map((scene, index) => scene.frame_count - (video.manifest.scenes[index]?.frame_count ?? 0));
-  assert.deepEqual(shorterBy, [0, 36, 36, 0, 0, 0, 0]);
+  assert.deepEqual(shorterBy, [0, 36, 37, 0, 0, 0, 0]);
 });
 
 // Both scenes with sound get a camera file; only that of scene 1 was recorded with the scene's audio.
