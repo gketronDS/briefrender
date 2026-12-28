@@ -107,27 +107,34 @@ begins with `rehearsal / `: such a score says nothing about quality.
 | `summary / <who> / critical_failures` | critical claims that were not met |
 | `cost / model_estimated_usd`, `cost / model_at_most_usd`, `cost / model_paid_usd` | the three costs of the record. Do not add them up. The last is missing while the bill is not known |
 
-The environment is `stand-in` or `paid`, as on the traces. The variant, case, attempt and evaluator
-version are metadata of each score. An undecided claim without an opinion gets no score of its own.
+The environment is `stand-in` or `paid`, as on the traces. Each score also holds, as metadata, the
+variant, the kind of run, the commit, the case, the attempt and the run's id; a mark holds the
+evaluator's version too. In a rehearsal the code may have had changes on top of that commit. An
+undecided claim without an opinion gets no score of its own.
 
 The reasons for a mark, comments, corrections, messages of failures, the question and what a case
 expects are never sent, because they can quote a source. Read them with `show`. Claim ids and the
 reviewer's name are sent, so keep private words and real names out of them; characters other than
 letters, digits and `_ . -` in a reviewer's name become `_`, followed by a piece of a hash.
 
-### Langfuse's view of experiments
+### Comparing two variants
 
-The command also makes a dataset, `briefrender-experiment-<experiment id>`, with one item per case: its
-name, version, fingerprint, family and split. Langfuse expects a case only once in an experiment. So
-**each repeat is an experiment of its own there**, named like
-`real candidate 0123456789ab attempt 2 (run 1a2b3c4d)`. Compare the same attempt number of both
-variants there; for all repeats together, use the scores or `compare-runs`.
+Send both runs, the baseline and the candidate, then:
 
-To connect a trace that exists already, the command adds one observation to it,
-`briefrender.experiment_item`, without a length and without a cost. Langfuse describes this for new
-traces, not for existing ones, so this is the part most likely to look different on a real server. The
-scores do not depend on it. The view may show no cost and no duration, and the trace can look as long as
-the whole run: read both on `briefrender.plan`.
+1. Open the session whose id is the `experiment_id`. It holds the traces of all runs of the experiment.
+2. To see one variant alone, filter the list of traces by that session, by the metadata
+   `variant` = `baseline` and by the environment `paid`. Then do the same with `candidate`.
+3. Compare the same score names on both sides: `summary / finished` first, then
+   `summary / <who> / critical_failures`, and `summary / <who> / share_met` only together with
+   `decided` and `not_decided`.
+4. Add the metadata `case_id` to see where a difference comes from. Then look at the scores of the
+   single claims, and open the traces.
+
+If a variant was run more than once, its traces stand together in the session. The `run_id` and the
+`commit` in the metadata of the scores tell those runs apart.
+
+These numbers do not say whether a difference is more than chance: `compare-runs` does that, from the
+records on disk. The command does not fill Langfuse's own pages for datasets and experiments.
 
 ### What to know
 
