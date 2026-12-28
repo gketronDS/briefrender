@@ -47,7 +47,7 @@ test('a video that was made is listed and opens; a taken name gets a number', as
     made.push(await store.create(LOCAL_PRINCIPAL, { title: 'Mine' }, writeMarkerJob));
   }
   assert.deepEqual(made.map(({ title }) => title), ['Mine', 'Mine 5']);
-  assert.deepEqual(await store.open(LOCAL_PRINCIPAL, made[1]?.id ?? ''), { folder: join(root, 'Mine 5') });
+  assert.deepEqual(await store.open(LOCAL_PRINCIPAL, made[1]?.id ?? ''), { folder: join(root, 'Mine 5'), title: 'Mine 5', state: 'video' });
   assert.deepEqual(await readdir(join(root, 'Mine 4')), []);
   assert.deepEqual((await readdir(root)).sort(), ['Mine', 'Mine 2', 'Mine 3', 'Mine 4', 'Mine 5']);
 });
