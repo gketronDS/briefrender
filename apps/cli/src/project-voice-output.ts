@@ -3,6 +3,7 @@
 import type { CliIo } from './cli.ts';
 import { printLines, reasonOf, saveCommand, shortList } from './project-output.ts';
 import type { KeptVoice } from './project-voice.ts';
+import type { VoiceState } from './voice-state.ts';
 
 export interface VoiceReport {
   voice: KeptVoice;
@@ -46,10 +47,11 @@ function trackLines(track: KeptVoice['track']): string[] {
   if (track.status === 'kept') {
     return [`The voice is kept with the project as track ${track.number}.`];
   }
-  if (track.status !== 'unchanged') {
-    return [];
-  }
-  const { status, track: savedTrack, newerTrack } = track.state;
+  return track.status === 'unchanged' ? voiceStateLines(track.state) : [];
+}
+
+// What a person cannot see in the folder itself.
+export function voiceStateLines({ status, track: savedTrack, newerTrack }: VoiceState): string[] {
   const gone = status === 'gone' ? [`voice.json is gone from your folder; the project still keeps it as voice track ${savedTrack?.number}.`] : [];
   return newerTrack === null ? gone : [...gone, `The project has a newer voice: track ${newerTrack.number}.`];
 }

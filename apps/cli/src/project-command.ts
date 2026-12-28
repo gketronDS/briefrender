@@ -18,8 +18,9 @@ import { refusalForError, refused } from './project-refusal.ts';
 import { saveFolder } from './project-save.ts';
 import { connectProjects, migrateProjects, readProjectSettings } from './project-services.ts';
 import type { ConnectOptions, ProjectSettings } from './project-services.ts';
-import { hadVoiceToSave, printKeptVoice, voiceStoredAgain } from './project-voice-output.ts';
+import { hadVoiceToSave, printKeptVoice, voiceStateLines, voiceStoredAgain } from './project-voice-output.ts';
 import { folderState } from './project-status.ts';
+import type { FolderState } from './project-status.ts';
 
 const EXIT_USAGE = 2;
 
@@ -177,11 +178,32 @@ async function runStatus({ folder }: ArgumentsOf<'status'>, io: CliIo, services:
   }
   const { state } = result;
   const version = `version ${state.versionNumber} of ${quoted(state.projectName)} (${state.projectId})`;
-  const haveChanged = state.changed.length === 1 ? 'has changed' : 'have changed';
-  const saved = state.missingFiles.length === 0 ? 'Saved' : 'Saved, but not all of its pictures';
-  const answer = state.changed.length === 0 ? `${saved}: ${folder} is ${version}.` : `Not saved: ${state.changed.join(' and ')} ${haveChanged} since ${version}.`;
-  printLines(io.stdout, [answer, ...(state.hasOtherDeck ? [otherDeckLine(state.projectName)] : []), ...missingLines(state.missingFiles, folder, !state.changed.includes('deck.json')), ...newerLines(state), ...notKeptLines(state.notKept, folder)]);
+  const unsaved = unsavedParts(state);
+  const saved = state.missingFiles.length === 0 ? 'Saved' : 'Saved, but not all of its files';
+  const answer = unsaved === null ? `${saved}: ${folder} is ${version}.` : `Not saved: ${unsaved} changed since ${version}.`;
+  printLines(io.stdout, [
+    answer,
+    ...(state.hasOtherDeck ? [otherDeckLine(state.projectName)] : []),
+    ...(state.voiceProblem === null ? [] : [`The voice cannot be kept as it is: ${reasonOf(state.voiceProblem)}`]),
+    ...voiceStateLines(state.voice),
+    ...missingLines(state.missingFiles, folder, state.canStoreMissing),
+    ...newerLines(state),
+    ...notKeptLines(state.notKept, folder),
+  ]);
   return EXIT_OK;
+}
+
+// What differs from the saved project, with its verb; null when everything is saved.
+function unsavedParts({ changed, voice }: FolderState): string | null {
+  const voiceHasChanged = voice.status === 'changed' || voice.status === 'unusable';
+  // A new voice brings its clips with it, so they are named only without one.
+  const hasOnlyNewClips = voice.newClips.length > 0 && !voiceHasChanged;
+  const parts = [...changed, ...(voiceHasChanged ? ['the voice'] : []), ...(hasOnlyNewClips ? ['the paid voice clips'] : [])];
+  if (parts.length === 0) {
+    return null;
+  }
+  const verb = parts.length > 1 || hasOnlyNewClips ? 'have' : 'has';
+  return `${new Intl.ListFormat('en-GB').format(parts)} ${verb}`;
 }
 
 async function runList({ projectId }: ArgumentsOf<'list'>, io: CliIo, services: ProjectServices): Promise<number> {

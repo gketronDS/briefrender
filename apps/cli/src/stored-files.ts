@@ -7,7 +7,7 @@ import { pptxSourceSha256 } from '../../../packages/server/src/projects/deck-fil
 import type { LocalFile } from '../../../packages/server/src/projects/deck-files.ts';
 import { findOriginal } from '../../../packages/server/src/projects/find-original.ts';
 import type { KeptFile } from '../../../packages/server/src/projects/find-original.ts';
-import type { OpenedProject } from '../../../packages/server/src/projects/open-project.ts';
+import type { OpenedFile } from '../../../packages/server/src/projects/open-project.ts';
 import { storedObject } from '../../../packages/server/src/projects/project-services.ts';
 import type { ProjectServices } from '../../../packages/server/src/projects/project-services.ts';
 import { originalState } from './unstored-files.ts';
@@ -26,10 +26,10 @@ export async function findStoredOriginal(services: ProjectServices, principal: P
   return isStored ? kept : null;
 }
 
-// The paths of those files that are not in the store.
-export async function findMissingFiles(objects: ObjectStore, files: OpenedProject['files']): Promise<string[]> {
+// Those of the files that are not in the store.
+export async function findMissingFiles(objects: ObjectStore, files: readonly OpenedFile[]): Promise<OpenedFile[]> {
   const isStored = await Promise.all(files.map(({ object }) => objects.has(object)));
-  return files.filter((_, index) => !isStored[index]).map(({ path }) => path);
+  return files.filter((_, index) => !isStored[index]);
 }
 
 // Copies the files that are missing from the store into it, and gives their paths. Throws an

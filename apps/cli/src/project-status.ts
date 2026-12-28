@@ -1,6 +1,9 @@
 // Compares a job folder with the saved version it came from.
 import type { Principal } from '../../../packages/server/src/ports.ts';
+import type { LocalFile } from '../../../packages/server/src/projects/deck-files.ts';
+import { findVoiceTracks } from '../../../packages/server/src/projects/find-voice-tracks.ts';
 import { openProject } from '../../../packages/server/src/projects/open-project.ts';
+import type { OpenedFile } from '../../../packages/server/src/projects/open-project.ts';
 import type { PreparedVersion } from '../../../packages/server/src/projects/prepare-version.ts';
 import type { ProjectServices } from '../../../packages/server/src/projects/project-services.ts';
 import { settleVoiceTrack } from '../../../packages/server/src/projects/record-voice-track.ts';
@@ -18,6 +21,8 @@ import { whatIsNotKept } from './unstored-files.ts';
 import type { NotKept } from './unstored-files.ts';
 import { readFolderVoice } from './voice-in-folder.ts';
 import type { FolderVoice } from './voice-in-folder.ts';
+import { compareVoice } from './voice-state.ts';
+import type { VoiceState } from './voice-state.ts';
 
 export interface FolderState {
   projectId: string;
@@ -29,8 +34,14 @@ export interface FolderState {
   changed: ('deck.json' | 'plan.json')[];
   // Whether the folder now holds a deck with another id, as after a folder was copied for a new video.
   hasOtherDeck: boolean;
-  // Pictures of that version that are not in the objects folder.
+  // Compared with the track the folder came from, and with the project's newest.
+  voice: VoiceState;
+  // Why the folder's voice cannot be kept, or null.
+  voiceProblem: Refused | null;
+  // Pictures and sound that are kept but are not in the objects folder.
   missingFiles: string[];
+  // Whether a save can store all of those again from this folder.
+  canStoreMissing: boolean;
   notKept: NotKept;
 }
 
@@ -144,7 +155,7 @@ export async function compareWithProject(services: ProjectServices, principal: P
   if (ready.status === 'refused') {
     return ready;
   }
-  const voice = await readFolderVoice(folder);
+  const folderVoice = await readFolderVoice(folder);
   const { projectId, versionNumber, versionId } = link;
   const opened = await openProject(services, principal, { projectId, versionNumber });
   if (opened.status === 'refused') {
@@ -164,10 +175,33 @@ export async function compareWithProject(services: ProjectServices, principal: P
   }
   // Of the deck in the folder, which may come from another PowerPoint file than the saved one.
   const original = await readOriginalState(services, principal, projectId, job.deckJson);
-  const notKept = await whatIsNotKept(folder, job, original, voice.leftBehind);
-  const missingFiles = await findMissingFiles(services.objects, project.files);
+  const notKept = await whatIsNotKept(folder, job, original, folderVoice.leftBehind);
+  const savedVoice = await findVoiceTracks(services, principal, { projectId, startedFrom: link.voiceTrackId });
+  const voice = compareVoice(folderVoice, savedVoice);
+  const savedFiles = uniquePaths([...project.files, ...(voice.track?.files ?? []), ...savedVoice.paidClips]);
+  const missing = await findMissingFiles(services.objects, savedFiles);
+  const missingFiles = missing.map((file) => file.path);
+  const canStoreMissing = holdsAll(missing, [...prepared.files, ...filesOf(folderVoice)]);
   const { name: projectName, headVersion } = project;
   const savedDeck = JSON.parse(project.deckText) as { id: string };
   const hasOtherDeck = savedDeck.id !== prepared.deckId;
-  return { status: 'compared', prepared, voice, state: { projectId, projectName, versionNumber, headVersion, changed, hasOtherDeck, missingFiles, notKept } };
+  const voiceProblem = folderVoice.track.status === 'refused' ? folderVoice.track : null;
+  const state: FolderState = {
+    projectId, projectName, versionNumber, headVersion, changed, hasOtherDeck, voice, voiceProblem, missingFiles, canStoreMissing, notKept,
+  };
+  return { status: 'compared', prepared, voice: folderVoice, state };
+}
+
+// A paid clip that the voice uses is listed with both.
+function uniquePaths(files: OpenedFile[]): OpenedFile[] {
+  return files.filter((file, index) => files.findIndex(({ path }) => path === file.path) === index);
+}
+
+function filesOf({ track, clips }: FolderVoice): LocalFile[] {
+  return track.status === 'ready' ? [...track.prepared.files, ...clips] : clips;
+}
+
+function holdsAll(savedFiles: OpenedFile[], localFiles: LocalFile[]): boolean {
+  const localHashes = new Set(localFiles.map((file) => file.sha256));
+  return savedFiles.every(({ object }) => localHashes.has(object.sha256));
 }

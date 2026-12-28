@@ -105,7 +105,7 @@ test('status names the missing pictures, and save and create store them again', 
   await rm(store, { recursive: true });
   const { exitCode, stdout } = await run(['status', job.folder]);
   assert.equal(exitCode, 0);
-  assert.match(stdout, /^Saved, but not all of its pictures: JOB is version 1 /);
+  assert.match(stdout, /^Saved, but not all of its files: JOB is version 1 /);
   assert.ok(stdout.includes(`\nMissing from the objects folder, so keep your folder: ${pictures}\nIf BRIEFRENDER_OBJECTS_FOLDER names the right folder, this stores them again: npm run cli -- project save JOB\n`), stdout);
 
   const storedAgain = `Missing from the objects folder, and now stored again from your folder: ${pictures}\n`;
