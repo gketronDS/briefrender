@@ -21,6 +21,12 @@ export interface OpenProject {
   folder: string;
 }
 
+export interface CreatedProject {
+  id: string;
+  // Not always the one that was asked for: it may have been taken.
+  title: string;
+}
+
 // For whom the store is asked. A store with several people's videos answers by it.
 export interface Principal {
   workspaceId: string;
@@ -33,6 +39,9 @@ export interface ProjectStore {
   list(principal: Principal): Promise<ProjectSummary[]>;
   // Null when there is no such video, or none that can be opened.
   open(principal: Principal, id: string): Promise<OpenProject | null>;
+  // Keeps a new video. `fill` puts its files into the empty folder it is given, which is only there
+  // until it returns. When it throws, nothing is kept and its error comes out as it is.
+  create(principal: Principal, wanted: { title: string }, fill: (folder: string) => Promise<void>): Promise<CreatedProject>;
 }
 
 // Something a person can put right. The message is a sentence for the page.
