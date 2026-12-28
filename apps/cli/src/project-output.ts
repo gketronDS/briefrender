@@ -27,12 +27,12 @@ export function messageOf(failure: Refused | NotKnown): string {
   return failure.status === 'unknown' ? failure.message : failure.refusal.message;
 }
 
-// For a save. "Not saved" is said only when no earlier save of the folder can have worked: the
-// person would otherwise believe that their work is stored nowhere.
+// For a save. "Not saved" is said only when the folder holds a change and no earlier save can have
+// worked: the person would otherwise believe that their work is stored nowhere.
 export function printUnsaved(io: CliIo, failure: FailedSave): number {
   const { earlierSave } = failure;
   if (earlierSave.status === 'found') {
-    printLines(io.stderr, [`The earlier save worked: it is version ${earlierSave.versionNumber}.`, laterChangesLine(failure)]);
+    printLines(io.stderr, [earlierSaveLine(earlierSave.versionNumber), laterChangesLine(failure)]);
     return EXIT_FAILED;
   }
   if (earlierSave.status === 'not_known') {
@@ -41,7 +41,16 @@ export function printUnsaved(io: CliIo, failure: FailedSave): number {
     printLines(io.stderr, isSaidAlready ? [] : [EARLIER_TRY_NOT_KNOWN]);
     return EXIT_FAILED;
   }
+  if (earlierSave.status === 'not_compared') {
+    printNothingNow(io, failure);
+    printLines(io.stderr, [`The folder came from version ${earlierSave.versionNumber}, which is saved. It was not found out whether anything has changed since.`]);
+    return EXIT_FAILED;
+  }
   return printWithStart(io, failure, 'Not saved');
+}
+
+export function earlierSaveLine(versionNumber: number): string {
+  return `The earlier save worked: it is version ${versionNumber}.`;
 }
 
 // For a save that keeps no note of an earlier try, such as `create`: only this try is spoken of.

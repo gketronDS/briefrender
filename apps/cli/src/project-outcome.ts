@@ -15,6 +15,9 @@ export interface NotKnown {
 export type EarlierSave =
   // There was none, or it was found out that it did not work.
   | { status: 'none' }
+  // There was none either, but this one failed before it was seen whether the folder has changed.
+  // The folder may be exactly this version.
+  | { status: 'not_compared'; versionNumber: number }
   | { status: 'not_known' }
   | { status: 'found'; versionNumber: number };
 

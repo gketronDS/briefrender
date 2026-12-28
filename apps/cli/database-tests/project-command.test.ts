@@ -97,7 +97,16 @@ test('a save that is found is named, also when the database is lost right after'
       + 'Changes made since then, if there are any, were not saved: The connection to the database was lost.\n',
   });
   // It is settled now, so only this try is spoken of.
-  assert.equal((await run(['save', job.folder], losingReads)).stderr, 'Not saved: The connection to the database was lost.\n');
+  const again = (await run(['save', job.folder], losingReads)).stderr;
+  assert.equal(again, 'Nothing was saved now: The connection to the database was lost.\n'
+    + 'The folder came from version 2, which is saved. It was not found out whether anything has changed since.\n');
+});
+
+test('status names a save that it found, also when the database is lost right after', async () => {
+  await changePlan(job.folder, 'Third');
+  await run(['save', job.folder], { wrapDatabase: (database) => losingAnswers({ ...job.services, database }).database });
+  const { stderr } = await run(['status', job.folder], losingReads);
+  assert.match(stderr, /^The earlier save worked: it is version \d+\.\nThe connection to the database was lost\.\n$/);
 });
 
 test('a create that is repeated while the database is silent never says "not saved"', async () => {

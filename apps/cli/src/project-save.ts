@@ -11,7 +11,7 @@ import type { EarlierSave, FailedSave, LeftLock, NotKnown } from './project-outc
 import { refusalForError } from './project-refusal.ts';
 import type { Refused } from './project-refusal.ts';
 import { compareWithProject, readSettledLink, writeLink } from './project-status.ts';
-import type { LinkedFolder } from './project-status.ts';
+import type { ComparedFolder, LinkedFolder } from './project-status.ts';
 import { storeMissingFiles } from './stored-files.ts';
 import type { NotKept } from './unstored-files.ts';
 
@@ -36,12 +36,14 @@ async function saveLockedFolder(services: ProjectServices, principal: Principal,
     // Even a folder without a project may come from a `create` whose answer was lost.
     return { ...linked, earlierSave: { status: 'not_known' } };
   }
-  const result = await returningRefusals(() => saveSettledFolder(services, principal, folder, linked));
-  if (result.status === 'saved' || result.status === 'unchanged') {
-    return result;
+  const { versionNumber } = linked.link;
+  const found: EarlierSave | null = linked.wasRecovered ? { status: 'found', versionNumber } : null;
+  const compared = await returningRefusals(() => compareAndRepair(services, principal, folder, linked.link));
+  if (compared.status === 'refused') {
+    return { ...compared, earlierSave: found ?? { status: 'not_compared', versionNumber } };
   }
-  const earlierSave: EarlierSave = linked.wasRecovered ? { status: 'found', versionNumber: linked.link.versionNumber } : { status: 'none' };
-  return { ...result, earlierSave };
+  const result = await returningRefusals(() => saveChanges(services, principal, folder, linked, compared));
+  return result.status === 'saved' || result.status === 'unchanged' ? result : { ...result, earlierSave: found ?? { status: 'none' } };
 }
 
 async function returningRefusals<T>(work: () => Promise<T>): Promise<T | Refused> {
@@ -55,20 +57,32 @@ async function returningRefusals<T>(work: () => Promise<T>): Promise<T | Refused
 // For a save that could not even begin. A project.json that cannot be read may hold a note too.
 async function notedSave(folder: string): Promise<EarlierSave> {
   const found = await readProjectLink(folder);
-  const isSettled = found.status === 'none' || (found.status === 'linked' && found.link.pending === null);
-  return { status: isSettled ? 'none' : 'not_known' };
+  if (found.status === 'none') {
+    return { status: 'none' };
+  }
+  const isSettled = found.status === 'linked' && found.link.pending === null;
+  return isSettled ? { status: 'not_compared', versionNumber: found.link.versionNumber } : { status: 'not_known' };
 }
 
-async function saveSettledFolder(services: ProjectServices, principal: Principal, folder: string, linked: LinkedFolder): Promise<SavedFolder | Refused | NotKnown> {
-  const { link, wasRecovered, linkProblem } = linked;
+type RepairedFolder = ComparedFolder & { storedAgain: string[] };
+
+async function compareAndRepair(services: ProjectServices, principal: Principal, folder: string, link: ProjectLink): Promise<RepairedFolder | Refused> {
   const compared = await compareWithProject(services, principal, folder, link);
   if (compared.status === 'refused') {
     return compared;
   }
-  const { projectId, versionNumber, headVersion, notKept, changed } = compared.state;
   // Before anything is called saved. A new deck is stored with all of its pictures anyway.
-  const hasNewDeck = changed.includes('deck.json');
+  const hasNewDeck = compared.state.changed.includes('deck.json');
   const storedAgain = hasNewDeck ? [] : await storeMissingFiles(services, principal, compared.prepared.files);
+  return { ...compared, storedAgain };
+}
+
+async function saveChanges(
+  services: ProjectServices, principal: Principal, folder: string, linked: LinkedFolder, compared: RepairedFolder,
+): Promise<SavedFolder | Refused | NotKnown> {
+  const { link, wasRecovered, linkProblem } = linked;
+  const { storedAgain } = compared;
+  const { projectId, versionNumber, headVersion, notKept, changed } = compared.state;
   if (changed.length === 0) {
     // After a lost answer the same command is typed again. It must say what it did save.
     return wasRecovered
