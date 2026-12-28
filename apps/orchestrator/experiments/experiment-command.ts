@@ -13,7 +13,7 @@ import type { Conversation } from './review-run.ts';
 import type { CommandRunner } from './run-attempt.ts';
 import { runExperiment } from './run-experiment.ts';
 import type { CodeVersion } from './run-experiment.ts';
-import type { RunRecord } from './run-record.ts';
+import type { Attempt, RunRecord } from './run-record.ts';
 import { markLines, summaryLines } from './show-run.ts';
 
 export const EXPERIMENT_USAGE = [
@@ -25,9 +25,12 @@ export const EXPERIMENT_USAGE = [
 ];
 
 export interface ExperimentEnvironment {
-  readCode(): Promise<CodeVersion>;
-  // Whether the commands will find a key for the model.
-  hasKey: boolean;
+  // Without the runs and approvals of this experiment, which are no part of the code.
+  readCode(experimentFolder: string): Promise<CodeVersion>;
+  // Why the commands would refuse a paid run here, such as a missing key. Null when they would not.
+  paidRunRefusal(): Promise<string | null>;
+  // Whether the commands will send traces to Langfuse.
+  isTraced(): Promise<boolean>;
   runCommand: CommandRunner;
   isStopped: () => boolean;
   conversation: Conversation;
@@ -40,7 +43,7 @@ export async function experimentCommand(argv: readonly string[], environment: Ex
   const { say } = environment.conversation;
   const [task, folder, ...flags] = argv;
   try {
-    if (folder !== undefined && folder !== '' && !folder.startsWith('--')) {
+    if (folder !== undefined && folder !== '' && !folder.startsWith('-')) {
       if (task === 'run') {
         const how = readRunFlags(flags);
         if (how !== null) {
@@ -86,11 +89,14 @@ function readRunFlags(flags: string[]): HowToRun | null {
   return mode === '--confirm-cost' && digest !== undefined && others.length === 0 ? { digest, variant } : null;
 }
 
-async function showPrice(folder: string, variant: RunRecord['variant'], { readCode, conversation }: ExperimentEnvironment): Promise<number> {
+async function showPrice(folder: string, variant: RunRecord['variant'], { readCode, isTraced, conversation }: ExperimentEnvironment): Promise<number> {
   const experiment = await readExperiment(folder);
-  const code = await readCode();
+  const code = await readCode(folder);
   const price = await priceExperiment(experiment, folder, code.commit, variant);
   priceLines(experiment, price, folder, variant).forEach(conversation.say);
+  if (!(await isTraced())) {
+    conversation.say('Langfuse is not set up here, or tracking is off, so this run would not be seen there. That cannot be added later. The record is written either way.');
+  }
   if (code.changes !== null) {
     conversation.say('This version has changes that are not committed. A paid run is refused until they are committed or gone.');
   }
@@ -105,7 +111,7 @@ function priceLines({ question, repeats, cases }: Experiment, price: ExperimentP
     ...price.cases.map((item) => `  ${item.caseId}: about ${dollarsRoundedUp(item.expectedUsd * repeats)}, at most ${dollarsRoundedUp(item.maxUsd * repeats)} for ${repeats} attempts of up to ${item.maxRequests} requests`),
     `Total: about ${dollarsRoundedUp(price.expectedUsd)}, at most ${dollarsRoundedUp(price.maxUsd)}, for ${price.attempts} attempts`,
     ...(drafts === 0 ? [] : [`${drafts} of ${cases.length} cases are drafts, so this is a trial and no benchmark.`]),
-    'The requests are sent at once, at the full price. Message Batches would cost half, but `plan` cannot use them yet.',
+    'The requests are sent at once, at the full price. Message Batches would cost half, but the commands cannot use them yet.',
     `To run it: npm run experiment -- run '${folder.replaceAll("'", "'\\''")}' --confirm-cost ${price.digest}${variant === 'candidate' ? ' --candidate' : ''}`,
   ];
 }
@@ -113,18 +119,19 @@ function priceLines({ question, repeats, cases }: Experiment, price: ExperimentP
 async function run(folder: string, { digest, variant }: HowToRun, environment: ExperimentEnvironment): Promise<number> {
   const { say } = environment.conversation;
   const experiment = await readExperiment(folder);
-  const code = await environment.readCode();
+  const code = await environment.readCode(folder);
   const price = digest === null ? null : await priceExperiment(experiment, folder, code.commit, variant);
   if (price !== null && code.changes !== null) {
     say('This version has changes that are not committed, so nobody could repeat the run. Nothing was sent.');
     return 1;
   }
-  if (price !== null && !environment.hasKey) {
-    say('There is no ANTHROPIC_API_KEY, so nothing was sent.');
-    return 1;
-  }
   if (price !== null && digest !== price.digest) {
     say('The approved price does not belong to this experiment as it is now, or it was used already. Nothing was sent. Look at the price again.');
+    return 1;
+  }
+  const refusal = price === null ? null : await environment.paidRunRefusal();
+  if (refusal !== null) {
+    say(refusal);
     return 1;
   }
   const { folder: runFolder, record } = await runExperiment({
@@ -133,11 +140,11 @@ async function run(folder: string, { digest, variant }: HowToRun, environment: E
     resultsFolder: join(folder, RUNS_FOLDER),
     variant,
     code,
-    readCode: environment.readCode,
+    readCode: () => environment.readCode(folder),
     price,
     runCommand: environment.runCommand,
     isStopped: environment.isStopped,
-    onAttempt: ({ case_id, attempt, status, costs }, done, total) => say(`${done} of ${total}: ${case_id} attempt ${attempt} ${status}, $${costs.model_estimated_usd.toFixed(4)}`),
+    onAttempt: (attempt, done, total) => say(progressLine(attempt, done, total)),
   });
   [
     '',
@@ -148,6 +155,12 @@ async function run(folder: string, { digest, variant }: HowToRun, environment: E
     'Next: `review` this folder, and only then `show` it.',
   ].forEach(say);
   return record.attempts.every((attempt) => attempt.status === 'finished') ? 0 : 1;
+}
+
+function progressLine({ case_id, attempt, status, costs }: Attempt, done: number, total: number): string {
+  const { model_estimated_usd: estimated, model_at_most_usd: atMost } = costs;
+  const range = atMost > estimated ? `, at most $${atMost.toFixed(4)}` : '';
+  return `${done} of ${total}: ${case_id} attempt ${attempt} ${status}, $${estimated.toFixed(4)}${range}`;
 }
 
 async function show(folder: string, say: (line: string) => void): Promise<number> {

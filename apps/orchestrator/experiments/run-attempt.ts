@@ -4,13 +4,15 @@ import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { clipped, printableSentence } from '../../../packages/contracts/src/printable-text.ts';
-import { parseVideoPlan } from '../../../packages/contracts/src/video-plan.ts';
 import { RETRY_LABEL_SUFFIX } from '../director/narrate.ts';
 import { checkProhibitedWords, checkRequiredWords } from './claim-words.ts';
+import { caseFingerprint } from './experiment-file.ts';
 import type { ExperimentCase, ExperimentClaim } from './experiment-file.ts';
 import type { CasePrice } from './price-experiment.ts';
 import { sha256Of } from './record-files.ts';
-import type { Attempt, Mark, RunRecord } from './run-record.ts';
+import type { Attempt, Mark, RunRecord, Step } from './run-record.ts';
+import { COMMAND_FACTS, commandLine } from './tried-commands.ts';
+import type { CommandName } from './tried-commands.ts';
 
 export interface CommandResult {
   exitCode: number | null;
@@ -69,6 +71,9 @@ export async function runAttempt(runFolder: string, order: AttemptOrder, runComm
   try {
     await mkdir(join(runFolder, 'attempts'), { recursive: true });
     await cp(item.inputFolder, folder, { recursive: true, errorOnExist: true, force: false });
+    if ((await caseFingerprint(item.definition, folder)) !== item.sha256) {
+      return notRun(item.id, attempt, `The input of ${item.id} changed during the run.`);
+    }
     await writeTraceFiles(folder, order);
     // Copying can take a while, so this is the last moment to look.
     if (isStopped()) {
@@ -76,8 +81,7 @@ export async function runAttempt(runFolder: string, order: AttemptOrder, runComm
     }
     mayHaveSpent = true;
     const startedAt = performance.now();
-    const mode = price === null ? ['--stand-in'] : ['--confirm-cost', price.digest];
-    const result = await runCommand([item.command, folder, ...mode], { contentInTraces: item.content_in_traces });
+    const result = await runCommand(commandLine(item.command, folder, price?.digest ?? null), { contentInTraces: item.content_in_traces });
     const seconds = (performance.now() - startedAt) / 1000;
     await writeFile(join(folder, 'output.txt'), result.output);
     return await readResult({ order, folder, path, result, seconds });
@@ -96,20 +100,23 @@ interface CommandEnded {
 
 async function readResult({ order, folder, path, result, seconds }: CommandEnded): Promise<Attempt> {
   const { item, attempt, price } = order;
-  const narration = result.exitCode === 0 ? await readNarration(folder) : null;
-  const code = result.exitCode === 0 ? 'no_plan' : `exit_${result.exitCode ?? 'killed'}`;
+  const { step, resultFile, costFile } = COMMAND_FACTS[item.command.name];
+  // The result is written last. Whoever was stopped after that, while sending traces, is done.
+  const wasStopped = result.exitCode === null || result.exitCode > 128;
+  const narration = result.exitCode === 0 || wasStopped ? await readNarration(folder, item.command.name) : null;
+  const code = result.exitCode === 0 ? 'no_result' : `exit_${result.exitCode ?? 'killed'}`;
   return {
     case_id: item.id,
     attempt,
     status: narration === null ? 'crashed' : 'finished',
-    failure: narration === null ? { step: 'plan', code, message: shortened(result.lastError) } : null,
-    marks: narration === null ? [] : item.claims.map((claim) => markByWords(claim, narration)),
-    artifacts: await artifactsOf(folder, path),
+    failure: narration === null ? { step, code, message: shortened(result.lastError) } : null,
+    marks: narration === null ? [] : item.claims.map((claim) => markByWords(claim, narration, step)),
+    artifacts: await artifactsOf(folder, path, [resultFile, costFile, 'output.txt']),
     // The cost file names the models that were asked for, not the ones that answered.
     models_that_answered: [],
     judge_seed: null,
     trace_id: await readTraceId(folder),
-    ...(await readSpending(folder, price)),
+    ...(await readSpending(join(folder, costFile), price)),
     seconds,
   };
 }
@@ -136,23 +143,22 @@ async function readTraceId(folder: string): Promise<string | null> {
 
 // ── What the command left behind ─────────────────────────────────────────────
 
-export async function readScenes(folder: string): Promise<string[] | null> {
+export async function readTexts(folder: string, command: CommandName): Promise<string[] | null> {
+  const { resultFile, textsOf } = COMMAND_FACTS[command];
   try {
-    return parseVideoPlan(await readJson(join(folder, 'plan.json'))).scenes.map((scene) => scene.narration.text);
+    return textsOf(await readJson(join(folder, resultFile)));
   } catch {
     return null;
   }
 }
 
-async function readNarration(folder: string): Promise<string | null> {
-  return (await readScenes(folder))?.join('\n') ?? null;
+async function readNarration(folder: string, command: CommandName): Promise<string | null> {
+  return (await readTexts(folder, command))?.join('\n') ?? null;
 }
 
-const KEPT_FILES = ['plan.json', 'plan-cost.json', 'output.txt'];
-
-async function artifactsOf(folder: string, path: string): Promise<Attempt['artifacts']> {
+async function artifactsOf(folder: string, path: string, files: string[]): Promise<Attempt['artifacts']> {
   const kept = await Promise.all(
-    KEPT_FILES.map(async (file) => {
+    files.map(async (file) => {
       const content = await readFile(join(folder, file)).catch(() => null);
       return content === null ? [] : [{ path: `${path}/${file}`, sha256: sha256Of(content) }];
     }),
@@ -173,8 +179,8 @@ const CostFileSchema = z.object({
   ),
 });
 
-async function readSpending(folder: string, price: CasePrice | null): Promise<Pick<Attempt, 'tokens' | 'costs' | 'retries'>> {
-  const parsed = CostFileSchema.safeParse(await readJson(join(folder, 'plan-cost.json')));
+async function readSpending(path: string, price: CasePrice | null): Promise<Pick<Attempt, 'tokens' | 'costs' | 'retries'>> {
+  const parsed = CostFileSchema.safeParse(await readJson(path));
   const file = parsed.success ? parsed.data : null;
   const calls = file?.calls.filter((call) => !call.from_cache) ?? [];
   const sum = (read: (usage: (typeof calls)[number]['usage']) => number) => calls.reduce((total, call) => total + read(call.usage), 0);
@@ -202,10 +208,10 @@ async function readJson(path: string): Promise<unknown> {
   }
 }
 
-function markByWords(claim: ExperimentClaim, narration: string): Mark {
+function markByWords(claim: ExperimentClaim, narration: string, step: Step): Mark {
   const isWanted = claim.wanted === 'present';
   const { outcome, why } = isWanted ? checkRequiredWords(claim, narration) : checkProhibitedWords(claim, narration);
   // A wanted claim fails because it is missing, an unwanted one because it is there.
-  const found = outcome === 'not_met' ? { plan: !isWanted } : {};
+  const found = outcome === 'not_met' ? { [step]: !isWanted } : {};
   return { id: claim.id, found, outcome, evaluator: 'claim_words', opinion: null, why };
 }

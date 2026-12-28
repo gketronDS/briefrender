@@ -1,8 +1,8 @@
 # Running an experiment
 
 An experiment tries one version of Briefrender on a fixed set of cases, several times each, and
-keeps everything that is needed to look into the result later. Only the `plan` step can be tried so
-far. A paid run has not been made yet: all of this was tested with stand-in replies.
+keeps everything that is needed to look into the result later. Two steps can be tried so far: `plan`
+and `story`. A paid run has not been made yet: all of this was tested with stand-in replies.
 
 ```sh
 npm run experiment -- price  <experiment folder>                          # sends nothing
@@ -25,9 +25,10 @@ is given twice by mistake does not pay twice. That holds for this folder: in a c
 A paid run is refused while the code has changes that are not committed, because nobody could repeat
 it. A rehearsal is allowed. It keeps the changes in `changes.diff`, but of new files only the names.
 
-Ctrl-C ends the attempt under way and writes the record. The run also ends when three attempts in a
-row failed, or when the code changes while it goes on: leave the folder of Briefrender alone until it
-is done. An attempt that takes longer than 15 minutes is ended and counts as crashed.
+Ctrl-C ends the attempt under way and writes the record. A stopped run cannot be continued: a new one
+pays for every attempt again. The run also ends when three attempts in a
+row failed, or when the code changes, or git cannot tell, while it goes on: leave the folder of Briefrender alone until it
+is done, and the experiment folder too. An attempt that takes longer than 15 minutes is ended and counts as crashed.
 
 A crash counts against the version, whatever caused it. If the provider was down, look at the reason
 of each crash before you believe a comparison.
@@ -35,9 +36,11 @@ of each crash before you believe a comparison.
 ## The experiment folder
 
 `experiment.json` holds the question and the cases; `experiment-file.ts` describes each field. Each
-case names a folder beside it with `deck.json`, and `source.json` and `assets` if there are any.
+case names a folder beside it with the input: `deck.json` for `plan`, and either `deck.json` or
+`source.json` for `story`, with `assets` if there are any.
 Nothing else may be in there: an earlier plan or a saved reply would make each repeat a copy.
 
+- `command` is `{"name": "plan"}`, or `{"name": "story", "audience": …, "outcome": …}`.
 - Write the question down before the run, with the smallest change that would matter.
 - `approved` is true only when a person approved what the case expects. Any other run is a trial,
   and its report says so.
@@ -47,12 +50,13 @@ Nothing else may be in there: an earlier plan or a saved reply would make each r
   them, leave them out and let a person decide.
 
 Keep private sources, and the runs made from them, outside the repository. A public experiment can
-live in `experiments/<name>/`, where git ignores its runs and approvals.
+live in `experiments/<name>/`, where git ignores its runs and approvals, so that they are not
+committed by mistake.
 
 ## What a run leaves
 
 `runs/<run id>/` in the experiment folder holds `record.json` with its fingerprint, a copy of
-`experiment.json`, and one folder per attempt: the input, the plan, its costs, and what the command
+`experiment.json`, and one folder per attempt: the input, the plan or story, the costs of a paid attempt, and what the command
 printed. The command never sees what the case expects. `attempts.jsonl` is written as the run goes on,
 in case the program is killed before it can write the record.
 
@@ -68,7 +72,8 @@ the answers beside the record. It does not say which answer is wanted. It can be
 continued. A second person adds `--reviewer <name>`; use a role or a made-up name.
 
 Review before you `show`. The report holds the marks of the evaluators, and only a person who has not
-seen them can tell whether they are any good.
+seen them can tell whether they are any good. `review` asks whether you know them or the version. If
+you started the run yourself, you know the version, so only a second person can review it blind.
 
 To find out whether a change helped, run the same experiment on both versions, the second time with
 `--candidate` for `price` and `run`, and compare them as in `docs/comparing-runs.md`. If the code in
@@ -77,8 +82,10 @@ examined in the same way.
 
 ## In Langfuse
 
-`plan` sends its traces to your own Langfuse when tracking is on, labelled with the experiment, the
-variant, the case and the attempt ([Runs of an experiment](tracing-with-langfuse.md#runs-of-an-experiment)).
+`plan` and `story` send their traces to your own Langfuse when tracking is on, labelled with the
+experiment, the variant, the case and the attempt
+([Runs of an experiment](tracing-with-langfuse.md#runs-of-an-experiment)). `price` warns when tracking
+is not on, because traces cannot be added later.
 The results of a run come afterwards, with a command of their own:
 
 ```sh

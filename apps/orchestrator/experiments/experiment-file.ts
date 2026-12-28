@@ -8,6 +8,7 @@ import { printableSentence } from '../../../packages/contracts/src/printable-tex
 import { sha256Of } from './record-files.ts';
 import { DIMENSIONS, QuestionSchema } from './run-record.ts';
 import type { Ask } from './run-record.ts';
+import { TriedCommandSchema } from './tried-commands.ts';
 
 export const EXPERIMENT_FILE = 'experiment.json';
 
@@ -37,7 +38,7 @@ const CaseSchema = z.strictObject({
   // Whether traces may hold the full prompts and replies. Only for made-up or public sources.
   content_in_traces: z.boolean(),
   // The command that is tried. It runs in a fresh copy of `input` each time.
-  command: z.enum(['plan']),
+  command: TriedCommandSchema,
   input: name,
   claims: z.array(ClaimSchema).min(1).max(100),
 });
@@ -52,7 +53,13 @@ const ExperimentSchema = z.strictObject({
 });
 
 export type ExperimentClaim = z.infer<typeof ClaimSchema>;
-export type ExperimentCase = z.infer<typeof CaseSchema> & { sha256: string; inputFolder: string };
+type CaseDefinition = z.infer<typeof CaseSchema>;
+export type ExperimentCase = CaseDefinition & {
+  // As it stands in the file.
+  definition: CaseDefinition;
+  sha256: string;
+  inputFolder: string;
+};
 export type Experiment = Omit<z.infer<typeof ExperimentSchema>, 'cases'> & { cases: ExperimentCase[] };
 
 export class ExperimentError extends Error {}
@@ -77,7 +84,7 @@ export async function readExperiment(folder: string): Promise<Experiment> {
   const cases = await Promise.all(
     file.cases.map(async (item) => {
       const inputFolder = join(folder, item.input);
-      return { ...item, inputFolder, sha256: await fingerprintOf(item, inputFolder) };
+      return { ...item, inputFolder, definition: item, sha256: await caseFingerprint(item, inputFolder) };
     }),
   );
   return { ...file, cases };
@@ -99,8 +106,8 @@ async function readJson(path: string): Promise<unknown> {
 // would make each repeat a copy of the first.
 const INPUT_NAMES = ['deck.json', 'source.json', 'assets'];
 
-// Covers what the case expects and every byte of its input.
-async function fingerprintOf(item: z.infer<typeof CaseSchema>, inputFolder: string): Promise<string> {
+// Covers what the case expects and every byte of its input. A copy of the input has the same one.
+export async function caseFingerprint(item: CaseDefinition, inputFolder: string): Promise<string> {
   // A copy of a link would lead every attempt to the one original folder.
   const isRealFolder = await lstat(inputFolder).then((found) => found.isDirectory(), () => false);
   if (!isRealFolder) {

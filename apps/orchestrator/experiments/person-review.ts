@@ -12,7 +12,7 @@ import type { Mark, RunRecord } from './run-record.ts';
 
 export const REVIEWS_FOLDER = 'reviews';
 
-const ReviewSchema = z.strictObject({
+export const ReviewSchema = z.strictObject({
   schema_version: z.literal(1),
   run_id: z.uuid(),
   // Of record.json, so that a review cannot be moved to other results.
