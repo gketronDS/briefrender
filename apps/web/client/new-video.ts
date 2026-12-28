@@ -1,18 +1,17 @@
-// The page "New video": choose a source, say what the viewer should be able to do, watch it being
-// made. It is one document with three sections, so that the choices are kept on the way back.
+// The page "New video": choose a source, give the video a name, watch it being made. A brief becomes
+// a video at once; any other source is read, and its story comes next, on a page of its own. It is one document with three sections, so that the choices are kept on the way back.
 import { findElement } from '../../script-editor/page/make-element.ts';
-import { MAX_OUTCOME_LENGTH, MAX_TITLE_LENGTH } from '../server/new-video-types.ts';
+import { MAX_TITLE_LENGTH } from '../server/new-video-types.ts';
 import { followMaking, isMakingShown } from './making-section.ts';
 import { readNewVideo, sendNewVideo } from './new-video-calls.ts';
-import { EXAMPLE_OUTCOMES, suggestTitle } from './new-video-words.ts';
+import { suggestTitle } from './new-video-words.ts';
 import { sections, showProblem, showSection, showSide, showStart, startProblem } from './page-sections.ts';
 import { allKindsWithSizes, fileProblem, kindByName, SOURCE_KINDS } from './source-kinds.ts';
 
 const dropPlace = findElement('drop-place', HTMLElement);
 const fileInput = findElement('file', HTMLInputElement);
-const goalProblem = findElement('goal-problem', HTMLElement);
+const nameProblem = findElement('name-problem', HTMLElement);
 const titleInput = findElement('title', HTMLInputElement);
-const outcomeInput = findElement('outcome', HTMLTextAreaElement);
 const makeVideoButton = findElement('make', HTMLButtonElement);
 
 // `file` is null for the sample.
@@ -24,10 +23,16 @@ let chosen: ChosenSource | null = null;
 // So that another source brings its own name, but a name the person typed stays.
 let suggestedTitle = '';
 
-function showGoal(source: ChosenSource): void {
+function showName(source: ChosenSource): void {
   findElement('source-name', HTMLElement).textContent = source.sourceName;
+  // The sample is a brief too.
+  const isBrief = source.file === null || kindByName(source.file.name)?.id === 'brief';
+  makeVideoButton.textContent = isBrief ? 'Make my first video' : 'Read my slides';
+  findElement('what-next', HTMLElement).textContent = isBrief
+    ? 'Your brief says already what the video tells, so the video is made from it at once.'
+    : 'Your slides are read first. Then you choose what the video tells, and for whom.';
   showSide(titleInput.value, source.sourceName);
-  showSection('goal');
+  showSection('name');
 }
 
 // ── 1. The source ────────────────────────────────────────────────────────────
@@ -39,19 +44,19 @@ function useSource(source: ChosenSource, title: string): void {
   }
   suggestedTitle = title;
   showProblem(startProblem, null);
-  showProblem(goalProblem, null);
-  openGoal(source);
+  showProblem(nameProblem, null);
+  openName(source);
 }
 
 // The second section has an entry of its own in the browser's history, so that Back leads to the
 // first one. Without an entry there is none yet, or the person has gone back from it.
-function openGoal(source: ChosenSource): void {
+function openName(source: ChosenSource): void {
   if (history.state === null) {
-    history.pushState('goal', '');
+    history.pushState('name', '');
   } else {
-    history.replaceState('goal', '');
+    history.replaceState('name', '');
   }
-  showGoal(source);
+  showName(source);
 }
 
 async function useFile(file: File): Promise<void> {
@@ -85,7 +90,7 @@ function changeSource(): void {
   showStart();
 }
 
-// ── 2. The outcome ───────────────────────────────────────────────────────────
+// ── 2. The name ──────────────────────────────────────────────────────────────
 
 // Null when the file is gone or cannot be read any more.
 async function readFile(file: File): Promise<ArrayBuffer | null> {
@@ -97,14 +102,14 @@ async function sendChoices(source: ChosenSource): Promise<string | null> {
   if (source.file !== null && bytes === null) {
     return 'The file cannot be read any more. Was it moved or changed? Choose it again with “Change source”.';
   }
-  const words = { title: titleInput.value, outcome: outcomeInput.value, fileName: source.file?.name ?? null };
+  const words = { title: titleInput.value, fileName: source.file?.name ?? null };
   const reply = await sendNewVideo(words, bytes);
   return reply.ok ? null : reply.messages.join(' ');
 }
 
 function backToChoices(): void {
   if (chosen !== null) {
-    openGoal(chosen);
+    openName(chosen);
   }
 }
 
@@ -113,11 +118,11 @@ async function makeChosenVideo(): Promise<void> {
     return;
   }
   makeVideoButton.disabled = true;
-  showProblem(goalProblem, null);
+  showProblem(nameProblem, null);
   const problem = await sendChoices(chosen);
   makeVideoButton.disabled = false;
   if (problem !== null) {
-    showProblem(goalProblem, problem);
+    showProblem(nameProblem, problem);
     return;
   }
   history.replaceState('making', '');
@@ -153,7 +158,6 @@ function setUpControls(): void {
   findElement('kinds', HTMLElement).textContent = `Use ${allKindsWithSizes()}.`;
   fileInput.accept = SOURCE_KINDS.map(({ extension }) => extension).join(',');
   titleInput.maxLength = MAX_TITLE_LENGTH;
-  outcomeInput.maxLength = MAX_OUTCOME_LENGTH;
 
   findElement('choose-file', HTMLButtonElement).addEventListener('click', () => fileInput.click());
   fileInput.addEventListener('change', () => {
@@ -164,10 +168,8 @@ function setUpControls(): void {
   });
   findElement('use-sample', HTMLButtonElement).addEventListener('click', () => void useSample());
   findElement('change-source', HTMLButtonElement).addEventListener('click', changeSource);
-  findElement('example-onboarding', HTMLButtonElement).addEventListener('click', () => (outcomeInput.value = EXAMPLE_OUTCOMES.onboarding));
-  findElement('example-feature', HTMLButtonElement).addEventListener('click', () => (outcomeInput.value = EXAMPLE_OUTCOMES.feature));
   titleInput.addEventListener('input', () => showSide(titleInput.value, chosen?.sourceName ?? ''));
-  findElement('goal-form', HTMLFormElement).addEventListener('submit', (event) => {
+  findElement('name-form', HTMLFormElement).addEventListener('submit', (event) => {
     event.preventDefault();
     void makeChosenVideo();
   });
@@ -175,13 +177,20 @@ function setUpControls(): void {
     if (isMakingShown()) {
       return;
     }
-    if (history.state === 'goal' && chosen !== null) {
-      showGoal(chosen);
+    if (history.state === 'name' && chosen !== null) {
+      showName(chosen);
     } else {
       showStart();
     }
   });
 }
+
+// A browser can bring the page back as it was when a person goes back to it. What it showed is over.
+window.addEventListener('pageshow', (event) => {
+  if (event.persisted) {
+    location.reload();
+  }
+});
 
 async function openPage(): Promise<void> {
   setUpControls();
@@ -192,12 +201,9 @@ async function openPage(): Promise<void> {
   if (!reply.ok) {
     showStart(reply.messages.join(' '));
   } else if (reply.making.state === 'running') {
-    // In case it fails: the page asks for the source again, but not for these words.
-    outcomeInput.value = reply.making.outcome;
     await followMaking({ toSource: changeSource, toChoices: null });
   } else if (reply.making.state === 'failed') {
     // Perhaps it failed while no tab was open.
-    outcomeInput.value = reply.making.outcome;
     showStart(`The last video, “${reply.making.title}”, was not made. ${reply.making.messages.join(' ')}`);
   } else {
     showStart();

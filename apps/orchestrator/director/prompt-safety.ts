@@ -36,10 +36,17 @@ export const PROMPT_TAG_NAMES: readonly string[] = [
   'surroundings',
 ];
 
-// '<', then an optional '/', then one of the tag names in any letter case, then a
-// non-word character or the end of the text. Only the '<' is matched; the lookahead
-// checks what follows without consuming it.
-const PROMPT_TAG_START = new RegExp(`<(?=/?(?:${PROMPT_TAG_NAMES.join('|')})(?:\\W|$))`, 'gi');
+// What may stand between '<' and a tag name. A model may still read '< / unit>' as a closing
+// tag, so spaces are allowed around a '/'. Without a '/' only invisible characters are, because
+// 'tokens < context' is an ordinary comparison. Invisible are: format characters such as a
+// zero-width space (\p{Cf}), others that Unicode says to show as nothing (\p{DI}), and controls.
+const INVISIBLE = '\\p{Cf}\\p{DI}\\x7f-\\x9f';
+const BEFORE_TAG_NAME = `(?:[\\s${INVISIBLE}]*/[\\s${INVISIBLE}]*|[${INVISIBLE}]*)`;
+
+// '<', then the above, then one of the tag names in any letter case, then a non-word
+// character or the end of the text. Only the '<' is matched; the lookahead checks what
+// follows without consuming it.
+const PROMPT_TAG_START = new RegExp(`<(?=${BEFORE_TAG_NAME}(?:${PROMPT_TAG_NAMES.join('|')})(?:\\W|$))`, 'giu');
 
 // '<' becomes '&lt;' where it starts one of the prompt's own tags, so `</unit>` in a slide
 // reads as text. Any other '<' ('a < b', '<unitx') is left alone.
