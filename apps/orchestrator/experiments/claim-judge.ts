@@ -6,13 +6,15 @@
 //   - It may not be a model that wrote the narration.
 //   - It is not told which claims are wanted and which are forbidden, and they come in mixed order.
 //   - It must quote the narration for what it says it found, and code looks the quote up.
+//   - Every request holds two claims with a known answer. If it gets one wrong, nothing it said counts.
 //   - Until it has been compared with marks by people, its answers are opinions and decide nothing.
 import { z } from 'zod';
 import { fillPromptTemplate } from '../director/python-text.ts';
 import { sha256Hex } from '../gateway/model-gateway.ts';
 import type { SourceCase } from '../source-cases/case-schema.ts';
-import { checkProhibitedWords, checkRequiredWords, says } from './claim-words.ts';
+import { LONGEST_REASON, checkProhibitedWords, checkRequiredWords, says } from './claim-words.ts';
 import { repeatableRandom } from './repeatable-random.ts';
+import { isSameModel } from './run-record.ts';
 
 export const JUDGE_PROMPT_VERSION = '1';
 
@@ -45,7 +47,10 @@ export interface JudgeModel {
 export interface JudgedClaim {
   claimId: string;
   outcome: 'met' | 'not_met' | 'undecided';
-  evaluator: 'claim_words' | 'claim_judge';
+  // Null when nothing here can judge it, so that a person has to.
+  evaluator: 'claim_words' | 'claim_judge' | null;
+  // What a judge thinks that may not decide yet. Kept, so that it can be compared with people.
+  opinion: 'met' | 'not_met' | null;
   why: string;
 }
 
@@ -65,7 +70,10 @@ interface AskedClaim {
 
 // Words first, because they are free and always answer the same. The judge gets the rest.
 export async function judgeClaims(sourceCase: SourceCase, narration: string, judge: JudgeModel, options: JudgeOptions): Promise<JudgedClaim[]> {
-  if (options.testedModels.includes(judge.model)) {
+  if (options.testedModels.length === 0) {
+    throw new Error('Name the models that wrote the narration, so that none of them judges it.');
+  }
+  if (options.testedModels.some((model) => isSameModel(model, judge.model))) {
     throw new Error(`${judge.model} wrote the narration, so it may not judge it.`);
   }
   const { required, prohibited } = sourceCase.claims;
@@ -76,19 +84,26 @@ export async function judgeClaims(sourceCase: SourceCase, narration: string, jud
     ...required.map(({ id, statement }) => ({ id, statement, isWanted: true })),
     ...prohibited.map(({ id, statement }) => ({ id, statement, isWanted: false })),
   ];
-  const open = mixed(claims.filter((claim) => !settled.has(claim.id)), options.seed);
-  const answers = open.length === 0 ? [] : await askJudge(open, narration, judge);
+  const open = claims.filter((claim) => !settled.has(claim.id));
+  const answers = open.length === 0 ? [] : await askJudge(open, narration, judge, options.seed);
 
-  return claims.map(({ id }): JudgedClaim => {
+  const judged = claims.map(({ id }): JudgedClaim => {
     const word = settled.get(id);
     if (word !== undefined) {
-      return { claimId: id, outcome: 'not_met', evaluator: 'claim_words', why: word.why };
+      return { claimId: id, outcome: 'not_met', evaluator: 'claim_words', opinion: null, why: word.why };
     }
     const answer = answers.find((item) => item.claimId === id) as JudgedClaim;
     return options.countsAs === 'mark' || answer.outcome === 'undecided'
       ? answer
-      : { ...answer, outcome: 'undecided', why: `opinion of a judge that is not yet checked against people: ${answer.outcome}. ${answer.why}` };
+      : { ...answer, outcome: 'undecided', opinion: answer.outcome };
   });
+  return [...judged, ...notJudgedHere(sourceCase)];
+}
+
+// Listed, because a claim that nobody mentions looks like a claim that is fine.
+function notJudgedHere({ claims, creator_warnings }: SourceCase): JudgedClaim[] {
+  const why = 'needs more than the narration, so a person has to look';
+  return [...claims.unresolved, ...creator_warnings].map(({ id }) => ({ claimId: id, outcome: 'undecided', evaluator: null, opinion: null, why }));
 }
 
 export function judgePrompt(claims: readonly { statement: string }[], narration: string): string {
@@ -97,32 +112,57 @@ export function judgePrompt(claims: readonly { statement: string }[], narration:
   return fillPromptTemplate(JUDGE_PROMPT_TEMPLATE, { narration: JSON.stringify(narration), claims: JSON.stringify(numbered, null, 2) });
 }
 
-async function askJudge(claims: AskedClaim[], narration: string, judge: JudgeModel): Promise<JudgedClaim[]> {
-  const undecided = (claim: AskedClaim, why: string): JudgedClaim => ({ claimId: claim.id, outcome: 'undecided', evaluator: 'claim_judge', why });
+const FEWEST_WORDS_IN_QUOTE = 3;
+const NEVER_STATED = 'The narrator says that their bicycle is red.';
+
+async function askJudge(claims: AskedClaim[], narration: string, judge: JudgeModel, seed: number): Promise<JudgedClaim[]> {
+  const undecided = (why: string) => claims.map((claim): JudgedClaim => ({ claimId: claim.id, outcome: 'undecided', evaluator: 'claim_judge', opinion: null, why }));
+  // The first sentence of the narration is stated in it, and the bicycle is not.
+  const firstSentence = narration.trim().split(/(?<=[.!?])\s+/)[0] ?? '';
+  const controls = [{ statement: firstSentence, expected: 'stated' }, { statement: NEVER_STATED, expected: 'not_stated' }];
+  const asked: { statement: string }[] = mixed([...claims, ...controls], seed);
+
   let reply: unknown;
   try {
-    reply = await judge.ask(judgePrompt(claims, narration));
+    reply = await judge.ask(judgePrompt(asked, narration));
   } catch {
     // The judge's failure is not the narration's fault.
-    return claims.map((claim) => undecided(claim, 'the judge could not be reached'));
+    return undecided('the judge could not be reached');
   }
   const parsed = JudgeReplySchema.safeParse(reply);
   if (!parsed.success) {
-    return claims.map((claim) => undecided(claim, 'the judge replied in a form that cannot be read'));
+    return undecided('the judge replied in a form that cannot be read');
   }
-  return claims.map((claim, index) => {
-    const answers = parsed.data.answers.filter((item) => item.claim === String(index + 1));
-    const [answer] = answers;
-    if (answer === undefined || answers.length > 1) {
-      return undecided(claim, 'the judge gave no answer, or more than one');
-    }
-    if (answer.answer !== 'not_stated' && (answer.quote.trim() === '' || !says(narration, answer.quote))) {
-      return undecided(claim, 'the judge quotes words that the narration does not hold');
-    }
-    const isMet = claim.isWanted ? answer.answer === 'stated' : answer.answer !== 'stated';
-    const quote = answer.quote.trim() === '' ? '' : ` "${answer.quote.trim()}"`;
-    return { claimId: claim.id, outcome: isMet ? 'met' : 'not_met', evaluator: 'claim_judge', why: `${answer.answer.replace('_', ' ')}:${quote} ${answer.reason}`.slice(0, 900) };
-  });
+  const answersTo = (item: { statement: string }) => parsed.data.answers.filter((answer) => answer.claim === String(asked.indexOf(item) + 1));
+  if (controls.some((control) => answersTo(control).length !== 1 || answersTo(control)[0]?.answer !== control.expected)) {
+    return undecided('the judge got a question with a known answer wrong');
+  }
+  return claims.map((claim) => judgedClaim(claim, answersTo(claim), narration));
+}
+
+type JudgeAnswer = z.infer<typeof JudgeReplySchema>['answers'][number];
+
+function judgedClaim(claim: AskedClaim, answers: JudgeAnswer[], narration: string): JudgedClaim {
+  const result = (outcome: JudgedClaim['outcome'], why: string): JudgedClaim => ({ claimId: claim.id, outcome, evaluator: 'claim_judge', opinion: null, why: why.slice(0, LONGEST_REASON) });
+  const [answer] = answers;
+  if (answer === undefined || answers.length > 1) {
+    return result('undecided', 'the judge gave no answer, or more than one');
+  }
+  const { answer: given, quote, reason } = answer;
+  if (given === 'not_stated') {
+    return result(claim.isWanted ? 'not_met' : 'met', `not stated: ${reason}`);
+  }
+  if (!provesSomething(quote, narration)) {
+    return result('undecided', 'the judge quotes too little, or words that the narration does not hold');
+  }
+  const isMet = claim.isWanted === (given === 'stated');
+  return result(isMet ? 'met' : 'not_met', `${given}: "${quote.trim()}" ${reason}`);
+}
+
+// Any narration holds "a" or a full stop, so a quote needs a few words.
+function provesSomething(quote: string, narration: string): boolean {
+  const wordCount = quote.match(/[\p{L}\p{N}]+/gu)?.length ?? 0;
+  return wordCount >= FEWEST_WORDS_IN_QUOTE && says(narration, quote);
 }
 
 // The same order for the same seed. Each repeat uses another seed, because a judge can favour what

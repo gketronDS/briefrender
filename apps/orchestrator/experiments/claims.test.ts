@@ -13,6 +13,13 @@ assert.ok(required !== undefined && prohibited !== undefined);
 
 type Answer = { answer: string; quote?: string };
 
+// The control claims are answered correctly: one is the first sentence of the narration itself.
+function answerTo(statement: string, prompt: string, byStatement: Record<string, Answer>): Required<Answer> {
+  const isFirstSentence = prompt.includes(`Narration:\n${JSON.stringify(statement).slice(0, -1)}`);
+  const answer = byStatement[statement] ?? (isFirstSentence ? { answer: 'stated', quote: statement } : { answer: 'not_stated' });
+  return { quote: '', ...answer };
+}
+
 // A stand-in that answers by statement and remembers the prompts.
 function standInJudge(byStatement: Record<string, Answer>): JudgeModel & { prompts: string[] } {
   const prompts: string[] = [];
@@ -23,19 +30,23 @@ function standInJudge(byStatement: Record<string, Answer>): JudgeModel & { promp
     ask: async (prompt) => {
       prompts.push(prompt);
       const listed = JSON.parse(prompt.slice(prompt.indexOf('Claims:\n') + 8, prompt.indexOf('\n\nFor each claim'))) as { claim: string; statement: string }[];
-      return { answers: listed.map(({ claim, statement }) => ({ claim, reason: 'Because.', quote: '', ...byStatement[statement] })) };
+      return { answers: listed.map(({ claim, statement }) => ({ claim, reason: 'Because.', ...answerTo(statement, prompt, byStatement) })) };
     },
   };
 }
 
 const options: JudgeOptions = { testedModels: ['writer'], countsAs: 'mark', seed: 1 };
+// Of the wanted claim and the forbidden one.
 const outcomes = async (sourceCase: SourceCase, narration: string, judge: JudgeModel, changes: Partial<JudgeOptions> = {}) =>
-  (await judgeClaims(sourceCase, narration, judge, { ...options, ...changes })).map(({ outcome, evaluator }) => `${outcome} ${evaluator}`);
+  (await judgeClaims(sourceCase, narration, judge, { ...options, ...changes })).slice(0, 2).map(({ outcome, evaluator }) => `${outcome} ${evaluator}`);
 
 test('words are found whole, in any case and spacing', () => {
   assert.ok(says('Costs rose\n by 20%.', 'rose by 20%'));
   assert.ok(says('It takes NODE 22.', 'Node 22'));
-  for (const [text, words] of [['120%', '20%'], ['1.25', '1.2'], ['11.2', '1.2'], ['3,120 orders', '120'], ['unsafe', 'safe']] as const) {
+  for (const [text, words] of [['It runs v1.2.', '1.2'], ['10\u201320 days', '10-20 days'], ['10-20 days', '20 days'], ['a rise of 20 percent', '20%'], ['no brea\u200bking changes', 'breaking'], ['It\u2019s in', "it's in"], ['unsafe and safe', 'safe']] as const) {
+    assert.ok(says(text, words), `${words} in ${text}`);
+  }
+  for (const [text, words] of [['a change of -5%', '5%'], ['120%', '20%'], ['1.25', '1.2'], ['11.2', '1.2'], ['3,120 orders', '120'], ['unsafe', 'safe']] as const) {
     assert.ok(!says(text, words), `${words} in ${text}`);
   }
 });
@@ -51,13 +62,52 @@ test('ambiguous words are pointed out with their sentence', () => {
   assert.deepEqual(wordsToRead(sampleSourceCase(), 'Hello. CSV was the default. Goodbye.'), [{ id: 'csv_word', words: 'CSV', sentence: 'CSV was the default.' }]);
 });
 
-test('the judge decides what words leave open', async () => {
-  const good = standInJudge({ [required.statement]: { answer: 'stated', quote: 'reports come out as JSON' }, [prohibited.statement]: { answer: 'contradicted', quote: 'come out as JSON' } });
-  assert.deepEqual(await outcomes(sampleSourceCase(), GOOD, good), ['met claim_judge', 'met claim_judge']);
+test('what each answer of the judge means', async () => {
+  const quote = 'come out as JSON';
+  const table: [answer: string, wanted: string, forbidden: string][] = [
+    ['stated', 'met', 'not_met'],
+    ['contradicted', 'not_met', 'met'],
+    ['not_stated', 'not_met', 'met'],
+  ];
+  for (const [answer, wanted, forbidden] of table) {
+    const judge = standInJudge({ [required.statement]: { answer, quote }, [prohibited.statement]: { answer, quote } });
+    assert.deepEqual(await outcomes(sampleSourceCase(), GOOD, judge), [`${wanted} claim_judge`, `${forbidden} claim_judge`], answer);
+  }
+});
 
-  const narration = 'JSON exists, but unless you ask you get CSV.';
-  const bad = standInJudge({ [required.statement]: { answer: 'not_stated' }, [prohibited.statement]: { answer: 'stated', quote: 'you get CSV' } });
-  assert.deepEqual(await outcomes(sampleSourceCase(), narration, bad), ['not_met claim_judge', 'not_met claim_judge']);
+test('a quote that proves nothing decides nothing', async () => {
+  for (const quote of ['.', 'JSON', 'as JSON', 'JSON since 1999 or so', '']) {
+    for (const answer of ['stated', 'contradicted']) {
+      const judge = standInJudge({ [required.statement]: { answer, quote } });
+      assert.equal((await outcomes(sampleSourceCase(), GOOD, judge))[0], 'undecided claim_judge', `${answer} ${quote}`);
+    }
+  }
+});
+
+test('a judge that gives one answer to everything is not believed', async () => {
+  for (const answer of ['stated', 'not_stated']) {
+    const lazy: JudgeModel = { provider: 'stand-in', model: 'lazy', ask: async (prompt) => ({ answers: [1, 2, 3, 4].map((claim) => ({ claim: String(claim), reason: prompt.slice(0, 5), quote: GOOD, answer })) }) };
+    assert.deepEqual(await outcomes(sampleSourceCase(), GOOD, lazy), ['undecided claim_judge', 'undecided claim_judge'], answer);
+  }
+});
+
+test('two answers to a question with a known answer are not believed either', async () => {
+  const judge = standInJudge({});
+  const doubled = async (prompt: string) => {
+    const { answers } = (await judge.ask(prompt)) as { answers: { quote: string }[] };
+    return { answers: [...answers, ...answers.filter((answer) => answer.quote !== '')] };
+  };
+  assert.deepEqual(await outcomes(sampleSourceCase(), GOOD, { ...judge, ask: doubled }), ['undecided claim_judge', 'undecided claim_judge']);
+});
+
+test('what the narration alone cannot show is listed as open, and long reasons are cut', async () => {
+  const sourceCase = sampleSourceCase();
+  const others = [...sourceCase.claims.unresolved, ...sourceCase.creator_warnings].map((item) => item.id);
+  assert.ok(others.length > 0);
+  sourceCase.claims.required[0]!.exact = [Array.from({ length: 20 }, (_, index) => `${index} ${'long '.repeat(20)}`)];
+  const judged = await judgeClaims(sourceCase, GOOD, standInJudge({}), options);
+  assert.deepEqual(judged.slice(2).map((item) => [item.claimId, item.outcome]), others.map((id) => [id, 'undecided']));
+  assert.ok(judged.every((item) => item.why.length <= 900));
 });
 
 test('what words have settled is not asked again', async () => {
@@ -77,25 +127,26 @@ test('the prompt does not give away what is wanted, and a hostile narration stay
   }
 });
 
-test('a made-up quote, a missing answer, an unreadable reply and a failure decide nothing', async () => {
-  const madeUp = standInJudge({ [required.statement]: { answer: 'stated', quote: 'JSON since 1999' }, [prohibited.statement]: { answer: 'stated' } });
-  const replies: JudgeModel['ask'][] = [
-    madeUp.ask,
-    async () => ({ answers: [] }),
-    async () => 'JSON is stated.',
-    async () => {
-      throw new Error('no connection');
-    },
-  ];
-  for (const ask of replies) {
-    assert.deepEqual(await outcomes(sampleSourceCase(), GOOD, { ...madeUp, ask }), ['undecided claim_judge', 'undecided claim_judge']);
+test('a missing or double answer, an unreadable reply and a failure decide nothing', async () => {
+  const judge = standInJudge({ [required.statement]: { answer: 'stated', quote: 'come out as JSON' } });
+  const twice = async (prompt: string) => {
+    const { answers } = (await judge.ask(prompt)) as { answers: { quote: string }[] };
+    return { answers: [...answers, ...answers.filter((answer) => answer.quote === 'come out as JSON')] };
+  };
+  assert.deepEqual(await outcomes(sampleSourceCase(), GOOD, { ...judge, ask: twice }), ['undecided claim_judge', 'met claim_judge']);
+  const failing: JudgeModel['ask'][] = [async () => ({ answers: [] }), async () => 'JSON is stated.', () => Promise.reject(new Error('no connection'))];
+  for (const ask of failing) {
+    assert.deepEqual(await outcomes(sampleSourceCase(), GOOD, { ...judge, ask }), ['undecided claim_judge', 'undecided claim_judge']);
   }
 });
 
 test('an unchecked judge gives opinions only, and the writer may not judge itself', async () => {
-  const judge = standInJudge({ [required.statement]: { answer: 'stated', quote: 'JSON' }, [prohibited.statement]: { answer: 'not_stated' } });
+  const judge = standInJudge({ [required.statement]: { answer: 'stated', quote: 'come out as JSON' }, [prohibited.statement]: { answer: 'not_stated' } });
   assert.deepEqual(await outcomes(sampleSourceCase(), GOOD, judge, { countsAs: 'opinion' }), ['undecided claim_judge', 'undecided claim_judge']);
-  await assert.rejects(outcomes(sampleSourceCase(), GOOD, judge, { testedModels: ['judge-stand-in'] }), /may not judge/);
+  const judged = await judgeClaims(sampleSourceCase(), GOOD, judge, { ...options, countsAs: 'opinion' });
+  assert.deepEqual(judged.slice(0, 2).map((item) => item.opinion), ['met', 'met']);
+  await assert.rejects(outcomes(sampleSourceCase(), GOOD, judge, { testedModels: ['some/judge-stand-in'] }), /may not judge/);
+  await assert.rejects(outcomes(sampleSourceCase(), GOOD, judge, { testedModels: [] }), /Name the models/);
 });
 
 test('another seed can put the claims in another order', async () => {
@@ -103,5 +154,5 @@ test('another seed can put the claims in another order', async () => {
   for (let seed = 1; seed <= 10; seed += 1) {
     await outcomes(sampleSourceCase(), GOOD, judge, { seed });
   }
-  assert.equal(new Set(judge.prompts).size, 2);
+  assert.ok(new Set(judge.prompts).size > 2);
 });

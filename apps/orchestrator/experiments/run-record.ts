@@ -8,9 +8,12 @@ import { z } from 'zod';
 
 const SHA256 = z.string().regex(/^[0-9a-f]{64}$/);
 const COMMIT = z.string().regex(/^[0-9a-f]{40}$/);
-const name = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$/);
+const name = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,79}$/);
 const text = z.string().trim().min(1).max(1000);
 const amount = z.number().min(0);
+// Inside the run's own folder.
+const pathInside = text.refine((path) => !path.startsWith('/') && !path.includes('\\') && !path.split('/').includes('..'), 'must be a path inside the folder of the run');
+const modelSettings = z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()]));
 
 // In the order in which Briefrender works. What went wrong is put down to the first step that
 // shows it.
@@ -20,20 +23,28 @@ export type Step = (typeof STEPS)[number];
 export const DIMENSIONS = ['factual_accuracy', 'audience_comprehension', 'visual_quality', 'reliability'] as const;
 export type Dimension = (typeof DIMENSIONS)[number];
 
-// One claim, or one other thing that a case asks for, in one attempt.
-const MarkSchema = z.strictObject({
-  // The claim's id in the case.
+// What a case asks for: one claim, or one other thing. Copied from the case without its words, so
+// that a mark which is missing, or which changed its weight, cannot go unnoticed.
+const AskSchema = z.strictObject({
   id: name,
   // `present`: the claim should be there. `absent`: it should not.
   wanted: z.enum(['present', 'absent']),
   dimension: z.enum(DIMENSIONS),
   capability: name,
   critical: z.boolean(),
+});
+
+const MarkSchema = z.strictObject({
+  // The id of what was asked.
+  id: name,
   // Whether each step's output holds the claim. A step that is missing here was not recorded.
   found: z.partialRecord(z.enum(STEPS), z.boolean()),
   // `undecided`: the evaluator could not tell, so a person has to.
   outcome: z.enum(['met', 'not_met', 'undecided']),
-  evaluator: name,
+  // Null when nothing automatic can judge this, so that a person has to.
+  evaluator: name.nullable(),
+  // What a judge thinks that may not decide yet. Kept, so that it can be compared with people.
+  opinion: z.enum(['met', 'not_met']).nullable(),
   why: text.nullable(),
 });
 
@@ -56,13 +67,37 @@ const AttemptSchema = z.strictObject({
   failure: z.strictObject({ step: z.enum(STEPS).nullable(), code: name, message: text }).nullable(),
   marks: z.array(MarkSchema).max(200),
   // Files next to the record: plan, narration, video, prompts and replies, tool calls.
-  artifacts: z.array(z.strictObject({ path: text, sha256: SHA256 })).max(200),
+  artifacts: z.array(z.strictObject({ path: pathInside, sha256: SHA256 })).max(200),
+  // What the provider says answered, which can be a newer model than the one that was asked for.
+  models_that_answered: z.array(name).max(50),
+  // The order in which the judge saw the claims. Null without a judge.
+  judge_seed: z.int().nullable(),
   trace_id: name.nullable(),
   tokens: z.strictObject({ input: z.int().min(0), output: z.int().min(0) }),
   costs: CostsSchema,
   seconds: amount,
   retries: z.int().min(0),
 });
+
+const EvaluatorSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('code'), name, version: name, sha256: SHA256 }),
+  z.strictObject({
+    kind: z.literal('ai_judge'),
+    name,
+    version: name,
+    // Of the judge's prompt.
+    sha256: SHA256,
+    provider: name,
+    model: name,
+    settings: modelSettings,
+    // `opinion` until the judge has been shown to agree with people. See claim-judge.ts.
+    counts_as: z.enum(['opinion', 'mark']),
+  }),
+]);
+
+// The evaluator of a mark that a person gave: see person-review.ts. It is never in the record
+// itself, because the record is written before anybody reads the results.
+export const PERSON = 'person';
 
 export const RunRecordSchema = z
   .strictObject({
@@ -74,21 +109,30 @@ export const RunRecordSchema = z
     // A rehearsal uses stand-in replies. It shows that the machinery works, never how good a version is.
     kind: z.enum(['rehearsal', 'real']),
     started_at: z.iso.datetime(),
+    finished_at: z.iso.datetime(),
     // Written down before the run, so that nobody picks the question after seeing the answers.
     question: z.strictObject({ text, decides: z.enum(DIMENSIONS), smallest_change_that_matters: z.number().gt(0).lt(1) }),
     version_tested: z.strictObject({
       commit: COMMIT,
       branch: text.nullable(),
-      has_uncommitted_changes: z.boolean(),
+      // Null for a clean commit. With changes, the fingerprint of the diff that is kept in the run's
+      // folder: without that file nobody could repeat the run.
+      uncommitted_changes: z.strictObject({ path: pathInside, sha256: SHA256 }).nullable(),
       prompts: z.array(z.strictObject({ name, version: name, sha256: SHA256 })).max(100),
-      models: z.array(z.strictObject({ step: name, provider: name, model: name, settings: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()])) })).max(50),
+      models: z.array(z.strictObject({ step: name, provider: name, model: name, settings: modelSettings })).max(50),
+      // Other parts that shape the result, such as the voice and the renderer.
+      components: z.array(z.strictObject({ name, version: name })).max(50),
     }),
     exam: z.strictObject({
       harness_commit: COMMIT,
+      node_version: name,
       repeats: z.int().min(1).max(100),
       // Cases of one family come from the same material and count as one.
-      cases: z.array(z.strictObject({ id: name, version: z.int().min(1), sha256: SHA256, family: name })).min(1).max(500),
-      evaluators: z.array(z.strictObject({ name, version: name, kind: z.enum(['code', 'ai_judge', 'person']), sha256: SHA256 })).min(1).max(50),
+      cases: z
+        .array(z.strictObject({ id: name, version: z.int().min(1), sha256: SHA256, family: name, split: name, asks: z.array(AskSchema).min(1).max(200) }))
+        .min(1)
+        .max(500),
+      evaluators: z.array(EvaluatorSchema).min(1).max(50),
     }),
     attempts: z.array(AttemptSchema).max(10_000),
   })
@@ -100,34 +144,70 @@ export const RunRecordSchema = z
 
 export type RunRecord = z.infer<typeof RunRecordSchema>;
 export type Attempt = RunRecord['attempts'][number];
-export type Mark = Attempt['marks'][number];
+export type Mark = z.infer<typeof MarkSchema>;
+export type Ask = z.infer<typeof AskSchema>;
 
-interface RecordParts {
-  exam: { repeats: number; cases: { id: string }[]; evaluators: { name: string }[] };
-  attempts: { case_id: string; attempt: number; status: string; failure: unknown; marks: { id: string; evaluator: string }[] }[];
-}
+type RecordParts = Pick<RunRecord, 'version_tested' | 'exam' | 'attempts'>;
 
-// Nothing may be left out quietly: a case that vanished from a record would only make it look better.
-function recordProblems({ exam, attempts }: RecordParts): string[] {
-  const problems: string[] = [];
+// Nothing may be left out quietly: a case or a mark that vanished would only make a version look better.
+function recordProblems({ version_tested, exam, attempts }: RecordParts): string[] {
   const expected = exam.cases.flatMap(({ id }) => Array.from({ length: exam.repeats }, (_, index) => `${id} attempt ${index + 1}`));
   const recorded = attempts.map(({ case_id, attempt }) => `${case_id} attempt ${attempt}`);
-  problems.push(...expected.filter((item) => !recorded.includes(item)).map((item) => `${item} is missing`));
-  problems.push(...recorded.filter((item, index) => !expected.includes(item) || recorded.indexOf(item) !== index).map((item) => `${item} is not expected, or there twice`));
+  const asksOf = new Map(exam.cases.map((item) => [item.id, item.asks]));
+  const evaluators = exam.evaluators.map((evaluator) => evaluator.name);
+  return [
+    ...repeated(exam.cases.map((item) => item.id)).map((id) => `the case ${id} is there twice`),
+    ...repeated(evaluators).map((evaluator) => `the evaluator ${evaluator} is there twice`),
+    ...exam.cases.flatMap(({ id, asks }) => repeated(asks.map((ask) => ask.id)).map((ask) => `${id} asks for ${ask} twice`)),
+    ...judgesOfThemselves({ version_tested, exam }),
+    ...expected.filter((item) => !recorded.includes(item)).map((item) => `${item} is missing`),
+    ...recorded.filter((item) => !expected.includes(item)).map((item) => `${item} is not expected`),
+    ...repeated(recorded).map((item) => `${item} is there twice`),
+    ...attempts.flatMap((attempt) => attemptProblems(attempt, asksOf.get(attempt.case_id) ?? [], evaluators)),
+  ];
+}
 
-  const evaluators = new Set(exam.evaluators.map((evaluator) => evaluator.name));
-  for (const { case_id, attempt, status, failure, marks } of attempts) {
-    const where = `${case_id} attempt ${attempt}`;
-    if ((status === 'finished') !== (failure === null)) {
-      problems.push(`${where}: only an attempt that did not finish has a failure, and it must have one`);
-    }
-    if (status === 'finished' && marks.length === 0) {
-      problems.push(`${where} finished without a single mark`);
-    }
-    if (new Set(marks.map((mark) => mark.id)).size !== marks.length) {
-      problems.push(`${where} marks one claim twice`);
-    }
-    problems.push(...marks.filter((mark) => !evaluators.has(mark.evaluator)).map((mark) => `${where}: "${mark.evaluator}" is not one of the evaluators`));
+function judgesOfThemselves({ version_tested, exam }: Pick<RunRecord, 'version_tested' | 'exam'>): string[] {
+  const judges = exam.evaluators.flatMap((evaluator) => (evaluator.kind === 'ai_judge' ? [evaluator.model] : []));
+  const judging = judges.filter((judge) => version_tested.models.some(({ model }) => isSameModel(judge, model)));
+  return judging.map((judge) => `${judge} is tested, so it may not judge`);
+}
+
+function attemptProblems({ case_id, attempt, status, failure, marks, artifacts }: Attempt, asks: Ask[], evaluators: string[]): string[] {
+  const where = `${case_id} attempt ${attempt}`;
+  if (status !== 'finished') {
+    return [...(failure === null ? [`${where} did not finish and does not say why`] : []), ...(marks.length > 0 ? [`${where} did not finish and has marks`] : [])];
   }
-  return problems;
+  const askedIds = asks.map((ask) => ask.id);
+  const markedIds = marks.map((mark) => mark.id);
+  return [
+    ...(failure === null ? [] : [`${where} finished and has a failure`]),
+    ...(artifacts.length === 0 ? [`${where} finished and keeps no file to look at`] : []),
+    ...askedIds.filter((id) => !markedIds.includes(id)).map((id) => `${where} has no mark for ${id}`),
+    ...markedIds.filter((id) => !askedIds.includes(id)).map((id) => `${where} has a mark for ${id}, which the case does not ask for`),
+    ...repeated(markedIds).map((id) => `${where} marks ${id} twice`),
+    ...marks.filter((mark) => mark.outcome !== 'undecided' && mark.evaluator === null).map((mark) => `${where}: nobody is named as the evaluator of ${mark.id}`),
+    ...marks.filter((mark) => mark.outcome !== 'undecided' && mark.opinion !== null).map((mark) => `${where}: ${mark.id} is decided and has an opinion too`),
+    ...marks.filter((mark) => mark.evaluator !== null && !evaluators.includes(mark.evaluator)).map((mark) => `${where}: "${mark.evaluator}" is not one of the evaluators`),
+    ...marks.filter((mark) => contradictsVideo(mark, asks)).map((mark) => `${where}: the mark for ${mark.id} contradicts what was found in the finished video`),
+  ];
+}
+
+function contradictsVideo(mark: Mark, asks: Ask[]): boolean {
+  const ask = asks.find((item) => item.id === mark.id);
+  const found = mark.found.finished_video;
+  if (ask === undefined || found === undefined || mark.outcome === 'undecided') {
+    return false;
+  }
+  return (found === (ask.wanted === 'present')) !== (mark.outcome === 'met');
+}
+
+function repeated(items: readonly string[]): string[] {
+  return [...new Set(items.filter((item, index) => items.indexOf(item) !== index))];
+}
+
+// One model goes by several names: with its provider in front, or with a date behind.
+export function isSameModel(first: string, second: string): boolean {
+  const plain = (model: string) => model.toLowerCase().split(/[/:]/).at(-1)!.replace(/^(?:[a-z]+\.)+/, '').replace(/-(?:\d{8}|latest)$/, '');
+  return plain(first) === plain(second);
 }

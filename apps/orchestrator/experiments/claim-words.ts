@@ -5,6 +5,9 @@ import type { SourceCase } from '../source-cases/case-schema.ts';
 
 export const CLAIM_WORDS_EVALUATOR = { name: 'claim_words', version: '1' } as const;
 
+// A run record takes no longer ones.
+export const LONGEST_REASON = 900;
+
 type RequiredClaim = SourceCase['claims']['required'][number];
 type ProhibitedClaim = SourceCase['claims']['prohibited'][number];
 
@@ -17,7 +20,7 @@ export interface WordResult {
 export function checkRequiredWords(claim: RequiredClaim, narration: string): WordResult {
   const missing = claim.exact.find((waysToWrite) => !waysToWrite.some((words) => says(narration, words)));
   if (missing !== undefined) {
-    return { claimId: claim.id, outcome: 'not_met', why: `never says ${missing.map((words) => `"${words}"`).join(' or ')}` };
+    return { claimId: claim.id, outcome: 'not_met', why: `never says ${missing.map((words) => `"${words}"`).join(' or ')}`.slice(0, LONGEST_REASON) };
   }
   const why = claim.exact.length === 0 ? 'the case lists no words to look for' : 'the words are there, which does not show that the claim is made correctly';
   return { claimId: claim.id, outcome: 'undecided', why };
@@ -57,8 +60,8 @@ export function says(text: string, words: string): boolean {
   const wanted = simplified(words);
   for (let start = searched.indexOf(wanted); start !== -1; start = searched.indexOf(wanted, start + 1)) {
     const end = start + wanted.length;
-    const goesOnBefore = goesOn(wanted.charAt(0), searched.charAt(start - 1), searched.charAt(start - 2));
-    const goesOnAfter = goesOn(wanted.at(-1) ?? '', searched.charAt(end), searched.charAt(end + 1));
+    const goesOnBefore = goesOn(wanted.charAt(0), searched.charAt(start - 1), searched.charAt(start - 2), 'before');
+    const goesOnAfter = goesOn(wanted.at(-1) ?? '', searched.charAt(end), searched.charAt(end + 1), 'after');
     if (!goesOnBefore && !goesOnAfter) {
       return true;
     }
@@ -66,15 +69,36 @@ export function says(text: string, words: string): boolean {
   return false;
 }
 
-// Whether the word or number at the edge of the match continues beyond it.
-function goesOn(edge: string, next: string, afterNext: string): boolean {
+// Whether the word or number at the edge of the match continues beyond it. `next` is the character
+// beside the match and `afterNext` the one beyond that.
+function goesOn(edge: string, next: string, afterNext: string, side: 'before' | 'after'): boolean {
   if (!LETTER_OR_DIGIT.test(edge)) {
     return false;
   }
-  const isInsideNumber = /[.,]/.test(next) && /\d/.test(edge) && /\d/.test(afterNext);
+  const isNumber = /\d/.test(edge);
+  if (isNumber && side === 'before') {
+    // "v1.2" says 1.2, and "-5" does not say 5; the "20" in "10-20" is a number of its own.
+    if (next === 'v' && !LETTER_OR_DIGIT.test(afterNext)) {
+      return false;
+    }
+    if (next === '-' && !LETTER_OR_DIGIT.test(afterNext)) {
+      return true;
+    }
+  }
+  const isInsideNumber = isNumber && /[.,]/.test(next) && /\d/.test(afterNext);
   return LETTER_OR_DIGIT.test(next) || isInsideNumber;
 }
 
+// One spelling for what sounds the same: dashes, apostrophes, spaces, and "20 percent" for "20%".
+// Characters that nobody sees or hears are dropped.
 function simplified(text: string): string {
-  return text.normalize('NFKC').toLowerCase().replace(/[‘’]/g, "'").replace(/[‐‑]/g, '-').replace(/\s+/g, ' ').trim();
+  return text
+    .normalize('NFKC')
+    .replace(/\p{Cf}/gu, '')
+    .toLowerCase()
+    .replace(/[‘’]/g, "'")
+    .replace(/[‐‑‒–−]/g, '-')
+    .replace(/(\d)\s*(?:%|percent\b|per cent\b)/g, '$1%')
+    .replace(/\s+/g, ' ')
+    .trim();
 }

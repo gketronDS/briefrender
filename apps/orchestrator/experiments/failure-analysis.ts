@@ -2,126 +2,121 @@
 // which step is to blame, and what the failure harms.
 import { groupedBy } from './grouped-by.ts';
 import { STEPS } from './run-record.ts';
-import type { Attempt, Dimension, Mark, RunRecord, Step } from './run-record.ts';
+import type { Ask, Attempt, Dimension, Mark, RunRecord, Step } from './run-record.ts';
 
 export interface Tally {
   notMet: number;
   undecided: number;
-  // Attempts in which the claim was marked. Attempts that crashed have no marks.
+  // Attempts in which the claim was marked. Attempts that did not finish have no marks.
   marked: number;
 }
 
-export interface Blame {
-  // The first step whose output shows the failure, or null when no step was recorded.
-  step: Step | null;
-  // False when an earlier step was not recorded, so the failure may have begun before `step`.
-  isCertain: boolean;
-}
+export type Blame =
+  // The first step whose output shows the failure. `isCertain` is false when the step before it was
+  // not recorded, so the failure may have begun there.
+  | { kind: 'step'; step: Step; isCertain: boolean }
+  // Every recorded step was right, so it went wrong after the last of them.
+  | { kind: 'after'; step: Step }
+  | { kind: 'not_recorded' };
 
 export interface ClaimChange {
   caseId: string;
-  claimId: string;
-  dimension: Dimension;
-  capability: string;
-  critical: boolean;
+  ask: Ask;
   change: 'worse' | 'better';
   before: Tally;
   after: Tally;
-  // One entry for each place where the failing attempts went wrong, most frequent first.
-  // For a claim that got better, the attempts before the change.
+  // Where the failing attempts went wrong, most frequent first. For a claim that got better, these
+  // are the attempts before the change.
   blamed: { blame: Blame; attempts: number }[];
   // The evaluator's reason in the first failing attempt.
   why: string | null;
 }
 
 export function claimChanges(baseline: RunRecord, candidate: RunRecord): ClaimChange[] {
-  return baseline.exam.cases.flatMap(({ id: caseId }) => {
-    const before = marksByClaim(baseline, caseId);
-    const after = marksByClaim(candidate, caseId);
-    return [...new Set([...before.keys(), ...after.keys()])].flatMap((claimId) => {
-      const change = changeOf(caseId, before.get(claimId) ?? [], after.get(claimId) ?? []);
+  return baseline.exam.cases.flatMap(({ id: caseId, asks }) =>
+    asks.flatMap((ask) => {
+      const change = changeOf(caseId, ask, marksOf(baseline, caseId, ask.id), marksOf(candidate, caseId, ask.id));
       return change === null ? [] : [change];
-    });
-  });
+    }),
+  );
 }
 
-function marksByClaim(record: RunRecord, caseId: string): Map<string, Mark[]> {
-  const marks = record.attempts.filter((attempt) => attempt.case_id === caseId).flatMap((attempt) => attempt.marks);
-  return groupedBy(marks, (mark) => mark.id);
+export function marksOf(record: RunRecord, caseId: string, askId: string): Mark[] {
+  const attempts = record.attempts.filter((attempt) => attempt.case_id === caseId);
+  return attempts.flatMap((attempt) => attempt.marks).filter((mark) => mark.id === askId);
 }
 
-function changeOf(caseId: string, before: Mark[], after: Mark[]): ClaimChange | null {
-  const example = after[0] ?? before[0];
-  // When one version never got as far as a mark, there is nothing to compare: see `crashes`.
-  if (example === undefined || before.length === 0 || after.length === 0) {
+function changeOf(caseId: string, ask: Ask, before: Mark[], after: Mark[]): ClaimChange | null {
+  // No attempt of the candidate finished: that is reported as a crash and not as a better claim.
+  if (after.length === 0) {
     return null;
   }
+  // When no attempt of the baseline finished, every failure now is news.
   const difference = shareNotMet(after) - shareNotMet(before);
   if (difference === 0) {
     return null;
   }
   const change = difference > 0 ? 'worse' : 'better';
   const failing = (change === 'worse' ? after : before).filter((mark) => mark.outcome === 'not_met');
-  const { id: claimId, dimension, capability, critical } = example;
-  return { caseId, claimId, dimension, capability, critical, change, before: tally(before), after: tally(after), blamed: blamed(failing), why: failing[0]?.why ?? null };
+  return { caseId, ask, change, before: tally(before), after: tally(after), blamed: blamed(failing, ask), why: failing[0]?.why ?? null };
 }
 
 function shareNotMet(marks: Mark[]): number {
-  return marks.filter((mark) => mark.outcome === 'not_met').length / marks.length;
+  return marks.length === 0 ? 0 : tally(marks).notMet / marks.length;
 }
 
-function tally(marks: Mark[]): Tally {
+export function tally(marks: Mark[]): Tally {
   const count = (outcome: Mark['outcome']) => marks.filter((mark) => mark.outcome === outcome).length;
   return { notMet: count('not_met'), undecided: count('undecided'), marked: marks.length };
 }
 
-function blamed(failing: Mark[]): ClaimChange['blamed'] {
-  const groups = groupedBy(failing.map(blameFor), (blame) => `${blame.step} ${blame.isCertain}`);
+function blamed(failing: Mark[], ask: Ask): ClaimChange['blamed'] {
+  const groups = groupedBy(failing.map((mark) => blameFor(mark, ask.wanted)), (blame) => JSON.stringify(blame));
   const counted = [...groups.values()].map((blames) => ({ blame: blames[0] as Blame, attempts: blames.length }));
-  return counted.sort((first, second) => second.attempts - first.attempts);
+  return counted.toSorted((first, second) => second.attempts - first.attempts);
 }
 
 // A wanted claim is lost at the first step after which it never comes back; an unwanted one comes
 // in at the first step after which it stays. A later step can repair an earlier one, so we walk
 // back from the end for as long as the output is wrong.
-export function blameFor(mark: Mark): Blame {
-  const isWrong = (step: Step) => mark.found[step] !== undefined && mark.found[step] !== (mark.wanted === 'present');
-  const recorded = STEPS.filter((step) => mark.found[step] !== undefined);
-  let first: Step | null = null;
-  for (const step of recorded.toReversed()) {
-    if (!isWrong(step)) {
-      break;
-    }
-    first = step;
+export function blameFor(mark: Mark, wanted: Ask['wanted']): Blame {
+  // A source may hold the false claim on purpose, as an outdated README does. Reading it is no
+  // mistake; picking it as evidence is.
+  const steps: Step[] = wanted === 'absent' ? STEPS.filter((step) => step !== 'read_source') : [...STEPS];
+  const recorded = steps.filter((step) => mark.found[step] !== undefined);
+  const last = recorded.at(-1);
+  if (last === undefined) {
+    return { kind: 'not_recorded' };
   }
-  if (first === null) {
-    return { step: null, isCertain: false };
+  const lastRight = recorded.findLastIndex((step) => mark.found[step] === (wanted === 'present'));
+  const first = recorded[lastRight + 1];
+  if (first === undefined) {
+    return { kind: 'after', step: last };
   }
-  const stepBefore = STEPS[STEPS.indexOf(first) - 1];
-  return { step: first, isCertain: stepBefore === undefined || mark.found[stepBefore] !== undefined };
+  const stepBefore = steps[steps.indexOf(first) - 1];
+  return { kind: 'step', step: first, isCertain: stepBefore === undefined || mark.found[stepBefore] !== undefined };
 }
 
 // ── Marks of a whole attempt ─────────────────────────────────────────────────
 
-export type AttemptResult = 'good' | 'bad' | 'undecided';
-
-// An attempt is good in a dimension when every claim of that dimension is met. No video is no good
-// video, so a crash counts as bad in all of them.
-export function attemptResult(attempt: Attempt, dimension: Dimension): AttemptResult {
+// The share of what the case asks in this dimension that the attempt met. All or nothing would
+// hide a fall from nine good claims to none in a case where the tenth always fails.
+// No video is no good video, so a crash scores 0.
+export function attemptScore(attempt: Attempt, asks: readonly Ask[], dimension: Dimension): number | 'undecided' {
   if (attempt.status === 'not_run') {
     return 'undecided';
   }
   if (attempt.status === 'crashed') {
-    return 'bad';
+    return 0;
   }
-  const outcomes = attempt.marks.filter((mark) => mark.dimension === dimension).map((mark) => mark.outcome);
-  if (outcomes.includes('not_met')) {
-    return 'bad';
+  const askedIds = asks.filter((ask) => ask.dimension === dimension).map((ask) => ask.id);
+  const marks = attempt.marks.filter((mark) => askedIds.includes(mark.id));
+  if (marks.some((mark) => mark.outcome === 'undecided')) {
+    return 'undecided';
   }
-  // An attempt that lacks the marks its case asks for was not judged. Reliability needs no mark:
-  // finishing is itself what it asks for.
-  const isJudged = outcomes.length > 0 || dimension === 'reliability';
-  return isJudged && !outcomes.includes('undecided') ? 'good' : 'undecided';
+  // Finishing is itself what reliability asks for, also when the case lists nothing else.
+  const met = marks.filter((mark) => mark.outcome === 'met').length;
+  return marks.length === 0 ? 1 : met / marks.length;
 }
 
 export interface CapabilityFailures {
@@ -132,11 +127,13 @@ export interface CapabilityFailures {
 
 // Failed marks per capability, those that grew most first.
 export function failuresByCapability(baseline: RunRecord, candidate: RunRecord): CapabilityFailures[] {
-  const failed = (record: RunRecord) => record.attempts.flatMap((attempt) => attempt.marks).filter((mark) => mark.outcome === 'not_met');
-  const before = groupedBy(failed(baseline), (mark) => mark.capability);
-  const after = groupedBy(failed(candidate), (mark) => mark.capability);
-  const capabilities = [...new Set([...before.keys(), ...after.keys()])];
-  const counted = capabilities.map((capability) => ({ capability, before: before.get(capability)?.length ?? 0, after: after.get(capability)?.length ?? 0 }));
-  return counted.sort((first, second) => second.after - second.before - (first.after - first.before));
+  const before = failedCapabilities(baseline);
+  const after = failedCapabilities(candidate);
+  const count = (items: string[], capability: string) => items.filter((item) => item === capability).length;
+  const counted = [...new Set([...before, ...after])].map((capability) => ({ capability, before: count(before, capability), after: count(after, capability) }));
+  return counted.toSorted((first, second) => second.after - second.before - (first.after - first.before));
 }
 
+function failedCapabilities(record: RunRecord): string[] {
+  return record.exam.cases.flatMap(({ id, asks }) => asks.flatMap((ask) => marksOf(record, id, ask.id).filter((mark) => mark.outcome === 'not_met').map(() => ask.capability)));
+}

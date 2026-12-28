@@ -1,11 +1,11 @@
 // Compares two run records: a verdict per dimension, and what is behind it.
 import { differenceRange, findingOf } from './compare.ts';
 import type { CasePair, DifferenceRange, Finding } from './compare.ts';
-import { attemptResult, claimChanges, failuresByCapability } from './failure-analysis.ts';
+import { attemptScore, claimChanges, failuresByCapability, marksOf, tally } from './failure-analysis.ts';
 import type { CapabilityFailures, ClaimChange } from './failure-analysis.ts';
 import { groupedBy } from './grouped-by.ts';
 import { DIMENSIONS } from './run-record.ts';
-import type { Attempt, Dimension, RunRecord } from './run-record.ts';
+import type { Ask, Attempt, Dimension, RunRecord } from './run-record.ts';
 
 export interface DimensionResult {
   dimension: Dimension;
@@ -22,7 +22,7 @@ export interface Crash {
   caseId: string;
   before: number;
   after: number;
-  codes: string[];
+  causes: string[];
 }
 
 export interface Spending {
@@ -40,9 +40,15 @@ export interface Comparison {
   decides: Dimension;
   // The verdict on the question that was written down before the run.
   verdict: DimensionResult['finding'] | 'blocked';
-  // Critical claims that never failed before and fail now. One failure is enough to block: it may
-  // be luck, but for these claims a person should look before the version is used.
+  // Critical claims that fail now and have no failure on record from before. One is enough to block:
+  // it may be luck, but for these claims a person should look before the version is used.
   blockedBy: ClaimChange[];
+  // Critical claims of the candidate that nobody has decided yet. Until then there is no verdict.
+  openCritical: string[];
+  // Dimensions other than the decisive one in which the candidate lost.
+  alsoWorse: Dimension[];
+  // What differs between the versions, as far as the records say.
+  versionDifferences: string[];
   dimensions: DimensionResult[];
   changes: ClaimChange[];
   crashes: Crash[];
@@ -60,13 +66,18 @@ export function compareRuns(baseline: RunRecord, candidate: RunRecord): Comparis
   const { decides, smallest_change_that_matters } = baseline.question;
   const dimensions = DIMENSIONS.map((dimension) => dimensionResult(baseline, candidate, dimension, smallest_change_that_matters));
   const changes = claimChanges(baseline, candidate);
-  const blockedBy = changes.filter((change) => change.critical && change.before.notMet === 0 && change.after.notMet > 0);
-  const decisive = dimensions.find((result) => result.dimension === decides);
+  const blockedBy = changes.filter(({ ask, before, after }) => ask.critical && before.notMet === 0 && after.notMet > 0);
+  const openCritical = openCriticalClaims(candidate);
+  const decisive = dimensions.find((result) => result.dimension === decides)?.finding ?? 'not_asked';
+  const verdictWithoutBlock = openCritical.length > 0 ? 'incomplete' : decisive;
   const comparison: Comparison = {
     isRehearsal: baseline.kind === 'rehearsal',
     decides,
-    verdict: blockedBy.length > 0 ? 'blocked' : (decisive?.finding ?? 'not_asked'),
+    verdict: blockedBy.length > 0 ? 'blocked' : verdictWithoutBlock,
     blockedBy,
+    openCritical,
+    alsoWorse: dimensions.filter((result) => result.dimension !== decides && result.finding === 'worse').map((result) => result.dimension),
+    versionDifferences: versionDifferences(baseline, candidate),
     dimensions,
     changes,
     crashes: crashes(baseline, candidate),
@@ -76,23 +87,48 @@ export function compareRuns(baseline: RunRecord, candidate: RunRecord): Comparis
   return { status: 'compared', comparison };
 }
 
+function openCriticalClaims(record: RunRecord): string[] {
+  return record.exam.cases.flatMap(({ id, asks }) =>
+    asks.filter((ask) => ask.critical && tally(marksOf(record, id, ask.id)).undecided > 0).map((ask) => `${id}, ${ask.id}`),
+  );
+}
+
+function versionDifferences(baseline: RunRecord, candidate: RunRecord): string[] {
+  const { version_tested: before } = baseline;
+  const { version_tested: after } = candidate;
+  const differs = (first: unknown, second: unknown) => JSON.stringify(first) !== JSON.stringify(second);
+  const listed = <Item>(what: string, first: Item[], second: Item[], keyOf: (item: Item) => string) => {
+    const keys = [...new Set([...first, ...second].map(keyOf))];
+    const changed = keys.filter((key) => differs(first.filter((item) => keyOf(item) === key), second.filter((item) => keyOf(item) === key)));
+    return changed.length === 0 ? [] : [`${what}: ${changed.join(', ')}`];
+  };
+  const differences = [
+    ...(before.commit === after.commit ? [] : [`commit: ${before.commit.slice(0, 7)} and ${after.commit.slice(0, 7)}`]),
+    ...(differs(before.uncommitted_changes, after.uncommitted_changes) ? ['changes that were not committed'] : []),
+    ...listed('prompts', before.prompts, after.prompts, (prompt) => prompt.name),
+    ...listed('models', before.models, after.models, (model) => model.step),
+    ...listed('components', before.components, after.components, (component) => component.name),
+  ];
+  return differences.length === 0 ? ['nothing: both runs tested the same version'] : differences;
+}
+
 // Two runs can be compared only when nothing but the tested version differs.
 function reasonsNotToCompare(baseline: RunRecord, candidate: RunRecord): string[] {
+  if (baseline.variant !== 'baseline' || candidate.variant !== 'candidate') {
+    return [`the first run must be the baseline and the second the candidate; these are ${baseline.variant} and ${candidate.variant}`];
+  }
   const mustMatch: [what: string, read: (record: RunRecord) => unknown][] = [
+    ['the experiment', (record) => record.experiment_id],
     ['the kind of run (rehearsal or real)', (record) => record.kind],
     ['the question', (record) => record.question],
     ['the number of repeats', (record) => record.exam.repeats],
-    ['the harness', (record) => record.exam.harness_commit],
+    ['the harness', (record) => [record.exam.harness_commit, record.exam.node_version]],
     ['the cases', (record) => byKey(record.exam.cases, (item) => item.id)],
     ['the evaluators', (record) => byKey(record.exam.evaluators, (item) => item.name)],
   ];
-  const reasons = mustMatch
+  return mustMatch
     .filter(([, read]) => JSON.stringify(read(baseline)) !== JSON.stringify(read(candidate)))
     .map(([what]) => `${what} differs between the two runs`);
-  if (baseline.run_id === candidate.run_id) {
-    reasons.push('both are the same run');
-  }
-  return reasons;
 }
 
 function byKey<Item>(items: readonly Item[], keyOf: (item: Item) => string): Item[] {
@@ -102,13 +138,13 @@ function byKey<Item>(items: readonly Item[], keyOf: (item: Item) => string): Ite
 function dimensionResult(baseline: RunRecord, candidate: RunRecord, dimension: Dimension, smallestChange: number): DimensionResult {
   const pairs: { family: string; before: number; after: number }[] = [];
   const undecidedCases: string[] = [];
-  for (const { id, family } of baseline.exam.cases) {
-    // Either run can show that the case asks for this: the other one may have crashed every time.
-    if (dimension !== 'reliability' && !asksFor(baseline, id, dimension) && !asksFor(candidate, id, dimension)) {
+  for (const { id, family, asks } of baseline.exam.cases) {
+    // Every case asks that Briefrender finishes.
+    if (dimension !== 'reliability' && !asks.some((ask) => ask.dimension === dimension)) {
       continue;
     }
-    const before = shareOfGood(baseline, id, dimension);
-    const after = shareOfGood(candidate, id, dimension);
+    const before = averageScore(baseline, id, asks, dimension);
+    const after = averageScore(candidate, id, asks, dimension);
     if (before === 'undecided' || after === 'undecided') {
       undecidedCases.push(id);
     } else {
@@ -126,16 +162,10 @@ function dimensionResult(baseline: RunRecord, candidate: RunRecord, dimension: D
   return { ...result, finding: range === null ? 'not_asked' : findingOf(range, smallestChange) };
 }
 
-function asksFor(record: RunRecord, caseId: string, dimension: Dimension): boolean {
-  return record.attempts.some((attempt) => attempt.case_id === caseId && attempt.marks.some((mark) => mark.dimension === dimension));
-}
-
-function shareOfGood(record: RunRecord, caseId: string, dimension: Dimension): number | 'undecided' {
-  const results = record.attempts.filter((attempt) => attempt.case_id === caseId).map((attempt) => attemptResult(attempt, dimension));
-  if (results.includes('undecided')) {
-    return 'undecided';
-  }
-  return results.filter((result) => result === 'good').length / results.length;
+function averageScore(record: RunRecord, caseId: string, asks: readonly Ask[], dimension: Dimension): number | 'undecided' {
+  const scores = record.attempts.filter((attempt) => attempt.case_id === caseId).map((attempt) => attemptScore(attempt, asks, dimension));
+  const decided = scores.filter((score) => score !== 'undecided');
+  return decided.length < scores.length ? 'undecided' : averageOf(decided);
 }
 
 function crashes(baseline: RunRecord, candidate: RunRecord): Crash[] {
@@ -143,8 +173,8 @@ function crashes(baseline: RunRecord, candidate: RunRecord): Crash[] {
   return baseline.exam.cases.flatMap(({ id }) => {
     const before = crashed(baseline, id);
     const after = crashed(candidate, id);
-    const codes = [...new Set([...before, ...after].map((attempt) => attempt.failure?.code ?? 'unknown'))];
-    return codes.length === 0 ? [] : [{ caseId: id, before: before.length, after: after.length, codes }];
+    const causes = [...new Set([...before, ...after].map(({ failure }) => `${failure?.code ?? 'unknown'} in ${failure?.step ?? 'an unknown step'}`))];
+    return causes.length === 0 ? [] : [{ caseId: id, before: before.length, after: after.length, causes }];
   });
 }
 

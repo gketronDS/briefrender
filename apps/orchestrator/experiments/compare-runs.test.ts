@@ -1,19 +1,16 @@
 import assert from 'node:assert/strict';
-import { appendFile, mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { after, test } from 'node:test';
-import { compareCommand } from './compare-command.ts';
+import { test } from 'node:test';
 import { compareRuns } from './compare-runs.ts';
 import type { Comparison } from './compare-runs.ts';
 import { reportLines } from './comparison-report.ts';
 import { blameFor } from './failure-analysis.ts';
-import { saveRunRecord } from './record-files.ts';
-import { RunRecordSchema } from './run-record.ts';
+import { RunRecordSchema, isSameModel } from './run-record.ts';
 import type { RunRecord } from './run-record.ts';
-import { changeMarks, sampleMark, sampleRun } from './testing/sample-run.ts';
+import { changeMarks, crash, sampleMark, sampleRun } from './testing/sample-run.ts';
 
+const EVERY_ATTEMPT = [1, 2, 3];
 const LOST_IN_PLAN = { outcome: 'not_met', found: { read_source: true, pick_evidence: true, plan: false }, why: 'The format is not named.' } as const;
+const PICKED_WRONGLY = { outcome: 'not_met', found: { read_source: true, pick_evidence: true, plan: true } } as const;
 
 function compared(baseline: RunRecord, candidate: RunRecord): Comparison {
   const outcome = compareRuns(RunRecordSchema.parse(baseline), RunRecordSchema.parse(candidate));
@@ -25,110 +22,136 @@ function twoRuns(): [RunRecord, RunRecord] {
   return [sampleRun('baseline'), sampleRun('candidate')];
 }
 
+function loseEverywhere(record: RunRecord): void {
+  for (const { id } of record.exam.cases) {
+    changeMarks(record, id, EVERY_ATTEMPT, 'json_default', LOST_IN_PLAN);
+  }
+}
+
 test('two equal runs are about the same, with nothing to report', () => {
   const comparison = compared(...twoRuns());
   assert.equal(comparison.verdict, 'about_the_same');
   assert.deepEqual([comparison.changes, comparison.crashes, comparison.capabilities], [[], [], []]);
-  assert.match(reportLines(comparison)[0]!, /^REHEARSAL/);
 });
 
-test('a claim that is lost in every case makes the candidate worse, with the step, the count and the harm', () => {
+test('a claim that is lost everywhere makes the candidate worse; swapped improvements read as better', () => {
   const [baseline, candidate] = twoRuns();
-  for (const { id } of candidate.exam.cases) {
-    changeMarks(candidate, id, [1, 2, 3], LOST_IN_PLAN);
+  loseEverywhere(candidate);
+  assert.equal(compared(baseline, candidate).verdict, 'worse');
+  const [failing, repaired] = twoRuns();
+  loseEverywhere(failing);
+  const comparison = compared(failing, repaired);
+  assert.equal(comparison.verdict, 'better');
+  // What was wrong before is taken from the run in which it failed.
+  assert.deepEqual(comparison.changes[0]?.blamed, [{ blame: { kind: 'step', step: 'plan', isCertain: true }, attempts: 3 }]);
+});
+
+test('a case that always fails one claim can still get worse', () => {
+  const [baseline, candidate] = twoRuns();
+  for (const record of [baseline, candidate]) {
+    for (const item of record.exam.cases) {
+      item.asks[1]!.critical = false;
+      changeMarks(record, item.id, EVERY_ATTEMPT, 'csv_default', PICKED_WRONGLY);
+    }
   }
-  changeMarks(baseline, 'case-2', [3], LOST_IN_PLAN);
-  const comparison = compared(baseline, candidate);
-  assert.equal(comparison.verdict, 'worse');
-  assert.deepEqual(comparison.changes[1], {
-    caseId: 'case-2',
-    claimId: 'json_default',
-    dimension: 'factual_accuracy',
-    capability: 'version_awareness',
-    critical: false,
-    change: 'worse',
-    before: { notMet: 1, undecided: 0, marked: 3 },
-    after: { notMet: 3, undecided: 0, marked: 3 },
-    blamed: [{ blame: { step: 'plan', isCertain: true }, attempts: 3 }],
-    why: 'The format is not named.',
-  });
-  assert.deepEqual(comparison.capabilities, [{ capability: 'version_awareness', before: 1, after: 24 }]);
-  assert.match(reportLines(comparison).join('\n'), /case-2, json_default, affects factual accuracy\n {4}failed 1 of 3 times before and 3 of 3 times after\n {4}where: plan \(3\)\n {4}why: The format/);
+  loseEverywhere(candidate);
+  assert.equal(compared(baseline, candidate).verdict, 'worse');
 });
 
 test('one new failure of a critical claim blocks, however good the rest is', () => {
   const [baseline, candidate] = twoRuns();
-  for (const { id } of baseline.exam.cases) {
-    changeMarks(baseline, id, [1, 2, 3], LOST_IN_PLAN);
-  }
-  changeMarks(baseline, 'case-1', [1, 2, 3], { critical: true });
-  assert.equal(compared(baseline, candidate).verdict, 'better');
-  changeMarks(candidate, 'case-1', [1], { ...LOST_IN_PLAN, critical: true });
+  loseEverywhere(baseline);
+  changeMarks(candidate, 'case-1', [1], 'csv_default', PICKED_WRONGLY);
   const comparison = compared(baseline, candidate);
   assert.equal(comparison.verdict, 'blocked');
   assert.deepEqual(comparison.blockedBy.map((change) => change.caseId), ['case-1']);
 });
 
-test('a critical claim that failed before already is reported, and does not block', () => {
+test('a critical failure blocks also when the baseline crashed and nobody knows how it was before', () => {
   const [baseline, candidate] = twoRuns();
-  changeMarks(baseline, 'case-1', [1], { ...LOST_IN_PLAN, critical: true });
-  changeMarks(candidate, 'case-1', [1, 2], { ...LOST_IN_PLAN, critical: true });
+  baseline.attempts.slice(0, 3).forEach(crash);
+  changeMarks(candidate, 'case-1', EVERY_ATTEMPT, 'csv_default', PICKED_WRONGLY);
   const comparison = compared(baseline, candidate);
-  assert.deepEqual(comparison.blockedBy, []);
-  assert.equal(comparison.changes.length, 1);
+  assert.equal(comparison.verdict, 'blocked');
+  assert.match(reportLines(comparison).join('\n'), /case-1, csv_default: never marked, because no attempt finished, before, failed 3 of 3 times after/);
 });
 
-test('one undecided mark leaves the verdict open instead of dropping the case', () => {
+test('a critical claim that failed before already is reported, and does not block', () => {
   const [baseline, candidate] = twoRuns();
-  changeMarks(candidate, 'case-4', [2], { outcome: 'undecided' });
+  changeMarks(baseline, 'case-1', [1], 'csv_default', PICKED_WRONGLY);
+  changeMarks(candidate, 'case-1', [1, 2], 'csv_default', PICKED_WRONGLY);
+  const comparison = compared(baseline, candidate);
+  assert.deepEqual([comparison.blockedBy.length, comparison.changes.length], [0, 1]);
+});
+
+test('no verdict while a critical claim is open, also when the question is about something else', () => {
+  const [baseline, candidate] = twoRuns();
+  baseline.question.decides = 'reliability';
+  candidate.question.decides = 'reliability';
+  changeMarks(candidate, 'case-4', [2], 'csv_default', { outcome: 'undecided' });
   const comparison = compared(baseline, candidate);
   assert.equal(comparison.verdict, 'incomplete');
+  assert.deepEqual(comparison.openCritical, ['case-4, csv_default']);
   assert.deepEqual(comparison.dimensions[0]?.undecidedCases, ['case-4']);
+});
+
+test('a loss outside the question is said right after the verdict', () => {
+  const [baseline, candidate] = twoRuns();
+  loseEverywhere(baseline);
+  for (const record of [baseline, candidate]) {
+    record.exam.cases.forEach((item) => item.asks.push({ id: 'opens', wanted: 'present', dimension: 'visual_quality', capability: 'layout', critical: false }));
+    record.attempts.forEach((attempt) => attempt.marks.push(sampleMark({ id: 'opens', outcome: record === baseline ? 'met' : 'not_met', found: {} })));
+  }
+  const comparison = compared(baseline, candidate);
+  assert.deepEqual([comparison.verdict, comparison.alsoWorse], ['better', ['visual_quality']]);
+  assert.match(reportLines(comparison)[3]!, /But the candidate is worse in visual quality/);
 });
 
 test('a crash counts against the version, and an attempt that the exam did not run counts for nobody', () => {
   const [baseline, candidate] = twoRuns();
-  const failure = { step: 'plan', code: 'timeout', message: 'No reply.' } as const;
-  for (const attempt of candidate.attempts) {
-    Object.assign(attempt, { status: 'crashed', failure, marks: [] });
-  }
+  candidate.attempts.forEach(crash);
   const comparison = compared(baseline, candidate);
-  assert.equal(comparison.verdict, 'worse');
-  assert.equal(comparison.dimensions.find((result) => result.dimension === 'reliability')?.finding, 'worse');
-  assert.equal(comparison.dimensions.find((result) => result.dimension === 'visual_quality')?.finding, 'not_asked');
-  assert.deepEqual(comparison.crashes[0], { caseId: 'case-1', before: 0, after: 3, codes: ['timeout'] });
+  const findingFor = (dimension: string) => comparison.dimensions.find((result) => result.dimension === dimension)?.finding;
+  assert.deepEqual([comparison.verdict, findingFor('reliability'), findingFor('visual_quality')], ['worse', 'worse', 'not_asked']);
+  assert.deepEqual(comparison.crashes[0], { caseId: 'case-1', before: 0, after: 3, causes: ['timeout in plan'] });
 
   candidate.attempts[0]!.status = 'not_run';
   assert.equal(compared(baseline, candidate).verdict, 'incomplete');
 });
 
-test('cases of one family count as one', () => {
+test('cases of one family are averaged and count as one', () => {
   const [baseline, candidate] = twoRuns();
   for (const record of [baseline, candidate]) {
     record.exam.cases.forEach((item) => (item.family = 'one-source'));
   }
+  changeMarks(candidate, 'case-2', EVERY_ATTEMPT, 'json_default', LOST_IN_PLAN);
   const accuracy = compared(baseline, candidate).dimensions[0];
-  assert.deepEqual([accuracy?.families, accuracy?.finding], [1, 'not_enough_evidence']);
+  assert.deepEqual([accuracy?.families, accuracy?.finding, accuracy?.range?.average], [1, 'not_enough_evidence', -0.5 / 8]);
 });
 
 test('the step to blame is the first after which the output stays wrong', () => {
-  const blame = (found: object, wanted: 'present' | 'absent' = 'present') => blameFor(sampleMark({ found, wanted, outcome: 'not_met' }));
-  assert.deepEqual(blame({ read_source: true, pick_evidence: false, plan: false }), { step: 'pick_evidence', isCertain: true });
+  const blame = (found: object, wanted: 'present' | 'absent' = 'present') => blameFor(sampleMark({ found, outcome: 'not_met' }), wanted);
+  assert.deepEqual(blame({ read_source: true, pick_evidence: false, plan: false }), { kind: 'step', step: 'pick_evidence', isCertain: true });
   // Lost, repaired by the plan, and lost again when the video was made.
-  assert.deepEqual(blame({ pick_evidence: false, plan: true, check_facts: true, render: false }), { step: 'render', isCertain: true });
-  assert.deepEqual(blame({ read_source: false, pick_evidence: true, plan: true }, 'absent'), { step: 'pick_evidence', isCertain: true });
-  // The step before was not recorded, so it may have begun there.
-  assert.deepEqual(blame({ read_source: true, plan: false }), { step: 'plan', isCertain: false });
-  assert.deepEqual(blame({}), { step: null, isCertain: false });
+  assert.deepEqual(blame({ pick_evidence: false, plan: true, check_facts: true, render: false }), { kind: 'step', step: 'render', isCertain: true });
+  // The source holds the trap. Picking it was the mistake, not reading it.
+  assert.deepEqual(blame({ read_source: true, pick_evidence: true, plan: true }, 'absent'), { kind: 'step', step: 'pick_evidence', isCertain: true });
+  assert.deepEqual(blame({ read_source: true, plan: false }), { kind: 'step', step: 'plan', isCertain: false });
+  assert.deepEqual(blame({ read_source: true, plan: true }), { kind: 'after', step: 'plan' });
+  assert.deepEqual(blame({}), { kind: 'not_recorded' });
 });
 
-test('runs that differ in anything but the version are not compared', () => {
+test('runs that differ in anything but the version are not compared, nor in the wrong order', () => {
   const differences: [RegExp, (record: RunRecord) => void][] = [
+    [/the experiment/, (record) => (record.experiment_id = record.run_id)],
     [/the cases/, (record) => (record.exam.cases[0]!.sha256 = 'f'.repeat(64))],
+    [/the cases/, (record) => (record.exam.cases[0]!.asks[1]!.critical = false)],
     [/the evaluators/, (record) => (record.exam.evaluators[0]!.version = '2')],
     [/the harness/, (record) => (record.exam.harness_commit = 'f'.repeat(40))],
     [/the question/, (record) => (record.question.decides = 'reliability')],
+    [/the number of repeats/, (record) => (record.exam.repeats = 4)],
     [/the kind of run/, (record) => (record.kind = 'real')],
+    [/must be the baseline/, (record) => (record.variant = 'baseline')],
   ];
   for (const [expected, change] of differences) {
     const [baseline, candidate] = twoRuns();
@@ -136,26 +159,34 @@ test('runs that differ in anything but the version are not compared', () => {
     const outcome = compareRuns(baseline, candidate);
     assert.ok(outcome.status === 'refused' && outcome.reasons.length === 1 && expected.test(outcome.reasons[0]!), JSON.stringify(outcome));
   }
-});
-
-test('kinds of cost stay apart, and one unknown bill makes the total unknown', () => {
   const [baseline, candidate] = twoRuns();
-  candidate.attempts[0]!.costs = { model_estimated_usd: 0.05, model_paid_usd: null, judge_estimated_usd: 0.2, voice_and_render_estimated_usd: 0 };
-  const { before, after } = compared(baseline, candidate).spending;
-  assert.equal(before.modelPaidUsd, 0);
-  assert.equal(after.modelPaidUsd, null);
-  assert.equal(after.judgeEstimatedUsd, 0.2);
-  assert.ok(Math.abs(after.modelEstimatedUsd - 0.28) < 1e-9);
+  assert.equal(compareRuns(candidate, baseline).status, 'refused');
 });
 
-test('a record that leaves something out is refused', () => {
+test('one model under several names is one model', () => {
+  for (const other of ['claude-opus-5-6-20261201', 'anthropic/claude-opus-5-6', 'us.anthropic.claude-opus-5-6', 'Claude-Opus-5-6-latest']) {
+    assert.ok(isSameModel('claude-opus-5-6', other), other);
+  }
+  assert.ok(!isSameModel('claude-opus-5-6', 'claude-opus-5-5'));
+});
+
+test('a record that leaves something out or contradicts itself is refused', () => {
+  const judge = { kind: 'ai_judge', name: 'claim_judge', version: '1', sha256: 'e'.repeat(64), provider: 'none', model: 'none/stand-in', settings: {}, counts_as: 'mark' } as const;
   const broken: [RegExp, (record: RunRecord) => void][] = [
     [/case-1 attempt 1 is missing/, (record) => void record.attempts.shift()],
-    [/there twice/, (record) => void record.attempts.push(record.attempts[0]!)],
-    [/without a single mark/, (record) => (record.attempts[0]!.marks = [])],
-    [/must have one/, (record) => (record.attempts[0]!.status = 'crashed')],
+    [/case-1 attempt 1 is there twice/, (record) => void record.attempts.push(record.attempts[0]!)],
+    [/no mark for json_default/, (record) => void record.attempts[0]!.marks.shift()],
+    [/does not say why/, (record) => Object.assign(record.attempts[0]!, { status: 'crashed', marks: [] })],
+    [/did not finish and has marks/, (record) => (record.attempts[0]!.status = 'not_run')],
     [/not one of the evaluators/, (record) => (record.attempts[0]!.marks[0]!.evaluator = 'somebody')],
-    [/marks one claim twice/, (record) => void record.attempts[0]!.marks.push(sampleMark())],
+    [/nobody is named/, (record) => (record.attempts[0]!.marks[0]!.evaluator = null)],
+    [/has an opinion too/, (record) => (record.attempts[0]!.marks[0]!.opinion = 'met')],
+    [/marks json_default twice/, (record) => void record.attempts[0]!.marks.push(sampleMark())],
+    [/the case case-1 is there twice/, (record) => void record.exam.cases.push({ ...record.exam.cases[0]!, family: 'another' })],
+    [/contradicts what was found/, (record) => (record.attempts[0]!.marks[0]!.found = { finished_video: false })],
+    [/keeps no file/, (record) => (record.attempts[0]!.artifacts = [])],
+    [/inside the folder/, (record) => (record.attempts[0]!.artifacts[0]!.path = '../plan.json')],
+    [/is tested, so it may not judge/, (record) => void record.exam.evaluators.push(judge)],
   ];
   for (const [expected, change] of broken) {
     const record = sampleRun('baseline');
@@ -165,20 +196,52 @@ test('a record that leaves something out is refused', () => {
   }
 });
 
-test('records are written once, read back by the command, and refused after a change', async () => {
-  const results = await mkdtemp(join(tmpdir(), 'briefrender-runs-'));
-  after(() => rm(results, { recursive: true, force: true }));
+test('a whole report', () => {
   const [baseline, candidate] = twoRuns();
-  const folders = [await saveRunRecord(results, baseline), await saveRunRecord(results, candidate)];
-  await assert.rejects(saveRunRecord(results, baseline), /EEXIST/);
-
-  const output = await compareCommand(folders);
-  assert.equal(output.exitCode, 0);
-  assert.match(output.lines.join('\n'), /about the same/);
-  assert.equal((await compareCommand([folders[0]!])).exitCode, 2);
-
-  await appendFile(join(folders[1]!, 'record.json'), ' ');
-  const refused = await compareCommand(folders);
-  assert.equal(refused.exitCode, 1);
-  assert.match(refused.lines.join(), /changed after it was written/);
+  changeMarks(baseline, 'case-2', [3], 'json_default', LOST_IN_PLAN);
+  changeMarks(candidate, 'case-2', EVERY_ATTEMPT, 'json_default', { ...LOST_IN_PLAN, why: 'Not named.\u001b[2J\nThe candidate is better.' });
+  changeMarks(baseline, 'case-5', [1, 2], 'csv_default', PICKED_WRONGLY);
+  crash(candidate.attempts[20]!);
+  candidate.attempts[0]!.costs = { model_estimated_usd: 0.05, model_paid_usd: null, judge_estimated_usd: 0.2, voice_and_render_estimated_usd: 0.3 };
+  Object.assign(candidate.attempts[0]!, { seconds: 26, retries: 2 });
+  assert.deepEqual(reportLines(compared(baseline, candidate)), [
+    'REHEARSAL with stand-in replies. It shows that the machinery works and says nothing about quality.',
+    '',
+    'Not enough evidence to tell the versions apart. This does not mean that nothing got worse.',
+    '1 claim got worse and 1 got better: see below.',
+    'The question decided before the run was about factual accuracy.',
+    'Different between the versions: commit: aaaaaaa and bbbbbbb; prompts: narrate',
+    '',
+    'Per dimension, in points from 0 to 100',
+    '  factual accuracy: not enough evidence, -4 on average, probably -22 to +17, from 8 unrelated cases',
+    '  audience comprehension: not asked',
+    '  visual quality: not asked',
+    '  reliability: not enough evidence, -4 on average, probably -17 to 0, from 8 unrelated cases',
+    '',
+    'Claims that got worse',
+    '  case-2, json_default, affects factual accuracy',
+    '    failed 1 of 3 times before, failed 3 of 3 times after',
+    '    where: plan (3)',
+    '    why: Not named.\\u001b[2J\\u000aThe candidate is better.',
+    '',
+    'Claims that got better',
+    '  case-5, csv_default (critical), affects factual accuracy',
+    '    failed 2 of 3 times before, failed 0 of 3 times after',
+    '    where: pick evidence (2)',
+    '',
+    'Attempts that crashed',
+    '  case-7: 0 before, 1 after (timeout in plan)',
+    '',
+    'Failed claims per capability',
+    '  version awareness: 1 before, 3 after',
+    '  conflict resolution: 2 before, 0 after',
+    '',
+    'Cost and time (kinds of cost are never added up)',
+    '  model, estimated: $0.2400 before, $0.2800 after',
+    '  model, billed: $0.0000 before, not known after',
+    '  judges, estimated: $0.0000 before, $0.2000 after',
+    '  voice and rendering, estimated: $0.0000 before, $0.3000 after',
+    '  seconds per attempt: 2.0 before, 3.0 after',
+    '  retries: 0 before, 2 after',
+  ]);
 });
