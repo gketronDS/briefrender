@@ -126,3 +126,20 @@ test('sound that changes while it is being saved is refused, and nothing half ol
   assert.equal(result.voice.track.refusal.code, 'content_mismatch');
   assert.deepEqual(await saved(), { startedFrom: null, newest: null, paidClips: [] });
 });
+
+test('a copy from before a clip was edited does not put the earlier clip back without saying so', async () => {
+  const path = 'voice/elevenlabs/s1-Ann.mp3';
+  await changeVoice(job.folder, 'Ann');
+  await save();
+  const older = await openCopy(job);
+  await appendFile(join(job.folder, path), ' edited');
+  const line = `\nThe project had another file of these paid clips, and the one from your folder is now its newest: "${path}"\n`;
+  assert.ok((await save()).stdout.includes(line));
+  const saveOlder = () => runProject(job, ['save', older]);
+  assert.ok((await saveOlder()).stdout.includes(line));
+  assert.doesNotMatch((await saveOlder()).stdout, /another file/);
+  // The way back that the line gives.
+  await save();
+  const newest = (await saved()).paidClips.find((clip) => clip.path === path);
+  assert.equal(newest?.object.sizeBytes, (await readFile(join(job.folder, path))).length);
+});

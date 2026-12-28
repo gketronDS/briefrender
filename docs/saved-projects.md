@@ -130,6 +130,8 @@ The version is saved first. When the voice cannot be kept, the command says so b
 - **The project has a newer voice**, because somebody saved another copy. Saving yours would hide it, so it is refused, and both tracks are named. Open the project into a new folder, put your `voice.json` and the files it names there in the place of the ones that came with it, and save that folder.
 - **It is not known**, because the database stopped answering. Run `project save` on the folder. It finds out first, and makes no second track.
 
+A project can hold more than one file of a paid clip, for example after you edited it. The last one saved is the newest, also when it comes from an older copy of the folder. `save` then names the clip. If the other file is the right one, save the folder that holds it again.
+
 If you delete `voice.json`, the project still keeps the voice.
 
 ## What a save can answer
@@ -143,6 +145,7 @@ If you delete `voice.json`, the project still keeps the voice.
 | `The voice was not kept: …` | The deck and the plan are saved, the voice as it is now is not. | See [The voice](#the-voice). |
 | `The voice of the earlier save was kept: it is track 2.` | The same as the next line, for a voice. | Nothing. |
 | `The earlier save worked: it is version 2.` | A save whose answer was lost did work. The next line says what became of later changes. | Save again if you changed something since. |
+| `The project had another file of these paid clips, …` | Your folder's file is now the newest of that clip. The other one is not deleted. | Nothing, if yours is right. If not, save the folder that holds the other one again. |
 | `… it is not known whether this was saved. …` | The database stopped answering at the wrong moment. | Run the same command again. It finds out first, and cannot save twice. |
 | `Missing from the objects folder, and now stored again from your folder: …` | Stored pictures or sound had gone missing. They are there again. | Check that nobody deletes files in that folder. |
 | `Waiting for the database ...` | No answer has come for five seconds. | Wait. The command ends by itself, and says what is true then. |

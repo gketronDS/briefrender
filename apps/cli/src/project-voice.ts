@@ -18,8 +18,9 @@ import type { FolderVoice } from './voice-in-folder.ts';
 import { compareVoice } from './voice-state.ts';
 import type { VoiceState } from './voice-state.ts';
 
-// `storedAgain` names files that had gone missing from the objects folder.
-export type KeptClips = { status: 'kept'; added: number; storedAgain: string[] } | Refused | NotKnown;
+// `replaced` names those of the added clips that the project had another file of, and `storedAgain`
+// files that had gone missing from the objects folder.
+export type KeptClips = { status: 'kept'; added: number; replaced: string[]; storedAgain: string[] } | Refused | NotKnown;
 
 export type KeptTrack =
   | { status: 'kept'; number: number; storedAgain: string[]; linkProblem: string | null }
@@ -53,15 +54,15 @@ export async function keepVoice(services: ProjectServices, principal: Principal,
 async function keepClips(services: ProjectServices, principal: Principal, { link, voice }: VoiceToKeep): Promise<KeptClips> {
   const { clips } = voice;
   if (clips.length === 0) {
-    return { status: 'kept', added: 0, storedAgain: [] };
+    return { status: 'kept', added: 0, replaced: [], storedAgain: [] };
   }
   // Needs no note in project.json: asked again, it adds only what is not kept yet.
   const outcome = reportOutcome(await keepPaidClips(services, principal, { projectId: link.projectId, files: clips }));
   if (outcome.status !== 'committed') {
     return outcome;
   }
-  const { added, storedAgain } = outcome.value;
-  return { status: 'kept', added, storedAgain };
+  const { added, replaced, storedAgain } = outcome.value;
+  return { status: 'kept', added, replaced, storedAgain };
 }
 
 async function keepTrack(services: ProjectServices, principal: Principal, input: VoiceToKeep): Promise<KeptTrack> {

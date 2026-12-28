@@ -40,7 +40,18 @@ function clipLines(clips: KeptVoice['clips']): string[] {
     return [];
   }
   const files = clips.added === 1 ? '1 file' : `${clips.added} files`;
-  return [`Paid voice clips, now kept with the project: ${files}.`];
+  return [`Paid voice clips, now kept with the project: ${files}.`, ...replacedLines(clips.replaced)];
+}
+
+// The folder may be the older copy, and nothing but this line would say so.
+function replacedLines(paths: readonly string[]): string[] {
+  if (paths.length === 0) {
+    return [];
+  }
+  return [
+    `The project had another file of these paid clips, and the one from your folder is now its newest: ${shortList(paths, paths.length)}`,
+    'The other file is not deleted, but opening the project gives only the newest. If the other one is right, save the folder that holds it again.',
+  ];
 }
 
 function trackLines(track: KeptVoice['track']): string[] {
