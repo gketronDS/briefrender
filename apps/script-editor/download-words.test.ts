@@ -30,5 +30,5 @@ test('a video that can only be made without sound says so on its button too', ()
 test('an outdated file says what is newer', () => {
   assert.equal(outdatedSentence({ isCurrent: true, hasSound: false }, withoutAudio), null);
   assert.match(outdatedSentence({ isCurrent: false, hasSound: false }, withSound) ?? '', /it has no sound/);
-  assert.match(outdatedSentence({ isCurrent: false, hasSound: true }, withSound) ?? '', /the words, the slides or the audio changed/);
+  assert.match(outdatedSentence({ isCurrent: false, hasSound: true }, withSound) ?? '', /the words, the slides, the audio or your face in it changed/);
 });

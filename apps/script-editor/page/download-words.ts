@@ -39,7 +39,7 @@ export function outdatedSentence(file: Pick<VideoFileView, 'isCurrent' | 'hasSou
   }
   const start = 'This file is older than what is on the page';
   const isOnlySoundNew = !file.hasSound && next.state === 'ready' && next.hasSound;
-  return isOnlySoundNew ? `${start}: it has no sound, and the video has audio now.` : `${start}: the words, the slides or the audio changed after it was made.`;
+  return isOnlySoundNew ? `${start}: it has no sound, and the video has audio now.` : `${start}: the words, the slides, the audio or your face in it changed after it was made.`;
 }
 
 export function prepareLabel(next: NextVideo, hasFile: boolean): string {
