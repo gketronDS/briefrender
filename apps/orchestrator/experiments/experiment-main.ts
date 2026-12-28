@@ -11,7 +11,7 @@ import { ignoreWriteErrors } from '../../cli/src/output-drain.ts';
 import { paidRunRefusal } from '../../cli/src/plan-command.ts';
 import { readTrackingChoice } from '../../cli/src/tracking-choice.ts';
 import { tracingVariablesSet } from '../director/director-graph.ts';
-import { readTracingSettings } from '../gateway/langfuse-setup.ts';
+import { isRecorded, readTracingSettings } from '../gateway/langfuse-setup.ts';
 import { experimentCommand } from './experiment-command.ts';
 import { langfuseCommand } from './langfuse/langfuse-command.ts';
 import type { Conversation } from './review-run.ts';
@@ -129,7 +129,7 @@ async function refusalHere(): Promise<string | null> {
 }
 
 async function isTraced(): Promise<boolean> {
-  return readTracingSettings(process.env, await readTrackingChoice(process.env)).kind === 'on';
+  return isRecorded(readTracingSettings(process.env, await readTrackingChoice(process.env)));
 }
 
 // A closed terminal, or `run … | head -1`, must not end a run before its record is written.
