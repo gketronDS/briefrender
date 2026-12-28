@@ -270,16 +270,12 @@ async function propose(
   } finally {
     traceProblem = await finish(ending);
   }
-  if (costProblem !== null) {
-    notes.push(`What this run cost could not be written down: ${costProblem}`);
-  }
-  if (traceProblem !== null) {
-    notes.push(traceProblem);
-  }
+  const costNote = costProblem === null ? null : `What this run cost could not be written down: ${costProblem}`;
+  const missingFiles = [costNote, traceProblem].filter((note) => note !== null);
+  // A refusal has no notes, so its message says which files are missing.
+  const withMissingFiles = (message: string) => [message, ...missingFiles].join(' ');
   if (outcome.kind !== 'ok') {
-    // A refusal has no notes, and whoever reads the trace's name has to know that it is missing.
-    const message = traceProblem === null ? outcome.message : `${outcome.message} ${traceProblem}`;
-    return { ...refusal(outcome.code, message), cost: wasSent ? cost : null };
+    return { ...refusal(outcome.code, withMissingFiles(outcome.message)), cost: wasSent ? cost : null };
   }
 
   const story = storyOf(outcome.proposed, material, request, earlier, approved === null ? null : settings.propose.model);
@@ -287,7 +283,10 @@ async function propose(
     // Kept beside the story, because `brief` will replace the deck.json it may come from.
     (await writeProblem(() => writeFileAtomically(join(folder, SOURCE_MATERIAL_FILE), `${printableJson(material, 2)}\n`), SOURCE_MATERIAL_FILE)) ??
     (await writeStory(folder, story));
-  return problem === null ? { ...stateOf(story), cost, notes } : { ...refusal('cannot_write', problem), cost: approved === null ? null : cost };
+  if (problem !== null) {
+    return { ...refusal('cannot_write', withMissingFiles(problem)), cost: approved === null ? null : cost };
+  }
+  return { ...stateOf(story), cost, notes: [...notes, ...missingFiles] };
 }
 
 type ProposalOutcome =

@@ -418,3 +418,21 @@ test('a trace file that cannot be written is said, and the story is made', async
   assert.ok(result.status !== 'refused', JSON.stringify(result));
   assert.match(result.notes.at(-1)!, /^Cannot write [^\n]+trace-written\.json \(E[A-Z]+\)\. The run itself is not affected\.$/);
 });
+
+test('when the story cannot be written either, the refusal still says what became of the cost and the trace', async (t) => {
+  for (const isAnswerGood of [true, false]) {
+    const folder = await sourceFolder(t, REAL);
+    const { fetch } = createFakeAnthropicFetch((body) => {
+      // Folders that appear in the place of the files during the run make each write fail.
+      for (const name of ['story.json', 'story-cost.json', TRACE_WRITTEN_FILE]) {
+        mkdirSync(join(folder, name), { recursive: true });
+      }
+      return isAnswerGood ? goodAnswer(body) : { status: 400 };
+    });
+    const { result } = await paid(folder, { fetch });
+    assert.ok(result.status === 'refused' && result.cost !== null, JSON.stringify(result));
+    assert.equal(result.code, isAnswerGood ? 'cannot_write' : 'model_failed');
+    assert.match(result.message, isAnswerGood ? /^Cannot write story\.json \(E[A-Z]+\)\. / : /^No story was made\. /);
+    assert.match(result.message, / What this run cost could not be written down: Cannot write story-cost\.json \(E[A-Z]+\)\. Cannot write [^\n]+trace-written\.json \(E[A-Z]+\)\. /);
+  }
+});
