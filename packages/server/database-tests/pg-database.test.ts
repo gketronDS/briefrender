@@ -3,7 +3,7 @@ import { after, before, beforeEach, test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { inspect } from 'node:util';
 import { ConnectionLostError, StatementRefusedError, isLockTimeout } from '../src/db/database.ts';
-import type { SqlRunner } from '../src/db/database.ts';
+import type { Database, SqlRunner } from '../src/db/database.ts';
 import { openPgDatabase } from '../src/db/pg-database.ts';
 import { createTestDatabase } from '../src/testing/test-database.ts';
 import type { TestDatabase } from '../src/testing/test-database.ts';
@@ -223,8 +223,41 @@ test('a transaction that stands still is ended', async () => {
   await strict.close();
 });
 
+// How many connections are used when `count` transactions want one at the same moment.
+async function connectionsUsed(database: Database, count: number): Promise<number> {
+  const pids = await Promise.all(Array.from({ length: count }, () => database.write(async (sql) => {
+    const [{ pid }] = await sql.query<{ pid: number }>('SELECT pg_backend_pid() AS pid, pg_sleep(0.05)');
+    return pid;
+  })));
+  return new Set(pids).size;
+}
+
+test('at most 10 connections are open at once, or as many as asked for', async () => {
+  const small = openPgDatabase(testDatabase.url, { poolSize: 2 });
+  try {
+    assert.equal(await connectionsUsed(testDatabase.database, 12), 10);
+    assert.equal(await connectionsUsed(small, 12), 2);
+  } finally {
+    await small.close();
+  }
+});
+
 test('both limits are set without being asked for', async () => {
   const limits = await testDatabase.database.readSnapshot((sql) => sql.query(
     "SELECT current_setting('lock_timeout') AS lock, current_setting('idle_in_transaction_session_timeout') AS idle"));
   assert.deepEqual(limits, [{ lock: '10s', idle: '1min' }]);
+});
+
+test('a write is READ COMMITTED unless SERIALIZABLE is asked for', async () => {
+  const isolationOf = async (database: Database) => {
+    const [row] = await database.write((sql) => sql.query<{ level: string }>("SELECT current_setting('transaction_isolation') AS level"));
+    return row.level;
+  };
+  const serializable = openPgDatabase(testDatabase.url, { isolation: 'serializable' });
+  try {
+    assert.equal(await isolationOf(testDatabase.database), 'read committed');
+    assert.equal(await isolationOf(serializable), 'serializable');
+  } finally {
+    await serializable.close();
+  }
 });

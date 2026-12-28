@@ -29,6 +29,8 @@ const TOKEN_PLACE = '{{token}}';
 const PREFIX_PLACE = '{{prefix}}';
 const ALL_VIDEOS_PLACE = '{{all-videos}}';
 const BACK_PLACE = '{{back}}';
+const STORY_PLACE = '{{story}}';
+const NARROW_STORY_PLACE = '{{narrow-story}}';
 const ALL_VIDEOS_LINK = '<a class="button" href="/">All projects</a>';
 const NEW_VIDEO_LINK = '<a class="button" href="/new">New video</a>';
 // The same link for a narrow window, which has no side panel.
@@ -69,14 +71,20 @@ export async function loadScript(path: string): Promise<PageFile> {
 
 // `token` is what the page must send back with every change; see request-guard.ts. `prefix` is what
 // it puts before the addresses it asks for: '' for the `script` command, which has only one video.
-export async function loadEditorHtml(token: string, prefix: string): Promise<PageFile> {
+// Gives the page for the address of the video's story, or for null when there is no story.
+export async function loadEditorHtml(token: string, prefix: string): Promise<(storyAddress: string | null) => PageFile> {
   const html = await readFile(join(PAGE_FOLDER, 'index.html'), 'utf8');
   const content = html
     .replace(TOKEN_PLACE, token)
     .replace(PREFIX_PLACE, prefix)
     .replace(BACK_PLACE, prefix === '' ? '' : BACK_LINK)
     .replace(ALL_VIDEOS_PLACE, prefix === '' ? '' : `${ALL_VIDEOS_LINK}\n    ${NEW_VIDEO_LINK}`);
-  return { contentType: 'text/html; charset=utf-8', content };
+  return (storyAddress) => {
+    const storyLink = (className: string) => (storyAddress === null ? '' : `<a class="${className}" href="${storyAddress}">Story</a>`);
+    // The second one is for a narrow window, as BACK_LINK.
+    const withLinks = content.replace(STORY_PLACE, storyLink('button')).replace(NARROW_STORY_PLACE, storyLink('button narrow-story'));
+    return { contentType: 'text/html; charset=utf-8', content: withLinks };
+  };
 }
 
 // By address: everything that is the same for every video.

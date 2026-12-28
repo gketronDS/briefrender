@@ -5,8 +5,11 @@ import { execFileSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { decomposeFile } from '../decompose-file.ts';
 import { decomposePptx } from '../decompose-pptx.ts';
 import { readFixtureDeck } from '../testing/fixture-decks.ts';
+import { codeCell, notebookBytes, PNG_BASE64, printed, shown } from '../testing/notebook.ts';
+import { pdfBytes } from '../testing/pdf.ts';
 import { withTempDir } from '../testing/temp-dir.ts';
 import { runInContainer } from './container-run.ts';
 import type { ContainerRun, ContainerTask } from './container-run.ts';
@@ -98,5 +101,33 @@ test('a deck read in the container is the deck a direct read gives, with a pictu
       assert.ok(unit.background?.path);
       assert.ok((await readFile(join(folder, 'isolated', unit.background.path))).length > 0);
     }
+  });
+});
+
+test('a PDF is read in the container, with a picture of every page', options, async () => {
+  const bytes = pdfBytes([{ texts: [{ text: 'Sales rose by 12% in May', x: 72, y: 700 }] }, {}]);
+  await withTempDir(async (outputDir) => {
+    const read = await readUntrustedFile(bytes, 'report.pdf', { outputDir, image });
+    assert.equal(read.status, 'read', JSON.stringify(read));
+    assert.equal(read.slideImages.status, 'rendered', JSON.stringify(read.slideImages));
+    assert.deepEqual(Object.values(read.deck.elements).map((element) => element.text), ['Sales rose by 12% in May']);
+    assert.equal(read.deck.units.length, 2);
+    for (const unit of read.deck.units) {
+      assert.ok(unit.background?.path);
+      assert.ok((await readFile(join(outputDir, unit.background.path))).length > 0);
+    }
+  });
+});
+
+test('a notebook read in the container is the deck a direct read gives, with its saved chart', options, async () => {
+  const bytes = notebookBytes([codeCell('plot(sales)', 1, [printed('42 shops'), shown({ 'image/png': PNG_BASE64 })])]);
+  await withTempDir(async (folder) => {
+    const isolated = await readUntrustedFile(bytes, 'results.ipynb', { outputDir: join(folder, 'isolated'), image });
+    assert.equal(isolated.status, 'read', JSON.stringify(isolated));
+    const direct = await decomposeFile(bytes, 'results.ipynb', { outputDir: join(folder, 'direct') });
+    assert.deepEqual(isolated.deck, direct.deck);
+    const chart = Object.values(isolated.deck.elements).find((element) => element.raster !== null)?.raster;
+    assert.ok(chart?.path);
+    assert.deepEqual(await readFile(join(folder, 'isolated', chart.path)), Buffer.from(PNG_BASE64, 'base64'));
   });
 });
