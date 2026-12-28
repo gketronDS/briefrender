@@ -124,13 +124,16 @@ class LocalWorld {
   }
 
   // Pushes a version that saves projects. Its `project migrate` writes down its environment and
-  // fails while there is the file `migrate-fails`.
+  // fails while there is the file `migrate-fails` or `starting-up`, or hangs while there is
+  // `migrate-hangs`.
   async pushProjectVersion(version: string): Promise<void> {
     const file = (name: string) => JSON.stringify(join(this.world.folder, name));
     const migrate = `
 import { appendFileSync, existsSync } from 'node:fs';
 if (process.argv[2] === 'project') {
   appendFileSync(${file('migrate.log')}, '${version} ' + process.argv.slice(3).join(' ') + ' ' + process.env.BRIEFRENDER_DATABASE_URL + '\\n');
+  if (existsSync(${file('migrate-hangs')})) { console.error('Waiting for the database ...'); await new Promise((resolve) => setTimeout(resolve, 600_000)); }
+  if (existsSync(${file('starting-up')})) { console.error('The database cannot be reached (57P03).'); process.exit(1); }
   if (existsSync(${file('migrate-fails')})) { console.error('The tables are in the way.'); process.exit(1); }
   console.log('Applied 0001_first.sql');
   process.exit(0);
@@ -173,7 +176,7 @@ if (process.argv[2] === 'project') {
     const database = { ...POSTGRES, address: this.databaseAddress };
     return {
       services: [{ ...LOCAL_SERVICES[0], address: this.address }, ...(this.hasDatabase ? [database] : [])],
-      database: { service: database, url: LOCAL_DATABASE_URL },
+      database: { service: database, url: LOCAL_DATABASE_URL, limitMs: more.migrateLimitMs ?? PATIENT_MS },
       objectsFolder: join(this.world.home, 'briefrender-objects'),
       platform: more.platform ?? 'linux',
       times: { lookEveryMs: 50, sayEveryMs: 300, dockerLimitMs: limitMs, answerLimitMs: limitMs },
@@ -214,6 +217,7 @@ interface More {
   servicesWaitMs?: number;
   endWaitMs?: number;
   startLimitMs?: number;
+  migrateLimitMs?: number;
   env?: NodeJS.ProcessEnv;
 }
 
@@ -707,11 +711,17 @@ describe('npm run on and npm run off', { concurrency: 6, timeout: 180_000 }, () 
     assert.equal(await on.ended, 0, on.output);
     await local.world.pageIs('v2');
     assert.equal(await local.log('migrate.log'), '');
-    await local.mark('migrate-fails');
+    await local.mark('starting-up');
     await local.mark('postgres-answers');
+    const triesOf = async (version: string) => (await local.log('migrate.log')).split('\n').filter((line) => line.startsWith(version)).length;
+    await until('two tries', async () => (await triesOf('v2')) >= 2);
+    assert.doesNotMatch(await local.readLog(), /57P03/);
+    await local.mark('migrate-fails');
+    await local.unmark('starting-up');
     const logSays = (text: string) => until(text, async () => (await local.readLog()).includes(text));
-    await logSays('The database could not get the tables');
-    await until('a second try', async () => (await local.log('migrate.log')).split('\n').length > 2);
+    await logSays('could not be made to fit this version');
+    const triesSoFar = await triesOf('v2');
+    await until('another try', async () => (await triesOf('v2')) > triesSoFar);
     await local.unmark('migrate-fails');
     await logSays('The database has the tables that this version needs.');
     const log = await local.readLog();
@@ -720,26 +730,71 @@ describe('npm run on and npm run off', { concurrency: 6, timeout: 180_000 }, () 
     await local.pushProjectVersion('v3');
     await local.world.pageIs('v3');
     // Done before the page starts, and not again in the rounds after it.
-    const tries = async () => (await local.log('migrate.log')).split('\n').filter((line) => line.startsWith('v3')).length;
-    assert.equal(await tries(), 1);
+    assert.equal(await triesOf('v3'), 1);
     // A version that saves no projects is not asked.
     await local.world.commit('no projects', { 'apps/cli/src/main.ts': pageCode('v4') });
     await run('git', ['rm', '--quiet', 'apps/cli/src/project-command.ts'], { cwd: local.world.author });
     await local.world.pushFiles('page v4', { 'notes.txt': 'v4' });
     await local.world.pageIs('v4');
-    assert.equal(await tries(), 1);
+    assert.equal(await triesOf('v3'), 1);
     assert.doesNotMatch(await local.log('migrate.log'), /^v4/m);
   });
 
-  test('without Docker the page runs, and the database is left alone', async (t) => {
+  test('without Docker the page runs, and a PostgreSQL that runs anyway is used', async (t) => {
     const local = await makeLocalWorld(t, { installed: false });
     await local.addDatabase(t);
+    await local.mark('postgres-answers');
     await local.pushProjectVersion('v2');
     const on = local.on();
     assert.equal(await on.ended, 0, on.output);
     await local.world.pageIs('v2');
     assert.ok(on.count('PostgreSQL is not started. Docker is not installed') > 0, on.output);
+    assert.equal(await local.log('migrate.log'), `v2 migrate ${LOCAL_DATABASE_URL}\n`);
+  });
+
+  test('a migration that is not in main yet does not touch the database', async (t) => {
+    const local = await makeLocalWorld(t);
+    await local.addDatabase(t);
+    await local.mark('langfuse-answers');
+    await local.mark('postgres-answers');
+    await local.world.commit('a migration', { 'packages/server/migrations/0001_first.sql': 'SELECT 1;' });
+    await local.pushProjectVersion('v2');
+    const on = local.on();
+    assert.equal(await on.ended, 0, on.output);
+    await local.world.pageIs('v2');
+    assert.equal(on.count('is not in main yet'), 1, on.output);
     assert.equal(await local.log('migrate.log'), '');
+
+    // Merged now; the user's `git fetch` is enough, without a new version.
+    await local.world.push('main');
+    await run('git', ['fetch', '--quiet', local.world.github, '+main:refs/remotes/origin/main'], { cwd: local.world.checkout });
+    await until('the migration', async () => (await local.log('migrate.log')) !== '');
+
+    // The same file, changed after it was merged.
+    await local.world.commit('an edit', { 'packages/server/migrations/0001_first.sql': 'SELECT 2;' });
+    await local.pushProjectVersion('v3');
+    await local.world.pageIs('v3');
+    await until('the second message', async () => (await local.readLog()).split('is not in main yet').length > 2);
+    assert.doesNotMatch(await local.log('migrate.log'), /^v3/m);
+  });
+
+  test('a migration that hangs holds up neither the page nor off', async (t) => {
+    const local = await makeLocalWorld(t);
+    await local.addDatabase(t);
+    await local.mark('langfuse-answers');
+    await local.mark('postgres-answers');
+    await local.mark('migrate-hangs');
+    await local.pushProjectVersion('v2');
+    const on = local.on(undefined, { migrateLimitMs: 1_000 });
+    assert.equal(await on.ended, 0, on.output);
+    await local.world.pageIs('v2');
+    assert.equal(on.count('The command did not end within 1 seconds.'), 1, on.output);
+    assert.equal(await local.off().ended, 0);
+
+    const again = local.on();
+    await until('the migration', async () => /v2 [^]*v2 /.test(await local.log('migrate.log')));
+    assert.equal(await local.off().ended, 0);
+    assert.equal(await again.ended, 1);
   });
 
   test('bad usage shows the usage line', async (t) => {

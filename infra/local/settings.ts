@@ -31,7 +31,8 @@ export const LOCAL_SETTINGS: LocalSettings = {
   times: { lookEveryMs: 2_000, sayEveryMs: 60_000, dockerLimitMs: 3 * 60_000, answerLimitMs: 90_000 },
   background: [fileURLToPath(new URL('./background.ts', import.meta.url))],
   logPath: join(homedir(), 'briefrender.log'),
-  database: { service: POSTGRES, url: LOCAL_DATABASE_URL },
+  // Longer than the 30 seconds after which the command itself gives up on the database.
+  database: { service: POSTGRES, url: LOCAL_DATABASE_URL, limitMs: 40_000 },
   objectsFolder: join(homedir(), 'briefrender-objects'),
   pageWaitMs: 3 * 60_000,
   servicesWaitMs: 90_000,
