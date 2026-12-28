@@ -39,7 +39,7 @@ function failure(code: FileIssueCode, message: string): Failure {
 
 // Reads at most one byte more than allowed, so neither a huge file nor an endless one (a
 // device, a pipe) can fill the memory.
-async function readText(path: string, label: string, maxBytes: number): Promise<{ ok: true; text: string } | Failure> {
+export async function readText(path: string, label: string, maxBytes: number): Promise<{ ok: true; text: string } | Failure> {
   const chunks: Buffer[] = [];
   try {
     // `end` is the position of the last byte read, so this reads up to maxBytes + 1 bytes.
