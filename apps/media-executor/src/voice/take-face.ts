@@ -38,7 +38,7 @@ async function changePresenterFile(work: FaceWork, change: (file: PresenterFile)
   }
   const before: PresenterFile = read?.file ?? { format: PRESENTER_FILE_FORMAT, ...DEFAULT_LOOK, scenes: [] };
   const { corner, size, scenes } = change(before);
-  // In the order of the plan, and without scenes that it no longer has: the export refuses those.
+  // In the order of the plan, and without scenes that it no longer has: the video leaves those out anyway.
   const inPlan = work.plan.scenes.flatMap((scene) => scenes.find((entry) => entry.scene_id === scene.id) ?? []);
   const path = join(work.realJobFolder, PRESENTER_FILE);
   const saysNothing = inPlan.length === 0 && corner === DEFAULT_LOOK.corner && size === DEFAULT_LOOK.size;

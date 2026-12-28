@@ -177,7 +177,7 @@ test('a presenter.json that render would refuse is said on the page and never wr
   assert.equal(await readFile(join(folder, 'presenter.json'), 'utf8'), '{ mine');
 
   await writeFile(join(folder, 'presenter.json'), good.replace('"scn_01"', '"scn_09"'));
-  assert.match((await editor.view()).presenter.problem ?? '', /"scn_09".*no such scene/);
+  assert.equal((await editor.view()).presenter.problem, null, 'a face of a scene that is gone is no problem');
   await writeFile(join(folder, 'presenter.json'), good);
   await rm(join(folder, 'voice/takes/scn_01/take-1.mp4'));
   const without = await editor.view();

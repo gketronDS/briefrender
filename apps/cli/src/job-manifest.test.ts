@@ -134,6 +134,26 @@ test('without the voice no face is shown, and without presenter.json nothing cha
   assert.doesNotMatch(manifestText(spoken.manifest), /presenter/);
 });
 
+test('a face for a scene that the plan no longer has is left out with a note, with and without the voice', async () => {
+  const folder = await jobWithFaces('gone-scene');
+  const plan = JSON.parse(await readFile(join(folder, 'plan.json'), 'utf8'));
+  plan.scenes.splice(1, 1);
+  await writeFile(join(folder, 'plan.json'), JSON.stringify(plan));
+  // Takes the audio of that scene out of voice.json and keeps the rest; presenter.json stays as it is.
+  assert.equal(await runCli(['voice', folder, '--driver', 'silence'], silentIo), 0);
+  const goneNote = 'Note: scene "scn_02" is no longer in the plan, so its face is left out.\n';
+
+  const spoken = collectingIo();
+  assert.equal(await runCli(['render', folder, '--size', '720p'], spoken.io), 0, spoken.printed.error);
+  assert.equal(spoken.printed.error, goneNote);
+  const report = JSON.parse(await readFile(join(folder, 'render-report.json'), 'utf8'));
+  assert.deepEqual(report.presenter, { shown_scenes: ['scn_01'], left_out_scenes: [] });
+
+  const silent = collectingIo();
+  assert.equal(await runCli(['render', folder, '--size', '720p', '--no-voice'], silent.io), 0, silent.printed.error);
+  assert.equal(silent.printed.error, FACELESS_NOTE.replace('scn_02', 'scn_01') + goneNote);
+});
+
 test('a camera file that changed stops the render before anything is written', async () => {
   const folder = await jobWithFaces('changed-face');
   await appendFile(join(folder, 'voice/takes/scn_02/take-1.mp4'), 'x');

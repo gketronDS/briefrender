@@ -111,26 +111,14 @@ test('a changed or huge camera file is refused by name', async () => {
   assert.match((await problemsOf(huge)).join(), /is larger than 100 MB/);
 });
 
-const GONE_SCENE_PROBLEM =
-  'Scene "scn_09": presenter.json has a camera video for it, but plan.json has no such scene; ' +
-  'remove its entry from presenter.json, or delete presenter.json to show no faces.';
-
-test('a face for a scene that is not in the plan is refused, with advice that can be followed', async () => {
-  const track = await loadPresenterTrack(await jobWith(presenterJson([goodEntry, { ...goodEntry, scene_id: 'scn_09' }])), plan);
-  assert.deepStrictEqual(track, { status: 'refused', problems: [GONE_SCENE_PROBLEM] });
-});
-
-test('on request that face is left out and the others stay, but any other problem is still refused', async () => {
+test('a face for a scene that is not in the plan is left out and the others stay, but any other problem is refused', async () => {
   const goneEntry = { ...goodEntry, scene_id: 'scn_09', file: 'voice/takes/scn_09/gone.mp4' };
-  const track = await loadPresenterTrack(await jobWith(presenterJson([goneEntry, goodEntry])), plan, { leaveOutGoneScenes: true });
+  const track = await loadPresenterTrack(await jobWith(presenterJson([goneEntry, goodEntry])), plan);
   assert.ok(track.status === 'ready', JSON.stringify(track));
   assert.deepStrictEqual([...track.choice.faces.keys()], ['scn_01']);
-  assert.deepStrictEqual(track.goneSceneProblems, [GONE_SCENE_PROBLEM]);
-  const changed = await jobWith(presenterJson([goneEntry, { ...goodEntry, sha256: 'b'.repeat(64) }]));
-  const refused = await loadPresenterTrack(changed, plan, { leaveOutGoneScenes: true });
-  assert.ok(refused.status === 'refused');
-  assert.equal(refused.problems.length, 1);
-  assert.match(refused.problems.join(), /is not the one presenter\.json records/);
+  assert.deepStrictEqual(track.goneSceneIds, ['scn_09']);
+  const changed = await onlyProblem(presenterJson([goneEntry, { ...goodEntry, sha256: 'b'.repeat(64) }]));
+  assert.match(changed, /is not the one presenter\.json records/);
 });
 
 test('presenter.json itself may not be a link out of the folder, a link to nothing or a folder', async () => {

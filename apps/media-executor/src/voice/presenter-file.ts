@@ -48,12 +48,12 @@ export type PresenterFile = z.output<typeof PresenterFileSchema>;
 
 export type PresenterTrack =
   | { status: 'absent' }
-  // `goneSceneProblems`: why `render` refuses the faces that were left out. Never filled without `leaveOutGoneScenes`.
-  | { status: 'ready'; choice: PresenterChoice; goneSceneProblems: string[] }
+  // `goneSceneIds`: the scenes that have an entry but are no longer in the plan. Their faces are left out.
+  | { status: 'ready'; choice: PresenterChoice; goneSceneIds: string[] }
   // One plain sentence for each problem.
   | { status: 'refused'; problems: string[] };
 
-// What a person can do about any of these but a scene that is gone.
+// What a person can do about any of these.
 const ADVICE = 'choose the camera take again, or delete presenter.json to show no faces.';
 
 function fileProblem(reason: string): string {
@@ -62,12 +62,6 @@ function fileProblem(reason: string): string {
 
 export function sceneProblem(sceneId: string, sentence: string): string {
   return `Scene ${quoted(sceneId, LONG_TEXT)}: ${sentence}; ${ADVICE}`;
-}
-
-// The editor no longer shows the takes of such a scene, so none can be chosen again.
-export function goneSceneProblem(sceneId: string): string {
-  const reason = 'presenter.json has a camera video for it, but plan.json has no such scene';
-  return `Scene ${quoted(sceneId, LONG_TEXT)}: ${reason}; remove its entry from presenter.json, or delete presenter.json to show no faces.`;
 }
 
 export function errorCode(error: unknown): string | null {
@@ -199,12 +193,12 @@ function faceOf(entry: PresenterEntry): PresenterFace {
 
 // Every face by scene id, or every reason one cannot be used. Whether a face is shown depends on
 // the scene's audio, which the compiler compares. With `skipFiles` the camera files are not looked
-// at, for a video that shows no face; presenter.json itself is still checked. With `leaveOutGoneScenes`
-// a face for a scene that the plan no longer has does not stand in the way of the others.
+// at, for a video that shows no face; presenter.json itself is still checked. A face for a
+// scene that the plan no longer has is no problem: nothing shows that scene, so it can appear nowhere.
 export async function loadPresenterTrack(
   jobFolder: string,
   plan: VideoPlan,
-  { skipFiles = false, leaveOutGoneScenes = false } = {},
+  { skipFiles = false } = {},
 ): Promise<PresenterTrack> {
   const read = await readPresenterFile(jobFolder);
   if (read === null) {
@@ -217,11 +211,10 @@ export async function loadPresenterTrack(
   const planSceneIds = new Set(plan.scenes.map((scene) => scene.id));
   const faces = new Map<string, PresenterFace>();
   const problems: string[] = [];
-  const goneSceneProblems: string[] = [];
+  const goneSceneIds: string[] = [];
   for (const entry of read.file.scenes) {
     if (!planSceneIds.has(entry.scene_id)) {
-      const listForIt = leaveOutGoneScenes ? goneSceneProblems : problems;
-      listForIt.push(goneSceneProblem(entry.scene_id));
+      goneSceneIds.push(entry.scene_id);
       continue;
     }
     const problem = skipFiles ? null : await findCameraFileProblem(entry, realJobFolder);
@@ -234,5 +227,5 @@ export async function loadPresenterTrack(
   if (problems.length > 0) {
     return { status: 'refused', problems };
   }
-  return { status: 'ready', choice: { corner: read.file.corner, size: read.file.size, faces }, goneSceneProblems };
+  return { status: 'ready', choice: { corner: read.file.corner, size: read.file.size, faces }, goneSceneIds };
 }

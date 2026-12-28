@@ -1,6 +1,6 @@
 // What presenter.json says, as the page shows it: the look of the faces, and which scene has one.
 import type { Scene, VideoPlan } from '../../packages/contracts/src/video-plan.ts';
-import { goneSceneProblem, readPresenterFile, resolveCameraFile, sceneProblem } from '../media-executor/src/voice/presenter-file.ts';
+import { readPresenterFile, resolveCameraFile, sceneProblem } from '../media-executor/src/voice/presenter-file.ts';
 import type { PresenterEntry } from '../media-executor/src/voice/presenter-file.ts';
 import { DEFAULT_LOOK } from '../media-executor/src/voice/take-face.ts';
 import { hasNarration } from '../media-executor/src/voice/voice-file.ts';
@@ -15,10 +15,7 @@ export interface PlanFaces {
 
 // Why `render` would refuse this entry. That the file still holds the same picture is not looked at
 // here: reading every camera file for every view would be slow.
-async function findEntryProblem(realJobFolder: string, plan: VideoPlan, entry: PresenterEntry): Promise<string | null> {
-  if (!plan.scenes.some((scene) => scene.id === entry.scene_id)) {
-    return goneSceneProblem(entry.scene_id);
-  }
+async function findEntryProblem(realJobFolder: string, entry: PresenterEntry): Promise<string | null> {
   const resolved = await resolveCameraFile(realJobFolder, entry.file);
   return 'problem' in resolved ? sceneProblem(entry.scene_id, resolved.problem) : null;
 }
@@ -29,10 +26,12 @@ export async function readPlanFaces(realJobFolder: string, plan: VideoPlan): Pro
     return { presenter: { ...DEFAULT_LOOK, problem: read?.problem ?? null }, faceOf: () => 'none' };
   }
   const { corner, size, scenes: entries } = read.file;
+  // A face for a scene that the plan no longer has is left out of the video, so it is no problem here either.
+  const entriesInPlan = entries.filter((entry) => plan.scenes.some((scene) => scene.id === entry.scene_id));
   const usable = new Map<string, PresenterEntry>();
   const problems: string[] = [];
-  for (const entry of entries) {
-    const problem = await findEntryProblem(realJobFolder, plan, entry);
+  for (const entry of entriesInPlan) {
+    const problem = await findEntryProblem(realJobFolder, entry);
     if (problem === null) {
       usable.set(entry.scene_id, entry);
     } else {

@@ -14,7 +14,7 @@ import type { RenderManifest } from '../../../packages/contracts/src/render-mani
 import { DEFAULT_ENCODER_SETTINGS, OUTPUT_SIZES } from '../../../packages/render/src/ffmpeg/run-plan.ts';
 import type { OutputSizeName } from '../../../packages/render/src/ffmpeg/run-plan.ts';
 import { CAPTION_FONT_PATH } from '../../../packages/render/src/font-metrics.ts';
-import { presenterLeftOut } from '../../../packages/render/src/render-issues.ts';
+import { goneSceneFaceLeftOut, presenterLeftOut } from '../../../packages/render/src/render-issues.ts';
 import { toSrt, toWebVtt } from '../../../packages/render/src/sidecars.ts';
 import { exportVideo, findPresenterProblem } from '../../media-executor/src/ffmpeg-export.ts';
 import type { ExportResult } from '../../media-executor/src/ffmpeg-export.ts';
@@ -235,7 +235,7 @@ async function writeRender(
   tools: Partial<FfmpegTools> | undefined,
   signal: AbortSignal,
 ): Promise<number | 'interrupted'> {
-  const { manifest, voice, facelessSceneIds } = job;
+  const { manifest, voice, facelessSceneIds, goneFaceSceneIds } = job;
   const folder = args.folder;
   // The manifest and the caption files are correct without a video, so they are written first
   // and stay when the export fails. A video and report from an earlier render would not match
@@ -267,6 +267,9 @@ async function writeRender(
   }
   for (const sceneId of facelessSceneIds) {
     io.stderr.write(`${presenterLeftOut(sceneId)}\n`);
+  }
+  for (const sceneId of goneFaceSceneIds) {
+    io.stderr.write(`${goneSceneFaceLeftOut(sceneId)}\n`);
   }
   for (const note of voice.captionNotes) {
     io.stderr.write(`${note}\n`);

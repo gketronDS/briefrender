@@ -155,12 +155,7 @@ test('a face left over from a scene that is gone does not take the video away', 
   await changeJson(join(folder, 'presenter.json'), (presenter) => (presenter.scenes[1].scene_id = 'scn_09'));
   const video = await videoOf(await openEditor(t, folder));
   assert.deepEqual(video.presenters.map((face) => face.file), ['voice/takes/scn_01.mp4']);
-  const problem = 'Scene "scn_09": presenter.json has a camera video for it, but plan.json has no such scene; remove its entry from presenter.json, or delete presenter.json to show no faces.';
-  assert.deepEqual(video.facelessNotes, [`${problem} Until then the render command refuses to make the video.`]);
-  let printed = '';
-  const io = { ...silentIo, stderr: { write: (text: string) => (printed += text) } };
-  assert.equal(await runCli(['render', folder], io), 1);
-  assert.equal(printed, `Cannot render: 1 problem(s) found. Nothing was written.\n  ${problem}\n`);
+  assert.deepEqual(video.facelessNotes, ['Note: scene "scn_09" is no longer in the plan, so its face is left out.']);
 });
 
 test('a voice.json that cannot be read makes every scene silent, and the reason is given', async (t) => {
