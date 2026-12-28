@@ -6,6 +6,7 @@
 import type { Fact } from '../../../packages/contracts/src/brief.ts';
 import type { Deck, VisualElement } from '../../../packages/contracts/src/deck.ts';
 import type { Scene, VideoPlan } from '../../../packages/contracts/src/video-plan.ts';
+import { CODE_IS_NOT_BEHAVIOUR } from '../../media-executor/src/brief-deck/make-deck.ts';
 import { findDeckElement } from '../director/deck-evidence.ts';
 import { sourceResult } from './fact-changes.ts';
 import { isTelling, mentions, numbersGone } from './old-wording.ts';
@@ -107,7 +108,10 @@ export function findPossiblyStale({ plan, deck, touched, factsBefore, factsAfter
     for (const element of unit.element_ids.flatMap((id) => findDeckElement(deck, id) ?? [])) {
       search(`Slide ${unit.index}, ${partName(deck, unit, element)}`, shownText(element), touchedById.get(element.id), valuesBehind(element, factsAfter));
     }
-    search(`Slide ${unit.index}, speaker notes`, unit.speaker_notes);
+    // The program's own note never goes out of date, and no brief can change it.
+    if (unit.speaker_notes !== CODE_IS_NOT_BEHAVIOUR) {
+      search(`Slide ${unit.index}, speaker notes`, unit.speaker_notes);
+    }
   }
   search('The outline in plan.json', plan.outline);
   return found;

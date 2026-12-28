@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "title": "Paying twice",
+  "facts": [
+    {
+      "id": "f_code_17cefb7d46a0",
+      "statement": "The code on lines 5 to 13 of the file.",
+      "source": {
+        "kind": "file",
+        "path": "src/checkout.ts",
+        "lines": [
+          5,
+          13
+        ]
+      }
+    },
+    {
+      "id": "f_seen",
+      "statement": "After two presses of Pay, the page showed one charge of $22.50.",
+      "source": {
+        "kind": "statement",
+        "by": "The tester, on the staging shop"
+      }
+    }
+  ],
+  "slides": [
+    {
+      "kind": "title",
+      "heading": "An order is paid only once"
+    },
+    {
+      "kind": "code_beside_picture",
+      "kicker": "How it works",
+      "heading": "Pressing Pay twice charges once",
+      "picture": {
+        "path": "order-paid.png",
+        "shows": "After two presses of Pay, the page shows one charge of $22.50",
+        "fact_ids": [
+          "f_seen"
+        ]
+      },
+      "code": {
+        "text": "const key = `order-${order.id}`;\nconst earlier = await orders.receiptFor(key);\nif (earlier !== null) {\n  return earlier;\n}\n\nconst receipt = await payments.charge(order, key);\nawait orders.saveReceipt(key, receipt);\nreturn receipt;",
+        "fact_ids": [
+          "f_code_17cefb7d46a0"
+        ]
+      }
+    }
+  ]
+}

@@ -165,7 +165,7 @@ class PartsBuilder {
     // follows it.
     if (this.parts.length === 0 && level === 1) {
       const title = clippedToRoom(text, roomFor('title', FONT_FAMILY));
-      this.#addDrawn(layOutSlide({ kind: 'title', heading: title }, undefined, FONT_FAMILY), { cell: cellNumber }, '');
+      this.#addDrawn(layOutSlide({ kind: 'title', heading: title }, undefined, FONT_FAMILY, []), { cell: cellNumber }, '');
     } else {
       this.#unusedHeadingCell = cellNumber;
     }
@@ -223,7 +223,7 @@ class PartsBuilder {
     if (shown !== drawable) {
       this.addGap(sourceRef.cell, 'output_shortened', `an output of cell ${sourceRef.cell} is larger than a slide, so only its start is shown`);
     }
-    this.#addDrawn(layOutSlide({ kind: 'code', heading: this.#heading, code: { text: shown, fact_ids: [] } }, undefined, FONT_FAMILY), sourceRef, notes);
+    this.#addDrawn(layOutSlide({ kind: 'code', heading: this.#heading, code: { text: shown, fact_ids: [] } }, undefined, FONT_FAMILY, []), sourceRef, notes);
   }
 
   #addPicture(png: Uint8Array, sourceRef: SourceRef, labels: string[], notes: string): void {

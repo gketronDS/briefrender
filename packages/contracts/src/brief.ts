@@ -13,6 +13,9 @@ export const BRIEF_SCHEMA_VERSION = 1;
 export const MAX_BRIEF_BYTES = 1_000_000;
 export const MAX_CODE_LINES = 12;
 export const MAX_CODE_COLUMNS = 80;
+// Code beside a picture has about half the slide's width, and is drawn in smaller letters.
+export const MAX_SIDE_CODE_LINES = 14;
+export const MAX_SIDE_CODE_COLUMNS = 56;
 
 export type BriefIssueCode =
   | 'brief_too_large'
@@ -22,6 +25,8 @@ export type BriefIssueCode =
   | 'duplicate_fact_id'
   | 'unknown_fact_id'
   | 'claim_without_fact'
+  | 'picture_without_observation'
+  | 'code_without_file'
   | 'subtitle_without_title_slide'
   | 'chart_length_mismatch'
   | 'negative_chart_value'
@@ -77,6 +82,12 @@ const lineNumber = z.number().int().min(1);
 function isRepositoryPath(path: string): boolean {
   const isAbsolute = path.startsWith('/') || /^[A-Za-z]:/.test(path);
   return !isAbsolute && !path.includes('\\') && !path.split('/').includes('..');
+}
+
+// A picture beside the brief. Unlike a source's path this one is opened, so only the plainest
+// form is taken: no "..", ".", "//" or trailing "/".
+export function isPlainRelativePath(path: string): boolean {
+  return isRepositoryPath(path) && !path.includes('\0') && !path.split('/').some((part) => part === '' || part === '.');
 }
 
 const lineRange = z
@@ -142,20 +153,30 @@ export const ChartSchema = z.strictObject({
   fact_ids: factIds,
 });
 
-function codeText() {
-  const longestCode = MAX_CODE_LINES * (MAX_CODE_COLUMNS + 1);
+function codeText(maxLines: number, maxColumns: number) {
+  const longestCode = maxLines * (maxColumns + 1);
   return text(longestCode, true).superRefine((value, context) => {
     const lines = value.split('\n');
-    if (lines.length > MAX_CODE_LINES) {
-      context.addIssue({ code: 'custom', message: `at most ${MAX_CODE_LINES} lines are allowed` });
+    if (lines.length > maxLines) {
+      context.addIssue({ code: 'custom', message: `at most ${maxLines} lines are allowed` });
     }
-    if (lines.some((line) => [...line].length > MAX_CODE_COLUMNS)) {
-      context.addIssue({ code: 'custom', message: `at most ${MAX_CODE_COLUMNS} columns are allowed on a line` });
+    if (lines.some((line) => [...line].length > maxColumns)) {
+      context.addIssue({ code: 'custom', message: `at most ${maxColumns} columns are allowed on a line` });
     }
   });
 }
 
-export const CodeSchema = z.strictObject({ text: codeText(), language: text(20).optional(), fact_ids: factIds });
+export const CodeSchema = z.strictObject({ text: codeText(MAX_CODE_LINES, MAX_CODE_COLUMNS), language: text(20).optional(), fact_ids: factIds });
+
+// What somebody saw in the app: a PNG beside the brief, and one sentence that says what it shows.
+export const AppPictureSchema = z.strictObject({
+  path: text(300).refine(isPlainRelativePath, 'must be a relative path inside the brief\'s folder, with no ".." and no backslash'),
+  shows: text(80),
+  fact_ids: factIds,
+});
+
+// It has no language: the label above it names the file, from the `file` fact it cites.
+export const SideCodeSchema = z.strictObject({ text: codeText(MAX_SIDE_CODE_LINES, MAX_SIDE_CODE_COLUMNS), fact_ids: factIds });
 
 export const SlideSchema = z.discriminatedUnion(
   'kind',
@@ -164,9 +185,10 @@ export const SlideSchema = z.discriminatedUnion(
     z.strictObject({ kind: z.literal('points'), heading, kicker, points }),
     z.strictObject({ kind: z.literal('chart'), heading, kicker, chart: ChartSchema }),
     z.strictObject({ kind: z.literal('code'), heading, kicker, code: CodeSchema }),
+    z.strictObject({ kind: z.literal('code_beside_picture'), heading, kicker, picture: AppPictureSchema, code: SideCodeSchema }),
     z.strictObject({ kind: z.literal('closing'), heading, points: points.optional() }),
   ],
-  { error: 'kind must be title, points, chart, code or closing' },
+  { error: 'kind must be title, points, chart, code, code_beside_picture or closing' },
 );
 
 export const AUDIENCES = ['client', 'public', 'executive'] as const;
@@ -193,6 +215,7 @@ export type FactSource = z.output<typeof FactSourceSchema>;
 export type Fact = z.output<typeof FactSchema>;
 export type BriefPoint = z.output<typeof PointSchema>;
 export type BriefChart = z.output<typeof ChartSchema>;
+export type CodeBesidePicture = Extract<z.output<typeof SlideSchema>, { kind: 'code_beside_picture' }>;
 export type BriefSlide = z.output<typeof SlideSchema>;
 export type Brief = z.output<typeof BriefSchema>;
 
@@ -288,6 +311,9 @@ function slideIssues(brief: Brief): BriefIssue[] {
     if (slide.kind === 'chart') {
       issues.push(...chartIssues(`${slideName}, the chart`, slide.chart));
     }
+    if (slide.kind === 'code_beside_picture') {
+      issues.push(...besidePictureIssues(slideName, slide, brief.facts));
+    }
   }
   return issues;
 }
@@ -301,6 +327,11 @@ function claimsOf(slide: BriefSlide): { name: string; factIds: string[] }[] {
       return [{ name: 'the chart', factIds: slide.chart.fact_ids }];
     case 'code':
       return [{ name: 'the code block', factIds: slide.code.fact_ids }];
+    case 'code_beside_picture':
+      return [
+        { name: 'the picture', factIds: slide.picture.fact_ids },
+        { name: 'the code block', factIds: slide.code.fact_ids },
+      ];
     case 'points':
     case 'closing':
       return (slide.points ?? []).map((point, index) => ({ name: `point ${index + 1}`, factIds: point.fact_ids }));
@@ -316,6 +347,31 @@ function citationIssues(place: string, citedIds: string[], knownIds: ReadonlySet
     code: 'unknown_fact_id',
     message: `${place} cites ${quoted(id)}, which is not a fact in the brief.`,
   }));
+}
+
+// The sources that can say what an app did. Code, a commit or a pull request says what somebody
+// wrote, which is not the same.
+const OBSERVATION_SOURCES: ReadonlySet<string> = new Set(['statement', 'document', 'test_run']);
+
+// Keeps "what the app did" and "what the code says" apart: each side needs a source of its own
+// kind. A side with no fact, or with an unknown one, is already reported by citationIssues.
+function besidePictureIssues(slideName: string, slide: CodeBesidePicture, facts: Fact[]): BriefIssue[] {
+  const issues: BriefIssue[] = [];
+  const pictureFacts = citedFacts(slide.picture.fact_ids, facts);
+  if (pictureFacts.length > 0 && !pictureFacts.some((fact) => OBSERVATION_SOURCES.has(fact.source.kind))) {
+    const message = `${slideName}, the picture cites only code or changes, which do not show what the app did; cite a fact whose source is a statement, a document or a test run.`;
+    issues.push({ code: 'picture_without_observation', message });
+  }
+  const codeFacts = citedFacts(slide.code.fact_ids, facts);
+  if (codeFacts.length > 0 && !codeFacts.some(({ source }) => source.kind === 'file' && isPlainRelativePath(source.path))) {
+    const message = `${slideName}, the code block does not say which file it is from; cite a fact whose source is a file, by its plain path in the repository.`;
+    issues.push({ code: 'code_without_file', message });
+  }
+  return issues;
+}
+
+function citedFacts(factIds: string[], facts: Fact[]): Fact[] {
+  return facts.filter((fact) => factIds.includes(fact.id));
 }
 
 function chartIssues(place: string, chart: BriefChart): BriefIssue[] {

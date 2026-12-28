@@ -69,9 +69,15 @@ if (existsSync(${JSON.stringify(join(world, 'install-hangs'))})) setInterval(() 
 const LOWEST_PORT = 20_000;
 const PORT_COUNT = 12_000;
 
+// A port stays free until its page starts, so a second test could be given it meanwhile, and one of
+// the two pages would never start. Many worlds are made at once, so this does happen.
+const portsGiven = new Set<number>();
+
 async function freePort(): Promise<number> {
   while (true) {
     const port = LOWEST_PORT + randomInt(PORT_COUNT);
+    if (portsGiven.has(port)) continue;
+    portsGiven.add(port);
     if (await isFree(port)) return port;
   }
 }

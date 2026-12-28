@@ -106,6 +106,9 @@ function findStructureIssues(old: Deck, generated: Deck): UpdateIssue[] {
 
 // 'point 2', or the role alone when the slide has only one of it.
 export function partName(deck: Deck, unit: SourceUnit, element: VisualElement): string {
+  if (element.role === 'side_code') {
+    return 'code';
+  }
   const role = element.role ?? element.kind;
   const sameRole = elementsOf(deck, unit).filter((other) => (other.role ?? other.kind) === role);
   return role === 'point' ? `point ${sameRole.indexOf(element) + 1}` : role;
@@ -119,6 +122,9 @@ function sha256Hex(text: string): string {
 
 // Hashed as make-deck.ts does it when it writes `content_hash`.
 function hashOfContent(element: VisualElement): string {
+  if (element.role === 'picture') {
+    return sha256Hex(JSON.stringify([element.raster?.sha256 ?? null, element.text]));
+  }
   return sha256Hex(element.native_chart === null ? (element.text ?? '') : JSON.stringify(element.native_chart));
 }
 
@@ -147,7 +153,7 @@ function mergeElement(before: VisualElement, fresh: VisualElement, bbox: BBox): 
   }
   const { code_language: _languageBefore, ...withoutLanguage } = withFacts;
   const language = fresh.code_language === undefined ? {} : { code_language: fresh.code_language };
-  return { ...withoutLanguage, ...language, bbox, text: fresh.text, native_chart: fresh.native_chart, content_hash: fresh.content_hash };
+  return { ...withoutLanguage, ...language, bbox, text: fresh.text, raster: fresh.raster, native_chart: fresh.native_chart, content_hash: fresh.content_hash };
 }
 
 function isSameBox(left: BBox, right: BBox): boolean {
@@ -163,7 +169,7 @@ function boxesOfTitles(elements: VisualElement[], fontFamily: string): Map<strin
     return boxes;
   }
   const subtitle = elements.find((element) => element.role === 'subtitle');
-  const placed = layOutSlide({ kind: 'title', heading: title.text ?? '' }, subtitle?.text ?? undefined, fontFamily);
+  const placed = layOutSlide({ kind: 'title', heading: title.text ?? '' }, subtitle?.text ?? undefined, fontFamily, []);
   for (const element of [title, subtitle]) {
     const box = placed.find((candidate) => candidate.role === element?.role)?.box;
     if (element !== undefined && box !== undefined) {
@@ -177,7 +183,16 @@ function boxesOfTitles(elements: VisualElement[], fontFamily: string): Map<strin
 
 // Compared as shown, plus the box. The facts behind it are looked at elsewhere.
 function showsSomethingElse(before: VisualElement, after: VisualElement): boolean {
-  return shownText(before) !== shownText(after) || !isSameBox(before.bbox, after.bbox);
+  return showsOtherContent(before, after) || !isSameBox(before.bbox, after.bbox);
+}
+
+export function showsOtherContent(before: VisualElement, after: VisualElement): boolean {
+  return shownText(before) !== shownText(after) || hasOtherPicture(before, after);
+}
+
+// Another picture file, whatever the sentence under it says.
+export function hasOtherPicture(before: VisualElement, after: VisualElement): boolean {
+  return before.raster?.sha256 !== after.raster?.sha256;
 }
 
 // The element's words on one line, for messages and comparisons. A chart is written as pairs, so

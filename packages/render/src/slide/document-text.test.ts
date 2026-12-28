@@ -18,7 +18,7 @@ function drawingStatus(headingText: string, bodyText: string): string {
   const elements = layOutText(headingText, bodyText).map((placed, index) =>
     VisualElementSchema.parse({ id: `el_1_${index}`, kind: 'text', role: placed.role, bbox: frameRect(placed.box), content_hash: '', text: 'text' in placed ? placed.text : null }),
   );
-  const result = drawUnit(elements, brand);
+  const result = drawUnit(elements, brand, new Map());
   return result.status === 'drawn' ? 'drawn' : JSON.stringify(result.problems);
 }
 

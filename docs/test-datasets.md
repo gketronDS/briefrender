@@ -23,7 +23,7 @@ One JSON file in the dataset's folder (`apps/orchestrator/evaluation/datasets/pl
 | `purpose` | What the case is there to find out: `everyday` (does a normal week work?), `honesty` (is a claim held back when the facts are weak or the work is open?), `accuracy` (do names, numbers and the newer fact stay right?), `robustness` (what does unusual input do: a long deck, another language, text that gives orders?). |
 | `provenance` | `kind` (`made_up`, `public` for text that anyone may already read, or `anonymised`), a `note` on where the content comes from, and the `rights` to use it. Together with the folder, the kind decides whether a trace may hold the case's text; see "The three modes". |
 | `intended_viewer`, `takeaway` | Who watches the video, and the one thing to remember. They are for the person who reviews the result: the planner has no field for them yet and does not see them. |
-| `brief` | The facts, their sources and the slides, as in [From a brief to a video](brief-to-deck.md). |
+| `brief` | The facts, their sources and the slides, as in [From a brief to a video](brief-to-deck.md). A [picture beside code](code-beside-the-app.md) is named and not included: the planner reads only the sentence under it. |
 | `expected.must_cite` | Ids of facts that the narration must cite. Each must be on a slide. |
 | `expected.must_mention` | 1 to 5 entries that must be said. Each is a list of ways to say it, such as `["14", "fourteen"]`; one of them is enough. |
 | `expected.must_not_say` | 1 to 15 phrases that would be a critical error, such as a claim that the facts do not support. |

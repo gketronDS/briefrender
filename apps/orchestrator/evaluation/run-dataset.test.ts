@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { createFreeStandInGateway } from '../director/free-stand-in.ts';
 import { GatewayError } from '../gateway/model-gateway.ts';
 import type { ModelGateway } from '../gateway/model-gateway.ts';
-import { DatasetManifestSchema } from './case-schema.ts';
+import { DatasetManifestSchema, EvaluationCaseSchema } from './case-schema.ts';
 import type { EvaluationCase } from './case-schema.ts';
 import { MACHINERY_CHECKS } from './checks.ts';
 import type { Dataset } from './load-dataset.ts';
@@ -20,6 +20,23 @@ test('the free stand-in runs a case and passes the checks of the machinery', asy
   const machinery = run.outcome.checks.filter(({ check }) => (MACHINERY_CHECKS as readonly string[]).includes(check));
   assert.deepEqual(machinery.map(({ outcome }) => outcome), ['passed', 'passed']);
   assert.deepEqual(run.calls.map((call) => call.stage), ['outline', 'narration', 'narration']);
+});
+
+test('a case with code beside a picture runs without the picture, and may ask for the facts of both sides', async () => {
+  const item = sampleCase();
+  item.brief.facts.push({ id: 'f_code', statement: 'Lines 1 to 2 of the file.', source: { kind: 'file', path: 'src/import.ts', lines: [1, 2] } });
+  item.brief.slides.push({
+    kind: 'code_beside_picture',
+    heading: 'How the import works',
+    picture: { path: 'import.png', shows: 'The page lists every imported file', fact_ids: ['f_fix'] },
+    code: { text: 'return files.map(read);', fact_ids: ['f_code'] },
+  });
+  item.expected.must_cite.push('f_code');
+  assert.deepEqual(EvaluationCaseSchema.safeParse(item).error?.issues ?? [], []);
+
+  const [run] = await runDataset(datasetOf([item]), createFreeStandInGateway());
+  assert.ok(run?.outcome.status === 'checked', JSON.stringify(run?.outcome));
+  assert.equal(run.outcome.plan.scenes.length, 3);
 });
 
 test('a case whose brief cannot be drawn is kept as could_not_run, and the next one still runs', async () => {

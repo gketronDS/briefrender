@@ -18,6 +18,7 @@ import type { UntrustedReadResult } from '../../media-executor/src/isolation/rea
 import { APP_USAGE_LINE, runAppCommand } from './app-command.ts';
 import { BRIEF_USAGE_LINE, runBriefCommand } from './brief-command.ts';
 import { CHECK_USAGE_LINE, runCheckCommand } from './check-command.ts';
+import { CODE_USAGE_LINE, runCodeCommand } from './code-command.ts';
 import { COLLECT_USAGE_LINE, runCollectCommand } from './collect-command.ts';
 import { decomposeReport } from './decompose-report.ts';
 import { DRAFT_USAGE_LINE, runDraftCommand } from './draft-command.ts';
@@ -54,6 +55,7 @@ const USAGE_LINES = [
   STORY_USAGE_LINE,
   COLLECT_USAGE_LINE,
   DRAFT_USAGE_LINE,
+  CODE_USAGE_LINE,
   BRIEF_USAGE_LINE,
   FACTS_USAGE_LINE,
   PLAN_USAGE_LINE,
@@ -185,6 +187,8 @@ export async function runCli(argv: string[], io: CliIo, planEnvironment?: PlanEn
   switch (argv[0]) {
     case 'brief':
       return runBriefCommand(commandArguments, io);
+    case 'code':
+      return runCodeCommand(commandArguments, io);
     case 'collect':
       return runCollectCommand(commandArguments, io, environment);
     case 'read':

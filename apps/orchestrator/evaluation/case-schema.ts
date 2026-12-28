@@ -129,6 +129,8 @@ function factIdsOnSlide(slide: BriefSlide): string[] {
       return slide.chart.fact_ids;
     case 'code':
       return slide.code.fact_ids;
+    case 'code_beside_picture':
+      return [...slide.picture.fact_ids, ...slide.code.fact_ids];
     case 'points':
     case 'closing':
       return (slide.points ?? []).flatMap((point) => point.fact_ids);

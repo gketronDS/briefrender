@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { sampleRenderManifest } from '../../contracts/src/testing/sample-render-manifest.ts';
-import { cameraTimeline, FULL_FRAME, shownRect, viewportAt, viewportForBox } from './camera.ts';
+import { boxAboveCaptions, cameraTimeline, FULL_FRAME, shownRect, viewportAt, viewportForBox } from './camera.ts';
 import type { TimedMove } from './camera.ts';
 import { readCameraCases, toManifestSegments } from './testing/camera-cases.ts';
 
@@ -58,4 +58,17 @@ test('a move starting at 1e308 seconds is clamped to the scene end', () => {
 
 test('shownRect of zoom 2 is half the frame', () => {
   assert.deepStrictEqual(shownRect({ zoom: 2, x: 0.25, y: 0.5 }), { x: 0.25, y: 0.5, w: 0.5, h: 0.5 });
+});
+
+test('a box that would end under the captions is kept above them, and any other box is not changed', () => {
+  // The half slide that a picture fills, down to the caption area.
+  const low = { x: 0.05, y: 0.3, w: 0.39, h: 0.5 };
+  const lowerEdge = (box: typeof low) => {
+    const viewport = viewportForBox(box);
+    return (low.y + low.h - viewport.y) * viewport.zoom;
+  };
+  assert.ok(lowerEdge(low) > 0.8);
+  assert.ok(lowerEdge(boxAboveCaptions(low)) <= 0.8 + 1e-6);
+  const high = { x: 0.05, y: 0.1, w: 0.9, h: 0.1 };
+  assert.equal(boxAboveCaptions(high), high);
 });
