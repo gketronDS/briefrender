@@ -39,6 +39,9 @@ export interface OpenedProject {
   // Every paid clip of the project and the record beside it, the newest file of each path, whichever
   // version is opened. A path that `voice` uses is left out: there the file of the voice counts.
   paidClips: OpenedFile[];
+  // Paths of paid clips whose newest file is in neither list, because a file of `voice` takes its
+  // place and has other contents. The caller names them to the person.
+  hiddenClips: string[];
 }
 
 export type OpenResult = { status: 'opened'; project: OpenedProject } | { status: 'refused'; refusal: ProjectRefusal };
@@ -65,11 +68,18 @@ export function openProject(services: ProjectServices, principal: Principal, inp
     const { projectName, headVersion, hasOriginal, number, id, deckText, deckSha256, planText } = result.found;
     const files = await readDeckFiles(sql, principal, projectId, deckSha256);
     const voice = await readVoiceOfVersion(sql, principal, projectId, number);
-    const voicePaths = (voice?.files ?? []).map((file) => file.path);
-    const paidClips = filesBeside(await readNewestPaidClips(sql, principal, projectId), voicePaths).map(openedFile);
+    const newestClips = (await readNewestPaidClips(sql, principal, projectId)).map(openedFile);
+    const { paidClips, hiddenClips } = clipsBesideVoice(newestClips, voice?.files ?? []);
     const version: VersionRef = { projectId, versionNumber: number, versionId: id };
-    return { status: 'opened', project: { name: projectName, version, headVersion, hasOriginal, deckText, planText, files, voice, paidClips } };
+    return { status: 'opened', project: { name: projectName, version, headVersion, hasOriginal, deckText, planText, files, voice, paidClips, hiddenClips } };
   });
+}
+
+function clipsBesideVoice(newestClips: OpenedFile[], voiceFiles: OpenedFile[]): Pick<OpenedProject, 'paidClips' | 'hiddenClips'> {
+  const paidClips = filesBeside(newestClips, voiceFiles.map((file) => file.path));
+  const openedContents = new Set([...voiceFiles, ...paidClips].map(({ object }) => object.sha256));
+  const hidden = newestClips.filter(({ object }) => !openedContents.has(object.sha256));
+  return { paidClips, hiddenClips: hidden.map((clip) => clip.path) };
 }
 
 async function readDeckFiles(sql: SqlRunner, principal: Principal, projectId: string, deckSha256: string): Promise<OpenedFile[]> {

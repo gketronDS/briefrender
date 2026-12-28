@@ -59,7 +59,7 @@ test('opens exactly what was saved', async () => {
   const version = await create({ prepared });
   const project = await open(version.projectId);
   const { files, ...rest } = project;
-  assert.deepEqual(rest, { name: 'Review', version, headVersion: 1, hasOriginal: false, deckText: prepared.deckText, planText: prepared.planText, voice: null, paidClips: [] });
+  assert.deepEqual(rest, { name: 'Review', version, headVersion: 1, hasOriginal: false, deckText: prepared.deckText, planText: prepared.planText, voice: null, paidClips: [], hiddenClips: [] });
   assert.deepEqual(files.map((file) => [file.path, file.object.sizeBytes, file.object.mediaType]), [['assets/a.png', sample.picture.sizeBytes, 'image/png']]);
   assert.deepEqual(await storedBytes(project), { 'assets/a.png': await readFile(sample.picture.sourcePath, 'utf8') });
 });

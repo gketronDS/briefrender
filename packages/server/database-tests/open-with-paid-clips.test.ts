@@ -59,7 +59,8 @@ async function open() {
 }
 
 test('a project without a voice opens with its paid clips, the newest of each path', async () => {
-  assert.deepEqual((await open()).paidClips, []);
+  const { paidClips, hiddenClips } = await open();
+  assert.deepEqual([paidClips, hiddenClips], [[], []]);
   const other = await sound('paid-voice-s2-0b.mp3', 'other');
   await keep([await sound(PATH, 'paid'), other]);
   const edited = await sound(PATH, 'edited');
@@ -74,10 +75,12 @@ test('where the voice of the version names the same file, the file of the voice 
   const other = await sound('voice/elevenlabs/s2-0b.mp3', 'other');
   await keep([paid, other]);
   await record([paid]);
+  assert.deepEqual((await open()).hiddenClips, []);
   await keep([await sound(PATH, 'edited later')]);
   const project = await open();
   assert.deepEqual(summary(project.voice?.files ?? []), summaryOfLocal([paid]));
   assert.deepEqual(summary(project.paidClips), summaryOfLocal([other]));
+  assert.deepEqual(project.hiddenClips, [PATH]);
 });
 
 test('no paid clip stands in the way of a file of the voice, on any disk', async () => {
@@ -85,5 +88,7 @@ test('no paid clip stands in the way of a file of the voice, on any disk', async
   await keep([await sound('voice/elevenlabs/S1-0a.mp3', 'capital'), await sound('voice/elevenlabs/s2.mp3', 'a file'), other]);
   const elsewhere = await writeLocalFile(`${sample.folder}/other`, 'voice/elevenlabs/s2.mp3/own.mp3', 'in a folder', 'audio/mpeg');
   await record([await sound('voice/elevenlabs/s1-0a.mp3', 'small'), elsewhere]);
-  assert.deepEqual(summary((await open()).paidClips), summaryOfLocal([other]));
+  const project = await open();
+  assert.deepEqual(summary(project.paidClips), summaryOfLocal([other]));
+  assert.deepEqual(project.hiddenClips, ['voice/elevenlabs/S1-0a.mp3', 'voice/elevenlabs/s2.mp3']);
 });
