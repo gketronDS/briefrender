@@ -16,11 +16,13 @@ import { createFakeAnthropicFetch } from '../../orchestrator/gateway/testing/fak
 import type { FakeAnswer } from '../../orchestrator/gateway/testing/fake-anthropic.ts';
 import { MemoryTraceExporter } from '../../orchestrator/gateway/testing/memory-trace-exporter.ts';
 import { EXAMPLE_REQUEST, exampleMaterial, examplePassage, exampleReply, verdictsFor } from '../../orchestrator/story/testing/example-story.ts';
+import type { TraceStore } from '../../orchestrator/trace-store/trace-store.ts';
 import { recordInTurn } from '../../script-editor/voice-traces.ts';
 import { EXPERIMENT_ATTEMPT_FILE, TRACE_WRITTEN_FILE } from './experiment-files.ts';
 import { previewStory, proposeStory } from './story-folder.ts';
 import type { StoryEnvironment } from './story-folder.ts';
 import type { ProposeStoryResult } from './story-results.ts';
+import { startStoryRecording } from './story-tracing.ts';
 import { TRACE_SESSION_FILE } from './trace-session.ts';
 
 const TRACED = { LANGFUSE_PUBLIC_KEY: 'public-not-real', LANGFUSE_SECRET_KEY: 'secret-not-real' };
@@ -206,14 +208,19 @@ test('a stopped run marks the request under way as unfinished and names its trac
   const folder = await sourceFolder(t, REAL);
   const controller = new AbortController();
   const traceExporter = new MemoryTraceExporter();
-  // The answer never comes, as when Ctrl-C arrives while the model still writes.
-  const fetch: typeof globalThis.fetch = () => {
+  // The answer is still to come, as when Ctrl-C arrives while the model writes.
+  let answerAtLast = () => {};
+  const { fetch: answerNow } = createFakeAnthropicFetch(goodAnswer);
+  const fetch: typeof globalThis.fetch = async (...given) => {
     controller.abort();
-    return new Promise(() => {});
+    await new Promise<void>((resolve) => (answerAtLast = resolve));
+    return answerNow(...given);
   };
   const digest = await digestOf(folder);
   const environment = { env: { HOME: folder, ...TRACED, ...PAID }, fetch, traceExporter, signal: controller.signal };
   const result = await proposeStory(folder, EXAMPLE_REQUEST, { kind: 'paid', digest }, environment);
+  // Otherwise the request's own time limit would keep this test file running.
+  answerAtLast();
   assert.equal(result.status === 'refused' ? result.code : '', 'stopped');
   assert.doesNotMatch(messageOf(result), /trace/);
   const spans = traceExporter.getFinishedSpans();
@@ -349,18 +356,17 @@ test('the story and its cost are on disk, and the folder is free, before the tra
   assert.ok(!filesWhileSending.some((name) => name.endsWith('.lock')), filesWhileSending.join());
 });
 
-test('a trace that cannot be started or ended does not stop the story', async (t) => {
-  class ThrowingExporter extends MemoryTraceExporter {
-    override export(): void {
+test('a trace that cannot be started leaves the run unrecorded, says so, and stops nothing', async (t) => {
+  const store = {
+    get address(): string {
       throw new Error('Secretzorb');
-    }
-  }
-  const folder = await sourceFolder(t);
-  const { result } = await paid(folder, { fetch: createFakeAnthropicFetch(goodAnswer).fetch, traceExporter: new ThrowingExporter() });
-  assert.ok(result.status !== 'refused', JSON.stringify(result));
-  assert.ok(existsSync(join(folder, 'story.json')));
-  assert.match(result.notes.at(-1)!, /could not be sent/);
-  assert.doesNotMatch(result.notes.join(), /zorb/);
+    },
+  } as unknown as TraceStore;
+  const plan = { decision: { kind: 'save' as const, store, includeContent: false }, experimentAttempt: null };
+  const recording = await startStoryRecording(await sourceFolder(t), { kind: 'stand_in' }, plan);
+  assert.equal(recording.tracing, null);
+  assert.deepEqual(recording.notes, ['The trace of this run is not recorded, because of an error in this program. The run itself is not affected.']);
+  assert.equal(await recording.send(), null);
 });
 
 function sentJson(spans: ReadableSpan[]): string {

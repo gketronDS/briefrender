@@ -10,9 +10,10 @@ ignoreReaderGone(process.stderr);
 
 const INTERRUPT_SIGNALS: readonly InterruptSignal[] = ['SIGINT', 'SIGTERM', 'SIGHUP'];
 
-// Set when the plan or voice command heard an interruption during a paid run, the render command
+// Set when the plan, story or voice command heard an interruption during a paid run, the render command
 // during an export, or the script or app command while its page was open. Also when check, render or
-// voice heard one after its work, while its counts or its cost were recorded or sent.
+// voice heard one after its work, while its counts or its cost were recorded or sent, or story while
+// its trace was sent.
 let heardInterruption = false;
 
 // Listens for the three signals on the real process until the returned function is
@@ -90,6 +91,7 @@ async function flushUntilInterrupted(): Promise<string | null> {
 // also after an interruption, because their trace shows what was paid for. check and render only
 // add a few counts after their work is done, which is not worth holding anybody up. A signal during
 // the wait itself ends it for voice too: its files are written.
+// A story run has sent its trace itself by now, so for it nothing is left here.
 async function sendTraces(): Promise<string | null> {
   switch (command) {
     case 'check':
@@ -107,7 +109,9 @@ if (traceProblem !== null) {
   process.stderr.write(`${traceProblem}\n`);
 }
 
-if (heardInterruption || traceProblem !== null) {
+// The story command waits for its own trace and says in its output what was lost.
+const mayStillBeSending = traceProblem !== null || command === 'story';
+if (heardInterruption || mayStillBeSending) {
   // An interrupted run returns without waiting for the requests still in flight, and traces
   // that could not be sent may still be waiting for a slow server. Their open connections and
   // timeout timers would keep Node running until each reply arrived or timed out, so the
