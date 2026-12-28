@@ -8,7 +8,7 @@ npm run cli -- app [<videos folder>] [--port <n>]
 
 The videos folder is `briefrender-videos` in your home folder when you name none. That one need not exist yet: it is made with your first video. A folder that you name must exist. The command prints an address, by default `http://127.0.0.1:4181/`; open it in a browser on the same computer. The command never opens one. `--port 0` takes any free port. The `script` command uses 4180, so both can run.
 
-Press Ctrl-C in the terminal to end the app. Work that has begun in any video is finished first, and a paid voice run sends nothing more.
+Press Ctrl-C in the terminal to end the app. Work that has begun in any video is finished first, and a paid voice run sends nothing more. A recording that a page is still sending is not waited for; it stays on the page.
 
 ## What is a video
 
@@ -63,7 +63,7 @@ Only a story that a model writes. It needs `ANTHROPIC_API_KEY` in the environmen
 
 ## Working on a video
 
-"Open video" shows the script editor. Everything in [its description](script-editor.md) holds here too. "All projects", or "‹" in a narrow window, goes back; the browser asks first when there is text that is not saved.
+"Open video" shows the script editor. Everything in [its description](script-editor.md) holds here too. That includes [recording your voice](script-editor.md#record-your-voice): a take belongs to the video whose page is open. "All projects", or "‹" in a narrow window, goes back; the browser asks first when there is text that is not saved.
 
 Each video does one piece of work at a time, but two videos can work at once. A voice run goes on when you leave the page or close the tab. Open the video again to see how it ended.
 
