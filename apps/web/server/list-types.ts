@@ -3,11 +3,4 @@
 import type { Refusal } from '../../script-editor/script-types.ts';
 import type { ProjectSummary } from './project-store.ts';
 
-// What the page shows a person who has no video yet.
-export interface FirstVideoAdvice {
-  sentence: string;
-  // For the terminal, in this order.
-  commands: string[];
-}
-
-export type ProjectListReply = { ok: true; projects: ProjectSummary[]; firstVideo: FirstVideoAdvice } | Refusal;
+export type ProjectListReply = { ok: true; projects: ProjectSummary[] } | Refusal;

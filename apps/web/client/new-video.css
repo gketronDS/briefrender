@@ -1,0 +1,48 @@
+/* The page "New video". Colours, header and side panel are in app.css. */
+main > section { display: grid; gap: 20px; }
+h1:focus-visible { outline: none; }
+.card h2 { font-size: 22px; font-weight: 600; }
+.source-name, .steps li { font-size: 16px; }
+
+.actions { display: flex; flex-wrap: wrap; gap: 12px; }
+.actions .button, .result .button { min-width: 176px; padding: 0 16px; }
+button.button { font-family: inherit; font-size: inherit; cursor: pointer; }
+.actions .primary, .result .primary { min-width: 200px; }
+button:disabled { opacity: 0.5; cursor: default; }
+
+.is-drop-target { background: var(--side); outline: 2px dashed var(--text); outline-offset: -8px; }
+.problem { padding: 12px; border-radius: 6px; background: #fbe3b0; color: #6f3a00; }
+
+.field { display: grid; gap: 6px; }
+label { color: var(--quiet); font-size: 13px; }
+input[type='text'], textarea {
+  width: 100%;
+  min-height: 44px;
+  padding: 11px 12px;
+  /* Darker than the other lines: a text box must be seen as one. */
+  border: 1px solid #857660;
+  border-radius: 6px;
+  background: var(--page);
+  color: var(--text);
+  font: inherit;
+  resize: vertical;
+}
+
+.steps { display: grid; gap: 16px; margin: 0; padding: 0; list-style: none; }
+.steps li { display: grid; grid-template-columns: 28px minmax(0, 1fr); row-gap: 6px; }
+.steps li > :not(.mark) { grid-column: 2; }
+.steps .quiet { font-size: 13px; }
+.steps .is-waiting { color: var(--quiet); }
+.mark { font-weight: 600; }
+.result { display: grid; gap: 16px; justify-items: start; }
+.result:empty { display: none; }
+
+.side-source { display: grid; gap: 8px; }
+.side-title { font-size: 16px; font-weight: 600; }
+
+@media (max-width: 720px) {
+  .side-source { display: none; }
+  .actions .button, .result .button { width: auto; }
+  .actions .button { flex: 1 1 100%; }
+  .result { justify-items: stretch; }
+}

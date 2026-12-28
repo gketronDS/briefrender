@@ -17,7 +17,7 @@ import { pdfBytes } from '../../media-executor/src/testing/pdf.ts';
 import { fixtureDeckPath, readFixtureDeck, readReferenceDeckJson } from '../../media-executor/src/testing/fixture-decks.ts';
 
 const MAIN_TS_PATH = fileURLToPath(new URL('./main.ts', import.meta.url));
-const USAGE_LINE = 'Usage: npm run cli -- decompose <deck.pptx | file.pdf | notebook.ipynb> --out <folder> [--skip-slide-images]';
+const USAGE_LINE = 'Usage: npm run cli -- decompose <deck.pptx | file.pdf | notebook.ipynb> --out <folder> [--skip-slide-images] [--isolated]';
 
 interface CliRun {
   exitCode: number;
@@ -424,7 +424,7 @@ test('usage errors exit 2 and print the usage line', async () => {
     assert.ok(unknownCommand.stderr.startsWith(USAGE_LINE), unknownCommand.stderr);
     // The usage text shows every command, in the order a user meets them.
     const commandNames = [...unknownCommand.stderr.matchAll(/npm run cli -- (\w+)/g)].map(([, name]) => name);
-    assert.deepEqual(commandNames, ['decompose', 'collect', 'draft', 'brief', 'facts', 'plan', 'edit', 'inspect', 'check', 'voice', 'script', 'app', 'render', 'tracking']);
+    assert.deepEqual(commandNames, ['decompose', 'collect', 'draft', 'brief', 'facts', 'plan', 'edit', 'update', 'inspect', 'check', 'voice', 'script', 'app', 'render', 'tracking']);
     assert.equal(unknownCommand.stderr.match(/Usage: /g)?.length, 1, unknownCommand.stderr);
 
     // An empty or blank --out (an unset shell variable, say) is bad usage too.
@@ -563,5 +563,17 @@ test('a document with more parts than a video can have scenes says so', async ()
     const run = await runCommand(['decompose', notebookPath, '--out', join(tempDir, 'out')]);
     assert.equal(run.exitCode, 0, run.stderr);
     assert.match(run.stdout, /\nTake care: a video can have at most 60 scenes, and this has 61 parts\. Use a shorter file if render refuses it\.\n$/);
+  });
+});
+
+test('decompose --isolated without Docker stops, and does not open the deck directly instead', async () => {
+  await withTempDir(async (tempDir) => {
+    const outputDir = join(tempDir, 'out');
+    // PATH holds one empty folder, so no Docker is found.
+    const args = ['decompose', fixtureDeckPath('basic-shapes'), '--out', outputDir, '--skip-slide-images', '--isolated'];
+    const run = await runCommand(args, { PATH: tempDir });
+    assert.equal(run.exitCode, 1);
+    assert.match(run.stderr, /^Cannot read deck: Docker was not found/);
+    assert.equal(existsSync(outputDir), false);
   });
 });
