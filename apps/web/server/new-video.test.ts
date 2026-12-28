@@ -9,6 +9,7 @@ import { after, test } from 'node:test';
 import type { TestContext } from 'node:test';
 import { runCli } from '../../cli/src/cli.ts';
 import { fixtureDeckPath } from '../../media-executor/src/testing/fixture-decks.ts';
+import { GitHubError } from '../../orchestrator/sources/github/github-errors.ts';
 import type { ScriptServer } from '../../script-editor/server.ts';
 import { NO_NETWORK } from '../../script-editor/testing/editor-client.ts';
 import { createFolderProjects } from './folder-projects.ts';
@@ -21,7 +22,7 @@ const scratch = await mkdtemp(join(tmpdir(), 'briefrender-new-video-'));
 after(() => rm(scratch, { recursive: true, force: true }));
 const sample = await loadSampleBrief();
 const quiet = { stdout: { write: () => true }, stderr: { write: () => true } };
-const WORDS = { title: 'Mine', fileName: 'a.json' as string | null, link: null as string | null };
+const WORDS = { title: 'Mine', fileName: 'a.json' as string | null, link: null as string | null, wholeFolder: false };
 
 interface TestApp {
   root: string;
@@ -184,6 +185,7 @@ test('a folder of notebooks asks which, keeps nothing, and is forgotten with the
   await app.send({ ...WORDS, fileName: null, link: 'https://github.com/a/b/tree/main/notes' }, null);
   const choice = await app.ended();
   assert.ok(choice.state === 'choose');
+  assert.equal(choice.link, 'https://github.com/a/b/tree/main/notes');
   assert.deepEqual(choice.notebooks.map(({ name }) => name), ['one.ipynb', 'two.ipynb']);
   assert.deepEqual(await readdir(app.root), []);
   const forget = (headers: Record<string, string>) => fetch(new URL('/api/new-video/forget-choice', app.server.address), { method: 'POST', headers: { ...app.headers, 'content-type': 'application/json', ...headers }, body: '{}' });
@@ -193,6 +195,20 @@ test('a folder of notebooks asks which, keeps nothing, and is forgotten with the
   assert.deepEqual(await app.view(), { state: 'none' });
   await app.send(WORDS);
   assert.equal((await app.ended()).state, 'ready');
+});
+
+test('the whole folder can be used instead of one notebook', async (t) => {
+  const asked: string[] = [];
+  const readRepository: LinkTools['readRepository'] = async ({ path }) => {
+    asked.push(String(path));
+    throw new GitHubError('nothing_explains', 'x');
+  };
+  const app = await openApp(t, undefined, { fetch: NO_NETWORK, readRepository });
+  await app.send({ ...WORDS, fileName: null, link: 'https://github.com/a/b/tree/main/notes', wholeFolder: true }, null);
+  const ended = await app.ended();
+  assert.ok(ended.state === 'failed');
+  assert.match(ended.messages.join(), /Nothing in that repository says what it is/);
+  assert.deepEqual(asked, ['notes']);
 });
 
 test('Ctrl-C stops a link that is being opened', async (t) => {

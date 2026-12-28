@@ -7,7 +7,6 @@ import { followMaking, isMakingShown } from './making-section.ts';
 import { askAboutLink, forgetChoice, readNewVideo, sendNewVideo } from './new-video-calls.ts';
 import { suggestTitle } from './new-video-words.ts';
 import { sections, showProblem, showSection, showSide, showStart, startProblem } from './page-sections.ts';
-import type { NotebookLink } from '../server/new-video-types.ts';
 import { allKindsWithSizes, fileProblem, kindByName, SOURCE_KINDS } from './source-kinds.ts';
 
 const dropPlace = findElement('drop-place', HTMLElement);
@@ -23,6 +22,8 @@ interface ChosenSource {
   sourceName: string;
   file: File | null;
   link: string | null;
+  // Only for a link to a folder with notebooks.
+  wholeFolder: boolean;
 }
 let chosen: ChosenSource | null = null;
 // So that another source brings its own name, but a name the person typed stays.
@@ -76,10 +77,10 @@ async function useFile(file: File): Promise<void> {
   const isBrief = kindByName(file.name)?.id === 'brief';
   // One that cannot be read now is told when it is sent.
   const briefText = isBrief ? await file.text().catch(() => null) : null;
-  useSource({ sourceName: file.name, file, link: null }, suggestTitle(file.name, briefText));
+  useSource({ sourceName: file.name, file, link: null, wholeFolder: false }, suggestTitle(file.name, briefText));
 }
 
-async function useLink(link: string): Promise<void> {
+async function useLink(link: string, wholeFolder: boolean): Promise<void> {
   if (useLinkButton.disabled) {
     return;
   }
@@ -93,14 +94,10 @@ async function useLink(link: string): Promise<void> {
     return;
   }
   if (reply.ok) {
-    useSource({ sourceName: reply.sourceName, file: null, link }, reply.title);
+    useSource({ sourceName: reply.sourceName, file: null, link, wholeFolder }, reply.title);
   } else {
     showStart(reply.messages.join(' '));
   }
-}
-
-function useNotebook({ link }: NotebookLink): void {
-  void useLink(link);
 }
 
 async function useSample(): Promise<void> {
@@ -110,7 +107,7 @@ async function useSample(): Promise<void> {
     return;
   }
   if (reply.ok) {
-    useSource({ sourceName: reply.sample.sourceName, file: null, link: null }, reply.sample.title.slice(0, MAX_TITLE_LENGTH));
+    useSource({ sourceName: reply.sample.sourceName, file: null, link: null, wholeFolder: false }, reply.sample.title.slice(0, MAX_TITLE_LENGTH));
   } else {
     showProblem(startProblem, reply.messages.join(' '));
   }
@@ -139,7 +136,7 @@ async function sendChoices(source: ChosenSource): Promise<string | null> {
   if (source.file !== null && bytes === null) {
     return 'The file cannot be read any more. Was it moved or changed? Choose it again with “Change source”.';
   }
-  const words = { title: titleInput.value, fileName: source.file?.name ?? null, link: source.link };
+  const words = { title: titleInput.value, fileName: source.file?.name ?? null, link: source.link, wholeFolder: source.wholeFolder };
   const reply = await sendNewVideo(words, bytes);
   return reply.ok ? null : reply.messages.join(' ');
 }
@@ -163,7 +160,7 @@ async function makeChosenVideo(): Promise<void> {
     return;
   }
   history.replaceState('making', '');
-  await followMaking({ toSource: changeSource, toChoices: backToChoices, toNotebook: useNotebook });
+  await followMaking({ toSource: changeSource, toChoices: backToChoices, toLink: useLink });
 }
 
 // ── The page ─────────────────────────────────────────────────────────────────
@@ -203,7 +200,7 @@ function setUpControls(): void {
 
   findElement('link-form', HTMLFormElement).addEventListener('submit', (event) => {
     event.preventDefault();
-    void useLink(linkInput.value);
+    void useLink(linkInput.value, false);
   });
   findElement('choose-other', HTMLButtonElement).addEventListener('click', chooseOther);
   findElement('choose-file', HTMLButtonElement).addEventListener('click', () => fileInput.click());
@@ -248,7 +245,7 @@ async function openPage(): Promise<void> {
   if (!reply.ok) {
     showStart(reply.messages.join(' '));
   } else if (reply.making.state === 'running' || reply.making.state === 'choose') {
-    await followMaking({ toSource: changeSource, toChoices: null, toNotebook: useNotebook });
+    await followMaking({ toSource: changeSource, toChoices: null, toLink: useLink });
   } else if (reply.making.state === 'failed') {
     // Perhaps it failed while no tab was open.
     showStart(`The last video, “${reply.making.title}”, was not made. ${reply.making.messages.join(' ')}`);

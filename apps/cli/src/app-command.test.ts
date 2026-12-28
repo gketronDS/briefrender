@@ -98,7 +98,7 @@ test('a link is asked for with the network, and without any key', async (t) => {
   const { origin } = new URL(await isListening);
 
   const token = /name="script-token" content="([0-9a-f]{64})"/.exec(await (await fetch(`${origin}/new`)).text())?.[1] ?? '';
-  const words = { title: 'Notes', fileName: null, link: 'https://github.com/a/b/tree/main/notes' };
+  const words = { title: 'Notes', fileName: null, link: 'https://github.com/a/b/tree/main/notes', wholeFolder: false };
   const headers = { origin, 'x-script-token': token, 'content-type': 'application/octet-stream', 'x-new-video': encodeURIComponent(JSON.stringify(words)) };
   assert.equal((await fetch(`${origin}/api/new-video`, { method: 'POST', headers })).status, 202);
   while (!(await (await fetch(`${origin}/api/new-video`)).text()).includes('one.ipynb')) {

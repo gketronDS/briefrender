@@ -104,7 +104,7 @@ test('a page becomes source.json, and a folder of notebooks a list with nothing 
   const github = (async () => Response.json([{ name: 'one.ipynb', type: 'file' }])) as unknown as typeof fetch;
   const folder = await prepare(given({ link: 'https://github.com/a/b/tree/main/notes' }), { links: { fetch: github } });
   const link = 'https://github.com/a/b/blob/main/notes/one.ipynb';
-  assert.deepEqual(await readSource(folder.tools, folder.source, folder.folder), { state: 'choose', notebooks: [{ name: 'one.ipynb', link }], mayBeMore: false });
+  assert.deepEqual(await readSource(folder.tools, folder.source, folder.folder), { state: 'choose', link: 'https://github.com/a/b/tree/main/notes', notebooks: [{ name: 'one.ipynb', link }], mayBeMore: false });
   assert.deepEqual(await readdir(folder.folder), []);
 });
 

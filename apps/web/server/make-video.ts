@@ -23,7 +23,7 @@ export type RunCommand = (argv: string[], io: CliIo) => Promise<number>;
 export type LinkTools = Pick<TakeInOptions, 'fetch' | 'safeFetch' | 'readRepository'>;
 
 // `sourceName` is for people: the name of the file, or what the link leads to.
-export type VideoSource = { sourceName: string } & ({ kind: 'brief'; fileName: string; bytes: Uint8Array } | { kind: 'source'; input: IntakeInput });
+export type VideoSource = { sourceName: string } & ({ kind: 'brief'; fileName: string; bytes: Uint8Array } | { kind: 'source'; input: IntakeInput; wholeFolder?: boolean });
 
 export interface MakingProgress {
   onStep: (step: MakingStep) => void;
@@ -78,12 +78,12 @@ export async function readSource(tools: ReadingTools, source: VideoSource, folde
     return null;
   }
   const { links, ending } = tools;
-  const taken = await takeIn(source.input, { ...links, outputDir: folder, signal: ending, onProgress: tools.onDoing });
-  if (taken.status === 'choose') {
-    return { state: 'choose', notebooks: taken.notebooks, mayBeMore: taken.mayBeMore };
+  const taken = await takeIn(source.input, { ...links, outputDir: folder, signal: ending, wholeFolder: source.wholeFolder, onProgress: tools.onDoing });
+  if (taken.status === 'choose' && 'link' in source.input) {
+    return { state: 'choose', link: source.input.link, notebooks: taken.notebooks, mayBeMore: taken.mayBeMore };
   }
-  if (taken.status === 'refused') {
-    throw new MakingProblem([taken.message]);
+  if (taken.status !== 'ready') {
+    throw new MakingProblem([taken.status === 'refused' ? taken.message : 'A file cannot hold several sources.']);
   }
   // Ctrl-C in a terminal also ends LibreOffice. That is no reason to keep slides without pictures.
   if (ending.aborted && (taken.kind === 'deck' || taken.kind === 'pdf') && (await lacksPictures(folder))) {

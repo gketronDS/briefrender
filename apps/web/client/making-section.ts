@@ -3,7 +3,7 @@
 import { findElement, makeElement } from '../../script-editor/page/make-element.ts';
 import { makeButton, makeLink, showSteps } from './making-list.ts';
 import { readNewVideo } from './new-video-calls.ts';
-import type { NotebookChoice, NotebookLink } from '../server/new-video-types.ts';
+import type { NotebookChoice } from '../server/new-video-types.ts';
 import type { ShownMaking } from './new-video-words.ts';
 import { sections, showSection, showSide, showStart } from './page-sections.ts';
 
@@ -19,7 +19,8 @@ export interface WaysBack {
   toSource: () => void;
   // Null when the page no longer has the file, as after a reload.
   toChoices: (() => void) | null;
-  toNotebook: (notebook: NotebookLink) => void;
+  // `wholeFolder` when the link is the one of the folder itself.
+  toLink: (link: string, wholeFolder: boolean) => void;
 }
 
 type ReadyMaking = Extract<ShownMaking, { state: 'ready' }>;
@@ -53,13 +54,14 @@ function showFailed(ways: WaysBack): void {
   makingResult.replaceChildren(...back, makeButton('Change source', ways.toSource));
 }
 
-function showNotebooks({ notebooks, mayBeMore }: NotebookChoice, ways: WaysBack): void {
+function showNotebooks({ link, notebooks, mayBeMore }: NotebookChoice, ways: WaysBack): void {
   const buttons = notebooks.map((notebook) => {
     const item = makeElement('li', '');
-    item.append(makeButton(notebook.name, () => ways.toNotebook(notebook)));
+    item.append(makeButton(notebook.name, () => ways.toLink(notebook.link, false)));
     return item;
   });
   findElement('notebooks', HTMLElement).replaceChildren(...buttons);
+  findElement('whole-folder', HTMLElement).replaceChildren(makeButton('Use the whole folder', () => ways.toLink(link, true)));
   findElement('more-notebooks', HTMLElement).hidden = !mayBeMore;
   showSection('choose');
 }

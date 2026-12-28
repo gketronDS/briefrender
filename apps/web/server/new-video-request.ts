@@ -25,6 +25,7 @@ const NewVideoWordsSchema = z
     fileName: z.string().min(1).max(1_000).nullable(),
     // recogniseLink says what is wrong with one that is no link.
     link: z.string().min(1).max(3_000).nullable(),
+    wholeFolder: z.boolean(),
   })
   .refine(({ fileName, link }) => fileName === null || link === null);
 const LinkSchema = z.strictObject({ link: z.string() });

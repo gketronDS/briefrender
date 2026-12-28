@@ -14,6 +14,8 @@ export interface NewVideoWords {
   title: string;
   fileName: string | null;
   link: string | null;
+  // For a link to a folder: read all of it, and do not ask for one of its notebooks.
+  wholeFolder: boolean;
 }
 
 // What a link leads to, for people, and a name for the video.
@@ -61,9 +63,11 @@ export type MakingView =
   | (MakingWords & { state: 'failed'; step: MakingStep; messages: string[] })
   | (MakingWords & ReadyVideo & { state: 'ready' });
 
-// The link led to a folder of notebooks. Nothing was made; the person picks one.
+// The link led to a folder with notebooks. Nothing was made; the person picks one, or the whole folder.
 export interface NotebookChoice {
   state: 'choose';
+  // Of the folder, which can also be read as a whole.
+  link: string;
   notebooks: NotebookLink[];
   // GitHub lists no more of the folder than these.
   mayBeMore: boolean;

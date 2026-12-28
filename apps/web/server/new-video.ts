@@ -75,10 +75,10 @@ export function createNewVideos({ store, principal, runCommand, links, sample, t
     choice = found;
   }
 
-  async function sourceOf(request: IncomingMessage, { link, fileName }: NewVideoWords): Promise<VideoSource | RequestProblem> {
+  async function sourceOf(request: IncomingMessage, { link, fileName, wholeFolder }: NewVideoWords): Promise<VideoSource | RequestProblem> {
     if (link !== null) {
       const described = describeLink(link);
-      return 'problem' in described ? { status: 422, message: described.problem } : { kind: 'source', sourceName: described.sourceName, input: { link } };
+      return 'problem' in described ? { status: 422, message: described.problem } : { kind: 'source', sourceName: described.sourceName, input: { link }, wholeFolder };
     }
     return fileName === null ? { kind: 'brief', sourceName: SAMPLE_NAME, fileName: sample.fileName, bytes: sample.bytes } : readSourceFile(request, fileName);
   }
