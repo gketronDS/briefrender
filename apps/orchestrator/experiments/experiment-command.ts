@@ -28,6 +28,8 @@ export interface ExperimentEnvironment {
   readCode(experimentFolder: string): Promise<CodeVersion>;
   // Why the commands would refuse a paid run here, such as a missing key. Null when they would not.
   paidRunRefusal(): Promise<string | null>;
+  // Whether the commands will send traces to Langfuse.
+  isTraced(): Promise<boolean>;
   runCommand: CommandRunner;
   isStopped: () => boolean;
   conversation: Conversation;
@@ -86,11 +88,14 @@ function readRunFlags(flags: string[]): HowToRun | null {
   return mode === '--confirm-cost' && digest !== undefined && others.length === 0 ? { digest, variant } : null;
 }
 
-async function showPrice(folder: string, variant: RunRecord['variant'], { readCode, conversation }: ExperimentEnvironment): Promise<number> {
+async function showPrice(folder: string, variant: RunRecord['variant'], { readCode, isTraced, conversation }: ExperimentEnvironment): Promise<number> {
   const experiment = await readExperiment(folder);
   const code = await readCode(folder);
   const price = await priceExperiment(experiment, folder, code.commit, variant);
   priceLines(experiment, price, folder, variant).forEach(conversation.say);
+  if (!(await isTraced())) {
+    conversation.say('Langfuse is not set up here, or tracking is off, so this run would not be seen there. That cannot be added later. The record is written either way.');
+  }
   if (code.changes !== null) {
     conversation.say('This version has changes that are not committed. A paid run is refused until they are committed or gone.');
   }

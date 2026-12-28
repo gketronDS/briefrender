@@ -69,6 +69,7 @@ async function bench(t: TestContext, runCommand: CommandRunner, answers: string[
   const environment: ExperimentEnvironment = {
     readCode: async () => ({ commit: 'a'.repeat(40), branch: 'main', changes: null }),
     paidRunRefusal: async () => null,
+    isTraced: async () => true,
     runCommand: (args, options) => {
       started.push(args);
       return runCommand(args, options);
@@ -136,6 +137,12 @@ test('the price names the expected and the highest cost of all attempts and star
   assert.match(text, /1 of 1 cases are drafts, so this is a trial and no benchmark/);
   assert.deepEqual(started, []);
   assert.deepEqual((await readdir(folder)).toSorted(), ['charts-input', 'experiment.json']);
+});
+
+test('the price says when Langfuse would not see the run', async (t) => {
+  const { folder, lines, environment } = await bench(t, sendsNothing);
+  assert.equal(await experimentCommand(['price', folder], { ...environment, isTraced: async () => false }), 0);
+  assert.match(lines.at(-1) ?? '', /would not be seen there/);
 });
 
 test('a rehearsal records every attempt, without a cost, and says that it is no benchmark', async (t) => {

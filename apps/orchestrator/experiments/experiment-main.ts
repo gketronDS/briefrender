@@ -127,6 +127,10 @@ async function refusalHere(): Promise<string | null> {
   return tracing.kind === 'refused' ? tracing.refusal.message : paidRunRefusal(process.env);
 }
 
+async function isTraced(): Promise<boolean> {
+  return readTracingSettings(process.env, await readTrackingChoice(process.env)).kind === 'on';
+}
+
 // A closed terminal, or `run … | head -1`, must not end a run before its record is written.
 ignoreWriteErrors(process.stdout);
 ignoreWriteErrors(process.stderr);
@@ -144,5 +148,5 @@ if (argv[0] === 'run' || argv[0] === 'review') {
   }
 }
 
-process.exitCode = await experimentCommand(argv, { readCode, paidRunRefusal: refusalHere, runCommand, isStopped: () => isStopped, conversation });
+process.exitCode = await experimentCommand(argv, { readCode, paidRunRefusal: refusalHere, isTraced, runCommand, isStopped: () => isStopped, conversation });
 answers.close();

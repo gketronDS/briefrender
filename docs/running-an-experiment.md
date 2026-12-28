@@ -81,7 +81,8 @@ examined in the same way.
 
 ## In Langfuse
 
-Both commands send their traces to Langfuse as always, when tracking is on. Each attempt's folder also holds
+Both commands send their traces to Langfuse as always, when tracking is on. `price` warns when it is
+not, because traces cannot be added later. Each attempt's folder also holds
 `trace-session.json`, with which `plan` puts its traces of one experiment into one session, and
 `experiment-attempt.json`. The tracing code does not read that second file yet: with it, it can label
 each trace, and tell the record which trace belongs to which attempt.
