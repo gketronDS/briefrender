@@ -24,8 +24,8 @@ interface UploadLimits {
 const UPLOAD_LIMITS: UploadLimits = { pauseMs: 20_000, totalMs: 120_000 };
 
 export const JSON_TYPES: readonly string[] = ['application/json'];
-// What browsers record.
-export const RECORDING_TYPES: readonly string[] = ['audio/webm', 'audio/mp4', 'audio/ogg'];
+// What browsers record, without and with a camera.
+export const RECORDING_TYPES: readonly string[] = ['audio/webm', 'audio/mp4', 'audio/ogg', 'video/webm', 'video/mp4'];
 
 export interface GuardProblem {
   status: 400 | 403 | 413 | 415;
@@ -58,7 +58,7 @@ export function findChangeProblem(request: IncomingMessage, host: string, token:
   if (allowedTypes.includes(mediaTypeOf(request))) {
     return null;
   }
-  const message = allowedTypes === JSON_TYPES ? 'The request must be JSON.' : 'A recording must be webm, mp4 or ogg audio.';
+  const message = allowedTypes === JSON_TYPES ? 'The request must be JSON.' : 'A recording must be webm, mp4 or ogg audio, or webm or mp4 video.';
   return { status: 415, message };
 }
 

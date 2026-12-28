@@ -3,7 +3,7 @@
 // text is on the same pixel in the video and in the browser. It runs in the browser too, so it
 // must import nothing but types at run time.
 import type { Rect, SlideDrawing } from '../../contracts/src/render-manifest.ts';
-import type { CaptionView, WatermarkView } from './frame-at.ts';
+import type { CaptionView, PresenterView, WatermarkView } from './frame-at.ts';
 
 export interface PixelSize {
   width: number;
@@ -38,6 +38,33 @@ function touchingBox(rect: Rect, size: PixelSize): PixelBox {
 // Where a slide's picture is scaled to on the canvas.
 export function pictureFit(pictureRect: Rect, size: PixelSize): PixelBox {
   return roundedBox(pictureRect, size);
+}
+
+// To the nearest even number. The video stores one colour value for 2 x 2 pixels, so FFmpeg can
+// cut and place a video picture only at even places; an odd one would move by a pixel there.
+function nearestEven(value: number): number {
+  return 2 * Math.round(value / 2);
+}
+
+function evenBox(rect: Rect, size: PixelSize): PixelBox {
+  return {
+    x: nearestEven(rect.x * size.width),
+    y: nearestEven(rect.y * size.height),
+    width: Math.max(nearestEven(rect.w * size.width), 2),
+    height: Math.max(nearestEven(rect.h * size.height), 2),
+  };
+}
+
+export interface PresenterPixels {
+  // The part of the camera picture to take, in its own pixels.
+  source: PixelBox;
+  // Where it is scaled to on the frame.
+  target: PixelBox;
+}
+
+export function presenterPixels(view: PresenterView, size: PixelSize): PresenterPixels {
+  const cameraSize = { width: view.widthPx, height: view.heightPx };
+  return { source: evenBox(view.crop, cameraSize), target: evenBox(view.rect, size) };
 }
 
 export interface DrawingPixels {
