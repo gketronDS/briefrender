@@ -44,7 +44,7 @@ export interface CollectEnvironment {
 // The first of the two variables that is set. A token with a character that cannot stand in a
 // header is refused here, because fetch would name the whole header, token included, in its
 // error.
-function readToken(env: CollectEnvironment['env']): string | null {
+export function readToken(env: CollectEnvironment['env']): string | null {
   for (const variableName of ['GITHUB_TOKEN', 'GH_TOKEN']) {
     const token = env[variableName];
     if (token === undefined || token === '') {

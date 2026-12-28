@@ -17,6 +17,8 @@ const CLIENT_FONTS = ['source-serif-4-latin-400-normal.woff2', 'source-serif-4-l
 // that is this address: `..` stops at the root. The others it imports as '../server/...'.
 const SHARED_SCRIPT = 'script-editor/page/make-element.ts';
 const SERVER_SCRIPTS = ['server/new-video-types.ts', 'server/story-types.ts'];
+// source-kinds.ts imports it. It imports nothing itself.
+const CONTRACT_SCRIPT = 'packages/contracts/src/intake-files.ts';
 const APPS_FOLDER = fileURLToPath(new URL('../../', import.meta.url));
 
 function loadHtml(name: string): Promise<PageFile> {
@@ -62,6 +64,7 @@ export async function loadListPageFiles(): Promise<ReadonlyMap<string, PageFile>
     files.set(`/app/${name}`, await loadScript(join(CLIENT_FOLDER, name)));
   }
   files.set(`/${SHARED_SCRIPT}`, await loadScript(join(APPS_FOLDER, SHARED_SCRIPT)));
+  files.set(`/${CONTRACT_SCRIPT}`, await loadScript(join(APPS_FOLDER, '..', CONTRACT_SCRIPT)));
   for (const path of SERVER_SCRIPTS) {
     files.set(`/${path}`, await loadScript(join(APPS_FOLDER, 'web', path)));
   }

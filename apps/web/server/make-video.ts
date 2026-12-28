@@ -1,37 +1,45 @@
-// The steps from a source to a video in a folder: `brief` or `decompose` reads the source, then
-// `plan --stand-in` writes the words. These are the commands a person could type, run in this
-// process. Nothing here can spend money: the only plan command it knows is the free one.
+// The steps from a source to a video in a folder: `brief` or takeIn reads the source, then
+// `plan --stand-in` writes the words. All of it is what a person could type as a command, run in
+// this process. Nothing here can spend money: the only plan command it knows is the free one.
 import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { CliIo } from '../../cli/src/cli.ts';
+import { readDeckFile } from '../../cli/src/edit-files.ts';
 import { fileSystemError } from '../../cli/src/plan-files.ts';
 import { withPlanLock } from '../../cli/src/plan-lock.ts';
+import { takeIn } from '../../cli/src/take-in.ts';
+import type { IntakeInput, TakeInOptions } from '../../cli/src/take-in.ts';
 import { createJobFileList } from '../../script-editor/job-file-list.ts';
 import { readScriptView } from '../../script-editor/script-view.ts';
-import type { SourceKind } from '../client/source-kinds.ts';
 import { folderNameFor } from './add-video-folder.ts';
-import type { MakingStep } from './new-video-types.ts';
+import type { MakingStep, NotebookChoice } from './new-video-types.ts';
 import { sentenceWithoutFolder } from './problem-sentence.ts';
 
 // Runs one command of the command line and gives its exit code. Whoever starts the app hands it in,
 // without any key: cli.ts imports the app, so the app cannot import it.
 export type RunCommand = (argv: string[], io: CliIo) => Promise<number>;
 
-export interface VideoSource {
-  kind: SourceKind;
-  fileName: string;
-  bytes: Uint8Array;
-}
+// Opens links, and never gets a key. The tests hand in readers that reach no network.
+export type LinkTools = Pick<TakeInOptions, 'fetch' | 'safeFetch' | 'readRepository'>;
+
+// `sourceName` is for people: the name of the file, or what the link leads to.
+export type VideoSource = { sourceName: string } & ({ kind: 'brief'; fileName: string; bytes: Uint8Array } | { kind: 'source'; input: IntakeInput; wholeFolder?: boolean });
 
 export interface MakingProgress {
   onStep: (step: MakingStep) => void;
   onNoPictures: (reason: string) => void;
+  // What the step does just now.
+  onDoing: (sentence: string) => void;
 }
 
 export interface MakingTools extends MakingProgress {
   runCommand: RunCommand;
-  // Whether the person has ended the app meanwhile.
-  isEnding: () => boolean;
+}
+
+export interface ReadingTools extends MakingTools {
+  links: LinkTools;
+  // Aborted when the person has ended the app meanwhile.
+  ending: AbortSignal;
 }
 
 // The video cannot be made. The messages are sentences for the page.
@@ -43,8 +51,6 @@ export class MakingProblem extends Error {
   }
 }
 
-const NO_PICTURES_REASON = /^Slide images: unavailable \((\w+)\)/m;
-const MISSING_PROGRAMS: Record<string, string> = { soffice_missing: 'LibreOffice', pdftoppm_missing: 'pdftoppm (part of Poppler)' };
 // Printed by `plan` when it has decided which scenes there are.
 const SCENES_ARRANGED = 'Done: outline\n';
 
@@ -62,41 +68,43 @@ async function run(tools: MakingTools, folder: string, argv: string[], onPrint?:
   return printed;
 }
 
-function whyNoPictures(printed: string): string | null {
-  const reason = NO_PICTURES_REASON.exec(printed)?.[1];
-  if (reason === undefined) {
+// Reads a source into a project's empty folder: whatever it is, afterwards the folder holds what the
+// story and the slides are made from. Only when a link leads to several notebooks it holds nothing,
+// and the answer is the list to pick one from.
+export async function readSource(tools: ReadingTools, source: VideoSource, folder: string): Promise<NotebookChoice | null> {
+  tools.onStep('source');
+  if (source.kind === 'brief') {
+    await readBriefFile(tools, source, folder);
     return null;
   }
-  const program = MISSING_PROGRAMS[reason];
-  const cause = program === undefined ? 'the slides could not be drawn' : `${program} was not found on this computer`;
-  const advice = program === undefined ? '' : ' Install it and make the video again.';
-  return `This video has no pictures of its slides, because ${cause}. Without them it cannot be played; its words can be read and changed.${advice}`;
-}
-
-// Reads a source into a project's empty folder: whatever it is, afterwards the folder holds what the
-// story and the slides are made from. The one place to add another kind of source.
-//
-// The file is written with its own name, which the deck keeps as its source, and taken away again.
-export async function readSource(tools: MakingTools, { kind, fileName, bytes }: VideoSource, folder: string): Promise<void> {
-  tools.onStep('source');
-  const sourceFolder = join(folder, 'source');
-  const nameAlone = folderNameFor(fileName.replace(/\.[^.]*$/, ''));
-  const path = join(sourceFolder, `${nameAlone}${kind.extension}`);
-  await mkdir(sourceFolder);
-  await writeFile(path, bytes);
-  const command = kind.id === 'brief' ? 'brief' : 'decompose';
-  const printed = await run(tools, folder, [command, path, '--out', folder]);
-  await rm(sourceFolder, { recursive: true });
-
-  const reason = whyNoPictures(printed);
-  if (reason === null) {
-    return;
+  const { links, ending } = tools;
+  const taken = await takeIn(source.input, { ...links, outputDir: folder, signal: ending, wholeFolder: source.wholeFolder, onProgress: tools.onDoing });
+  if (taken.status === 'choose' && 'link' in source.input) {
+    return { state: 'choose', link: source.input.link, notebooks: taken.notebooks, mayBeMore: taken.mayBeMore };
   }
-  // Ctrl-C in a terminal also ends LibreOffice. That is no reason to keep a video without slides.
-  if (tools.isEnding()) {
+  if (taken.status !== 'ready') {
+    throw new MakingProblem([taken.status === 'refused' ? taken.message : 'A file cannot hold several sources.']);
+  }
+  // Ctrl-C in a terminal also ends LibreOffice. That is no reason to keep slides without pictures.
+  if (ending.aborted && (taken.kind === 'deck' || taken.kind === 'pdf') && (await lacksPictures(folder))) {
     throw new MakingProblem(['The app was ended before the slides were drawn.']);
   }
-  tools.onNoPictures(reason);
+  return null;
+}
+
+async function lacksPictures(folder: string): Promise<boolean> {
+  const deck = await readDeckFile(folder);
+  return !deck.ok || deck.value.units.some((unit) => unit.background === null);
+}
+
+// The file is written with its own name, which the deck keeps as its source, and taken away again.
+async function readBriefFile(tools: MakingTools, { fileName, bytes }: { fileName: string; bytes: Uint8Array }, folder: string): Promise<void> {
+  const sourceFolder = join(folder, 'source');
+  const path = join(sourceFolder, `${folderNameFor(fileName.replace(/\.[^.]*$/, ''))}.json`);
+  await mkdir(sourceFolder);
+  await writeFile(path, bytes);
+  await run(tools, folder, ['brief', path, '--out', folder]);
+  await rm(sourceFolder, { recursive: true });
 }
 
 // The titles of the scenes, as the editor shows them. Read the way the editor does, so a video that

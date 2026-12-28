@@ -84,6 +84,10 @@ export function showQuestion(files: StoryFiles): void {
   form.hidden = files.sourceProblem !== null;
   findElement('back-to-story', HTMLElement).hidden = files.story === null;
   findElement('keep', HTMLElement).hidden = !files.canKeepSlides;
+  const { slideWord } = files;
+  showSentence('keep-heading', `Or keep my ${slideWord} as they are`);
+  showSentence('keep-text', `The video shows your ${slideWord} just as they look, and the narration repeats what stands on them. This is free and nothing is sent.`);
+  showSentence('keep-slides', `Keep my ${slideWord} as they are`);
   findElement('keep-warning', HTMLElement).hidden = files.slidesHavePictures;
 }
 
