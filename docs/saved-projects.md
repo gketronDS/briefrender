@@ -2,7 +2,7 @@
 
 A video project is a job folder: `deck.json`, `plan.json` and the pictures. If you lose the folder, you lose the work. The `project` commands save such a folder in a database on your own computer. You can delete the folder, open the project again, and get the same files back.
 
-Saving is optional. Every other command works on a folder alone and never needs the database.
+Saving is optional. Every other command works on a folder alone and never needs the database, except the `job` commands, which [write a plan in the background](background-jobs.md).
 
 Every save adds a numbered version. An earlier version is never changed.
 

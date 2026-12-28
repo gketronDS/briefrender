@@ -2,7 +2,43 @@
 
 Planning and making a video take minutes. A job does such work outside the web page and outside the program that serves it, so it goes on when the page is closed, the connection drops or a program is restarted. An AI request that a job has sent is never sent a second time unless a person agrees.
 
-This part is for programmers. Nothing in the app uses it yet: the pages and the command that runs a worker come next.
+So far you use jobs from the command line, for writing the plan of a [saved project](saved-projects.md). The app does not use them yet.
+
+## Try it for free
+
+You need a saved project; [Save a project](saved-projects.md) shows how to make one. Its id is in `npm run cli -- project list`. Start a worker, the program that does the jobs, and leave it open:
+
+```
+npm run cli -- job work
+```
+
+In another terminal, start a practice run and watch it. The free stand-in writes the plan, so it needs no key and costs nothing:
+
+```
+npm run cli -- job plan <project-id> --stand-in
+npm run cli -- job follow <project-id>
+```
+
+The plan is saved as the next version of the project. The version before it is kept.
+
+## The commands
+
+| Command | What it does |
+| --- | --- |
+| `job work` | Does the jobs of all projects until you press Ctrl-C. Several workers can run at once. It takes paid jobs only when `ANTHROPIC_API_KEY` is set where it runs. |
+| `job plan <project-id>` | Shows what a plan by a model costs at most, and the code that approves this price. Sends nothing. |
+| `job plan <project-id> --confirm-cost <code>` | Approves the price and starts the plan. **A worker with a key then spends money.** A code is good for one plan. |
+| `job plan <project-id> --stand-in` | Starts a free practice run. |
+| `job status <project-id>` | Says where the newest job of the project stands, what it has cost, and what you can do. |
+| `job follow <project-id>` | Prints each step as it is done. Ctrl-C ends the watching, not the job. |
+| `job stop <project-id>` | Stops the job. Answers under way are waited for, and nothing new is sent. |
+| `job resume <project-id>` | Lets a job go on that failed or waits for you. If requests have to be sent again, it first shows what they can cost and asks for a code. |
+
+`follow` exits with 0 when the plan was written, and with 1 when the job failed, was stopped or needs you.
+
+## How it works
+
+The rest of this page is for programmers.
 
 ```
  page or command             PostgreSQL                       worker
@@ -60,17 +96,23 @@ Write a `JobHandler` (`packages/server/src/jobs/worker.ts`) and give it to `runW
 
 To erase a project, lock its rows in `jobs` first, then delete its `job_model_calls`, its `jobs` and the project. A worker that is busy with one notices that the job is gone, stops, and its result is thrown away.
 
+## Work that comes round again
+
+A worker also does upkeep, beside its jobs. A task (`packages/server/src/upkeep/run-upkeep.ts`) does a small step and says how long to wait before the next one. A step that goes wrong is logged and tried again five minutes later, and never stops a job. Several workers do the same upkeep, so a step has to be harmless when it is done twice.
+
+There is one task so far: `file-check-task.ts` reads stored files again and compares them with their hashes, at most 100 files or about 200 MB a minute. After the last file it rests for a day. A file that is missing or damaged is named in the worker's output, with the projects that use it. A new task goes into the list in `apps/cli/src/job-worker.ts`.
+
 ## Why the queue is a table
 
 A queue service such as SQS would be one more thing to run and pay for, and would tie the app to one provider. The state of a job has to be in the database in any case. A worker asks once a second, which costs a small database nothing worth counting. Any number of workers can ask at the same time and each gets a different job. If that is ever too slow, a queue service can wake the workers, and this table stays the truth.
 
 ## Not built yet
 
-- The command that starts a worker, and the pages that start and follow a job.
+- The pages that start and follow a job.
 - Making the video as a job. Planning is the only kind so far.
-- Work at fixed times, and limits for each workspace.
+- Limits for each workspace.
 - An edit that is saved while a plan is being written wins: the plan cannot be saved then, although it was paid for. The pages should not offer editing while a job runs.
 
 ## Tests
 
-`npm run test:database` runs them with a throwaway PostgreSQL. `apps/database-tests/plan-job.test.ts` starts workers as programs of their own and kills them, once while a request waits for its answer and once just before the plan is saved. The model service in it is a small server on your own computer, so the tests cost nothing.
+`npm run test:database` runs them with a throwaway PostgreSQL. `apps/database-tests/plan-job.test.ts` starts workers as programs of their own and kills them, once while a request waits for its answer and once just before the plan is saved. The model service in it is a small server on your own computer, so the tests cost nothing. `apps/cli/database-tests/job-command.test.ts` runs the commands.

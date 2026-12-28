@@ -27,7 +27,7 @@ npm ci && npm run typecheck && npm run --if-present test:pipeline && npm run --i
 
 [The app's Docker image](docs/app-image.md) holds the app and every program it needs. [Staging on AWS](docs/aws-staging.md) describes the Terraform files for a small server, a database, private storage and workers that exist only while they work. Nothing has been created with them yet. On your own computer you need neither.
 
-[Background jobs](docs/background-jobs.md) describes how long work goes on after a page is closed or a program stops, without paying twice for an AI request. The app does not use them yet.
+[Background jobs](docs/background-jobs.md) describes how long work goes on after a page is closed or a program stops, without paying twice for an AI request. You can use them from the command line; the app does not use them yet.
 
 ## Replay the reviewed FAC-103 batch
 
@@ -307,7 +307,15 @@ npm run cli -- project save <folder>
 npm run cli -- project open <project-id> --out <folder> [--with-original]
 ```
 
-These keep a job folder, with every version you save, in a PostgreSQL database on your own computer, and write it back into a folder. No other command needs the database. The voice and the video are not kept yet. See [Save a project](docs/saved-projects.md).
+These keep a job folder, with every version you save, in a PostgreSQL database on your own computer, and write it back into a folder. Only these and the `job` commands need the database. The voice and the video are not kept yet. See [Save a project](docs/saved-projects.md).
+
+```
+npm run cli -- job work
+npm run cli -- job plan <project-id> --stand-in
+npm run cli -- job follow <project-id>
+```
+
+These write the plan of a saved project in the background, with a worker that you leave running. `--stand-in` is a free practice run; without it you see the price first. See [Background jobs](docs/background-jobs.md).
 
 ## Check the narration against the deck (optional)
 
