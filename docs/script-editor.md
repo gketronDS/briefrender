@@ -60,6 +60,8 @@ In the first three cases the scene has its planned length. The other scenes keep
 - The camera file could not be loaded, or its picture has not come for 5 seconds. Play asks for it again.
 - The browser cannot play the file. The video does have the face.
 
+When the plan no longer has a scene that was recorded with a camera, the player leaves that face out and says so, but `render` refuses until its entry is gone from `presenter.json`. The editor removes such entries when you use any take, or press "Save corner and size".
+
 When a scene's file could not be fetched, that scene is silent too; Play asks for it again. When the browser does not start the sound at all, the video stops after a few seconds and says so, because the picture follows the sound.
 
 When `render` would refuse the video for another reason, such as a slide or a camera file that was changed, there is no picture but the same message that `render` gives. When the editor does not answer, the video you have stays, with a note that it may be out of date.

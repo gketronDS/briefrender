@@ -79,6 +79,8 @@ export interface JobManifestOptions extends CompileOptions {
   // With audio for some scenes only, the others are silent and keep their planned lengths.
   // `render` never asks for this: it refuses, so that no video is half-voiced by accident.
   useVoiceThatFits?: boolean;
+  // Leaves out a face for a scene that the plan no longer has. `render` never asks for this either.
+  leaveOutGoneFaces?: boolean;
 }
 
 // What `render` does when it is given no option.
@@ -97,7 +99,8 @@ export interface VoiceNotes {
 export type JobManifest =
   // `facelessSceneIds`: scenes with a camera file that is not shown, because their audio is not
   // the sound recorded with it.
-  | { status: 'ready'; manifest: RenderManifest; voice: VoiceNotes; facelessSceneIds: string[] }
+  // `goneFaceProblems`: why `render` refuses presenter.json. Never filled without `leaveOutGoneFaces`.
+  | { status: 'ready'; manifest: RenderManifest; voice: VoiceNotes; facelessSceneIds: string[]; goneFaceProblems: string[] }
   // deck.json or plan.json cannot be read.
   | { status: 'unreadable'; problem: string }
   // Only the voice stands in the way: with noVoice the job may still compile.
@@ -125,7 +128,7 @@ export async function readJobManifest(folder: string, options: Readonly<JobManif
 
   // Read also without a voice: the notes then name the scenes that lose their face. No face can
   // be shown then, so the camera files are not needed.
-  const presenter = await loadPresenterTrack(folder, plan, { skipFiles: options.noVoice });
+  const presenter = await loadPresenterTrack(folder, plan, { skipFiles: options.noVoice, leaveOutGoneScenes: options.leaveOutGoneFaces });
   if (presenter.status === 'refused') {
     return { status: 'refused', problems: presenter.problems };
   }
@@ -161,7 +164,8 @@ export async function readJobManifest(folder: string, options: Readonly<JobManif
     problems: voiceProblems,
     maybeDamaged: voice.status === 'ready' ? voice.maybeDamaged : [],
   };
-  return { status: 'ready', manifest: compiled.manifest, voice: voiceNotes, facelessSceneIds: compiled.facelessSceneIds };
+  const goneFaceProblems = presenter.status === 'ready' ? presenter.goneSceneProblems : [];
+  return { status: 'ready', manifest: compiled.manifest, voice: voiceNotes, facelessSceneIds: compiled.facelessSceneIds, goneFaceProblems };
 }
 
 // The exact text of manifest.json.

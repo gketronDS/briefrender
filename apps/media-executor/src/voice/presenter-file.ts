@@ -48,11 +48,12 @@ export type PresenterFile = z.output<typeof PresenterFileSchema>;
 
 export type PresenterTrack =
   | { status: 'absent' }
-  | { status: 'ready'; choice: PresenterChoice }
+  // `goneSceneProblems`: why `render` refuses the faces that were left out. Never filled without `leaveOutGoneScenes`.
+  | { status: 'ready'; choice: PresenterChoice; goneSceneProblems: string[] }
   // One plain sentence for each problem.
   | { status: 'refused'; problems: string[] };
 
-// What a person can do about any of these.
+// What a person can do about any of these but a scene that is gone.
 const ADVICE = 'choose the camera take again, or delete presenter.json to show no faces.';
 
 function fileProblem(reason: string): string {
@@ -61,6 +62,12 @@ function fileProblem(reason: string): string {
 
 export function sceneProblem(sceneId: string, sentence: string): string {
   return `Scene ${quoted(sceneId, LONG_TEXT)}: ${sentence}; ${ADVICE}`;
+}
+
+// The editor no longer shows the takes of such a scene, so none can be chosen again.
+export function goneSceneProblem(sceneId: string): string {
+  const reason = 'presenter.json has a camera video for it, but plan.json has no such scene';
+  return `Scene ${quoted(sceneId, LONG_TEXT)}: ${reason}; remove its entry from presenter.json, or delete presenter.json to show no faces.`;
 }
 
 export function errorCode(error: unknown): string | null {
@@ -192,8 +199,13 @@ function faceOf(entry: PresenterEntry): PresenterFace {
 
 // Every face by scene id, or every reason one cannot be used. Whether a face is shown depends on
 // the scene's audio, which the compiler compares. With `skipFiles` the camera files are not looked
-// at, for a video that shows no face; presenter.json itself is still checked.
-export async function loadPresenterTrack(jobFolder: string, plan: VideoPlan, { skipFiles = false } = {}): Promise<PresenterTrack> {
+// at, for a video that shows no face; presenter.json itself is still checked. With `leaveOutGoneScenes`
+// a face for a scene that the plan no longer has does not stand in the way of the others.
+export async function loadPresenterTrack(
+  jobFolder: string,
+  plan: VideoPlan,
+  { skipFiles = false, leaveOutGoneScenes = false } = {},
+): Promise<PresenterTrack> {
   const read = await readPresenterFile(jobFolder);
   if (read === null) {
     return { status: 'absent' };
@@ -205,13 +217,14 @@ export async function loadPresenterTrack(jobFolder: string, plan: VideoPlan, { s
   const planSceneIds = new Set(plan.scenes.map((scene) => scene.id));
   const faces = new Map<string, PresenterFace>();
   const problems: string[] = [];
+  const goneSceneProblems: string[] = [];
   for (const entry of read.file.scenes) {
-    let problem: string | null = null;
     if (!planSceneIds.has(entry.scene_id)) {
-      problem = 'presenter.json has a camera video for it, but plan.json has no such scene';
-    } else if (!skipFiles) {
-      problem = await findCameraFileProblem(entry, realJobFolder);
+      const listForIt = leaveOutGoneScenes ? goneSceneProblems : problems;
+      listForIt.push(goneSceneProblem(entry.scene_id));
+      continue;
     }
+    const problem = skipFiles ? null : await findCameraFileProblem(entry, realJobFolder);
     if (problem === null) {
       faces.set(entry.scene_id, faceOf(entry));
     } else {
@@ -221,5 +234,5 @@ export async function loadPresenterTrack(jobFolder: string, plan: VideoPlan, { s
   if (problems.length > 0) {
     return { status: 'refused', problems };
   }
-  return { status: 'ready', choice: { corner: read.file.corner, size: read.file.size, faces } };
+  return { status: 'ready', choice: { corner: read.file.corner, size: read.file.size, faces }, goneSceneProblems };
 }

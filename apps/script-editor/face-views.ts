@@ -1,6 +1,6 @@
 // What presenter.json says, as the page shows it: the look of the faces, and which scene has one.
 import type { Scene, VideoPlan } from '../../packages/contracts/src/video-plan.ts';
-import { readPresenterFile, resolveCameraFile, sceneProblem } from '../media-executor/src/voice/presenter-file.ts';
+import { goneSceneProblem, readPresenterFile, resolveCameraFile, sceneProblem } from '../media-executor/src/voice/presenter-file.ts';
 import type { PresenterEntry } from '../media-executor/src/voice/presenter-file.ts';
 import { DEFAULT_LOOK } from '../media-executor/src/voice/take-face.ts';
 import { hasNarration } from '../media-executor/src/voice/voice-file.ts';
@@ -17,7 +17,7 @@ export interface PlanFaces {
 // here: reading every camera file for every view would be slow.
 async function findEntryProblem(realJobFolder: string, plan: VideoPlan, entry: PresenterEntry): Promise<string | null> {
   if (!plan.scenes.some((scene) => scene.id === entry.scene_id)) {
-    return sceneProblem(entry.scene_id, 'presenter.json has a camera video for it, but plan.json has no such scene');
+    return goneSceneProblem(entry.scene_id);
   }
   const resolved = await resolveCameraFile(realJobFolder, entry.file);
   return 'problem' in resolved ? sceneProblem(entry.scene_id, resolved.problem) : null;
