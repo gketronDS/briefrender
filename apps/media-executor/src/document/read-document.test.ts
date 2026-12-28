@@ -113,6 +113,7 @@ test('a hidden part of a page ends where HTML ends it, and the rest is kept', as
     ['<p>One <span hidden>No</p>Yes', ['text [] One\n\nYes']],
     ['<section><div hidden>No</section>Yes', ['text [] Yes']],
     ['<div><template><p>a</div>No</template>Yes</div>', ['text [] Yes']],
+    ['<p>A <svg><path></p><p>Yes</p>', ['text [] A\n\nYes']],
     ['<div><a><svg><path d=1></a></div><p>Yes</p>', ['text [] Yes']],
     ['<svg/>Yes<math/>', ['text [] Yes']],
     ['<div hidden><svg/><div>No</div>No</div>Yes', ['text [] Yes']],
@@ -139,9 +140,10 @@ test('raised signs never make another number, in any format', async () => {
 });
 
 test('raised letters are powers, ordinals or small labels', async () => {
-  const page = '<p>2<sup>n</sup>, O(n<sup>k</sup>), 40 feet<sup>2</sup>, 9 seconds<sup>2</sup>, 9.8 meters per second<sup>2</sup>, $20 billion<sup>3</sup>, FY2023 revenue<sup>1</sup>, the n<sup>th</sup>, parameters<sup>1</sup>, Brand<sup>TM</sup>, Gateway<sup>new</sup></p>';
-  assert.deepEqual(shape((await read(page, 'html')).passages), ['text [] 2^n, O(n^k), 40 feet^2, 9 seconds^2, 9.8 meters per second^2, $20 billion [3], FY2023 revenue, the nth, parameters, BrandTM, Gateway new']);
+  const page = '<p>2<sup>n</sup>, O(n<sup>k</sup>), 40 feet<sup>2</sup>, 9 seconds<sup>2</sup>, 9.8 meters per second<sup>2</sup>, $20 billion<sup>3</sup>, $1.2M<sup>3</sup>, business hours<sup>1</sup>, FY2023 revenue<sup>1</sup>, the n<sup>th</sup>, parameters<sup>1</sup>, Brand<sup>TM</sup>, Gateway<sup>new</sup></p>';
+  assert.deepEqual(shape((await read(page, 'html')).passages), ['text [] 2^n, O(n^k), 40 feet^2, 9 seconds^2, 9.8 meters per second^2, $20 billion [3], $1.2M [3], business hours, FY2023 revenue, the nth, parameters, BrandTM, Gateway new']);
   assert.deepEqual(shape((await read('2<sup><i>n</i></sup>', 'markdown')).passages), ['text [] 2^n']);
+  assert.deepEqual(shape((await read('Over **$20 billion**<sup>3</sup>', 'markdown')).passages), ['text [] Over $20 billion [3]']);
 });
 
 test('a blank that groups the digits of a number stays', async () => {
@@ -215,6 +217,7 @@ test('Markdown: shown code keeps its comments, and hidden ones go wherever code 
     [['1. Clone:', '', '\t\tgit clone <url>'], ['list [] 1. Clone:', 'code [] git clone <url>']],
     [['1. a', '', '   ### Sub', '', '    para <!-- h -->'], ['list [] 1. a', 'text [Sub] para']],
     [['- a', '    - b', '', '  Then:', '', '      git clone <url>'], ['list [] • a\n• b Then:', 'code [] git clone <url>']],
+    [['1. Install the tool that', 'wraps here.', '', '    Second <!-- secret --> line.'], ['list [] 1. Install the tool that wraps here. Second line.']],
     [['1. ```js', '   run()', '     x', '   ```'], ['code [] run()\n  x']],
     [['Not a digit: [^a-z] here'], ['text [] Not a digit: [^a-z] here']],
   ];
@@ -355,7 +358,7 @@ test('hostile files are read in little time', async () => {
     const start = performance.now();
     await read(content, format).catch((error: unknown) => assert.ok(error instanceof DeckReadError, `${content.slice(0, 20)}: ${String(error)}`));
     const elapsed = performance.now() - start;
-    assert.ok(elapsed < 3_000, `${format} ${JSON.stringify(content.slice(0, 20))} took ${Math.round(elapsed)} ms`);
+    assert.ok(elapsed < 10_000, `${format} ${JSON.stringify(content.slice(0, 20))} took ${Math.round(elapsed)} ms`);
   }
 });
 

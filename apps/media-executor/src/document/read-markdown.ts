@@ -112,9 +112,11 @@ class MarkdownReader {
     return this.#itemWidths.at(-1) ?? 0;
   }
 
-  // Ends the items that the line stands further out than.
+  // Ends the items that the line stands further out than. A line that only goes on with the words
+  // before it can stand anywhere.
   #leaveItems(line: string): void {
-    while (line.trim() !== '' && this.#itemWidth > blanksBefore(line)) {
+    const startsSomething = this.#previousIsBlank || [HEADING, DRAWN_LINE, FENCE, LIST_ITEM].some((pattern) => pattern.test(line));
+    while (startsSomething && line.trim() !== '' && this.#itemWidth > blanksBefore(line)) {
       this.#itemWidths.pop();
     }
   }

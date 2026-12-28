@@ -56,11 +56,16 @@ export class RunningText {
 }
 
 // How a raised or lowered text is written on the line, after a text that ends with `before`.
-export function shiftedText(before: string, shift: Shift, typed: string): string {
+export function shiftedText(textBefore: string, shift: Shift, typed: string): string {
+  // Markdown can have marks between them, as in '**$20 billion**<sup>3</sup>'.
+  const before = textBefore.replace(/[*_]{1,3}$/, '');
   const text = typed.trim();
   if (shift === 'lowered') {
     // H₂O reads well as 'H2O', but a digit after a digit would make another number.
     return /\d$/.test(before) && /^\d/.test(text) ? `_${text}` : typed;
+  }
+  if (AMOUNT.test(before.trimEnd()) && /^\d/.test(text)) {
+    return ` [${text}]`;
   }
   if (isFootnoteMark(before, text)) {
     // '$20 billion³' is a mark and '3 beta²' may be a power, so there it is kept, but apart.
@@ -76,7 +81,10 @@ export function shiftedText(before: string, shift: Shift, typed: string): string
 }
 
 // Behind these a small raised number belongs to the unit: '40 feet²', '9.8 metres per second²'.
-const LONG_UNIT = /(?<!\p{L})(?:feet|foot|inch|inches|yards?|miles?|seconds?|minutes?|hours?|pixels?|(?:kilo|centi|milli)?met(?:er|re)s?)$/iu;
+const LONG_UNIT = /(?<!\p{L})(?:feet|foot|inch|inches|yards?|miles?|pixels?|(?:kilo|centi|milli)?met(?:er|re)s?)$/iu;
+const UNIT_OF_TIME = /(?:\d\s?|\bper\s|\/)(?:seconds?|minutes?|hours?)$/i;
+// '$20', '$1.2M' or '€5 bn': a raised number behind an amount is never a power.
+const AMOUNT = /[$€£¥]\s?\d[\d.,]*\s?\p{L}*$/u;
 // 'billion' in '$20 billion'. The first group is the number.
 const COUNTED_WORD = /(?:^|\s)(\S*\d\S*)\s?\p{L}+$/u;
 const YEAR_OR_QUARTER = /^\(?(?:(?:FY\s?)?(?:19|20)\d\d|FY\d\d|[QH][1-4])$/i;
@@ -92,6 +100,6 @@ function isFootnoteMark(before: string, text: string): boolean {
     return true;
   }
   const isSmallNumber = /^\d{1,3}(?:\s?[,–-]\s?\d{1,3})*$/.test(text);
-  const followsWord = /\p{L}{4}$/u.test(before) && !LONG_UNIT.test(before);
+  const followsWord = /\p{L}{4}$/u.test(before) && !LONG_UNIT.test(before) && !UNIT_OF_TIME.test(before);
   return isSmallNumber && (followsWord || /[.,;:!?"”’»]$/u.test(before.trimEnd()));
 }

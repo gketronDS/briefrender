@@ -81,8 +81,10 @@ export class HiddenPart {
       return false;
     }
     // Any other block has already ended an open <p>, which rarely has a closing tag.
-    const isEndedParagraph = tag === 'p' && !this.#inlineTags.has(this.#tag);
-    return !this.#inlineTags.has(tag) && !isEndedParagraph && (this.#openAround.get(tag) ?? 0) > 0;
+    const isDrawing = this.#tag === 'svg' || this.#tag === 'math';
+    const isEndedParagraph = tag === 'p' && !isDrawing && !this.#inlineTags.has(this.#tag);
+    const isOnlyInline = this.#inlineTags.has(tag) && !isDrawing;
+    return !isOnlyInline && !isEndedParagraph && (this.#openAround.get(tag) ?? 0) > 0;
   }
 
   #count(tag: string): number {
