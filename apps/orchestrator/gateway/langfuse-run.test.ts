@@ -53,7 +53,7 @@ async function start(exporter: SpanExporter, extraEnv: Record<string, string> = 
 }
 
 function runTraced(deck: Deck, tracing: RunTracing, gateway: ModelGateway = createFreeStandInGateway()) {
-  return runDirector(deck, tracing.traceGateway(gateway), defaultPlanSettings(deck), undefined, tracing.callbacks);
+  return runDirector(deck, tracing.traceGateway(gateway), defaultPlanSettings(deck), undefined, tracing);
 }
 
 async function sendOneRequest(tracing: RunTracing): Promise<void> {
@@ -172,6 +172,122 @@ test('each request is described the way Langfuse shows a generation', async () =
   assert.equal(attributes['langfuse.observation.metadata.stage'], '"outline"');
   assert.equal(attributes['langfuse.observation.metadata.gateway'], '"free-stand-in"');
   assert.equal(attributes['langfuse.observation.metadata.from_cache'], 'false');
+});
+
+// The metadata Langfuse would show for a span, without LangGraph's own labels.
+function metadataOf(span: ReadableSpan): Record<string, unknown> {
+  const prefix = 'langfuse.observation.metadata.';
+  const entries = Object.entries(span.attributes)
+    .filter(([key]) => key.startsWith(prefix))
+    .map(([key, value]) => [key.slice(prefix.length), JSON.parse(String(value))] as const)
+    .filter(([name]) => !name.startsWith('langgraph_') && !name.startsWith('checkpoint_') && name !== 'tags' && name !== 'ls_integration');
+  return Object.fromEntries(entries);
+}
+
+// The stand-in, except that one scene's first narration, or every one, cites an unknown span.
+function standInCitingUnknownSpan(sceneId: string, alsoInRetry: boolean): ModelGateway {
+  const inner = createFreeStandInGateway();
+  return {
+    ...inner,
+    async sendJson(request) {
+      const reply = await inner.sendJson(request);
+      const isWrong = request.label === sceneId || (alsoInRetry && request.label === `${sceneId} retry`);
+      if (isWrong) {
+        const wrongReply = { sentences: [{ text: 'Secret narration', evidence_refs: ['Secret evidence id'] }] };
+        return { ...reply, value: request.schema.parse(wrongReply) };
+      }
+      return reply;
+    },
+  };
+}
+
+test('each step carries its own counts, as numbers', async () => {
+  const deck = await readInputDeck('charts');
+  const exporter = new MemoryTraceExporter();
+  const tracing = await start(exporter);
+  const plan = await runTraced(deck, tracing, standInCitingUnknownSpan('scn_02', true));
+  await flushTracing();
+
+  const spans = exporter.getFinishedSpans();
+  const annotate = metadataOf(spanNamed(spans, 'annotate'));
+  assert.deepEqual(annotate, { units: 3, elements: 8, annotated_elements: 8, featurable_elements: 7 });
+  assert.deepEqual(Object.keys(metadataOf(spanNamed(spans, 'outline'))), ['scenes', 'dropped_units', 'featured_elements', 'requested_scenes']);
+  const narrate = metadataOf(spanNamed(spans, 'narrate'));
+  assert.equal(narrate.retried_scenes, 1);
+  assert.equal(narrate.scenes_with_dropped_citations, 1);
+  assert.deepEqual(metadataOf(spanNamed(spans, 'assemble')), {
+    scenes: plan.scenes.length,
+    total_duration_seconds: plan.total_duration,
+    notes: 1,
+  });
+  assert.deepEqual(metadataOf(spanNamed(spans, 'briefrender.plan')), {});
+});
+
+test('each request says which prompt it used, in which version', async () => {
+  const deck = await readInputDeck('basic-shapes');
+  const chartsDeck = await readInputDeck('charts');
+  const exporter = new MemoryTraceExporter();
+  const tracing = await start(exporter);
+  await runTraced(deck, tracing);
+  await runTraced(chartsDeck, tracing, standInCitingUnknownSpan('scn_01', false));
+  await flushTracing();
+
+  const requests = exporter.getFinishedSpans().filter((span) => span.name in STEP_OF_REQUEST);
+  const promptOf = (span: ReadableSpan) => {
+    const { prompt_id: id, prompt_version: version } = metadataOf(span);
+    return `${span.name} ${id} ${version}`;
+  };
+  assert.deepEqual([...new Set(requests.map(promptOf))].toSorted(), [
+    'briefrender.annotate annotate.chart_oneliner 1',
+    'briefrender.annotate annotate.table_summary 1',
+    'briefrender.narration plan.narration 1.0.0',
+    'briefrender.outline plan.outline 1.0.0',
+  ]);
+  assert.ok(requests.some((span) => metadataOf(span).label === 'scn_01 retry'));
+});
+
+const RUN_FACTS = { environment: 'stand-in', sessionId: '6f1c1f5e-0f0e-4f53-9d0c-0b7a1f6d2c11' } as const;
+
+for (const ending of ['done', 'failed', 'interrupted']) {
+  test(`every span of a run that was ${ending} carries the environment and the session`, async () => {
+    const deck = await readInputDeck('charts');
+    const exporter = new MemoryTraceExporter();
+    const tracing = await startTracing(decisionFor(TRACED_ENV), exporter, async () => RUN_FACTS);
+    assert.ok(tracing !== null);
+    let outlineAsked = () => {};
+    const outlineWasAsked = new Promise<void>((resolve) => (outlineAsked = resolve));
+    const gateway: ModelGateway = {
+      ...createFreeStandInGateway(),
+      sendJson<T>(): Promise<ModelReply<T>> {
+        outlineAsked();
+        return ending === 'failed' ? Promise.reject(new GatewayError('provider_error', 'No')) : new Promise(() => {});
+      },
+    };
+    const run = runTraced(deck, tracing, ending === 'done' ? undefined : gateway).catch(() => {});
+    await (ending === 'interrupted' ? outlineWasAsked : run);
+    await flushTracing();
+
+    const spans = exporter.getFinishedSpans();
+    assert.ok(spans.length > STEP_NAMES.length);
+    for (const { name, attributes } of spans) {
+      assert.equal(attributes['langfuse.environment'], RUN_FACTS.environment, name);
+      assert.equal(attributes['session.id'], RUN_FACTS.sessionId, name);
+      assert.equal(attributes['langfuse.session.id'], RUN_FACTS.sessionId, name);
+    }
+  });
+}
+
+test('facts that cannot be recorded do not fail the run', async () => {
+  const deck = await readInputDeck('charts');
+  const brokenTracing = {
+    callbacks: [],
+    recordStepFacts() {
+      throw new Error('broken');
+    },
+  };
+  const settings = defaultPlanSettings(deck);
+  const plan = await runDirector(deck, createFreeStandInGateway(), settings, undefined, brokenTracing);
+  assert.deepEqual(plan, await runDirector(deck, createFreeStandInGateway(), settings));
 });
 
 for (const deckName of ['charts', 'basic-shapes'] as const) {

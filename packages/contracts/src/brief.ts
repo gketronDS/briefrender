@@ -40,13 +40,14 @@ export type BriefReading = { status: 'valid'; brief: Brief } | { status: 'refuse
 // Characters no text in a brief may hold: control characters (XML forbids most of them,
 // and a terminal acts on them), lone surrogates, U+FFFE and U+FFFF (forbidden in XML),
 // line and paragraph separators, and the marks that reorder text on screen.
-const UNSUPPORTED_CHARACTER = /[\p{Cc}\p{Cs}\ufffe\uffff\u2028\u2029\u202a-\u202e\u2066-\u2069]/u;
+export const UNSUPPORTED_CHARACTER = /[\p{Cc}\p{Cs}\ufffe\uffff\u2028\u2029\u202a-\u202e\u2066-\u2069]/u;
 // A brief may hold other characters that show nothing (direction marks, zero-width joiners),
 // because Persian, Hebrew and many emoji need them, but they are never printed as they are (see
 // printable-text.ts). On a slide they are refused, because no deck font draws them.
 
-// `allowLineBreaks` is for code blocks, the only text with more than one line.
-function text(maxLength: number, allowLineBreaks = false) {
+// `allowLineBreaks` is for text with more than one line: a code block, or a passage of a source
+// (source-material.ts, which uses the same rules so that its words can go into a brief).
+export function text(maxLength: number, allowLineBreaks = false) {
   return z
     .string()
     .max(maxLength, `at most ${maxLength} characters are allowed`)

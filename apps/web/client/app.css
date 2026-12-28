@@ -62,7 +62,6 @@ h1 { font: 400 36px/1.4 var(--serif); }
 .quiet, .hint, .small-heading { color: var(--quiet); }
 .hint { font-size: 12px; }
 .small-heading { font-size: 11px; }
-code { display: block; padding: 12px; border-radius: 6px; background: var(--side); font: 13px/1.5 ui-monospace, monospace; }
 
 @media (max-width: 720px) {
   body { grid-template: 'header' auto 'side' auto 'main' 1fr / minmax(0, 1fr); }

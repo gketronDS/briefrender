@@ -1,11 +1,6 @@
 // The sentences of the page "New video" that depend on something.
-import { MAKING_STEPS, MAX_TITLE_LENGTH } from '../server/new-video-types.ts';
+import { MAX_TITLE_LENGTH } from '../server/new-video-types.ts';
 import type { MakingStep, MakingView } from '../server/new-video-types.ts';
-
-export const EXAMPLE_OUTCOMES = {
-  onboarding: 'Set up their account and finish their first task without help.',
-  feature: 'Say what the new feature does and when to use it.',
-};
 
 // So that a deck of a hundred slides does not fill the page.
 const MAX_TITLES_SHOWN = 8;
@@ -41,7 +36,7 @@ function stateOf(step: MakingStep, making: ShownMaking): StepState {
   if (making.state === 'ready') {
     return 'done';
   }
-  const distance = MAKING_STEPS.indexOf(step) - MAKING_STEPS.indexOf(making.step);
+  const distance = making.steps.indexOf(step) - making.steps.indexOf(making.step);
   if (distance === 0) {
     return making.state === 'failed' ? 'failed' : 'now';
   }
@@ -59,6 +54,7 @@ export function stepLines(making: ShownMaking): StepLine[] {
   const sceneCount = titles.length === 1 ? 'One scene' : `${titles.length} scenes`;
   const texts: Record<MakingStep, Record<StepState, string>> = {
     source: { done: 'Source ready', now: 'Reading your source…', waiting: 'Source', failed: 'Your source could not be read in' },
+    slides: { done: 'Slides made from your story', now: 'Making slides from your story…', waiting: 'Slides', failed: 'The slides could not be made' },
     // How many there are is known only when the words are there too.
     scenes: { done: titles.length === 0 ? 'Scenes arranged' : `${sceneCount} arranged`, now: 'Arranging the scenes…', waiting: 'Scenes', failed: 'The scenes could not be arranged' },
     words: { done: 'Narration and captions prepared', now: 'Preparing narration and captions…', waiting: 'Narration and captions', failed: 'Narration and captions could not be prepared' },
@@ -66,10 +62,11 @@ export function stepLines(making: ShownMaking): StepLine[] {
   const problems = making.state === 'failed' ? making.messages : [];
   const details: Record<MakingStep, string[]> = {
     source: making.noPictures === null ? [making.sourceName] : [making.sourceName, making.noPictures],
+    slides: [],
     scenes: titles.length === 0 ? [] : [titlesLine(titles)],
     words: [],
   };
-  return MAKING_STEPS.map((step) => {
+  return making.steps.map((step) => {
     const state = stateOf(step, making);
     return { state, text: texts[step][state], details: state === 'failed' ? [...details[step], ...problems] : details[step] };
   });

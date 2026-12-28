@@ -319,3 +319,14 @@ test('an entry path that is a folder says so instead of advising to delete an en
     );
   });
 });
+
+test('the prompt template named for the trace changes neither what is sent nor the key', async (t) => {
+  const cacheDir = await freshCacheDir(t);
+  const inner = scriptedFor([textRequest.prompt]);
+  const gateway = withReplyCache(inner, cacheDir);
+  const namedRequest = { ...textRequest, promptTemplate: { id: 'annotate.test', version: '2' } };
+
+  assert.deepEqual(requestBody(namedRequest), requestBody(textRequest));
+  await gateway.sendText(textRequest);
+  assert.equal((await gateway.sendText(namedRequest)).fromCache, true);
+});

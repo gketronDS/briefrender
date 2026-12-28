@@ -1,11 +1,11 @@
 // Which of the three sections of the page "New video" is shown, and what stands around it.
 import { findElement } from '../../script-editor/page/make-element.ts';
 
-type SectionName = 'start' | 'goal' | 'making';
+type SectionName = 'start' | 'name' | 'making';
 
 export const sections: Record<SectionName, HTMLElement> = {
   start: findElement('start', HTMLElement),
-  goal: findElement('goal', HTMLElement),
+  name: findElement('name', HTMLElement),
   making: findElement('making', HTMLElement),
 };
 export const startProblem = findElement('start-problem', HTMLElement);
