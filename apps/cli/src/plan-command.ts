@@ -64,7 +64,7 @@ import {
 import type { ApprovedRun } from './plan-files.ts';
 import { withPlanLock } from './plan-lock.ts';
 import { readTrackingChoice } from './tracking-choice.ts';
-import { whyNotReplacePlan, writtenPlanJson } from './written-plan.ts';
+import { whyNotReplacePlan, writtenPlansJson } from './written-plan.ts';
 
 // The signals that interrupt a paid run.
 export type InterruptSignal = 'SIGINT' | 'SIGTERM' | 'SIGHUP';
@@ -271,11 +271,20 @@ function tracedGateway(gateway: ModelGateway, tracing: RunTracing | null): Model
   return tracing === null ? gateway : tracing.traceGateway(gateway);
 }
 
-// Writes plan.json, and what is needed to notice later that a person changed it.
-async function writePlan(io: CliIo, folder: string, plan: VideoPlan): Promise<boolean> {
-  const wrotePlan = await writeOutputFile(io, planJsonPath(folder), plan);
-  return wrotePlan && (await writeOutputFile(io, join(folder, PLAN_FINGERPRINT_FILE), writtenPlanJson(plan)));
+// Writes plan.json, and first what is needed to notice later that a person changed it. Looks once
+// more, because the lock keeps our own commands out during the run, but not a text editor.
+async function writePlan(io: CliIo, { folder, replace }: PlanArguments, plan: VideoPlan): Promise<boolean> {
+  const reason = replace ? null : await whyNotReplacePlan(folder);
+  if (reason !== null) {
+    io.stderr.write(`${printableSentence(reason)} That happened during this run, so the new plan was not written. ${AFTER_A_LATE_CHANGE}\n`);
+    return false;
+  }
+  // If this fails it says so, and the plan is still worth writing.
+  await writeOutputFile(io, join(folder, PLAN_FINGERPRINT_FILE), await writtenPlansJson(folder, plan));
+  return writeOutputFile(io, planJsonPath(folder), plan);
 }
+
+const AFTER_A_LATE_CHANGE = 'To replace it, run again with --replace; replies that a model already gave are saved and cost nothing again.';
 
 const HOW_TO_REPLACE = 'Planning again would replace it. To keep it, copy it first or plan in another folder. To replace it, add --replace.';
 
@@ -287,7 +296,7 @@ async function runPreviewMode(args: PlanArguments, deck: Deck, settings: PlanSet
     io.stderr.write(`${preview}\n`);
     return EXIT_FAILED;
   }
-  printLines(io.stdout, formatPreview(preview, args.folder));
+  printLines(io.stdout, formatPreview(preview, args.folder, PRICE_TABLE, { replace: args.replace }));
   // Said now, before anybody approves a cost for a run that would be refused.
   const reason = args.replace ? null : await whyNotReplacePlan(args.folder);
   if (reason !== null) {
@@ -319,7 +328,7 @@ async function runStandInMode(
 
   // The note travels with the plan, so nobody mistakes it for a model's work later.
   const labelledPlan: VideoPlan = { ...plan, notes: [...planNotes(plan), FREE_STAND_IN_NOTE] };
-  const wrotePlan = await writePlan(io, args.folder, labelledPlan);
+  const wrotePlan = await writePlan(io, args, labelledPlan);
   if (!wrotePlan) {
     return EXIT_FAILED;
   }
@@ -423,7 +432,7 @@ async function runConfirmedMode(
     }
 
     const plan = outcome.plan;
-    const wrotePlan = await writePlan(io, args.folder, plan);
+    const wrotePlan = await writePlan(io, args, plan);
     printLines(io.stdout, [planLine(plan), ...(wrotePlan ? [`Wrote ${planJsonPath(args.folder)}`] : []), ...costLines(settledRecords, approved, counted)]);
     return wroteCost && wrotePlan ? EXIT_OK : EXIT_FAILED;
   } finally {
@@ -532,7 +541,7 @@ export async function runPlanCommand(argv: string[], io: CliIo, environment: Pla
   // The lock is taken before the first request, so a run is refused while it still costs
   // nothing, and held until everything is written.
   const locked = await withPlanLock(args.folder, async () => {
-    // Looked at under the lock, so that no edit can come in between.
+    // Looked at under the lock, so that `edit` and `check` cannot come in between.
     const reason = args.replace ? null : await whyNotReplacePlan(args.folder);
     if (reason !== null) {
       io.stderr.write(`${printableSentence(reason)} ${HOW_TO_REPLACE} Nothing was sent or written.\n`);

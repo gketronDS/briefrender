@@ -85,11 +85,11 @@ export function readPlanFile(folder: string): Promise<FileRead<VideoPlan>> {
   return readDocument(planJsonPath(folder), 'plan', 'a video plan', MAX_JOB_FILE_BYTES, parseVideoPlan);
 }
 
-// The fingerprint that `plan` left beside its plan, or null (see written-plan.ts).
-export async function readPlanFingerprintFile(folder: string): Promise<string | null> {
+// The fingerprints that `plan` left beside its plan, or none (see written-plan.ts).
+export async function readPlanFingerprints(folder: string): Promise<string[]> {
   const raw = await readOptionalJson(join(folder, PLAN_FINGERPRINT_FILE));
-  const hasFingerprint = typeof raw === 'object' && raw !== null && 'sha256' in raw && typeof raw.sha256 === 'string';
-  return hasFingerprint ? (raw.sha256 as string) : null;
+  const listed = typeof raw === 'object' && raw !== null && 'sha256' in raw && Array.isArray(raw.sha256) ? raw.sha256 : [];
+  return listed.filter((item) => typeof item === 'string');
 }
 
 // Any JSON; applyPlanEdits checks its shape.

@@ -1,5 +1,6 @@
 // Planning again must not replace what a person changed.
 import assert from 'node:assert/strict';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -11,6 +12,8 @@ import { readInputDeck } from '../../orchestrator/director/testing/reference-run
 import { runCheckCommand } from './check-command.ts';
 import { runEditCommand } from './edit-command.ts';
 import { runPlanCommand } from './plan-command.ts';
+import { withPlanLock } from './plan-lock.ts';
+import { whyNotReplacePlan, writtenPlansJson } from './written-plan.ts';
 
 function capture() {
   const captured = { stdout: '', stderr: '' };
@@ -82,10 +85,48 @@ test('an edited plan is kept, whichever way the next plan would be made, and not
 test('--replace replaces an edited plan, and the new plan is known again', async (t) => {
   const { folder, planPath } = await plannedFolder(t);
   await editOutline(folder);
-  assert.equal((await plan(folder, '--preview', '--replace')).stderr, '');
+  const preview = await plan(folder, '--preview', '--replace');
+  assert.equal(preview.stderr, '');
+  // The printed command has to work as it is.
+  assert.match(preview.stdout, /--confirm-cost \w{64} --replace$/m);
   assert.equal((await plan(folder, '--stand-in', '--replace')).exitCode, 0);
   assert.doesNotMatch(await readFile(planPath, 'utf8'), /my own words/);
   assert.equal((await plan(folder, '--stand-in')).exitCode, 0);
+});
+
+test('a change that a text editor saves during the run is kept', async (t) => {
+  const { folder, planPath } = await plannedFolder(t);
+  const { io, captured } = capture();
+  // The command prints a line after each step, so this saves while it is at work.
+  const saveInEditor = (text: string) => {
+    if (text.startsWith('Done: ')) {
+      const current = JSON.parse(readFileSync(planPath, 'utf8'));
+      writeFileSync(planPath, JSON.stringify({ ...current, outline: 'my own words' }));
+    }
+  };
+  const saveWhileRunning = { ...io, stdout: { write: saveInEditor } };
+  assert.equal(await runPlanCommand(['plan', folder, '--stand-in'], saveWhileRunning, environment), 1);
+  assert.match(captured.stderr, /That happened during this run, so the new plan was not written/);
+  assert.match(await readFile(planPath, 'utf8'), /my own words/);
+});
+
+test('a run that stopped before it replaced the plan leaves an unchanged plan known', async (t) => {
+  const { folder, planPath } = await plannedFolder(t);
+  const earlier = await readFile(planPath, 'utf8');
+  const next = { ...parseVideoPlan(JSON.parse(earlier)), outline: 'the next plan' };
+  await writeFile(join(folder, 'plan-written.json'), JSON.stringify(await writtenPlansJson(folder, next)));
+  assert.equal(await whyNotReplacePlan(folder), null);
+  await writeFile(planPath, JSON.stringify(next));
+  assert.equal(await whyNotReplacePlan(folder), null);
+});
+
+test('while another command works on a changed plan, the lock is what plan reports', async (t) => {
+  const { folder } = await plannedFolder(t);
+  await editOutline(folder);
+  await withPlanLock(folder, async () => {
+    assert.match((await plan(folder, '--stand-in')).stderr, /^Another command is changing plan\.json/);
+    return null;
+  });
 });
 
 test('a plan of unknown origin, or one that cannot be read, is kept', async (t) => {
