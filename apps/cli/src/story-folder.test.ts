@@ -84,6 +84,16 @@ test('an old page cannot change or approve a newer story', async () => {
   assert.ok(!(await readdir(folder)).includes('brief.json'));
 });
 
+test('the free story is called what the person called the video, when that fits on a slide', async () => {
+  const folder = await sourceFolder();
+  const titled = async (freeTitle: string) => {
+    const result = await proposeStory(folder, EXAMPLE_REQUEST, { kind: 'stand_in' }, FREE, { freeTitle });
+    return result.status === 'proposed' ? [result.story.title, result.story.title_own_words, result.story.changed_by_person] : codeOf(result);
+  };
+  assert.deepEqual(await titled('Results of 2026'), ['Results of 2026', true, false]);
+  assert.deepEqual(await titled('売上'), ['A story to try the steps with', false, false]);
+});
+
 test("a person's work is replaced only when asked", async () => {
   const folder = await sourceFolder();
   await proposed(folder);

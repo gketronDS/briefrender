@@ -6,8 +6,8 @@ The plan step asks the model four things, and the story step three. Each prompt 
 |---|---|---|
 | `annotate.chart_oneliner` | `annotate-chart.ts` | one sentence about a chart |
 | `annotate.table_summary` | `annotate.ts` | one sentence about a table |
-| `plan.outline` | `outline.ts` | the story of the video and its scenes |
-| `plan.narration` | `narrate.ts` | the words of one scene, and a retry text for when it cites evidence that does not exist |
+| `plan.outline` | `outline.ts` | the story of the video and its scenes, and more words when the brief names a viewer |
+| `plan.narration` | `narrate.ts` | the words of one scene, more words when the brief names a viewer, and a retry text for when it cites evidence that does not exist |
 | `story.select` | `story-prompts.ts` | the passages of a long source that matter |
 | `story.propose` | `story-prompts.ts` | the title and points of a story, and a retry text that lists the problems |
 | `story.check` | `story-prompts.ts` | whether the quotes support each claim |

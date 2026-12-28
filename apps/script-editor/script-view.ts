@@ -13,6 +13,7 @@ import { resultLines } from '../cli/src/check-summary.ts';
 import { readDeckFile, readPlanFile } from '../cli/src/edit-files.ts';
 import { measurePictures } from '../cli/src/job-manifest.ts';
 import { DEFAULT_SPEECH_MODEL, SPEECH_PRICES } from '../media-executor/src/voice/elevenlabs/prices.ts';
+import { narrationSha256 } from '../media-executor/src/voice/voice-file.ts';
 import type { VoiceEntry } from '../media-executor/src/voice/voice-file.ts';
 import { WORDS_PER_SECOND } from '../orchestrator/director/assemble.ts';
 import { MAX_NARRATION_CHARACTERS } from '../orchestrator/director/fact-check-limits.ts';
@@ -20,12 +21,14 @@ import { checkPlanFitsDeck } from '../orchestrator/director/plan-edits.ts';
 import { planFingerprint } from '../orchestrator/director/plan-fingerprint.ts';
 import { createJobFileList } from './job-file-list.ts';
 import type { JobFileList } from './job-file-list.ts';
+import { jobIdOf } from './job-id.ts';
 import { readPlanAudio } from './scene-audio.ts';
 import { sentencesForPage } from './page-sentences.ts';
 import { NOT_CHECKED, sceneCheckView } from './scene-check.ts';
 import { sourceReader } from './scene-sources.ts';
 import type { SceneCheckView, SceneView, ScriptView, VoiceSetupView } from './script-types.ts';
 import { slideReader } from './slide-view.ts';
+import { canRecord, readPlanTakes, usesRecording } from './take-views.ts';
 
 export type VoiceSetup = Pick<VoiceSetupView, 'hasKey' | 'freeDrivers'>;
 
@@ -137,7 +140,8 @@ export async function readVideoLength(realFolder: string, isAudioRead: boolean):
     return { sceneCount: scenes.length, totalSeconds: null };
   }
   // Nobody asks for the audio's addresses here, so this list of files is dropped again.
-  const planAudio = await readPlanAudio(realFolder, read.plan, createJobFileList(realFolder, ''));
+  // Nor for what the page says of the audio, so the takes, which change only that, are not read.
+  const planAudio = await readPlanAudio(realFolder, read.plan, createJobFileList(realFolder, ''), () => false);
   const lengths: SceneView['length'][] = [];
   for (const scene of scenes) {
     lengths.push(lengthOf(scene, (await planAudio.audioOf(scene)).clip));
@@ -155,7 +159,8 @@ export async function readScriptView(folder: string, files: JobFileList, setup: 
   const pictures = await measurePictures(folder, deck, plan);
   const slideOf = slideReader({ deck, pictureSizes: pictures.sizes, files });
   const sourcesOf = sourceReader(deck);
-  const planAudio = await readPlanAudio(folder, plan, files);
+  const planTakes = await readPlanTakes(folder, files);
+  const planAudio = await readPlanAudio(folder, plan, files, planTakes.isOfOtherWords);
   const check = await readCheck(plan, deck);
 
   const forPage = sentencesForPage(plan.scenes.map((scene) => scene.id));
@@ -163,6 +168,7 @@ export async function readScriptView(folder: string, files: JobFileList, setup: 
   for (const scene of plan.scenes) {
     const unit = units.get(scene.source_unit_id);
     const audio = await planAudio.audioOf(scene);
+    const entry = planAudio.entries.find((one) => one.scene_id === scene.id);
     scenes.push({
       id: scene.id,
       shownId: printableSentence(scene.id),
@@ -170,15 +176,21 @@ export async function readScriptView(folder: string, files: JobFileList, setup: 
       slide: slideOf(scene, unit),
       slideText: printableSentence((unit?.text_context ?? '').replace(/\s+/g, ' ').trim()),
       narration: scene.narration.text,
+      wordsSha256: narrationSha256(scene.narration.text),
       canEdit: !scene.id.includes('/'),
       length: lengthOf(scene, audio.clip),
+      plannedSeconds: lengthOf(scene, undefined)?.seconds ?? null,
       sources: await sourcesOf(scene),
       audio: { ...audio.view, message: forPage(audio.view.message) },
+      usesRecording: await usesRecording(folder, scene, plan, entry),
+      takes: await planTakes.takesOf(scene, entry, audio.clip !== undefined),
+      canRecord: canRecord(scene, plan),
       check: check.viewOf(scene.id),
     });
   }
   const view: ScriptView = {
     folderName: printableSentence(basename(folder)),
+    jobId: jobIdOf(folder),
     revision: plan.revision,
     fingerprint: planFingerprint(plan),
     totalSeconds: totalSeconds(scenes.map((scene) => scene.length)),
@@ -186,6 +198,7 @@ export async function readScriptView(folder: string, files: JobFileList, setup: 
     scenes,
     checkLines: check.lines?.map(forPage) ?? null,
     voiceFileProblem: planAudio.problem === null ? null : forPage(planAudio.problem),
+    takesProblem: planTakes.problem,
     voice: voiceSetupView(setup, planAudio.entries),
   };
   return { view };

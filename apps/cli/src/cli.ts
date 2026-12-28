@@ -2,8 +2,8 @@
 // file: it reads a .pptx deck, a PDF or a notebook and writes deck.json, its pictures and
 // (unless skipped) one picture per slide or page into a folder. Every other command has a file of its own,
 // <name>-command.ts: `brief` makes such a folder from a brief, with no .pptx, `plan`
-// (step 2) turns the folder's deck.json into plan.json, and `render` (step 3a) turns both into
-// the manifest and the video.
+// (step 2) turns the folder's deck.json into plan.json, `render` (step 3a) turns both into
+// the manifest and the video, and `project` saves the folder in a database.
 import { mkdir, readFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -26,9 +26,12 @@ import { INSPECT_USAGE_LINE, runInspectCommand } from './inspect-command.ts';
 import { PLAN_USAGE_LINE } from './plan-arguments.ts';
 import { interruptedExitCode, runPlanCommand } from './plan-command.ts';
 import type { InterruptSignal, PlanEnvironment } from './plan-command.ts';
+import { PROJECT_USAGE_LINES } from './project-arguments.ts';
+import { READ_USAGE_LINE, runReadCommand } from './read-command.ts';
 import { RENDER_USAGE_LINE, runRenderCommand } from './render-command.ts';
 import { SCRIPT_USAGE_LINE, runScriptCommand } from './script-command.ts';
 import { STORY_USAGE_LINE, runStoryCommand } from './story-command.ts';
+import { TAKE_USAGE_LINE, runTakeCommand } from './take-command.ts';
 import { TRACKING_COLLECT_USAGE_LINE, TRACKING_USAGE_LINE, runTrackingCommand } from './tracking-command.ts';
 import { UPDATE_USAGE_LINE, runUpdateCommand } from './update-command.ts';
 import { VOICE_USAGE_LINE, runVoiceCommand } from './voice-command.ts';
@@ -44,6 +47,8 @@ const DECOMPOSE_USAGE_LINE = 'Usage: npm run cli -- decompose <deck.pptx | file.
 // In the order a user meets the commands.
 const USAGE_LINES = [
   DECOMPOSE_USAGE_LINE,
+  TAKE_USAGE_LINE,
+  READ_USAGE_LINE,
   STORY_USAGE_LINE,
   COLLECT_USAGE_LINE,
   DRAFT_USAGE_LINE,
@@ -60,6 +65,7 @@ const USAGE_LINES = [
   RENDER_USAGE_LINE,
   TRACKING_USAGE_LINE,
   TRACKING_COLLECT_USAGE_LINE,
+  ...PROJECT_USAGE_LINES,
 ];
 
 // Only the first line keeps its 'Usage: '; the others are lined up under it. (The plan
@@ -72,7 +78,7 @@ function usageText(): string {
 
 // Used when the caller passes no environment: no key and a fetch that refuses, so a
 // plan run started this way can preview or use the stand-in but never send anything,
-// and `collect` cannot reach GitHub.
+// and `collect` and `read` cannot reach GitHub.
 const NO_NETWORK_ENVIRONMENT: PlanEnvironment = {
   env: {},
   fetch: async () => {
@@ -178,6 +184,8 @@ export async function runCli(argv: string[], io: CliIo, planEnvironment?: PlanEn
       return runBriefCommand(commandArguments, io);
     case 'collect':
       return runCollectCommand(commandArguments, io, environment);
+    case 'read':
+      return runReadCommand(commandArguments, io, environment);
     case 'draft':
       return runDraftCommand(commandArguments, io);
     case 'facts':
@@ -206,8 +214,15 @@ export async function runCli(argv: string[], io: CliIo, planEnvironment?: PlanEn
       return runStoryCommand(commandArguments, io, environment);
     case 'render':
       return runRenderCommand(commandArguments, io, { onInterrupt: environment.onInterrupt });
+    case 'take':
+      return runTakeCommand(commandArguments, io, { fetch: environment.fetch });
     case 'tracking':
       return runTrackingCommand(commandArguments, io, environment);
+    case 'project': {
+      // Loaded only here: it brings the database driver, which no other command needs.
+      const { runProjectCommand } = await import('./project-command.ts');
+      return runProjectCommand(commandArguments, io, environment.env);
+    }
   }
 
   const args = parseDecomposeArguments(argv);

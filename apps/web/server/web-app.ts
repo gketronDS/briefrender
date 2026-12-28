@@ -11,7 +11,7 @@ import { listenLocally, openFolderEditor, sendJson, sendPageFile, sendRefusal } 
 import type { Answer, FolderEditorOptions, FolderEditorStart, ScriptServerStart } from '../../script-editor/server.ts';
 import { loadListPageFiles, loadNewVideoPage, loadNotOpenedPage, loadStoryPage } from './list-page-files.ts';
 import type { ProjectListReply } from './list-types.ts';
-import type { RunCommand } from './make-video.ts';
+import type { LinkTools, RunCommand } from './make-video.ts';
 import { createNewVideos } from './new-video.ts';
 import { sentenceWithoutFolder } from './problem-sentence.ts';
 import { ProjectStoreProblem } from './project-store.ts';
@@ -25,6 +25,8 @@ export interface WebAppOptions extends Omit<FolderEditorOptions, 'folder' | 'pre
   store: ProjectStore;
   // Runs a command of the command line without any key; see make-video.ts.
   runCommand: RunCommand;
+  // Opens a link that a new video is made from. No key goes with it.
+  links: LinkTools;
   // For a story that is paid for. The Anthropic key in it goes to the story step and nowhere else.
   story: StoryTools;
   // 0 takes any free port.
@@ -55,11 +57,11 @@ function readId(written: string): string | null {
 }
 
 export async function startWebApp(options: WebAppOptions): Promise<ScriptServerStart> {
-  const { store, runCommand, story, port, ...editorOptions } = options;
+  const { store, runCommand, links, story, port, ...editorOptions } = options;
   // Of the page /new. The list changes nothing, so it has none.
   const token = randomBytes(32).toString('hex');
   const files = new Map([...(await loadPageFiles()), ...(await loadListPageFiles()), ['/new', await loadNewVideoPage(token)]]);
-  const newVideos = createNewVideos({ store, principal: LOCAL_PRINCIPAL, runCommand, sample: await loadSampleBrief(), token, terminal: options.terminal });
+  const newVideos = createNewVideos({ store, principal: LOCAL_PRINCIPAL, runCommand, links, sample: await loadSampleBrief(), token, terminal: options.terminal });
   const stories = createStoryPages({
     store,
     principal: LOCAL_PRINCIPAL,
@@ -192,6 +194,12 @@ export async function startWebApp(options: WebAppOptions): Promise<ScriptServerS
     }
     if (path === '/api/new-video' && request.method === 'POST') {
       return newVideos.answerMake(request, response, host);
+    }
+    if (path === '/api/new-video/link' && request.method === 'POST') {
+      return newVideos.answerLink(request, response, host);
+    }
+    if (path === '/api/new-video/forget-choice' && request.method === 'POST') {
+      return newVideos.answerForgetChoice(request, response, host);
     }
     sendRefusal(response, 404, NOTHING_HERE);
   };

@@ -85,7 +85,7 @@ test('an original is mentioned, and its file is neither listed nor read', async 
   const { original, source } = await writeOriginal(sample.folder, 'review.pptx');
   const { projectId } = await create({ prepared: sampleVersion(sample.picture, { deck: { source } }), original });
   const noReading = async () => { throw new Error('a stored file was read'); };
-  const services = { ...sample.services, objects: { putFile: noReading, getFile: noReading, has: noReading } };
+  const services = { ...sample.services, objects: { putFile: noReading, getFile: noReading, has: noReading, checkFile: noReading } };
   const result = await openProject(services, LOCAL_PRINCIPAL, { projectId });
   assert.ok(result.status === 'opened');
   assert.equal(result.project.hasOriginal, true);

@@ -2,6 +2,7 @@
 // the `edit` and `check` commands, so the page follows the same rules as the command line.
 import { z } from 'zod';
 import { quoted } from '../../packages/contracts/src/printable-text.ts';
+import type { VideoPlan } from '../../packages/contracts/src/video-plan.ts';
 import { MAX_SCENES } from '../../packages/render/src/render-issues.ts';
 import { checkFolder } from '../cli/src/check-command.ts';
 import { editFolder } from '../cli/src/edit-folder.ts';
@@ -32,14 +33,20 @@ export function readRequest<T>(schema: z.ZodType<T>, body: unknown): { value: T 
   return parsed.success ? { value: parsed.data } : refusal('refused', [`The request cannot be used (${firstProblem(parsed.error)}).`]);
 }
 
-// Null when plan.json still is the plan that the page shows. A person decides by what they see
+// plan.json, when it still is the plan that the page shows. A person decides by what they see
 // there, so nothing may be done to another plan.
-export async function findOtherPlan(folder: string, expected: string): Promise<Refusal | null> {
+export async function readShownPlan(folder: string, expected: string): Promise<{ plan: VideoPlan } | Refusal> {
   const read = await readPlanFile(folder);
   if (!read.ok) {
     return refusal('refused', [read.issue.message]);
   }
-  return planFingerprint(read.value) === expected ? null : CONFLICT;
+  return planFingerprint(read.value) === expected ? { plan: read.value } : CONFLICT;
+}
+
+// Null when the plan is the one that the page shows.
+export async function findOtherPlan(folder: string, expected: string): Promise<Refusal | null> {
+  const shown = await readShownPlan(folder, expected);
+  return 'plan' in shown ? null : shown;
 }
 
 // Refused here, because `check` and this page could not read a longer one again.
