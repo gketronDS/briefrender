@@ -20,6 +20,9 @@ services:
       POSTGRES_USER: briefrender
       POSTGRES_PASSWORD: local-password
       POSTGRES_DB: briefrender
+      # Sort text by its bytes. By default the image sorts by the language rules of its Linux, and a
+      # later image can come with other rules, which would break the indexes of this data.
+      POSTGRES_INITDB_ARGS: "--locale=C --encoding=UTF8"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:

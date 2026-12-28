@@ -77,7 +77,7 @@ test('after a lost answer another voice is the next track, and other problems do
   await rm(join(job.folder, 'plan.json'));
   await rm(join(job.folder, 'deck.json'));
   const broken = await save();
-  assert.match(broken.stderr, /^The voice of the earlier save was kept: it is track 3\.\nNot saved: Cannot read deck/);
+  assert.match(broken.stderr, /^The voice of the earlier save was kept: it is track 3\.\nNothing was saved now: Cannot read deck/);
 });
 
 test('when only the voice loses its answer, the version is still called saved', async () => {

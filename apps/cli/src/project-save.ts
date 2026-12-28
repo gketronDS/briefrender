@@ -11,7 +11,7 @@ import type { EarlierSave, FailedSave, LeftLock, NotKnown } from './project-outc
 import { refusalForError, returningRefusals } from './project-refusal.ts';
 import type { Refused } from './project-refusal.ts';
 import { compareWithProject, readSettledLink } from './project-status.ts';
-import type { LinkedFolder } from './project-status.ts';
+import type { ComparedFolder, LinkedFolder } from './project-status.ts';
 import { keepVoice } from './project-voice.ts';
 import type { KeptVoice } from './project-voice.ts';
 import { storeMissingFiles } from './stored-files.ts';
@@ -50,37 +50,50 @@ async function saveLockedFolder(services: ProjectServices, principal: Principal,
     // Even a folder without a project may come from a `create` whose answer was lost.
     return { ...linked, earlierSave: { status: 'not_known' } };
   }
-  const result = await returningRefusals(() => saveSettledFolder(services, principal, folder, linked));
-  if (result.status === 'saved' || result.status === 'unchanged') {
-    return result;
+  const compared = await returningRefusals(() => compareAndRepair(services, principal, folder, linked.link));
+  if (compared.status === 'refused') {
+    return { ...compared, earlierSave: earlierSaveOf(linked, { status: 'not_compared', versionNumber: linked.link.versionNumber }) };
   }
-  return { ...result, earlierSave: earlierSaveOf(linked) };
+  const result = await returningRefusals(() => saveChanges(services, principal, folder, linked, compared));
+  return result.status === 'saved' || result.status === 'unchanged' ? result : { ...result, earlierSave: earlierSaveOf(linked, { status: 'none' }) };
 }
 
-function earlierSaveOf({ link, wasRecovered, recoveredTrack }: LinkedFolder): EarlierSave {
+function earlierSaveOf({ link, wasRecovered, recoveredTrack }: LinkedFolder, whenNothingWasFound: EarlierSave): EarlierSave {
   if (wasRecovered) {
     return { status: 'found', versionNumber: link.versionNumber };
   }
-  return recoveredTrack === null ? { status: 'none' } : { status: 'voice_found', trackNumber: recoveredTrack };
+  return recoveredTrack === null ? whenNothingWasFound : { status: 'voice_found', trackNumber: recoveredTrack };
 }
 
 // For a save that could not even begin. A project.json that cannot be read may hold a note too.
 async function notedSave(folder: string): Promise<EarlierSave> {
   const found = await readProjectLink(folder);
-  const isSettled = found.status === 'none' || (found.status === 'linked' && found.link.pending === null);
-  return { status: isSettled ? 'none' : 'not_known' };
+  if (found.status === 'none') {
+    return { status: 'none' };
+  }
+  const isSettled = found.status === 'linked' && found.link.pending === null;
+  return isSettled ? { status: 'not_compared', versionNumber: found.link.versionNumber } : { status: 'not_known' };
 }
 
-async function saveSettledFolder(services: ProjectServices, principal: Principal, folder: string, linked: LinkedFolder): Promise<SavedFolder | Refused | NotKnown> {
-  const { link, wasRecovered, recoveredTrack } = linked;
+type RepairedFolder = ComparedFolder & { storedAgain: string[] };
+
+async function compareAndRepair(services: ProjectServices, principal: Principal, folder: string, link: ProjectLink): Promise<RepairedFolder | Refused> {
   const compared = await compareWithProject(services, principal, folder, link);
   if (compared.status === 'refused') {
     return compared;
   }
-  const { projectId, headVersion, notKept, changed } = compared.state;
   // Before anything is called saved. A new deck is stored with all of its pictures anyway.
-  const hasNewDeck = changed.includes('deck.json');
+  const hasNewDeck = compared.state.changed.includes('deck.json');
   const storedAgain = hasNewDeck ? [] : await storeMissingFiles(services, principal, compared.prepared.files);
+  return { ...compared, storedAgain };
+}
+
+async function saveChanges(
+  services: ProjectServices, principal: Principal, folder: string, linked: LinkedFolder, compared: RepairedFolder,
+): Promise<SavedFolder | Refused | NotKnown> {
+  const { link, wasRecovered, recoveredTrack } = linked;
+  const { storedAgain } = compared;
+  const { projectId, headVersion, notKept, changed } = compared.state;
   const sent = changed.length === 0 ? null : await sendVersion(services, principal, folder, link, compared.prepared);
   if (sent !== null && sent.status !== 'committed') {
     return sent;

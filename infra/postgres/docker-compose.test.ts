@@ -17,6 +17,8 @@ test('the server is reached from this machine only, and keeps its data in a name
   assert.doesNotMatch(yaml, /network_mode|expose/);
   assert.match(yaml, /^ {4}volumes:\n {6}- postgres_data:\/var\/lib\/postgresql\/data$/m);
   assert.match(yaml, /^volumes:\n {2}postgres_data:$/m);
+  // Sorting by the image's own language rules could break the indexes when the image changes.
+  assert.match(settingOf('POSTGRES_INITDB_ARGS'), /--locale=C /);
   assert.match(yaml, /^ {4}image: docker\.io\/postgres:16$/m);
   assert.match(yaml, /^ {4}healthcheck:\n {6}test: .*pg_isready/m);
 });
