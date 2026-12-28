@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { appendFile, rm } from 'node:fs/promises';
+import { appendFile, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { ConnectionLostError } from '../../../packages/server/src/db/database.ts';
@@ -8,7 +8,7 @@ import { LOCAL_PRINCIPAL } from '../../../packages/server/src/ports.ts';
 import { findVoiceTracks } from '../../../packages/server/src/projects/find-voice-tracks.ts';
 import type { ConnectOptions } from '../src/project-services.ts';
 import { saveFolder } from '../src/project-save.ts';
-import { useSavedJob } from '../src/testing/project-fixture.ts';
+import { openCopy, useSavedJob } from '../src/testing/project-fixture.ts';
 import { changePlan, changeVoice, losingAnswers, unreachable } from '../src/testing/project-jobs.ts';
 import { runProject } from '../src/testing/run-project.ts';
 
@@ -84,6 +84,23 @@ test('when only the voice loses its answer, the version is still called saved', 
   assert.match(stdout, /^Saved as version 2\.\n/);
   assert.match(stderr, /not known whether the voice was kept\./);
   assert.match((await save()).stdout, /\nThe voice of the earlier save was kept: it is track 1\.\n/);
+});
+
+test("somebody else's newer voice is named beside the folder's own, with what to do", async () => {
+  await changeVoice(job.folder, 'Ann');
+  await save();
+  const other = await openCopy(job);
+  await changeVoice(other, 'Bob');
+  await runProject(job, ['save', other]);
+  assert.match((await save()).stdout, /^Nothing has changed .+\nThe project has a newer voice: track 2\.\n/);
+  await changePlan(job.folder, 'Second');
+  await changeVoice(job.folder, 'Cat');
+  const voiceText = await readFile(join(job.folder, 'voice.json'), 'utf8');
+  const { exitCode, stdout, stderr } = await save();
+  assert.equal(exitCode, 1);
+  assert.match(stdout, /^Saved as version 2\.\n/);
+  assert.match(stderr, /^The voice was not kept: your folder came from voice track 1 of the project, but its newest is track 2\.\nNo file of your voice was changed\. .+ project open ID --out <new folder>\n$/);
+  assert.equal(await readFile(join(job.folder, 'voice.json'), 'utf8'), voiceText);
 });
 
 test('sound that changes while it is being saved is refused, and nothing half old is kept', async () => {

@@ -9,9 +9,11 @@ import { ObjectStoreError } from '../../../packages/server/src/ports.ts';
 import type { ObjectStore, Principal } from '../../../packages/server/src/ports.ts';
 import type { KeptFile } from '../../../packages/server/src/projects/find-original.ts';
 import { openProject } from '../../../packages/server/src/projects/open-project.ts';
-import type { OpenedProject } from '../../../packages/server/src/projects/open-project.ts';
+import type { OpenedFile, OpenedProject } from '../../../packages/server/src/projects/open-project.ts';
 import type { ProjectServices } from '../../../packages/server/src/projects/project-services.ts';
 import type { VersionRef } from '../../../packages/server/src/projects/version-ref.ts';
+import { isPaidClipPath, isSoundPath, isTimingPath } from '../../../packages/server/src/projects/voice-paths.ts';
+import { VOICE_FILE } from '../../media-executor/src/voice/voice-file.ts';
 import { writeOriginalInto } from './original-in-folder.ts';
 import { fileSystemError } from './plan-files.ts';
 import { writeProjectLink } from './project-link.ts';
@@ -29,6 +31,10 @@ export interface OpenedFolder {
   original: OriginalState;
   // The name of the original in the folder; null when it was not asked for.
   originalName: string | null;
+  // The number of the voice track that is in the folder, or null when the version has no voice.
+  trackNumber: number | null;
+  // How many files of paid clips are there besides, for the voice command to find again.
+  otherPaidFiles: number;
 }
 
 // Takes no plan lock: the folder is new, and the rename at the end fails when anything has
@@ -57,7 +63,11 @@ export async function openIntoFolder(
       return filled;
     }
     const original = await readOriginalState(services, principal, project.version.projectId, deckJson);
-    return { status: 'opened', name: project.name, version: project.version, headVersion: project.headVersion, original, originalName: filled.originalName };
+    const { name, version, headVersion, voice, paidClips } = project;
+    return {
+      status: 'opened', name, version, headVersion, original, originalName: filled.originalName,
+      trackNumber: voice?.number ?? null, otherPaidFiles: paidClips.length,
+    };
   } catch (error) {
     return refusalForError(error);
   }
@@ -170,10 +180,36 @@ async function writeWantedOriginal(objects: ObjectStore, original: KeptFile, fol
 }
 
 async function writeProject(objects: ObjectStore, project: OpenedProject, folder: string): Promise<Refused | null> {
-  for (const { path, object } of project.files) {
+  const { voice, paidClips } = project;
+  const refusal = (await writeFiles(objects, project.files, folder, isPicturePath, 'a path inside the assets folder'))
+    ?? (await writeFiles(objects, voice?.files ?? [], folder, isVoicePath, 'a path for the sound of a voice'))
+    ?? (await writeFiles(objects, paidClips, folder, isPaidClipPath, 'a path for a paid voice clip'));
+  if (refusal !== null) {
+    return refusal;
+  }
+  // Exactly the texts that were saved.
+  await writeFile(join(folder, 'deck.json'), project.deckText);
+  if (project.planText !== null) {
+    await writeFile(join(folder, 'plan.json'), project.planText);
+  }
+  if (voice !== null) {
+    await writeFile(join(folder, VOICE_FILE), voice.voiceText);
+  }
+  const { projectId, versionNumber, versionId } = project.version;
+  await writeProjectLink(folder, { projectId, versionNumber, versionId, voiceTrackId: voice?.id ?? null, pending: null });
+  return null;
+}
+
+const isPicturePath = (path: string) => isSafeRelativePath(path) && path.startsWith('assets/');
+const isVoicePath = (path: string) => isSoundPath(path) || isTimingPath(path);
+
+async function writeFiles(
+  objects: ObjectStore, files: readonly OpenedFile[], folder: string, isAllowed: (path: string) => boolean, allowed: string,
+): Promise<Refused | null> {
+  for (const { path, object } of files) {
     // Checked on the way in too, but a database can be changed by other hands.
-    if (!isSafeRelativePath(path) || !path.startsWith('assets/')) {
-      return refused('unsafe_file_path', `Cannot open the project: it names the file ${quoted(path)}, which is not a path inside the assets folder.`);
+    if (!isAllowed(path)) {
+      return refused('unsafe_file_path', `Cannot open the project: it names the file ${quoted(path)}, which is not ${allowed}.`);
     }
     try {
       await objects.getFile(object, join(folder, path));
@@ -182,12 +218,5 @@ async function writeProject(objects: ObjectStore, project: OpenedProject, folder
       return refused(error.code, `Cannot open the project, because of ${quoted(path)}: ${error.message}`);
     }
   }
-  // Exactly the texts that were saved.
-  await writeFile(join(folder, 'deck.json'), project.deckText);
-  if (project.planText !== null) {
-    await writeFile(join(folder, 'plan.json'), project.planText);
-  }
-  const { projectId, versionNumber, versionId } = project.version;
-  await writeProjectLink(folder, { projectId, versionNumber, versionId, voiceTrackId: null, pending: null });
   return null;
 }

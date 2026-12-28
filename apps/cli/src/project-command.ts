@@ -103,10 +103,12 @@ async function runOpen(args: ArgumentsOf<'open'>, io: CliIo, services: ProjectSe
   if (result.status === 'refused') {
     return printFailure(io, result);
   }
-  const { name, version, headVersion, original, originalName } = result;
+  const { name, version, headVersion, original, originalName, trackNumber, otherPaidFiles } = result;
   printLines(io.stdout, [
     `Opened version ${version.versionNumber} of ${quoted(name)} into ${args.folder}`,
     ...(originalName === null ? [] : [`The original PowerPoint file is in it as ${quoted(originalName, LONG_TEXT)}.`]),
+    ...(trackNumber === null ? [] : [`Its voice is in it too: track ${trackNumber}.`]),
+    ...(otherPaidFiles === 0 ? [] : [`Files of other paid voice clips in it: ${otherPaidFiles}.`]),
     ...(headVersion > version.versionNumber ? [`The newest version is ${headVersion}.`] : []),
     ...(original === 'not_kept' ? [originalAdvice(args.folder)] : []),
   ]);
