@@ -1,6 +1,6 @@
 // What every operation on a saved project is given, and the one step that happens outside the
 // database: copying files into the object store.
-import { quoted } from '../../../contracts/src/printable-text.ts';
+import { LONG_TEXT, quoted } from '../../../contracts/src/printable-text.ts';
 import type { Database } from '../db/database.ts';
 import type { MutationOutcome } from '../db/run-mutation.ts';
 import { ObjectStoreError, objectKey } from '../ports.ts';
@@ -25,7 +25,7 @@ export function storedObject(principal: Principal, { sha256, sizeBytes, mediaTyp
 // and `has` cannot tell that it is damaged.
 export async function uploadFiles(services: ProjectServices, principal: Principal, files: readonly LocalFile[]): Promise<void> {
   for (const file of files) {
-    await services.objects.putFile(storedObject(principal, file), file.sourcePath);
+    await putNamedFile(services.objects, storedObject(principal, file), file, 'could not be stored');
   }
 }
 
@@ -44,18 +44,19 @@ export async function storeMissingFiles(services: ProjectServices, principal: Pr
   for (const file of files) {
     const object = storedObject(principal, file);
     if (!(await services.objects.has(object))) {
-      await storeAgain(services.objects, object, file);
+      await putNamedFile(services.objects, object, file, 'is missing from the objects folder and could not be stored again');
       missingPaths.push(file.path);
     }
   }
   return missingPaths;
 }
 
-async function storeAgain(objects: ObjectStore, object: StoredObject, { path, sourcePath }: LocalFile): Promise<void> {
+// Names the file: the store knows only the hash, and one bad file among many stops all of them.
+async function putNamedFile(objects: ObjectStore, object: StoredObject, { path, sourcePath }: LocalFile, problem: string): Promise<void> {
   try {
     await objects.putFile(object, sourcePath);
   } catch (error) {
     if (!(error instanceof ObjectStoreError)) throw error;
-    throw new ObjectStoreError(error.code, `The file ${quoted(path)} is missing from the objects folder and could not be stored again: ${error.message}`);
+    throw new ObjectStoreError(error.code, `The file ${quoted(path, LONG_TEXT)} ${problem}: ${error.message}`);
   }
 }

@@ -100,6 +100,12 @@ test('a kept clip whose stored file is missing is stored again, whether or not a
   await assert.rejects(keep([paid]), /^ObjectStoreError: The file "voice\/elevenlabs\/s1-0a\.mp3" is missing from the objects folder and could not be stored again: /);
 });
 
+test('a clip that cannot be read is named', async () => {
+  const [good, gone] = [await clip('good', 'paid-voice-a.mp3'), await clip('gone')];
+  await rm(gone.sourcePath);
+  await assert.rejects(keep([good, gone]), { code: 'storage_failed', message: `The file "${PATH}" could not be stored: The file could not be copied (ENOENT).` });
+});
+
 test('a request sent again under its own id is not carried out twice', async () => {
   const [mine, theirs] = [await clip('mine', 'paid-voice-a.mp3'), { ...(await clip('theirs', 'paid-voice-b.mp3')), path: 'paid-voice-a.mp3' }];
   const first = await keep([mine], { mutationId: `${projectId}-1` });
