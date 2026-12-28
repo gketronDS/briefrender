@@ -148,7 +148,8 @@ The commands exit with 0 when they did what you asked, with 1 when they did not 
 A project keeps `deck.json`, `plan.json`, the pictures in `assets/` that the deck names (a brand's logo too) and, if you gave it, the original PowerPoint file. An original belongs to the deck that was read from it: after you save a deck from another PowerPoint file, `save` says that its original is not kept until you add that file too. It does not keep these yet, so they exist only in your folder:
 
 - the fact check in `plan.json`; run `check` again after opening;
-- the voice: `voice.json` and everything in `voice/`, your own recordings and paid voices too;
+- the voice: `voice.json`, `takes.json` and everything in `voice/`, your own recordings, camera videos and paid voices too;
+- which faces are shown, and where: `presenter.json`;
 - the video and its files: `video.mp4`, `manifest.json`, `captions.vtt`, `captions.srt`, `render-report.json`;
 - the cost records: `plan-cost.json`, `plan-cost-history.jsonl`, `voice-cost.json`, `voice-cost-history.jsonl`;
 - the paid replies of the models in `model-replies/`;
