@@ -11,6 +11,7 @@ import { writeFileAtomically } from '../../media-executor/src/job-files.ts';
 import { tracingVariablesSet } from '../director/director-graph.ts';
 import { createFreeStandInGateway } from '../director/free-stand-in.ts';
 import type { EvaluationTracing } from '../gateway/langfuse-run.ts';
+import { whyNothingIsSent } from '../gateway/langfuse-request.ts';
 import { OPT_OUT_HINT, findStoreRefusal, isRecorded, readTracingSettings, startEvaluationTracing } from '../gateway/langfuse-setup.ts';
 import type { TracingDecision, TrackingChoice } from '../gateway/langfuse-setup.ts';
 import { MACHINERY_CHECKS } from './checks.ts';
@@ -224,7 +225,7 @@ async function runPreview(dataset: Dataset, io: EvaluationIo): Promise<number> {
 async function runPush(dataset: Dataset, io: EvaluationIo, environment: EvaluationEnvironment): Promise<number> {
   const decision = readTracingSettings(environment.env, environment.trackingChoice);
   if (decision.kind !== 'on') {
-    io.stderr.write(`${pushRefusal(decision)} Nothing was sent.\n`);
+    io.stderr.write(`${whyNothingIsSent(decision, 'a dataset')} Nothing was sent.\n`);
     return EXIT_FAILED;
   }
   const { settings } = decision;
@@ -237,17 +238,4 @@ async function runPush(dataset: Dataset, io: EvaluationIo, environment: Evaluati
   const { id } = dataset.manifest;
   io.stdout.write(`Pushed ${outcome.count} case(s) to the dataset "${id}" at ${printableLine(settings.baseUrl, LONG_TEXT)}. Pushing again changes them in place.\n`);
   return EXIT_OK;
-}
-
-function pushRefusal(decision: Exclude<ReturnType<typeof readTracingSettings>, { kind: 'on' }>): string {
-  switch (decision.kind) {
-    case 'off':
-      return 'Tracking is turned off, and that also turns off pushing to Langfuse.';
-    case 'not-set-up':
-      return 'No Langfuse server is set up: LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY are not set. See docs/tracing-with-langfuse.md.';
-    case 'save':
-      return 'Records are only saved here, and a dataset has to reach a Langfuse server: set LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY. See docs/tracing-with-langfuse.md.';
-    case 'refused':
-      return decision.refusal.message;
-  }
 }
