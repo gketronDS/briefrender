@@ -239,6 +239,9 @@ async function propose(
   const model = guard === null ? createStoryStandInGateway() : withReplyCache(guard, join(folder, REPLY_CACHE_FOLDER));
   const recorded: ModelGateway = withUsageLedger(model, ledger);
   const recording = await startStoryRecording(folder, mode, tracingPlan, environment.traceExporter);
+  if ('status' in recording) {
+    return recording;
+  }
   onRecording(recording);
   const { tracing, notes, finish } = recording;
   const gateway = tracing === null ? recorded : tracing.traceGateway(recorded);

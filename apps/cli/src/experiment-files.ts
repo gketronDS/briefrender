@@ -40,6 +40,9 @@ export type AttemptReading =
   // One plain sentence that says why the run must not start.
   | { kind: 'problem'; message: string };
 
+// Said by a run that would have been recorded and stops instead. Nothing was sent by then.
+export const RECORDING_NOT_STARTED = 'Nothing was sent, because the recording of this run could not be started; installing the packages again with npm ci may help.';
+
 const NOTHING_DONE = 'Nothing was sent or written.';
 
 function problem(sentence: string): AttemptReading & { kind: 'problem' } {

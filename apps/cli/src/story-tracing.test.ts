@@ -364,6 +364,7 @@ test('a trace that cannot be started leaves the run unrecorded, says so, and sto
   } as unknown as TraceStore;
   const plan = { decision: { kind: 'save' as const, store, includeContent: false }, experimentAttempt: null };
   const recording = await startStoryRecording(await sourceFolder(t), { kind: 'stand_in' }, plan);
+  assert.ok(!('status' in recording));
   assert.equal(recording.tracing, null);
   assert.deepEqual(recording.notes, ['The trace of this run is not recorded, because of an error in this program. The run itself is not affected.']);
   assert.equal(await recording.send(), null);

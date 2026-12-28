@@ -5,7 +5,7 @@ import type { ExperimentAttempt, StoryRun, StoryTracing } from '../../orchestrat
 import { NOT_RECORDED_LINE, findStoreRefusal, isRecorded, readTracingSettings, startStoryTracing } from '../../orchestrator/gateway/langfuse-setup.ts';
 import type { TracingDecision } from '../../orchestrator/gateway/langfuse-setup.ts';
 import type { StoryEnding } from '../../orchestrator/story/story-facts.ts';
-import { forgetWrittenTrace, readAttemptForRun, rememberWrittenTrace, runFactsOf } from './experiment-files.ts';
+import { RECORDING_NOT_STARTED, forgetWrittenTrace, readAttemptForRun, rememberWrittenTrace, runFactsOf } from './experiment-files.ts';
 import { refusal } from './story-files.ts';
 import type { StoryMode, StoryRefusal } from './story-results.ts';
 import { readTrackingChoice } from './tracking-choice.ts';
@@ -53,8 +53,9 @@ export async function planStoryTracing(folder: string, mode: StoryMode, env: Rea
   return oldTraceRefusal === null ? { decision, experimentAttempt: reading.attempt } : refusal('cannot_write', oldTraceRefusal);
 }
 
-// Never rejects: a problem in tracing does not stop a story.
-export async function startStoryRecording(folder: string, mode: StoryMode, { decision, experimentAttempt }: StoryTracingPlan, exporter?: SpanExporter): Promise<StoryRecording> {
+// Never rejects. A problem in tracing does not stop a story, with one exception: a real attempt of an
+// experiment that nobody could find in Langfuse is wasted money, and by now nothing was sent.
+export async function startStoryRecording(folder: string, mode: StoryMode, { decision, experimentAttempt }: StoryTracingPlan, exporter?: SpanExporter): Promise<StoryRecording | StoryRefusal> {
   if (!isRecorded(decision)) {
     return notRecorded(decision.kind === 'not-set-up' ? [NOT_RECORDED_LINE] : []);
   }
@@ -63,7 +64,8 @@ export async function startStoryRecording(folder: string, mode: StoryMode, { dec
     const run = await startStoryTracing(decision, exporter, () => runFactsOf(folder, runKind, experimentAttempt));
     return run === null ? notRecorded([]) : recordingOf(folder, run);
   } catch {
-    return notRecorded([NOT_RECORDED_ERROR]);
+    const isRealAttempt = experimentAttempt?.kind === 'real';
+    return isRealAttempt ? refusal('not_set_up', RECORDING_NOT_STARTED) : notRecorded([NOT_RECORDED_ERROR]);
   }
 }
 

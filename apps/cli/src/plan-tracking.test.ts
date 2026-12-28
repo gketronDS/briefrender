@@ -176,7 +176,7 @@ test('with both keys the run is tracked without being asked, and the traces reac
   // The check the opt-out tests rely on: a tracked run does need the libraries.
   const blocked = await runWithoutLibraries([folder, '--stand-in'], { HOME: await homeWith(t), ...KEYS, LANGFUSE_BASE_URL: server.address });
   assert.notEqual(blocked.exitCode, 0);
-  assert.match(blocked.stderr, /must not be loaded by this run/);
+  assert.match(blocked.stderr, /^Nothing was sent, because the recording of this run could not be started; [^\n]+\n$/);
 });
 
 test('a server that is down costs one line; the plan is written regardless', async (t) => {
@@ -220,7 +220,7 @@ test('the traced runs of one folder share a session, and two folders do not', as
 test('no session file is written when the tracing libraries cannot be loaded', async (t) => {
   const folder = await deckFolder(t);
   const run = await runWithoutLibraries([folder, '--stand-in'], { HOME: await homeWith(t), ...KEYS });
-  assert.match(run.stderr, /must not be loaded by this run/);
+  assert.match(run.stderr, /^Nothing was sent, because the recording of this run could not be started; [^\n]+\n$/);
   assert.ok(!existsSync(join(folder, TRACE_SESSION_FILE)));
 });
 
