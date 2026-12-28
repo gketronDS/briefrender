@@ -8,7 +8,7 @@ import type { OpenedFile } from '../../../packages/server/src/projects/open-proj
 import { writeLocalFile } from '../../../packages/server/src/testing/sample-project.ts';
 import { voiceEntry, voiceJsonText } from '../../../packages/server/src/testing/sample-voice.ts';
 import { openCopy, useSavedJob } from '../src/testing/project-fixture.ts';
-import { changePlan, changeVoice } from '../src/testing/project-jobs.ts';
+import { changePlan, changeVoice, losingAnswers } from '../src/testing/project-jobs.ts';
 import { runProject } from '../src/testing/run-project.ts';
 
 const job = useSavedJob();
@@ -59,6 +59,18 @@ test('missing sound is named, and can be stored again only from a folder that ho
   await rm(join(job.folder, 'voice/elevenlabs/s1-Ann.json'));
   const some = await status();
   assert.ok(some.includes(named) && !some.includes('If BRIEFRENDER_OBJECTS_FOLDER'), some);
+});
+
+test('a voice that was kept after all is named, also when the folder cannot be compared then', async () => {
+  await changeVoice(job.folder, 'Ann');
+  await runProject(job, ['save', job.folder], { wrapDatabase: (database) => losingAnswers({ ...job.services, database }).database });
+  await rm(join(job.folder, 'deck.json'));
+  const statusOfBroken = () => runProject(job, ['status', job.folder]);
+  const { exitCode, stderr } = await statusOfBroken();
+  assert.equal(exitCode, 1);
+  assert.match(stderr, /^The voice of the earlier save was kept: it is track 1\.\nCannot read deck/);
+  // It is settled now, and told only once.
+  assert.match((await statusOfBroken()).stderr, /^Cannot read deck/);
 });
 
 const removeStored = (file: OpenedFile | undefined) => rm(join(job.scratch, 'store', file?.object.key ?? 'none'));

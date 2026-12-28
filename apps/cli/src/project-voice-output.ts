@@ -1,7 +1,7 @@
 // The sentences of the `project` commands about the voice. After `create` and `save` the version is
 // saved, so none of them may sound as if the whole folder was not.
 import type { CliIo } from './cli.ts';
-import { printLines, reasonOf, saveCommand, shortList } from './project-output.ts';
+import { earlierVoiceLine, printLines, reasonOf, saveCommand, shortList } from './project-output.ts';
 import type { KeptVoice } from './project-voice.ts';
 import type { VoiceState } from './voice-state.ts';
 
@@ -32,7 +32,7 @@ export function printKeptVoice(io: CliIo, report: VoiceReport): boolean {
 }
 
 function recoveredLines({ recoveredTrack }: VoiceReport): string[] {
-  return recoveredTrack === null ? [] : [`The voice of the earlier save was kept: it is track ${recoveredTrack}.`];
+  return recoveredTrack === null ? [] : [earlierVoiceLine(recoveredTrack)];
 }
 
 function clipLines(clips: KeptVoice['clips']): string[] {

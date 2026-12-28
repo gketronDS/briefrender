@@ -42,7 +42,7 @@ export function printUnsaved(io: CliIo, failure: FailedSave): number {
     return EXIT_FAILED;
   }
   if (earlierSave.status === 'voice_found') {
-    printLines(io.stderr, [`The voice of the earlier save was kept: it is track ${earlierSave.trackNumber}.`]);
+    printLines(io.stderr, [earlierVoiceLine(earlierSave.trackNumber)]);
     return printNothingNow(io, failure);
   }
   if (earlierSave.status === 'not_compared') {
@@ -55,6 +55,10 @@ export function printUnsaved(io: CliIo, failure: FailedSave): number {
 
 export function earlierSaveLine(versionNumber: number): string {
   return `The earlier save worked: it is version ${versionNumber}.`;
+}
+
+export function earlierVoiceLine(trackNumber: number): string {
+  return `The voice of the earlier save was kept: it is track ${trackNumber}.`;
 }
 
 // For a save that keeps no note of an earlier try, such as `create`: only this try is spoken of.

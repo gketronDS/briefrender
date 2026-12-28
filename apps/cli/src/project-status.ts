@@ -45,22 +45,27 @@ export interface FolderState {
   notKept: NotKept;
 }
 
-// `recoveredVersion` is the version that an interrupted save turned out to have made, or null. It
-// is told only once, so a failure after that must not swallow it.
-export type FailedStatus = (Refused | NotKnown) & { recoveredVersion: number | null };
+// The version that an interrupted save turned out to have made, or the number of its voice track;
+// null when there was none. It is told only once, so a failure after that must not swallow it.
+interface Recovered {
+  recoveredVersion: number | null;
+  recoveredTrack: number | null;
+}
+
+export type FailedStatus = (Refused | NotKnown) & Recovered;
 
 export async function folderState(services: ProjectServices, principal: Principal, folder: string): Promise<{ status: 'known'; state: FolderState } | FailedStatus> {
-  let recoveredVersion: number | null = null;
+  let recovered: Recovered = { recoveredVersion: null, recoveredTrack: null };
   try {
     const linked = await linkForReading(services, principal, folder);
     if (linked.status !== 'linked') {
-      return { ...linked, recoveredVersion };
+      return { ...linked, ...recovered };
     }
-    recoveredVersion = linked.wasRecovered ? linked.link.versionNumber : null;
+    recovered = { recoveredVersion: linked.wasRecovered ? linked.link.versionNumber : null, recoveredTrack: linked.recoveredTrack };
     const compared = await compareWithProject(services, principal, folder, linked.link);
-    return compared.status === 'refused' ? { ...compared, recoveredVersion } : { status: 'known', state: compared.state };
+    return compared.status === 'refused' ? { ...compared, ...recovered } : { status: 'known', state: compared.state };
   } catch (error) {
-    return { ...refusalForError(error), recoveredVersion };
+    return { ...refusalForError(error), ...recovered };
   }
 }
 

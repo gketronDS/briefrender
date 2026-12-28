@@ -13,7 +13,7 @@ import { readProjectLink } from './project-link.ts';
 import { listLines, versionLines } from './project-list.ts';
 import { openIntoFolder } from './project-open.ts';
 import { addOriginal } from './project-original.ts';
-import { earlierSaveLine, EXIT_FAILED, EXIT_OK, messageOf, missingLines, notKeptLines, originalAdvice, otherDeckLine, printFailure, printLeftLock, printLines, printNothingNow, printUnsaved, reasonOf, storedAgainLines } from './project-output.ts';
+import { earlierSaveLine, earlierVoiceLine, EXIT_FAILED, EXIT_OK, messageOf, missingLines, notKeptLines, originalAdvice, otherDeckLine, printFailure, printLeftLock, printLines, printNothingNow, printUnsaved, reasonOf, storedAgainLines } from './project-output.ts';
 import { refusalForError, refused } from './project-refusal.ts';
 import { saveFolder } from './project-save.ts';
 import { connectProjects, migrateProjects, readProjectSettings } from './project-services.ts';
@@ -176,6 +176,7 @@ async function runStatus({ folder }: ArgumentsOf<'status'>, io: CliIo, services:
   const result = await folderState(services, LOCAL_PRINCIPAL, folder);
   if (result.status !== 'known') {
     printLines(io.stderr, result.recoveredVersion === null ? [] : [earlierSaveLine(result.recoveredVersion)]);
+    printLines(io.stderr, result.recoveredTrack === null ? [] : [earlierVoiceLine(result.recoveredTrack)]);
     return printFailure(io, result);
   }
   const { state } = result;
