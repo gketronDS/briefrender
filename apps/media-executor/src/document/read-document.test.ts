@@ -112,6 +112,7 @@ test('a hidden part of a page ends where HTML ends it, and the rest is kept', as
     ['<table><tr><th>A<th>B<tr><td hidden>No<td>Yes<td>1<tr hidden><td>No<tr><td>x<td>2</table>', ['table [] A | B\nYes | 1\nx | 2']],
     ['<p>One <span hidden>No</p>Yes', ['text [] One\n\nYes']],
     ['<section><div hidden>No</section>Yes', ['text [] Yes']],
+    ['<div><template><p>a</div>No</template>Yes</div>', ['text [] Yes']],
     ['<svg/>Yes<math/>', ['text [] Yes']],
     ['<div hidden><svg/><div>No</div>No</div>Yes', ['text [] Yes']],
     ['<form action="x"><h1>T</h1><p>Yes</p><button>Send</button></form>', ['text [T] Yes']],
@@ -137,8 +138,9 @@ test('raised signs never make another number, in any format', async () => {
 });
 
 test('raised letters are powers, ordinals or small labels', async () => {
-  const page = '<p>2<sup>n</sup>, O(n<sup>k</sup>), 40 feet<sup>2</sup>, Brand<sup>TM</sup>, Gateway<sup>new</sup></p>';
-  assert.deepEqual(shape((await read(page, 'html')).passages), ['text [] 2^n, O(n^k), 40 feet^2, BrandTM, Gateway new']);
+  const page = '<p>2<sup>n</sup>, O(n<sup>k</sup>), 40 feet<sup>2</sup>, 9 seconds<sup>2</sup>, the n<sup>th</sup>, parameters<sup>1</sup>, Brand<sup>TM</sup>, Gateway<sup>new</sup></p>';
+  assert.deepEqual(shape((await read(page, 'html')).passages), ['text [] 2^n, O(n^k), 40 feet^2, 9 seconds^2, the nth, parameters, BrandTM, Gateway new']);
+  assert.deepEqual(shape((await read('2<sup><i>n</i></sup>', 'markdown')).passages), ['text [] 2^n']);
 });
 
 test('a blank that groups the digits of a number stays', async () => {
@@ -168,11 +170,15 @@ test('a page: tables that only arrange it, tables inside tables, and formulas', 
 test('a page: data tables stay tables, also with headings or code in their cells', async () => {
   const prices = '<table><tr><th>Plan<th><h3>Basic</h3><th><h3>Pro</h3><tr><td>Price<td>$5<td>$9</table>';
   const options = '<table><tr><th>Name<th>Example<tr><td>port<td><pre>a: 1\nb: 2</pre></table>';
+  const cards = '<table><tr><th>Plan<th>Price<tr><td><h3>Pro</h3><p>For teams</p></td><td>$20</table>';
+  assert.deepEqual(shape((await read(cards, 'html')).passages), ['table [] Plan | Price\nPro For teams | $20']);
   assert.deepEqual(shape((await read(prices + options, 'html')).passages), ['table [] Plan | Basic | Pro\nPrice | $5 | $9', 'table [] Name | Example\nport | a: 1 b: 2']);
 });
 
 test('a page: a button that does something is no part of the heading', async () => {
   assert.deepEqual(shape((await read('<h2>Install <button>Copy link</button></h2><p>x</p>', 'html')).passages), ['text [Install] x']);
+  const headings = '<h2><a href="/m">Menu</a></h2><p>x</p><h2>How to <a>share</a></h2><p>x</p><h2><button>Share</button></h2><p>x</p>';
+  assert.deepEqual((await read(headings, 'html')).passages.map((passage) => passage.section[0]), ['Menu', 'How to share', 'Share']);
 });
 
 test('a page without a main part keeps its header, but not its footer', async () => {
@@ -197,6 +203,13 @@ test('Markdown: shown code keeps its comments, and hidden ones go wherever code 
     [['> ```', '> code', '', 'Public <!-- internal --> text'], ['code [] code', 'text [] Public text']],
     [['~~~', '<!-- a -->', '~~~js', '<!-- b -->', '~~~', '<!-- c -->', 'x'], ['code [] <!-- a -->\n~~~js\n<!-- b -->', 'text [] x']],
     [['- ```js', '  run()', '  ```', '- Then <!-- d --> wait'], ['code [] run()', 'list [] • Then wait']],
+    [
+      ['1. Install:', '', '    ```bash', '    npm ci', '    ```', '', '    Then configure: <!-- e -->', '', '    ```bash', '    npm start', '    ```', '', '2. Done'],
+      ['list [] 1. Install:', 'code [] npm ci', 'text [] Then configure:', 'code [] npm start', 'list [] 2. Done'],
+    ],
+    [['1. Add this:', '', '        <script src="x.js"></script>', '', '2. Done'], ['list [] 1. Add this:', 'code [] <script src="x.js"></script>', 'list [] 2. Done']],
+    [['- One', '', '  More.', '', '  - In', '', '    Deep.', '- Two'], ['list [] • One More.\n• In Deep.\n• Two']],
+    [['1. ```js', '   run()', '     x', '   ```'], ['code [] run()\n  x']],
     [['Not a digit: [^a-z] here'], ['text [] Not a digit: [^a-z] here']],
   ];
   for (const [lines, expected] of cases) {

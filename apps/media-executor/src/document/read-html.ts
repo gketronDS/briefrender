@@ -66,7 +66,9 @@ class PageReader {
   readonly #words = new RunningText();
   #heading: { level: number; anchor?: string } | null = null;
   // The words of a link or button inside a heading, until it is known whether they belong to it.
-  #headingPart: RunningText | null = null;
+  #headingPart: { words: RunningText; isButton: boolean } | null = null;
+  // What a button in the heading does, in case the heading has no other words.
+  #headingCommand = '';
   #shift: Shift | null = null;
   // '• ', or the number of a step.
   #itemMark: string | null = null;
@@ -103,7 +105,7 @@ class PageReader {
   }
 
   #say(text: string): void {
-    const words = this.#headingPart ?? this.#words;
+    const words = this.#headingPart?.words ?? this.#words;
     if (this.#shift !== null) {
       words.addShifted(this.#shift, text);
     } else {
@@ -161,7 +163,7 @@ class PageReader {
       this.#codeDepth += 1;
     } else if ((tag === 'a' || tag === 'button') && this.#heading !== null) {
       this.#endHeadingPart();
-      this.#headingPart = new RunningText();
+      this.#headingPart = { words: new RunningText(), isButton: tag === 'button' };
     } else if (tag === 'sup' || tag === 'sub') {
       this.#shift = tag === 'sup' ? 'raised' : 'lowered';
     }
@@ -178,9 +180,12 @@ class PageReader {
   }
 
   #endHeadingPart(): void {
-    const text = this.#headingPart?.take() ?? '';
+    const text = this.#headingPart?.words.take() ?? '';
+    const isCommand = this.#headingPart?.isButton === true && BUTTON_COMMAND.test(text);
     this.#headingPart = null;
-    if (!HEADING_LINK.test(text) && !BUTTON_COMMAND.test(text)) {
+    if (isCommand) {
+      this.#headingCommand = text;
+    } else if (!HEADING_LINK.test(text)) {
       this.#words.add(text);
     }
   }
@@ -210,7 +215,7 @@ class PageReader {
       this.#tables.at(-1)?.startRow();
     } else if (tag === 'td' || tag === 'th') {
       this.#itemMark = null;
-      this.#tables.at(-1)?.startCell(spanOf(attributes.get('colspan')), spanOf(attributes.get('rowspan')));
+      this.#tables.at(-1)?.startCell(spanOf(attributes.get('colspan')), spanOf(attributes.get('rowspan')), tag === 'th');
     }
   }
 
@@ -279,8 +284,10 @@ class PageReader {
     const heading = this.#heading;
     this.#heading = null;
     const sentence = tidyBlanks(words);
+    const command = tidyBlanks(this.#headingCommand);
+    this.#headingCommand = '';
     if (heading !== null) {
-      this.#add({ kind: 'heading', level: heading.level, text: sentence, anchor: heading.anchor });
+      this.#add({ kind: 'heading', level: heading.level, text: sentence || command, anchor: heading.anchor });
     } else if (sentence !== '') {
       this.#add(this.#itemMark !== null ? { kind: 'list', text: `${this.#itemMark}${sentence}` } : { kind: 'text', text: sentence });
       // A second paragraph of the same step has no number of its own.

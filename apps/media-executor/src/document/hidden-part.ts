@@ -9,6 +9,9 @@ const ENDS_PARAGRAPH: ReadonlySet<string> = new Set([
   'header', 'hr', 'main', 'menu', 'nav', 'ol', 'p', 'pre', 'section', 'table', 'ul',
 ]);
 
+// Nothing outside these can end them.
+const CLOSED_ONLY_BY_ITSELF: ReadonlySet<string> = new Set(['template', 'svg', 'math', 'select', 'object']);
+
 interface EndsByItself {
   // The opening tags that end it, unless they stand in a list or table of its own.
   before: ReadonlySet<string>;
@@ -74,6 +77,9 @@ export class HiddenPart {
 
   // '<section><div hidden>x</section>' ends the hidden part although its own tag stays open.
   #closesAround(tag: string): boolean {
+    if (CLOSED_ONLY_BY_ITSELF.has(this.#tag)) {
+      return false;
+    }
     // Any other block has already ended an open <p>, which rarely has a closing tag.
     const isEndedParagraph = tag === 'p' && !this.#inlineTags.has(this.#tag);
     return !this.#inlineTags.has(tag) && !isEndedParagraph && (this.#openAround.get(tag) ?? 0) > 0;

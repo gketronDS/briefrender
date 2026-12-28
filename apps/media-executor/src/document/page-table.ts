@@ -1,6 +1,6 @@
 // One table of a web page while it is read. Many tables hold data, but some only arrange the page:
-// those with a single row or column, with other tables in their cells, or with a heading and its
-// text in one cell. Of these the cells' contents are kept one after another, as if there were no table.
+// those with a single row or column, with other tables in their cells, or without names for
+// its columns and with a heading and its text in one cell. Of these the cells' contents are kept one after another, as if there were no table.
 import type { Block } from './blocks.ts';
 import { TableGrid } from './table-grid.ts';
 
@@ -13,13 +13,16 @@ interface PageCell {
 export class PageTable {
   readonly #rows: PageCell[][] = [];
   #openCell: PageCell | null = null;
+  // Only tables that hold data name their rows or columns.
+  #hasNames = false;
 
   startRow(): void {
     this.#openCell = null;
     this.#rows.push([]);
   }
 
-  startCell(columnSpan: number, rowSpan: number): void {
+  startCell(columnSpan: number, rowSpan: number, isName: boolean): void {
+    this.#hasNames ||= isName;
     if (this.#rows.length === 0) {
       this.#rows.push([]);
     }
@@ -40,7 +43,8 @@ export class PageTable {
   finished(): { blocks: Block[]; isCut: boolean } {
     const cells = this.#rows.flat();
     const contents = cells.flatMap((cell) => cell.blocks);
-    if (cells.some(arrangesPage)) {
+    const holdsTable = contents.some((block) => block.kind === 'table');
+    if (holdsTable || (!this.#hasNames && cells.some(holdsHeadedText))) {
       return { blocks: contents, isCut: false };
     }
     const grid = new TableGrid();
@@ -56,9 +60,8 @@ export class PageTable {
   }
 }
 
-function arrangesPage({ blocks }: PageCell): boolean {
-  const hasHeadedText = blocks.length > 1 && blocks.some((block) => block.kind === 'heading');
-  return hasHeadedText || blocks.some((block) => block.kind === 'table');
+function holdsHeadedText({ blocks }: PageCell): boolean {
+  return blocks.length > 1 && blocks.some((block) => block.kind === 'heading');
 }
 
 function textOf(block: Block): string {

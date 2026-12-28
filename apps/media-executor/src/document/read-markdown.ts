@@ -52,6 +52,8 @@ class MarkdownReader {
   // The names of the footnotes that have words; only these are marks where they stand in a text.
   readonly #footnotes: ReadonlySet<string>;
   #previousIsBlank = true;
+  // How far in the words of the last list item stand; what follows as far in belongs to the item.
+  #itemWidth = 0;
   readonly #blocks: Block[] = [];
   #title: string | null = null;
   #pictureCount = 0;
@@ -102,22 +104,24 @@ class MarkdownReader {
     return true;
   }
 
-  // Lines that stand four blanks in show code, unless they go on with a paragraph or a list.
+  // Lines that stand four blanks further in than the text around them show code, unless they go
+  // on with a paragraph.
   #isIndentedCode(line: string): boolean {
-    const isInList = this.#open?.kind === 'list';
-    return INDENTED_CODE.test(line) && line.trim() !== '' && !isInList && (this.#previousIsBlank || this.#open?.kind === 'code');
+    const inItem = withoutIndent(line, this.#itemWidth);
+    const isNestedItem = this.#itemWidth > 0 && this.#open?.kind !== 'code' && LIST_ITEM.test(inItem);
+    return INDENTED_CODE.test(inItem) && line.trim() !== '' && !isNestedItem && (this.#previousIsBlank || this.#open?.kind === 'code');
   }
 
   #takeLine(typed: string, nextLine: string): void {
     const line = withoutQuoteMarks(typed);
     // A block of code can begin right behind the mark of a list item.
-    const [, itemIndent = '', , itemWords] = LIST_ITEM.exec(line) ?? [];
+    const itemWords = LIST_ITEM.exec(line)?.[3];
     const isItemWithCode = itemWords !== undefined && FENCE.test(itemWords);
     const [, indent = '', marks] = FENCE.exec(isItemWithCode ? itemWords : line) ?? [];
     if (marks !== undefined && (isItemWithCode || !this.#isIndentedCode(line))) {
       this.#close();
-      const itemWidth = isItemWithCode ? itemIndent.length + 2 : 0;
-      this.#fence = { marks, indent: indent.length + itemWidth, quoteDepth: splitQuoteMarks(typed, Infinity).depth };
+      this.#itemWidth = isItemWithCode ? line.length - itemWords.length : this.#itemWidth;
+      this.#fence = { marks, indent: isItemWithCode ? this.#itemWidth : indent.length, quoteDepth: splitQuoteMarks(typed, Infinity).depth };
       return;
     }
     const open = this.#open;
@@ -155,6 +159,9 @@ class MarkdownReader {
   #takeWords(line: string, nextLine: string): void {
     const open = this.#open;
     const startsTable = line.includes('|') && nextLine.includes('|') && isTableRule(nextLine);
+    if (open?.kind !== 'list' && /^\S/.test(line)) {
+      this.#itemWidth = 0;
+    }
     if (startsTable || (open?.kind === 'table' && line.includes('|'))) {
       this.#add('table', line);
       return;
@@ -162,14 +169,15 @@ class MarkdownReader {
     const item = LIST_ITEM.exec(line);
     // In the middle of a paragraph, '2019. We grew' is the end of a sentence and the next one.
     const isMidSentence = open?.kind === 'text' && !this.#previousIsBlank && item?.[2] !== undefined && item[2] !== '1';
-    if (item !== null && !isMidSentence) {
+    if (item !== null && !isMidSentence && !this.#isIndentedCode(line)) {
       const mark = item[2] === undefined ? '•' : `${this.#steps.next((item[1] ?? '').length, item[2])}.`;
+      this.#itemWidth = line.length - (item[3] ?? '').length;
       this.#add('list', `${mark} ${item[3] ?? ''}`);
+    } else if (this.#isIndentedCode(line)) {
+      this.#add('code', withoutIndent(line, this.#itemWidth).replace(INDENTED_CODE, ''));
     } else if (open?.kind === 'list' && (!this.#previousIsBlank || /^\s{2,}/.test(line))) {
       // The rest of the item above.
       open.lines[open.lines.length - 1] += ` ${line.trim()}`;
-    } else if (this.#isIndentedCode(line)) {
-      this.#add('code', line.replace(INDENTED_CODE, ''));
     } else {
       this.#steps.startAgain();
       this.#add('text', line);
@@ -221,6 +229,7 @@ class MarkdownReader {
   }
 
   #addHeading(level: number, typed: string): void {
+    this.#itemWidth = 0;
     this.#steps.startAgain();
     this.#pictureCount += countPictures(typed);
     const text = this.#wordsOf(typed);
@@ -320,7 +329,7 @@ const LINK = /\[([^[\]]*)\](?:\([^()]*(?:\([^()]*\)[^()]*)?\)|\[[^[\]]*\])/g;
 const WEB_LINK = /<(https?:\/\/[^<>\s]+)>/g;
 // A letter must follow at once, so 'a < b and c > d' stays as it is.
 // Raised and lowered signs, also as a link to a footnote.
-const SHIFTED = /<(sup|sub)\b[^<>]{0,300}>(?:<a\b[^<>]{0,500}>)?([^<>]{0,100})(?:<\/a>)?<\/su[pb]>/gi;
+const SHIFTED = /<(sup|sub)\b[^<>]{0,300}>(?:<a\b[^<>]{0,500}>)?((?:[^<>]|<\/?(?!su[pb]\b)[a-z]{1,10}>){0,100})<\/su[pb]>/gi;
 const FOOTNOTE_MARK = /\[\^([^[\]]{1,60})\]/g;
 const HTML_TAG = /<\/?[a-z][a-z0-9-]*(?:\s[^<>]*)?\/?>/gi;
 const INLINE_CODE = /`+([^`]*)`+/g;
@@ -340,7 +349,8 @@ function countPictures(line: string): number {
 }
 
 function writeShifted(_match: string, tag: string, typed: string, position: number, whole: string): string {
-  return shiftedText(whole.slice(Math.max(0, position - 60), position), tag.toLowerCase() === 'sup' ? 'raised' : 'lowered', typed);
+  const text = typed.replace(/<[^<>]*>/g, '');
+  return shiftedText(whole.slice(Math.max(0, position - 60), position), tag.toLowerCase() === 'sup' ? 'raised' : 'lowered', text);
 }
 
 function inlineText(line: string, footnotes: ReadonlySet<string>): string {

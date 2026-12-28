@@ -65,7 +65,7 @@ export function shiftedText(before: string, shift: Shift, typed: string): string
   if (isFootnoteMark(before, text)) {
     return '';
   }
-  const isOrdinal = /\d$/.test(before) && /^(?:st|nd|rd|th|er|re|ère|ème)$/i.test(text);
+  const isOrdinal = /(?:\d|\bn)$/.test(before) && /^(?:st|nd|rd|th|er|re|ère|ème)$/i.test(text);
   // '1st' and 'Brand™' read well as they are.
   if (text === '' || isOrdinal || /^(?:[™®©℠]|TM|SM)$/.test(text)) {
     return typed;
@@ -75,16 +75,24 @@ export function shiftedText(before: string, shift: Shift, typed: string): string
 }
 
 // Behind these a small raised number belongs to the unit: '40 feet²'.
-const LONG_UNIT = /(?:feet|foot|inch|inches|yards?|miles?|met(?:er|re)s?)$/i;
+const LONG_UNIT = /(?<!\p{L})(?:feet|foot|inch|inches|yards?|miles?|(?:kilo|centi|milli)?met(?:er|re)s?)$/iu;
+// '9 seconds', where the word may be a unit too; its first group is the number.
+const COUNTED_WORD = /(?:^|\s)(\S*\d\S*)\s?\p{L}+$/u;
+const YEAR_OR_QUARTER = /^\(?(?:(?:19|20)\d\d|[QH][1-4])$/i;
+
+function countsSomething(before: string): boolean {
+  const number = COUNTED_WORD.exec(before)?.[1];
+  return number !== undefined && !YEAR_OR_QUARTER.test(number);
+}
 
 // '[3]', '*' or a small number behind a word or a full stop: 'revenue¹', 'last year.²'. Behind a
-// number, a short word or a symbol, or behind a unit, it is a power: '10⁶',
-// 'm²', 'x²', '40 feet²'.
+// number, a short word or a symbol, or behind a word that may be a unit, it is a
+// power: '10⁶', 'm²', 'x²', '9 seconds²'. In doubt it is written, so that nothing is lost.
 function isFootnoteMark(before: string, text: string): boolean {
   if (/^(?:\[[^\]]{1,10}\]|[*†‡]{1,3})$/.test(text)) {
     return true;
   }
   const isSmallNumber = /^\d{1,3}(?:\s?[,–-]\s?\d{1,3})*$/.test(text);
-  const followsWord = /\p{L}{4}$/u.test(before) && !LONG_UNIT.test(before);
+  const followsWord = /\p{L}{4}$/u.test(before) && !LONG_UNIT.test(before) && !countsSomething(before);
   return isSmallNumber && (followsWord || /[.,;:!?"”’»]$/u.test(before.trimEnd()));
 }
