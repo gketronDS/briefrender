@@ -19,7 +19,9 @@ export type EarlierSave =
   // The folder may be exactly this version.
   | { status: 'not_compared'; versionNumber: number }
   | { status: 'not_known' }
-  | { status: 'found'; versionNumber: number };
+  | { status: 'found'; versionNumber: number }
+  // Its version was known to be saved, and only the voice was not known: that was kept.
+  | { status: 'voice_found'; trackNumber: number };
 
 // A person reads "not saved" about the folder, and not about one attempt. So a failed save says
 // what is known of the attempt before it too.

@@ -4,6 +4,7 @@ import type { Deck } from '../../../contracts/src/deck.ts';
 import { LONG_TEXT, quoted } from '../../../contracts/src/printable-text.ts';
 import { isSafeRelativePath } from '../../../contracts/src/safe-path.ts';
 import type { ProjectRefusal, ProjectRefusalCode } from './refusals.ts';
+import { LONGEST_PATH, isPathTooLong } from './stored-path.ts';
 
 // A file that was found in the job folder.
 export interface LocalFile {
@@ -30,11 +31,7 @@ const ALLOWED_MEDIA_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/bmp'
 const SHA256 = /^[0-9a-f]{64}$/;
 // Half of a character pair, which UTF-8 cannot hold. The database would keep another character
 // in its place, so the stored path would no longer be the one the deck names.
-const HALF_CHARACTER = /\p{Cs}/u;
-// The path is part of a primary key, and PostgreSQL's index takes at most about 2,700 bytes. A
-// character has up to four.
-const LONGEST_PATH = 500;
-const PATH_IS_TOO_LONG = new RegExp(`^.{${LONGEST_PATH + 1}}`, 'su');
+export const HALF_CHARACTER = /\p{Cs}/u;
 
 // In deck order: slide pictures, the pictures of elements, then the logo of a deck that was made
 // from a brief. A reference without a path
@@ -63,14 +60,11 @@ export function pptxSourceSha256(source: Record<string, unknown>): string | null
 
 // Null when every reference is safe and its file is there with the promised contents.
 export function checkDeckFiles(references: readonly FileReference[], files: readonly LocalFile[]): ProjectRefusal | null {
-  const filesByPath = new Map(files.map((file) => [file.path, file]));
-  const listedPaths = new Set<string>();
-  for (const { path } of files) {
-    if (listedPaths.has(path)) {
-      return refusal('invalid_document', `The file ${quoted(path, LONG_TEXT)} is listed twice, so it is not clear which one to save.`);
-    }
-    listedPaths.add(path);
+  const listedTwice = refuseListedTwice(files);
+  if (listedTwice !== null) {
+    return listedTwice;
   }
+  const filesByPath = new Map(files.map((file) => [file.path, file]));
   const hashesByPath = new Map<string, string>();
   for (const reference of references) {
     const earlierHash = hashesByPath.get(reference.path) ?? reference.sha256;
@@ -83,13 +77,24 @@ export function checkDeckFiles(references: readonly FileReference[], files: read
   return null;
 }
 
+export function refuseListedTwice(files: readonly LocalFile[]): ProjectRefusal | null {
+  const listedPaths = new Set<string>();
+  for (const { path } of files) {
+    if (listedPaths.has(path)) {
+      return refusal('invalid_document', `The file ${quoted(path, LONG_TEXT)} is listed twice, so it is not clear which one to save.`);
+    }
+    listedPaths.add(path);
+  }
+  return null;
+}
+
 function checkReference({ path, sha256, mediaType }: FileReference, earlierHash: string): ProjectRefusal | null {
   const shownPath = quoted(path, LONG_TEXT);
   // Only `assets/`: a deck must not be able to replace plan.json when the project is opened.
   if (!isSafeRelativePath(path) || !path.startsWith('assets/') || HALF_CHARACTER.test(path)) {
     return refusal('unsafe_file_path', `deck.json names the file ${shownPath}, which is not a path inside the assets folder.`);
   }
-  if (PATH_IS_TOO_LONG.test(path)) {
+  if (isPathTooLong(path)) {
     return refusal('unsafe_file_path', `deck.json names the file ${shownPath}, whose path is longer than ${LONGEST_PATH} characters, so it cannot be saved.`);
   }
   if (!SHA256.test(sha256)) {

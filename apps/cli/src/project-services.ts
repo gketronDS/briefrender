@@ -1,6 +1,7 @@
 // From two settings to the services that the operations on saved projects need. Only code for
 // saved projects may import this file, because it loads the database driver.
 import { randomUUID } from 'node:crypto';
+import { opendir } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Database } from '../../../packages/server/src/db/database.ts';
@@ -8,6 +9,7 @@ import { migrate, readMigrations, schemaState } from '../../../packages/server/s
 import { openPgDatabase } from '../../../packages/server/src/db/pg-database.ts';
 import { openFolderObjectStore } from '../../../packages/server/src/objects/folder-object-store.ts';
 import type { ProjectServices } from '../../../packages/server/src/projects/project-services.ts';
+import { fileSystemError } from './plan-files.ts';
 import { refusalForError, refused } from './project-refusal.ts';
 import type { Refused } from './project-refusal.ts';
 import { noticingSilence } from './silent-database.ts';
@@ -42,7 +44,7 @@ export interface ConnectOptions {
 
 // Refuses a database whose tables are older or newer than this code expects.
 export async function connectProjects(settings: ProjectSettings, options: ConnectOptions = {}): Promise<ConnectedProjects | Refused> {
-  const problem = databaseSettingProblem(settings) ?? objectsSettingProblem(settings);
+  const problem = databaseSettingProblem(settings) ?? objectsSettingProblem(settings) ?? (await objectsFolderProblem(settings));
   if (problem !== null) {
     return problem;
   }
@@ -100,6 +102,22 @@ function objectsSettingProblem({ objectsFolder }: Pick<ProjectSettings, 'objects
     return refused('setting_invalid', `${OBJECTS_SETTING} must be a full path that starts with /. See docs/saved-projects.md.`);
   }
   return null;
+}
+
+// Looked at first, because a failure to read or store one file cannot name the setting.
+async function objectsFolderProblem({ objectsFolder }: Pick<ProjectSettings, 'objectsFolder'>): Promise<Refused | null> {
+  try {
+    const folder = await opendir(objectsFolder);
+    await folder.close();
+    return null;
+  } catch (error) {
+    const fileError = fileSystemError(error);
+    if (fileError === null) throw error;
+    // It is made when the first file is stored.
+    return fileError.code === 'ENOENT'
+      ? null
+      : refused('setting_invalid', `${OBJECTS_SETTING} names a place that cannot be used as a folder (${fileError.code}). See docs/saved-projects.md.`);
+  }
 }
 
 async function schemaProblem(database: Database): Promise<Refused | null> {

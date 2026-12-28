@@ -34,14 +34,14 @@ export function openFolderObjectStore(rootFolder: string): ObjectStore {
     has: (object) => reportingFailures(async () => {
       const found = await stat(pathOf(rootFolder, object)).catch(nullIfMissing);
       return found !== null && found.isFile() && found.size === object.sizeBytes;
-    }),
+    }, 'It could not be found out whether the file is stored'),
     checkFile: (object) => reportingFailures(async () => {
       const stored = await openStored(pathOf(rootFolder, object));
       const isIntact = await readWhileHashing(stored, object).finally(() => stored.close());
       if (!isIntact) {
         throw new ObjectStoreError('object_damaged', 'The stored file is damaged.');
       }
-    }),
+    }, 'The stored file could not be read'),
   };
 }
 
@@ -64,7 +64,8 @@ async function openStored(path: string): Promise<FileHandle> {
 // Copies the open file to `path` if its size and hash are the object's; closes it either way.
 // The answer is false, and nothing is left at `path`, when the bytes are different.
 async function copyChecked(source: FileHandle, path: string, object: StoredObject): Promise<boolean> {
-  const partialPath = `${path}.partial-${randomBytes(6).toString('hex')}`;
+  // Not made from the file's own name: that may already be as long as a disk allows.
+  const partialPath = join(dirname(path), `.partial-${randomBytes(6).toString('hex')}`);
   try {
     await makeFolder(dirname(path));
     const isIntact = await copyWhileHashing(source, partialPath, object);
@@ -137,7 +138,7 @@ function nullIfMissing(error: NodeJS.ErrnoException): null {
 }
 
 // A file system error names private paths, so only its short code is passed on.
-async function reportingFailures<T>(work: () => Promise<T>): Promise<T> {
+async function reportingFailures<T>(work: () => Promise<T>, problem = 'The file could not be copied'): Promise<T> {
   try {
     return await work();
   } catch (error) {
@@ -145,6 +146,6 @@ async function reportingFailures<T>(work: () => Promise<T>): Promise<T> {
       throw error;
     }
     const code = (error as NodeJS.ErrnoException).code ?? 'unknown reason';
-    throw new ObjectStoreError('storage_failed', `The file could not be read or copied (${code}).`);
+    throw new ObjectStoreError('storage_failed', `${problem} (${code}).`);
   }
 }

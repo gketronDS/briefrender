@@ -309,7 +309,7 @@ npm run cli -- project save <folder>
 npm run cli -- project open <project-id> --out <folder> [--with-original]
 ```
 
-These keep a job folder, with every version you save, in a PostgreSQL database on your own computer, and write it back into a folder. No other command needs the database. The voice and the video are not kept yet. See [Save a project](docs/saved-projects.md).
+These keep a job folder, with every version you save, in a PostgreSQL database on your own computer, and write it back into a folder. No other command needs the database. The voice is kept too, with every clip you paid for. The video is not kept yet. See [Save a project](docs/saved-projects.md).
 
 ## Check the narration against the deck (optional)
 
