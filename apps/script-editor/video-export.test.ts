@@ -9,6 +9,7 @@ import type { TestContext } from 'node:test';
 import { runCli } from '../cli/src/cli.ts';
 import { DEFAULT_FFMPEG_TOOLS, probeAudio, probeVideo } from '../media-executor/src/ffmpeg-tools.ts';
 import { runTestFfmpeg } from '../media-executor/src/testing/audio.ts';
+import { writeNumberedCamera } from '../media-executor/src/testing/camera-file.ts';
 import { writeFakeFfmpeg } from '../media-executor/src/testing/fake-ffmpeg.ts';
 import { writeMarkerJob } from '../media-executor/src/testing/marker-job.ts';
 import type { DownloadReply, DownloadView, VideoRunView } from './script-types.ts';
@@ -226,6 +227,31 @@ test('takes in use are the sound of the video, and another take makes the file o
   assert.equal((await download(editor)).file?.isCurrent, true);
   assert.equal((await use('scn_01', 2)).status, 200);
   assert.equal((await download(editor)).file?.isCurrent, false);
+});
+
+test('a video whose plan lost the only scene with a face can still be prepared and downloaded', async (t) => {
+  const folder = await copyOf(markerJob);
+  assert.equal(await runCli(['voice', folder, '--driver', 'silence'], silentIo), 0);
+  const voice = JSON.parse(await readFile(join(folder, 'voice.json'), 'utf8'));
+  const { scene_id, sha256: audioSha256 } = voice.scenes[1];
+  const face = await writeNumberedCamera(folder, `voice/takes/${scene_id}.mp4`, { widthPx: 320, heightPx: 180, pictureCount: 5, audioSha256 });
+  const entry = { scene_id, file: face.path, sha256: face.sha256, duration_ms: face.durationMs, width_px: 320, height_px: 180, audio_sha256: audioSha256 };
+  await writeFile(join(folder, 'presenter.json'), JSON.stringify({ format: 'briefrender-presenter/1', corner: 'top_left', size: 'small', scenes: [entry] }));
+  const plan = JSON.parse(await readFile(join(folder, 'plan.json'), 'utf8'));
+  plan.scenes.splice(1, 1);
+  await writeFile(join(folder, 'plan.json'), JSON.stringify(plan));
+
+  const editor = await open(t, folder);
+  // The audio of that scene stands in the way of the sound only, until the voice is made again.
+  assert.equal((await download(editor)).next.state, 'only_without_sound');
+  assert.equal(await runCli(['voice', folder, '--driver', 'silence'], silentIo), 0);
+  assert.deepEqual((await download(editor)).next, { state: 'ready', hasSound: true });
+  assert.equal((await prepare(editor)).status, 200);
+  const run = await finishedRun(editor);
+  assert.deepEqual([run.result, run.lines], ['done', ['Note: scene "scn_02" is no longer in the plan, so its face is left out.']]);
+  const { file } = await download(editor);
+  assert.ok(file !== null && file.isCurrent);
+  assert.equal((await editor.send('GET', file.url)).status, 200);
 });
 
 test('a stop right after the start is heard', async (t) => {

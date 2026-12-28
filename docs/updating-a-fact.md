@@ -40,6 +40,8 @@ npm run cli -- voice my-job --driver say
 npm run cli -- render my-job
 ```
 
+If you recorded scenes yourself, do not run `voice --driver say`: it would replace the audio of all of them. Open the [script editor](script-editor.md#record-your-voice), record only the changed scene again, and then run `render`. If you recorded it with your face, the face of that scene comes back with the new take. The other scenes keep their sound and your face, and the old take is kept too.
+
 `render` writes the whole video file again. It runs on your computer and costs nothing.
 
 ## When it asks you for words

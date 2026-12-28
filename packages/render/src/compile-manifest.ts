@@ -3,7 +3,7 @@
 // Every time is turned into whole frames here, once (D5); nothing downstream rounds again.
 import type { BBox, Deck, SourceUnit } from '../../contracts/src/deck.ts';
 import { MAX_SCENE_AUDIO_MS, parseRenderManifest, RENDER_MANIFEST_FORMAT } from '../../contracts/src/render-manifest.ts';
-import type { CameraSegment, Cue, Rect, RenderManifest, ScenePicture, SlideDrawing, Watermark } from '../../contracts/src/render-manifest.ts';
+import type { CameraSegment, Cue, Rect, RenderManifest, ScenePicture, ScenePresenter, SlideDrawing, Watermark } from '../../contracts/src/render-manifest.ts';
 import { isSafeRelativePath } from '../../contracts/src/safe-path.ts';
 import type { Scene, VideoPlan } from '../../contracts/src/video-plan.ts';
 import { boxAboveCaptions, cameraTimeline } from './camera.ts';
@@ -13,6 +13,8 @@ import type { SceneCue } from './captions.ts';
 import { manifestFontPin, textWidthEm, uncoveredCharacters } from './font-metrics.ts';
 import type { FontMetrics } from './font-metrics.ts';
 import { fitPictureRect, slideBoxToFrame } from './picture-fit.ts';
+import { scenePresenter } from './presenter-layout.ts';
+import type { PresenterChoice } from './presenter-layout.ts';
 import { CONTENT_BOTTOM, SLIDE_HEIGHT_PT } from './slide/layout.ts';
 import * as issues from './render-issues.ts';
 import type { RenderIssue } from './render-issues.ts';
@@ -44,10 +46,13 @@ export interface CompileInput {
   options: CompileOptions;
   // Measured and checked by the caller, by scene id. A scene with no clip is silent.
   clips?: ReadonlyMap<string, SceneClip>;
+  // Left out when no scene shows its speaker.
+  presenter?: PresenterChoice;
 }
 
 // `captionNotes`: one sentence for each scene whose captions could not follow the spoken words.
-export type CompileResult = { status: 'ready'; manifest: RenderManifest; captionNotes: string[] } | { status: 'refused'; issues: RenderIssue[] };
+// `facelessSceneIds`: the scenes that have a face, which was recorded with other audio than theirs.
+export type CompileResult = { status: 'ready'; manifest: RenderManifest; captionNotes: string[]; facelessSceneIds: string[] } | { status: 'refused'; issues: RenderIssue[] };
 
 // What a scene shows, and where in the frame: a picture from the deck, or a drawing.
 interface Visual {
@@ -308,6 +313,16 @@ function resolveWatermark(watermarkText: string | null, metrics: FontMetrics, fo
   };
 }
 
+// The scene's face, only when its audio is the very sound that was recorded with it.
+function resolvePresenter(sceneId: string, input: CompileInput): ScenePresenter | null {
+  const choice = input.presenter;
+  const face = choice?.faces.get(sceneId);
+  if (choice === undefined || face === undefined || input.clips?.get(sceneId)?.sha256 !== face.audioSha256) {
+    return null;
+  }
+  return scenePresenter(face, choice, CAPTION_STYLE);
+}
+
 // Stage 6: scenes back to back from frame 0, cues numbered from 1 across the whole video.
 function assembleManifest(input: CompileInput, resolved: ResolvedScene[], watermark: Watermark | null): RenderManifest {
   const scenes: RenderManifest['scenes'] = [];
@@ -316,6 +331,7 @@ function assembleManifest(input: CompileInput, resolved: ResolvedScene[], waterm
   for (const item of resolved) {
     const frameCount = item.timing.frameCount;
     const clip = item.clip;
+    const presenter = resolvePresenter(item.scene.id, input);
     scenes.push({
       id: item.scene.id,
       source_unit_id: item.scene.source_unit_id,
@@ -327,6 +343,7 @@ function assembleManifest(input: CompileInput, resolved: ResolvedScene[], waterm
       camera: { interpolation: 'linear', segments: item.segments },
       // The key is left out, not set to undefined, so a silent video's manifest is unchanged.
       ...(clip === undefined ? {} : { audio: { path: clip.path, sha256: clip.sha256, duration_ms: clip.durationMs } }),
+      ...(presenter === null ? {} : { presenter }),
     });
     for (const sceneCue of item.cues) {
       cues.push({
@@ -401,7 +418,8 @@ export function compileManifest(input: CompileInput): CompileResult {
   const manifest = assembleManifest(input, resolved, watermark);
   checkCompiledManifest(manifest);
   const captionNotes = resolved.flatMap((item) => (item.wordTimingProblem === undefined ? [] : [issues.captionsNotByWord(item.scene.id, item.wordTimingProblem)]));
-  return { status: 'ready', manifest, captionNotes };
+  const facelessScenes = manifest.scenes.filter((scene) => scene.presenter === undefined && input.presenter?.faces.has(scene.id) === true);
+  return { status: 'ready', manifest, captionNotes, facelessSceneIds: facelessScenes.map((scene) => scene.id) };
 }
 
 // A self-check before the manifest leaves this file: the full contract (the schema, which

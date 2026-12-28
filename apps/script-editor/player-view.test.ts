@@ -8,6 +8,7 @@ import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { UNSAFE_TEXT, findUnsafeCharacter } from '../../packages/contracts/src/testing/unsafe-characters.ts';
 import { runCli } from '../cli/src/cli.ts';
+import { writeNumberedCamera } from '../media-executor/src/testing/camera-file.ts';
 import { MARKER_PICTURE_16X9, writeMarkerJob } from '../media-executor/src/testing/marker-job.ts';
 import type { PlayerReply, PlayerVideo, ViewReply } from './script-types.ts';
 import { startTimes } from './page/scene-times.ts';
@@ -123,6 +124,43 @@ test('scenes whose audio is missing or out of date are silent with planned lengt
   // A scene lasts a little longer than its audio, here by 6 frames; rounding can add one.
   const shorterBy = whole.manifest.scenes.map((scene, index) => scene.frame_count - (video.manifest.scenes[index]?.frame_count ?? 0));
   assert.deepEqual(shorterBy, [0, 36, 37, 0, 0, 0, 0]);
+});
+
+// Both scenes with sound get a camera file; only that of scene 1 was recorded with the scene's audio.
+async function addFaces(folder: string): Promise<void> {
+  const voice = JSON.parse(await readFile(join(folder, 'voice.json'), 'utf8'));
+  const scenes = [];
+  for (const [index, entry] of voice.scenes.entries()) {
+    const audioSha256 = index === 0 ? entry.sha256 : '0'.repeat(64);
+    const face = await writeNumberedCamera(folder, `voice/takes/${entry.scene_id}.mp4`, { widthPx: 320, heightPx: 180, pictureCount: 5, audioSha256 });
+    scenes.push({ scene_id: entry.scene_id, file: face.path, sha256: face.sha256, duration_ms: face.durationMs, width_px: 320, height_px: 180, audio_sha256: audioSha256 });
+  }
+  await writeFile(join(folder, 'presenter.json'), JSON.stringify({ format: 'briefrender-presenter/1', corner: 'top_left', size: 'small', scenes }));
+}
+
+test('the camera file of a shown face has an address, and a scene left without its face is named', async (t) => {
+  const folder = await copyOf(markerJob, 'faces');
+  const editor = await openEditor(t, folder);
+  assert.deepEqual((await videoOf(editor)).presenters, []);
+  await addFaces(folder);
+  const video = await videoOf(editor);
+  assert.deepEqual(video.presenters.map((face) => face.file), ['voice/takes/scn_01.mp4']);
+  assert.deepEqual(video.facelessNotes, ["Note: scene 2: it is shown without the speaker's face, because the video does not use the sound recorded with the camera."]);
+
+  const url = video.presenters[0]?.url ?? '';
+  const whole = await editor.send('GET', url);
+  assert.deepEqual([whole.status, whole.headers['content-type']], [200, 'video/mp4']);
+  const part = await editor.send('GET', url, { range: 'bytes=4-7' });
+  assert.deepEqual([part.status, part.text], [206, 'ftyp']);
+});
+
+test('a face left over from a scene that is gone does not take the video away', async (t) => {
+  const folder = await copyOf(markerJob, 'gone-scene');
+  await addFaces(folder);
+  await changeJson(join(folder, 'presenter.json'), (presenter) => (presenter.scenes[1].scene_id = 'scn_09'));
+  const video = await videoOf(await openEditor(t, folder));
+  assert.deepEqual(video.presenters.map((face) => face.file), ['voice/takes/scn_01.mp4']);
+  assert.deepEqual(video.facelessNotes, ['Note: scene "scn_09" is no longer in the plan, so its face is left out.']);
 });
 
 test('a voice.json that cannot be read makes every scene silent, and the reason is given', async (t) => {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { checkManifestSpans, parseRenderManifest } from './render-manifest.ts';
+import { checkManifestSpans, largestCaptionBandTop, parseRenderManifest } from './render-manifest.ts';
 import type { PlacedPicture, RenderManifest, SlideDrawing } from './render-manifest.ts';
 import { drawnRenderManifest } from './testing/sample-drawing.ts';
 import { sampleRenderManifest } from './testing/sample-render-manifest.ts';
@@ -188,4 +188,67 @@ test('a drawing holds only colours, one-line texts, plain font names and places 
     change(manifest.scenes[0]!.drawing!);
     assert.throws(() => parseRenderManifest(manifest), String(change));
   }
+});
+
+// The spoken sample whose first scene also shows its speaker, bottom right, from a 1280 x 720 camera.
+function manifestWithPresenter(): RenderManifest {
+  const manifest = manifestWithAudio();
+  sceneAt(manifest, 0).presenter = {
+    path: 'voice/takes/scn_01/take-1.mp4',
+    sha256: 'd'.repeat(64),
+    duration_ms: 1800,
+    width_px: 1280,
+    height_px: 720,
+    crop: { x: 0.21875, y: 0, w: 0.5625, h: 1 },
+    rect: { x: 0.78125, y: 0.4, w: 0.16875, h: 0.3 },
+  };
+  return manifest;
+}
+
+function presenterOf(manifest: RenderManifest) {
+  const presenter = sceneAt(manifest, 0).presenter;
+  assert.ok(presenter !== undefined);
+  return presenter;
+}
+
+test('a manifest with a presenter parses and writes back unchanged', () => {
+  const manifest = manifestWithPresenter();
+  assert.deepStrictEqual(parseRenderManifest(JSON.parse(JSON.stringify(manifest))), manifest);
+});
+
+test('a presenter of an impossible size, length or place is refused by the schema', () => {
+  const changes = [{ width_px: 1e9 }, { width_px: 1282 }, { width_px: 641 }, { height_px: 0 }, { height_px: 722 }, { duration_ms: 0 }, { duration_ms: 120_035 }, { sha256: 'x' }, { rect: { x: -0.1, y: 0, w: 0.1, h: 0.1 } }];
+  for (const change of changes) {
+    const manifest = manifestWithPresenter();
+    Object.assign(presenterOf(manifest), change);
+    assert.throws(() => parseRenderManifest(manifest), JSON.stringify(change));
+  }
+});
+
+test('checkManifestSpans refuses a presenter that cannot be shown as the manifest says', () => {
+  const cases: [change: (manifest: RenderManifest) => void, message: RegExp][] = [
+    [(manifest) => { delete sceneAt(manifest, 0).audio; delete manifest.audio_track; }, /presenter but no audio/],
+    [(manifest) => { presenterOf(manifest).rect.x = 0.9; }, /outside its picture or the frame/],
+    [(manifest) => { presenterOf(manifest).crop.x = 0.5; }, /outside its picture or the frame/],
+    [(manifest) => { presenterOf(manifest).rect.w = 0; }, /is empty/],
+    [(manifest) => { presenterOf(manifest).crop = { x: 0, y: 0, w: 1, h: 1 }; }, /would be squashed/],
+    // The largest band starts at 0.8033.
+    [(manifest) => { presenterOf(manifest).rect.y = 0.504; }, /reaches into the caption band/],
+  ];
+  for (const [change, message] of cases) {
+    const manifest = manifestWithPresenter();
+    change(manifest);
+    assert.throws(() => checkManifestSpans(manifest), message);
+  }
+});
+
+test('the largest caption band starts where two lines do', () => {
+  const manifest = sampleRenderManifest();
+  // 1 - 0.05 - (2 * 1.3 + 2 * 0.35) * 2 / 45
+  assert.ok(Math.abs(largestCaptionBandTop(manifest.captions.style) - 0.8033333) < 1e-6);
+  // The face stays clear of the band also when the captions are not drawn.
+  const undrawn = manifestWithPresenter();
+  undrawn.captions.burned_in = false;
+  presenterOf(undrawn).rect.y = 0.504;
+  assert.throws(() => checkManifestSpans(undrawn), /reaches into the caption band/);
 });
