@@ -187,6 +187,8 @@ test('a page: a button that does something is no part of the heading', async () 
 
 test('a page without a main part keeps its header, but not its footer', async () => {
   assert.deepEqual(shape((await read('<header><h1>Plans</h1></header><p>Two.</p><aside>Note.</aside><footer>Imprint</footer>', 'html')).passages), ['text [Plans] Two.\n\nNote.']);
+  const article = '<main><article><h1>Plans</h1><blockquote>Less.<footer>Ada</footer></blockquote><footer><ul><li>Careers</li></ul></footer></article></main>';
+  assert.deepEqual(shape((await read(article, 'html')).passages), ['text [Plans] Less.\n\nAda']);
 });
 
 test('signs written as names or numbers, also ones that stand for nothing', async () => {
@@ -198,6 +200,16 @@ test('an old Windows text keeps its dashes and curly quotes, whichever Node read
   const bytes = Uint8Array.from([0x93, 0x47, 0x72, 0xfc, 0xdf, 0x65, 0x94, 0x20, 0x96, 0x20, 0x80, 0x35, 0x85, 0x9f]);
   assert.equal(decodeText(bytes), '“Grüße” – €5…Ÿ');
   assert.equal(decodeText(bytes, 'iso-8859-1'), '“Grüße” – €5…Ÿ');
+});
+
+test('Markdown: the name of a heading for links is no part of it', async () => {
+  const text = '## Costs [#costs]\n\na\n\n## Start here {#start-here} ##\n\nb\n\n## Issue [#12] explained\n\nc';
+  assert.deepEqual((await read(text, 'markdown')).passages.map((passage) => passage.section[0]), ['Costs', 'Start here', 'Issue [#12] explained']);
+});
+
+test('a page: words for screen readers only are left out, but a heading for them stays', async () => {
+  const page = '<h2 class="sr-only">Plans</h2><p>Small.<span class="b sr-only">Opens a window</span></p><p class="sr-only">A video of plans</p><p class="not-sr-only">Big.</p>';
+  assert.deepEqual(shape((await read(page, 'html')).passages), ['text [Plans] Small.\n\nBig.']);
 });
 
 test('Markdown: code in quotations and in sentences', async () => {

@@ -41,6 +41,8 @@ export interface TakeInOptions {
   // Only for GitHub's own interface; other links go through safeFetch.
   fetch: typeof fetch;
   signal?: AbortSignal;
+  // For a link to a folder: read all of it instead of offering its notebooks to choose from.
+  wholeFolder?: boolean;
   // One short sentence for each step, when it starts.
   onProgress?: (sentence: string) => void;
   now?: () => Date;
@@ -75,7 +77,7 @@ export async function takeIn(input: IntakeInput, options: TakeInOptions): Promis
     }
     const link = recogniseLink(input.link);
     options.onProgress?.(link.kind === 'folder' ? 'Looking into the folder' : 'Opening the link');
-    const opened = await openLink(link, { safeFetch: options.safeFetch ?? safeFetch, fetch: options.fetch, signal: options.signal });
+    const opened = await openLink(link, { safeFetch: options.safeFetch ?? safeFetch, fetch: options.fetch, signal: options.signal, wholeFolder: options.wholeFolder });
     switch (opened.kind) {
       case 'choose':
         return { status: 'choose', notebooks: opened.notebooks, mayBeMore: opened.mayBeMore };

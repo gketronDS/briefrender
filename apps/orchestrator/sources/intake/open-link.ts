@@ -39,6 +39,8 @@ export interface OpenLinkOptions {
   // For GitHub's own interface, whose address is fixed.
   fetch: typeof fetch;
   signal?: AbortSignal;
+  // Reads a folder as a part of its repository, also when it holds notebooks to choose from.
+  wholeFolder?: boolean;
 }
 
 const FolderSchema = z.array(z.looseObject({ name: z.string().transform(wholeCharacters), type: z.string() }));
@@ -69,6 +71,9 @@ export async function openLink(link: RecognisedLink, options: OpenLinkOptions): 
 
 async function openFolder(folder: Extract<RecognisedLink, { kind: 'folder' }>, options: OpenLinkOptions): Promise<RepositoryToRead | NotebookChoice> {
   const { owner, name, ref, path } = folder;
+  if (options.wholeFolder === true) {
+    return { kind: 'repository', owner, name, ref, path };
+  }
   // Always without a token: with one, a link could reach what only the token's owner may see.
   const client = createGitHubClient({ repository: { owner, name }, fetch: options.fetch, token: null });
   const notFound = new GitHubError('repository_not_found', 'GitHub has no such public folder. Check that the link opens in a browser window where you are not signed in.');

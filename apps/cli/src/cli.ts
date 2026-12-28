@@ -12,6 +12,8 @@ import type { DecomposeResult } from '../../media-executor/src/decompose-pptx.ts
 import { printableSentence } from '../../../packages/contracts/src/printable-text.ts';
 import { DeckReadError, OutputLinkError } from '../../media-executor/src/errors.ts';
 import { findOutsideLink, outsideLinkRefusal, writeFileAtomically } from '../../media-executor/src/job-files.ts';
+import { readUntrustedFile } from '../../media-executor/src/isolation/read-untrusted-file.ts';
+import type { UntrustedReadResult } from '../../media-executor/src/isolation/read-untrusted-file.ts';
 import { APP_USAGE_LINE, runAppCommand } from './app-command.ts';
 import { BRIEF_USAGE_LINE, runBriefCommand } from './brief-command.ts';
 import { CHECK_USAGE_LINE, runCheckCommand } from './check-command.ts';
@@ -22,14 +24,15 @@ import { EDIT_USAGE_LINE, runEditCommand } from './edit-command.ts';
 import { FACTS_USAGE_LINE, runFactsCommand } from './facts-command.ts';
 import { INSPECT_USAGE_LINE, runInspectCommand } from './inspect-command.ts';
 import { PLAN_USAGE_LINE } from './plan-arguments.ts';
-import { runPlanCommand } from './plan-command.ts';
-import type { PlanEnvironment } from './plan-command.ts';
+import { interruptedExitCode, runPlanCommand } from './plan-command.ts';
+import type { InterruptSignal, PlanEnvironment } from './plan-command.ts';
 import { READ_USAGE_LINE, runReadCommand } from './read-command.ts';
 import { RENDER_USAGE_LINE, runRenderCommand } from './render-command.ts';
 import { SCRIPT_USAGE_LINE, runScriptCommand } from './script-command.ts';
 import { STORY_USAGE_LINE, runStoryCommand } from './story-command.ts';
 import { TAKE_USAGE_LINE, runTakeCommand } from './take-command.ts';
 import { TRACKING_USAGE_LINE, runTrackingCommand } from './tracking-command.ts';
+import { UPDATE_USAGE_LINE, runUpdateCommand } from './update-command.ts';
 import { VOICE_USAGE_LINE, runVoiceCommand } from './voice-command.ts';
 
 export interface CliIo {
@@ -38,7 +41,7 @@ export interface CliIo {
 }
 
 const USAGE_PREFIX = 'Usage: ';
-const DECOMPOSE_USAGE_LINE = 'Usage: npm run cli -- decompose <deck.pptx | file.pdf | notebook.ipynb> --out <folder> [--skip-slide-images]';
+const DECOMPOSE_USAGE_LINE = 'Usage: npm run cli -- decompose <deck.pptx | file.pdf | notebook.ipynb> --out <folder> [--skip-slide-images] [--isolated]';
 
 // In the order a user meets the commands.
 const USAGE_LINES = [
@@ -52,6 +55,7 @@ const USAGE_LINES = [
   FACTS_USAGE_LINE,
   PLAN_USAGE_LINE,
   EDIT_USAGE_LINE,
+  UPDATE_USAGE_LINE,
   INSPECT_USAGE_LINE,
   CHECK_USAGE_LINE,
   VOICE_USAGE_LINE,
@@ -87,6 +91,8 @@ interface DecomposeArguments {
   deckPath: string;
   outputDir: string;
   skipSlideImages: boolean;
+  // Open the deck only inside a container; see docs/untrusted-files.md.
+  isolated: boolean;
 }
 
 // Returns null for anything that is not `decompose <deck> --out <folder>`.
@@ -102,6 +108,7 @@ function parseDecomposeArguments(argv: string[]): DecomposeArguments | null {
       options: {
         out: { type: 'string' },
         'skip-slide-images': { type: 'boolean' },
+        isolated: { type: 'boolean' },
       },
     });
     const outputDir = parsed.values.out;
@@ -118,6 +125,7 @@ function parseDecomposeArguments(argv: string[]): DecomposeArguments | null {
       deckPath: parsed.positionals[0] as string,
       outputDir,
       skipSlideImages: parsed.values['skip-slide-images'] === true,
+      isolated: parsed.values.isolated === true,
     };
   } catch {
     // parseArgs throws on an unknown option or a missing option value.
@@ -130,6 +138,39 @@ function isFileSystemError(error: unknown): error is NodeJS.ErrnoException & { d
   const hasCode = error instanceof Error && 'code' in error && typeof error.code === 'string';
   const hasSyscall = error instanceof Error && 'syscall' in error && typeof error.syscall === 'string';
   return hasCode && hasSyscall;
+}
+
+// Ctrl-C must also stop the container, so the interruption is passed on to it.
+async function readIsolated(
+  deckBytes: Uint8Array,
+  filename: string,
+  options: { outputDir: string; renderSlideImages: boolean },
+  environment: PlanEnvironment,
+): Promise<UntrustedReadResult & { interruptedBy?: InterruptSignal }> {
+  const interruption = new AbortController();
+  let interruptedBy: InterruptSignal | undefined;
+  const stopListening = environment.onInterrupt?.((signal) => {
+    interruptedBy ??= signal;
+    interruption.abort();
+  });
+  try {
+    const image = environment.env.BRIEFRENDER_READER_IMAGE;
+    const read = await readUntrustedFile(deckBytes, filename, { ...options, image, signal: interruption.signal });
+    if (interruptedBy === undefined) {
+      return read;
+    }
+    // Also when the reading had just ended: nobody expects a deck.json after Ctrl-C.
+    return { status: 'failed', code: 'interrupted', message: 'reading the file was interrupted', interruptedBy };
+  } finally {
+    stopListening?.();
+  }
+}
+
+function isolatedExitCode(read: { code: string; interruptedBy?: InterruptSignal }): number {
+  if (read.interruptedBy !== undefined) {
+    return interruptedExitCode(read.interruptedBy);
+  }
+  return read.code === 'unknown_format' ? EXIT_USAGE : EXIT_FAILED;
 }
 
 export async function runCli(argv: string[], io: CliIo, planEnvironment?: PlanEnvironment): Promise<number> {
@@ -151,6 +192,8 @@ export async function runCli(argv: string[], io: CliIo, planEnvironment?: PlanEn
       return runPlanCommand(argv, io, environment);
     case 'edit':
       return runEditCommand(commandArguments, io);
+    case 'update':
+      return runUpdateCommand(commandArguments, io);
     case 'inspect':
       return runInspectCommand(commandArguments, io);
     case 'check':
@@ -193,6 +236,7 @@ export async function runCli(argv: string[], io: CliIo, planEnvironment?: PlanEn
     throw error;
   }
 
+  const filename = basename(args.deckPath);
   const outsideLink = await findOutsideLink(args.outputDir, ['deck.json', 'assets']);
   if (outsideLink !== null) {
     io.stderr.write(`${outsideLinkRefusal(outsideLink, 'written')}\n`);
@@ -202,11 +246,18 @@ export async function runCli(argv: string[], io: CliIo, planEnvironment?: PlanEn
   // The output folder is not created here: decomposeFile writes pictures only
   // after the whole deck has been read and checked, so a refused deck leaves nothing.
   let result: DecomposeResult;
+  const readOptions = { outputDir: args.outputDir, renderSlideImages: !args.skipSlideImages };
   try {
-    result = await decomposeFile(deckBytes, basename(args.deckPath), {
-      outputDir: args.outputDir,
-      renderSlideImages: !args.skipSlideImages,
-    });
+    if (args.isolated) {
+      const read = await readIsolated(deckBytes, filename, readOptions, environment);
+      if (read.status !== 'read') {
+        io.stderr.write(`Cannot read deck: ${printableSentence(read.message)}\n`);
+        return isolatedExitCode(read);
+      }
+      result = read;
+    } else {
+      result = await decomposeFile(deckBytes, filename, readOptions);
+    }
     await mkdir(args.outputDir, { recursive: true });
     const deckJsonPath = join(args.outputDir, 'deck.json');
     await writeFileAtomically(deckJsonPath, JSON.stringify(result.deck, null, 2) + '\n');

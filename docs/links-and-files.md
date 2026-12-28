@@ -1,7 +1,7 @@
 # Start from a link or a file
 
 ```
-npm run cli -- take <link or file> --out <new folder>
+npm run cli -- take <link or file> --out <new folder> [--whole-folder]
 ```
 
 This is the first step of a new video when you have something to explain. It works out what you gave it, reads it, and writes what it says into a new folder. It uses no AI and costs nothing.
@@ -12,7 +12,7 @@ This is the first step of a new video when you have something to explain. It wor
 | --- | --- |
 | A link to a public GitHub repository, or to a folder in one | `source.json`, as with [`read`](reading-a-repository.md) |
 | A link to a file in a public GitHub repository, also through nbviewer or Colab | the same as for that file |
-| A link to a folder of notebooks on GitHub | a list, to choose one from |
+| A link to a folder of notebooks on GitHub | a list, to choose one from; with `--whole-folder` the folder is read as a part of its repository |
 | A link to a public web page | `source.json` |
 | A Word (`.docx`), Markdown, plain text or saved HTML file | `source.json` |
 | A PowerPoint deck, a PDF or a Jupyter notebook | `deck.json` and its pictures, as with `decompose` |
@@ -37,7 +37,7 @@ Our computer opens the link, not the user's browser. So a link could try to reac
 - At most 50 MB, counted after unpacking, and at most 60 seconds for everything.
 - No cookies, keys or tokens are sent, also not to GitHub.
 
-What comes back is read as text. No script in it runs, and nothing it names is fetched. Text that a page or a Word file hides is left out, because a person who opens it would not see it.
+What comes back is read as text. No script in it runs, and nothing it names is fetched. Text that a page or a Word file hides is left out, because a person who opens it would not see it. So are the footer of a page and words meant only for screen readers. The page is asked for as a browser would, because some sites answer other programs with a text written for AI agents.
 
 ## Limits
 

@@ -55,9 +55,11 @@ const DEFAULT_TOTAL_TIME_MS = 60_000;
 const MAX_REDIRECTS = 5;
 const REDIRECT_STATUSES: ReadonlySet<number> = new Set([301, 302, 303, 307, 308]);
 
+// Markdown is not named here: some sites answer that with a text made for AI agents, with orders to
+// them in it, in place of the page that a person sees.
 const REQUEST_HEADERS = {
   'User-Agent': 'briefrender',
-  Accept: 'text/html,text/markdown,text/plain,application/pdf,*/*;q=0.5',
+  Accept: 'text/html,application/pdf;q=0.9,*/*;q=0.5',
   'Accept-Encoding': 'gzip, identity',
 };
 

@@ -49,4 +49,4 @@ A PDF that needs a password, does not allow its text to be copied, is damaged, o
 - Captions cover the bottom of a page, as they do on slides. A notebook's charts are placed above them.
 - A changed file is a new deck, even under the same name: `render` refuses a plan that was made from the earlier one. Keeping earlier choices when only one page changes is not built yet.
 - You cannot choose pages or cells yet. A video has at most 60 scenes. `decompose` says so when a file has more pages or parts than that. A long document is best cut first.
-- Only use files you trust, for now. Nothing in a file reaches a command line and nothing in a notebook is run, but poppler opens a PDF as it is, without a sandbox.
+- Without `--isolated`, only use files you trust. Nothing in a file reaches a command line and nothing in a notebook is run, but poppler then opens a PDF as it is. With `--isolated` the file is opened only inside a throwaway container; see [untrusted-files.md](untrusted-files.md).

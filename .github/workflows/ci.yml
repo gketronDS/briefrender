@@ -68,3 +68,26 @@ jobs:
       - run: npm run --if-present test:web
 
       - run: npm run test:demo
+
+  # Tries to break out of the container that opens untrusted files (docs/untrusted-files.md).
+  isolation:
+    name: Untrusted files stay in their container
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
+        with:
+          node-version: '24'
+          cache: npm
+
+      - run: npm ci
+
+      - run: docker build --file infra/app-image/Dockerfile --tag briefrender-app:local .
+
+      - run: node --test apps/media-executor/src/isolation/real-container.test.ts
+        env:
+          BRIEFRENDER_READER_IMAGE: briefrender-app:local

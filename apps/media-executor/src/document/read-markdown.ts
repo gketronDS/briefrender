@@ -14,6 +14,8 @@ import { tidyBlanks } from './tidy-blanks.ts';
 const FENCE = /^(\s*)(`{3,}(?=[^`]*$)|~{3,})(.*)$/;
 const HEADING = /^ {0,3}(#{1,6})(?:\s+(.*))?$/;
 const HTML_HEADING = /^\s*<h([1-6])\b[^<>]*>(.*)<\/h[1-6]>\s*$/i;
+// The name that a site gives a heading for links to it, as in '## Costs [#costs]' or '{#costs}'.
+const HEADING_NAME = /\s{1,5}(?:\[#[\w-]{1,100}\]|\{#[\w-]{1,100}\})\s{0,5}$/;
 // A line under a text that makes it a heading; on its own, '---' only draws a line.
 const UNDERLINE = /^ {0,3}(=+|-{2,})\s*$/;
 const DRAWN_LINE = /^ {0,3}(?:-{3,}|\*{3,}|_{3,})\s*$/;
@@ -244,7 +246,8 @@ class MarkdownReader {
     return inlineText(typed, this.#footnotes);
   }
 
-  #addHeading(level: number, typed: string): void {
+  #addHeading(level: number, withName: string): void {
+    const typed = withName.replace(HEADING_NAME, '');
     this.#steps.startAgain();
     this.#pictureCount += countPictures(typed);
     const text = this.#wordsOf(typed);
