@@ -5,7 +5,7 @@ import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { CliIo } from '../../cli/src/cli.ts';
 import { readDeckFile } from '../../cli/src/edit-files.ts';
-import { fileSystemError } from '../../cli/src/plan-files.ts';
+import { PLAN_FINGERPRINT_FILE, fileSystemError } from '../../cli/src/plan-files.ts';
 import { withPlanLock } from '../../cli/src/plan-lock.ts';
 import { takeIn } from '../../cli/src/take-in.ts';
 import type { IntakeInput, TakeInOptions } from '../../cli/src/take-in.ts';
@@ -157,7 +157,7 @@ export async function makeFromStory(tools: MakingTools, folder: string): Promise
 async function putInPlace(workFolder: string, folder: string): Promise<void> {
   await setAside(folder, 'plan');
   await setAside(folder, 'deck');
-  for (const name of ['deck.json', 'plan-cost.json', 'plan.json']) {
+  for (const name of ['deck.json', 'plan-cost.json', PLAN_FINGERPRINT_FILE, 'plan.json']) {
     await rename(join(workFolder, name), join(folder, name));
   }
 }

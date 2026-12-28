@@ -60,7 +60,9 @@ export function makePlayerElements() {
   outdatedNote.hidden = true;
   stage.hidden = true;
   section.append(stage);
-  findElement('player-notes', HTMLElement).append(outdatedNote, notice);
+  // Which scenes are shown without the face that was recorded for them.
+  const faceNotes = makeElement('ul', 'quiet');
+  findElement('player-notes', HTMLElement).append(outdatedNote, notice, faceNotes);
   const captionNotes = findElement('caption-notes', HTMLElement);
-  return { unsavedNote, outdatedNote, notice, stage, canvas, slider, place, previousButton, playButton, nextButton, status, captionNotes };
+  return { unsavedNote, outdatedNote, notice, stage, canvas, slider, place, previousButton, playButton, nextButton, status, faceNotes, captionNotes };
 }

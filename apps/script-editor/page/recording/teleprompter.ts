@@ -9,7 +9,7 @@ import { makeTeleprompterControls, onClick, setAvailable } from './teleprompter-
 import { actionOfKey, focusedControl, hasWords, nearestScene } from './teleprompter-keys.ts';
 import type { KeyAction } from './teleprompter-keys.ts';
 import { makeTeleprompterNotice } from './teleprompter-notice.ts';
-import type { Phase, RunEnd, Teleprompter, TeleprompterGuard, TeleprompterListener, TeleprompterScene } from './teleprompter-types.ts';
+import type { LeaveWish, Phase, RunEnd, Teleprompter, TeleprompterGuard, TeleprompterListener, TeleprompterScene } from './teleprompter-types.ts';
 
 const COUNTDOWN_SECONDS = 3;
 // How long before the first movement a recorder begins: many people speak a little too early.
@@ -27,7 +27,9 @@ const MAIN_BUTTON_TEXTS: Record<Phase, string> = {
 };
 
 function pauseSounds(): void {
-  document.querySelectorAll<HTMLMediaElement>('audio, video').forEach((player) => player.pause());
+  const players = [...document.querySelectorAll<HTMLMediaElement>('audio, video')];
+  // One without sound may go on, as the picture of the person's own camera must.
+  players.filter((player) => !player.muted).forEach((player) => player.pause());
 }
 
 // `readScenes` gives the scenes as they are on the page at that moment, in the order of the plan.
@@ -37,7 +39,8 @@ export function makeTeleprompter(readScenes: () => TeleprompterScene[]): Telepro
   const controls = makeTeleprompterControls();
   const dialog = makeElement('dialog', 'prompter');
   const stage = makeElement('div', 'prompter-stage');
-  stage.append(words.root, notice.root);
+  const besideWords = makeElement('div', 'prompter-beside');
+  stage.append(words.root, besideWords, notice.root);
   dialog.append(stage, controls.root);
   document.body.append(dialog);
 
@@ -59,7 +62,7 @@ export function makeTeleprompter(readScenes: () => TeleprompterScene[]): Telepro
   // Of the scene before, when the teleprompter goes on by itself. Empty from the end of the countdown.
   let earlierResult = '';
   // Counts what was asked for while the guard is still thinking: only the latest wish is followed.
-  let lastWish = 0;
+  let latestWishNumber = 0;
   let nextFrame = 0;
   const options = makeReadingOptions(controls, {
     onSpeed: (wordsPerMinute) => pace.setWordsPerMinute(wordsPerMinute, performance.now()),
@@ -144,10 +147,10 @@ export function makeTeleprompter(readScenes: () => TeleprompterScene[]): Telepro
   }
 
   // Does `next` when the guard lets the teleprompter leave the scene: at once, or a little later.
-  function leaveScene(byItself: boolean, next: () => void): void {
-    lastWish += 1;
-    const wish = lastWish;
-    const answer = guard?.mayLeave(byItself) ?? true;
+  function leaveScene(wish: LeaveWish, next: () => void): void {
+    latestWishNumber += 1;
+    const wishNumber = latestWishNumber;
+    const answer = guard?.mayLeave(wish) ?? true;
     if (typeof answer === 'boolean') {
       if (answer) {
         next();
@@ -155,7 +158,7 @@ export function makeTeleprompter(readScenes: () => TeleprompterScene[]): Telepro
       return;
     }
     void answer.then((mayLeave) => {
-      if (mayLeave && wish === lastWish && scene !== null) {
+      if (mayLeave && wishNumber === latestWishNumber && scene !== null) {
         next();
       }
     });
@@ -166,7 +169,7 @@ export function makeTeleprompter(readScenes: () => TeleprompterScene[]): Telepro
       return;
     }
     endRun('left');
-    leaveScene(false, () => {
+    leaveScene('other_scene', () => {
       const target = neighbour(step);
       if (target !== null) {
         showScene(target);
@@ -271,7 +274,7 @@ export function makeTeleprompter(readScenes: () => TeleprompterScene[]): Telepro
     notice.showResult(endedScene.name, result);
     const goesOn = () => controls.goesOnByItself.checked && neighbour(1) !== null;
     if (end !== 'stopped' && goesOn()) {
-      leaveScene(true, () => goesOn() && goOnToNext(`${endedScene.name}: ${result}`));
+      leaveScene('next_by_itself', () => goesOn() && goOnToNext(`${endedScene.name}: ${result}`));
     }
   }
 
@@ -409,12 +412,12 @@ export function makeTeleprompter(readScenes: () => TeleprompterScene[]): Telepro
 
   function askToClose(): void {
     endRun('left');
-    leaveScene(false, () => dialog.close());
+    leaveScene('close', () => dialog.close());
   }
 
   function onClose(): void {
     endRun('left');
-    const mustStay = guard !== null && guard.mayLeave(false) !== true;
+    const mustStay = guard !== null && guard.mayLeave('close') !== true;
     if (mustStay) {
       // A browser can close a dialog without asking, for example after the back button of a phone.
       dialog.showModal();
@@ -460,6 +463,7 @@ export function makeTeleprompter(readScenes: () => TeleprompterScene[]): Telepro
     open,
     planChanged,
     slot: controls.slot,
+    besideWords,
     listen: (listener) => void listeners.push(listener),
     setGuard: (newGuard) => (guard = newGuard),
     start: () => {

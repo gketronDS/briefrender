@@ -20,6 +20,7 @@ import type { AudioProbe, ExportFailure, FfmpegBuild, FfmpegTools, VideoProbe } 
 import { resolveJobFile } from './job-files.ts';
 import { findJobPicture } from './job-picture.ts';
 import { runNativeProgram } from './native-program.ts';
+import { resolvePresenters } from './presenter-input.ts';
 
 export interface ExportRequest {
   jobFolder: string;
@@ -185,6 +186,22 @@ export async function findPictureProblem(jobFolder: string, manifest: RenderMani
   }
 }
 
+// The same for the camera files. It runs ffprobe once for each, so only the render command asks
+// it, and not the editor's player, which reads the manifest for every view.
+export async function findPresenterProblem(jobFolder: string, manifest: RenderManifest, someTools: Partial<FfmpegTools> = {}): Promise<string | null> {
+  const tools: FfmpegTools = { ...DEFAULT_FFMPEG_TOOLS, ...someTools };
+  try {
+    const presenters = await resolvePresenters(jobFolder, manifest, tools, undefined);
+    return 'problem' in presenters ? presenters.problem.sentence : null;
+  } catch (error) {
+    const problem = asFileSystemError(error);
+    if (problem === null) {
+      throw error;
+    }
+    return `The camera videos in the job folder could not be read (${problem.code}).`;
+  }
+}
+
 // The first way the file differs from what the manifest asks for, or null when it matches.
 function describeMismatch(probe: VideoProbe, manifest: RenderManifest, size: { width: number; height: number }): string | null {
   const checks: [actual: string, expected: string][] = [
@@ -227,6 +244,7 @@ interface RunContext {
   graphOption: GraphFileOption;
   picturePaths: string[];
   clipPaths: string[];
+  presenterPaths: string[];
   workDir: string;
   partialPath: string;
   timeoutMs: number;
@@ -240,6 +258,7 @@ async function runAndKeep(context: RunContext, startedAt: number): Promise<Expor
   const paths = {
     picturePaths: context.picturePaths,
     clipPaths: context.clipPaths,
+    presenterPaths: context.presenterPaths,
     fontPath: request.fontPath,
     textDir: workDir,
     graphPath: join(workDir, 'graph.txt'),
@@ -369,7 +388,11 @@ async function checkAndExport(request: ExportRequest, options: ExportOptions): P
   const startedAt = performance.now();
   const tools: FfmpegTools = { ...DEFAULT_FFMPEG_TOOLS, ...options.tools };
 
-  const checked = await checkFfmpeg(tools, request.encoder.encoder, { withAudio: request.manifest.audio_track !== undefined, signal: options.signal });
+  const needs = {
+    withAudio: request.manifest.audio_track !== undefined,
+    withPresenter: request.manifest.scenes.some((scene) => scene.presenter !== undefined),
+  };
+  const checked = await checkFfmpeg(tools, request.encoder.encoder, { ...needs, signal: options.signal });
   if (checked.status === 'failed') {
     return checked;
   }
@@ -389,6 +412,10 @@ async function checkAndExport(request: ExportRequest, options: ExportOptions): P
   if ('status' in clips) {
     return clips;
   }
+  const presenters = await resolvePresenters(request.jobFolder, request.manifest, tools, options.signal);
+  if ('problem' in presenters) {
+    return exportFailure(presenters.problem.code, presenters.problem.sentence);
+  }
 
   let workDir: string;
   try {
@@ -405,6 +432,7 @@ async function checkAndExport(request: ExportRequest, options: ExportOptions): P
       graphOption: graphOption.option,
       picturePaths: pictures.paths,
       clipPaths: clips.paths,
+      presenterPaths: presenters.paths,
       workDir,
       partialPath,
       timeoutMs: options.timeoutMs ?? exportTimeoutMs(request.manifest.total_frames),

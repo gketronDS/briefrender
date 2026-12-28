@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { audioChains, audioOutputArgs, clipInputArgs } from './audio-steps.ts';
 import { drawingChain } from './drawing-steps.ts';
 import { escapeFilterPath } from './escape.ts';
+import { presenterChain, presenterInputArgs } from './presenter-steps.ts';
 import type { CameraStep, Corners, FfmpegRunPlan, Overlay, SceneSteps } from './run-plan.ts';
 
 // A number as FFmpeg reads it. String() gives the shortest form that reads back exactly
@@ -163,7 +164,9 @@ function sceneChain(scene: SceneSteps, sceneIndex: number, plan: FfmpegRunPlan, 
   // `loop` gives the picture itself and then `loop` repeats: one per drawing, and the extra one.
   const repeatPicture = `loop=loop=${placed.drawingCount}:size=1:start=0`;
   const filters = [slideChain(scene, sceneIndex, plan, textDir), repeatPicture, cameraFilter(placed.steps, plan), timingFilters(placed)];
-  return `${filters.join(',')}${sceneLabel(sceneIndex)}`;
+  const slideFrames = filters.join(',');
+  const sceneFrames = scene.presenter === undefined ? slideFrames : presenterChain(slideFrames, scene.presenter, sceneIndex);
+  return `${sceneFrames}${sceneLabel(sceneIndex)}`;
 }
 
 // Frames of the whole video, inclusive; `n` is the frame number after concat.
@@ -232,6 +235,8 @@ export interface InvocationPaths {
   picturePaths: string[];
   // One per clip in the plan's audio; left out for a silent video.
   clipPaths?: string[];
+  // One per scene with a presenter; left out when there is none.
+  presenterPaths?: string[];
   fontPath: string;
   textDir: string;
   graphPath: string;
@@ -253,6 +258,7 @@ export function buildFfmpegInvocation(plan: FfmpegRunPlan, paths: InvocationPath
   // could open a file the job-folder check never saw. `loop` still repeats the one frame.
   const inputs = paths.picturePaths.flatMap((picturePath) => ['-f', 'image2', '-pattern_type', 'none', '-i', `file:${picturePath}`]);
   const clipInputs = plan.audio === undefined ? [] : clipInputArgs(plan.audio, paths.clipPaths ?? []);
+  const presenterInputs = presenterInputArgs(plan.presenterPaths ?? [], paths.presenterPaths ?? []);
   const audioOutput = plan.audio === undefined ? ['-an'] : audioOutputArgs(plan.audio);
   const encoder = plan.encoder;
   const args = [
@@ -264,6 +270,7 @@ export function buildFfmpegInvocation(plan: FfmpegRunPlan, paths: InvocationPath
     '-n',
     ...inputs,
     ...clipInputs,
+    ...presenterInputs,
     graphOption,
     paths.graphPath,
     '-map',

@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { UNSAFE_TEXT, findUnsafeCharacter } from '../../packages/contracts/src/testing/unsafe-characters.ts';
 import { runCli } from '../cli/src/cli.ts';
 import { MARKER_PICTURE_16X9, writeMarkerJob } from '../media-executor/src/testing/marker-job.ts';
-import { requestedRange } from './job-file-list.ts';
+import { createJobFileList, requestedRange } from './job-file-list.ts';
 import { MAX_REQUEST_BYTES } from './request-guard.ts';
 import { startScriptServer } from './server.ts';
 import { NO_NETWORK, openEditor, saveBody } from './testing/editor-client.ts';
@@ -68,7 +68,7 @@ test('a change without the token, the Origin or JSON is refused and changes noth
     [{ ...good, 'content-type': 'application/x-www-form-urlencoded' }, 415],
   ];
   const audio: [Record<string, string>, number] = [{ ...good, 'content-type': 'audio/webm' }, 415];
-  for (const path of ['/api/save', '/api/check', '/api/voice/preview', '/api/voice/send', '/api/voice/free', '/api/take/use', '/api/take/clear']) {
+  for (const path of ['/api/save', '/api/check', '/api/voice/preview', '/api/voice/send', '/api/voice/free', '/api/take/use', '/api/take/clear', '/api/presenter']) {
     for (const [headers, status] of [...cases, audio]) {
       assert.equal((await editor.send('POST', path, headers, body)).status, status, `${path} ${JSON.stringify(headers)}`);
     }
@@ -78,7 +78,7 @@ test('a change without the token, the Origin or JSON is refused and changes noth
     const type = status === 415 ? headers['content-type'] : 'audio/webm';
     assert.equal((await editor.send('POST', '/api/take', { ...headers, 'content-type': type ?? '' }, body)).status, status, JSON.stringify(headers));
   }
-  for (const type of ['application/json', 'audio/wav', 'audio/webmx', 'video/webm', '']) {
+  for (const type of ['application/json', 'audio/wav', 'audio/webmx', 'video/webmx', 'video/ogg', '']) {
     assert.equal((await editor.send('POST', '/api/take', { ...good, 'content-type': type }, body)).status, 415, type);
   }
   assert.equal((await editor.send('PUT', '/api/save', good, body)).status, 405);
@@ -107,11 +107,9 @@ test('every answer forbids inline scripts and anything from outside', async (t) 
     assert.ok(!policy.includes('unsafe') && !policy.includes('http') && !policy.includes('*'));
     assert.equal(headers['x-content-type-options'], 'nosniff');
     assert.equal(headers['cross-origin-resource-policy'], 'same-origin');
-    // The microphone for this page itself, and no other device for anyone.
+    // The microphone and the camera for this page itself, and no other device for anyone.
     const devices = String(headers['permissions-policy']).split(', ');
-    assert.ok(devices.includes('microphone=(self)'));
-    assert.ok(devices.includes('camera=()'));
-    assert.deepEqual(devices.filter((device) => !device.endsWith('=()')), ['microphone=(self)']);
+    assert.deepEqual(devices.filter((device) => !device.endsWith('=()')), ['microphone=(self)', 'camera=(self)']);
   }
   const html = (await editor.send('GET', '/')).text;
   assert.doesNotMatch(html, /<script(?![^>]*\ssrc="\/)|<style|\sstyle=|\son\w+=|(src|href)="(?!\/)/);
@@ -133,7 +131,7 @@ test('the page code is served without its types, and loads only files of its own
       pending.push(new URL(imported as string, `${editor.origin}${path}`).pathname);
     }
   }
-  assert.equal(seen.size, 52);
+  assert.equal(seen.size, 61);
 });
 
 test('every style file that the page names is served', async (t) => {
@@ -167,6 +165,14 @@ test('a slide picture and a clip are served, a clip also in parts', async (t) =>
   const part = await editor.send('GET', url, { range: 'bytes=4-11' });
   assert.deepEqual([part.status, part.headers['content-range'], part.text], [206, `bytes 4-11/${whole.text.length}`, whole.text.slice(4, 12)]);
   assert.equal((await editor.send('GET', url, { range: `bytes=${whole.text.length}-` })).status, 416);
+});
+
+test('a camera file gets an address only when it is an .mp4 inside the job folder', () => {
+  const files = createJobFileList(markerJob, '');
+  assert.match(files.addCameraVideo('voice/takes/scn_01/take-1.mp4', 'a') ?? '', /^\/files\/[0-9a-f]{64}$/);
+  for (const path of ['../take-1.mp4', '/take-1.mp4', 'voice/../../take-1.mp4', 'take-1.webm', 'take-1.m4a', 'plan.json']) {
+    assert.equal(files.addCameraVideo(path, 'a'), null, path);
+  }
 });
 
 test('a range is read as HTTP defines it', () => {

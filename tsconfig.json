@@ -11,5 +11,5 @@
     "types": ["node"],
     "skipLibCheck": true
   },
-  "include": ["apps/web/**/*.ts", "packages/contracts/src/**/*.ts", "packages/render/**/*.ts", "packages/server/**/*.ts", "apps/media-executor/src/**/*.ts", "apps/cli/**/*.ts", "apps/messages/**/*.ts", "apps/orchestrator/**/*.ts", "apps/script-editor/**/*.ts", "infra/**/*.ts"]
+  "include": ["apps/web/**/*.ts", "packages/contracts/src/**/*.ts", "packages/render/**/*.ts", "packages/server/**/*.ts", "apps/media-executor/src/**/*.ts", "apps/cli/**/*.ts", "apps/messages/**/*.ts", "apps/orchestrator/**/*.ts", "apps/database-tests/**/*.ts", "apps/script-editor/**/*.ts", "infra/**/*.ts"]
 }

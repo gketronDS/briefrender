@@ -27,6 +27,8 @@ npm ci && npm run typecheck && npm run --if-present test:pipeline && npm run --i
 
 [The app's Docker image](docs/app-image.md) holds the app and every program it needs. [Staging on AWS](docs/aws-staging.md) describes the Terraform files for a small server, a database, private storage and workers that exist only while they work. Nothing has been created with them yet. On your own computer you need neither.
 
+[Background jobs](docs/background-jobs.md) describes how long work goes on after a page is closed or a program stops, without paying twice for an AI request. The app does not use them yet.
+
 ## Replay the reviewed FAC-103 batch
 
 Use Node 22.18+ and run `npm ci`. Extract `preview.json` from [preview run 46117830674](https://github.com/gketronDS/briefrender/actions/runs/46117830674) and `results.json` from the [collected scorecard](https://github.com/gketronDS/briefrender/actions/runs/46752888175) for batch `msgbatch_01NacvSDPHcQoSYWbN2dQKPe`. The replay checks both files against their reviewed SHA-256 digests.
@@ -144,11 +146,11 @@ If you have no deck yet, write a brief instead: a JSON file of facts and slides.
 This turns the `deck.json` that step 1 wrote into `plan.json`: the scenes of the video, each with its narration, duration and camera move. It asks Claude models for the outline and the narration, so a real run costs money. There is a free stand-in to try everything first, and every paid run must be previewed and then confirmed.
 
 ```
-npm run cli -- plan <folder> (--preview | --stand-in | --confirm-cost <digest>)
+npm run cli -- plan <folder> (--preview | --stand-in | --confirm-cost <digest>) [--replace]
     [--annotate-model <id>] [--outline-model <id>] [--narration-model <id>]
 ```
 
-`<folder>` is the folder step 1 wrote. The command reads `deck.json` from it and writes `plan.json`, `plan-cost.json`, `plan-cost-history.jsonl` (real runs only) and the reply cache `model-replies/` into it, so the plan's paths to the deck's pictures stay valid. The plan id is `plan_<deck id>`.
+`<folder>` is the folder step 1 wrote. The command reads `deck.json` from it and writes `plan.json`, `plan-written.json`, `plan-cost.json`, `plan-cost-history.jsonl` (real runs only) and the reply cache `model-replies/` into it, so the plan's paths to the deck's pictures stay valid. The plan id is `plan_<deck id>`.
 
 Each run is tracked (models, tokens, cost, times; not the deck's text) on a [Langfuse](https://langfuse.com) server of your own, and nowhere else. Until you set one up, nothing is recorded. Turn it off with `npm run cli -- tracking off`: one choice for every run that uses the same home folder (`HOME`, or `XDG_CONFIG_HOME`); see [docs/tracing-with-langfuse.md](docs/tracing-with-langfuse.md).
 
@@ -191,6 +193,10 @@ Change a stage's model with `--annotate-model`, `--outline-model` or `--narratio
 - **At most** is the most the run can cost. It counts one token per byte, the widest characters, every reply at its full allowance and every scene's narration retried once.
 
 A real run is stopped before it can pass "At most": a budget guard checks every request, before it is sent, against what is left of the approved count and cost. Narration requests depend on the outline's reply, so the preview cannot list them; it bounds them instead.
+
+### Planning again after an edit
+
+`plan` does not write over a `plan.json` that was changed since it was planned, for example with `edit`, in the script editor or in a text editor. It says so and sends nothing; the preview says it too. Use `update` to take a changed brief into that plan, plan in another folder to have both, or add `--replace` to lose the changes. `plan` recognizes its own plan by the fingerprint in `plan-written.json`. A plan from before this file existed is treated as changed. Anything under `fact_check` does not count as a change. If you change `plan.json` in a text editor while `plan` runs, your version stays and the new plan is not written.
 
 ### Approval, reruns and the reply cache
 
@@ -346,7 +352,7 @@ npm run cli -- plan path/to/job --stand-in
 npm run cli -- render path/to/job
 ```
 
-It writes into the same folder, and never changes `deck.json`, `plan.json` or `voice.json`:
+It writes into the same folder, and never changes `deck.json`, `plan.json`, `voice.json` or `presenter.json`:
 
 - `manifest.json`: everything the video shows, decided once in whole frames at 30 frames a second: each scene's first frame and frame count, its slide picture and where it sits in the frame, its camera segments (a start and an end view, in a straight line), and the caption cues with their exact line breaks and frames. The export reads only this file; the script editor's player shows the same manifest through the same frame function.
 - `captions.vtt` and `captions.srt`: the same cues as sidecar files.
@@ -359,7 +365,7 @@ A slide made from a brief has no picture. FFmpeg draws it from the instructions 
 
 Captions and the watermark use one committed font, Inter SemiBold (SIL Open Font License; see `packages/render/fonts/README.md`). There is no fallback font: drawn text with a character Inter lacks (an emoji, CJK) is refused, naming the characters (the first 10, then how many more). With `--no-burned-captions` the narration is not drawn, so it is not checked.
 
-You need FFmpeg 6.1 or later (`ffmpeg` and `ffprobe` on PATH) built with `libx264` and the filters `scale`, `pad`, `setsar`, `format`, `setparams`, `perspective`, `loop`, `settb`, `setpts`, `fps`, `trim`, `concat`, `drawbox`, `drawtext`, `color` and `overlay` (`sudo apt-get install ffmpeg`; on a Mac `brew install ffmpeg@6` and [put it on your PATH](docs/try-on-your-mac.md#set-up-once), because plain `brew install ffmpeg` no longer has `drawtext`). A video with sound also needs the `aac` encoder and the filters `anullsrc`, `aresample`, `aformat`, `asetpts`, `apad` and `atrim`. Nothing else is used in its place: a missing tool, encoder or filter, or an FFmpeg older than 6.1, is reported by name. The tests that export video need FFmpeg too, and fail with a plain sentence when it is absent.
+You need FFmpeg 6.1 or later (`ffmpeg` and `ffprobe` on PATH) built with `libx264` and the filters `scale`, `pad`, `setsar`, `format`, `setparams`, `perspective`, `loop`, `settb`, `setpts`, `fps`, `trim`, `concat`, `drawbox`, `drawtext`, `color` and `overlay` (`sudo apt-get install ffmpeg`; on a Mac `brew install ffmpeg@6` and [put it on your PATH](docs/try-on-your-mac.md#set-up-once), because plain `brew install ffmpeg` no longer has `drawtext`). A video with sound also needs the `aac` encoder and the filters `anullsrc`, `aresample`, `aformat`, `asetpts`, `apad` and `atrim`. A video that shows the speaker's face also needs the filter `crop`. Nothing else is used in its place: a missing tool, encoder or filter, or an FFmpeg older than 6.1, is reported by name. The tests that export video need FFmpeg too, and fail with a plain sentence when it is absent.
 
 FFmpeg and ffprobe are started with `PATH` as their only environment variable, so a provider key set for the `plan` step is not handed to a program that reads the slide pictures. On Linux a program run by the same user can still normally read it from `/proc` while the command runs, so this lowers the risk and does not remove it.
 
@@ -391,7 +397,7 @@ The Python reference is `aacc` `dev` at 6b93724.
 - libx264 is GPL, and codec patents are a separate open question. Which FFmpeg build and codec the hosted service uses is the owner's decision before deploy.
 - FFmpeg kerns when it draws but lines are broken by unkerned widths, so a drawn line is up to 3.4 % narrower than measured (on the safe side).
 - The camera relies on `perspective` counting frames from 1. The marker export test pins this, so a new FFmpeg version must pass that test before it is used. On FFmpeg 7 and later the filter graph file is passed with `-/filter_complex`; this was tested only on FFmpeg 6.1.1. Builds from git (`n7.1.1`, `N-…`, or a version with `git` in it) count as 7 or later, and an FFmpeg whose version cannot be read is refused by name rather than guessed.
-- Memory grows with the number of scenes, not with the camera steps: at 1080p FFmpeg peaks at 0.8 GB for a 3-minute video of 10 scenes and 100 camera steps, and at 3.0 GB for the most scenes allowed (60, with 960 steps), before captions.
+- Memory grows with the number of scenes, not with the camera steps: at 1080p FFmpeg peaks at 0.8 GB for a 3-minute video of 10 scenes and 100 camera steps, and at 3.0 GB for the most scenes allowed (60, with 960 steps), before captions. A scene that shows the speaker's face adds about 30 MB.
 - Every drawn caption line is a filter, so long videos with many cues are slower: a 300 s video with 542 drawn lines took 94 s at 720p on 2 cores.
 - The picture seen through the caption band has the right brightness but almost no colour: FFmpeg 6.1's `drawbox` applies the band's opacity four times to the colour part of a `yuv420p` picture (measured: green 0,160,80 under the 75 % black band shows as gray 28,30,27 instead of 0,40,20).
 - A render that is killed outright (`kill -9`, a crash) can leave FFmpeg running, a `.video.mp4.<hex>.partial` file or files such as `manifest.json.<hex>.tmp` in the job folder, which the next render removes, and a temporary folder holding the filter graph and the narration text files in the system's temporary directory.

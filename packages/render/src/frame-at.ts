@@ -2,7 +2,7 @@
 // caption band, its lines and the watermark go; the FFmpeg lowering converts these fractions
 // to pixels and decides nothing, and the script editor's player draws from the same function.
 // All positions are fractions: x and widths of the frame width, y and heights of its height.
-import type { Cue, Rect, RenderManifest, ScenePicture, SlideDrawing, Viewport } from '../../contracts/src/render-manifest.ts';
+import type { Cue, Rect, RenderManifest, ScenePicture, ScenePresenter, SlideDrawing, Viewport } from '../../contracts/src/render-manifest.ts';
 import { shownRect, viewportAt } from './camera.ts';
 
 export interface CaptionLineView {
@@ -30,6 +30,17 @@ export interface WatermarkView {
   bandOpacity: number;
 }
 
+// The speaker's face: one picture of the camera file, the part of it that is shown (in fractions
+// of that picture) and where it goes. It is drawn over the slide and under the captions.
+export interface PresenterView {
+  path: string;
+  widthPx: number;
+  heightPx: number;
+  pictureIndex: number;
+  crop: Rect;
+  rect: Rect;
+}
+
 export interface FrameView {
   frame: number;
   sceneIndex: number;
@@ -41,6 +52,8 @@ export interface FrameView {
   pictureRect: Rect;
   viewport: Viewport;
   shownRect: Rect;
+  // Null for a scene that does not show its speaker.
+  presenter: PresenterView | null;
   // The cue covering this frame, whether or not captions are burned in.
   caption: CaptionView | null;
   watermark: WatermarkView | null;
@@ -114,6 +127,27 @@ export function watermarkLayout(manifest: RenderManifest): WatermarkView | null 
   };
 }
 
+// How many pictures of the camera file can be shown. The file's length is rounded to a whole
+// millisecond, a small part of a picture, so rounding gives the count back.
+export function presenterPictureCount(presenter: ScenePresenter, fps: number): number {
+  const pictureCount = Math.round((presenter.duration_ms * fps) / 1000);
+  return Math.max(pictureCount, 1);
+}
+
+// Scene frame k shows picture k. The scene is a little longer than the speech, so the last
+// picture is held to its end.
+export function presenterView(presenter: ScenePresenter, sceneFrame: number, fps: number): PresenterView {
+  const lastPicture = presenterPictureCount(presenter, fps) - 1;
+  return {
+    path: presenter.path,
+    widthPx: presenter.width_px,
+    heightPx: presenter.height_px,
+    pictureIndex: Math.min(sceneFrame, lastPicture),
+    crop: presenter.crop,
+    rect: presenter.rect,
+  };
+}
+
 export function frameAt(manifest: RenderManifest, frame: number): FrameView {
   if (!Number.isInteger(frame) || frame < 0 || frame >= manifest.total_frames) {
     throw new RangeError(`frame ${frame} is not a frame of this video (0 to ${manifest.total_frames - 1})`);
@@ -137,6 +171,7 @@ export function frameAt(manifest: RenderManifest, frame: number): FrameView {
     pictureRect: scene.picture_rect,
     viewport,
     shownRect: shownRect(viewport),
+    presenter: scene.presenter === undefined ? null : presenterView(scene.presenter, sceneFrame, manifest.fps),
     caption: coveringCue === undefined ? null : captionLayout(manifest, coveringCue),
     watermark: watermarkLayout(manifest),
   };
