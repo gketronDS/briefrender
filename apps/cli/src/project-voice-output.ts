@@ -16,7 +16,8 @@ export interface VoiceReport {
 
 // Whether there was anything to save. A person reads "nothing has changed" about the voice too.
 export function hadVoiceToSave({ clips, track }: KeptVoice): boolean {
-  return clips.status !== 'kept' || clips.added > 0 || track.status !== 'unchanged';
+  const isTrackSaved = track.status === 'unchanged' || track.status === 'not_compared_again';
+  return clips.status !== 'kept' || clips.added > 0 || !isTrackSaved;
 }
 
 export function voiceStoredAgain({ clips, track }: KeptVoice): string[] {
@@ -24,7 +25,7 @@ export function voiceStoredAgain({ clips, track }: KeptVoice): string[] {
   return track.status === 'unchanged' || track.status === 'kept' ? [...clipPaths, ...track.storedAgain] : clipPaths;
 }
 
-// Gives whether the voice and every paid clip are kept.
+// Gives whether the voice and every paid clip are kept, and were looked at to the end.
 export function printKeptVoice(io: CliIo, report: VoiceReport): boolean {
   const { clips, track } = report.voice;
   printLines(io.stdout, [...recoveredLines(report), ...clipLines(clips), ...trackLines(track), ...timesLines(report.voice)]);
@@ -134,6 +135,8 @@ function trackProblems({ voice: { track }, recoveredTrack, folder, projectId }: 
     case 'kept':
     case 'unchanged':
       return track.linkProblem === null ? [] : [track.linkProblem];
+    case 'not_compared_again':
+      return [`The voice is the same as the one that is saved. Nothing was looked at again: ${reasonOf(track.problem)}`];
     case 'unknown':
       return [notKnownLine('the voice was kept', folder)];
     case 'refused': {

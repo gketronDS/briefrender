@@ -99,6 +99,40 @@ test('when only the voice loses its answer, the version is still called saved', 
   assert.match((await save()).stdout, /\nThe voice of the earlier save was kept: it is track 1\.\n/);
 });
 
+// Loses the connection once, at this call of the database, before anything is sent.
+function losingCall(numberToLose: number): { options: ConnectOptions; wasLost: () => boolean } {
+  let calls = 0;
+  const loseOnce = () => {
+    calls += 1;
+    if (calls === numberToLose) throw new ConnectionLostError('lost', false);
+  };
+  const wrapDatabase = (database: Database): Database => ({
+    ...database,
+    write: async (work) => { loseOnce(); return database.write(work); },
+    readSnapshot: async (work) => { loseOnce(); return database.readSnapshot(work); },
+  });
+  return { options: { wrapDatabase }, wasLost: () => calls >= numberToLose };
+}
+
+test('a voice that was just found to be saved is never called "not kept", wherever the connection is lost', async () => {
+  await changeVoice(job.folder, 'Ann');
+  await save();
+  const saidOfVoice: string[] = [];
+  for (let numberToLose = 1; ; numberToLose += 1) {
+    await changePlan(job.folder, `Outline ${numberToLose}`);
+    const { options, wasLost } = losingCall(numberToLose);
+    const { exitCode, stderr } = await save(options);
+    if (!wasLost()) break;
+    assert.doesNotMatch(stderr, /not kept/, `call ${numberToLose}`);
+    if (stderr.startsWith('The voice is the same')) {
+      assert.equal(exitCode, 1);
+      saidOfVoice.push(stderr);
+    }
+  }
+  assert.deepEqual(saidOfVoice, ['The voice is the same as the one that is saved. Nothing was looked at again: lost\n']);
+  assert.match((await save()).stdout, /^Nothing has changed since version \d+, /);
+});
+
 test("somebody else's newer voice is named beside the folder's own, with what to do", async () => {
   await changeVoice(job.folder, 'Ann');
   await save();

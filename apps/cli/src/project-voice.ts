@@ -39,6 +39,8 @@ export type KeptTrack =
   | { status: 'kept'; number: number; storedAgain: string[]; linkProblem: string | null }
   // There was nothing to save; `state` says why.
   | { status: 'unchanged'; state: VoiceState; storedAgain: string[]; linkProblem: string | null }
+  // It was found to be saved a moment earlier, and could not be compared again.
+  | { status: 'not_compared_again'; problem: Refused }
   | Refused
   | NotKnown;
 
@@ -54,6 +56,8 @@ interface VoiceToKeep {
   // Of the version that the folder now is. It has no pending request.
   link: ProjectLink;
   voice: FolderVoice;
+  // What the caller found when it compared the voice with the project, or null when it did not.
+  stateBefore: VoiceState | null;
 }
 
 // The caller holds the plan lock. Of the folder's files, only project.json is changed.
@@ -94,13 +98,16 @@ function pathsUsedByTracks({ paidClips, filesOfTracks }: FoundVoiceTracks): stri
 }
 
 async function keepTrack(services: ProjectServices, principal: Principal, input: VoiceToKeep): Promise<KeptTrack> {
-  const { folder, link, voice } = input;
+  const { folder, link, voice, stateBefore } = input;
   if (voice.track.status === 'refused') {
     return voice.track;
   }
   const { projectId, voiceTrackId } = link;
   const saved = await returningRefusals(() => findVoiceTracks(services, principal, { projectId, startedFrom: voiceTrackId }));
   if ('status' in saved) {
+    if (stateBefore?.status === 'same') {
+      return { status: 'not_compared_again', problem: saved };
+    }
     // A folder without a voice loses nothing by it, so nothing is called "not kept".
     const nothingToKeep: VoiceState = { status: 'none', track: null, newerTrack: null, newClips: [], olderClips: [] };
     return voice.track.status === 'none' ? { status: 'unchanged', state: nothingToKeep, storedAgain: [], linkProblem: null } : saved;

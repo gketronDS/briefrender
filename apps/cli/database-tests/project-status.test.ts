@@ -83,7 +83,7 @@ test('a save that was interrupted is settled first, and stays noted while the da
 test('a voice whose answer was lost is found, and stays noted while the database is silent', async () => {
   await changeVoice(job.folder, 'Ann');
   const link = { ...job.first, voiceTrackId: null, pending: null };
-  const lost = await keepVoice(losingAnswers(job.services), LOCAL_PRINCIPAL, { folder: job.folder, link, voice: await readFolderVoice(job.folder) });
+  const lost = await keepVoice(losingAnswers(job.services), LOCAL_PRINCIPAL, { folder: job.folder, link, voice: await readFolderVoice(job.folder), stateBefore: null });
   assert.equal(lost.track.status, 'unknown');
   const silent = await folderState(unreachable(job.services), LOCAL_PRINCIPAL, job.folder);
   assert.ok(silent.status === 'unknown');

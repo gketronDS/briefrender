@@ -25,7 +25,7 @@ async function linkOf(folder: string): Promise<ProjectLink> {
 }
 
 async function keep(folder = job.folder, services: ProjectServices = job.services): Promise<KeptVoice> {
-  return keepVoice(services, LOCAL_PRINCIPAL, { folder, link: await linkOf(folder), voice: await readFolderVoice(folder) });
+  return keepVoice(services, LOCAL_PRINCIPAL, { folder, link: await linkOf(folder), voice: await readFolderVoice(folder), stateBefore: null });
 }
 
 function keptNumber({ track }: KeptVoice): number {

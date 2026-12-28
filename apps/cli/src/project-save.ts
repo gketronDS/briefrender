@@ -100,7 +100,9 @@ async function saveChanges(
   }
   const saved = sent === null ? linked : await noteVersion(folder, link, sent.value);
   // Only now: from here on the version is saved, and nothing about the voice may hide that.
-  const voice = await keepVoice(services, principal, { folder, link: saved.link, voice: compared.voice });
+  const voice = await keepVoice(services, principal, {
+    folder, link: saved.link, voice: compared.voice, stateBefore: compared.state.voice,
+  });
   const parts = { projectId, versionNumber: saved.link.versionNumber, storedAgain, voice, recoveredTrack, notKept };
   // After a lost answer the same command is typed again. It must say what it did save.
   if (sent !== null || wasRecovered) {

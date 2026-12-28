@@ -88,7 +88,7 @@ async function createFromLockedFolder(services: ProjectServices, principal: Prin
   if ('status' in storedAgain) {
     return storedAgain;
   }
-  const voice = await keepVoice(services, principal, { folder, link, voice: folderVoice });
+  const voice = await keepVoice(services, principal, { folder, link, voice: folderVoice, stateBefore: null });
   const newest = outcome.replayed ? await readNewest(services, principal, projectId, job.deckJson) : null;
   return {
     status: 'created',
