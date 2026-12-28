@@ -67,12 +67,22 @@ test('a Word file from this computer', async (t) => {
   assert.match(stdout, /^Reading the document\nplan\.docx: 1 passages\n/);
 });
 
+test('--whole-folder reads a folder with a notebook in it as a part of its repository', async (t) => {
+  const asked: unknown[] = [];
+  const readRepository = async (name: unknown): Promise<never> => {
+    asked.push(name);
+    throw new GitHubError('repository_not_found', 'Not here.');
+  };
+  await run(['https://github.com/a/b/tree/main/app', '--whole-folder', '--out', join(await temporaryFolder(t), 'new')], { readRepository });
+  assert.deepEqual(asked, [{ owner: 'a', name: 'b', ref: 'main', path: 'app' }]);
+});
+
 test('a folder of notebooks is a list to choose from, and nothing is written', async (t) => {
   const folder = join(await temporaryFolder(t), 'new');
   const github: typeof fetch = async () => Response.json([{ name: 'one.ipynb', type: 'file' }, { name: 'two.ipynb', type: 'file' }]);
   const { code, stdout } = await run(['https://github.com/a/b/tree/main/notebooks', '--out', folder], { fetch: github });
   assert.equal(code, 0);
-  assert.match(stdout, /That folder holds 2 notebooks\. Run again with the link of one:\n {2}https:\/\/github\.com\/a\/b\/blob\/main\/notebooks\/one\.ipynb\n/);
+  assert.match(stdout, /That folder holds 2 notebooks\. Run again with the link of one, or with --whole-folder to read the folder as a project:\n {2}https:\/\/github\.com\/a\/b\/blob\/main\/notebooks\/one\.ipynb\n/);
   await assert.rejects(readdir(folder));
 });
 

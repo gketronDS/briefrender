@@ -9,7 +9,7 @@ import { fileSystemError } from './plan-files.ts';
 import { takeIn } from './take-in.ts';
 import type { IntakeInput, IntakeResult, TakenIn, TakeInOptions } from './take-in.ts';
 
-export const TAKE_USAGE_LINE = 'Usage: npm run cli -- take <link or file> --out <new folder>';
+export const TAKE_USAGE_LINE = 'Usage: npm run cli -- take <link or file> --out <new folder> [--whole-folder]';
 
 const EXIT_OK = 0;
 const EXIT_FAILED = 1;
@@ -44,7 +44,7 @@ export async function runTakeCommand(argv: string[], io: CliIo, environment: Tak
   try {
     const input = await inputOf(args.given);
     const { fetch, safeFetch, readRepository, now } = environment;
-    result = await takeIn(input, { fetch, safeFetch, readRepository, now, outputDir: args.folder, onProgress: (sentence) => io.stdout.write(`${sentence}\n`) });
+    result = await takeIn(input, { fetch, safeFetch, readRepository, now, wholeFolder: args.wholeFolder, outputDir: args.folder, onProgress: (sentence) => io.stdout.write(`${sentence}\n`) });
   } catch (error) {
     const fileError = fileSystemError(error);
     if (fileError === null) throw error;
@@ -54,12 +54,12 @@ export async function runTakeCommand(argv: string[], io: CliIo, environment: Tak
   return report(result, args.folder, io);
 }
 
-function parseTakeArguments(argv: string[]): { given: string; folder: string } | null {
+function parseTakeArguments(argv: string[]): { given: string; folder: string; wholeFolder: boolean } | null {
   try {
-    const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: { out: { type: 'string' } } });
+    const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: { out: { type: 'string' }, 'whole-folder': { type: 'boolean', default: false } } });
     const [given] = positionals;
     const isComplete = positionals.length === 1 && given !== undefined && values.out !== undefined && values.out.trim() !== '';
-    return isComplete ? { given, folder: values.out as string } : null;
+    return isComplete ? { given, folder: values.out as string, wholeFolder: values['whole-folder'] } : null;
   } catch {
     // parseArgs throws on an unknown option or a missing option value.
     return null;
@@ -99,7 +99,8 @@ function report(result: IntakeResult, folder: string, io: CliIo): number {
   }
   if (result.status === 'choose') {
     const more = result.mayBeMore ? ', and there may be more' : '';
-    io.stdout.write(`That folder holds ${result.notebooks.length} notebooks${more}. Run again with the link of one:\n`);
+    const count = result.notebooks.length === 1 ? 'one notebook' : `${result.notebooks.length} notebooks`;
+    io.stdout.write(`That folder holds ${count}${more}. Run again with the link of one, or with --whole-folder to read the folder as a project:\n`);
     for (const notebook of result.notebooks) {
       io.stdout.write(`  ${printableSentence(notebook.link)}\n`);
     }

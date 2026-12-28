@@ -36,7 +36,7 @@ Run `npm run demo:scene -- /path/to/preview.json /path/to/results.json` and open
 ## Start from a link or a file
 
 ```
-npm run cli -- take <link or file> --out <new folder>
+npm run cli -- take <link or file> --out <new folder> [--whole-folder]
 ```
 
 This reads a public web page, a file on GitHub, or a Word, Markdown, text, PDF, PowerPoint or notebook file into a new folder, without AI and at no cost. [Start from a link or a file](docs/links-and-files.md) says what it accepts and how it opens a link safely.
