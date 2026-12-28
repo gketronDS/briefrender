@@ -11,10 +11,12 @@ import { getOriginal } from '../src/projects/get-original.ts';
 import { keepOriginal } from '../src/projects/keep-original.ts';
 import { listVersions } from '../src/projects/list-projects.ts';
 import { openProject } from '../src/projects/open-project.ts';
+import { recordVoiceTrack } from '../src/projects/record-voice-track.ts';
 import { saveVersion } from '../src/projects/save-version.ts';
 import type { VersionRef } from '../src/projects/version-ref.ts';
 import { createSampleProject, sampleVersion, writeOriginal } from '../src/testing/sample-project.ts';
 import type { SampleProject } from '../src/testing/sample-project.ts';
+import { sampleVoice } from '../src/testing/sample-voice.ts';
 import { createTestDatabase } from '../src/testing/test-database.ts';
 import type { TestDatabase } from '../src/testing/test-database.ts';
 
@@ -65,4 +67,19 @@ test('an id in capitals is the same id, and its request the same request', async
   const downloaded = await getOriginal(services, LOCAL_PRINCIPAL, { projectId: projectIdInCapitals, destinationPath: join(sample.folder, 'copy.pptx') });
   assert.equal(downloaded.status, 'copied');
   assert.equal((await listVersions(services, LOCAL_PRINCIPAL, projectIdInCapitals, { limit: 100, offset: 0 })).length, 3);
+});
+
+test('a voice is recorded for ids in capitals, and is the same request in small letters', async () => {
+  const { services } = sample;
+  const created = await createProject(services, LOCAL_PRINCIPAL, { name: randomUUID(), prepared: sampleVersion(sample.picture), original: null });
+  assert.ok(created.status === 'committed');
+  const { projectId, versionId } = created.value;
+  const [ann, bob] = [await sampleVoice(sample.folder, 'Ann'), await sampleVoice(sample.folder, 'Bob')];
+  const first = await recordVoiceTrack(services, LOCAL_PRINCIPAL, { projectId, versionId, prepared: ann, replaces: null });
+  assert.ok(first.status === 'committed');
+  const replaces = first.value.id;
+  const second = await recordVoiceTrack(services, LOCAL_PRINCIPAL, {
+    projectId: projectId.toUpperCase(), versionId: versionId.toUpperCase(), prepared: bob, replaces: replaces.toUpperCase() });
+  assert.ok(second.status === 'committed', JSON.stringify(second));
+  assert.deepEqual(await recordVoiceTrack(services, LOCAL_PRINCIPAL, { projectId, versionId, prepared: bob, replaces }), { ...second, replayed: true });
 });

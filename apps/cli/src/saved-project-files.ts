@@ -9,13 +9,14 @@ import { PLAN_FINGERPRINT_FILE, REPLY_CACHE_FOLDER } from './plan-files.ts';
 import { TRACE_SESSION_FILE } from './trace-session.ts';
 import { VOICE_COST_FILE, VOICE_COST_HISTORY_FILE } from './voice-cost.ts';
 
-export const KEPT_NAMES = ['deck.json', 'plan.json', 'assets/'];
+// Of voice/ only the files that voice.json names and the paid clips are kept; what else lies there is
+// named to the person one by one.
+export const KEPT_NAMES = ['deck.json', 'plan.json', 'assets/', VOICE_FILE, 'voice/'];
 
 export const UNSTORED_NAMES = [
-  VOICE_FILE,
-  // The list of a person's recordings, and whose face is shown.
+  // The list of every take that was recorded in the script editor, and whose face is shown. The takes
+  // themselves lie in voice/takes/.
   TAKES_FILE, PRESENTER_FILE,
-  'voice/',
   // What `render` writes.
   'video.mp4', 'manifest.json', 'captions.vtt', 'captions.srt', 'render-report.json',
   'plan-cost.json', 'plan-cost-history.jsonl', VOICE_COST_FILE, VOICE_COST_HISTORY_FILE,
