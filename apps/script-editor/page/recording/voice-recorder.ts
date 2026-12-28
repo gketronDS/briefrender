@@ -131,12 +131,14 @@ function isNotConnected(error: unknown): boolean {
 // Then the other choice alone is tried, and in the end the browser takes what there is.
 const INSIST_ON: Device[][] = [['microphone', 'camera'], ['microphone'], ['camera']];
 
-export async function askForDevices(wanted: WantedDevices, ask: AskBrowser): Promise<MediaStream> {
+// `isStillWanted`: false once the person has closed the teleprompter or chosen something else. Another
+// request would then light up a camera, or ask for permission, for nothing.
+export async function askForDevices(wanted: WantedDevices, ask: AskBrowser, isStillWanted: () => boolean): Promise<MediaStream> {
   for (const insistOn of INSIST_ON) {
     try {
       return await ask(constraintsFor(wanted, insistOn));
     } catch (error) {
-      if (!isNotConnected(error)) {
+      if (!isNotConnected(error) || !isStillWanted()) {
         throw error;
       }
     }
@@ -183,7 +185,11 @@ export function makeVoiceRecorder(onLost: (lost: Device) => void): VoiceRecorder
     close();
     const thisCall = latestCall;
     try {
-      const stream = await askForDevices(wanted, (constraints) => navigator.mediaDevices.getUserMedia(constraints));
+      const stream = await askForDevices(
+        wanted,
+        (constraints) => navigator.mediaDevices.getUserMedia(constraints),
+        () => thisCall === latestCall,
+      );
       const [microphone] = stream.getAudioTracks();
       const [camera = null] = stream.getVideoTracks();
       if (thisCall !== latestCall || microphone === undefined) {
