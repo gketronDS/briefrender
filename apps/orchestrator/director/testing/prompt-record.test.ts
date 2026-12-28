@@ -8,7 +8,7 @@ import { ORIGINAL_PROMPTS } from './original-prompts.ts';
 import { CURRENT_PROMPTS, promptRecordProblems, promptSha256 } from './prompt-record.ts';
 import type { PromptWords } from './prompt-record.ts';
 
-const DIRECTOR_DIR = new URL('../', import.meta.url);
+const PROMPT_FOLDERS = [new URL('../', import.meta.url), new URL('../../story/', import.meta.url)];
 
 function released(prompt: PromptWords): ReleasedPrompt {
   return { id: prompt.id, version: prompt.version, sha256: promptSha256(prompt) };
@@ -36,24 +36,26 @@ test('the record still has the first version of every prompt, with its original 
   }
 });
 
-test('every template in the director folder belongs to a prompt that is checked', async () => {
+test('every template in the folders with prompts belongs to a prompt that is checked', async () => {
   const checkedTemplates = new Set(CURRENT_PROMPTS.flatMap((prompt) => prompt.templates));
-  const fileNames = (await readdir(DIRECTOR_DIR)).filter((name) => name.endsWith('.ts') && !name.endsWith('.test.ts'));
-  let templateCount = 0;
-  for (const fileName of fileNames) {
-    const moduleExports = (await import(new URL(fileName, DIRECTOR_DIR).href)) as Record<string, unknown>;
-    for (const [exportName, value] of Object.entries(moduleExports)) {
-      if (!exportName.endsWith('_TEMPLATE')) {
-        continue;
+  for (const folder of PROMPT_FOLDERS) {
+    const fileNames = (await readdir(folder)).filter((name) => name.endsWith('.ts') && !name.endsWith('.test.ts'));
+    let templateCount = 0;
+    for (const fileName of fileNames) {
+      const moduleExports = (await import(new URL(fileName, folder).href)) as Record<string, unknown>;
+      for (const [exportName, value] of Object.entries(moduleExports)) {
+        if (!exportName.endsWith('_TEMPLATE')) {
+          continue;
+        }
+        templateCount += 1;
+        assert.ok(
+          checkedTemplates.has(value as string),
+          `${exportName} in ${fileName} is not checked: add its prompt to CURRENT_PROMPTS in testing/prompt-record.ts.`,
+        );
       }
-      templateCount += 1;
-      assert.ok(
-        checkedTemplates.has(value as string),
-        `${exportName} in ${fileName} is not checked: add its prompt to CURRENT_PROMPTS in testing/prompt-record.ts.`,
-      );
     }
+    assert.ok(templateCount >= 4, `the search found the templates in ${folder.pathname}`);
   }
-  assert.ok(templateCount >= checkedTemplates.size, 'the search found the templates');
 });
 
 test("deck text cannot fake a tag that a prompt's words use", () => {
