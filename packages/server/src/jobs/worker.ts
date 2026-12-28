@@ -1,7 +1,7 @@
 // Does the jobs in the queue, one at a time. Any number of these may run, on one computer or on
 // many; the database decides who does what.
 import { setTimeout as sleep } from 'node:timers/promises';
-import { ConnectionLostError } from '../db/database.ts';
+import { ConnectionLostError, StatementRefusedError } from '../db/database.ts';
 import type { Database } from '../db/database.ts';
 import { claimNextJob, renewClaim, saveProgress } from './claim-job.ts';
 import type { ClaimState } from './claim-job.ts';
@@ -65,10 +65,11 @@ export async function runWorker(options: WorkerOptions): Promise<void> {
     try {
       didSomething = await runNextJob(options);
     } catch (error) {
-      if (!isConnectionLoss(error)) {
+      // Neither message holds a value from a row. Any other error is a mistake in this program.
+      if (!(error instanceof ConnectionLostError || error instanceof StatementRefusedError)) {
         throw error;
       }
-      log('The database cannot be reached. Trying again.');
+      log(`${error.message} Trying again.`);
     }
     if (!didSomething) {
       await sleep(pollMs, undefined, { signal: stop }).catch(() => {}); // Only `stop` can end it early.
@@ -79,12 +80,13 @@ export async function runWorker(options: WorkerOptions): Promise<void> {
 // Gives false when there was nothing to do.
 export async function runNextJob(options: WorkerOptions): Promise<boolean> {
   const { database, handlers, stop, log, leaseMs = LEASE_MS } = options;
+  const askedAt = performance.now();
   const job = await claimNextJob(database, Object.keys(handlers), leaseMs);
   if (job === null) {
     return false;
   }
   log(`Job ${job.jobId} (${job.kind}), attempt ${job.attempt}: started.`);
-  const lease = keepLease(database, job, leaseMs);
+  const lease = keepLease(database, job, leaseMs, askedAt);
   try {
     const signal = AbortSignal.any([stop, lease.lost]);
     const ending = await doJob(options, job, signal);
@@ -97,26 +99,27 @@ export async function runNextJob(options: WorkerOptions): Promise<boolean> {
   return true;
 }
 
-async function doJob({ database, handlers, stop, log }: WorkerOptions, job: ClaimedJob, signal: AbortSignal): Promise<JobEnding | null> {
+async function doJob({ database, handlers, log }: WorkerOptions, job: ClaimedJob, signal: AbortSignal): Promise<JobEnding | null> {
   const progress = reportInOrder(database, job);
   try {
     const result = await handlers[job.kind](job, { signal, report: progress.report, calls: callRecordOf(database, job) });
-    return { kind: 'succeeded', result };
+    // Here, so that a result that cannot be written as JSON fails this job and not the worker.
+    return { kind: 'succeeded', result: JSON.parse(JSON.stringify(result ?? null)) };
   } catch (error) {
     if (isConnectionLoss(error)) {
       log(`Job ${job.jobId}: the database could not be reached.`);
       return null;
     }
-    if (stop.aborted) {
+    // Not a failure: the job goes back to the queue. endJob makes it 'cancelled' when that was the
+    // reason, and does nothing when another worker has the job.
+    if (signal.aborted) {
       return { kind: 'released' };
     }
     if (error instanceof JobFailure) {
       return { kind: 'failed', problem: error.problem };
     }
     // Only the kind of error: its message may repeat what is in the customer's files.
-    if (!signal.aborted) {
-      log(`Job ${job.jobId}: unexpected ${error instanceof Error ? error.name : typeof error}.\n${placesIn(error)}`);
-    }
+    log(`Job ${job.jobId}: unexpected ${error instanceof Error ? error.name : typeof error}.\n${placesIn(error)}`);
     return { kind: 'failed', problem: UNEXPECTED };
   } finally {
     await progress.finished();
@@ -125,28 +128,41 @@ async function doJob({ database, handlers, stop, log }: WorkerOptions, job: Clai
 
 // The lines of a stack that name files of the program, without the message above them.
 function placesIn(error: unknown): string {
-  const lines = error instanceof Error ? (error.stack ?? '').split('\n') : [];
+  if (!(error instanceof Error) || error.stack === undefined) {
+    return '';
+  }
+  const messageStart = error.stack.indexOf(error.message);
+  if (messageStart === -1) {
+    return ''; // The message was changed later, so it cannot be told from the rest.
+  }
+  const lines = error.stack.slice(messageStart + error.message.length).split('\n');
   return lines.filter((line) => /^\s+at .*:\d+:\d+\)?$/.test(line)).join('\n');
 }
 
-// Renews the lease until it is released. `lost` is aborted when the work should stop.
-function keepLease(database: Database, claim: JobClaim, leaseMs: number): { lost: AbortSignal; release(): Promise<void> } {
+// Renews the lease until it is released. `lost` is aborted when the work should stop. `askedAt` is
+// when the lease was asked for.
+function keepLease(database: Database, claim: JobClaim, leaseMs: number, askedAt: number): { lost: AbortSignal; release(): Promise<void> } {
   const lost = new AbortController();
   const released = new AbortController();
+  // Counted from before each request, on a clock that only goes forward, so that this worker gives
+  // up before the database does. A timer, because a request to a database that hangs takes long.
+  let giveUp: NodeJS.Timeout;
+  const countFrom = (requestedAt: number): void => {
+    clearTimeout(giveUp);
+    giveUp = setTimeout(() => lost.abort(), requestedAt + leaseMs - performance.now());
+  };
+  countFrom(askedAt);
   const renewing = (async () => {
-    // A clock that only goes forward. Counted from before each request, so that this worker
-    // always gives up earlier than the database does.
-    let safeUntil = performance.now() + leaseMs;
-    while (!released.signal.aborted) {
+    for (;;) {
       await sleep(leaseMs / RENEWALS_PER_LEASE, undefined, { signal: released.signal }).catch(() => {});
       if (released.signal.aborted) {
         return;
       }
-      const askedAt = performance.now();
+      const requestedAt = performance.now();
       const state = await tryToRenew(database, claim, leaseMs);
-      if (state === 'held') {
-        safeUntil = askedAt + leaseMs;
-      } else if (state !== null || performance.now() >= safeUntil) {
+      if (state === 'held' && !released.signal.aborted) {
+        countFrom(requestedAt);
+      } else if (state === 'lost' || state === 'cancelled') {
         lost.abort();
       }
     }
@@ -155,6 +171,7 @@ function keepLease(database: Database, claim: JobClaim, leaseMs: number): { lost
     lost: lost.signal,
     release: () => {
       released.abort();
+      clearTimeout(giveUp);
       return renewing;
     },
   };

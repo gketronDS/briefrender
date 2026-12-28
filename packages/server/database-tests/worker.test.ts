@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { ConnectionLostError } from '../src/db/database.ts';
+import { ConnectionLostError, StatementRefusedError } from '../src/db/database.ts';
 import type { Database } from '../src/db/database.ts';
 import type { JobView } from '../src/jobs/job-types.ts';
 import { readJob } from '../src/jobs/read-job.ts';
@@ -67,7 +67,7 @@ test('a failure that was foreseen has its own sentences', async () => {
 
 test('an unforeseen error does not put its message in the log or on the page', async () => {
   const { id } = await startSampleJob(database);
-  await runNextJob(options(async () => { throw new TypeError('secret slide\n    at secret text'); }));
+  await runNextJob(options(async () => { throw new TypeError('secret slide\n    at Dr. Secret, ward 7, 12:30:15'); }));
   const { state, problem } = await read(id);
   assert.deepEqual([state, problem?.code], ['failed', 'unexpected']);
   assert.match(logged.join('\n'), /unexpected TypeError\.\n\s+at .*worker\.test\.ts/);
@@ -87,10 +87,10 @@ test('cancelling stops the work', async () => {
 test('a long job keeps its lease', async () => {
   const { id } = await startSampleJob(database);
   await runNextJob(options(async () => {
-    await sleep(700);
+    await sleep(2_200);
     assert.equal(await runNextJob(options(async () => 'thief')), false);
     return 'owner';
-  }, { leaseMs: 300 }));
+  }, { leaseMs: 1_000 }));
   assert.equal((await read(id)).result, 'owner');
 });
 
@@ -102,7 +102,7 @@ test('a worker that lost its job stops, and its result is thrown away', async ()
     await assert.rejects(untilStopped(job, tools), { name: 'AbortError' });
     assert.equal(tools.signal.aborted, true);
     return 'first worker';
-  }, { leaseMs: 400 }));
+  }, { leaseMs: 2_000 }));
   assert.equal((await read(id)).result, 'second worker');
 });
 
@@ -122,6 +122,52 @@ test('a worker that cannot reach the database stops before another can take the 
     throw new Error('stopped');
   }, { database: failing, leaseMs: 400 })), ConnectionLostError);
   assert.ok(stoppedAfterMs >= 250 && stoppedAfterMs < 2_000, `stopped after ${stoppedAfterMs} ms`);
+});
+
+test('a database that hangs does not keep the worker past its lease', async () => {
+  await startSampleJob(database);
+  let hangs = false;
+  const hanging: Database = {
+    ...database,
+    write: async (work) => {
+      if (hangs) {
+        await sleep(4_000);
+      }
+      return database.write(work);
+    },
+  };
+  let stoppedAfterMs = 0;
+  await runNextJob(options(async (job, tools) => {
+    hangs = true;
+    const startedAt = performance.now();
+    await untilStopped(job, tools).catch(() => {});
+    stoppedAfterMs = performance.now() - startedAt;
+    hangs = false;
+  }, { database: hanging, leaseMs: 1_000 }));
+  assert.ok(stoppedAfterMs < 2_500, `stopped after ${stoppedAfterMs} ms`);
+});
+
+test('work that stopped because the database was away goes on later instead of failing', async () => {
+  const { id } = await startSampleJob(database);
+  let isDown = false;
+  const failing: Database = {
+    ...database,
+    write: (work) => (isDown ? Promise.reject(new ConnectionLostError('down', false)) : database.write(work)),
+  };
+  await runNextJob(options(async (job, tools) => {
+    isDown = true;
+    await untilStopped(job, tools).catch(() => {});
+    isDown = false;
+    throw new JobFailure('stopped', ['The work was stopped, so a request was not sent.']);
+  }, { database: failing, leaseMs: 400 }));
+  const { state, problem } = await read(id);
+  assert.deepEqual([state, problem], ['queued', null]);
+});
+
+test('a result that cannot be written as JSON fails its job, not the worker', async () => {
+  const { id } = await startSampleJob(database);
+  await runNextJob(options(async () => 10n));
+  assert.deepEqual([(await read(id)).state, (await read(id)).problem?.code], ['failed', 'unexpected']);
 });
 
 test('work that lost the database is left for another attempt', async () => {
@@ -145,15 +191,15 @@ test('shutting down puts the job back and ends the loop', async () => {
   assert.deepEqual([state, problem], ['queued', null]);
 });
 
-test('the loop goes on after the database was away', async () => {
+test('the loop goes on after the database was away or refused a statement', async () => {
   const { id } = await startSampleJob(database);
   const stop = new AbortController();
-  let failures = 2;
+  const errors = [new ConnectionLostError('down', false), new StatementRefusedError('55P03', null, null)];
   const failing: Database = {
     ...database,
     write: (work) => {
-      failures -= 1;
-      return failures >= 0 ? Promise.reject(new ConnectionLostError('down', false)) : database.write(work);
+      const error = errors.shift();
+      return error === undefined ? database.write(work) : Promise.reject(error);
     },
   };
   await runWorker(options(async () => {
@@ -161,5 +207,5 @@ test('the loop goes on after the database was away', async () => {
     return 'done';
   }, { database: failing, stop: stop.signal }));
   assert.equal((await read(id)).result, 'done');
-  assert.equal(logged.filter((line) => line.includes('cannot be reached')).length, 2);
+  assert.equal(logged.filter((line) => line.includes('Trying again')).length, 2);
 });
