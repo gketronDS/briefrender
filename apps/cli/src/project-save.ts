@@ -1,6 +1,7 @@
 // Saves what changed in a job folder as the next version of its project, and keeps its voice.
 import type { Principal } from '../../../packages/server/src/ports.ts';
 import type { PreparedVersion } from '../../../packages/server/src/projects/prepare-version.ts';
+import { storeMissingFiles } from '../../../packages/server/src/projects/project-services.ts';
 import type { ProjectServices } from '../../../packages/server/src/projects/project-services.ts';
 import { saveRequest, saveVersion } from '../../../packages/server/src/projects/save-version.ts';
 import type { NextVersionRef } from '../../../packages/server/src/projects/version-ref.ts';
@@ -14,7 +15,6 @@ import { compareWithProject, readSettledLink } from './project-status.ts';
 import type { ComparedFolder, LinkedFolder } from './project-status.ts';
 import { keepVoice } from './project-voice.ts';
 import type { KeptVoice } from './project-voice.ts';
-import { storeMissingFiles } from './stored-files.ts';
 import type { NotKept } from './unstored-files.ts';
 
 // What a save that worked says besides. The version is saved, whatever became of the voice.
