@@ -271,4 +271,4 @@ LangSmith is a different service, run by a third party. The command refuses to p
 
 ## Not built yet
 
-Langfuse's own experiments and scores come later; until then, runs of an experiment are only [labelled](#runs-of-an-experiment). An evaluation's traces are not linked to the dataset that `--push` makes; look for the case by its `case_id`.
+The results of an experiment are sent by a [command of their own](running-an-experiment.md#in-langfuse), not by `plan`. An evaluation's traces are not linked to the dataset that `--push` makes; look for the case by its `case_id`.

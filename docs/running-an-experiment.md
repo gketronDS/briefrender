@@ -10,6 +10,7 @@ npm run experiment -- run    <experiment folder> --stand-in               # free
 npm run experiment -- run    <experiment folder> --confirm-cost <digest>  # costs money
 npm run experiment -- review <run folder>                                 # asks you about each claim
 npm run experiment -- show   <run folder>                                 # the report
+npm run experiment -- langfuse <run folder>                               # scores for your Langfuse
 ```
 
 ## Before money is spent
@@ -76,7 +77,64 @@ examined in the same way.
 
 ## In Langfuse
 
-`plan` sends its traces to Langfuse as always, when tracking is on. Each attempt's folder also holds
-`trace-session.json` and `experiment-attempt.json`. The tracing code does not read them yet: with them
-it can group the traces by experiment, and tell the record which trace belongs to which attempt.
-Langfuse is for looking into one attempt. The record on disk is what counts.
+`plan` sends its traces to your own Langfuse when tracking is on, labelled with the experiment, the
+variant, the case and the attempt ([Runs of an experiment](tracing-with-langfuse.md#runs-of-an-experiment)).
+The results of a run come afterwards, with a command of their own:
+
+```sh
+npm run experiment -- langfuse <run folder>
+```
+
+It uses the same choice, address and keys as tracking, and sends nothing when tracking is off. It costs
+nothing. **It was tested against a fake server only, never against a real Langfuse.** The server has to
+be version 4.59.0 or later.
+
+Run it again whenever you like, for example after a review: it replaces what it sent before.
+
+### The scores on each trace
+
+Langfuse averages scores with the same name, so the name says who judged. In a rehearsal every name
+begins with `rehearsal / `: such a score says nothing about quality.
+
+| Name | Meaning |
+| --- | --- |
+| `code / <evaluator> / <claim>`, `ai_judge / <evaluator> / <claim>` | an automatic mark: 1 is met, 0 is not met |
+| `opinion / <evaluator> / <claim>` | what a judge thinks that may not decide yet |
+| `person / <reviewer> / <claim>` | what a person decided. It stands beside the automatic mark and never replaces it |
+| `summary / finished` | 0 when the attempt crashed. Look at this first: a crashed attempt has no marks, so it lowers no share |
+| `summary / <who> / share_met` | the share of met claims among those that `code`, `ai_judge` or this person decided |
+| `summary / <who> / decided`, `… / not_decided` | how many claims that share rests on, and how many it leaves out |
+| `summary / <who> / critical_failures` | critical claims that were not met |
+| `cost / model_estimated_usd`, `cost / model_at_most_usd`, `cost / model_paid_usd` | the three costs of the record. Do not add them up. The last is missing while the bill is not known |
+
+The environment is `stand-in` or `paid`, as on the traces. The variant, case, attempt and evaluator
+version are metadata of each score. An undecided claim without an opinion gets no score of its own.
+
+The reasons for a mark, comments, corrections, messages of failures, the question and what a case
+expects are never sent, because they can quote a source. Read them with `show`. Claim ids and the
+reviewer's name are sent, so keep private words and real names out of them; characters other than
+letters, digits and `_ . -` in a reviewer's name become `_`, followed by a piece of a hash.
+
+### Langfuse's view of experiments
+
+The command also makes a dataset, `briefrender-experiment-<experiment id>`, with one item per case: its
+name, version, fingerprint, family and split. Langfuse expects a case only once in an experiment. So
+**each repeat is an experiment of its own there**, named like
+`real candidate 0123456789ab attempt 2 (run 1a2b3c4d)`. Compare the same attempt number of both
+variants there; for all repeats together, use the scores or `compare-runs`.
+
+To connect a trace that exists already, the command adds one observation to it,
+`briefrender.experiment_item`, without a length and without a cost. Langfuse describes this for new
+traces, not for existing ones, so this is the part most likely to look different on a real server. The
+scores do not depend on it. The view may show no cost and no duration, and the trace can look as long as
+the whole run: read both on `briefrender.plan`.
+
+### What to know
+
+- An attempt without a trace, for example because tracking was off, is named by the command and is
+  not in Langfuse. If it crashed, the version looks better there than it was.
+- A score can arrive before its trace. It shows once the trace is there.
+- When a review is deleted, its scores stay in Langfuse until you delete them there.
+- For a short while after a repeat, Langfuse may show an old and a new copy.
+
+Langfuse is for looking into attempts. The record on disk is what counts.
