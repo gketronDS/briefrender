@@ -261,12 +261,12 @@ class PartsBuilder {
     const drawable = drawableText(text, face);
     if ('missing' in drawable) {
       const examples = drawable.missing.slice(0, 3).map(describeCharacter).join(', ');
-      this.addGap(cellNumber, 'text_not_drawable', `a text in cell ${cellNumber} was left out, because the font cannot draw ${examples}`);
+      this.addGap(cellNumber, 'text_not_drawable', `a text in cell ${cellNumber} was left out, because it holds a sign that the video cannot show: ${examples}`);
       return null;
     }
     const isNamed = this.gaps.at(-1)?.code === 'emoji_left_out' && this.gaps.at(-1)?.place === `cell ${cellNumber}`;
     if (drawable.lostEmoji && !isNamed) {
-      this.addGap(cellNumber, 'emoji_left_out', `the emoji in cell ${cellNumber} were left out, because the font cannot draw them`);
+      this.addGap(cellNumber, 'emoji_left_out', `the emoji in cell ${cellNumber} were left out, because the video cannot show them`);
     }
     return drawable.text;
   }

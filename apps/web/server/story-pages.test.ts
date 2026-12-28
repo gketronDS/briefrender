@@ -55,7 +55,7 @@ test('a draft leads to its story: free, changed, approved, and then a video that
   const first = await app.page();
   assert.deepEqual([first.title, first.run.state, first.making.state], ['Charts', 'none', 'none']);
   assert.match(first.noPaidReason ?? '', /ANTHROPIC_API_KEY/);
-  assert.deepEqual(first.files, { sourceName: 'charts.pptx', sourceProblem: null, story: null, storyProblem: null, video: 'none', canKeepSlides: true, slidesHavePictures: false, hasVoice: false });
+  assert.deepEqual(first.files, { sourceName: 'charts.pptx', sourceProblem: null, story: null, storyProblem: null, video: 'none', canKeepSlides: true, slideWord: 'slides', slidesHavePictures: false, hasVoice: false });
 
   await proposeFree(app);
   const story = await app.story();
@@ -84,6 +84,19 @@ test('a draft leads to its story: free, changed, approved, and then a video that
   assert.ok(editor.includes(`href="${app.prefix}/story">Story</a>`));
   // The slides are of the brief now; a new price is still that of the source.
   assert.equal((await app.price()).passages, 8);
+});
+
+test('a web page, which has no slides, leads to a video too, and its source is kept', async (t) => {
+  const app = await openStoryApp(t, { page: '<title>Plans</title><h1>Plans</h1><p>We sell two plans to every team.</p><h2>Price</h2><p>The small plan costs ten dollars.</p>' });
+  const first = await app.page();
+  assert.deepEqual([first.files?.sourceName, first.files?.sourceProblem, first.files?.canKeepSlides], ['page.html', null, false]);
+  await proposeFree(app);
+  assert.deepEqual(await app.post('approve', { revision: (await app.story()).revision, replace: [] }), DONE);
+  assert.equal((await app.settled()).making.state, 'ready');
+  const page = await app.page();
+  assert.deepEqual([page.files?.video, page.files?.sourceProblem], ['of this story', null]);
+  assert.equal((await fetch(`${app.origin}${app.prefix}/`)).status, 200);
+  assert.ok((await readdir(app.folder)).includes('source.json'));
 });
 
 test('a changed story is not approved any more, and its video is made again only when asked', async (t) => {

@@ -32,6 +32,8 @@ export interface ObjectStore {
   // Whether a file of the right size is there. It does not read the bytes, so it also says true
   // for a damaged file of that size; only getFile finds that out.
   has(object: StoredObject): Promise<boolean>;
+  // Reads every byte and keeps nothing. Throws as getFile does when the file is missing or damaged.
+  checkFile(object: StoredObject): Promise<void>;
 }
 
 export type ObjectStoreErrorCode = 'content_mismatch' | 'object_missing' | 'object_damaged' | 'storage_failed';

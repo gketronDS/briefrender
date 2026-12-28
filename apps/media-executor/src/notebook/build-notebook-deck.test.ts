@@ -165,7 +165,7 @@ test('a raw cell and a heading with nothing under it are named', () => {
 });
 
 test('a refusal says why nothing could be shown', () => {
-  assert.match(refusal([markdownCell('שלום')]).message, /font cannot draw/);
+  assert.match(refusal([markdownCell('שלום')]).message, /video cannot show/);
 });
 
 test('a hostile number of cells or a very long text is refused in good time', () => {
