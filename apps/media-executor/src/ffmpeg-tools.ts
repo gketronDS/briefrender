@@ -1,6 +1,7 @@
 // Checks for the installed FFmpeg, and the ffprobe check of an exported video. A missing tool,
 // encoder or filter is a typed failure with one plain sentence; nothing is ever substituted (D18).
 import { AUDIO_ENCODER, REQUIRED_AUDIO_FILTERS } from '../../../packages/render/src/ffmpeg/audio-steps.ts';
+import { REQUIRED_PRESENTER_FILTERS } from '../../../packages/render/src/ffmpeg/presenter-steps.ts';
 import { REQUIRED_FILTERS } from '../../../packages/render/src/ffmpeg/run-plan.ts';
 import { runNativeProgram } from './native-program.ts';
 import type { ProgramRun } from './native-program.ts';
@@ -29,6 +30,9 @@ export type ExportFailureCode =
   | 'picture_outside_job_folder'
   | 'audio_missing'
   | 'audio_outside_job_folder'
+  | 'presenter_missing'
+  | 'presenter_outside_job_folder'
+  | 'presenter_unusable'
   | 'picture_changed'
   | 'work_folder_failed'
   | 'ffmpeg_version_unreadable'
@@ -55,7 +59,7 @@ export function exportFailure(code: ExportFailureCode, sentence: string): Export
 const TOOL_CHECK_TIMEOUT_MS = 10_000;
 
 const FFMPEG_MISSING = 'FFmpeg was not found; install it (for example: sudo apt-get install ffmpeg) or put ffmpeg on PATH.';
-const FFPROBE_MISSING = 'ffprobe was not found; it comes with FFmpeg, so install FFmpeg or put ffprobe on PATH.';
+export const FFPROBE_MISSING = 'ffprobe was not found; it comes with FFmpeg, so install FFmpeg or put ffprobe on PATH.';
 
 // The last line of FFmpeg's error output that has text on it, cut to 300 characters.
 export function lastErrorLine(stderr: string): string {
@@ -127,12 +131,14 @@ async function runFfmpegCheck(tools: FfmpegTools, args: string[], signal: AbortS
 export interface FfmpegCheckOptions {
   // The AAC encoder and the audio filters are asked for only when the video has an audio track.
   withAudio?: boolean;
+  // Likewise the filters that show a speaker's face.
+  withPresenter?: boolean;
   signal?: AbortSignal;
 }
 
 // In this order: ffmpeg -version (6.1 or later), the encoders, the filters, then ffprobe -version.
 export async function checkFfmpeg(tools: FfmpegTools, encoder: string, options: FfmpegCheckOptions = {}): Promise<{ status: 'ready'; build: FfmpegBuild } | ExportFailure> {
-  const { withAudio = false, signal } = options;
+  const { withAudio = false, withPresenter = false, signal } = options;
   const version = await runFfmpegCheck(tools, ['-hide_banner', '-version'], signal);
   if ('status' in version) {
     return version;
@@ -159,7 +165,7 @@ export async function checkFfmpeg(tools: FfmpegTools, encoder: string, options: 
     return filters;
   }
   const present = listedFilterNames(filters.output);
-  const neededFilters = withAudio ? [...REQUIRED_FILTERS, ...REQUIRED_AUDIO_FILTERS] : REQUIRED_FILTERS;
+  const neededFilters = [...REQUIRED_FILTERS, ...(withAudio ? REQUIRED_AUDIO_FILTERS : []), ...(withPresenter ? REQUIRED_PRESENTER_FILTERS : [])];
   const absent = neededFilters.filter((name) => !present.has(name));
   if (absent.length > 0) {
     const sentence = `The installed FFmpeg lacks the filters ${absent.join(', ')} that this export needs; install a full FFmpeg build (6.1 or later).`;

@@ -1,29 +1,76 @@
-// What the teleprompter says about the microphone and about a take. Sentences only.
+// What the teleprompter says about the microphone, the camera and a take. Sentences only.
 import type { Refusal } from '../../script-types.ts';
-import type { FlowState, Problem, SavedTake, TakeEnd, TakeState } from './take-flow.ts';
+import { whyTooLarge } from './recording-formats.ts';
+import { isWithCamera } from './take-flow.ts';
+import type { FlowState, Problem, SavedTake, TakeEnd, TakeFace, TakeState } from './take-flow.ts';
 import type { Phase } from './teleprompter-types.ts';
+import type { Device } from './voice-recorder.ts';
 
-// ── The microphone ───────────────────────────────────────────────────────────
+// ── The microphone and the camera ────────────────────────────────────────────
 
-export const CANNOT_RECORD = 'This browser cannot record sound, so here you can only practise. Open this page in a current Chrome, Edge, Firefox or Safari.';
-export const MICROPHONE_LOST = 'No more sound comes from the microphone: it was unplugged, or the browser may no longer use it. Connect or allow it, then press “Open the microphone”.';
 export const GO_ON_SPEAKING = 'That was the last word. The recording goes on: press “Done” or Space when you have finished speaking.';
 
-// The names are those that getUserMedia is defined to use.
-const MICROPHONE_PROBLEMS: ReadonlyMap<string, string> = new Map([
-  ['NotAllowedError', 'The browser may not use the microphone. Allow it for this page with the sign beside the address, or in the browser’s settings for this site. On a Mac, the browser itself also needs permission: System Settings, Privacy & Security, Microphone. Then press “Open the microphone”.'],
-  ['NotFoundError', 'No microphone was found. Connect one, then press “Open the microphone”.'],
-  ['NotReadableError', 'The microphone cannot be opened. Perhaps another program is using it: end that, then press “Open the microphone”. Or choose another microphone, if you have one.'],
-]);
-
-export function microphoneProblem(error: unknown): string {
-  const name = error instanceof Error ? error.name : 'unknown error';
-  return MICROPHONE_PROBLEMS.get(name) ?? `The microphone could not be opened (${name}). Press “Open the microphone” to try again.`;
+export function openButtonText(withCamera: boolean): string {
+  return withCamera ? 'Open the camera and the microphone' : 'Open the microphone';
 }
 
-export function cannotStart(error: unknown): string {
-  const name = error instanceof Error ? error.name : 'unknown error';
-  return `The browser could not start the recording (${name}), so nothing was recorded. Press “Open the microphone” to try again.`;
+// What the person can do when nothing could be opened. The voice alone can still be recorded.
+function howToGoOn(withCamera: boolean): string {
+  const press = `press “${openButtonText(withCamera)}”`;
+  return withCamera ? `${press}, or choose “Record my voice”, which needs no camera` : press;
+}
+
+export function cannotRecord(withCamera: boolean): string {
+  const other = 'Open this page in a current Chrome, Edge, Firefox or Safari';
+  return withCamera
+    ? `This browser cannot record a picture with sound. ${other}, or choose “Record my voice”, which needs no camera.`
+    : `This browser cannot record sound, so here you can only practise. ${other}.`;
+}
+
+export function lostSentence(lost: Device, withCamera: boolean): string {
+  const what = lost === 'camera' ? 'No more picture comes from the camera' : 'No more sound comes from the microphone';
+  return `${what}: it was unplugged, or the browser may no longer use it. Connect or allow it, then ${howToGoOn(withCamera)}.`;
+}
+
+// The names are those that getUserMedia is defined to use. The browser does not say which of the two
+// devices is meant.
+const OPENING_PROBLEMS: ReadonlyMap<string, { sound: string; picture: string }> = new Map([
+  ['NotAllowedError', {
+    sound: 'The browser may not use the microphone. Allow it for this page with the sign beside the address, or in the browser’s settings for this site. On a Mac, the browser itself also needs permission: System Settings, Privacy & Security, Microphone. Then',
+    picture: 'The browser may not use the camera or the microphone. Allow both for this page with the sign beside the address, or in the browser’s settings for this site. On a Mac, the browser itself also needs permission: System Settings, Privacy & Security, Camera and Microphone. Then',
+  }],
+  ['NotFoundError', {
+    sound: 'No microphone was found. Connect one, then',
+    picture: 'No camera or no microphone was found. Connect what is missing, then',
+  }],
+  ['NotReadableError', {
+    sound: 'The microphone cannot be opened. Perhaps another program is using it: end that, then',
+    picture: 'The camera or the microphone cannot be opened. Perhaps another program is using it, such as a video call: end that, then',
+  }],
+]);
+
+// For a device that is there but does not start. The lists are filled then too.
+function chooseAnother(withCamera: boolean): string {
+  return `If you have another ${withCamera ? 'camera or microphone' : 'microphone'}, you can choose that one from its list instead.`;
+}
+
+function nameOf(error: unknown): string {
+  return error instanceof Error ? error.name : 'unknown error';
+}
+
+export function openingProblem(error: unknown, withCamera: boolean): string {
+  const name = nameOf(error);
+  const known = OPENING_PROBLEMS.get(name);
+  if (known !== undefined) {
+    const sentence = `${withCamera ? known.picture : known.sound} ${howToGoOn(withCamera)}.`;
+    return name === 'NotReadableError' ? `${sentence} ${chooseAnother(withCamera)}` : sentence;
+  }
+  const what = withCamera ? 'The camera and the microphone' : 'The microphone';
+  return `${what} could not be opened (${name}). To try again, ${howToGoOn(withCamera)}. ${chooseAnother(withCamera)}`;
+}
+
+export function cannotStart(error: unknown, withCamera: boolean): string {
+  return `The browser could not start the recording (${nameOf(error)}), so nothing was recorded. To try again, ${howToGoOn(withCamera)}.`;
 }
 
 // ── Before and during a recording ────────────────────────────────────────────
@@ -39,13 +86,27 @@ export function whyNotRecorded(scene: { isSaved: boolean; canRecord: boolean } |
   return scene.canRecord ? null : 'This scene cannot be recorded, because its id in plan.json cannot be the name of a file. You can practise it.';
 }
 
+function savingSentence(withCamera: boolean, isClosing: boolean): string {
+  const saving = withCamera ? 'Saving the recording and making the video of your take… After a long take this lasts half a minute or more.' : 'Saving the recording…';
+  return isClosing ? `${saving} The teleprompter closes when the take is saved.` : saving;
+}
+
+function releasedSentence(withCamera: boolean, take: TakeState): string {
+  const areOff = withCamera ? 'The camera and the microphone are off.' : 'The microphone is off.';
+  // The button is turned off as long as a take waits to be saved.
+  return take.kind === 'unsaved' ? areOff : `${areOff} To record, press “${openButtonText(withCamera)}”.`;
+}
+
+// `isClosing`: the person wants to close the teleprompter, which waits for the take.
 // The signs in front are there so that a recording is not shown by colour alone.
-export function statusSentence({ microphone, take }: FlowState, phase: Phase, whyNot: string | null): string {
+export function statusSentence(state: FlowState, phase: Phase, whyNot: string | null, isClosing: boolean): string {
+  const { microphone, take } = state;
+  const withCamera = isWithCamera(state);
   if (take.kind === 'recording') {
     return phase === 'paused' ? '❚❚ Paused: nothing is being recorded' : '● Recording';
   }
   if (take.kind === 'saving') {
-    return 'Saving the recording…';
+    return savingSentence(withCamera, isClosing);
   }
   if (take.kind === 'using') {
     return `Take ${take.saved.number} is saved. Putting it in use…`;
@@ -58,11 +119,13 @@ export function statusSentence({ microphone, take }: FlowState, phase: Phase, wh
     case 'off':
       return '';
     case 'asking':
-      return 'Opening the microphone. If the browser asks, allow it.';
+      return withCamera ? 'Opening the camera and the microphone. If the browser asks, allow both.' : 'Opening the microphone. If the browser asks, allow it.';
     case 'failed':
       return microphone.problem;
+    case 'released':
+      return releasedSentence(withCamera, take);
     case 'on':
-      return whyNot ?? 'The microphone is on. The recording begins just before the words begin to move.';
+      return whyNot ?? `${withCamera ? 'The camera and the microphone are on' : 'The microphone is on'}. The recording begins just before the words begin to move.`;
   }
 }
 
@@ -99,13 +162,23 @@ export const SCENE_IS_GONE: Problem = {
   lines: ['The plan no longer has this scene, so the recording cannot be saved in the job folder. Download it if you want to keep it.'],
   remedy: 'only_download',
 };
-const SAVE_IS_SLOW = 'The editor has not answered yet. To be safe, you can download the recording now. If no answer comes within four minutes, you can try again.';
+
+// Null when the recording can be sent.
+export function tooLargeProblem({ size }: { size: number }, hasPicture: boolean): Problem | null {
+  const reason = whyTooLarge(size, hasPicture);
+  return reason === null ? null : { lines: [reason], remedy: 'only_download' };
+}
+
+// The times are those after which server-calls.ts gives up.
+const SAVE_IS_SLOW = 'The editor has not answered yet. To be safe, you can download the recording now. If no answer comes within five minutes, you can try again.';
+const PICTURE_IS_SLOW = 'This is normal: the video of a take takes a while to make. The recording is still on this page too, and you can download it if you like. If no answer comes within eleven minutes, you can try again.';
 
 const REASONS_NOT_USED: Record<TakeEnd, string> = {
   done: 'because it was not asked for',
   left: 'because it was broken off',
   limit: 'because it reached the longest time a scene can have and ended by itself',
   lost: 'because the microphone stopped',
+  camera_lost: 'because the camera stopped',
   cut_short: 'because the browser did not finish the recording and the end may be missing',
 };
 
@@ -116,8 +189,10 @@ function reasonNotUsed({ end, isSilent, isForTheseWords }: SavedTake): string {
   return isForTheseWords ? REASONS_NOT_USED[end] : 'because the plan has other words for this scene now';
 }
 
+const FACE_WORDS: Record<TakeFace, string> = { none: '', shown: ', with your face', not_shown: ', but without your face' };
+
 // Empty when there is nothing to say.
-export function takeSentence(take: TakeState): string {
+export function takeSentence(take: TakeState, withCamera = false): string {
   if (take.kind === 'nothing_kept') {
     const sentences = {
       thrown_away: 'The recording was thrown away.',
@@ -127,7 +202,7 @@ export function takeSentence(take: TakeState): string {
     return sentences[take.why];
   }
   if (take.kind === 'saving' && take.isSlow) {
-    return SAVE_IS_SLOW;
+    return withCamera ? PICTURE_IS_SLOW : SAVE_IS_SLOW;
   }
   if (take.kind !== 'saved') {
     return '';
@@ -135,7 +210,7 @@ export function takeSentence(take: TakeState): string {
   const { saved, use, problem } = take;
   if (use === 'used') {
     const earlier = saved.number > 1 ? ' Earlier takes are kept.' : '';
-    return `Take ${saved.number} saved and used.${earlier}`;
+    return `Take ${saved.number} saved and used${FACE_WORDS[saved.face]}.${earlier}`;
   }
   if (problem !== null) {
     return `Take ${saved.number} is saved, but it could not be put in use.`;
