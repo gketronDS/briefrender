@@ -12,6 +12,9 @@ import type { ModelCallRecord, StageCostRow } from '../../orchestrator/gateway/u
 
 export const REPLY_CACHE_FOLDER = 'model-replies';
 
+// Beside plan.json: what `plan` wrote last (see written-plan.ts).
+export const PLAN_FINGERPRINT_FILE = 'plan-written.json';
+
 // What the owner approved for a real run; null for the free stand-in.
 export interface ApprovedRun {
   digest: string;
@@ -115,8 +118,8 @@ export async function appendJsonLine(path: string, value: unknown): Promise<void
   await appendFile(path, JSON.stringify(value) + '\n');
 }
 
-// Everything a run writes into the folder: the free stand-in writes only the first two.
-const STAND_IN_OUTPUTS = ['plan.json', 'plan-cost.json'];
+// Everything a run writes into the folder: the free stand-in writes only the first three.
+const STAND_IN_OUTPUTS = ['plan.json', 'plan-cost.json', PLAN_FINGERPRINT_FILE];
 const PAID_RUN_OUTPUTS = [...STAND_IN_OUTPUTS, 'plan-cost-history.jsonl', REPLY_CACHE_FOLDER];
 
 // The path of an output that is a link out of the folder, or null. Looked for before the first

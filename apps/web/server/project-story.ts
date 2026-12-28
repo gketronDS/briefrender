@@ -206,7 +206,7 @@ export function createProjectStory({ id, store, principal, runCommand, tools, te
         if (paidRuns.isRunning) {
           return OTHER_PAID_RUN;
         }
-        await runToItsEnd('words', true, accept, (signal) => writeWords(folder, body.digest, tools, signal));
+        await runToItsEnd('words', true, accept, (signal) => writeWords(folder, body, tools, signal));
         return null;
       }),
     );

@@ -7,10 +7,11 @@ import { join } from 'node:path';
 import { readDeckViewer } from '../../../packages/contracts/src/drawn-deck.ts';
 import { planNotes } from '../../../packages/contracts/src/video-plan.ts';
 import type { VideoPlan } from '../../../packages/contracts/src/video-plan.ts';
-import { readDeckFile, readPlanFile } from '../../cli/src/edit-files.ts';
+import { readDeckFile, readPlanFile, readPlanFingerprints } from '../../cli/src/edit-files.ts';
 import { interruptedExitCode, runPlanCommand } from '../../cli/src/plan-command.ts';
 import type { PlanEnvironment } from '../../cli/src/plan-command.ts';
 import { fileSystemError, planCostHistoryPath, planJsonPath } from '../../cli/src/plan-files.ts';
+import { whyNotReplacePlan } from '../../cli/src/written-plan.ts';
 import { writeFileAtomically } from '../../media-executor/src/job-files.ts';
 import { tracingVariablesSet } from '../../orchestrator/director/director-graph.ts';
 import { FREE_STAND_IN_NOTE } from '../../orchestrator/director/free-stand-in.ts';
@@ -36,7 +37,9 @@ export async function readWords(folder: string): Promise<WordsView | null> {
   if (!plan.ok || !deck.ok) {
     return null;
   }
-  return { areCopied: areCopied(plan.value), areChanged: plan.value.revision > 0, viewer: readDeckViewer(deck.value).viewer };
+  // Also in a text editor. A video from before `plan` kept a fingerprint shows only the editor's changes.
+  const isOtherThanWritten = (await readPlanFingerprints(folder)).length > 0 && (await whyNotReplacePlan(folder)) !== null;
+  return { areCopied: areCopied(plan.value), areChanged: plan.value.revision > 0 || isOtherThanWritten, viewer: readDeckViewer(deck.value).viewer };
 }
 
 // ── The price ────────────────────────────────────────────────────────────────
@@ -72,6 +75,9 @@ export async function priceWords(folder: string, tools: StoryTools): Promise<Omi
 
 // The model's answers are kept in the project, so for the same slides it gives the same words again.
 function replacedLine({ areCopied, areChanged }: WordsView): string {
+  if (areCopied && !areChanged) {
+    return 'Nothing shows whether you have changed the words of this video. New ones take their place.';
+  }
   if (!areChanged) {
     return 'A model has written the words of this video already. For the same slides you get the same words again.';
   }
@@ -85,7 +91,9 @@ export async function findWordsProblem(folder: string, body: WordsBody, tools: S
   if (words === null) {
     return refusalReply('refused', 'There is no video yet whose words could be written.');
   }
-  if ((words.areChanged || !words.areCopied) && !body.replace) {
+  // The command refuses for the last reason too; asked here, the person can answer.
+  const mayLoseWords = words.areChanged || !words.areCopied || (await whyNotReplacePlan(folder)) !== null;
+  if (mayLoseWords && !body.replace) {
     return refusalReply('would_replace_words', replacedLine(words));
   }
   const [langSmith] = tracingVariablesSet(tools.env);
@@ -135,7 +143,7 @@ function onAbort(signal: AbortSignal): NonNullable<PlanEnvironment['onInterrupt'
 
 // The words that were there are kept once beside the new ones, before these take their place. Whether
 // they did is read from the files: the command also fails when only its cost record was not written.
-export async function writeWords(folder: string, digest: string, tools: StoryTools, signal: AbortSignal): Promise<StoryRunView & { state: 'ended' }> {
+export async function writeWords(folder: string, { digest, replace }: WordsBody, tools: StoryTools, signal: AbortSignal): Promise<StoryRunView & { state: 'ended' }> {
   const historyBefore = await readTextFile(planCostHistoryPath(folder));
   let planBefore: string | null = null;
   const beforeReplacingPlan = async () => {
@@ -146,7 +154,7 @@ export async function writeWords(folder: string, digest: string, tools: StoryToo
   let printed = '';
   let problems = '';
   const io = { stdout: { write: (text: string) => (printed += text) }, stderr: { write: (text: string) => (problems += text) } };
-  const exitCode = await runPlanCommand(['plan', folder, '--confirm-cost', digest], io, { ...tools, onInterrupt: onAbort(signal), beforeReplacingPlan });
+  const exitCode = await runPlanCommand(['plan', folder, '--confirm-cost', digest, ...(replace ? ['--replace'] : [])], io, { ...tools, onInterrupt: onAbort(signal), beforeReplacingPlan });
   const traceProblem = await flushTracing();
   const ended = { state: 'ended', what: 'words', isPaid: true, cost: await costOf(folder, historyBefore, printed) } as const;
   if (exitCode === interruptedExitCode('SIGINT')) {

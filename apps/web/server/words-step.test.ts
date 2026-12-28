@@ -205,6 +205,17 @@ test('words are replaced only once the earlier ones are kept, and what was done 
   assert.equal(await readFile(join(app.folder, 'plan.previous.json'), 'utf8'), before);
 });
 
+test('a video from before changes could be noticed is asked about, and then gets new words', async (t) => {
+  const app = await openVideo(t, { key: FAKE_KEY, fetch: createFakeAnthropicFetch(speaker).fetch });
+  await rm(join(app.folder, 'plan-written.json'));
+  assert.equal((await app.page()).files?.words?.areChanged, false);
+  const body = await sendable(app);
+  const asked = await app.post<StoryDoneReply>('write-words', { ...body, replace: false });
+  assert.ok(!asked.ok && asked.reason === 'would_replace_words' && /Nothing shows whether/.test(asked.messages.join()));
+  assert.deepEqual(await app.post('write-words', { ...body, replace: true }), DONE);
+  assert.equal((await app.settled()).files?.words?.areCopied, false);
+});
+
 test('LangSmith tracing stops a run before anything is sent', async (t) => {
   const fake = createFakeAnthropicFetch(speaker);
   const app = await openVideo(t, { key: FAKE_KEY, env: { LANGSMITH_TRACING: 'true' }, fetch: fake.fetch });

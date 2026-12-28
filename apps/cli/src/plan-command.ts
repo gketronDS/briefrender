@@ -48,6 +48,7 @@ import { firstProblem } from './input-problem.ts';
 import { PLAN_USAGE_LINE, firstUnpricedModel, parsePlanArguments } from './plan-arguments.ts';
 import type { PlanArguments } from './plan-arguments.ts';
 import {
+  PLAN_FINGERPRINT_FILE,
   REPLY_CACHE_FOLDER,
   appendJsonLine,
   costFileJson,
@@ -64,6 +65,7 @@ import type { ApprovedRun } from './plan-files.ts';
 import { withPlanLock } from './plan-lock.ts';
 import { traceSessionId } from './trace-session.ts';
 import { readTrackingChoice } from './tracking-choice.ts';
+import { whyNotReplacePlan, writtenPlansJson } from './written-plan.ts';
 
 // The signals that interrupt a paid run.
 export type InterruptSignal = 'SIGINT' | 'SIGTERM' | 'SIGHUP';
@@ -289,6 +291,26 @@ function tracedGateway(gateway: ModelGateway, tracing: RunTracing | null): Model
   return tracing === null ? gateway : tracing.traceGateway(gateway);
 }
 
+// Writes plan.json, and first what is needed to notice later that a person changed it. Looks once
+// more, because the lock keeps our own commands out during the run, but not a text editor.
+async function writePlan(io: CliIo, { folder, replace }: PlanArguments, plan: VideoPlan, beforeReplacing?: () => Promise<void>): Promise<boolean> {
+  const reason = replace ? null : await whyNotReplacePlan(folder);
+  if (reason !== null) {
+    io.stderr.write(`${printableSentence(reason)} That happened during this run, so the new plan was not written. ${AFTER_A_LATE_CHANGE}\n`);
+    return false;
+  }
+  if (beforeReplacing !== undefined && !(await reportingWriteErrors(io, folder, beforeReplacing))) {
+    return false;
+  }
+  // If this fails it says so, and the plan is still worth writing.
+  await writeOutputFile(io, join(folder, PLAN_FINGERPRINT_FILE), await writtenPlansJson(folder, plan));
+  return writeOutputFile(io, planJsonPath(folder), plan);
+}
+
+const AFTER_A_LATE_CHANGE = 'To replace it, run again with --replace; replies that a model already gave are saved and cost nothing again.';
+
+const HOW_TO_REPLACE = 'Planning again would replace it. To take a changed brief into it, use the update command. For a new plan, choose another folder, or add --replace.';
+
 // ── The three modes ──────────────────────────────────────────────────────────
 
 async function runPreviewMode(args: PlanArguments, deck: Deck, settings: PlanSettings, io: CliIo): Promise<number> {
@@ -297,7 +319,12 @@ async function runPreviewMode(args: PlanArguments, deck: Deck, settings: PlanSet
     io.stderr.write(`${preview}\n`);
     return EXIT_FAILED;
   }
-  printLines(io.stdout, formatPreview(preview, args.folder));
+  printLines(io.stdout, formatPreview(preview, args.folder, PRICE_TABLE, { replace: args.replace }));
+  // Said now, before anybody approves a cost for a run that would be refused.
+  const reason = args.replace ? null : await whyNotReplacePlan(args.folder);
+  if (reason !== null) {
+    io.stderr.write(`${printableSentence(reason)} ${HOW_TO_REPLACE}\n`);
+  }
   return EXIT_OK;
 }
 
@@ -324,7 +351,7 @@ async function runStandInMode(
 
   // The note travels with the plan, so nobody mistakes it for a model's work later.
   const labelledPlan: VideoPlan = { ...plan, notes: [...planNotes(plan), FREE_STAND_IN_NOTE] };
-  const wrotePlan = await writeOutputFile(io, planJsonPath(args.folder), labelledPlan);
+  const wrotePlan = await writePlan(io, args, labelledPlan);
   if (!wrotePlan) {
     return EXIT_FAILED;
   }
@@ -428,9 +455,7 @@ async function runConfirmedMode(
     }
 
     const plan = outcome.plan;
-    const { beforeReplacingPlan = async () => {} } = environment;
-    const mayReplace = await reportingWriteErrors(io, args.folder, beforeReplacingPlan);
-    const wrotePlan = mayReplace && (await writeOutputFile(io, planJsonPath(args.folder), plan));
+    const wrotePlan = await writePlan(io, args, plan, environment.beforeReplacingPlan);
     printLines(io.stdout, [planLine(plan), ...(wrotePlan ? [`Wrote ${planJsonPath(args.folder)}`] : []), ...costLines(settledRecords, approved, counted)]);
     return wroteCost && wrotePlan ? EXIT_OK : EXIT_FAILED;
   } finally {
@@ -538,7 +563,13 @@ export async function runPlanCommand(argv: string[], io: CliIo, environment: Pla
   }
   // The lock is taken before the first request, so a run is refused while it still costs
   // nothing, and held until everything is written.
-  const locked = await withPlanLock(args.folder, () => {
+  const locked = await withPlanLock(args.folder, async () => {
+    // Looked at under the lock, so that `edit` and `check` cannot come in between.
+    const reason = args.replace ? null : await whyNotReplacePlan(args.folder);
+    if (reason !== null) {
+      io.stderr.write(`${printableSentence(reason)} ${HOW_TO_REPLACE} Nothing was sent or written.\n`);
+      return EXIT_FAILED;
+    }
     return mode.kind === 'stand-in'
       ? runStandInMode(args, deck, settings, io, environment, tracingDecision)
       : runConfirmedMode(args, mode.digest, deck, settings, io, environment, tracingDecision);
