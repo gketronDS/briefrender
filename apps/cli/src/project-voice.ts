@@ -36,7 +36,9 @@ export type KeptClips =
   | NotKnown;
 
 export type KeptTrack =
-  | { status: 'kept'; number: number; storedAgain: string[]; linkProblem: string | null }
+  // `newerTrack` is set when this voice was kept before, under `number`, and another one since. The
+  // project then opens with that one.
+  | { status: 'kept'; number: number; newerTrack: number | null; storedAgain: string[]; linkProblem: string | null }
   // There was nothing to save; `state` says why.
   | { status: 'unchanged'; state: VoiceState; storedAgain: string[]; linkProblem: string | null }
   // It was found to be saved a moment earlier, and could not be compared again.
@@ -137,7 +139,9 @@ async function sendTrack(
   const outcome = await returningRefusals(async () => reportOutcome(await recordVoiceTrack(services, principal, request)));
   if (outcome.status === 'committed') {
     const { id, number, storedAgain } = outcome.value;
-    return { status: 'kept', number, storedAgain, linkProblem: await tryToLink(folder, { ...link, voiceTrackId: id }) };
+    // Only a repeated request can get here past a newer track; a new one is refused as stale.
+    const newerTrack = outcome.replayed ? (state.newerTrack?.number ?? null) : null;
+    return { status: 'kept', number, newerTrack, storedAgain, linkProblem: await tryToLink(folder, { ...link, voiceTrackId: id }) };
   }
   if (outcome.status === 'refused') {
     // Nothing was saved, so there is nothing to find out.

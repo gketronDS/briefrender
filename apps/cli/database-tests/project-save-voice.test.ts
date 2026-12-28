@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { appendFile, readFile, rm, writeFile } from 'node:fs/promises';
+import { appendFile, cp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { ConnectionLostError } from '../../../packages/server/src/db/database.ts';
@@ -148,6 +148,24 @@ test("somebody else's newer voice is named beside the folder's own, with what to
   assert.match(stdout, /^Saved as version 2\.\n/);
   assert.match(stderr, /^The voice was not kept: your folder came from voice track 1 of the project, but its newest is track 2\.\nNo file of your voice was changed\. .+ project open ID --out <new folder>\n$/);
   assert.equal(await readFile(join(job.folder, 'voice.json'), 'utf8'), voiceText);
+});
+
+test('a voice that was kept before a newer one says so, and does not pass for the voice of the project', async () => {
+  await changeVoice(job.folder, 'Ann');
+  // Two copies with the same voice, which the project does not have yet.
+  const copy = join(job.scratch, randomUUID());
+  await cp(job.folder, copy, { recursive: true });
+  await save();
+  await changeVoice(job.folder, 'Bob');
+  await save();
+  const { exitCode, stdout, stderr } = await runProject(job, ['save', copy]);
+  assert.equal(exitCode, 1);
+  assert.match(stdout, /\nThe voice of your folder was kept before, as track 1\.\nThe project has a newer voice: track 2\.\n/);
+  assert.match(stderr, /^No file of your voice was changed\. To go on with your voice, .+ project open ID --out <new folder>\n$/);
+  assert.doesNotMatch(stdout + stderr, /is kept with the project|not kept:/);
+  // The folder knows its track now, so nothing is sent again.
+  assert.match((await runProject(job, ['save', copy])).stdout, /^Nothing has changed .+\nThe project has a newer voice: track 2\.\n/);
+  assert.equal((await saved()).newest?.number, 2);
 });
 
 test('sound that changes while it is being saved is refused, and nothing half old is kept', async () => {

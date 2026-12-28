@@ -130,5 +130,5 @@ test('a voice that was recorded before a newer one is sent again, and its missin
   await writeFile(join(job.folder, 'project.json'), fromBefore);
   await rm(join(job.scratch, 'store'), { recursive: true });
   const { track } = await keep();
-  assert.deepEqual(track, { status: 'kept', number: 1, storedAgain: ['voice/s1.mp3'], linkProblem: null });
+  assert.deepEqual(track, { status: 'kept', number: 1, newerTrack: 2, storedAgain: ['voice/s1.mp3'], linkProblem: null });
 });

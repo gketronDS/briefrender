@@ -25,12 +25,14 @@ export function voiceStoredAgain({ clips, track }: KeptVoice): string[] {
   return track.status === 'unchanged' || track.status === 'kept' ? [...clipPaths, ...track.storedAgain] : clipPaths;
 }
 
-// Gives whether the voice and every paid clip are kept, and were looked at to the end.
+// Gives whether the voice and every paid clip are kept, and were looked at to the end. A voice that
+// a newer one hides counts as not kept: opening the project does not give it.
 export function printKeptVoice(io: CliIo, report: VoiceReport): boolean {
   const { clips, track } = report.voice;
   printLines(io.stdout, [...recoveredLines(report), ...clipLines(clips), ...trackLines(track), ...timesLines(report.voice)]);
   printLines(io.stderr, [...clipProblems(report), ...trackProblems(report)]);
-  return clips.status === 'kept' && (track.status === 'kept' || track.status === 'unchanged');
+  const isTrackKept = track.status === 'unchanged' || (track.status === 'kept' && track.newerTrack === null);
+  return clips.status === 'kept' && isTrackKept;
 }
 
 function recoveredLines({ recoveredTrack }: VoiceReport): string[] {
@@ -98,7 +100,9 @@ export function newestCopyLines({ places, unreadable }: NewestCopies): string[] 
 
 function trackLines(track: KeptVoice['track']): string[] {
   if (track.status === 'kept') {
-    return [`The voice is kept with the project as track ${track.number}.`];
+    return track.newerTrack === null
+      ? [`The voice is kept with the project as track ${track.number}.`]
+      : [`The voice of your folder was kept before, as track ${track.number}.`, newerVoiceLine(track.newerTrack)];
   }
   return track.status === 'unchanged' ? voiceStateLines(track.state) : [];
 }
@@ -106,7 +110,11 @@ function trackLines(track: KeptVoice['track']): string[] {
 // What a person cannot see in the folder itself.
 export function voiceStateLines({ status, track: savedTrack, newerTrack }: VoiceState): string[] {
   const gone = status === 'gone' ? [`voice.json is gone from your folder; the project still keeps it as voice track ${savedTrack?.number}.`] : [];
-  return newerTrack === null ? gone : [...gone, `The project has a newer voice: track ${newerTrack.number}.`];
+  return newerTrack === null ? gone : [...gone, newerVoiceLine(newerTrack.number)];
+}
+
+function newerVoiceLine(trackNumber: number): string {
+  return `The project has a newer voice: track ${trackNumber}.`;
 }
 
 function timesLines({ track, withoutTimes }: KeptVoice): string[] {
@@ -132,7 +140,10 @@ function clipProblems({ voice: { clips }, folder }: VoiceReport): string[] {
 
 function trackProblems({ voice: { track }, recoveredTrack, folder, projectId }: VoiceReport): string[] {
   switch (track.status) {
-    case 'kept':
+    case 'kept': {
+      const advice = track.newerTrack === null ? [] : [staleVoiceAdvice(projectId)];
+      return [...(track.linkProblem === null ? [] : [track.linkProblem]), ...advice];
+    }
     case 'unchanged':
       return track.linkProblem === null ? [] : [track.linkProblem];
     case 'not_compared_again':
