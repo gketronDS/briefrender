@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { appendFile, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -38,6 +39,16 @@ test('a voice that cannot be kept does not hide that the version is saved', asyn
   assert.equal(exitCode, 1);
   assert.match(stdout, /^Saved as version 2\.\n/);
   assert.equal(stderr, 'The voice was not kept: The file "voice/elevenlabs/s1-Ann.mp3", which voice.json names, is missing.\n');
+});
+
+test('create says that the project is made, and by itself what became of the voice', async () => {
+  await rm(join(job.folder, 'project.json'));
+  await changeVoice(job.folder, 'Ann');
+  await rm(join(job.folder, 'voice/elevenlabs/s1-Ann.mp3'));
+  const { exitCode, stdout, stderr } = await runProject(job, ['create', job.folder, '--name', randomUUID()]);
+  assert.equal(exitCode, 1);
+  assert.match(stdout, /^Created project ID\. JOB is saved as its version 1\.\nPaid voice clips, now kept with the project: 1 file\.\n/);
+  assert.match(stderr, /^The voice was not kept: The file .+ is missing\.\n$/);
 });
 
 test('a voice whose answer is lost is not known; a repeat finds it, and makes no second track', async () => {

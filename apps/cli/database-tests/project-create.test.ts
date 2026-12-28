@@ -18,7 +18,7 @@ import type { CreatedProject } from '../src/project-create.ts';
 import { prepareFolder } from '../src/project-folder.ts';
 import { readProjectLink } from '../src/project-link.ts';
 import { UNAVAILABLE } from '../src/project-outcome.ts';
-import { changePlan, losingAnswers, unreachable, writePptxJob } from '../src/testing/project-jobs.ts';
+import { changePlan, changeVoice, losingAnswers, unreachable, writePptxJob } from '../src/testing/project-jobs.ts';
 
 let testDatabase: TestDatabase;
 let sample: SampleProject;
@@ -70,6 +70,24 @@ test('create keeps the original when it is given, and refuses another file', asy
   const other = await create({ originalPath: join(folder, 'deck.json') });
   assert.ok(other.status === 'refused');
   assert.equal(other.refusal.code, 'original_mismatch');
+});
+
+test('create keeps the voice; a repeat without project.json finds it, and one that cannot be kept is no failed create', async () => {
+  await changeVoice(folder, 'Ann');
+  const name = randomUUID();
+  const first = created(await create({ name }));
+  assert.ok(first.voice.track.status === 'kept' && first.voice.clips.status === 'kept');
+  assert.deepEqual([first.voice.track.number, first.voice.clips.added], [1, 2]);
+  const link = await readProjectLink(folder);
+  await rm(join(folder, 'project.json'));
+  assert.equal(created(await create({ name })).voice.track.status, 'unchanged');
+  assert.deepEqual(await readProjectLink(folder), link, 'the folder knows its track again');
+
+  await rm(join(folder, 'project.json'));
+  await writeFile(join(folder, 'voice.json'), '{}');
+  const broken = created(await create());
+  assert.equal(broken.voice.track.status, 'refused');
+  assert.equal((await readProjectLink(folder)).status, 'linked');
 });
 
 test('a folder that belongs to a project is refused', async () => {

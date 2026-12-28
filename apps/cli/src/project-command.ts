@@ -89,13 +89,15 @@ async function runCreate(args: ArgumentsOf<'create'>, io: CliIo, services: Proje
   if (result.status !== 'created') {
     return printNothingNow(io, result);
   }
-  const { version, alreadyAtVersion, storedAgain, notKept, linkProblem } = result;
+  const { version, alreadyAtVersion, storedAgain, voice, notKept, linkProblem } = result;
   const made = alreadyAtVersion === null
     ? `Created project ${version.projectId}.`
     : `This project already exists and is now at version ${alreadyAtVersion}: ${version.projectId}.`;
-  printLines(io.stdout, [`${made} ${folder} is saved as its version ${version.versionNumber}.`, ...storedAgainLines(storedAgain), ...notKeptLines(notKept, folder)]);
+  printLines(io.stdout, [`${made} ${folder} is saved as its version ${version.versionNumber}.`]);
   printLines(io.stderr, linkProblem === null ? [] : [linkProblem]);
-  return EXIT_OK;
+  const voiceIsKept = printKeptVoice(io, { voice, recoveredTrack: null, folder, projectId: version.projectId });
+  printLines(io.stdout, [...storedAgainLines([...storedAgain, ...voiceStoredAgain(voice)]), ...notKeptLines(notKept, folder)]);
+  return voiceIsKept ? EXIT_OK : EXIT_FAILED;
 }
 
 async function runOpen(args: ArgumentsOf<'open'>, io: CliIo, services: ProjectServices): Promise<number> {

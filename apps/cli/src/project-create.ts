@@ -8,14 +8,18 @@ import type { ProjectServices } from '../../../packages/server/src/projects/proj
 import type { VersionRef } from '../../../packages/server/src/projects/version-ref.ts';
 import { prepareFolder } from './project-folder.ts';
 import { readProjectLink, tryToLink } from './project-link.ts';
+import type { ProjectLink } from './project-link.ts';
 import { readOriginal } from './project-original.ts';
 import { reportOutcome, withJobFolder } from './project-outcome.ts';
 import type { LeftLock, NotKnown } from './project-outcome.ts';
 import { refusalForError, refused } from './project-refusal.ts';
 import type { Refused } from './project-refusal.ts';
+import { keepVoice } from './project-voice.ts';
+import type { KeptVoice } from './project-voice.ts';
 import { readOriginalState, storeMissingFiles } from './stored-files.ts';
 import { originalState, whatIsNotKept } from './unstored-files.ts';
 import type { NotKept, OriginalState } from './unstored-files.ts';
+import { readFolderVoice } from './voice-in-folder.ts';
 
 export interface CreatedProject {
   status: 'created';
@@ -24,6 +28,8 @@ export interface CreatedProject {
   alreadyAtVersion: number | null;
   // Pictures that had gone missing from the objects folder since then.
   storedAgain: string[];
+  // The project is saved, whatever became of its voice.
+  voice: KeptVoice;
   notKept: NotKept;
   // Why project.json could not be written, or null. The project is saved all the same.
   linkProblem: string | null;
@@ -49,11 +55,11 @@ export async function createFromFolder(services: ProjectServices, principal: Pri
 
 async function createFromLockedFolder(services: ProjectServices, principal: Principal, input: ProjectToCreate): Promise<CreatedProject | Refused | NotKnown> {
   const { folder, originalPath } = input;
-  const link = await readProjectLink(folder);
-  if (link.status === 'refused') {
-    return link;
+  const found = await readProjectLink(folder);
+  if (found.status === 'refused') {
+    return found;
   }
-  if (link.status === 'linked') {
+  if (found.status === 'linked') {
     return refused('already_linked', 'This folder already belongs to a saved project. To save its changes, use project save.');
   }
   const ready = await prepareFolder(folder);
@@ -61,6 +67,7 @@ async function createFromLockedFolder(services: ProjectServices, principal: Prin
     return ready;
   }
   const { prepared, job } = ready;
+  const folderVoice = await readFolderVoice(folder);
   const original = originalPath === null ? null : await readOriginal(originalPath);
   if (original !== null && 'status' in original) {
     return original;
@@ -72,19 +79,22 @@ async function createFromLockedFolder(services: ProjectServices, principal: Prin
   }
   const { projectId, versionNumber, versionId } = outcome.value;
   // The version this folder really holds, also when the project has gone on since.
-  const linkProblem = await tryToLink(folder, { projectId, versionNumber, versionId, voiceTrackId: null, pending: null });
+  const link: ProjectLink = { projectId, versionNumber, versionId, voiceTrackId: null, pending: null };
+  const linkProblem = await tryToLink(folder, link);
   // A repeated request copies nothing, and stored files may have gone missing since.
   const files = original === null ? prepared.files : [...prepared.files, original];
   const storedAgain = outcome.replayed ? await storeEarlierFiles(services, principal, outcome.value, files) : [];
   if ('status' in storedAgain) {
     return storedAgain;
   }
+  const voice = await keepVoice(services, principal, { folder, link, voice: folderVoice });
   const newest = outcome.replayed ? await readNewest(services, principal, projectId, job.deckJson) : null;
   return {
     status: 'created',
     version: outcome.value,
     alreadyAtVersion: outcome.replayed ? (newest?.headVersion ?? versionNumber) : null,
     storedAgain,
+    voice,
     notKept: await whatIsNotKept(folder, job, newest?.original ?? originalState(job.deckJson, original !== null)),
     linkProblem,
   };
