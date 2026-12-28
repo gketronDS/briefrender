@@ -16,7 +16,6 @@ import { countRows, insertProject } from '../src/testing/saved-rows.ts';
 import { createTestDatabase } from '../src/testing/test-database.ts';
 import type { TestDatabase } from '../src/testing/test-database.ts';
 
-const NOTHING = { requests: 0, atMostUsd: 0 };
 const FAILED = { kind: 'failed', problem: { code: 'broken', messages: ['It broke.'] } } as const;
 const STRANGER: Principal = { workspaceId: '00000000-0000-4000-8000-000000000002', actor: 'local' };
 
@@ -35,6 +34,11 @@ beforeEach(() => database.write(async (sql) => {
 
 function start(request: JobRequest): Promise<JobResult> {
   return startJob(database, { newId: randomUUID }, LOCAL_PRINCIPAL, request);
+}
+
+// Agrees to what the page shows now.
+async function resume(jobId: string): Promise<JobResult> {
+  return resumeJob(database, LOCAL_PRINCIPAL, jobId, (await read(jobId)).resend);
 }
 
 async function read(jobId: string): Promise<JobView> {
@@ -69,6 +73,14 @@ test('the same request is one job, also when it arrives twice at once', async ()
   assert.deepEqual(await countRows(database, ['jobs']), { jobs: 1 });
 });
 
+test('equal requests at the same moment never hear that something else is being done', async () => {
+  for (let round = 0; round < 40; round += 1) {
+    const request = jobRequest({ projectId: await insertProject(database) });
+    const results = await Promise.all(Array.from({ length: 8 }, () => start(request)));
+    assert.equal(new Set(results.map((result) => viewOf(result).id)).size, 1);
+  }
+});
+
 test('a request id cannot be used for other work', async () => {
   const request = jobRequest();
   await start(request);
@@ -97,7 +109,7 @@ test('a project of another workspace, or none, is refused alike', async () => {
   assert.equal(await readJob(database, STRANGER, id), null);
   assert.equal(await readJob(database, LOCAL_PRINCIPAL, 'not an id'), null);
   assert.equal(refusalOf(await cancelJob(database, STRANGER, id)), 'job_not_found');
-  assert.equal(refusalOf(await resumeJob(database, STRANGER, id, NOTHING)), 'job_not_found');
+  assert.equal(refusalOf(await resumeJob(database, STRANGER, id, { attempt: 0, requests: 0, atMostUsd: 0 })), 'job_not_found');
 });
 
 test('workers that look at the same moment get different jobs, oldest first', async () => {
@@ -157,7 +169,7 @@ test('a job that keeps ending its workers is given up, until a person starts it 
   assert.equal(await claimNextJob(database, ['test'], 60_000), null);
   const givenUp = await read(id);
   assert.deepEqual([givenUp.state, givenUp.problem?.code], ['failed', 'worker_stopped']);
-  assert.equal(viewOf(await resumeJob(database, LOCAL_PRINCIPAL, id, NOTHING)).state, 'queued');
+  assert.equal(viewOf(await resume(id)).state, 'queued');
   assert.equal((await claimSampleJob(database)).jobId, id);
 });
 
@@ -174,7 +186,7 @@ test('cancelling a job that waits ends it at once', async () => {
   assert.equal(viewOf(await cancelJob(database, LOCAL_PRINCIPAL, id)).state, 'cancelled');
   assert.equal(await claimNextJob(database, ['test'], 60_000), null);
   assert.equal(viewOf(await cancelJob(database, LOCAL_PRINCIPAL, id)).state, 'cancelled');
-  assert.equal(refusalOf(await resumeJob(database, LOCAL_PRINCIPAL, id, NOTHING)), 'cannot_resume');
+  assert.equal(refusalOf(await resume(id)), 'cannot_resume');
 });
 
 test('cancelling a job that runs tells its worker', async () => {
@@ -212,11 +224,11 @@ test('a failed job can go on, unless the project has other work by now', async (
   await endJob(database, await claimSampleJob(database), FAILED);
   assert.deepEqual((await read(id)).problem, FAILED.problem);
   const other = await startSampleJob(database, { projectId });
-  assert.equal(refusalOf(await resumeJob(database, LOCAL_PRINCIPAL, id, NOTHING)), 'project_has_job');
+  assert.equal(refusalOf(await resume(id)), 'project_has_job');
   await cancelJob(database, LOCAL_PRINCIPAL, other.id);
-  const resumed = viewOf(await resumeJob(database, LOCAL_PRINCIPAL, id, NOTHING));
+  const resumed = viewOf(await resume(id));
   assert.deepEqual([resumed.state, resumed.problem], ['queued', null]);
-  assert.equal(viewOf(await resumeJob(database, LOCAL_PRINCIPAL, id, NOTHING)).state, 'queued');
+  assert.equal(viewOf(await resume(id)).state, 'queued');
 });
 
 test('a job that is gone with its project stops its worker', async () => {

@@ -37,7 +37,11 @@ export async function startJob(database: Database, ids: IdSource, principal: Pri
     return PROJECT_NOT_FOUND;
   }
   const jobId = ids.newId();
-  return refusingBrokenRules(() => database.write((sql) => insertJob(sql, principal, jobId, request)));
+  const start = (): Promise<JobResult> => refusingBrokenRules(() => database.write((sql) => insertJob(sql, principal, jobId, request)));
+  const result = await start();
+  // Of two equal requests at the same moment, the second can meet the rule about projects before
+  // the one about requests. By now the first is saved, so a second look finds its job.
+  return result === PROJECT_BUSY ? start() : result;
 }
 
 async function insertJob(sql: SqlRunner, principal: Principal, jobId: string, request: JobRequest): Promise<JobResult> {
@@ -113,7 +117,7 @@ export async function cancelJob(database: Database, principal: Principal, jobId:
 
 // Puts a job that failed, or that waits for the person, back in the queue. What was answered is
 // not asked again. `approved` is what the person saw as `resend` and agreed to: it has to be the
-// price as it is now, and the job's limits go up by exactly that.
+// price as it is now, so an approval counts once, and the job's limits go up by exactly that.
 export async function resumeJob(database: Database, principal: Principal, jobId: string, approved: ResendPrice): Promise<JobResult> {
   if (!isUuid(jobId)) {
     return NOT_FOUND;
@@ -134,7 +138,7 @@ async function putBackInQueue(sql: SqlRunner, principal: Principal, jobId: strin
     return refusedJob('cannot_resume', 'This work has ended, so it cannot go on. Nothing was started.');
   }
   const { resend } = job;
-  const isSamePrice = approved.requests === resend.requests && Math.abs(approved.atMostUsd - resend.atMostUsd) <= COST_NOISE_USD;
+  const isSamePrice = approved.attempt === resend.attempt && approved.requests === resend.requests && Math.abs(approved.atMostUsd - resend.atMostUsd) <= COST_NOISE_USD;
   if (!isSamePrice) {
     return refusedJob('resend_price_changed', 'What would be sent again has changed since the price was shown. Nothing was sent.');
   }

@@ -12,6 +12,7 @@ interface JobRow {
   state: JobState;
   progress: string | null;
   is_stopping: boolean;
+  attempt: number;
   result: string | null;
   problem: string | null;
   max_cost_usd: number;
@@ -49,7 +50,7 @@ export async function readLatestJob(database: Database, principal: Principal, pr
 
 export async function readJobView(sql: SqlRunner, principal: Principal, jobId: string): Promise<JobView | null> {
   const [row] = await sql.query<JobRow>(
-    `SELECT job.id, job.kind, job.project_id, job.state, job.progress::text AS progress, job.result::text AS result, job.problem::text AS problem,
+    `SELECT job.id, job.attempt, job.kind, job.project_id, job.state, job.progress::text AS progress, job.result::text AS result, job.problem::text AS problem,
        job.state = 'running' AND job.cancel_requested_at IS NOT NULL AS is_stopping,
        job.max_cost_usd::float8 AS max_cost_usd, job.max_requests, job.created_at, job.ended_at,
        calls.requests_sent, calls.known_usd, calls.at_most_usd, calls.resend_requests, calls.resend_usd
@@ -82,7 +83,7 @@ function viewOf(row: JobRow): JobView {
     problem: row.problem === null ? null : (JSON.parse(row.problem) as JobProblem),
     budget: { maxCostUsd: row.max_cost_usd, maxRequests: row.max_requests },
     cost: { requestsSent: row.requests_sent, knownUsd: row.known_usd, atMostUsd: row.at_most_usd },
-    resend: canResume ? { requests: row.resend_requests, atMostUsd: row.resend_usd } : { requests: 0, atMostUsd: 0 },
+    resend: { attempt: row.attempt, requests: canResume ? row.resend_requests : 0, atMostUsd: canResume ? row.resend_usd : 0 },
     createdAt: row.created_at.toISOString(),
     endedAt: row.ended_at?.toISOString() ?? null,
   };

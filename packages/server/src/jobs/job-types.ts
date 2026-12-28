@@ -13,6 +13,9 @@ export interface JobBudget {
 // Requests whose answer is missing. Going on means sending them again, and paying again for those
 // that were paid for already.
 export interface ResendPrice {
+  // Makes this price good for one approval: the number goes up when the job is taken again. The
+  // same failure can happen twice at the same price, and each needs a yes of its own.
+  attempt: number;
   requests: number;
   atMostUsd: number;
 }
