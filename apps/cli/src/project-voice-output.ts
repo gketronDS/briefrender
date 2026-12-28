@@ -40,7 +40,7 @@ function clipLines(clips: KeptVoice['clips']): string[] {
   if (clips.status !== 'kept') {
     return [];
   }
-  return [...addedLines(clips.added), ...replacedLines(clips.replaced), ...olderClipLines(clips.older)];
+  return [...addedLines(clips.added), ...replacedClipLines(clips.replaced, clips.replacedOfTracks), ...olderClipLines(clips.older)];
 }
 
 function addedLines(added: number): string[] {
@@ -63,14 +63,22 @@ export function olderClipLines(paths: readonly string[]): string[] {
   ];
 }
 
-// The folder may be the older copy, and nothing but this line would say so.
-function replacedLines(paths: readonly string[]): string[] {
-  if (paths.length === 0) {
-    return [];
-  }
+// Saving the folder with the other file again makes that one the newest, but not when a voice was
+// made with it: see sortClips.
+function replacedClipLines(replaced: readonly string[], replacedOfTracks: readonly string[]): string[] {
+  const ofNoTrack = replaced.filter((path) => !replacedOfTracks.includes(path));
   return [
+    ...replacedLines(ofNoTrack, 'The other file is not deleted, but opening the project gives only the newest. If the other one is right, save the folder that holds it again.'),
+    ...replacedLines(replacedOfTracks, 'The other file is not deleted, because a voice of the project was made with it. '
+      + 'If the other one is right, put it in the place of the one in your folder, run the voice command again, and then save your folder.'),
+  ];
+}
+
+// The folder may be the older copy, and nothing but this line would say so.
+function replacedLines(paths: readonly string[], advice: string): string[] {
+  return paths.length === 0 ? [] : [
     `The project had another file of these paid clips, and the one from your folder is now its newest: ${shortList(paths, paths.length)}`,
-    'The other file is not deleted, but opening the project gives only the newest. If the other one is right, save the folder that holds it again.',
+    advice,
   ];
 }
 

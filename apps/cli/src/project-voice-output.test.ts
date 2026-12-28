@@ -8,7 +8,7 @@ import type { VoiceState } from './voice-state.ts';
 
 const STATE: VoiceState = { status: 'same', track: null, newerTrack: null, newClips: [], olderClips: [] };
 const UNCHANGED: KeptVoice['track'] = { status: 'unchanged', state: STATE, storedAgain: [], linkProblem: null };
-const VOICE: KeptVoice = { clips: { status: 'kept', added: 0, replaced: [], older: [], storedAgain: [] }, track: UNCHANGED, withoutTimes: [] };
+const VOICE: KeptVoice = { clips: { status: 'kept', added: 0, replaced: [], replacedOfTracks: [], older: [], storedAgain: [] }, track: UNCHANGED, withoutTimes: [] };
 const UNKNOWN = { status: 'unknown', message: '' } as const;
 
 function printed(changes: Partial<KeptVoice>, recoveredTrack: number | null = null) {
@@ -21,7 +21,7 @@ function printed(changes: Partial<KeptVoice>, recoveredTrack: number | null = nu
 
 test('an unchanged voice says nothing; a kept one gives its track', () => {
   assert.deepEqual(printed({}), { isKept: true, stdout: '', stderr: '' });
-  const kept = printed({ clips: { status: 'kept', added: 2, replaced: [], older: [], storedAgain: [] }, track: { status: 'kept', number: 3, storedAgain: [], linkProblem: null }, withoutTimes: ['voice/a.json'] });
+  const kept = printed({ clips: { status: 'kept', added: 2, replaced: [], replacedOfTracks: [], older: [], storedAgain: [] }, track: { status: 'kept', number: 3, storedAgain: [], linkProblem: null }, withoutTimes: ['voice/a.json'] });
   assert.deepEqual(kept, {
     isKept: true,
     stdout: 'Paid voice clips, now kept with the project: 2 files.\nThe voice is kept with the project as track 3.\n'
@@ -32,13 +32,23 @@ test('an unchanged voice says nothing; a kept one gives its track', () => {
 
 test('clips that took the place of other files are named, with the way back', () => {
   const replaced = ['voice/elevenlabs/s1.mp3'];
-  assert.deepEqual(printed({ clips: { status: 'kept', added: 2, replaced, older: [], storedAgain: [] } }), {
+  assert.deepEqual(printed({ clips: { status: 'kept', added: 2, replaced, replacedOfTracks: [], older: [], storedAgain: [] } }), {
     isKept: true,
     stdout: 'Paid voice clips, now kept with the project: 2 files.\n'
       + 'The project had another file of these paid clips, and the one from your folder is now its newest: "voice/elevenlabs/s1.mp3"\n'
       + 'The other file is not deleted, but opening the project gives only the newest. If the other one is right, save the folder that holds it again.\n',
     stderr: '',
   });
+});
+
+test('a replaced file that a voice was made with needs another way back, because saving it again changes nothing', () => {
+  const replaced = ['voice/elevenlabs/s1.mp3', 'voice/elevenlabs/s2.mp3'];
+  const { stdout } = printed({ clips: { status: 'kept', added: 2, replaced, replacedOfTracks: replaced.slice(1), older: [], storedAgain: [] } });
+  const start = 'The project had another file of these paid clips, and the one from your folder is now its newest:';
+  assert.ok(stdout.endsWith(`${start} "voice/elevenlabs/s1.mp3"\n`
+    + 'The other file is not deleted, but opening the project gives only the newest. If the other one is right, save the folder that holds it again.\n'
+    + `${start} "voice/elevenlabs/s2.mp3"\n`
+    + 'The other file is not deleted, because a voice of the project was made with it. If the other one is right, put it in the place of the one in your folder, run the voice command again, and then save your folder.\n'), stdout);
 });
 
 test('a voice that is not kept says why, and what to do about a newer one', () => {

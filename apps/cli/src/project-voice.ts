@@ -3,6 +3,7 @@
 // throws for a reason a person can meet: each part says by itself what became of it.
 import type { Principal } from '../../../packages/server/src/ports.ts';
 import { findVoiceTracks } from '../../../packages/server/src/projects/find-voice-tracks.ts';
+import type { FoundVoiceTracks } from '../../../packages/server/src/projects/find-voice-tracks.ts';
 import { keepPaidClips } from '../../../packages/server/src/projects/keep-paid-clips.ts';
 import type { PreparedVoice } from '../../../packages/server/src/projects/prepare-voice.ts';
 import { storeMissingFiles } from '../../../packages/server/src/projects/project-services.ts';
@@ -24,6 +25,8 @@ export type KeptClips =
     added: number;
     // Those of the added clips that the project had another file of.
     replaced: string[];
+    // Those of them whose other file a voice of the project was made with.
+    replacedOfTracks: string[];
     // Clips that were not added, because the project has a newer file; see olderClipsToName.
     older: string[];
     // Files that had gone missing from the objects folder.
@@ -63,7 +66,7 @@ export async function keepVoice(services: ProjectServices, principal: Principal,
 
 async function keepClips(services: ProjectServices, principal: Principal, { link, voice }: VoiceToKeep): Promise<KeptClips> {
   if (voice.clips.length === 0) {
-    return { status: 'kept', added: 0, replaced: [], older: [], storedAgain: [] };
+    return { status: 'kept', added: 0, replaced: [], replacedOfTracks: [], older: [], storedAgain: [] };
   }
   const { projectId, voiceTrackId } = link;
   const saved = await findVoiceTracks(services, principal, { projectId, startedFrom: voiceTrackId });
@@ -76,7 +79,18 @@ async function keepClips(services: ProjectServices, principal: Principal, { link
     return outcome;
   }
   const { added, replaced, storedAgain } = outcome.value;
-  return { status: 'kept', added, replaced, older: olderClipsToName(voice, sortedClips), storedAgain: [...olderStoredAgain, ...storedAgain] };
+  return {
+    status: 'kept', added, replaced,
+    replacedOfTracks: replaced.filter((path) => pathsUsedByTracks(saved).includes(path)),
+    older: olderClipsToName(voice, sortedClips),
+    storedAgain: [...olderStoredAgain, ...storedAgain],
+  };
+}
+
+// Paths of the clips whose newest file, as it was before this save, is a file of some track.
+function pathsUsedByTracks({ paidClips, filesOfTracks }: FoundVoiceTracks): string[] {
+  const usedClips = paidClips.filter(({ path, object }) => filesOfTracks.some((file) => file.path === path && file.sha256 === object.sha256));
+  return usedClips.map((clip) => clip.path);
 }
 
 async function keepTrack(services: ProjectServices, principal: Principal, input: VoiceToKeep): Promise<KeptTrack> {

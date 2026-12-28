@@ -7,6 +7,8 @@ import { ConnectionLostError } from '../../../packages/server/src/db/database.ts
 import type { Database } from '../../../packages/server/src/db/database.ts';
 import { LOCAL_PRINCIPAL } from '../../../packages/server/src/ports.ts';
 import { findVoiceTracks } from '../../../packages/server/src/projects/find-voice-tracks.ts';
+import { writeLocalFile } from '../../../packages/server/src/testing/sample-project.ts';
+import { voiceEntry, voiceJsonText } from '../../../packages/server/src/testing/sample-voice.ts';
 import type { ConnectOptions } from '../src/project-services.ts';
 import { saveFolder } from '../src/project-save.ts';
 import { openCopy, useSavedJob } from '../src/testing/project-fixture.ts';
@@ -162,6 +164,21 @@ test('a clip of an earlier voice does not hide the edited one after a voice with
   assert.ok(status.stdout.includes(named), status.stdout);
   assert.match((await save()).stdout, /^Nothing has changed since version 1, /);
   assert.equal(await newestSizeOf(CLIP_OF_ANN), editedSize);
+});
+
+test('the way back that is given for a clip that a voice was made with puts that clip back', async () => {
+  await changeVoice(job.folder, 'Ann');
+  const paid = await readFile(join(job.folder, CLIP_OF_ANN));
+  await save();
+  // The voice command, after the clip was edited, writes a voice.json that names the edited clip.
+  const editedVoice = async () => voiceJsonText([voiceEntry('s1', await writeLocalFile(job.folder, CLIP_OF_ANN, 'ID3 edited', 'audio/mpeg'))]);
+  await writeFile(join(job.folder, 'voice.json'), await editedVoice());
+  const { stdout } = await save();
+  assert.match(stdout, / If the other one is right, put it in the place of the one in your folder, run the voice command again, and then save your folder\.\n/);
+  await writeFile(join(job.folder, CLIP_OF_ANN), paid);
+  await changeVoice(job.folder, 'Ann');
+  await save();
+  assert.deepEqual(await readFile(join(await openCopy(job), CLIP_OF_ANN)), paid);
 });
 
 test('the older clip of a voice is stored again when its stored file is missing, also beside a broken voice.json', async () => {
