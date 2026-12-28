@@ -132,7 +132,7 @@ The version is saved first. When the voice cannot be kept, the command says so b
 
 A project can hold more than one file of a paid clip, for example after you edited it. The last one saved is the newest, also when it comes from an older copy of the folder. `save` then names the clip. If the other file is the right one, save the folder that holds it again. Only a clip that is still the one of the voice your folder came from is not saved again, so it never takes the place of a file that was edited since.
 
-A voice keeps the files it was made with. So after you edit a clip, run `voice` again before you save; it uses the edited clip and does not pay for it again. Otherwise `open` gives the clip that the voice was made with, and names the clips of which a newer file is kept.
+A voice keeps the files it was made with. So after you edit a clip, run `voice` again before you save; it uses the edited clip and does not pay for it again. Otherwise `open` gives the clip that the voice was made with, and puts the edited one into a folder named `newest` beside it, such as `voice/elevenlabs/newest/`. No command uses a file there. To use it, move it one folder up in the place of the file there, run `voice` again, and save the folder.
 
 If you delete `voice.json`, the project still keeps the voice.
 

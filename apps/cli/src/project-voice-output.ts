@@ -2,6 +2,7 @@
 // saved, so none of them may sound as if the whole folder was not.
 import type { CliIo } from './cli.ts';
 import { earlierVoiceLine, printLines, reasonOf, saveCommand, shortList } from './project-output.ts';
+import type { NewestCopies } from './project-open.ts';
 import type { KeptVoice } from './project-voice.ts';
 import type { VoiceState } from './voice-state.ts';
 
@@ -54,15 +55,17 @@ function replacedLines(paths: readonly string[]): string[] {
   ];
 }
 
-// For `project open`. No command gives such a file back, so the folder that still holds it is named.
-export function hiddenClipLines(paths: readonly string[]): string[] {
-  if (paths.length === 0) {
-    return [];
-  }
-  return [
-    `The newest file of these paid clips is kept but is not in this folder, because the voice uses another one: ${shortList(paths, paths.length)}`,
-    'To use the newest file, run the voice command again in the folder it was saved from, and then save that folder.',
+// For `project open`. Every place is one folder below the file that the voice uses.
+export function newestCopyLines({ places, unreadable }: NewestCopies): string[] {
+  const notUsed = 'The voice does not use the newest file of these paid clips. The newest';
+  const copyLines = places.length === 0 ? [] : [
+    `${notUsed} lies in a folder beside the one of the voice, where no command uses it: ${shortList(places, places.length)}`,
+    'To use it, move it one folder up in the place of the file there, run the voice command again, and then save this folder.',
   ];
+  const unreadableLines = unreadable.length === 0 ? [] : [
+    `${notUsed} is missing from the objects folder or damaged there, so it is not in this folder: ${shortList(unreadable, unreadable.length)}`,
+  ];
+  return [...copyLines, ...unreadableLines];
 }
 
 function trackLines(track: KeptVoice['track']): string[] {

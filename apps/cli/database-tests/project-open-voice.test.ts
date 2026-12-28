@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { appendFile, readFile, readdir, writeFile } from 'node:fs/promises';
+import { appendFile, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { LOCAL_PRINCIPAL, ObjectStoreError } from '../../../packages/server/src/ports.ts';
+import { findVoiceTracks } from '../../../packages/server/src/projects/find-voice-tracks.ts';
+import { voiceEntry, voiceJsonText } from '../../../packages/server/src/testing/sample-voice.ts';
+import { readLocalFile } from '../src/project-folder.ts';
 import { openIntoFolder } from '../src/project-open.ts';
 import { openCopy, useSavedJob } from '../src/testing/project-fixture.ts';
 import { changePlan, changeVoice, withDatabase } from '../src/testing/project-jobs.ts';
@@ -71,16 +74,57 @@ test('a hostile path of a voice or a clip, and missing sound, leave no folder', 
   await assert.rejects(readdir(folder), { code: 'ENOENT' });
 });
 
-test('a clip that was edited after the voice was made is named by open, with what to do', async () => {
-  const path = 'voice/elevenlabs/s1-Ann.mp3';
+const CLIP = 'voice/elevenlabs/s1-Ann.mp3';
+const COPY = 'voice/elevenlabs/newest/s1-Ann.mp3';
+
+async function openNew(): Promise<{ folder: string; stdout: string }> {
+  const folder = join(job.scratch, randomUUID());
+  const { exitCode, stdout } = await runProject(job, ['open', job.first.projectId, '--out', folder]);
+  assert.equal(exitCode, 0);
+  return { folder, stdout };
+}
+
+// The project then keeps another file of the clip than the one that its voice uses.
+async function editClipAfterVoice(): Promise<void> {
   await changeVoice(job.folder, 'Ann');
   await save();
-  const open = () => runProject(job, ['open', job.first.projectId, '--out', join(job.scratch, randomUUID())]);
-  assert.doesNotMatch((await open()).stdout, /newest file/);
-  await appendFile(join(job.folder, path), ' edited');
+  assert.doesNotMatch((await openNew()).stdout, /newest file/);
+  await appendFile(join(job.folder, CLIP), ' edited');
   assert.match((await save()).stderr, /^The voice was not kept: The file "voice\/elevenlabs\/s1-Ann\.mp3" is not the one voice\.json describes/);
-  const { exitCode, stdout } = await open();
-  assert.equal(exitCode, 0);
-  assert.ok(stdout.includes(`\nThe newest file of these paid clips is kept but is not in this folder, because the voice uses another one: "${path}"\n`
-    + 'To use the newest file, run the voice command again in the folder it was saved from, and then save that folder.\n'), stdout);
+}
+
+test('a clip that was edited after the voice was made lies beside the one of the voice, and open says so', async () => {
+  await editClipAfterVoice();
+  const { folder, stdout } = await openNew();
+  assert.ok(stdout.includes(`\nThe voice does not use the newest file of these paid clips. The newest lies in a folder beside the one of the voice, where no command uses it: "${COPY}"\n`
+    + 'To use it, move it one folder up in the place of the file there, run the voice command again, and then save this folder.\n'), stdout);
+  const edited = await readFile(join(job.folder, CLIP));
+  assert.deepEqual(await readFile(join(folder, COPY)), edited);
+  assert.notDeepEqual(await readFile(join(folder, CLIP)), edited);
+
+  const status = await runProject(job, ['status', folder]);
+  assert.match(status.stdout, /^Saved: /);
+  assert.doesNotMatch(status.stdout, /Not kept/);
+  assert.match((await save(folder)).stdout, /^Nothing has changed since version 1/);
+  assert.match((await openNew()).stdout, /The newest lies in a folder beside/);
+
+  // What open says, with the voice.json that the voice command then writes.
+  await rename(join(folder, COPY), join(folder, CLIP));
+  const sound = await readLocalFile(join(folder, CLIP), CLIP);
+  assert.ok('sha256' in sound);
+  await writeFile(join(folder, 'voice.json'), voiceJsonText([voiceEntry('s1', sound)]));
+  assert.match((await save(folder)).stdout, /\nThe voice is kept with the project as track 2\.\n/);
+  const next = await openNew();
+  assert.doesNotMatch(next.stdout, /newest file/);
+  assert.deepEqual(await readFile(join(next.folder, CLIP)), edited);
+});
+
+test('a newest file that is gone from the objects folder is named, and does not stop the opening', async () => {
+  await editClipAfterVoice();
+  const { paidClips } = await findVoiceTracks(job.services, LOCAL_PRINCIPAL, { projectId: job.first.projectId, startedFrom: null });
+  const newest = paidClips.find((clip) => clip.path === CLIP);
+  await rm(join(job.scratch, 'store', newest?.object.key ?? 'none'));
+  const { folder, stdout } = await openNew();
+  assert.ok(stdout.includes(`\nThe voice does not use the newest file of these paid clips. The newest is missing from the objects folder or damaged there, so it is not in this folder: "${CLIP}"\n`), stdout);
+  assert.deepEqual(await clipsIn(folder), CLIPS_OF_ANN);
 });

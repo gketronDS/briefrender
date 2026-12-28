@@ -15,6 +15,7 @@ import type { VersionRef } from '../../../packages/server/src/projects/version-r
 import { isPaidClipPath, isSoundPath, isTimingPath } from '../../../packages/server/src/projects/voice-paths.ts';
 import { VOICE_FILE } from '../../media-executor/src/voice/voice-file.ts';
 import { writeOriginalInto } from './original-in-folder.ts';
+import { choosePlaces } from './newest-copies.ts';
 import { fileSystemError } from './plan-files.ts';
 import { writeProjectLink } from './project-link.ts';
 import { refusalForError, refused } from './project-refusal.ts';
@@ -22,6 +23,15 @@ import type { Refused } from './project-refusal.ts';
 import { removingWhenInterrupted } from './remove-when-interrupted.ts';
 import { findStoredOriginal, readOriginalState } from './stored-files.ts';
 import type { OriginalState } from './unstored-files.ts';
+
+// The newest files of paid clips that the voice hides; see OpenedProject.hiddenClips.
+export interface NewestCopies {
+  // Where they lie in the folder.
+  places: string[];
+  // Paths of the clips whose newest stored file is missing or damaged. The voice does without it,
+  // so the project is opened all the same.
+  unreadable: string[];
+}
 
 export interface OpenedFolder {
   status: 'opened';
@@ -35,8 +45,7 @@ export interface OpenedFolder {
   trackNumber: number | null;
   // How many files of paid clips are there besides, for the voice command to find again.
   otherPaidFiles: number;
-  // Paths of paid clips whose newest file is not in the folder; see OpenedProject.
-  hiddenClips: string[];
+  newestCopies: NewestCopies;
 }
 
 // Takes no plan lock: the folder is new, and the rename at the end fails when anything has
@@ -65,10 +74,10 @@ export async function openIntoFolder(
       return filled;
     }
     const original = await readOriginalState(services, principal, project.version.projectId, deckJson);
-    const { name, version, headVersion, voice, paidClips, hiddenClips } = project;
+    const { name, version, headVersion, voice, paidClips } = project;
     return {
       status: 'opened', name, version, headVersion, original, originalName: filled.originalName,
-      trackNumber: voice?.number ?? null, otherPaidFiles: paidClips.length, hiddenClips: hiddenClips.map((clip) => clip.path),
+      trackNumber: voice?.number ?? null, otherPaidFiles: paidClips.length, newestCopies: filled.newestCopies,
     };
   } catch (error) {
     return refusalForError(error);
@@ -141,7 +150,7 @@ function notEmpty(folder: string): Refused {
   return refused('folder_not_empty', `Cannot open into ${folder}: it already holds files. Name a new folder.`);
 }
 
-type Filled = { status: 'filled'; originalName: string | null };
+type Filled = { status: 'filled'; originalName: string | null; newestCopies: NewestCopies };
 
 async function fillPlace(objects: ObjectStore, project: OpenedProject, original: KeptFile | null, place: Place): Promise<Filled | Refused> {
   await mkdir(dirname(place.path), { recursive: true });
@@ -158,6 +167,10 @@ async function fillPartialFolder(
     if (refusal !== null) {
       return refusal;
     }
+    const newestCopies = await writeNewestCopies(objects, project, partialFolder);
+    if ('status' in newestCopies) {
+      return newestCopies;
+    }
     const originalName = original === null ? null : await writeWantedOriginal(objects, original, partialFolder);
     if (originalName !== null && typeof originalName !== 'string') {
       return originalName;
@@ -166,7 +179,7 @@ async function fillPartialFolder(
       await chmod(partialFolder, place.permissions);
     }
     await rename(partialFolder, place.path);
-    return { status: 'filled', originalName };
+    return { status: 'filled', originalName, newestCopies };
   } finally {
     await rm(partialFolder, { recursive: true, force: true });
   }
@@ -185,7 +198,7 @@ async function writeProject(objects: ObjectStore, project: OpenedProject, folder
   const { voice, paidClips } = project;
   const refusal = (await writeFiles(objects, project.files, folder, isPicturePath, 'a path inside the assets folder'))
     ?? (await writeFiles(objects, voice?.files ?? [], folder, isVoicePath, 'a path for the sound of a voice'))
-    ?? (await writeFiles(objects, paidClips, folder, isPaidClipPath, 'a path for a paid voice clip'));
+    ?? (await writeFiles(objects, paidClips, folder, isPaidClipPath, PAID_CLIP_PATH));
   if (refusal !== null) {
     return refusal;
   }
@@ -202,23 +215,54 @@ async function writeProject(objects: ObjectStore, project: OpenedProject, folder
   return null;
 }
 
+async function writeNewestCopies(objects: ObjectStore, { voice, paidClips, hiddenClips }: OpenedProject, folder: string): Promise<NewestCopies | Refused> {
+  const written = [...(voice?.files ?? []), ...paidClips].map((file) => file.path);
+  const chosenPlaces = choosePlaces(hiddenClips.map((clip) => clip.path), written);
+  const copies: NewestCopies = { places: [], unreadable: [] };
+  for (const [index, clip] of hiddenClips.entries()) {
+    const place = chosenPlaces[index] as string;
+    const refusal = await writeOneFile(objects, clip, folder, { place, isAllowed: isPaidClipPath, allowed: PAID_CLIP_PATH });
+    if (refusal === null) {
+      copies.places.push(place);
+    } else if (['object_missing', 'object_damaged'].includes(refusal.refusal.code)) {
+      copies.unreadable.push(clip.path);
+    } else {
+      return refusal;
+    }
+  }
+  return copies;
+}
+
+const PAID_CLIP_PATH = 'a path for a paid voice clip';
 const isPicturePath = (path: string) => isSafeRelativePath(path) && path.startsWith('assets/');
 const isVoicePath = (path: string) => isSoundPath(path) || isTimingPath(path);
 
 async function writeFiles(
   objects: ObjectStore, files: readonly OpenedFile[], folder: string, isAllowed: (path: string) => boolean, allowed: string,
 ): Promise<Refused | null> {
-  for (const { path, object } of files) {
-    // Checked on the way in too, but a database can be changed by other hands.
-    if (!isAllowed(path)) {
-      return refused('unsafe_file_path', `Cannot open the project: it names the file ${quoted(path)}, which is not ${allowed}.`);
-    }
-    try {
-      await objects.getFile(object, join(folder, path));
-    } catch (error) {
-      if (!(error instanceof ObjectStoreError)) throw error;
-      return refused(error.code, `Cannot open the project, because of ${quoted(path)}: ${error.message}`);
+  for (const file of files) {
+    const refusal = await writeOneFile(objects, file, folder, { place: file.path, isAllowed, allowed });
+    if (refusal !== null) {
+      return refusal;
     }
   }
   return null;
+}
+
+// `place` is where the file goes in the folder.
+async function writeOneFile(
+  objects: ObjectStore, { path, object }: OpenedFile, folder: string,
+  { place, isAllowed, allowed }: { place: string; isAllowed: (path: string) => boolean; allowed: string },
+): Promise<Refused | null> {
+  // Checked on the way in too, but a database can be changed by other hands.
+  if (!isAllowed(path)) {
+    return refused('unsafe_file_path', `Cannot open the project: it names the file ${quoted(path)}, which is not ${allowed}.`);
+  }
+  try {
+    await objects.getFile(object, join(folder, place));
+    return null;
+  } catch (error) {
+    if (!(error instanceof ObjectStoreError)) throw error;
+    return refused(error.code, `Cannot open the project, because of ${quoted(path)}: ${error.message}`);
+  }
 }

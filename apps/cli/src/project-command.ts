@@ -18,7 +18,7 @@ import { refusalForError, refused } from './project-refusal.ts';
 import { saveFolder } from './project-save.ts';
 import { connectProjects, migrateProjects, readProjectSettings } from './project-services.ts';
 import type { ConnectOptions, ProjectSettings } from './project-services.ts';
-import { hadVoiceToSave, hiddenClipLines, printKeptVoice, voiceStateLines, voiceStoredAgain } from './project-voice-output.ts';
+import { hadVoiceToSave, newestCopyLines, printKeptVoice, voiceStateLines, voiceStoredAgain } from './project-voice-output.ts';
 import { folderState } from './project-status.ts';
 import type { FolderState } from './project-status.ts';
 
@@ -106,13 +106,13 @@ async function runOpen(args: ArgumentsOf<'open'>, io: CliIo, services: ProjectSe
   if (result.status === 'refused') {
     return printFailure(io, result);
   }
-  const { name, version, headVersion, original, originalName, trackNumber, otherPaidFiles, hiddenClips } = result;
+  const { name, version, headVersion, original, originalName, trackNumber, otherPaidFiles, newestCopies } = result;
   printLines(io.stdout, [
     `Opened version ${version.versionNumber} of ${quoted(name)} into ${args.folder}`,
     ...(originalName === null ? [] : [`The original PowerPoint file is in it as ${quoted(originalName, LONG_TEXT)}.`]),
     ...(trackNumber === null ? [] : [`Its voice is in it too: track ${trackNumber}.`]),
     ...(otherPaidFiles === 0 ? [] : [`Files of other paid voice clips in it: ${otherPaidFiles}.`]),
-    ...hiddenClipLines(hiddenClips),
+    ...newestCopyLines(newestCopies),
     ...(headVersion > version.versionNumber ? [`The newest version is ${headVersion}.`] : []),
     ...(original === 'not_kept' ? [originalAdvice(args.folder)] : []),
   ]);
