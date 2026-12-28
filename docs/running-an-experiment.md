@@ -16,15 +16,20 @@ npm run experiment -- show   <run folder>                                 # the 
 
 `price` shows the expected and the highest cost of all attempts together, and ends with the command
 that starts the run. The digest in it stands for exactly this price, these cases, this many repeats,
-this commit, and the number of runs so far. If any of them changes, nothing is sent. So one approval
-pays for one run, and a command that is given twice by mistake does not pay twice. A rehearsal is a
-run too: rehearse first, then look at the price.
+this question, this commit, and the number of approvals used so far. If any of them changes, nothing
+is sent. A used approval is written down in `approvals/` before the first request, so a command that
+is given twice by mistake does not pay twice. That holds for this folder: in a copy without
+`approvals/`, the same approval would work again.
 
 A paid run is refused while the code has changes that are not committed, because nobody could repeat
-it. A rehearsal is allowed, and keeps the changes in `changes.diff`.
+it. A rehearsal is allowed. It keeps the changes in `changes.diff`, but of new files only the names.
 
-Ctrl-C ends the attempt under way and writes the record. Three failed attempts in a row end the run
-as well: a wrong key would only fail again.
+Ctrl-C ends the attempt under way and writes the record. The run also ends when three attempts in a
+row failed, or when the code changes while it goes on: leave the folder of Briefrender alone until it
+is done. An attempt that takes longer than 15 minutes is ended and counts as crashed.
+
+A crash counts against the version, whatever caused it. If the provider was down, look at the reason
+of each crash before you believe a comparison.
 
 ## The experiment folder
 
@@ -40,15 +45,18 @@ Nothing else may be in there: an earlier plan or a saved reply would make each r
 - `never_say` holds words that are wrong in any sentence. If a narration could rightly quote or deny
   them, leave them out and let a person decide.
 
-Keep private sources, and the runs made from them, outside the repository.
+Keep private sources, and the runs made from them, outside the repository. A public experiment can
+live in `experiments/<name>/`, where git ignores its runs and approvals.
 
 ## What a run leaves
 
 `runs/<run id>/` in the experiment folder holds `record.json` with its fingerprint, a copy of
 `experiment.json`, and one folder per attempt: the input, the plan, its costs, and what the command
-printed. The command never sees what the case expects.
+printed. The command never sees what the case expects. `attempts.jsonl` is written as the run goes on,
+in case the program is killed before it can write the record.
 
-Costs are our own sums from the price list. What was really paid is on the provider's bill, so the
+Costs are our own sums from the price list: what the known requests cost, and what it can be at most
+if some failed without saying what they used. What was really paid is on the provider's bill, so the
 record leaves that open.
 
 ## Looking at the results
@@ -56,13 +64,19 @@ record leaves that open.
 Words alone can show that something is missing or forbidden, never that a claim is right. The rest
 is open until `review`: it shows a narration, asks whether each statement is said in it, and saves
 the answers beside the record. It does not say which answer is wanted. It can be stopped and
-continued.
+continued. A second person adds `--reviewer <name>`; use a role or a made-up name.
+
+Review before you `show`. The report holds the marks of the evaluators, and only a person who has not
+seen them can tell whether they are any good.
 
 To find out whether a change helped, run the same experiment on both versions, the second time with
-`--candidate`, and compare them as in `docs/comparing-runs.md`.
+`--candidate` for `price` and `run`, and compare them as in `docs/comparing-runs.md`. If the code in
+`apps/orchestrator/experiments` differs between them, the comparison is refused: both have to be
+examined in the same way.
 
 ## In Langfuse
 
-Each attempt's folder holds `trace-session.json` and `experiment-attempt.json` for the tracing
-code, which groups the traces by experiment. The record names the trace of each attempt in return.
+`plan` sends its traces to Langfuse as always, when tracking is on. Each attempt's folder also holds
+`trace-session.json` and `experiment-attempt.json`. The tracing code does not read them yet: with them
+it can group the traces by experiment, and tell the record which trace belongs to which attempt.
 Langfuse is for looking into one attempt. The record on disk is what counts.

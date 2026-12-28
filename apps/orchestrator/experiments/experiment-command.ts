@@ -1,5 +1,4 @@
 // The `experiment` command: price an experiment, run it, ask a person about the results, show them.
-import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { printableSentence } from '../../../packages/contracts/src/printable-text.ts';
 import { dollarsRoundedUp } from '../gateway/usage-ledger.ts';
@@ -15,31 +14,25 @@ import type { CommandRunner } from './run-attempt.ts';
 import { runExperiment } from './run-experiment.ts';
 import type { CodeVersion } from './run-experiment.ts';
 import type { RunRecord } from './run-record.ts';
-import { runLines } from './show-run.ts';
+import { markLines, summaryLines } from './show-run.ts';
 
 export const EXPERIMENT_USAGE = [
-  'Usage: npm run experiment -- price <experiment folder>',
+  'Usage: npm run experiment -- price <experiment folder> [--candidate]',
   '       npm run experiment -- run <experiment folder> (--stand-in | --confirm-cost <digest>) [--candidate]',
-  '       npm run experiment -- review <run folder>',
+  '       npm run experiment -- review <run folder> [--reviewer <name>]',
   '       npm run experiment -- show <run folder>',
 ];
 
 export interface ExperimentEnvironment {
   readCode(): Promise<CodeVersion>;
+  // Whether the commands will find a key for the model.
+  hasKey: boolean;
   runCommand: CommandRunner;
   isStopped: () => boolean;
   conversation: Conversation;
 }
 
 const RUNS_FOLDER = 'runs';
-
-async function countRuns(folder: string): Promise<number> {
-  try {
-    return (await readdir(join(folder, RUNS_FOLDER))).length;
-  } catch {
-    return 0;
-  }
-}
 
 // 0: done. 1: refused, or an attempt did not finish. 2: wrong command line.
 export async function experimentCommand(argv: readonly string[], environment: ExperimentEnvironment): Promise<number> {
@@ -53,12 +46,14 @@ export async function experimentCommand(argv: readonly string[], environment: Ex
           return await run(folder, how, environment);
         }
       }
-      if (task === 'price' && flags.length === 0) {
-        return await showPrice(folder, environment);
+      if (task === 'price' && (flags.length === 0 || (flags.length === 1 && flags[0] === '--candidate'))) {
+        return await showPrice(folder, flags.length === 0 ? 'baseline' : 'candidate', environment);
       }
-      if (task === 'review' && flags.length === 0) {
-        say(await reviewRun(folder, environment.conversation));
-        return 0;
+      const reviewer = flags.length === 0 ? 'owner' : flags.length === 2 && flags[0] === '--reviewer' ? flags[1] : undefined;
+      if (task === 'review' && reviewer !== undefined && reviewer !== '') {
+        const { isDone, message } = await reviewRun(folder, reviewer, environment.conversation);
+        say(message);
+        return isDone ? 0 : 1;
       }
       if (task === 'show' && flags.length === 0) {
         return await show(folder, say);
@@ -90,18 +85,18 @@ function readRunFlags(flags: string[]): HowToRun | null {
   return mode === '--confirm-cost' && digest !== undefined && others.length === 0 ? { digest, variant } : null;
 }
 
-async function showPrice(folder: string, { readCode, conversation }: ExperimentEnvironment): Promise<number> {
+async function showPrice(folder: string, variant: RunRecord['variant'], { readCode, conversation }: ExperimentEnvironment): Promise<number> {
   const experiment = await readExperiment(folder);
   const code = await readCode();
-  const price = await priceExperiment(experiment, code.commit, await countRuns(folder));
-  priceLines(experiment, price, folder).forEach(conversation.say);
+  const price = await priceExperiment(experiment, folder, code.commit, variant);
+  priceLines(experiment, price, folder, variant).forEach(conversation.say);
   if (code.changes !== null) {
     conversation.say('This version has changes that are not committed. A paid run is refused until they are committed or gone.');
   }
   return 0;
 }
 
-function priceLines({ question, repeats, cases }: Experiment, price: ExperimentPrice, folder: string): string[] {
+function priceLines({ question, repeats, cases }: Experiment, price: ExperimentPrice, folder: string, variant: RunRecord['variant']): string[] {
   const drafts = cases.filter((item) => !item.approved).length;
   return [
     'Price of this experiment. Nothing has been sent.',
@@ -110,7 +105,7 @@ function priceLines({ question, repeats, cases }: Experiment, price: ExperimentP
     `Total: about ${dollarsRoundedUp(price.expectedUsd)}, at most ${dollarsRoundedUp(price.maxUsd)}, for ${price.attempts} attempts`,
     ...(drafts === 0 ? [] : [`${drafts} of ${cases.length} cases are drafts, so this is a trial and no benchmark.`]),
     'The requests are sent at once, at the full price. Message Batches would cost half, but `plan` cannot use them yet.',
-    `To run it: npm run experiment -- run '${folder.replaceAll("'", "'\\''")}' --confirm-cost ${price.digest}`,
+    `To run it: npm run experiment -- run '${folder.replaceAll("'", "'\\''")}' --confirm-cost ${price.digest}${variant === 'candidate' ? ' --candidate' : ''}`,
   ];
 }
 
@@ -118,9 +113,13 @@ async function run(folder: string, { digest, variant }: HowToRun, environment: E
   const { say } = environment.conversation;
   const experiment = await readExperiment(folder);
   const code = await environment.readCode();
-  const price = digest === null ? null : await priceExperiment(experiment, code.commit, await countRuns(folder));
+  const price = digest === null ? null : await priceExperiment(experiment, folder, code.commit, variant);
   if (price !== null && code.changes !== null) {
     say('This version has changes that are not committed, so nobody could repeat the run. Nothing was sent.');
+    return 1;
+  }
+  if (price !== null && !environment.hasKey) {
+    say('There is no ANTHROPIC_API_KEY, so nothing was sent.');
     return 1;
   }
   if (price !== null && digest !== price.digest) {
@@ -133,12 +132,20 @@ async function run(folder: string, { digest, variant }: HowToRun, environment: E
     resultsFolder: join(folder, RUNS_FOLDER),
     variant,
     code,
+    readCode: environment.readCode,
     price,
     runCommand: environment.runCommand,
     isStopped: environment.isStopped,
     onAttempt: ({ case_id, attempt, status, costs }, done, total) => say(`${done} of ${total}: ${case_id} attempt ${attempt} ${status}, $${costs.model_estimated_usd.toFixed(4)}`),
   });
-  ['', ...runLines(record), '', `Saved in ${printableSentence(runFolder)}`].forEach(say);
+  [
+    '',
+    ...summaryLines(record),
+    '',
+    `Saved in ${printableSentence(runFolder)}`,
+    // The report shows what the evaluators think, so it comes second.
+    'Next: `review` this folder, and only then `show` it.',
+  ].forEach(say);
   return record.attempts.every((attempt) => attempt.status === 'finished') ? 0 : 1;
 }
 
@@ -154,6 +161,6 @@ async function show(folder: string, say: (line: string) => void): Promise<number
     say(reviewed.message);
     return 1;
   }
-  runLines(reviewed.record).forEach(say);
+  [...summaryLines(reviewed.record), '', ...markLines(reviewed.record)].forEach(say);
   return 0;
 }

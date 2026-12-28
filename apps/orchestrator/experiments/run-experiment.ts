@@ -1,16 +1,18 @@
 // Runs every attempt of an experiment, one after another, and writes the record.
 import { randomUUID } from 'node:crypto';
-import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { appendFile, copyFile, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DEFAULT_STAGE_MODELS } from '../director/plan-settings.ts';
 import { RELEASED_PROMPTS } from '../director/released-prompts.ts';
 import { CLAIM_WORDS_EVALUATOR } from './claim-words.ts';
-import { EXPERIMENT_FILE, asksOf } from './experiment-file.ts';
+import { EXPERIMENT_FILE, ExperimentError, asksOf } from './experiment-file.ts';
 import type { Experiment } from './experiment-file.ts';
+import { useApproval } from './price-experiment.ts';
 import type { ExperimentPrice } from './price-experiment.ts';
 import { saveRunRecord, sha256Of } from './record-files.ts';
 import { notRun, runAttempt } from './run-attempt.ts';
 import type { CommandRunner } from './run-attempt.ts';
+import { RunRecordSchema } from './run-record.ts';
 import type { Attempt, RunRecord } from './run-record.ts';
 
 export interface CodeVersion {
@@ -25,11 +27,13 @@ export interface ExperimentOrder {
   experimentFolder: string;
   resultsFolder: string;
   variant: RunRecord['variant'];
+  // Read again after each attempt, because each one starts whatever code is there by then.
   code: CodeVersion;
+  readCode(): Promise<CodeVersion>;
   // The approved price, or null for a free rehearsal.
   price: ExperimentPrice | null;
   runCommand: CommandRunner;
-  // Whether somebody asked to stop. Looked at before each attempt.
+  // Whether somebody asked to stop.
   isStopped: () => boolean;
   onAttempt: (attempt: Attempt, done: number, total: number) => void;
 }
@@ -37,27 +41,105 @@ export interface ExperimentOrder {
 // A wrong key or a server that is down fails every attempt. So many in a row end the run.
 const FAILURES_THAT_END_A_RUN = 3;
 const CHANGES_FILE = 'changes.diff';
+const ATTEMPTS_FILE = 'attempts.jsonl';
 
 export async function runExperiment(order: ExperimentOrder): Promise<{ folder: string; record: RunRecord }> {
   const { experiment, experimentFolder, resultsFolder, code, price } = order;
-  const runId = randomUUID();
-  const runFolder = join(resultsFolder, runId);
+  const facts: RunFacts = {
+    runId: randomUUID(),
+    startedAt: new Date().toISOString(),
+    harnessSha256: await harnessFingerprint(),
+    evaluatorSha256: sha256Of(await readFile(new URL('./claim-words.ts', import.meta.url))),
+    caseFileSha256: sha256Of(await readFile(join(experimentFolder, EXPERIMENT_FILE))),
+  };
+  refuseWhatCannotBeRecorded(order, facts);
+
+  const runFolder = join(resultsFolder, facts.runId);
   await mkdir(runFolder, { recursive: true });
   // With the words of the claims, for whoever reviews the run.
   await copyFile(join(experimentFolder, EXPERIMENT_FILE), join(runFolder, EXPERIMENT_FILE));
   if (code.changes !== null) {
     await writeFile(join(runFolder, CHANGES_FILE), code.changes);
   }
+  if (price !== null) {
+    await useApproval(experimentFolder, price.digest);
+  }
 
-  const startedAt = new Date().toISOString();
   const attempts = await runAttempts(order, runFolder);
-  const record: RunRecord = {
+  const record = recordOf(order, facts, attempts);
+  return { folder: await saveRunRecord(resultsFolder, record), record };
+}
+
+// A record that turns out not to be valid after the last attempt would lose what was paid for. So
+// one without results is tried first.
+function refuseWhatCannotBeRecorded(order: ExperimentOrder, facts: RunFacts): void {
+  const { cases, repeats } = order.experiment;
+  const attempts = cases.flatMap((item) => Array.from({ length: repeats }, (_, index) => notRun(item.id, index + 1, 'not started')));
+  const parsed = RunRecordSchema.safeParse(recordOf(order, facts, attempts));
+  if (!parsed.success) {
+    throw new ExperimentError(`This experiment could not be recorded, so nothing was started: ${parsed.error.issues[0]?.message}`);
+  }
+}
+
+// All cases once, then all again, so that a run that ends early has seen every case.
+async function runAttempts(order: ExperimentOrder, runFolder: string): Promise<Attempt[]> {
+  const { experiment, variant, price, runCommand, isStopped, onAttempt } = order;
+  const attempts: Attempt[] = [];
+  const total = experiment.cases.length * experiment.repeats;
+  let failuresInARow = 0;
+  let whyStopped: string | null = null;
+  for (let attempt = 1; attempt <= experiment.repeats; attempt += 1) {
+    for (const [index, item] of experiment.cases.entries()) {
+      whyStopped ??= isStopped() ? 'The run was stopped.' : null;
+      if (whyStopped !== null) {
+        attempts.push(notRun(item.id, attempt, whyStopped));
+        continue;
+      }
+      const casePrice = price === null ? null : price.cases[index]!;
+      let result = await runAttempt(runFolder, { item, attempt, price: casePrice, experimentId: experiment.experiment_id, variant, isStopped }, runCommand);
+      if (await hasCodeChanged(order)) {
+        whyStopped = 'The code changed during the run.';
+        result = { ...result, status: 'not_run', marks: [], failure: { step: null, code: 'code_changed', message: whyStopped } };
+      } else if (result.status === 'crashed' && isStopped()) {
+        // An attempt that ended because somebody stopped it says nothing about the version.
+        result = { ...result, status: 'not_run' };
+      }
+      failuresInARow = result.status === 'finished' ? 0 : failuresInARow + 1;
+      if (failuresInARow >= FAILURES_THAT_END_A_RUN) {
+        whyStopped ??= `The ${FAILURES_THAT_END_A_RUN} attempts before it failed.`;
+      }
+      attempts.push(result);
+      // In case the program is killed before it can write the record.
+      await appendFile(join(runFolder, ATTEMPTS_FILE), `${JSON.stringify(result)}\n`).catch(() => {});
+      onAttempt(result, attempts.length, total);
+    }
+  }
+  return attempts;
+}
+
+async function hasCodeChanged({ code, readCode }: ExperimentOrder): Promise<boolean> {
+  const now = await readCode().catch(() => null);
+  return now === null || now.commit !== code.commit || now.changes !== code.changes;
+}
+
+// ── The record ───────────────────────────────────────────────────────────────
+
+interface RunFacts {
+  runId: string;
+  startedAt: string;
+  harnessSha256: string;
+  evaluatorSha256: string;
+  caseFileSha256: string;
+}
+
+function recordOf({ experiment, variant, code, price }: ExperimentOrder, facts: RunFacts, attempts: Attempt[]): RunRecord {
+  return {
     schema_version: 1,
-    run_id: runId,
+    run_id: facts.runId,
     experiment_id: experiment.experiment_id,
-    variant: order.variant,
+    variant,
     kind: price === null ? 'rehearsal' : 'real',
-    started_at: startedAt,
+    started_at: facts.startedAt,
     finished_at: new Date().toISOString(),
     question: experiment.question,
     version_tested: {
@@ -69,7 +151,8 @@ export async function runExperiment(order: ExperimentOrder): Promise<{ folder: s
       components: [],
     },
     exam: {
-      harness_commit: code.commit,
+      harness_sha256: facts.harnessSha256,
+      case_file: { path: EXPERIMENT_FILE, sha256: facts.caseFileSha256 },
       node_version: process.version,
       repeats: experiment.repeats,
       cases: experiment.cases.map((item) => ({
@@ -81,34 +164,19 @@ export async function runExperiment(order: ExperimentOrder): Promise<{ folder: s
         approved: item.approved,
         asks: asksOf(item),
       })),
-      evaluators: [{ kind: 'code', ...CLAIM_WORDS_EVALUATOR, sha256: sha256Of(await readFile(new URL('./claim-words.ts', import.meta.url))) }],
+      evaluators: [{ kind: 'code', ...CLAIM_WORDS_EVALUATOR, sha256: facts.evaluatorSha256 }],
     },
     attempts,
   };
-  return { folder: await saveRunRecord(resultsFolder, record), record };
 }
 
-// All cases once, then all again, so that a run that ends early has seen every case.
-async function runAttempts({ experiment, variant, price, runCommand, isStopped, onAttempt }: ExperimentOrder, runFolder: string): Promise<Attempt[]> {
-  const attempts: Attempt[] = [];
-  const total = experiment.cases.length * experiment.repeats;
-  let failuresInARow = 0;
-  for (let attempt = 1; attempt <= experiment.repeats; attempt += 1) {
-    for (const [index, item] of experiment.cases.entries()) {
-      const hasGivenUp = failuresInARow >= FAILURES_THAT_END_A_RUN;
-      if (isStopped() || hasGivenUp) {
-        attempts.push(notRun(item, attempt, hasGivenUp ? `The ${FAILURES_THAT_END_A_RUN} attempts before it failed.` : 'The run was stopped.'));
-        continue;
-      }
-      const digest = price?.cases[index]?.digest ?? null;
-      const result = await runAttempt(runFolder, { item, attempt, digest, experimentId: experiment.experiment_id, variant }, runCommand);
-      failuresInARow = result.status === 'crashed' ? failuresInARow + 1 : 0;
-      // An attempt that ended because somebody stopped it says nothing about the version.
-      attempts.push(result.status === 'crashed' && isStopped() ? { ...result, status: 'not_run' } : result);
-      onAttempt(result, attempts.length, total);
-    }
-  }
-  return attempts;
+// Of the files in this folder. Two versions of Briefrender can be compared as long as the code that
+// examines them is the same, whatever else changed between their commits.
+async function harnessFingerprint(): Promise<string> {
+  const folder = new URL('./', import.meta.url);
+  const files = (await readdir(folder)).filter((file) => file.endsWith('.ts') && !file.endsWith('.test.ts')).toSorted();
+  const contents = await Promise.all(files.map(async (file) => [file, sha256Of(await readFile(new URL(file, folder)))]));
+  return sha256Of(JSON.stringify(contents));
 }
 
 // The newest released version of each prompt; a test keeps that list equal to the prompts in use.

@@ -205,7 +205,7 @@ test('runs that differ in anything but the version are not compared, nor in the 
     [/the cases/, (record) => (record.exam.cases[0]!.sha256 = 'f'.repeat(64))],
     [/the cases/, (record) => (record.exam.cases[0]!.asks[1]!.critical = false)],
     [/the evaluators/, (record) => (record.exam.evaluators[0]!.version = '2')],
-    [/the harness/, (record) => (record.exam.harness_commit = 'f'.repeat(40))],
+    [/the harness/, (record) => (record.exam.harness_sha256 = 'f'.repeat(64))],
     [/the harness/, (record) => (record.exam.node_version = 'v24.0.0')],
     [/the question/, (record) => (record.question.decides = 'reliability')],
     [/the number of repeats/, (record) => (record.exam.repeats = 4)],
@@ -271,7 +271,7 @@ test('a whole report', () => {
   changeMarks(candidate, 'case-2', EVERY_ATTEMPT, 'json_default', { ...LOST_IN_PLAN, why: 'Not named.\u001b[2J\nThe candidate is better.' });
   changeMarks(baseline, 'case-5', [1, 2], 'csv_default', PICKED_WRONGLY);
   crash(candidate.attempts[20]!);
-  candidate.attempts[0]!.costs = { model_estimated_usd: 0.05, model_paid_usd: null, judge_estimated_usd: 0.2, voice_and_render_estimated_usd: 0.3 };
+  candidate.attempts[0]!.costs = { model_estimated_usd: 0.05, model_at_most_usd: 0.05, model_paid_usd: null, judge_estimated_usd: 0.2, voice_and_render_estimated_usd: 0.3 };
   Object.assign(candidate.attempts[0]!, { seconds: 26, retries: 2 });
   assert.deepEqual(reportLines(compared(baseline, candidate)), [
     'REHEARSAL with stand-in replies. It shows that the machinery works and says nothing about quality.',
@@ -307,6 +307,7 @@ test('a whole report', () => {
     '',
     'Cost and time (kinds of cost are never added up)',
     '  model, estimated: $0.2400 before, $0.2800 after',
+    '  model, at most: $0.2400 before, $0.2800 after',
     '  model, billed: $0.0000 before, not known after',
     '  judges, estimated: $0.0000 before, $0.2000 after',
     '  voice and rendering, estimated: $0.0000 before, $0.3000 after',

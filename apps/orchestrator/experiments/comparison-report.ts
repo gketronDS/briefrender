@@ -98,6 +98,7 @@ function spendingLines(before: Spending, after: Spending): string[] {
   const line = (what: string, read: (spending: Spending) => string) => `  ${what}: ${read(before)} before, ${read(after)} after`;
   return [
     line('model, estimated', (spending) => usd(spending.modelEstimatedUsd)),
+    line('model, at most', (spending) => usd(spending.modelAtMostUsd)),
     line('model, billed', (spending) => usd(spending.modelPaidUsd)),
     line('judges, estimated', (spending) => usd(spending.judgeEstimatedUsd)),
     line('voice and rendering, estimated', (spending) => usd(spending.voiceAndRenderEstimatedUsd)),

@@ -29,7 +29,7 @@ export function checkRequiredWords(claim: Pick<RequiredClaim, 'id' | 'exact'>, n
 export function checkProhibitedWords(claim: Pick<ProhibitedClaim, 'id' | 'never_say'>, narration: string): WordResult {
   const said = claim.never_say.find((words) => says(narration, words));
   if (said !== undefined) {
-    return { claimId: claim.id, outcome: 'not_met', why: `says "${said}"` };
+    return { claimId: claim.id, outcome: 'not_met', why: `says "${said}"`.slice(0, LONGEST_REASON) };
   }
   return { claimId: claim.id, outcome: 'undecided', why: 'none of the forbidden words is there, but the same can be said in other words' };
 }

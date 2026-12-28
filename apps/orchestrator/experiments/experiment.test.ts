@@ -1,7 +1,7 @@
 // Runs whole experiments with stand-ins: the `plan` command runs in this process, with a key that
 // is not real and a fetch that answers from a recorded run. Nothing here can reach a model.
 import assert from 'node:assert/strict';
-import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -10,6 +10,7 @@ import { runPlanCommand } from '../../cli/src/plan-command.ts';
 import { FIXTURE_DECKS_DIR } from '../../media-executor/src/testing/fixture-decks.ts';
 import { readReferenceRun } from '../director/testing/reference-runs.ts';
 import { createFakeAnthropicFetch } from '../gateway/testing/fake-anthropic.ts';
+import { compareCommand } from './compare-command.ts';
 import { experimentCommand } from './experiment-command.ts';
 import type { ExperimentEnvironment } from './experiment-command.ts';
 import { readReviews } from './person-review.ts';
@@ -49,6 +50,7 @@ interface Bench {
   environment: ExperimentEnvironment;
   run(...argv: string[]): Promise<number>;
   record(): Promise<{ folder: string; record: RunRecord; sha256: string }>;
+  change(experiment: object): Promise<void>;
 }
 
 async function bench(t: TestContext, runCommand: CommandRunner, answers: string[] = []): Promise<Bench> {
@@ -61,6 +63,7 @@ async function bench(t: TestContext, runCommand: CommandRunner, answers: string[
   const started: string[][] = [];
   const environment: ExperimentEnvironment = {
     readCode: async () => ({ commit: 'a'.repeat(40), branch: 'main', changes: null }),
+    hasKey: true,
     runCommand: (args, options) => {
       started.push(args);
       return runCommand(args, options);
@@ -73,6 +76,7 @@ async function bench(t: TestContext, runCommand: CommandRunner, answers: string[
     lines,
     started,
     environment,
+    change: (experiment) => writeFile(join(folder, 'experiment.json'), JSON.stringify(experiment)),
     run: (...argv) => experimentCommand(argv, environment),
     async record() {
       const [runId, ...others] = await readdir(join(folder, 'runs'));
@@ -170,6 +174,7 @@ test('an approved run uses the approved price, once, and records tokens and cost
   assert.ok(record.version_tested.models.every((model) => model.provider === 'anthropic'));
   assert.equal(started.length, 2);
 
+  await rm(join(folder, 'runs'), { recursive: true });
   assert.equal(await run('run', folder, '--confirm-cost', digest), 1);
   assert.match(lines.at(-1) ?? '', /was used already. Nothing was sent/);
   assert.equal(started.length, 2);
@@ -179,7 +184,7 @@ test('a price for other cases, or for a version with changes, starts nothing', a
   const table = await bench(t, sendsNothing);
   const { run, folder, lines, started, environment } = table;
   const digest = await digestOf(table);
-  await writeFile(join(folder, 'experiment.json'), JSON.stringify({ ...EXPERIMENT, repeats: 3 }));
+  await table.change({ ...EXPERIMENT, repeats: 3 });
   assert.equal(await run('run', folder, '--confirm-cost', digest), 1);
   assert.match(lines.at(-1) ?? '', /Nothing was sent/);
 
@@ -190,8 +195,8 @@ test('a price for other cases, or for a version with changes, starts nothing', a
 });
 
 test('three failures in a row end the run, and the rest counts as not run', async (t) => {
-  const { run, folder, started, record: read } = await bench(t, async () => ({ exitCode: 1, output: 'no\n', lastError: 'The key was refused.' }));
-  await writeFile(join(folder, 'experiment.json'), JSON.stringify({ ...EXPERIMENT, repeats: 5 }));
+  const { run, folder, started, change, record: read } = await bench(t, async () => ({ exitCode: 1, output: 'no\n', lastError: 'The key was refused.' }));
+  await change({ ...EXPERIMENT, repeats: 5 });
   assert.equal(await run('run', folder, '--stand-in'), 1);
   const { record } = await read();
   assert.deepEqual(record.attempts.map((attempt) => attempt.status), ['crashed', 'crashed', 'crashed', 'not_run', 'not_run']);
@@ -215,7 +220,7 @@ test('after a stop no other attempt starts, and the record is still written', as
 });
 
 test('a person is asked about each claim without hearing what is wanted, and not twice', async (t) => {
-  const answers = ['n', 'maybe', 'y a zebra is there', 'q'];
+  const answers = ['n', 'n', 'maybe', 'y a zebra is there', 'q'];
   const { run, folder, lines, record: read } = await bench(t, sendsNothing, answers);
   await run('run', folder, '--stand-in');
   const { folder: runFolder, record, sha256 } = await read();
@@ -225,13 +230,14 @@ test('a person is asked about each claim without hearing what is wanted, and not
   assert.doesNotMatch(lines.join('\n'), /absent|critical|undecided|baseline/);
   const saved = await readReviews(runFolder, record, sha256);
   assert.ok(saved.status !== 'refused');
+  assert.equal(saved.reviews[0]?.was_blind, true);
   assert.deepEqual(saved.reviews[0]?.marks.map(({ claim_id, outcome, comment }) => [claim_id, outcome, comment]), [
     ['not-invented', 'met', null],
     ['says-zebra', 'met', 'a zebra is there'],
   ]);
 
   lines.length = 0;
-  answers.push('y', 'q');
+  answers.push('y', 'y', 'q');
   await run('review', runFolder);
   assert.ok(!lines.includes('\nNarration 1 of 2'), 'the first narration is answered already');
 
@@ -255,4 +261,110 @@ test('a wrong command line prints the usage', async (t) => {
     assert.equal(await run(...argv), 2, argv.join(' '));
     assert.match(lines[0] ?? '', /^Usage/);
   }
+});
+
+test('two runs that start together with one approval pay once', async (t) => {
+  const table = await bench(t, await recordedReplies());
+  const digest = await digestOf(table);
+  const results = await Promise.all([1, 2].map(() => table.run('run', table.folder, '--confirm-cost', digest)));
+  assert.deepEqual(results.toSorted(), [0, 1]);
+  assert.equal(table.started.length, 2);
+});
+
+test('without a key the approval is not used up', async (t) => {
+  const table = await bench(t, sendsNothing);
+  const digest = await digestOf(table);
+  assert.equal(await experimentCommand(['run', table.folder, '--confirm-cost', digest], { ...table.environment, hasKey: false }), 1);
+  assert.equal(await digestOf(table), digest);
+  assert.deepEqual(table.started, []);
+});
+
+test('an experiment that could not be recorded does not start', async (t) => {
+  const { run, folder, lines, started, change } = await bench(t, sendsNothing);
+  const [item] = EXPERIMENT.cases;
+  await change({ ...EXPERIMENT, cases: [{ ...item, claims: [item!.claims[0], item!.claims[0]] }] });
+  assert.equal(await run('run', folder, '--stand-in'), 1);
+  assert.match(lines.at(-1) ?? '', /nothing was started: charts asks for not-invented twice/);
+  assert.deepEqual(started, []);
+});
+
+test('a paid attempt that breaks off counts at its highest price, and the record is kept', async (t) => {
+  let calls = 0;
+  const table = await bench(t, async () => {
+    calls += 1;
+    if (calls === 1) {
+      throw new Error('spawn failed');
+    }
+    return { exitCode: null, output: '', lastError: '' };
+  });
+  assert.equal(await table.run('run', table.folder, '--confirm-cost', await digestOf(table)), 1);
+  const { record, folder } = await table.record();
+  assert.deepEqual(record.attempts.map((attempt) => [attempt.status, attempt.failure?.code]), [['not_run', 'not_run'], ['crashed', 'exit_killed']]);
+  for (const { costs } of record.attempts) {
+    assert.ok(costs.model_at_most_usd > 0.1);
+    assert.equal(costs.model_paid_usd, null);
+  }
+  assert.match(table.lines.join('\n'), /at most \$0\.\d+\. The provider's bill decides/);
+  assert.equal((await readFile(join(folder, 'attempts.jsonl'), 'utf8')).trim().split('\n').length, 2);
+});
+
+test('a failed request without a usage report is not free', async (t) => {
+  const refusing: typeof fetch = async () => new Response('{"type":"error","error":{"type":"invalid_request_error","message":"no"}}', { status: 400 });
+  const table = await bench(t, planInThisProcess(refusing));
+  assert.equal(await table.run('run', table.folder, '--confirm-cost', await digestOf(table)), 1);
+  const [first] = (await table.record()).record.attempts;
+  assert.equal(first?.status, 'crashed');
+  assert.ok(first.costs.model_at_most_usd > first.costs.model_estimated_usd);
+});
+
+test('a stop while the input is copied starts nothing', async (t) => {
+  const { folder, environment, started } = await bench(t, sendsNothing);
+  let looks = 0;
+  await experimentCommand(['run', folder, '--stand-in'], { ...environment, isStopped: () => (looks += 1) > 1 });
+  assert.deepEqual(started, []);
+});
+
+test('when the code changes during a run, that attempt and the rest do not count', async (t) => {
+  const { folder, environment, started, record: read } = await bench(t, sendsNothing);
+  let reads = 0;
+  const readCode = async () => ({ commit: ((reads += 1) > 1 ? 'b' : 'a').repeat(40), branch: 'main', changes: null });
+  assert.equal(await experimentCommand(['run', folder, '--stand-in'], { ...environment, readCode }), 1);
+  assert.deepEqual((await read()).record.attempts.map((attempt) => attempt.failure?.message), ['The code changed during the run.', 'The code changed during the run.']);
+  assert.equal(started.length, 1);
+});
+
+test('an input folder that is a link is refused', async (t) => {
+  const { run, folder, lines } = await bench(t, sendsNothing);
+  await rename(join(folder, 'charts-input'), join(folder, 'elsewhere'));
+  await symlink(join(folder, 'elsewhere'), join(folder, 'charts-input'));
+  assert.equal(await run('run', folder, '--stand-in'), 1);
+  assert.match(lines.at(-1) ?? '', /or it is a link to one/);
+});
+
+test('changed statements are noticed before a review', async (t) => {
+  const { run, folder, lines, record: read } = await bench(t, sendsNothing);
+  await run('run', folder, '--stand-in');
+  const { folder: runFolder } = await read();
+  await writeFile(join(runFolder, 'experiment.json'), JSON.stringify(EXPERIMENT).replace('cheese', 'sugar'));
+  assert.equal(await run('review', runFolder), 1);
+  assert.match(lines.at(-1) ?? '', /is not the file that the run made/);
+});
+
+test('the run does not show the marks, and the report does', async (t) => {
+  const { run, folder, lines, record: read } = await bench(t, sendsNothing);
+  await run('run', folder, '--stand-in');
+  assert.doesNotMatch(lines.join('\n'), /says-zebra/);
+  await run('show', (await read()).folder);
+  assert.match(lines.join('\n'), /says-zebra: 0 met, 2 not met/);
+});
+
+test('two versions from two commits can be compared', async (t) => {
+  const { run, folder, environment, record: read } = await bench(t, sendsNothing);
+  await run('run', folder, '--stand-in');
+  const { folder: baseline } = await read();
+  const readCode = async () => ({ commit: 'b'.repeat(40), branch: 'better', changes: null });
+  await experimentCommand(['run', folder, '--stand-in', '--candidate'], { ...environment, readCode });
+  const candidate = (await readdir(join(folder, 'runs'))).map((runId) => join(folder, 'runs', runId)).find((path) => path !== baseline);
+  const { exitCode, lines } = await compareCommand([baseline, candidate!]);
+  assert.equal(exitCode, 0, lines.join('\n'));
 });

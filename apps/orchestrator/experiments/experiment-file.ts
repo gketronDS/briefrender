@@ -1,7 +1,7 @@
 // The file that describes an experiment, experiment.json: the question, the cases, and what each
 // case expects. The inputs are folders beside it. Best kept outside the repository, because a
 // source can be private.
-import { readFile, readdir } from 'node:fs/promises';
+import { lstat, readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { printableSentence } from '../../../packages/contracts/src/printable-text.ts';
@@ -64,7 +64,8 @@ export async function readExperimentFile(folder: string): Promise<z.infer<typeof
     const issue = parsed.error.issues[0];
     throw new ExperimentError(printableSentence(`${EXPERIMENT_FILE} is not valid at "${issue?.path.join('.')}": ${issue?.message}`));
   }
-  const ids = parsed.data.cases.map((item) => item.id);
+  // Each case gets folders of its own, and most Macs take "A" and "a" for one folder.
+  const ids = parsed.data.cases.map((item) => item.id.toLowerCase());
   if (new Set(ids).size < ids.length) {
     throw new ExperimentError('Two cases have the same id.');
   }
@@ -100,6 +101,11 @@ const INPUT_NAMES = ['deck.json', 'source.json', 'assets'];
 
 // Covers what the case expects and every byte of its input.
 async function fingerprintOf(item: z.infer<typeof CaseSchema>, inputFolder: string): Promise<string> {
+  // A copy of a link would lead every attempt to the one original folder.
+  const isRealFolder = await lstat(inputFolder).then((found) => found.isDirectory(), () => false);
+  if (!isRealFolder) {
+    throw new ExperimentError(printableSentence(`${inputFolder} is not a folder, or it is a link to one.`));
+  }
   const entries = await readdir(inputFolder, { withFileTypes: true, recursive: true }).catch(() => {
     throw new ExperimentError(printableSentence(`The input folder ${inputFolder} cannot be read.`));
   });

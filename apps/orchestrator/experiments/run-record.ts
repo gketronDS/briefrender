@@ -52,6 +52,9 @@ const MarkSchema = z.strictObject({
 const CostsSchema = z.strictObject({
   // From tokens and list prices, for the version being tested.
   model_estimated_usd: amount,
+  // What was counted against the approved maximum: also requests that failed without saying what
+  // they used, at their highest possible price. The bill cannot be higher.
+  model_at_most_usd: amount,
   // What the provider billed. Null when it is not known; 0 when nothing was sent.
   model_paid_usd: amount.nullable(),
   judge_estimated_usd: amount,
@@ -132,7 +135,10 @@ export const RunRecordSchema = z
       components: z.array(z.strictObject({ name, version: name })).max(50),
     }),
     exam: z.strictObject({
-      harness_commit: COMMIT,
+      // Of the code that runs and marks the exam, not of the version that is tested.
+      harness_sha256: SHA256,
+      // The file with the words of the claims, when it is kept in the run's folder.
+      case_file: z.strictObject({ path: pathInside, sha256: SHA256 }).nullable(),
       node_version: name,
       repeats: z.int().min(1).max(100),
       // Cases of one family come from the same material and count as one.
