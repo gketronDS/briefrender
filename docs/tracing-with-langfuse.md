@@ -149,7 +149,11 @@ To see an experiment in Langfuse, open the session with its id, or filter the tr
 - its `kind` does not fit the run;
 - `trace-session.json` is there but is damaged or holds another id than `experiment_id`.
 
-After a recorded run with this file, `trace-written.json` holds the id of its trace, as `{"trace_id": "…"}`, also when the run failed or a paid run was interrupted. **It names the trace that the run started. It does not prove that the server received it**: the last records are sent after the file is written. An earlier `trace-written.json` is removed when the run starts, so if there is none afterwards, no trace is known. If the file cannot be written, one line says so and the run is not affected.
+They also stop before anything is sent when tracking is set up but the recording of a `real` attempt cannot be started, for example after a broken installation. (`plan` then stops for every other run too; `story` goes on without a trace and says so.) With tracking off or not set up, a `real` attempt runs, costs money and is not recorded.
+
+After a recorded run with this file, `trace-written.json` holds the id of its trace, as `{"trace_id": "…"}`, also when the run failed or a paid run was interrupted. **It names the trace that the run started. It does not prove that the server received it**: the last records are sent after the file is written. An earlier `trace-written.json` is removed once the run has accepted `experiment-attempt.json`. A run that was refused before it started may leave the earlier one in place, so trust the file only after a run that was not refused, or use a new folder for each attempt. If there is none after such a run, no trace is known. If the file cannot be written, one line says so and the run is not affected.
+
+Run one command at a time in a folder. A `plan` and a `story` that run together write the same `trace-written.json`, and it names only one of the two traces.
 
 A copy of the folder has the same labels. Delete `experiment-attempt.json`, `trace-session.json` and `trace-written.json` from it before you use it for something else.
 
