@@ -52,7 +52,7 @@ export function findChangeProblem(request: IncomingMessage, host: string, token:
     return { status: 403, message: 'This request did not come from the editor page, so nothing was done.' };
   }
   if (!isSameToken(request.headers[TOKEN_HEADER], token)) {
-    return { status: 403, message: 'This page belongs to an earlier run of the editor. Copy any text you typed, then reload the page.' };
+    return { status: 403, message: 'This page belongs to an earlier run of this program. Copy any text you typed, then reload the page.' };
   }
   if (allowedTypes.includes(mediaTypeOf(request))) {
     return null;

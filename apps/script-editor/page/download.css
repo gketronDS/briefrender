@@ -1,0 +1,6 @@
+/* "Download your video" in the inspector. */
+#download, #download > div { display: grid; gap: 12px; justify-items: start; grid-template-columns: minmax(0, 1fr); }
+#download > div > ul:empty { display: none; }
+#download-file { width: 100%; padding: 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); }
+#download-link { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+#download-captions { display: inline-flex; align-items: center; min-height: 44px; }
