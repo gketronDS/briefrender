@@ -37,7 +37,7 @@ Our computer opens the link, not the user's browser. So a link could try to reac
 - At most 50 MB, counted after unpacking, and at most 60 seconds for everything.
 - No cookies, keys or tokens are sent, also not to GitHub.
 
-What comes back is read as text. No script in it runs, and nothing it names is fetched. Text that a page or a Word file hides is left out, because a person who opens it would not see it.
+What comes back is read as text. No script in it runs, and nothing it names is fetched. Text that a page or a Word file hides is left out, because a person who opens it would not see it. So are the footer of a page and words meant only for screen readers. The page is asked for as a browser would, because some sites answer other programs with a text written for AI agents.
 
 ## Limits
 

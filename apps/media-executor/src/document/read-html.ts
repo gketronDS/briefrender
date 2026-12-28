@@ -24,6 +24,9 @@ const INLINE: ReadonlySet<string> = new Set([
 ]);
 const PICTURES: ReadonlySet<string> = new Set(['img', 'svg', 'canvas', 'video', 'object']);
 const HEADING = /^h([1-6])$/;
+// Words for screen readers only, such as the description of a video. The names are those of the
+// common style kits; no style is applied here, so other names stay unknown.
+const HIDING_CLASS = /(?:^|\s)(?:sr-only|visually-hidden|visuallyhidden|screen-reader-text)(?:\s|$)/;
 const HIDING_STYLE = /(?:display\s{0,5}:\s{0,5}none|visibility\s{0,5}:\s{0,5}hidden)/i;
 // The sign that many sites put after a heading, with a link to it.
 const HEADING_LINK = /^[\s#¶§🔗\u200b]*$/u;
@@ -154,8 +157,12 @@ class PageReader {
     // Some sites make a name in their sample code a button that explains it, and the heading of
     // a part that folds out is a button too.
     const isPartOfText = tag === 'button' && (this.#codeDepth > 0 || this.#heading !== null);
-    const isPageFooter = tag === 'footer' && this.#mainDepth === 0;
-    return (ALWAYS_LEFT_OUT.has(tag) && !isPartOfText) || isPageFooter || isHidden(attributes);
+    // Some sites put the footer of the whole page into its main part, so a footer never counts,
+    // except the one of a quotation, which says whose words they are.
+    const isPageFooter = tag === 'footer' && (this.#openTags.get('blockquote') ?? 0) === 0;
+    return (ALWAYS_LEFT_OUT.has(tag) && !isPartOfText) || isPageFooter || isHidden(attributes)
+      // A heading that only screen readers get still says what the part under it is about.
+      || (!HEADING.test(tag) && HIDING_CLASS.test(attributes.get('class') ?? ''));
   }
 
   #openInline(tag: string): void {
