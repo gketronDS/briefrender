@@ -7,6 +7,8 @@ import type { VerifiedEvent, WebhookDelivery, WebhookSource } from './webhook-ty
 
 // Far more than Resend or Stripe send.
 const MAX_BODY_BYTES = 1_000_000;
+// As in the table webhook_receipts.
+const LONGEST_EVENT_ID = 255;
 
 export interface AnswerWebhookOptions {
   database: Database;
@@ -31,7 +33,7 @@ export async function answerWebhook(options: AnswerWebhookOptions, request: Inco
   }
   const event = verifySafely(source, { body, headers: request.headers, now: now() });
   if (event === null) {
-    log(`A ${source.provider} webhook was refused: its signature is wrong or too old.`);
+    log(`A ${source.provider} webhook was refused: its signature is wrong or too old, or its form is.`);
     return answer(response, 400);
   }
   try {
@@ -45,12 +47,19 @@ export async function answerWebhook(options: AnswerWebhookOptions, request: Inco
 }
 
 // Anybody can send anything here. What breaks the check is not genuine, and must not end the program.
+// An event that the table could never hold is refused too, or the provider would send it for days.
 function verifySafely(source: WebhookSource, delivery: WebhookDelivery): VerifiedEvent | null {
   try {
-    return source.verify(delivery);
+    const event = source.verify(delivery);
+    return event !== null && canBeStored(event, delivery.body) ? event : null;
   } catch {
     return null;
   }
+}
+
+function canBeStored({ eventId, eventType }: VerifiedEvent, body: Buffer): boolean {
+  const hasRoom = eventId.length >= 1 && eventId.length <= LONGEST_EVENT_ID;
+  return hasRoom && !eventId.includes('\0') && !eventType.includes('\0') && !body.includes(0);
 }
 
 function answer(response: ServerResponse, status: number): void {

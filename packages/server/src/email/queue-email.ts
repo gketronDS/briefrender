@@ -15,7 +15,8 @@ export interface EmailRequest {
   workspaceId: string;
   to: string;
   content: EmailContent;
-  // What the mail is about, such as 'video-ready:<job id>'. The same thing is told once.
+  // What the mail is about, such as 'video-ready:<job id>'. The same thing is told once; it is
+  // remembered for 30 days after the mail was sent.
   dedupeKey: string;
   // For a mail that is of no use later, such as an invitation that runs out.
   uselessAfter?: Date;
@@ -57,7 +58,8 @@ export async function readEmailStatus(sql: SqlRunner, workspaceId: string, dedup
   return email ?? null;
 }
 
-// For erasing a person. Copies in webhook_receipts empty themselves within 30 days.
+// For erasing a person. Reports in webhook_receipts still name the address until 30 days after they
+// were handled.
 export async function forgetEmailsTo(sql: SqlRunner, address: string): Promise<void> {
   await sql.query(
     `UPDATE emails SET to_address = NULL, subject = NULL, text_body = NULL, html_body = NULL,
@@ -69,8 +71,9 @@ export async function forgetEmailsTo(sql: SqlRunner, address: string): Promise<v
 }
 
 export async function forgetOldEmails(database: Database): Promise<void> {
-  await database.write((sql) => sql.query(
-    "DELETE FROM emails WHERE settled_at < clock_timestamp() - $1 * interval '1 day'",
-    [DAYS_TO_KEEP],
-  ));
+  await database.write(async (sql) => {
+    await sql.query("DELETE FROM emails WHERE settled_at < clock_timestamp() - $1 * interval '1 day'", [DAYS_TO_KEEP]);
+    // An address that may be written to again needs no row, once no older news can come any more.
+    await sql.query("DELETE FROM blocked_addresses WHERE NOT is_blocked AND changed_at < clock_timestamp() - $1 * interval '1 day'", [DAYS_TO_KEEP]);
+  });
 }

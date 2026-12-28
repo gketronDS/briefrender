@@ -62,7 +62,7 @@ The webhook at Resend needs a public `https` address that ends in `/webhooks/res
 | `sent` | Resend took it. That does not mean that it arrived; `delivery` says that later. |
 | `refused` | Resend will never take this mail. |
 | `blocked` | The address does not exist, or its owner called an earlier mail spam. Nothing was sent. |
-| `gave_up` | It could not be sent for 23 hours, or no answer ever came. It may have arrived. |
+| `gave_up` | An answer was missing and 23 hours have passed, so it may have arrived; or it could not be sent for a week. |
 | `cancelled` | It was called off, or it had become useless, such as an invitation that ran out. |
 
 `delivery` is empty until a report comes, and then `delayed`, `delivered`, `failed`, `bounced` or `complained`. Reports come in any order. The one that stands further to the right in that list wins.
@@ -72,9 +72,10 @@ The webhook at Resend needs a public `https` address that ends in `/webhooks/res
 | What happens | What Briefrender does |
 | --- | --- |
 | The change that a mail is about is not saved | There is no mail either: both are written in one transaction. |
-| The same thing is told twice | One mail: `dedupeKey` says what it is about. |
-| Resend's answer is lost, or the program dies while it sends | The same mail is sent again under the same id, and Resend delivers it once. Resend remembers an id for 24 hours, so after 23 the mail is given up. |
-| Resend is down, too busy, or the key is wrong | It is tried again after 10 seconds, then less and less often, up to every 2 hours. |
+| The same thing is told twice | One mail: `dedupeKey` says what it is about. It is remembered for 30 days after the mail was sent. |
+| Resend's answer is lost, or the program dies while it sends | The same mail is sent again under the same id, and Resend delivers it once. Resend remembers an id for 24 hours, so 23 hours after the first attempt that may have worked the mail is given up. |
+| Resend is down | It is tried again after 10 seconds, then less and less often, up to every 2 hours. |
+| The key or the sender's address is wrong, or the day's limit is used up | The same. Resend clearly did not take the mail, so it waits up to a week and then goes out with the corrected settings. |
 | The database is away when a webhook comes | The answer is 503, and the service sends it again later. |
 | A webhook comes twice | One row in `webhook_receipts`, handled once. |
 | Somebody else sends a webhook | The signature is wrong. The answer is 400 and nothing is stored. |
@@ -110,7 +111,7 @@ Write a `WebhookSource` (`packages/server/src/webhooks/webhook-types.ts`) and ad
 - `verify` checks the signature on the bytes as they came. `verifyStandardWebhook` fits every service that follows [Standard Webhooks](https://www.standardwebhooks.com).
 - `handle` runs after the service has its answer. It may run more than once for one event, and two may run at the same moment. To make a change exactly once, call `markProcessed` in the transaction that makes it, and undo the change when that gives `false`.
 - Events come in any order. Where it matters, ask the service how things are now.
-- It has 45 seconds for a try. No transaction is open around it, so it may ask other services.
+- It has 45 seconds for a try; then its signal is aborted and the next event is handled. No transaction is open around it, so it may ask other services.
 
 ## Use another service than Resend
 
@@ -120,8 +121,8 @@ What is Resend's own is in `resend-sender.ts`, `resend-events.ts` and `resend-so
 
 - The words of a mail are deleted as soon as it is sent or given up, because an invitation holds a secret link. In the free stand-in they stay in the folder until you delete them.
 - The rest of a mail's row, with the address, is deleted after 30 days.
-- The content of a webhook is deleted 30 days after it was handled. Its id stays, so that a late repeat is known. One that waits for a person is kept until somebody has dealt with it.
-- Blocked addresses stay until they are removed at Resend or the person is erased.
+- The content of a webhook, which can hold an address, is deleted 30 days after it was handled. Its id stays, so that a late repeat is known. One that waits for a person is kept until somebody has dealt with it.
+- A blocked address stays until 30 days after it is removed from the list at Resend, or until the person is erased.
 - The log names mails by their id, never by address or content.
 
 ## Not built yet

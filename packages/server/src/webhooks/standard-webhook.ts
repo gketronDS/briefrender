@@ -6,6 +6,9 @@ import type { VerifyWebhook } from './webhook-types.ts';
 
 const SECRET_PREFIX = 'whsec_';
 const VERSION_PREFIX = 'v1,';
+// Providers use 24 bytes or more. A secret that was cut off while copying must not pass: a key of
+// zero bytes would accept anybody's signature.
+const SHORTEST_KEY_BYTES = 16;
 // An old message that somebody caught and sends again is refused. The clocks may differ a little.
 const TOLERANCE_SECONDS = 5 * 60;
 
@@ -42,11 +45,13 @@ export function signStandardWebhook(secret: string, id: string, at: Date, body: 
 
 function readKey(secret: string): Buffer {
   const encoded = secret.trim().replace(SECRET_PREFIX, '');
-  // Buffer.from skips what is not base64, and a key of zero bytes would accept anybody's signature.
-  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) {
-    throw new Error(`A webhook secret must be ${SECRET_PREFIX} and then base64.`);
+  // Checked here because Buffer.from skips over what is not base64.
+  const isBase64 = /^[A-Za-z0-9+/]+={0,2}$/.test(encoded);
+  const key = Buffer.from(encoded, 'base64');
+  if (!isBase64 || key.length < SHORTEST_KEY_BYTES) {
+    throw new Error(`A webhook secret must be ${SECRET_PREFIX} and then at least ${SHORTEST_KEY_BYTES} bytes as base64.`);
   }
-  return Buffer.from(encoded, 'base64');
+  return key;
 }
 
 function signatureOf(key: Buffer, id: string, timestamp: string, body: Buffer): string {

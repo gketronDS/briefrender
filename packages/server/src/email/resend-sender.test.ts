@@ -55,24 +55,24 @@ test('sends the mail with a key that makes a repeat harmless, and our id as a ta
 });
 
 test('what may pass by itself, or be put right in the settings, is tried again', async () => {
-  const cases: [number, string][] = [
-    [429, 'rate_limit_exceeded'], [429, 'daily_quota_exceeded'], [500, 'application_error'], [503, 'service_unavailable'],
-    [409, 'concurrent_idempotent_requests'], [401, 'missing_api_key'], [403, 'validation_error'],
+  const cases: [number, string, boolean][] = [
+    [500, 'application_error', true], [503, 'service_unavailable', true], [409, 'concurrent_idempotent_requests', true],
+    [429, 'rate_limit_exceeded', false], [429, 'daily_quota_exceeded', false], [401, 'missing_api_key', false], [403, 'validation_error', false],
   ];
-  for (const [status, name] of cases) {
+  for (const [status, name, mayBeTaken] of cases) {
     answerWith(status, { name, message: 'about ada@example.com' });
-    assert.deepEqual(await send(), { kind: 'try_again', reason: `Resend answered ${status} ${name}`, afterMs: null });
+    assert.deepEqual(await send(), { kind: 'try_again', reason: `Resend answered ${status} ${name}`, mayBeTaken, afterMs: null });
   }
 });
 
 test('a wrong key is a mistake in the settings, also when Resend calls it a bad request', async () => {
   answerWith(400, { name: 'validation_error', message: 'API key is invalid' });
-  assert.equal((await send()).kind, 'try_again');
+  assert.deepEqual(await send(), { kind: 'try_again', reason: 'Resend answered 400 validation_error', mayBeTaken: false, afterMs: null });
 });
 
 test('waits as long as Resend asks', async () => {
   answerWith(429, { name: 'rate_limit_exceeded' }, { 'retry-after': '7' });
-  assert.deepEqual(await send(), { kind: 'try_again', reason: 'Resend answered 429 rate_limit_exceeded', afterMs: 7_000 });
+  assert.deepEqual(await send(), { kind: 'try_again', reason: 'Resend answered 429 rate_limit_exceeded', mayBeTaken: false, afterMs: 7_000 });
 });
 
 test('a mail that will never be accepted is refused, without repeating its content', async () => {
@@ -86,12 +86,12 @@ test('an answer that is not understood is tried again: the key keeps it from arr
   reply = (_request, response) => response.writeHead(200).end('<html>');
   assert.equal((await send()).kind, 'try_again');
   answerWith(502, 'x');
-  assert.deepEqual(await send(), { kind: 'try_again', reason: 'Resend answered 502', afterMs: null });
+  assert.deepEqual(await send(), { kind: 'try_again', reason: 'Resend answered 502', mayBeTaken: true, afterMs: null });
 });
 
 test('no answer at all is tried again', async () => {
   reply = (request) => request.socket.destroy();
-  assert.deepEqual(await send(), { kind: 'try_again', reason: 'Resend did not answer', afterMs: null });
+  assert.deepEqual(await send(), { kind: 'try_again', reason: 'Resend did not answer', mayBeTaken: true, afterMs: null });
 });
 
 test('a redirect is not followed, so the key goes nowhere else', async () => {

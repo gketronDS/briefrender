@@ -28,7 +28,6 @@ const emailEventSchema = z.object({
   created_at: z.iso.datetime({ offset: true }),
   data: z.object({
     email_id: z.string(),
-    tags: z.record(z.string(), z.string()).optional(),
     bounce: z.object({ type: z.string() }).optional(),
   }),
 });
@@ -51,24 +50,40 @@ export function resendEventHandler(database: Database): WebhookHandler {
     if (!Object.hasOwn(DELIVERY_OF_EVENT, receipt.eventType)) {
       return { kind: 'ignored' };
     }
+    // The same Resend account may send mail for other products. Theirs do not have our tag.
+    const emailId = findOurId(body);
+    if (emailId === null) {
+      return { kind: 'ignored' };
+    }
     const event = emailEventSchema.safeParse(body);
-    return event.success ? noteReport(database, receipt.id, event.data) : UNKNOWN_FORM;
+    return event.success ? noteReport(database, receipt.id, emailId, event.data) : UNKNOWN_FORM;
   };
 }
 
-async function noteReport(database: Database, receiptId: string, event: EmailEvent): Promise<WebhookOutcome> {
-  // The same Resend account may send mail for other products. Theirs do not have our tag.
-  const emailId = z.uuid().safeParse(event.data.tags?.[EMAIL_ID_TAG]);
-  if (!emailId.success) {
-    return { kind: 'ignored' };
-  }
+// We send tags as a list, and the reports have them as { name: value }. Both are understood.
+const tagsSchema = z.object({
+  data: z.object({
+    tags: z.union([
+      z.array(z.object({ name: z.string(), value: z.string() })).transform((tags) => Object.fromEntries(tags.map(({ name, value }) => [name, value]))),
+      z.record(z.string(), z.string()),
+    ]),
+  }),
+});
+
+function findOurId(body: unknown): string | null {
+  const read = tagsSchema.safeParse(body);
+  const id = z.uuid().safeParse(read.data?.data.tags[EMAIL_ID_TAG]);
+  return id.data ?? null;
+}
+
+async function noteReport(database: Database, receiptId: string, emailId: string, event: EmailEvent): Promise<WebhookOutcome> {
   return database.write(async (sql) => {
-    const [email] = await sql.query<{ to: string | null }>('SELECT to_address AS "to" FROM emails WHERE id = $1 FOR UPDATE', [emailId.data]);
+    const [email] = await sql.query<{ to: string | null }>('SELECT to_address AS "to" FROM emails WHERE id = $1 FOR UPDATE', [emailId]);
     if (email === undefined) {
       return { kind: 'ignored' };
     }
     if (await markProcessed(sql, receiptId)) {
-      await updateEmail(sql, emailId.data, event);
+      await updateEmail(sql, emailId, event);
       const reason = blockReasonOf(event);
       if (reason !== null && email.to !== null) {
         await noteAddress(sql, email.to, reason, event.created_at);
@@ -78,12 +93,13 @@ async function noteReport(database: Database, receiptId: string, event: EmailEve
   });
 }
 
-// Any report proves that Resend took the mail, also when we never got its answer.
+// Any report proves that Resend took the mail, also when we never got its answer, or when a repeat
+// was refused or called off.
 async function updateEmail(sql: SqlRunner, emailId: string, event: EmailEvent): Promise<void> {
   await sql.query(
     `UPDATE emails SET state = 'sent', problem = NULL, subject = NULL, text_body = NULL, html_body = NULL,
        provider_message_id = $2, settled_at = coalesce(settled_at, clock_timestamp())
-     WHERE id = $1 AND state IN ('queued', 'gave_up')`,
+     WHERE id = $1 AND state <> 'sent'`,
     [emailId, event.data.email_id],
   );
   await sql.query(
@@ -108,10 +124,13 @@ function blockReasonOf(event: EmailEvent): BlockReason | null {
   }
 }
 
-// Somebody took the address off Resend's own list, so ours follows.
+// Somebody took the address off Resend's own list, so ours follows. The list is for everything that
+// uses the same Resend account, so an address that we never wrote to is not kept.
 async function allowAgain(database: Database, receiptId: string, removal: z.infer<typeof removalSchema>): Promise<WebhookOutcome> {
   return database.write(async (sql) => {
-    if (await markProcessed(sql, receiptId)) {
+    const known = await sql.query('SELECT 1 FROM emails WHERE lower(to_address) = lower($1) LIMIT 1', [removal.data.email]);
+    const blocked = await sql.query('SELECT 1 FROM blocked_addresses WHERE address = lower($1)', [removal.data.email]);
+    if ((await markProcessed(sql, receiptId)) && known.length + blocked.length > 0) {
       await noteAddress(sql, removal.data.email, 'removed', removal.created_at);
     }
     return { kind: 'processed' };

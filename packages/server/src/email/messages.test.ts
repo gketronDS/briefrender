@@ -45,3 +45,14 @@ test('only a web address becomes a link', () => {
     assert.throws(() => videoReadyEmail({ projectName: 'A', link }), /web address/);
   }
 });
+
+test('a name in an invitation cannot bring its own link, or turn the text around', () => {
+  const mail = invitationEmail({ workspaceName: 'www.evil.example', invitedBy: 'Act now at https://evil.example/pay \u202Eadl', role: 'member', link: LINK, expiresAt: new Date() });
+  for (const part of [mail.subject, mail.text, mail.html]) {
+    assert.doesNotMatch(part, /https:\/\/evil|evil\.example|www\.evil|\u202E/);
+  }
+});
+
+test('a project keeps the dots in its name', () => {
+  assert.equal(videoReadyEmail({ projectName: 'Release 2.1, report.pdf', link: LINK }).subject, 'Your video “Release 2.1, report.pdf” is ready');
+});

@@ -2,6 +2,7 @@
 // webhook, and its status changes. No real mail is sent.
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
+import { connect } from 'node:net';
 import type { AddressInfo } from 'node:net';
 import { after, before, test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -105,4 +106,21 @@ test('goes on after the database was away for a moment', async () => {
 
 test('an address that is none is not queued', async () => {
   assert.equal(await queueTestEmail(testDatabase.database, 'ada'), null);
+});
+
+test('strangers who connect and say nothing cannot keep the program from ending', async () => {
+  const { database } = testDatabase;
+  const other = await startMessages({
+    database, sender: resendSender({ apiKey: 'test-key-not-real' }), from: 'a@example.com', sources: [resendSource(database, 'test', [SECRET])],
+    host: '127.0.0.1', port: 0, log: () => {}, closeWithinMs: 50,
+  });
+  const port = Number(new URL(other.address).port);
+  const silent = connect(port, '127.0.0.1');
+  const halfway = connect(port, '127.0.0.1', () => halfway.write('POST /webhooks/resend HTTP/1.1\r\nhost: a\r\ncontent-length: 9\r\n\r\nabc'));
+  for (const socket of [silent, halfway]) socket.on('error', () => {});
+  await sleep(50);
+  const ended = await Promise.race([other.close().then(() => true), sleep(2_000, false)]);
+  silent.destroy();
+  halfway.destroy();
+  assert.equal(ended, true);
 });

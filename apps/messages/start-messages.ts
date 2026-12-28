@@ -18,6 +18,8 @@ const POLL_MS = 1_000;
 const CLEAN_UP_EVERY_MS = 60 * 60 * 1_000;
 // Anybody can connect here, so a sender that is slow on purpose is cut off.
 const REQUEST_LIMIT_MS = 10_000;
+const CHECK_LIMIT_EVERY_MS = 2_000;
+const CLOSE_WITHIN_MS = 5_000;
 
 export interface MessagesOptions {
   database: Database;
@@ -31,17 +33,20 @@ export interface MessagesOptions {
   // Never gets an address or anything from a mail.
   log(line: string): void;
   pollMs?: number;
+  closeWithinMs?: number;
 }
 
 export interface RunningMessages {
   address: string;
-  // Finishes what is under way.
+  // Answers the webhooks that are coming in. A mail or an event that is not finished by then waits
+  // for the next start.
   close(): Promise<void>;
 }
 
 export async function startMessages(options: MessagesOptions): Promise<RunningMessages> {
-  const { database, sender, from, sources, host, port, log, pollMs = POLL_MS } = options;
-  const server = createServer({ requestTimeout: REQUEST_LIMIT_MS, headersTimeout: REQUEST_LIMIT_MS }, (request, response) => {
+  const { database, sender, from, sources, host, port, log, pollMs = POLL_MS, closeWithinMs = CLOSE_WITHIN_MS } = options;
+  const limits = { requestTimeout: REQUEST_LIMIT_MS, headersTimeout: REQUEST_LIMIT_MS, connectionsCheckingInterval: CHECK_LIMIT_EVERY_MS };
+  const server = createServer(limits, (request, response) => {
     void answer(options, request, response);
   });
   await new Promise<void>((resolve, reject) => {
@@ -67,7 +72,11 @@ export async function startMessages(options: MessagesOptions): Promise<RunningMe
       stopping.abort();
       const closed = new Promise<void>((resolve) => server.close(() => resolve()));
       server.closeIdleConnections();
+      // Node no longer ends slow requests once the server is closing, so a stranger who says nothing
+      // could keep the program from ending.
+      const cutOff = setTimeout(() => server.closeAllConnections(), closeWithinMs);
       await Promise.all([closed, ...loops]);
+      clearTimeout(cutOff);
     },
   };
 }

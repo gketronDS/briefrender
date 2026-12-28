@@ -53,7 +53,7 @@ export interface WebhookTools {
 // - It may run more than once for one event, and twice at the same moment. To make a change exactly
 //   once, call markProcessed inside the transaction that makes it.
 // - Events come in any order. Where the order matters, ask the provider how things are now.
-// - An error it throws counts as `try_again`.
+// - An error it throws counts as `try_again`, and so does taking longer than 45 seconds.
 export type WebhookHandler = (receipt: StoredWebhook, tools: WebhookTools) => Promise<WebhookOutcome>;
 
 export interface WebhookSource extends WebhookOrigin {

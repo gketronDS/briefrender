@@ -19,9 +19,9 @@ export interface OutgoingEmail extends EmailContent {
 // A reason is stored and logged, so it never holds an address or anything from the mail.
 export type SendResult =
   | { kind: 'accepted'; providerMessageId: string }
-  // Not now, or it is not known whether the mail was taken. `afterMs` is how long the service asked
-  // us to wait, if it did.
-  | { kind: 'try_again'; reason: string; afterMs: number | null }
+  // Not now. `mayBeTaken` is false only when the service has clearly said no, such as to a wrong key;
+  // without an answer nobody knows. `afterMs` is how long it asked us to wait, if it did.
+  | { kind: 'try_again'; reason: string; mayBeTaken: boolean; afterMs: number | null }
   // This mail will never be taken.
   | { kind: 'refused'; reason: string };
 

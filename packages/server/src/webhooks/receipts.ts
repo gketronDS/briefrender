@@ -21,17 +21,18 @@ export async function storeReceipt(database: Database, origin: WebhookOrigin, ev
   ));
 }
 
-// Takes the event that waits longest, and keeps others from it for `leaseMs`.
-export async function claimReceipt(database: Database, origin: WebhookOrigin, leaseMs: number): Promise<StoredWebhook | null> {
+// Takes the event that waits longest, whoever sent it, and keeps others from it for `leaseMs`.
+export async function claimReceipt(database: Database, origins: readonly WebhookOrigin[], leaseMs: number): Promise<StoredWebhook | null> {
   const [receipt] = await database.write((sql) => sql.query<StoredWebhook>(
     `UPDATE webhook_receipts
      SET attempt = attempt + 1, next_attempt_at = clock_timestamp() + $4 * interval '1 millisecond'
      WHERE id = (
        SELECT id FROM webhook_receipts
-       WHERE provider = $1 AND environment = $2 AND instance = $3 AND state = 'received' AND next_attempt_at <= clock_timestamp()
+       WHERE (provider, environment, instance) IN (SELECT * FROM unnest($1::text[], $2::text[], $3::text[]))
+         AND state = 'received' AND next_attempt_at <= clock_timestamp()
        ORDER BY next_attempt_at LIMIT 1 FOR UPDATE SKIP LOCKED)
      RETURNING id, provider, environment, instance, event_id AS "eventId", event_type AS "eventType", body, attempt, received_at AS "receivedAt"`,
-    [origin.provider, origin.environment, origin.instance, leaseMs],
+    [origins.map((one) => one.provider), origins.map((one) => one.environment), origins.map((one) => one.instance), leaseMs],
   ));
   return receipt ?? null;
 }
@@ -45,6 +46,15 @@ export async function markProcessed(sql: SqlRunner, receiptId: string): Promise<
     [receiptId],
   );
   return settled.length === 1;
+}
+
+// The program is being shut down, so the event waits for the next one. This try does not count.
+export async function putBackReceipt(database: Database, receipt: StoredWebhook): Promise<void> {
+  await database.write((sql) => sql.query(
+    `UPDATE webhook_receipts SET attempt = attempt - 1, next_attempt_at = clock_timestamp()
+     WHERE id = $1 AND state = 'received' AND attempt = $2`,
+    [receipt.id, receipt.attempt],
+  ));
 }
 
 // Notes what the handler said. Changes nothing when the handler has already called markProcessed,

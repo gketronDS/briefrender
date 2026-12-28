@@ -35,7 +35,7 @@ export function resendSender({ apiKey, baseUrl = RESEND_URL }: ResendOptions): E
         answer = await readJson(response);
       } catch {
         // Perhaps the mail was taken all the same. The key makes it safe to ask again.
-        return { kind: 'try_again', reason: 'Resend did not answer', afterMs: null };
+        return { kind: 'try_again', reason: 'Resend did not answer', mayBeTaken: true, afterMs: null };
       }
       return readAnswer(response, answer);
     },
@@ -72,10 +72,12 @@ function readAnswer(response: Response, answer: unknown): SendResult {
   // Only the short name of the error. Its message can repeat the address.
   const name = textIn(answer, 'name');
   const reason = `Resend answered ${status}${/^[a-z_]{1,60}$/.test(name) ? ` ${name}` : ''}`;
-  if (willNeverBeTaken(status, name) && !isAboutTheKey(textIn(answer, 'message'))) {
+  const isAboutTheKey = saysWrongKey(textIn(answer, 'message'));
+  if (willNeverBeTaken(status, name) && !isAboutTheKey) {
     return { kind: 'refused', reason };
   }
-  return { kind: 'try_again', reason, afterMs: readRetryAfter(response) };
+  const saidNo = isAboutTheKey || [401, 403, 429].includes(status);
+  return { kind: 'try_again', reason, mayBeTaken: !saidNo, afterMs: readRetryAfter(response) };
 }
 
 // Everything else can change without a change to the mail: Resend is busy or down (429, 5xx), or the
@@ -85,7 +87,7 @@ function willNeverBeTaken(status: number, name: string): boolean {
 }
 
 // Resend's list of errors has a wrong key under 400 as well as under 401.
-function isAboutTheKey(message: string): boolean {
+function saysWrongKey(message: string): boolean {
   return /api key/i.test(message);
 }
 

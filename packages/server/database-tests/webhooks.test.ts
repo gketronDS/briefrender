@@ -85,6 +85,11 @@ test('a signature check that breaks refuses the event and leaves the server runn
   assert.equal(await deliver('evt-1'), 200);
 });
 
+test('a genuine event that could never be stored is refused, not asked for again and again', async () => {
+  assert.equal(await deliver('x'.repeat(256)), 400);
+  assert.equal(await deliver('evt-1', '{"type":"a\\u0000b"}'), 400);
+});
+
 test('anything but POST and any body over the limit is refused', async () => {
   assert.equal((await fetch(address)).status, 405);
   assert.equal(await deliver('evt-1', JSON.stringify({ type: 'x'.repeat(1_100_000) })), 413);
@@ -138,6 +143,44 @@ test('one that always fails ends with a person, and its message is not kept', as
   assert.doesNotMatch(open.problem ?? '', /Ada/);
   await makeDue();
   assert.equal(await processNext(), false);
+});
+
+test('an event that ends the program each time is not tried for ever', async () => {
+  await deliver('evt-1');
+  await run('UPDATE webhook_receipts SET attempt = 10');
+  assert.equal(await processNext(), true);
+  assert.equal(handled.length, 0);
+  assert.equal(await stateOf('evt-1'), 'needs_attention');
+});
+
+test('a handler that never ends keeps the others waiting only for its time', async () => {
+  outcome = () => new Promise(() => {});
+  await deliver('evt-1');
+  await processNextWebhook({ database, sources: [source], stop: new AbortController().signal, log: quiet, handlerLimitMs: 30 });
+  assert.equal(await stateOf('evt-1'), 'received');
+  assert.equal((await listOpenReceipts(database))[0].problem, 'it took too long');
+});
+
+test('shutting down costs an event none of its tries', async () => {
+  const stop = new AbortController();
+  outcome = () => new Promise(() => stop.abort());
+  await deliver('evt-1');
+  await processNextWebhook({ database, sources: [source], stop: stop.signal, log: quiet });
+  outcome = async () => ({ kind: 'processed' });
+  assert.equal(await processNext(), true);
+  assert.equal(handled[1].attempt, 1);
+  outcome = () => new Promise(() => {});
+  await deliver('evt-2');
+  assert.equal(await processNextWebhook({ database, sources: [source], stop: AbortSignal.abort(), log: quiet }), true);
+});
+
+test('the event that waits longest comes first, whoever sent it', async () => {
+  const other: WebhookSource = { ...source, provider: 'other' };
+  await deliver('evt-1');
+  await run(`INSERT INTO webhook_receipts (id, provider, environment, instance, event_id, event_type, body, state, next_attempt_at, received_at)
+    VALUES (gen_random_uuid(), 'other', 'test', 'default', 'evt-2', 'thing.done', '{}', 'received', now() - interval '1 minute', now())`);
+  await processNextWebhook({ database, sources: [source, other], stop: new AbortController().signal, log: quiet });
+  assert.equal(handled[0].provider, 'other');
 });
 
 test('a person, or the provider sending it again, gives such an event new tries', async () => {

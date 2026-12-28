@@ -36,8 +36,8 @@ export interface Invitation {
 const ROLE_WORDS = { owner: 'an owner', admin: 'an admin', member: 'a member' };
 
 export function invitationEmail({ workspaceName, invitedBy, role, link, expiresAt }: Invitation): EmailContent {
-  const name = quoted(workspaceName);
-  const inviter = shortened(invitedBy);
+  const name = quoted(withoutLinks(workspaceName));
+  const inviter = shortened(withoutLinks(invitedBy));
   const lastDay = expiresAt.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
   return write('invitation', `${inviter} invites you to ${name} on Briefrender`, {
     paragraphs: [`${inviter} invites you to join ${name} on Briefrender as ${ROLE_WORDS[role]}.`, `The invitation is good until ${lastDay}. Sign in with this email address to accept it.`],
@@ -82,9 +82,16 @@ function quoted(name: string): string {
   return `“${shortened(name)}”`;
 }
 
-// On one line, because a line break in a subject could begin another header.
+// Mail programs turn anything that looks like an address into a link. In an invitation a stranger
+// chose the names, and "Act now at evil.example" must not become one in a mail from us.
+function withoutLinks(name: string): string {
+  return name.replaceAll('://', ' ').replace(/\.(?=\p{L}{2})/gu, '. ');
+}
+
+// On one line, because a line break in a subject could begin another header. Characters that turn
+// the direction of the text around could make it read as something else.
 function shortened(name: string): string {
-  const oneLine = name.replace(/[\s\p{Cc}]+/gu, ' ').trim();
+  const oneLine = name.replace(/\p{Bidi_Control}/gu, '').replace(/[\s\p{Cc}]+/gu, ' ').trim();
   const letters = [...oneLine];
   return letters.length <= LONGEST_NAME ? oneLine : `${letters.slice(0, LONGEST_NAME - 1).join('')}…`;
 }

@@ -66,8 +66,8 @@ test('refuses a signed body that is not JSON', () => {
   assert.equal(verify({ body, headers: signStandardWebhook(SECRET, 'msg_3', NOW, body), now: NOW }), null);
 });
 
-test('a secret that is empty or not base64 is a mistake in the settings, not a closed door', () => {
-  for (const secret of ['', 'whsec_', 'whsec_%%%']) {
+test('a secret that is empty, cut off or not base64 is a mistake in the settings, not a closed door', () => {
+  for (const secret of ['', 'whsec_', 'whsec_%%%', 'whsec_A', 'whsec_c2hvcnQ=']) {
     assert.throws(() => verifyStandardWebhook([secret]), /webhook secret/);
   }
   assert.throws(() => verifyStandardWebhook([]), /webhook secret/);

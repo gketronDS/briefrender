@@ -39,7 +39,7 @@ CREATE TABLE emails (
   dedupe_key text NOT NULL CHECK (char_length(dedupe_key) BETWEEN 1 AND 200),
   -- Null once the person was erased.
   to_address text,
-  -- Set at the first attempt. A repeat must be the same mail in every letter.
+  -- Set with first_attempt_at. A repeat must be the same mail in every letter.
   from_address text,
   -- Taken away as soon as nothing is left to send: an invitation holds a secret link.
   subject text,
@@ -52,6 +52,7 @@ CREATE TABLE emails (
   problem text,
   provider_message_id text,
   attempt integer NOT NULL DEFAULT 0 CHECK (attempt >= 0),
+  -- The first attempt that may have worked. Null while the provider has clearly said no each time.
   first_attempt_at timestamptz,
   next_attempt_at timestamptz NOT NULL,
   -- After this the mail is of no use, such as an invitation that has run out.

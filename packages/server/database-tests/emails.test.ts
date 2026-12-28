@@ -61,7 +61,7 @@ async function report(type: string, details: Record<string, unknown> = {}, at = 
   const id = emailId ?? String((await row())?.id);
   const body = JSON.stringify({ type, created_at: at, data: { email_id: 'provider-1', to: ['ada@example.com'], tags: { briefrender_email: id }, ...details } });
   await storeReceipt(database, ORIGIN, { eventId: `evt-${eventNumber}`, eventType: type }, body);
-  const receipt = await claimReceipt(database, ORIGIN, 60_000);
+  const receipt = await claimReceipt(database, [ORIGIN], 60_000);
   assert.ok(receipt);
   return resendEventHandler(database)(receipt, { signal: new AbortController().signal });
 }
@@ -101,7 +101,7 @@ test('an address that is none is refused before it reaches the table', async () 
 
 test('a try that fails is repeated as exactly the same mail', async () => {
   await queue();
-  result = async () => ({ kind: 'try_again', reason: 'no answer', afterMs: null });
+  result = async () => ({ kind: 'try_again', reason: 'no answer', mayBeTaken: true, afterMs: null });
   await sendNext();
   assert.equal(await sendNext(), false);
   await makeDue();
@@ -114,12 +114,54 @@ test('a try that fails is repeated as exactly the same mail', async () => {
 
 test('a mail is not repeated once the provider may have forgotten it', async () => {
   await queue();
-  result = async () => ({ kind: 'try_again', reason: 'no answer', afterMs: null });
+  result = async () => ({ kind: 'try_again', reason: 'no answer', mayBeTaken: true, afterMs: null });
   await sendNext();
   await run("UPDATE emails SET next_attempt_at = now(), first_attempt_at = now() - interval '23 hours 1 minute'");
   assert.equal(await sendNext(), true);
   assert.equal(sent.length, 1);
   assert.equal((await status())?.state, 'gave_up');
+});
+
+test('a mail that was certainly not taken waits until the settings are right, and then goes out with them', async () => {
+  await queue();
+  result = async () => ({ kind: 'try_again', reason: 'wrong key', mayBeTaken: false, afterMs: null });
+  await sendNext('Wrong <wrong@example.com>');
+  await run("UPDATE emails SET next_attempt_at = now(), created_at = now() - interval '2 days'");
+  await sendNext('Wrong <wrong@example.com>');
+  await makeDue();
+  result = async () => ({ kind: 'accepted', providerMessageId: 'provider-1' });
+  await sendNext('Right <right@example.com>');
+  assert.equal(sent[2].from, 'Right <right@example.com>');
+  assert.equal((await status())?.state, 'sent');
+});
+
+test('one attempt that may have worked counts, whatever later attempts say', async () => {
+  await queue();
+  result = async () => ({ kind: 'try_again', reason: 'no answer', mayBeTaken: true, afterMs: null });
+  await sendNext();
+  await makeDue();
+  result = async () => ({ kind: 'try_again', reason: 'too busy', mayBeTaken: false, afterMs: null });
+  await sendNext('Other <other@example.com>');
+  assert.equal(sent[1].from, sent[0].from);
+  await run("UPDATE emails SET next_attempt_at = now(), first_attempt_at = now() - interval '24 hours'");
+  await sendNext();
+  assert.equal(sent.length, 2);
+  assert.deepEqual([(await row()).state, (await row()).problem], ['gave_up', 'too busy']);
+});
+
+test('after a week nobody needs the mail any more', async () => {
+  await queue();
+  await run("UPDATE emails SET created_at = now() - interval '8 days'");
+  await sendNext();
+  assert.equal((await status())?.state, 'gave_up');
+  assert.equal(sent.length, 0);
+});
+
+test('a service that asks for a very long wait is asked again within two hours', async () => {
+  await queue();
+  result = async () => ({ kind: 'try_again', reason: 'too busy', mayBeTaken: false, afterMs: 900_000_000 });
+  await sendNext();
+  assert.deepEqual(await run("SELECT next_attempt_at < now() + interval '121 minutes' AS soon FROM emails"), [{ soon: true }]);
 });
 
 test('a mail that nobody could send for days still goes out, when it was never tried', async () => {
@@ -175,13 +217,21 @@ test('reports in any order give the same end', async () => {
 
 test('a report about a mail whose answer was lost settles it', async () => {
   await queue();
-  result = async () => ({ kind: 'try_again', reason: 'no answer', afterMs: null });
+  result = async () => ({ kind: 'try_again', reason: 'no answer', mayBeTaken: true, afterMs: null });
   await sendNext();
   await report('email.sent');
   assert.deepEqual(await status(), { state: 'sent', delivery: null });
   assert.doesNotMatch(JSON.stringify(await row()), /secret link/);
   await makeDue();
   assert.equal(await sendNext(), false);
+});
+
+test('a report wins over a repeat that was refused', async () => {
+  await queue();
+  result = async () => ({ kind: 'refused', reason: 'Resend answered 409 invalid_idempotent_request' });
+  await sendNext();
+  await report('email.delivered');
+  assert.deepEqual(await status(), { state: 'sent', delivery: 'delivered' });
 });
 
 test('after a permanent bounce, a complaint or a suppression nothing more goes to that address', async () => {
@@ -220,14 +270,40 @@ test('an address taken off the list at Resend may be written to again, unless ne
   assert.equal((await run('SELECT is_blocked FROM blocked_addresses'))[0].is_blocked, false);
 });
 
+test('an address that we never wrote to is not kept', async () => {
+  assert.deepEqual(await report('suppression.removed', { email: 'eve@example.com' }), { kind: 'processed' });
+  assert.equal((await run('SELECT 1 FROM blocked_addresses')).length, 0);
+});
+
+test('a removal that comes before the block it is about still wins', async () => {
+  await queue();
+  await sendNext();
+  await report('suppression.removed', { email: 'ada@example.com' }, '2026-12-28T11:00:00.000Z');
+  await report('email.complained', {}, '2026-12-28T10:00:00.000Z');
+  assert.equal((await run('SELECT is_blocked FROM blocked_addresses'))[0].is_blocked, false);
+  await run("UPDATE blocked_addresses SET changed_at = now() - interval '31 days'");
+  await forgetOldEmails(database);
+  assert.equal((await run('SELECT 1 FROM blocked_addresses')).length, 0);
+});
+
+test('tags are read in either form', async () => {
+  await queue();
+  await sendNext();
+  const { id } = await row();
+  await report('email.delivered', { tags: [{ name: 'briefrender_email', value: id }] });
+  assert.equal((await status())?.delivery, 'delivered');
+});
+
 test('reports about mail that is not ours, and of other kinds, are ignored', async () => {
   assert.deepEqual(await report('email.delivered', {}, undefined, randomUUID()), { kind: 'ignored' });
   assert.deepEqual(await report('email.bounced', { tags: undefined, bounce: { type: 'Permanent' } }), { kind: 'ignored' });
+  assert.deepEqual(await report('email.delivered', { tags: 7, email_id: null }), { kind: 'ignored' });
   assert.deepEqual(await report('domain.updated', {}), { kind: 'ignored' });
   assert.equal((await run('SELECT 1 FROM blocked_addresses')).length, 0);
 });
 
-test('a report of a known kind in an unknown form waits for a person', async () => {
+test('a report about our mail in an unknown form waits for a person', async () => {
+  await queue();
   assert.equal((await report('email.delivered', {}, 'yesterday')).kind, 'needs_attention');
 });
 
