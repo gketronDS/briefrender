@@ -179,7 +179,7 @@ export async function runCli(argv: string[], io: CliIo, planEnvironment?: PlanEn
     case 'script':
       return runScriptCommand(commandArguments, io, environment);
     case 'app':
-      return runAppCommand(commandArguments, io, environment);
+      return runAppCommand(commandArguments, io, environment, runCli);
     case 'render':
       return runRenderCommand(commandArguments, io, { onInterrupt: environment.onInterrupt });
     case 'tracking':
