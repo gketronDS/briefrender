@@ -58,7 +58,7 @@ Only a story that a model writes, and spoken words that a model writes. Both nee
 
 - One price starts one run at most. A double press, a reload, a second tab or a lost answer never starts another. If the price changed since you saw it, the page shows the new one and waits for your press.
 - One paid run goes on at a time in the whole app.
-- "Stop" and Ctrl-C send nothing more. What was sent already may still be charged, so the page then says the most it may have cost. Amounts are rounded up to a whole cent.
+- "Stop" and Ctrl-C send nothing more. What was sent already may still be charged, so the page then says the most it may have cost, or that the cost is not known if the record of it could not be written. Amounts are rounded up to a whole cent.
 - The cost stays on record in the project's folder, in `story-cost.json` and `story-cost-history.jsonl`, and for the spoken words in `plan-cost.json` and `plan-cost-history.jsonl`. They are written when a run ends. If the computer or the program is killed during one, there is no record; your Anthropic account shows it.
 - If you turned on [tracking](tracing-with-langfuse.md), a paid run sends its texts there too. The page says so beside the price.
 
