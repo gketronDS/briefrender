@@ -150,16 +150,16 @@ test('a link is described without opening it, or refused in a sentence', async (
     ['github.com/a/widget', 'The GitHub repository a/widget', 'widget'],
     ['https://github.com/a/b/tree/main/my/notes', 'The folder my/notes in the GitHub repository a/b', 'notes'],
     ['https://github.com/a/b/blob/main/churn.ipynb', 'A notebook in the GitHub repository a/b', 'churn'],
-    ['https://www.example.com/blog/how-we-test.html', 'A web page on example.com', 'How we test'],
-    ['https://example.com/', 'A web page on example.com', 'example.com'],
+    ['https://www.example.com/blog/how-we-test.html', 'The web page example.com/blog/how-we-test.html', 'How we test'],
+    ['https://example.com/', 'The web page example.com', 'example.com'],
   ] as const;
   for (const [link, sourceName, title] of described) {
     assert.deepEqual(JSON.parse((await app.askAboutLink(link)).text), { ok: true, sourceName, title });
   }
-  for (const link of ['', 'hello', 7, 'http://localhost:3000', 'file:///etc/passwd', 'https://docs.google.com/document/d/1/edit']) {
+  for (const link of ['', 'hello', 7, 'http://localhost:3000', 'file:///etc/passwd', 'https://docs.google.com/document/d/1/edit', `https://example.com/${'я'.repeat(1_900)}`]) {
     assert.equal((await app.askAboutLink(link)).status, 422, String(link));
     // The server looks at it again when the video is made.
-    if (typeof link === 'string' && link !== '') {
+    if (typeof link === 'string' && link !== '' && link.length < 1_000) {
       assert.equal((await app.send({ ...WORDS, fileName: null, link }, null)).status, 422, link);
     }
   }
@@ -173,7 +173,7 @@ test('a page behind a link becomes a draft that is listed and opens', async (t) 
   assert.equal((await app.send({ ...WORDS, fileName: null, link: 'https://example.com/plans' }, null)).status, 202);
   const made = await app.ended();
   assert.ok(made.state === 'ready' && made.made === 'draft', JSON.stringify(made));
-  assert.equal(made.sourceName, 'A web page on example.com');
+  assert.equal(made.sourceName, 'The web page example.com/plans');
   const story = await fetch(new URL(`/projects/${made.projectId}/`, app.server.address));
   assert.deepEqual([story.status, new URL(story.url).pathname], [200, `/projects/${made.projectId}/story`]);
 });
@@ -186,6 +186,11 @@ test('a folder of notebooks asks which, keeps nothing, and is forgotten with the
   assert.ok(choice.state === 'choose');
   assert.deepEqual(choice.notebooks.map(({ name }) => name), ['one.ipynb', 'two.ipynb']);
   assert.deepEqual(await readdir(app.root), []);
+  const forget = (headers: Record<string, string>) => fetch(new URL('/api/new-video/forget-choice', app.server.address), { method: 'POST', headers: { ...app.headers, 'content-type': 'application/json', ...headers }, body: '{}' });
+  assert.equal((await forget({ 'x-script-token': '' })).status, 403);
+  assert.equal((await app.view()).state, 'choose');
+  assert.equal((await forget({})).status, 200);
+  assert.deepEqual(await app.view(), { state: 'none' });
   await app.send(WORDS);
   assert.equal((await app.ended()).state, 'ready');
 });

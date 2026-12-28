@@ -6,13 +6,16 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { MAX_BRIEF_BYTES } from '../../../packages/contracts/src/brief.ts';
 import { runCli } from '../../cli/src/cli.ts';
+import { takeIn } from '../../cli/src/take-in.ts';
 import type { IntakeInput } from '../../cli/src/take-in.ts';
 import { fixtureDeckPath } from '../../media-executor/src/testing/fixture-decks.ts';
+import { pdfBytes } from '../../media-executor/src/testing/pdf.ts';
 import { NO_NETWORK } from '../../script-editor/testing/editor-client.ts';
 import { SOURCE_KINDS } from '../client/source-kinds.ts';
 import { MakingProblem, readSource, writeWords } from './make-video.ts';
 import type { ReadingTools, VideoSource } from './make-video.ts';
 import { loadSampleBrief } from './sample-brief.ts';
+import { readStoryFiles } from './story-step.ts';
 
 const scratch = await mkdtemp(join(tmpdir(), 'briefrender-make-video-'));
 after(() => rm(scratch, { recursive: true, force: true }));
@@ -103,6 +106,20 @@ test('a page becomes source.json, and a folder of notebooks a list with nothing 
   const link = 'https://github.com/a/b/blob/main/notes/one.ipynb';
   assert.deepEqual(await readSource(folder.tools, folder.source, folder.folder), { state: 'choose', notebooks: [{ name: 'one.ipynb', link }], mayBeMore: false });
   assert.deepEqual(await readdir(folder.folder), []);
+});
+
+test('a notebook is not offered as slides, and the parts of a PDF are called pages', async () => {
+  const cells = [{ cell_type: 'markdown', metadata: {}, source: ['# Churn\n', '\n', 'Customers left.'] }];
+  const files = [
+    ['a.ipynb', Buffer.from(JSON.stringify({ nbformat: 4, nbformat_minor: 5, metadata: {}, cells })), false, 'slides'],
+    ['a.pdf', pdfBytes([{ texts: [{ text: 'Customers left in March.', x: 72, y: 700 }] }]), true, 'pages'],
+  ] as const;
+  for (const [filename, bytes, canKeepSlides, slideWord] of files) {
+    const outputDir = await mkdtemp(join(scratch, 'read-'));
+    assert.equal((await takeIn({ filename, bytes }, { outputDir, fetch: NO_NETWORK })).status, 'ready');
+    const read = await readStoryFiles(outputDir, 'draft');
+    assert.deepEqual([read.canKeepSlides, read.slideWord], [canKeepSlides, slideWord], filename);
+  }
 });
 
 test('a broken file of each kind fails at its first step, in sentences without the folder', async () => {

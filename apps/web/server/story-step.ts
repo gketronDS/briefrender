@@ -1,6 +1,7 @@
 // The only file of the web app that calls the story step (apps/cli/src/story-folder.ts). It puts
 // what the step says into the words of the page, and decides what a run gets from the environment.
 import { printableSentence } from '../../../packages/contracts/src/printable-text.ts';
+import type { SourceMaterial } from '../../../packages/contracts/src/source-material.ts';
 import { placeOfSource } from '../../../packages/contracts/src/story.ts';
 import { readDeckFile } from '../../cli/src/edit-files.ts';
 import { paidRunRefusal } from '../../cli/src/plan-command.ts';
@@ -67,6 +68,12 @@ export async function hasStory(folder: string): Promise<boolean> {
   return (await readStory(folder)).status !== 'not_proposed';
 }
 
+// The file name of a web page is only the end of its address.
+function nameOf({ kind, title, origin }: SourceMaterial): string {
+  const isWebPage = kind === 'web_page' && origin.url !== undefined;
+  return isWebPage ? title : (origin.filename ?? title);
+}
+
 export async function readStoryFiles(folder: string, state: ProjectState): Promise<StoryFiles> {
   const [reading, source, deckRead] = [await readStory(folder), await readFolderSource(folder), await readDeckFile(folder)];
   const hasStory = reading.status === 'proposed' || reading.status === 'approved';
@@ -77,7 +84,7 @@ export async function readStoryFiles(folder: string, state: ProjectState): Promi
   const video = isDeckOfStory ? 'of this story' : 'other';
   const nameInDeck = printableSentence(String(deck?.source.filename ?? 'your source'));
   return {
-    sourceName: 'material' in source ? printableSentence(source.material.origin.filename ?? source.material.title) : nameInDeck,
+    sourceName: 'material' in source ? printableSentence(nameOf(source.material)) : nameInDeck,
     sourceProblem: 'material' in source ? null : sentenceWithoutFolder(source.message, folder),
     story: hasStory ? storyView(reading) : null,
     storyProblem: reading.status === 'refused' ? sentenceWithoutFolder(reading.message, folder) : null,

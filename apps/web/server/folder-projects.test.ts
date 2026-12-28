@@ -102,8 +102,11 @@ test('a folder with only a source.json is a draft, and says when that cannot be 
   await writeFile(join(root, 'broken-page', 'source.json'), '{');
   await mkdir(join(root, 'linked-page'));
   await symlink(join(root, 'page', 'source.json'), join(root, 'linked-page', 'source.json'));
+  const time = new Date(Date.UTC(2026, 0, 3));
+  await utimes(join(root, 'page', 'source.json'), time, time);
   const store = await createFolderProjects(root);
   const listed = await store.list(LOCAL_PRINCIPAL);
+  assert.equal(listed.find(({ title }) => title === 'page')?.changedAt, '2026-01-03T00:00:00.000Z');
   const found = Object.fromEntries(listed.map(({ title, state, problem }) => [title, [state, problem]]));
   assert.deepEqual(found.page, ['draft', null]);
   assert.equal(found['broken-page']?.[0], 'draft');

@@ -198,6 +198,9 @@ export async function startWebApp(options: WebAppOptions): Promise<ScriptServerS
     if (path === '/api/new-video/link' && request.method === 'POST') {
       return newVideos.answerLink(request, response, host);
     }
+    if (path === '/api/new-video/forget-choice' && request.method === 'POST') {
+      return newVideos.answerForgetChoice(request, response, host);
+    }
     sendRefusal(response, 404, NOTHING_HERE);
   };
 

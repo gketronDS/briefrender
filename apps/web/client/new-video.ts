@@ -4,7 +4,7 @@
 import { findElement } from '../../script-editor/page/make-element.ts';
 import { MAX_TITLE_LENGTH } from '../server/new-video-types.ts';
 import { followMaking, isMakingShown } from './making-section.ts';
-import { askAboutLink, readNewVideo, sendNewVideo } from './new-video-calls.ts';
+import { askAboutLink, forgetChoice, readNewVideo, sendNewVideo } from './new-video-calls.ts';
 import { suggestTitle } from './new-video-words.ts';
 import { sections, showProblem, showSection, showSide, showStart, startProblem } from './page-sections.ts';
 import type { NotebookLink } from '../server/new-video-types.ts';
@@ -27,6 +27,8 @@ interface ChosenSource {
 let chosen: ChosenSource | null = null;
 // So that another source brings its own name, but a name the person typed stays.
 let suggestedTitle = '';
+// Goes up with each source that is chosen, so that a late answer about an earlier link is dropped.
+let choiceCount = 0;
 
 function showName(source: ChosenSource): void {
   findElement('source-name', HTMLElement).textContent = source.sourceName;
@@ -44,6 +46,7 @@ function showName(source: ChosenSource): void {
 
 function useSource(source: ChosenSource, title: string): void {
   chosen = source;
+  choiceCount += 1;
   if (titleInput.value.trim() === '' || titleInput.value === suggestedTitle) {
     titleInput.value = title;
   }
@@ -81,10 +84,12 @@ async function useLink(link: string): Promise<void> {
     return;
   }
   useLinkButton.disabled = true;
+  linkInput.readOnly = true;
+  const countBefore = choiceCount;
   const reply = await askAboutLink(link);
   useLinkButton.disabled = false;
-  // Another source was chosen meanwhile.
-  if (sections.start.hidden && sections.choose.hidden) {
+  linkInput.readOnly = false;
+  if (choiceCount !== countBefore) {
     return;
   }
   if (reply.ok) {
@@ -109,6 +114,11 @@ async function useSample(): Promise<void> {
   } else {
     showProblem(startProblem, reply.messages.join(' '));
   }
+}
+
+function chooseOther(): void {
+  void forgetChoice();
+  changeSource();
 }
 
 function changeSource(): void {
@@ -170,8 +180,13 @@ function listenForDrops(): void {
     dropPlace.classList.remove('is-drop-target');
     const files = [...(event.dataTransfer?.files ?? [])];
     const [file] = files;
-    if (sections.start.hidden || file === undefined) {
+    // While a video is being made, and when a source is chosen already, a file dropped by chance changes nothing.
+    if (file === undefined || isMakingShown() || !sections.name.hidden) {
       return;
+    }
+    // A failure and the list of notebooks say that a file can be dropped, too.
+    if (sections.start.hidden) {
+      changeSource();
     }
     if (files.length > 1) {
       showProblem(startProblem, 'Drop one file: a video is made from one.');
@@ -190,7 +205,7 @@ function setUpControls(): void {
     event.preventDefault();
     void useLink(linkInput.value);
   });
-  findElement('choose-other', HTMLButtonElement).addEventListener('click', changeSource);
+  findElement('choose-other', HTMLButtonElement).addEventListener('click', chooseOther);
   findElement('choose-file', HTMLButtonElement).addEventListener('click', () => fileInput.click());
   fileInput.addEventListener('change', () => {
     const [file] = fileInput.files ?? [];
@@ -232,7 +247,7 @@ async function openPage(): Promise<void> {
   const reply = await readNewVideo();
   if (!reply.ok) {
     showStart(reply.messages.join(' '));
-  } else if (reply.making.state === 'running') {
+  } else if (reply.making.state === 'running' || reply.making.state === 'choose') {
     await followMaking({ toSource: changeSource, toChoices: null, toNotebook: useNotebook });
   } else if (reply.making.state === 'failed') {
     // Perhaps it failed while no tab was open.

@@ -27,6 +27,11 @@ export function askAboutLink(link: string): Promise<LinkReply> {
   return ask<Extract<LinkReply, { ok: true }>>({ method: 'POST', headers, body: JSON.stringify({ link }) }, `${ADDRESS}/link`);
 }
 
+export function forgetChoice(): Promise<{ ok: true } | Refusal> {
+  const headers = { 'content-type': 'application/json', 'x-script-token': token };
+  return ask<{ ok: true }>({ method: 'POST', headers, body: '{}' }, `${ADDRESS}/forget-choice`);
+}
+
 // `bytes` is null for a link and for the sample.
 export function sendNewVideo(words: NewVideoWords, bytes: ArrayBuffer | null): Promise<{ ok: true } | Refusal> {
   const headers = {

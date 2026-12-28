@@ -29,6 +29,8 @@ export interface NewVideos {
   answerView(response: ServerResponse): void;
   // What a pasted link leads to. Nothing is opened for it.
   answerLink(request: IncomingMessage, response: ServerResponse, host: string): Promise<void>;
+  // The person wants none of the notebooks in the list, so the page does not show it again.
+  answerForgetChoice(request: IncomingMessage, response: ServerResponse, host: string): void;
   answerMake(request: IncomingMessage, response: ServerResponse, host: string): Promise<void>;
   // Takes no new work and waits for the one that has begun. A link is not opened any further.
   end(): Promise<void>;
@@ -133,6 +135,19 @@ export function createNewVideos({ store, principal, runCommand, links, sample, t
     sendJson(response, 200, reply);
   }
 
+  function answerForgetChoice(request: IncomingMessage, response: ServerResponse, host: string): void {
+    const problem = findChangeProblem(request, host, token);
+    if (problem !== null) {
+      return sendRefusal(response, problem.status, problem.message);
+    }
+    // A second tab may have begun something else meanwhile; that is not forgotten.
+    if (choice !== null && currentWork === null) {
+      choice = null;
+      making.forget();
+    }
+    sendJson(response, 200, { ok: true });
+  }
+
   function answerView(response: ServerResponse): void {
     const reply: NewVideoReply = { ok: true, sample: { sourceName: SAMPLE_NAME, title: sample.title }, making: choice ?? making.view() };
     sendJson(response, 200, reply);
@@ -143,5 +158,5 @@ export function createNewVideos({ store, principal, runCommand, links, sample, t
     await currentWork;
   }
 
-  return { answerView, answerLink, answerMake, end };
+  return { answerView, answerLink, answerForgetChoice, answerMake, end };
 }

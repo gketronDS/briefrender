@@ -36,9 +36,9 @@ None of this uses a key, and the words are the free stand-in's. Only a link uses
 - The folder appears only when everything worked. After a failure nothing is left, and the page keeps your choices.
 - Your file is read, not kept: the folder holds the deck that was made from it.
 - One source is read at a time. It goes on when you close the tab, and "New video" shows it again.
-- Slides of a PowerPoint need LibreOffice and pdftoppm, and a PDF needs pdftoppm and the other programs of Poppler. On a Mac the app of LibreOffice is found where its installer puts it; pdftoppm comes with `brew install poppler`. Without them the source is read too, and a story can be made of it. Only "Keep my slides as they are" then gives a video that cannot be played.
+- Slides of a PowerPoint need LibreOffice and pdftoppm, and a PDF needs pdftoppm and the other programs of Poppler. On a Mac the app of LibreOffice is found where its installer puts it; pdftoppm comes with `brew install poppler`. Without Poppler a PDF is refused. A PowerPoint is read without either of them, and a story can be made of it. Only "Keep my slides as they are" then gives a video that cannot be played.
 - Ctrl-C waits for the work that has begun, but stops opening a link. In a terminal it also ends LibreOffice; if it was still drawing the slides, that project is not kept.
-- When LangSmith tracing is turned on in the environment, nothing is made, because the deck's text would be sent there.
+- When LangSmith tracing is turned on in the environment, no words and no video are made, because the text would be sent there. A source is still read; reading sends its text nowhere.
 
 ## The story
 
