@@ -28,13 +28,15 @@ The plan is saved as the next version of the project. The version before it is k
 | `job work` | Does the jobs of all projects until you press Ctrl-C. Several workers can run at once. It takes paid jobs only when `ANTHROPIC_API_KEY` is set where it runs. |
 | `job plan <project-id>` | Shows what a plan by a model costs at most, and the code that approves this price. Sends nothing. |
 | `job plan <project-id> --confirm-cost <code>` | Approves the price and starts the plan. **A worker with a key then spends money.** A code is good for one plan. |
-| `job plan <project-id> --stand-in` | Starts a free practice run. |
+| `job plan <project-id> --stand-in` | Starts a free practice run. Its plan becomes the newest version, also over a plan that a model wrote; the older version is kept. |
 | `job status <project-id>` | Says where the newest job of the project stands, what it has cost, and what you can do. |
 | `job follow <project-id>` | Prints each step as it is done. Ctrl-C ends the watching, not the job. |
-| `job stop <project-id>` | Stops the job. Answers under way are waited for, and nothing new is sent. |
+| `job stop <project-id>` | Stops the job. Answers under way are waited for, and nothing new is sent. The answers it holds are deleted, also those that were paid for. |
 | `job resume <project-id>` | Lets a job go on that failed or waits for you. If requests have to be sent again, it first shows what they can cost and asks for a code. |
 
-`follow` exits with 0 when the plan was written, and with 1 when the job failed, was stopped or needs you.
+A new plan is refused while a failed or waiting one holds answers that were paid for, because the new one would pay for them again. Go on with the old one, or stop it first.
+
+`follow` exits with 0 when the plan was written, with 1 when the job failed, was stopped or needs you, or the database is away, and with 130 after Ctrl-C.
 
 ## How it works
 
@@ -98,9 +100,9 @@ To erase a project, lock its rows in `jobs` first, then delete its `job_model_ca
 
 ## Work that comes round again
 
-A worker also does upkeep, beside its jobs. A task (`packages/server/src/upkeep/run-upkeep.ts`) does a small step and says how long to wait before the next one. A step that goes wrong is logged and tried again five minutes later, and never stops a job. Several workers do the same upkeep, so a step has to be harmless when it is done twice.
+A worker also does upkeep, beside its jobs. A task (`packages/server/src/upkeep/run-upkeep.ts`) does a small step and says how long to wait before the next one. A step that goes wrong is logged and tried again five minutes later, and never stops a job. A step gets a signal that is aborted when the worker ends, and should then stop early. Several workers do the same upkeep, so a step has to be harmless when it is done twice.
 
-There is one task so far: `file-check-task.ts` reads stored files again and compares them with their hashes, at most 100 files or about 200 MB a minute. After the last file it rests for a day. A file that is missing or damaged is named in the worker's output, with the projects that use it. A new task goes into the list in `apps/cli/src/job-worker.ts`.
+There is one task so far: `file-check-task.ts` reads stored files again and compares them with their hashes, at most 100 files or about 200 MB a minute. After the last file it rests for a day. A file that is missing or damaged is named in the worker's output, with the projects that use it. When every file of a step has a problem, one line says to look at the storage first. A new task goes into the list in `apps/cli/src/job-worker.ts`.
 
 ## Why the queue is a table
 
@@ -108,8 +110,8 @@ A queue service such as SQS would be one more thing to run and pay for, and woul
 
 ## Not built yet
 
-- The pages that start and follow a job.
-- Making the video as a job. Planning is the only kind so far.
+- The pages that start and follow a job. They have to do what `job plan` does (`apps/cli/src/job-plan.ts`): offer no new plan while the newest job has failed and still holds paid answers.
+- Making the video as a job. The plan and its free practice run are the only kinds so far.
 - Limits for each workspace.
 - An edit that is saved while a plan is being written wins: the plan cannot be saved then, although it was paid for. The pages should not offer editing while a job runs.
 
