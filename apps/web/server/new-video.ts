@@ -51,14 +51,15 @@ export function createNewVideos({ store, principal, runCommand, links, sample, t
   // kept as a draft: its story comes first, on a page of its own.
   async function make(words: NewVideoWords, source: VideoSource): Promise<void> {
     choice = null;
+    let found: NotebookChoice | null = null;
     const isBrief = source.kind === 'brief';
     const steps = isBrief ? (['source', 'scenes', 'words'] as const) : (['source'] as const);
     await making.run({ title: words.title, sourceName: source.sourceName, steps }, async (progress) => {
       const tools = { ...progress, runCommand, links, ending: ending.signal };
       let sceneTitles: string[] = [];
       const project = await store.create(principal, { title: words.title }, async (folder) => {
-        choice = await readSource(tools, source, folder);
-        if (choice !== null) {
+        found = await readSource(tools, source, folder);
+        if (found !== null) {
           // So that the store keeps nothing.
           throw new MakingProblem(['That link leads to several notebooks.']);
         }
@@ -68,6 +69,8 @@ export function createNewVideos({ store, principal, runCommand, links, sample, t
       });
       return { title: project.title, projectId: project.id, made: isBrief ? 'video' : 'draft', sceneTitles };
     });
+    // Told only now, when nothing is left of the folder and the next source can be sent.
+    choice = found;
   }
 
   async function sourceOf(request: IncomingMessage, { link, fileName }: NewVideoWords): Promise<VideoSource | RequestProblem> {
