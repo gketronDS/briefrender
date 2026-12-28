@@ -107,6 +107,7 @@ test('unknown evidence ids get one retry, then a note', async () => {
     text: 'Second.',
     evidenceRefs: [],
     note: 'scene scn_01: narration cited unknown evidence span ids (x:2) after one retry; kept text with empty evidence_refs',
+    retried: true,
   });
   assert.deepStrictEqual(
     gateway.received.map((request) => request.label),
@@ -128,7 +129,7 @@ test('a retry that cites only known ids keeps them and has no note', async () =>
 
   const narration = await narrateScene(gateway, deck, 'scn_01', group, '', NARRATION_SETTINGS);
 
-  assert.deepStrictEqual(narration, { text: 'Second.', evidenceRefs: ['el_1_2:axis:cat0'], note: null });
+  assert.deepStrictEqual(narration, { text: 'Second.', evidenceRefs: ['el_1_2:axis:cat0'], note: null, retried: true });
 });
 
 // The retry prompt that 'Base.' becomes when exactly these texts are filled in.
@@ -215,7 +216,7 @@ test('narration requests use the narration stage model and max tokens', async ()
 
   const narrations = await narrateScenes(gateway, deck, [group], '', settings);
 
-  assert.deepStrictEqual(narrations, [{ text: 'Hi.', evidenceRefs: [], note: null }]);
+  assert.deepStrictEqual(narrations, [{ text: 'Hi.', evidenceRefs: [], note: null, retried: false }]);
   const request = gateway.received[0] as JsonRequest<unknown> | undefined;
   assert.ok(request !== undefined);
   assert.equal(request.stage, 'narration');
