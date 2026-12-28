@@ -24,7 +24,7 @@ export type FolderRefusalCode =
   | 'database_not_migrated'
   | 'database_too_new';
 
-export interface FolderRefusal extends Pick<ProjectRefusal, 'newest' | 'changedPaths'> {
+export interface FolderRefusal extends Pick<ProjectRefusal, 'newest' | 'changedPaths' | 'newestVoice'> {
   code: FolderRefusalCode;
   message: string;
 }
