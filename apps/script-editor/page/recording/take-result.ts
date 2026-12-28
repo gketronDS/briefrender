@@ -1,6 +1,8 @@
 // How it went with the last take: saved, not saved, or nothing kept, and what the person can do now.
 import { makeElement, showLines } from '../make-element.ts';
+import { isWithCamera } from './take-flow.ts';
 import type { FlowState, Problem } from './take-flow.ts';
+import { makeTakePlayer } from './take-player.ts';
 import { takeSentence } from './take-sentences.ts';
 import { makeButton } from './teleprompter-controls.ts';
 
@@ -94,20 +96,12 @@ export function makeTakeResult(actions: TakeResultActions): TakeResult {
     root.scrollIntoView({ block: 'nearest' });
   }
 
-  function makePlayer(number: number, url: string): HTMLAudioElement {
-    const player = makeElement('audio');
-    player.controls = true;
-    player.preload = 'none';
-    player.setAttribute('aria-label', `Take ${number}`);
-    player.src = url;
-    return player;
-  }
-
   function showSaved(view: TakeResultView, take: Extract<FlowState['take'], { kind: 'saved' }>): void {
     const { saved, use, problem } = take;
     const isThisScene = saved.sceneId === view.sceneId;
     const sentence = takeSentence(take);
-    say(isThisScene ? sentence : `${saved.sceneName}: ${sentence}`, use !== 'used');
+    const isAsWanted = use === 'used' && saved.face !== 'not_shown';
+    say(isThisScene ? sentence : `${saved.sceneName}: ${sentence}`, !isAsWanted);
     const reasons = makeElement('ul');
     showLines(reasons, [...(problem?.lines ?? []), ...saved.notes]);
     reasons.hidden = reasons.children.length === 0;
@@ -116,7 +110,7 @@ export function makeTakeResult(actions: TakeResultActions): TakeResult {
       return;
     }
     if (saved.url !== null) {
-      rest.append(makePlayer(saved.number, saved.url));
+      rest.append(makeTakePlayer({ number: saved.number, url: saved.url, videoUrl: saved.videoUrl }).root);
     }
     const useIt = makeActionButton('Use this take', actions.useSaved);
     useIt.hidden = use === 'used' || !saved.isForTheseWords;
@@ -139,8 +133,10 @@ export function makeTakeResult(actions: TakeResultActions): TakeResult {
     } else if (take.kind === 'saved') {
       showSaved(view, take);
     } else {
-      say(takeSentence(take), true);
       const isSlowSave = take.kind === 'saving' && take.isSlow;
+      const withCamera = isWithCamera(view.state);
+      // The video of a take always takes a while to make, so this is no reason to warn.
+      say(takeSentence(take, withCamera), !(isSlowSave && withCamera));
       rest.replaceChildren(...(isSlowSave ? [makeRow(makeActionButton('Download the recording', actions.download))] : []));
     }
   }

@@ -22,29 +22,40 @@ const MIN_RECORDING_MS = 300;
 // measureClip tell a recording that is a little too long from one that goes on and on.
 const MAX_CONVERTED_SECONDS = MAX_SCENE_AUDIO_MS / 1000 + 15;
 
+// For a recording with a picture: nothing gets a later time than this. FFmpeg fills a jump in the
+// times with silence, or with the same picture, and a jump of hours would fill the memory. A bit
+// more than the longest WAV, so a recording with such a jump is still found to be too long.
+const latestTime = `min(PTS\\,${MAX_CONVERTED_SECONDS + 5}/TB)`;
+export const LATEST_TIME = { sound: `asetpts=${latestTime}`, picture: `setpts=${latestTime}` } as const;
+
+const TO_MONO = 'aresample=48000:ochl=mono:rematrix_maxval=1';
+// Sound that has a picture must keep the recording's clock, or the lips run ahead of it: silence
+// fills the time before the first sound (first_pts) and every gap of more than 0.05 s (async).
+const TO_MONO_IN_STEP = `${LATEST_TIME.sound},${TO_MONO}:async=1:min_hard_comp=0.05:first_pts=0`;
+
 // The reader is fixed and only local files are opened, as in the export (see audio-steps.ts). Two
 // channels become one at the same loudness, also as there.
-function convertArgs(recordingPath: string, demuxer: RecordingDemuxer, wavPath: string): string[] {
+function convertArgs(recordingPath: string, demuxer: RecordingDemuxer, wavPath: string, hasPicture: boolean): string[] {
   return [
     ...['-nostdin', '-hide_banner', '-loglevel', 'error', '-y'],
     ...['-protocol_whitelist', 'file', '-f', demuxer, '-i', `file:${recordingPath}`],
     ...['-map', '0:a:0', '-map_metadata', '-1', '-t', String(MAX_CONVERTED_SECONDS)],
-    ...['-af', 'aresample=48000:ochl=mono:rematrix_maxval=1', '-c:a', 'pcm_s16le', '-ar', '48000', '-ac', '1'],
+    ...['-af', hasPicture ? TO_MONO_IN_STEP : TO_MONO, '-c:a', 'pcm_s16le', '-ar', '48000', '-ac', '1'],
     ...['-f', 'wav', `file:${wavPath}`],
   ];
 }
 
 // The end of every sentence about a failure that is not the recording's: it must not be thrown away.
-const MAY_BE_FINE = 'so nothing was saved. The recording itself may be fine: keep it';
+export const MAY_BE_FINE = 'so nothing was saved. The recording itself may be fine: keep it';
 
 // What FFmpeg prints when it cannot read what it was given, or finds no sound in it.
 const BAD_RECORDING = /Invalid data found when processing input|Error opening input: End of file|matches no streams/;
-const DISK_FULL = /No space left on device|Disk quota exceeded/;
+export const DISK_FULL = /No space left on device|Disk quota exceeded/;
 
 const UNREADABLE = 'The recording could not be read as sound, so nothing was saved. Record the scene again.';
 
 // FFmpeg can be there and still not run, for example when a library that it needs is gone.
-async function ffmpegRuns(ffmpeg: string): Promise<boolean> {
+export async function ffmpegRuns(ffmpeg: string): Promise<boolean> {
   return (await runNativeProgram(ffmpeg, ['-version'], { timeoutMs: VERSION_TIMEOUT_MS })).outcome === 'finished';
 }
 
@@ -68,8 +79,15 @@ async function conversionProblem(run: Exclude<ProgramRun, { outcome: 'finished' 
   }
 }
 
-export async function convertRecording(sceneId: string, recordingPath: string, demuxer: RecordingDemuxer, wavPath: string, tools: RecordingTools, timeoutMs = CONVERT_TIMEOUT_MS): Promise<ConvertedRecording> {
-  const run = await runNativeProgram(tools.ffmpeg, convertArgs(recordingPath, demuxer, wavPath), { timeoutMs });
+export interface ConvertOptions {
+  // Whether the recording's picture is kept too (camera-conversion.ts).
+  hasPicture?: boolean;
+  timeoutMs?: number;
+}
+
+export async function convertRecording(sceneId: string, recordingPath: string, demuxer: RecordingDemuxer, wavPath: string, tools: RecordingTools, options: ConvertOptions = {}): Promise<ConvertedRecording> {
+  const { hasPicture = false, timeoutMs = CONVERT_TIMEOUT_MS } = options;
+  const run = await runNativeProgram(tools.ffmpeg, convertArgs(recordingPath, demuxer, wavPath, hasPicture), { timeoutMs });
   // Looked at first: a full disk can come with any exit code, and leaves only a part of the sound.
   if ('stderr' in run && DISK_FULL.test(run.stderr)) {
     return { problem: `The disk is full, ${MAY_BE_FINE}, free some space, and try again.` };

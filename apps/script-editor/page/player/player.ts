@@ -36,6 +36,11 @@ function setText(element: HTMLElement, text: string): void {
   }
 }
 
+function showNotes(list: HTMLElement, notes: string[]): void {
+  showLines(list, notes);
+  list.hidden = notes.length === 0;
+}
+
 function firstReasons(reasons: string[]): string[] {
   const left = reasons.length - MAX_SHOWN_REASONS;
   return left > 0 ? [...reasons.slice(0, MAX_SHOWN_REASONS), `and ${left} more`] : reasons;
@@ -55,7 +60,7 @@ function statusSentence(state: PlaybackState): string {
   if (state.isLoading) {
     return 'Loading…';
   }
-  return state.soundProblem ?? '';
+  return [state.soundProblem, state.faceProblem].filter((problem) => problem !== null).join(' ');
 }
 
 // `onPlace` gets the video on the page and the scene in the picture, or null twice without a video.
@@ -70,7 +75,7 @@ export function makePlayer(onPlace: (manifest: RenderManifest | null, sceneId: s
   const playback = makePlayback({
     sound: makeWebSound(),
     loadScene: loadSceneMedia,
-    drawFrame: (manifest, frame, slide: HTMLCanvasElement) => paintFrame(context, manifest, frame, slide),
+    drawFrame: (manifest, frame, slide: HTMLCanvasElement, face) => paintFrame(context, manifest, frame, slide, face),
     clearFrame: () => context.clearRect(0, 0, canvas.width, canvas.height),
     wallTime: () => performance.now() / 1000,
     onChange: () => showState(playback.state()),
@@ -162,8 +167,8 @@ export function makePlayer(onPlace: (manifest: RenderManifest | null, sceneId: s
     parts.outdatedNote.hidden = true;
     const hadFocus = parts.stage.contains(document.activeElement);
     playback.setVideo(reply.ok ? reply.video : null);
-    showLines(parts.captionNotes, reply.ok ? reply.video.captionNotes : []);
-    parts.captionNotes.hidden = parts.captionNotes.childElementCount === 0;
+    showNotes(parts.faceNotes, reply.ok ? reply.video.facelessNotes : []);
+    showNotes(parts.captionNotes, reply.ok ? reply.video.captionNotes : []);
     if (reply.ok) {
       if (awaitedSceneId !== null) {
         goToScene(awaitedSceneId);

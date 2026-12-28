@@ -3,7 +3,7 @@
 import type { RenderManifest } from '../../../../packages/contracts/src/render-manifest.ts';
 import { frameAt } from '../../../../packages/render/src/frame-at.ts';
 import type { FrameView } from '../../../../packages/render/src/frame-at.ts';
-import { captionPixels, watermarkPixels } from '../../../../packages/render/src/frame-pixels.ts';
+import { captionPixels, presenterPixels, watermarkPixels } from '../../../../packages/render/src/frame-pixels.ts';
 import type { PixelBox } from '../../../../packages/render/src/frame-pixels.ts';
 import { fillLine, setFont, VIDEO_SIZE } from './slide-canvas.ts';
 
@@ -12,6 +12,8 @@ interface FrameToPaint {
   manifest: RenderManifest;
   view: FrameView;
   slide: CanvasImageSource;
+  // The camera picture that belongs to the frame, in its own size. Null when there is none to show.
+  face: CanvasImageSource | null;
 }
 
 // The part of the slide that the camera sees, over the whole frame.
@@ -21,6 +23,18 @@ function paintSlide({ context, view, slide }: FrameToPaint): void {
   // The simple smoothing between four neighbouring pixels, which FFmpeg's `perspective` does too.
   context.imageSmoothingQuality = 'low';
   context.drawImage(slide, shown.x * width, shown.y * height, shown.w * width, shown.h * height, 0, 0, width, height);
+}
+
+// The speaker's face, which the camera moves of the slide do not move.
+function paintFace({ context, view, face }: FrameToPaint): void {
+  if (view.presenter === null || face === null) {
+    return;
+  }
+  const { source, target } = presenterPixels(view.presenter, VIDEO_SIZE);
+  // FFmpeg's `bicubic` looks at every pixel when it makes a picture smaller. Of the browser's kinds
+  // 'high' comes closest; 'low' skips pixels, and fine lines then flicker.
+  context.imageSmoothingQuality = 'high';
+  context.drawImage(face, source.x, source.y, source.width, source.height, target.x, target.y, target.width, target.height);
 }
 
 function paintBand(context: CanvasRenderingContext2D, band: PixelBox, color: string, opacity: number): void {
@@ -58,9 +72,15 @@ function paintWatermark({ context, manifest, view }: FrameToPaint): void {
 }
 
 // From the back to the front.
-const LAYERS: readonly ((frame: FrameToPaint) => void)[] = [paintSlide, paintCaption, paintWatermark];
+const LAYERS: readonly ((frame: FrameToPaint) => void)[] = [paintSlide, paintFace, paintCaption, paintWatermark];
 
-export function paintFrame(context: CanvasRenderingContext2D, manifest: RenderManifest, frame: number, slide: CanvasImageSource): void {
+export function paintFrame(
+  context: CanvasRenderingContext2D,
+  manifest: RenderManifest,
+  frame: number,
+  slide: CanvasImageSource,
+  face: CanvasImageSource | null,
+): void {
   const view = frameAt(manifest, frame);
-  LAYERS.forEach((paintLayer) => paintLayer({ context, manifest, view, slide }));
+  LAYERS.forEach((paintLayer) => paintLayer({ context, manifest, view, slide, face }));
 }

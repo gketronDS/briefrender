@@ -78,7 +78,7 @@ test('a missing program, and one that fails or never ends, is one sentence', asy
   ];
   const good = await recording(1, ['-c:a', 'libopus', '-f', 'webm']);
   for (const [change, expected] of cases) {
-    const refused = await convertRecording('scn_01', good, 'matroska', newPath(), { ...tools, ...change }, 1_000);
+    const refused = await convertRecording('scn_01', good, 'matroska', newPath(), { ...tools, ...change }, { timeoutMs: 1_000 });
     assert.ok('problem' in refused);
     assert.match(refused.problem, expected);
   }
