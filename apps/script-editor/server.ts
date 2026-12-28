@@ -28,7 +28,7 @@ import type { GuardProblem } from './request-guard.ts';
 import type { DownloadReply, DownloadView, Refusal, TakeSavedReply, ViewReply, VoiceRunView } from './script-types.ts';
 import { readScriptView } from './script-view.ts';
 import type { VoiceSetup } from './script-view.ts';
-import { clearTake, saveTake, useTake } from './take-actions.ts';
+import { changeLook, clearTake, saveTake, useTake } from './take-actions.ts';
 import type { EditorTools, TakeContext } from './take-actions.ts';
 import { prepareFreeVoice, preparePaidVoice, previewPaidVoice } from './voice-actions.ts';
 import type { ReadyRun, VoiceContext } from './voice-actions.ts';
@@ -120,9 +120,9 @@ const CONTENT_SECURITY_POLICY = [
   "trusted-types 'none'",
 ].join('; ');
 
-// Only the microphone, and only for this page itself. A browser has no way to say "nothing else", so
-// the other devices that a page can ask for are named.
-const PERMISSIONS_POLICY = ['microphone=(self)', 'camera=()', 'display-capture=()', 'geolocation=()', 'hid=()', 'midi=()', 'payment=()', 'serial=()', 'usb=()'].join(', ');
+// Only the microphone and the camera, and only for this page itself. A browser has no way to say
+// "nothing else", so the other devices that a page can ask for are named.
+const PERMISSIONS_POLICY = ['microphone=(self)', 'camera=(self)', 'display-capture=()', 'geolocation=()', 'hid=()', 'midi=()', 'payment=()', 'serial=()', 'usb=()'].join(', ');
 
 const SECURITY_HEADERS = {
   'content-security-policy': CONTENT_SECURITY_POLICY,
@@ -327,6 +327,7 @@ export async function openFolderEditor(options: FolderEditorOptions): Promise<Fo
     ['/api/check', (body: unknown) => changePlan(() => checkNarration(folder, body))],
     ['/api/take/use', (body: unknown) => changePlan(() => useTake(takeContext, body))],
     ['/api/take/clear', (body: unknown) => changePlan(() => clearTake(takeContext, body))],
+    ['/api/presenter', (body: unknown) => changePlan(() => changeLook(takeContext, body))],
     ['/api/voice/preview', (body: unknown) => previewPaidVoice(voiceContext, body)],
     ['/api/voice/send', (body: unknown) => startVoiceRun(() => preparePaidVoice(voiceContext, body))],
     ['/api/voice/free', (body: unknown) => startVoiceRun(() => prepareFreeVoice(voiceContext, body, voiceSetup.freeDrivers))],
