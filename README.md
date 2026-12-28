@@ -144,11 +144,11 @@ If you have no deck yet, write a brief instead: a JSON file of facts and slides.
 This turns the `deck.json` that step 1 wrote into `plan.json`: the scenes of the video, each with its narration, duration and camera move. It asks Claude models for the outline and the narration, so a real run costs money. There is a free stand-in to try everything first, and every paid run must be previewed and then confirmed.
 
 ```
-npm run cli -- plan <folder> (--preview | --stand-in | --confirm-cost <digest>)
+npm run cli -- plan <folder> (--preview | --stand-in | --confirm-cost <digest>) [--replace]
     [--annotate-model <id>] [--outline-model <id>] [--narration-model <id>]
 ```
 
-`<folder>` is the folder step 1 wrote. The command reads `deck.json` from it and writes `plan.json`, `plan-cost.json`, `plan-cost-history.jsonl` (real runs only) and the reply cache `model-replies/` into it, so the plan's paths to the deck's pictures stay valid. The plan id is `plan_<deck id>`.
+`<folder>` is the folder step 1 wrote. The command reads `deck.json` from it and writes `plan.json`, `plan-written.json`, `plan-cost.json`, `plan-cost-history.jsonl` (real runs only) and the reply cache `model-replies/` into it, so the plan's paths to the deck's pictures stay valid. The plan id is `plan_<deck id>`.
 
 Each run is tracked (models, tokens, cost, times; not the deck's text) on a [Langfuse](https://langfuse.com) server of your own, and nowhere else. Until you set one up, nothing is recorded. Turn it off with `npm run cli -- tracking off`: one choice for every run that uses the same home folder (`HOME`, or `XDG_CONFIG_HOME`); see [docs/tracing-with-langfuse.md](docs/tracing-with-langfuse.md).
 
@@ -191,6 +191,10 @@ Change a stage's model with `--annotate-model`, `--outline-model` or `--narratio
 - **At most** is the most the run can cost. It counts one token per byte, the widest characters, every reply at its full allowance and every scene's narration retried once.
 
 A real run is stopped before it can pass "At most": a budget guard checks every request, before it is sent, against what is left of the approved count and cost. Narration requests depend on the outline's reply, so the preview cannot list them; it bounds them instead.
+
+### Planning again after an edit
+
+`plan` does not write over a `plan.json` that was changed since it was planned, for example with `edit`, in the script editor or in a text editor. It says so and sends nothing; the preview says it too. Use `update` to take a changed brief into that plan, plan in another folder to have both, or add `--replace` to lose the changes. `plan` recognizes its own plan by the fingerprint in `plan-written.json`. A plan from before this file existed is treated as changed. Anything under `fact_check` does not count as a change. If you change `plan.json` in a text editor while `plan` runs, your version stays and the new plan is not written.
 
 ### Approval, reruns and the reply cache
 
