@@ -68,7 +68,7 @@ export async function openIntoFolder(
     const { name, version, headVersion, voice, paidClips, hiddenClips } = project;
     return {
       status: 'opened', name, version, headVersion, original, originalName: filled.originalName,
-      trackNumber: voice?.number ?? null, otherPaidFiles: paidClips.length, hiddenClips,
+      trackNumber: voice?.number ?? null, otherPaidFiles: paidClips.length, hiddenClips: hiddenClips.map((clip) => clip.path),
     };
   } catch (error) {
     return refusalForError(error);

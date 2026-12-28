@@ -39,9 +39,9 @@ export interface OpenedProject {
   // Every paid clip of the project and the record beside it, the newest file of each path, whichever
   // version is opened. A path that `voice` uses is left out: there the file of the voice counts.
   paidClips: OpenedFile[];
-  // Paths of paid clips whose newest file is in neither list, because a file of `voice` takes its
-  // place and has other contents. The caller names them to the person.
-  hiddenClips: string[];
+  // The newest files that are in neither list, because a file of `voice` takes their place and has
+  // other contents. The caller must not write them to their own paths, and names them to the person.
+  hiddenClips: OpenedFile[];
 }
 
 export type OpenResult = { status: 'opened'; project: OpenedProject } | { status: 'refused'; refusal: ProjectRefusal };
@@ -78,8 +78,7 @@ export function openProject(services: ProjectServices, principal: Principal, inp
 function clipsBesideVoice(newestClips: OpenedFile[], voiceFiles: OpenedFile[]): Pick<OpenedProject, 'paidClips' | 'hiddenClips'> {
   const paidClips = filesBeside(newestClips, voiceFiles.map((file) => file.path));
   const openedContents = new Set([...voiceFiles, ...paidClips].map(({ object }) => object.sha256));
-  const hidden = newestClips.filter(({ object }) => !openedContents.has(object.sha256));
-  return { paidClips, hiddenClips: hidden.map((clip) => clip.path) };
+  return { paidClips, hiddenClips: newestClips.filter(({ object }) => !openedContents.has(object.sha256)) };
 }
 
 async function readDeckFiles(sql: SqlRunner, principal: Principal, projectId: string, deckSha256: string): Promise<OpenedFile[]> {

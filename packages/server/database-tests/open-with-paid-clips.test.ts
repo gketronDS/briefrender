@@ -76,11 +76,12 @@ test('where the voice of the version names the same file, the file of the voice 
   await keep([paid, other]);
   await record([paid]);
   assert.deepEqual((await open()).hiddenClips, []);
-  await keep([await sound(PATH, 'edited later')]);
+  const edited = await sound(PATH, 'edited later');
+  await keep([edited]);
   const project = await open();
   assert.deepEqual(summary(project.voice?.files ?? []), summaryOfLocal([paid]));
   assert.deepEqual(summary(project.paidClips), summaryOfLocal([other]));
-  assert.deepEqual(project.hiddenClips, [PATH]);
+  assert.deepEqual(summary(project.hiddenClips), summaryOfLocal([edited]));
 });
 
 test('no paid clip stands in the way of a file of the voice, on any disk', async () => {
@@ -90,5 +91,5 @@ test('no paid clip stands in the way of a file of the voice, on any disk', async
   await record([await sound('voice/elevenlabs/s1-0a.mp3', 'small'), elsewhere]);
   const project = await open();
   assert.deepEqual(summary(project.paidClips), summaryOfLocal([other]));
-  assert.deepEqual(project.hiddenClips, ['voice/elevenlabs/S1-0a.mp3', 'voice/elevenlabs/s2.mp3']);
+  assert.deepEqual(project.hiddenClips.map((clip) => clip.path), ['voice/elevenlabs/S1-0a.mp3', 'voice/elevenlabs/s2.mp3']);
 });
