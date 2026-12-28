@@ -132,6 +132,28 @@ test('a paid run joins the trace of the plan run, with the cost of voice-cost.js
   assert.ok(!existsSync(join(folder, TRACE_SESSION_FILE)));
 });
 
+test("under the plan run of an experiment, every record carries that run's labels", async () => {
+  const folder = await freshJob({ drafted: false });
+  const experimentAttempt = {
+    experiment_id: PLAN_TRACE.sessionId,
+    variant: 'candidate',
+    case_id: 'markers',
+    case_version: 1,
+    case_sha256: 'ab'.repeat(32),
+    attempt: 2,
+    kind: 'real',
+  } as const;
+  const plan = parseVideoPlan(JSON.parse(await readFile(join(folder, 'plan.json'), 'utf8')));
+  await rememberDraft(folder, plan, { ...PLAN_TRACE, experimentAttempt });
+  const { exitCode, spans } = await paid(folder, TRACED);
+  assert.equal(exitCode, 0);
+  assert.equal(spans.length, 3);
+  for (const { attributes } of spans) {
+    assert.equal(attributes['langfuse.trace.metadata.variant'], '"candidate"');
+    assert.equal(attributes['langfuse.trace.metadata.attempt'], '2');
+  }
+});
+
 test('without a recorded plan run it is a trace of its own, in the session of the folder', async () => {
   const folder = await freshJob({ drafted: false });
   const { spans, stdout } = await paid(folder, TRACED);

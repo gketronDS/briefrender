@@ -19,6 +19,7 @@ import type { DraftScene } from '../../orchestrator/director/draft-comparison.ts
 import { NARRATION_PROMPT_ID } from '../../orchestrator/director/narrate.ts';
 import { OUTLINE_PROMPT_ID } from '../../orchestrator/director/outline.ts';
 import type { PlanTrace } from '../../orchestrator/gateway/langfuse-run.ts';
+import { ExperimentAttemptSchema } from './experiment-files.ts';
 
 export const DRAFT_FILE = 'trace-draft.json';
 export const RENDER_COUNT_FILE = 'trace-renders.json';
@@ -43,6 +44,8 @@ const DraftFileSchema = z.object({
   root_span_id: SpanIdSchema,
   session_id: z.uuidv4(),
   environment: z.enum(['stand-in', 'paid']),
+  // Damaged labels are left out, and the rest of the file can still be used.
+  experiment_attempt: ExperimentAttemptSchema.optional().catch(undefined),
   prompts: z.array(PromptSchema).refine((prompts) => new Set(prompts.map(({ id }) => id)).size === prompts.length),
   drafted_at: z.iso.datetime(),
   revision: z.number().int(),
@@ -68,6 +71,7 @@ export async function rememberDraft(folder: string, plan: DraftedPlan, planTrace
     root_span_id: planTrace.rootSpanId,
     session_id: planTrace.sessionId,
     environment: planTrace.environment,
+    experiment_attempt: planTrace.experimentAttempt,
     // A prompt this file does not know, such as a new one, is left out; it would make the whole
     // file unusable.
     prompts: planTrace.prompts.map((prompt) => PromptSchema.safeParse(prompt).data).filter((prompt) => prompt !== undefined),
@@ -90,8 +94,10 @@ export async function readDraft(folder: string): Promise<DraftRecord | null> {
     return null;
   }
   const { trace_id: traceId, root_span_id: rootSpanId, session_id: sessionId, environment, prompts } = content;
+  const experimentAttempt = content.experiment_attempt;
+  const experimentFacts = experimentAttempt === undefined ? {} : { experimentAttempt };
   return {
-    planTrace: { traceId, rootSpanId, sessionId, environment, prompts },
+    planTrace: { traceId, rootSpanId, sessionId, environment, prompts, ...experimentFacts },
     draftedAt: new Date(content.drafted_at),
     revision: content.revision,
     scenes: content.scenes,

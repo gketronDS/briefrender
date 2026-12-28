@@ -40,7 +40,11 @@ export async function recordPaidVoice(io: CliIo, { folder, tracing, draft }: Voi
     adding: 'Adding the cost of this voice run, and no text,',
     target: planTrace === null ? 'a trace of its own' : 'the trace of its plan run',
     // Always 'paid', also when the free stand-in wrote the plan: this money was really spent.
-    readRunFacts: async () => ({ environment: 'paid', sessionId: planTrace?.sessionId ?? (await traceSessionId(folder)) }),
+    readRunFacts: async () => ({
+      environment: 'paid',
+      sessionId: planTrace?.sessionId ?? (await traceSessionId(folder)),
+      experimentAttempt: planTrace?.experimentAttempt,
+    }),
     prepare: async () => (run) => run.recordVoice(planTrace, facts),
   });
 }

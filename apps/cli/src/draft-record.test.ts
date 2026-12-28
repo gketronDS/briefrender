@@ -42,6 +42,29 @@ test('a draft is read back as it was remembered, and its file holds no sentence'
   assert.deepEqual(await readdir(folder), [DRAFT_FILE]);
 });
 
+const EXPERIMENT_ATTEMPT = {
+  experiment_id: PLAN_TRACE.sessionId,
+  variant: 'baseline',
+  case_id: 'charts',
+  case_version: 1,
+  case_sha256: 'ab'.repeat(32),
+  attempt: 1,
+  kind: 'rehearsal',
+} as const;
+
+test("the labels of an experiment's run are kept; damaged ones are left out, and the rest can still be read", async (t) => {
+  const folder = await freshFolder(t);
+  const labelled = { ...PLAN_TRACE, experimentAttempt: EXPERIMENT_ATTEMPT };
+  await rememberDraft(folder, PLAN, labelled);
+  assert.deepEqual((await readDraft(folder))?.planTrace, labelled);
+
+  const path = join(folder, DRAFT_FILE);
+  const content = JSON.parse(await readFile(path, 'utf8'));
+  content.experiment_attempt.case_id = 'Secret words';
+  await writeFile(path, JSON.stringify(content));
+  assert.deepEqual((await readDraft(folder))?.planTrace, PLAN_TRACE);
+});
+
 test('a prompt that is not in the list is left out, and the rest can still be read', async (t) => {
   const folder = await freshFolder(t);
   const prompts = [{ id: 'plan.new', version: '1' }, ...PLAN_TRACE.prompts];
