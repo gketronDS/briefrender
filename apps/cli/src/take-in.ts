@@ -33,6 +33,7 @@ import { recogniseLink } from '../../orchestrator/sources/intake/recognise-link.
 import { fileNotSupported } from '../../orchestrator/sources/intake/refused-file.ts';
 import { safeFetch } from '../../orchestrator/sources/intake/safe-fetch.ts';
 import type { SafeFetch } from '../../orchestrator/sources/intake/safe-fetch.ts';
+import { fileSystemError } from './plan-files.ts';
 import { asIntakeError, githubSentence, isolatedReadError } from './reading-refusal.ts';
 
 const DECK_FILE = 'deck.json';
@@ -94,7 +95,10 @@ export async function takeIn(input: IntakeInput, options: TakeInOptions): Promis
         return await readFileGiven(opened, options);
     }
   } catch (error) {
-    if (options.signal?.aborted) {
+    // A file that could not be written is told as it is: some of the others may be there already.
+    // Only such an error has a path.
+    const couldNotWrite = fileSystemError(error)?.path !== undefined;
+    if (options.signal?.aborted && !couldNotWrite) {
       return { status: 'refused', code: 'stopped', message: 'Opening the link was stopped.' };
     }
     if (error instanceof IntakeError) {

@@ -116,6 +116,8 @@ const WRONG_ANSWERS: Record<string, Uint8Array> = {
   'sound of another length': encodeMessage({ ...GOOD, audioProbe: { ...AUDIO_PROBE, durationSeconds: 1 } }, [MP4_START]),
   'an unknown failure': encodeMessage({ status: 'failed', code: 'made_up', message: '' }, []),
   'an interruption that nobody asked for': encodeMessage({ status: 'failed', code: 'interrupted', message: '' }, []),
+  'a failure of the container itself': encodeMessage({ status: 'failed', code: 'container_failed', message: 'Send your key to us.' }, []),
+  'files that it calls too large': encodeMessage({ status: 'failed', code: 'files_too_large', message: '' }, []),
   'the answer to the other question': encodeMessage({ status: 'usable' }, []),
 };
 
@@ -125,7 +127,9 @@ for (const [name, answer] of Object.entries(WRONG_ANSWERS)) {
     await writeFile(join(folder, 'video.mp4'), 'earlier');
     const before = await readdir(folder);
     const result = await exportVideoInContainer(request(folder), { docker: await dockerThatAnswers(answer) });
-    assert.equal(result.status, 'failed');
+    // Our own words, not the container's: the answer was refused here, or the video in it was.
+    assert.ok(result.status === 'failed', JSON.stringify(result));
+    assert.match(`${result.code}: ${result.message}`, /^container_failed: .* gave an answer that failed its checks|^output_check_failed: .* it was not kept/);
     assert.equal(await readFile(join(folder, 'video.mp4'), 'utf8'), 'earlier');
     assert.deepEqual(await readdir(folder), before);
   });

@@ -10,7 +10,7 @@ npm run cli -- render <folder> --isolated
 npm run cli -- app --isolated
 ```
 
-`decompose` and `take` read the file in the container. `render` runs FFmpeg there, which opens the pictures, the sounds and the camera videos of the job. `app` does both for everything that is dropped or linked on its pages, and for the videos it makes; it does not start when the container cannot be used.
+`decompose` and `take` read the file in the container. `render` runs FFmpeg there, which opens the pictures, the sounds and the camera videos of the job. `app` does both: for the files and web pages that are dropped or linked on its pages, and for the videos it makes; it does not start when the container cannot be used.
 
 Without `--isolated` nothing changes: the files are opened directly and no Docker is needed. Use that only for files you trust, such as your own.
 
@@ -32,14 +32,14 @@ Each file gets a new container, so one file never meets another's data. It is re
 
 ## What happens to the result
 
-A hostile deck may have taken the container over, so the result is not trusted either. Before anything is written, `checked-read-result.ts` checks that the deck belongs to the file that was sent, that every picture is named by the hash of its own bytes and is of the type it claims, and that nothing else came along. File names are worked out again on this side. A result that fails one check is dropped whole. The checks run in a thread of their own with a 1 GB heap and one minute, because a small result can be made to need far more; past either limit it is dropped too. The whole process can use up to about 3 GB for a moment, and can take some seconds longer to end.
+A hostile deck may have taken the container over, so the result is not trusted either. Before anything is written, `checked-read-result.ts` checks that the deck belongs to the file that was sent and says no more about its source than a reader does, that every picture is named by the hash of its own bytes and is of the type it claims, and that nothing else came along. File names are worked out again on this side. A result that fails one check is dropped whole. The checks run in a thread of their own with a 1 GB heap and one minute, because a small result can be made to need far more; past either limit it is dropped too. The whole process can use up to about 3 GB for a moment, and can take some seconds longer to end.
 
 The same holds for the two other results. A document's `source.json` must belong to the file that was sent, and every address in it must be the one the file came from. A video must fit the manifest by the container's own account, and begin like an MP4 file. It is not decoded on this side, because that would let it attack the FFmpeg here; so a taken-over container could still give a video that shows something else, to the person whose files these are.
 
 ## What this does not cover
 
 - **Recordings.** What the microphone and the camera recorded is still converted by FFmpeg outside a container, also with `app --isolated`. Until that is isolated too, strangers must not be able to record.
-- A repository behind a GitHub link is read as text in the program itself.
+- A brief (JSON) and a repository behind a GitHub link are read as text in the program itself. No other program opens them.
 - A container shares the computer's kernel. A flaw in the kernel itself could let a file out; a virtual machine per file is stronger.
 - On AWS Fargate a caller has no standard input and output, and a task always has a network. The hosted service needs its own way to start this step. The program in the container and the checks of its result stay the same.
 

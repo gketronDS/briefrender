@@ -70,7 +70,7 @@ export function checkReadAnswer(answer: Uint8Array, original: OriginalFile): Che
   }
   files.delete(DECK_FILE);
   const deck = readDeck(deckBytes);
-  checkIsDeckOf(deck, original);
+  checkIsDeckOf(deck, original, header.format);
   const pictures = checkPictures(deck, files);
   if (header.slide_images.status === 'rendered' && deck.units.some((unit) => unit.background === null)) {
     throw new Error('a slide has no picture although all were reported as made');
@@ -180,15 +180,22 @@ function splitFiles(listed: { path: string; size: number }[], body: Uint8Array):
   return files;
 }
 
+// All that a reader writes about where a deck comes from. Later steps believe more than this: the
+// editor turns an address in `facts` into a link, and `viewer` is told to the narration's writer.
+const READER_SOURCE_KEYS: ReadonlySet<string> = new Set(['format', 'filename', 'sha256', 'gaps', 'skipped_shapes']);
+
 // The id and source of a deck come from the file's own hash and name, which are known here.
-function checkIsDeckOf(deck: Deck, original: OriginalFile): void {
+function checkIsDeckOf(deck: Deck, original: OriginalFile, format: DeckAnswer['format']): void {
   const { sha256 } = original;
   const isSameFile = deck.source.sha256 === sha256 && deck.source.filename === original.filename;
-  // No reader writes an address there. takeIn adds the one that the person gave.
-  if (deck.source.url !== undefined) {
-    throw new Error('the deck names an address');
+  if (Object.keys(deck.source).some((key) => !READER_SOURCE_KEYS.has(key))) {
+    throw new Error('the deck says more about its source than a reader does');
   }
-  if (!isSameFile || deck.id !== `deck_${sha256.slice(0, 16)}`) {
+  // Only a brief has facts to cite.
+  if (Object.values(deck.elements).some((element) => (element.fact_ids ?? []).length > 0)) {
+    throw new Error('an element cites facts, which no file has');
+  }
+  if (!isSameFile || deck.source.format !== format || deck.id !== `deck_${sha256.slice(0, 16)}`) {
     throw new Error('the deck does not belong to the file that was sent');
   }
 }

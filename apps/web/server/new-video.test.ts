@@ -295,6 +295,14 @@ test('with isolation a file is opened only in the container', async (t) => {
   assert.deepEqual(await readdir(app.root), []);
 });
 
+test('a zip is left to the container whatever its name says', async (t) => {
+  const app = await openApp(t, undefined, { fetch: NO_NETWORK, isolation: { docker: join(scratch, 'no-such-docker') } });
+  // Looking into this one would fail, and its name would then make it a brief.
+  const brokenZip = Buffer.from('PK\u0003\u0004 and nothing that belongs in a zip', 'latin1');
+  assert.equal((await app.send({ ...WORDS, fileName: 'brief.json' }, brokenZip)).status, 202);
+  assert.match(JSON.stringify(await app.ended()), /Files are opened only in a sealed container here/);
+});
+
 // ── Ending ───────────────────────────────────────────────────────────────────
 
 test('Ctrl-C waits for the video that is being made', async (t) => {

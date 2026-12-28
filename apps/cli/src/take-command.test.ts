@@ -255,3 +255,22 @@ test('Ctrl-C stops the container, and nothing is written', async (t) => {
   assert.ok(Date.now() - startedAt < 15_000);
   assert.equal((await readdir(folder)).includes('new'), false);
 });
+
+test('while the given file is still being read, Ctrl-C ends the program as ever', async (t) => {
+  const folder = await temporaryFolder(t);
+  const docker = await writeStandInDocker(folder, 'exit 0');
+  let isListening = false;
+  const onInterrupt = () => {
+    isListening = true;
+    return () => {};
+  };
+  const { code } = await run([join(folder, 'missing.pdf'), '--out', join(folder, 'new'), '--isolated'], { isolation: { docker }, onInterrupt });
+  assert.deepEqual([code, isListening], [1, false]);
+});
+
+test('a file that could not be written is told, also after Ctrl-C', async (t) => {
+  const folder = await temporaryFolder(t);
+  await writeFile(join(folder, 'a-file'), '');
+  const input = { filename: 'plans.txt', bytes: Buffer.from('Two plans.') };
+  await assert.rejects(takeIn(input, { fetch: noFetch, outputDir: join(folder, 'a-file', 'new'), signal: AbortSignal.abort() }), { code: 'ENOTDIR' });
+});

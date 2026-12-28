@@ -51,16 +51,20 @@ export async function runTakeCommand(argv: string[], io: CliIo, environment: Tak
     return EXIT_FAILED;
   }
 
-  // Ctrl-C must also stop the container. Without one it ends this program at once, as ever.
   const stopping = new AbortController();
   let interruptedBy: InterruptSignal | undefined;
-  const stopListening = isolation === undefined ? undefined : environment.onInterrupt?.((signal) => {
-    interruptedBy ??= signal;
-    stopping.abort();
-  });
+  let stopListening: (() => void) | undefined;
   let result: IntakeResult;
   try {
     const input = await inputOf(args.given);
+    // Ctrl-C must also stop the container. Without one it ends this program at once, as ever; so it
+    // does while the file is read above, which may wait for a slow disk and cannot be stopped.
+    if (isolation !== undefined) {
+      stopListening = environment.onInterrupt?.((signal) => {
+        interruptedBy ??= signal;
+        stopping.abort();
+      });
+    }
     const { fetch, safeFetch, readRepository, now } = environment;
     const onProgress = (sentence: string) => io.stdout.write(`${sentence}\n`);
     result = await takeIn(input, { fetch, safeFetch, readRepository, now, wholeFolder: args.wholeFolder, isolation, signal: stopping.signal, outputDir: args.folder, onProgress });

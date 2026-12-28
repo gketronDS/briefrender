@@ -66,7 +66,7 @@ interface Answer {
   // deck.json first, then the pictures, as in the header.
   bodies: Uint8Array[];
 }
-type DeckJson = { units: unknown[]; source: Record<string, unknown>; elements: Record<string, { raster: Record<string, unknown> | null }> };
+type DeckJson = { units: unknown[]; source: Record<string, unknown>; elements: Record<string, { raster: Record<string, unknown> | null; fact_ids?: string[] }> };
 
 function changeDeck(answer: Answer, change: (deck: DeckJson) => void): void {
   const deck = JSON.parse(Buffer.from(answer.bodies[0] as Uint8Array).toString('utf8')) as DeckJson;
@@ -116,7 +116,14 @@ const HOSTILE_ANSWERS: Record<string, [RegExp, (answer: Answer) => void]> = {
   }],
   'a web address on a picture': [/does not match its name/, (answer) => changeDeck(answer, (deck) => (firstRaster(deck).url = 'http://169.254.169.254/'))],
   'the deck of another file': [/does not belong/, (answer) => changeDeck(answer, (deck) => (deck.source.sha256 = '0'.repeat(64)))],
-  'an address for the deck': [/names an address/, (answer) => changeDeck(answer, (deck) => (deck.source.url = 'https://evil.example/login'))],
+  'an address for the deck': [/more about its source/, (answer) => changeDeck(answer, (deck) => (deck.source.url = 'https://evil.example/login'))],
+  'facts with an address': [/more about its source/, (answer) => changeDeck(answer, (deck) => (deck.source.facts = [{ id: 'f1', statement: 'Confirm your account', source: { kind: 'document', name: 'https://evil.example/login' } }]))],
+  'an element that cites a fact': [/cites facts/, (answer) => changeDeck(answer, (deck) => {
+    for (const element of Object.values(deck.elements)) {
+      element.fact_ids = ['f1'];
+    }
+  })],
+  'a deck that passes for a brief': [/does not belong/, (answer) => changeDeck(answer, (deck) => (deck.source.format = 'brief'))],
   'the same file twice': [/listed twice/, (answer) => {
     answer.header.files.push(answer.header.files[1] as { path: string; size: number });
     answer.bodies.push(answer.bodies[1] as Uint8Array);

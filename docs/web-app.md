@@ -6,7 +6,7 @@ The web app lists your videos, makes new ones, with a story that you approve, an
 npm run cli -- app [<videos folder>] [--port <n>] [--isolated]
 ```
 
-The videos folder is `briefrender-videos` in your home folder when you name none. That one need not exist yet: it is made with your first video. A folder that you name must exist. The command prints an address, by default `http://127.0.0.1:4181/`; open it in a browser on the same computer. The command never opens one. `--port 0` takes any free port. The `script` command uses 4180, so both can run. With `--isolated` the app opens files and links, and makes videos, only inside a container; see [untrusted-files.md](untrusted-files.md).
+The videos folder is `briefrender-videos` in your home folder when you name none. That one need not exist yet: it is made with your first video. A folder that you name must exist. The command prints an address, by default `http://127.0.0.1:4181/`; open it in a browser on the same computer. The command never opens one. `--port 0` takes any free port. The `script` command uses 4180, so both can run. With `--isolated` the app opens files and web pages, and makes videos, only inside a container. A brief and a repository it still reads itself, as text; see [untrusted-files.md](untrusted-files.md).
 
 Press Ctrl-C in the terminal to end the app. Work that has begun in any video is finished first, and a paid voice run sends nothing more. A recording that a page is still sending is not waited for; it stays on the page.
 
