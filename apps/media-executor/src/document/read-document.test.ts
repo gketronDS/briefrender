@@ -113,6 +113,7 @@ test('a hidden part of a page ends where HTML ends it, and the rest is kept', as
     ['<p>One <span hidden>No</p>Yes', ['text [] One\n\nYes']],
     ['<section><div hidden>No</section>Yes', ['text [] Yes']],
     ['<div><template><p>a</div>No</template>Yes</div>', ['text [] Yes']],
+    ['<div><a><svg><path d=1></a></div><p>Yes</p>', ['text [] Yes']],
     ['<svg/>Yes<math/>', ['text [] Yes']],
     ['<div hidden><svg/><div>No</div>No</div>Yes', ['text [] Yes']],
     ['<form action="x"><h1>T</h1><p>Yes</p><button>Send</button></form>', ['text [T] Yes']],
@@ -138,8 +139,8 @@ test('raised signs never make another number, in any format', async () => {
 });
 
 test('raised letters are powers, ordinals or small labels', async () => {
-  const page = '<p>2<sup>n</sup>, O(n<sup>k</sup>), 40 feet<sup>2</sup>, 9 seconds<sup>2</sup>, the n<sup>th</sup>, parameters<sup>1</sup>, Brand<sup>TM</sup>, Gateway<sup>new</sup></p>';
-  assert.deepEqual(shape((await read(page, 'html')).passages), ['text [] 2^n, O(n^k), 40 feet^2, 9 seconds^2, the nth, parameters, BrandTM, Gateway new']);
+  const page = '<p>2<sup>n</sup>, O(n<sup>k</sup>), 40 feet<sup>2</sup>, 9 seconds<sup>2</sup>, 9.8 meters per second<sup>2</sup>, $20 billion<sup>3</sup>, FY2023 revenue<sup>1</sup>, the n<sup>th</sup>, parameters<sup>1</sup>, Brand<sup>TM</sup>, Gateway<sup>new</sup></p>';
+  assert.deepEqual(shape((await read(page, 'html')).passages), ['text [] 2^n, O(n^k), 40 feet^2, 9 seconds^2, 9.8 meters per second^2, $20 billion [3], FY2023 revenue, the nth, parameters, BrandTM, Gateway new']);
   assert.deepEqual(shape((await read('2<sup><i>n</i></sup>', 'markdown')).passages), ['text [] 2^n']);
 });
 
@@ -209,6 +210,11 @@ test('Markdown: shown code keeps its comments, and hidden ones go wherever code 
     ],
     [['1. Add this:', '', '        <script src="x.js"></script>', '', '2. Done'], ['list [] 1. Add this:', 'code [] <script src="x.js"></script>', 'list [] 2. Done']],
     [['- One', '', '  More.', '', '  - In', '', '    Deep.', '- Two'], ['list [] • One More.\n• In Deep.\n• Two']],
+    [['- Git', '', 'Then run:', '', '    git clone <url> app', '    cd app # <!-- keep -->'], ['list [] • Git', 'text [] Then run:', 'code [] git clone <url> app\ncd app # <!-- keep -->']],
+    [['- Git', '***', '', '    git clone <url>'], ['list [] • Git', 'code [] git clone <url>']],
+    [['1. Clone:', '', '\t\tgit clone <url>'], ['list [] 1. Clone:', 'code [] git clone <url>']],
+    [['1. a', '', '   ### Sub', '', '    para <!-- h -->'], ['list [] 1. a', 'text [Sub] para']],
+    [['- a', '    - b', '', '  Then:', '', '      git clone <url>'], ['list [] • a\n• b Then:', 'code [] git clone <url>']],
     [['1. ```js', '   run()', '     x', '   ```'], ['code [] run()\n  x']],
     [['Not a digit: [^a-z] here'], ['text [] Not a digit: [^a-z] here']],
   ];

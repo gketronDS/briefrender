@@ -10,7 +10,7 @@ const ENDS_PARAGRAPH: ReadonlySet<string> = new Set([
 ]);
 
 // Nothing outside these can end them.
-const CLOSED_ONLY_BY_ITSELF: ReadonlySet<string> = new Set(['template', 'svg', 'math', 'select', 'object']);
+const CLOSED_ONLY_BY_ITSELF: ReadonlySet<string> = new Set(['template', 'select', 'object']);
 
 interface EndsByItself {
   // The opening tags that end it, unless they stand in a list or table of its own.

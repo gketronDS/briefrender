@@ -52,8 +52,9 @@ class MarkdownReader {
   // The names of the footnotes that have words; only these are marks where they stand in a text.
   readonly #footnotes: ReadonlySet<string>;
   #previousIsBlank = true;
-  // How far in the words of the last list item stand; what follows as far in belongs to the item.
-  #itemWidth = 0;
+  // How far in the words of each open list item stand, the innermost last. A line that stands as
+  // far in belongs to the item.
+  readonly #itemWidths: number[] = [];
   readonly #blocks: Block[] = [];
   #title: string | null = null;
   #pictureCount = 0;
@@ -64,8 +65,8 @@ class MarkdownReader {
   readonly #steps = new StepNumbers();
 
   constructor(lines: string[]) {
-    this.#lines = lines;
-    this.#hidden = new HiddenText(lines);
+    this.#lines = lines.map(withLeadingBlanks);
+    this.#hidden = new HiddenText(this.#lines);
     this.#footnotes = new Set(lines.flatMap((line) => FOOTNOTE.exec(line)?.[1] ?? []));
   }
 
@@ -74,6 +75,9 @@ class MarkdownReader {
       if (this.#fence !== null && this.#takeCode(this.#fence, line)) {
         this.#previousIsBlank = false;
         continue;
+      }
+      if (!this.#hidden.isOpen) {
+        this.#leaveItems(withoutQuoteMarks(line));
       }
       const isCode = !this.#hidden.isOpen && this.#isIndentedCode(withoutQuoteMarks(line));
       const shown = isCode ? line : this.#hidden.shownOf(line, index);
@@ -104,6 +108,17 @@ class MarkdownReader {
     return true;
   }
 
+  get #itemWidth(): number {
+    return this.#itemWidths.at(-1) ?? 0;
+  }
+
+  // Ends the items that the line stands further out than.
+  #leaveItems(line: string): void {
+    while (line.trim() !== '' && this.#itemWidth > blanksBefore(line)) {
+      this.#itemWidths.pop();
+    }
+  }
+
   // Lines that stand four blanks further in than the text around them show code, unless they go
   // on with a paragraph.
   #isIndentedCode(line: string): boolean {
@@ -120,7 +135,9 @@ class MarkdownReader {
     const [, indent = '', marks] = FENCE.exec(isItemWithCode ? itemWords : line) ?? [];
     if (marks !== undefined && (isItemWithCode || !this.#isIndentedCode(line))) {
       this.#close();
-      this.#itemWidth = isItemWithCode ? line.length - itemWords.length : this.#itemWidth;
+      if (isItemWithCode) {
+        this.#itemWidths.push(line.length - itemWords.length);
+      }
       this.#fence = { marks, indent: isItemWithCode ? this.#itemWidth : indent.length, quoteDepth: splitQuoteMarks(typed, Infinity).depth };
       return;
     }
@@ -159,9 +176,6 @@ class MarkdownReader {
   #takeWords(line: string, nextLine: string): void {
     const open = this.#open;
     const startsTable = line.includes('|') && nextLine.includes('|') && isTableRule(nextLine);
-    if (open?.kind !== 'list' && /^\S/.test(line)) {
-      this.#itemWidth = 0;
-    }
     if (startsTable || (open?.kind === 'table' && line.includes('|'))) {
       this.#add('table', line);
       return;
@@ -171,7 +185,7 @@ class MarkdownReader {
     const isMidSentence = open?.kind === 'text' && !this.#previousIsBlank && item?.[2] !== undefined && item[2] !== '1';
     if (item !== null && !isMidSentence && !this.#isIndentedCode(line)) {
       const mark = item[2] === undefined ? '•' : `${this.#steps.next((item[1] ?? '').length, item[2])}.`;
-      this.#itemWidth = line.length - (item[3] ?? '').length;
+      this.#itemWidths.push(line.length - (item[3] ?? '').length);
       this.#add('list', `${mark} ${item[3] ?? ''}`);
     } else if (this.#isIndentedCode(line)) {
       this.#add('code', withoutIndent(line, this.#itemWidth).replace(INDENTED_CODE, ''));
@@ -229,7 +243,6 @@ class MarkdownReader {
   }
 
   #addHeading(level: number, typed: string): void {
-    this.#itemWidth = 0;
     this.#steps.startAgain();
     this.#pictureCount += countPictures(typed);
     const text = this.#wordsOf(typed);
@@ -296,8 +309,22 @@ function withoutQuoteMarks(line: string): string {
 }
 
 function withoutIndent(line: string, width: number): string {
-  const blanks = /^\s*/.exec(line)?.[0].length ?? 0;
-  return line.slice(Math.min(blanks, width));
+  return line.slice(Math.min(blanksBefore(line), width));
+}
+
+function blanksBefore(line: string): number {
+  return /^\s*/.exec(line)?.[0].length ?? 0;
+}
+
+// A tab goes on to the next fourth place, as it does for Markdown.
+function withLeadingBlanks(line: string): string {
+  return line.replace(/^ {0,3}\t[ \t]*/, (blanks) => {
+    let width = 0;
+    for (const blank of blanks) {
+      width = blank === '\t' ? width + 4 - (width % 4) : width + 1;
+    }
+    return ' '.repeat(width);
+  });
 }
 
 // Settings between two '---' lines at the very top, which many site builders use.
