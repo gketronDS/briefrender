@@ -85,6 +85,10 @@ export interface PlanEnvironment {
   // main.ts passes one built on `process`; tests pass a fake and fire it themselves.
   // Without it a paid run cannot be interrupted cleanly, as before.
   onInterrupt?: (listener: (signal: InterruptSignal) => void) => () => void;
+  // Called once a paid plan is complete, right before it takes the place of plan.json and with
+  // the folder still locked. The web app keeps the earlier plan here. If it fails to write, the
+  // earlier plan.json stays.
+  beforeReplacingPlan?: () => Promise<void>;
   // Where a traced run's spans go instead of the Langfuse server named in `env`. Only
   // tests set it, to keep them in memory. The caller sends the spans with flushTracing().
   traceExporter?: SpanExporter;
@@ -227,12 +231,12 @@ function costLines(records: ModelCallRecord[], approved: ApprovedRun, counted: B
 // Writes a file (or, with 'append', adds one line to it) and reports a failure as one
 // plain line. Returns false if it failed.
 async function writeOutputFile(io: CliIo, path: string, value: unknown, how: 'replace' | 'append' = 'replace'): Promise<boolean> {
+  return reportingWriteErrors(io, path, () => (how === 'append' ? appendJsonLine(path, value) : writeJsonFile(path, value)));
+}
+
+async function reportingWriteErrors(io: CliIo, path: string, write: () => Promise<void>): Promise<boolean> {
   try {
-    if (how === 'append') {
-      await appendJsonLine(path, value);
-    } else {
-      await writeJsonFile(path, value);
-    }
+    await write();
     return true;
   } catch (error) {
     const fileError = fileSystemError(error);
@@ -289,10 +293,13 @@ function tracedGateway(gateway: ModelGateway, tracing: RunTracing | null): Model
 
 // Writes plan.json, and first what is needed to notice later that a person changed it. Looks once
 // more, because the lock keeps our own commands out during the run, but not a text editor.
-async function writePlan(io: CliIo, { folder, replace }: PlanArguments, plan: VideoPlan): Promise<boolean> {
+async function writePlan(io: CliIo, { folder, replace }: PlanArguments, plan: VideoPlan, beforeReplacing?: () => Promise<void>): Promise<boolean> {
   const reason = replace ? null : await whyNotReplacePlan(folder);
   if (reason !== null) {
     io.stderr.write(`${printableSentence(reason)} That happened during this run, so the new plan was not written. ${AFTER_A_LATE_CHANGE}\n`);
+    return false;
+  }
+  if (beforeReplacing !== undefined && !(await reportingWriteErrors(io, folder, beforeReplacing))) {
     return false;
   }
   // If this fails it says so, and the plan is still worth writing.
@@ -448,7 +455,7 @@ async function runConfirmedMode(
     }
 
     const plan = outcome.plan;
-    const wrotePlan = await writePlan(io, args, plan);
+    const wrotePlan = await writePlan(io, args, plan, environment.beforeReplacingPlan);
     printLines(io.stdout, [planLine(plan), ...(wrotePlan ? [`Wrote ${planJsonPath(args.folder)}`] : []), ...costLines(settledRecords, approved, counted)]);
     return wroteCost && wrotePlan ? EXIT_OK : EXIT_FAILED;
   } finally {
