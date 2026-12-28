@@ -3,7 +3,8 @@
 // (unless skipped) one picture per slide or page into a folder. Every other command has a file of its own,
 // <name>-command.ts: `brief` makes such a folder from a brief, with no .pptx, `plan`
 // (step 2) turns the folder's deck.json into plan.json, `render` (step 3a) turns both into
-// the manifest and the video, and `project` saves the folder in a database.
+// the manifest and the video, `project` saves the folder in a database, and `job` works on
+// what was saved there, in the background.
 import { mkdir, readFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -23,6 +24,7 @@ import { DRAFT_USAGE_LINE, runDraftCommand } from './draft-command.ts';
 import { EDIT_USAGE_LINE, runEditCommand } from './edit-command.ts';
 import { FACTS_USAGE_LINE, runFactsCommand } from './facts-command.ts';
 import { INSPECT_USAGE_LINE, runInspectCommand } from './inspect-command.ts';
+import { JOB_USAGE_LINES } from './job-arguments.ts';
 import { PLAN_USAGE_LINE } from './plan-arguments.ts';
 import { interruptedExitCode, runPlanCommand } from './plan-command.ts';
 import type { InterruptSignal, PlanEnvironment } from './plan-command.ts';
@@ -65,6 +67,7 @@ const USAGE_LINES = [
   RENDER_USAGE_LINE,
   TRACKING_USAGE_LINE,
   ...PROJECT_USAGE_LINES,
+  ...JOB_USAGE_LINES,
 ];
 
 // Only the first line keeps its 'Usage: '; the others are lined up under it. (The plan
@@ -218,9 +221,14 @@ export async function runCli(argv: string[], io: CliIo, planEnvironment?: PlanEn
     case 'tracking':
       return runTrackingCommand(commandArguments, io, environment.env);
     case 'project': {
-      // Loaded only here: it brings the database driver, which no other command needs.
+      // Loaded only here: it brings the database driver, which only `project` and `job` need.
       const { runProjectCommand } = await import('./project-command.ts');
       return runProjectCommand(commandArguments, io, environment.env);
+    }
+    case 'job': {
+      // Loaded only here, for the same reason.
+      const { runJobCommand } = await import('./job-command.ts');
+      return runJobCommand(commandArguments, io, environment);
     }
   }
 
