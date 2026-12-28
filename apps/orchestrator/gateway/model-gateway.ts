@@ -12,6 +12,13 @@ export type PlanStage = 'annotate' | 'outline' | 'narration';
 export type StoryStage = 'story.select' | 'story.propose' | 'story.check';
 export type ModelStage = StoryStage | PlanStage;
 
+// Which prompt template a request was filled from. The id and version are
+// the constants kept next to the template.
+export interface PromptTemplateRef {
+  id: string;
+  version: string;
+}
+
 export interface TextRequest {
   stage: ModelStage;
   // For messages and records only, never sent: 'el_1_2', 'outline', 'scn_02', 'scn_02 retry'.
@@ -19,6 +26,9 @@ export interface TextRequest {
   model: string;
   maxTokens: number;
   prompt: string;
+  // For traces only, like the label: requestBody leaves it out, so it is never sent and
+  // changes neither the reply cache's key nor the preview's digest.
+  promptTemplate?: PromptTemplateRef;
 }
 
 export interface JsonRequest<T> extends TextRequest {
