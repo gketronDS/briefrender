@@ -1,6 +1,7 @@
 // The `check` command: compares the narration in plan.json with the evidence the plan holds,
 // writes the result into plan.json's `fact_check`, and prints a short report. No model is
-// asked and nothing is sent anywhere. docs/fact-check.md explains the result.
+// asked. When the plan run was recorded, the counts of the check are added to its trace (see
+// outcome-recording.ts). docs/fact-check.md explains the result.
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { parseDeck } from '../../../packages/contracts/src/deck.ts';
@@ -19,6 +20,8 @@ import type { InputFileCode } from './check-files.ts';
 import { canBeAnswered, checkedScenes, resultLines, summarize } from './check-summary.ts';
 import type { SceneCheck } from './check-summary.ts';
 import type { CliIo } from './cli.ts';
+import { decideOutcomeTracing, readDraftToRecord, recordCheck } from './outcome-recording.ts';
+import type { OutcomeTracking } from './outcome-recording.ts';
 import { fileSystemError, planJsonPath } from './plan-files.ts';
 import { withPlanLock } from './plan-lock.ts';
 
@@ -70,6 +73,8 @@ export interface CheckOptions {
   // Runs after the check is worked out and before plan.json is replaced. Tests use it to change
   // the file at that moment.
   beforeReplace?: () => Promise<void>;
+  // Without it nothing is recorded.
+  tracking?: OutcomeTracking;
 }
 
 export async function runCheckCommand(argv: string[], io: CliIo, options: CheckOptions = {}): Promise<number> {
@@ -79,13 +84,18 @@ export async function runCheckCommand(argv: string[], io: CliIo, options: CheckO
     return EXIT_USAGE;
   }
 
-  // Held from the first read to the rename, so an edit made meanwhile cannot be overwritten.
-  const locked = await withPlanLock(args.folder, () => checkFolder(args.folder, options));
+  // Held from the first read to the rename, so an edit made meanwhile cannot be overwritten, and
+  // the draft that is read is the one this plan came from. Nothing is waited for before the lock.
+  const locked = await withPlanLock(args.folder, async () => {
+    const tracing = await decideOutcomeTracing(options.tracking);
+    const checked = await checkFolder(args.folder, options);
+    return { tracing, checked, draft: await readDraftToRecord(args.folder, tracing) };
+  });
   if (!locked.ok) {
     io.stderr.write(`${locked.issue.message}\n`);
     return EXIT_FAILED;
   }
-  const checked = locked.value;
+  const { tracing, checked, draft } = locked.value;
   if ('issue' in checked) {
     io.stderr.write(`${checked.issue.message}\n`);
     return EXIT_FAILED;
@@ -102,6 +112,7 @@ export async function runCheckCommand(argv: string[], io: CliIo, options: CheckO
     io.stdout.write(`${line}\n`);
   }
   io.stdout.write(`Wrote ${planJsonPath(args.folder)}\n`);
+  await recordCheck(io, tracing, draft, checked);
 
   // Today a report with an unsupported claim never passes, so --strict adds nothing yet. It
   // states the caller's demand, and keeps it if the pass rule is ever relaxed.

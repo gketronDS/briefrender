@@ -4,7 +4,9 @@
 // files, exports the video with one FFmpeg run, and records how the video was made.
 // With a voice.json (from the voice command) the video also gets the narration's audio, and with
 // a presenter.json the faces recorded with that audio.
-// It never changes deck.json, plan.json, voice.json or presenter.json, and it makes no network call.
+// It never changes deck.json, plan.json, voice.json or presenter.json. When the plan run was
+// recorded, counts of what was changed since the draft are added to its trace (see
+// outcome-recording.ts); that is the only network call.
 import { randomBytes } from 'node:crypto';
 import { readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -27,6 +29,8 @@ import { damageWarning } from '../../media-executor/src/voice/voice-issues.ts';
 import type { CliIo } from './cli.ts';
 import { manifestSha256, manifestText, readJobManifest } from './job-manifest.ts';
 import type { JobManifest } from './job-manifest.ts';
+import { decideOutcomeTracing, readDraftToRecord, recordResult } from './outcome-recording.ts';
+import type { OutcomeTracking } from './outcome-recording.ts';
 import { interruptedExitCode } from './plan-command.ts';
 import type { InterruptSignal, PlanEnvironment } from './plan-command.ts';
 
@@ -232,6 +236,8 @@ export interface RenderOptions {
   // Registers a listener for the signals that end a program, as for the plan command. Without it
   // a signal ends this process at once, and FFmpeg goes on alone.
   onInterrupt?: PlanEnvironment['onInterrupt'];
+  // Without it nothing is recorded.
+  tracking?: OutcomeTracking;
 }
 
 // Writes the manifest and the caption files, exports the video and writes the report. Gives the
@@ -339,6 +345,9 @@ export async function runRenderCommand(argv: string[], io: CliIo, options: Rende
   }
   const folder = args.folder;
 
+  const tracing = await decideOutcomeTracing(options.tracking);
+  // Read before the plan; recordResult looks again, in case a plan run replaced both meanwhile.
+  const draft = await readDraftToRecord(folder, tracing);
   const read = await readJobManifest(folder, args);
   if (read.status === 'unreadable') {
     io.stderr.write(`${read.problem}\n`);
@@ -374,6 +383,10 @@ export async function runRenderCommand(argv: string[], io: CliIo, options: Rende
   const firstSignal = heardSignals[0];
   // A signal that came after the video was finished changes nothing.
   if (ending !== 'interrupted') {
+    // Whoever gave the signal wants the command to end, so nothing more is started.
+    if (ending === EXIT_OK && firstSignal === undefined) {
+      await recordResult(io, tracing, draft, read.plan, folder);
+    }
     return ending;
   }
   if (firstSignal === undefined) {

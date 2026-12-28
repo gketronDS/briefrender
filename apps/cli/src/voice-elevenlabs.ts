@@ -46,6 +46,8 @@ export interface VoiceEnvironment {
   // Told of each preview besides its being printed: the script editor page asks for the approval
   // with a button of its own.
   onPreview?: (shown: ShownPreview) => void;
+  // Told once of a run that was approved and began, however it ended.
+  onPaidRun?: (run: PaidVoiceRun) => void;
   // Replaced only by tests.
   requestTimeoutMs?: number;
   lastReplyWaitMs?: number;
@@ -55,6 +57,14 @@ export interface ShownPreview {
   preview: VoicePreview;
   // All that was printed but the last line, which says how to approve on the command line.
   lines: string[];
+}
+
+export interface PaidVoiceRun {
+  preview: VoicePreview;
+  outcome: Exclude<VoiceRunOutcome, 'in_progress'>;
+  records: readonly SpeechCallRecord[];
+  startedAt: Date;
+  endedAt: Date;
 }
 
 export interface ElevenLabsArguments {
@@ -176,6 +186,9 @@ async function sendWithRecord(args: ElevenLabsArguments, survey: VoiceSurvey, pr
   });
 
   let records: readonly SpeechCallRecord[] = [];
+  // Stays so when the disk fails.
+  let outcome: PaidVoiceRun['outcome'] = 'failed';
+  const startedAt = new Date();
   const folder = survey.work.realJobFolder;
   const send = createSpeechClient({ apiKey, fetch: environment.fetch, timeoutMs: environment.requestTimeoutMs });
   try {
@@ -192,12 +205,14 @@ async function sendWithRecord(args: ElevenLabsArguments, survey: VoiceSurvey, pr
       },
       report: (issue) => io.stderr.write(`${issue.message}\n`),
     });
-    const outcomes: Record<PaidRunResult['status'], VoiceRunOutcome> = { finished: 'ok', failed: 'failed', interrupted: 'interrupted' };
-    await writeVoiceCost(folder, preview, records, signal === null ? outcomes[result.status] : 'interrupted');
+    const outcomes: Record<PaidRunResult['status'], PaidVoiceRun['outcome']> = { finished: 'ok', failed: 'failed', interrupted: 'interrupted' };
+    outcome = signal === null ? outcomes[result.status] : 'interrupted';
+    await writeVoiceCost(folder, preview, records, outcome);
     return { result, signal, records };
   } finally {
     clearTimeout(waitTimer);
     stopListening?.();
+    environment.onPaidRun?.({ preview, outcome, records, startedAt, endedAt: new Date() });
   }
 }
 

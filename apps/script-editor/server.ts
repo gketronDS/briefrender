@@ -12,6 +12,7 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { printableSentence } from '../../packages/contracts/src/printable-text.ts';
 import type { CliIo } from '../cli/src/cli.ts';
+import type { OutcomeTracking } from '../cli/src/outcome-recording.ts';
 import type { InterruptSignal } from '../cli/src/plan-command.ts';
 import { fileSystemError } from '../cli/src/plan-files.ts';
 import type { VoiceEnvironment } from '../cli/src/voice-elevenlabs.ts';
@@ -31,6 +32,7 @@ import { changeLook, clearTake, saveTake, useTake } from './take-actions.ts';
 import type { EditorTools, TakeContext } from './take-actions.ts';
 import { prepareFreeVoice, preparePaidVoice, previewPaidVoice } from './voice-actions.ts';
 import type { ReadyRun, VoiceContext } from './voice-actions.ts';
+import { waitForTraces } from './voice-traces.ts';
 import { createVideoExport } from './video-export.ts';
 import type { VideoExportOptions } from './video-export.ts';
 import { readDownloadView, sendDownload } from './video-file.ts';
@@ -42,6 +44,10 @@ export interface FolderEditorOptions {
   prefix: string;
   voice: Omit<VoiceEnvironment, 'onInterrupt' | 'onPreview'>;
   terminal: CliIo;
+  // Left out, nothing is recorded.
+  tracking?: OutcomeTracking;
+  // How long close() waits for what was recorded; see voice-traces.ts. Only tests set it.
+  tracesLimitMs?: number;
   // The programs a test replaces.
   tools?: EditorTools;
   // For the video file: whether a container makes it. A test also takes a smaller size, which is
@@ -193,7 +199,12 @@ export async function openFolderEditor(options: FolderEditorOptions): Promise<Fo
   }
   // For the scenes the page was last told about.
   let forPage = sentencesForPage([]);
-  const voiceContext: VoiceContext = { folder, environment: { ...options.voice, onInterrupt }, tools: options.tools, terminal: options.terminal, forPage: (line) => forPage(line), latestPreview: null };
+  // Ends when the traces of all voice runs so far were sent. close() waits for it; the page does not.
+  let tracesSent: Promise<unknown> = Promise.resolve();
+  const onRecording = (traceSent: Promise<void>) => {
+    tracesSent = Promise.all([tracesSent, traceSent]);
+  };
+  const voiceContext: VoiceContext = { folder, environment: { ...options.voice, onInterrupt }, tools: options.tools, tracking: options.tracking, onRecording, terminal: options.terminal, forPage: (line) => forPage(line), latestPreview: null };
 
   const ending = new AbortController();
   const takeContext: TakeContext = { folder, tools: options.tools, uploadsFolder: options.uploadsFolder ?? tmpdir(), ending: ending.signal, savedRecordings: new Map() };
@@ -406,6 +417,7 @@ export async function openFolderEditor(options: FolderEditorOptions): Promise<Fo
       // Lets the work's own `finally` take it off.
       await new Promise((resolve) => setImmediate(resolve));
     }
+    await waitForTraces(options.terminal, tracesSent, options.tracesLimitMs);
     return exitCode;
   }
   return { status: 'ready', editor: { answer, alone, close } };

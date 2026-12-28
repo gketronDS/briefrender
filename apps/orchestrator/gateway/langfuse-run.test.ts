@@ -19,9 +19,10 @@ import { createFreeStandInGateway } from '../director/free-stand-in.ts';
 import { defaultPlanSettings } from '../director/plan-settings.ts';
 import { readInputDeck } from '../director/testing/reference-runs.ts';
 import { createLangfuseExporter } from './langfuse-exporter.ts';
-import { flushTracing, readTracingSettings, startTracing } from './langfuse-setup.ts';
+import { codeVersion } from './code-version.ts';
+import { flushTracing, readTracingSettings, startStoryTracing, startTracing } from './langfuse-setup.ts';
 import type { TracingDecision } from './langfuse-setup.ts';
-import type { RunTracing } from './langfuse-run.ts';
+import type { RunTracing, StoryRun } from './langfuse-run.ts';
 import { GatewayError } from './model-gateway.ts';
 import type { ModelGateway, ModelReply } from './model-gateway.ts';
 import { MemoryTraceExporter } from './testing/memory-trace-exporter.ts';
@@ -50,6 +51,12 @@ async function start(exporter: SpanExporter, extraEnv: Record<string, string> = 
   const tracing = await startTracing(decisionFor({ ...TRACED_ENV, ...extraEnv }), exporter);
   assert.ok(tracing !== null);
   return tracing;
+}
+
+async function startStory(exporter: SpanExporter): Promise<StoryRun> {
+  const storyRun = await startStoryTracing(decisionFor(TRACED_ENV), exporter);
+  assert.ok(storyRun !== null);
+  return storyRun;
 }
 
 function runTraced(deck: Deck, tracing: RunTracing, gateway: ModelGateway = createFreeStandInGateway()) {
@@ -249,7 +256,7 @@ test('each request says which prompt it used, in which version', async () => {
 const RUN_FACTS = { environment: 'stand-in', sessionId: '6f1c1f5e-0f0e-4f53-9d0c-0b7a1f6d2c11' } as const;
 
 for (const ending of ['done', 'failed', 'interrupted']) {
-  test(`every span of a run that was ${ending} carries the environment and the session`, async () => {
+  test(`every span of a run that was ${ending} carries the environment, the session and the code's version`, async () => {
     const deck = await readInputDeck('charts');
     const exporter = new MemoryTraceExporter();
     const tracing = await startTracing(decisionFor(TRACED_ENV), exporter, async () => RUN_FACTS);
@@ -268,14 +275,149 @@ for (const ending of ['done', 'failed', 'interrupted']) {
     await flushTracing();
 
     const spans = exporter.getFinishedSpans();
+    // Undefined where this repository's version cannot be known.
+    const version = (await codeVersion()) ?? undefined;
     assert.ok(spans.length > STEP_NAMES.length);
     for (const { name, attributes } of spans) {
       assert.equal(attributes['langfuse.environment'], RUN_FACTS.environment, name);
       assert.equal(attributes['session.id'], RUN_FACTS.sessionId, name);
+      assert.equal(attributes['langfuse.version'], version, name);
       assert.equal(attributes['langfuse.session.id'], RUN_FACTS.sessionId, name);
     }
   });
 }
+
+const STORY_REQUEST = { stage: 'story.select', label: 'part 1', model: 'claude-haiku-5-5', maxTokens: 10, prompt: 'x' } as const;
+
+// Every span of a story, once it is known that all of them are directly under its root.
+function storyRootOf(spans: ReadableSpan[]): ReadableSpan {
+  const root = spanNamed(spans, 'briefrender.story');
+  for (const span of spans.filter((other) => other !== root)) {
+    assert.equal(span.parentSpanContext?.spanId, root.spanContext().spanId);
+    assert.equal(span.spanContext().traceId, root.spanContext().traceId);
+    assert.equal(span.attributes['langfuse.internal.is_app_root'], undefined);
+  }
+  assert.equal(root.attributes['langfuse.internal.is_app_root'], true);
+  return root;
+}
+
+test("a story's requests are all under its root, also at the same time and after the root has ended", async () => {
+  const exporter = new MemoryTraceExporter();
+  const storyRun = await startStory(exporter);
+  const story = storyRun.traceStory();
+  const release: (() => void)[] = [];
+  const slowGateway: ModelGateway = {
+    ...createFreeStandInGateway(),
+    async sendText() {
+      await new Promise<void>((resolve) => release.push(resolve));
+      throw new GatewayError('provider_error', 'Secret message');
+    },
+  };
+  const gateway = story.traceGateway(slowGateway);
+  const send = (label: string) => gateway.sendText({ ...STORY_REQUEST, label }).catch(() => {});
+  const together = [send('part 1'), send('part 2')];
+  // The later one ends first.
+  release[1]!();
+  await together[1];
+  story.finish({ status: 'failed', code: 'stopped' });
+  const afterwards = send('part 3');
+  release.forEach((end) => end());
+  await Promise.all([...together, afterwards]);
+  assert.equal(await storyRun.finish(), null);
+
+  const spans = exporter.getFinishedSpans();
+  storyRootOf(spans);
+  assert.equal(spans.length, 4);
+  assert.ok(!everythingIn(spans).includes('Secret'));
+});
+
+test('a request that a stopped story sends while its records are leaving is not counted as lost', async () => {
+  let confirmArrival = () => {};
+  class SlowExporter extends MemoryTraceExporter {
+    override export(...[spans, done]: Parameters<SpanExporter['export']>): void {
+      super.export(spans, () => {});
+      confirmArrival = () => done({ code: 0 });
+    }
+  }
+  const storyRun = await startStory(new SlowExporter());
+  const story = storyRun.traceStory();
+  const gateway = story.traceGateway(createFreeStandInGateway());
+  story.finish({ status: 'failed', code: 'stopped' });
+  const finishing = storyRun.finish();
+  await new Promise(setImmediate);
+  await gateway.sendText(STORY_REQUEST);
+  confirmArrival();
+  assert.equal(await finishing, null);
+});
+
+test('a story that starts and ends during a plan run leaves the plan its whole trace, and has its own', async () => {
+  const deck = await readInputDeck('charts');
+  const planExporter = new MemoryTraceExporter();
+  const storyExporter = new MemoryTraceExporter();
+  const planTracing = await start(planExporter);
+  const standIn = createFreeStandInGateway();
+  let storiesTold = 0;
+  async function tellStory(): Promise<void> {
+    storiesTold += 1;
+    const storyRun = await startStory(storyExporter);
+    const story = storyRun.traceStory();
+    await story.traceGateway(createFreeStandInGateway()).sendText(STORY_REQUEST);
+    story.finish({ status: 'failed', code: 'stopped' });
+    assert.equal(await storyRun.finish(), null);
+  }
+  // The outline is asked for in the second of the plan's four steps.
+  const gateway: ModelGateway = {
+    ...standIn,
+    async sendJson(request) {
+      if (storiesTold === 0) await tellStory();
+      return standIn.sendJson(request);
+    },
+  };
+  await runTraced(deck, planTracing, gateway);
+  assert.equal(await flushTracing(), null);
+
+  const planSpans = planExporter.getFinishedSpans();
+  const plan = spanNamed(planSpans, 'briefrender.plan');
+  for (const step of STEP_NAMES) {
+    assert.equal(spanNamed(planSpans, step).parentSpanContext?.spanId, plan.spanContext().spanId, step);
+  }
+  assert.deepEqual([...new Set(planSpans.map((span) => span.spanContext().traceId))], [plan.spanContext().traceId]);
+  assert.ok(planSpans.every((span) => span.attributes['langfuse.observation.level'] === undefined));
+  assert.equal(storyExporter.getFinishedSpans().length, 2);
+  storyRootOf(storyExporter.getFinishedSpans());
+});
+
+const EXPERIMENT_ATTEMPT = {
+  experiment_id: RUN_FACTS.sessionId,
+  variant: 'candidate',
+  case_id: 'charts:3',
+  case_version: 2,
+  case_sha256: 'ab'.repeat(32),
+  attempt: 7,
+  kind: 'rehearsal',
+} as const;
+
+test("every span of an experiment's run carries its labels as metadata of the trace, and other runs carry none", async () => {
+  const deck = await readInputDeck('charts');
+  const labelsSeen: string[] = [];
+  for (const facts of [{ ...RUN_FACTS, experimentAttempt: EXPERIMENT_ATTEMPT }, RUN_FACTS]) {
+    const exporter = new MemoryTraceExporter();
+    const tracing = await startTracing(decisionFor(TRACED_ENV), exporter, async () => facts);
+    assert.ok(tracing !== null);
+    await runTraced(deck, tracing);
+    await flushTracing();
+    const labelsOfSpans = exporter.getFinishedSpans().map(({ attributes }) => {
+      const labels = Object.entries(attributes).filter(([name]) => /^langfuse\.trace\.metadata\..*(experiment|variant|case|attempt|kind)/.test(name));
+      return JSON.stringify(Object.fromEntries(labels.sort()));
+    });
+    assert.ok(labelsOfSpans.length > STEP_NAMES.length);
+    // One entry, because no span differs from the others.
+    labelsSeen.push(...new Set(labelsOfSpans));
+  }
+  // Langfuse's library writes metadata as JSON text, so a text keeps its quotes.
+  const expected = Object.entries(EXPERIMENT_ATTEMPT).map(([key, value]) => [`langfuse.trace.metadata.${key}`, JSON.stringify(value)]);
+  assert.deepEqual(labelsSeen, [JSON.stringify(Object.fromEntries(expected.sort())), '{}']);
+});
 
 test('facts that cannot be recorded do not fail the run', async () => {
   const deck = await readInputDeck('charts');
@@ -605,6 +747,18 @@ for (const { name, body, lost, reason } of [
     assert.equal(await flushTracing(), incompleteTrace(lost, 3, reason));
   });
 }
+
+test('when only some records of a voice run are kept, its cost is said to be incomplete', async (t) => {
+  fakeHttp(t, { status: 200, body: '{"partialSuccess":{"rejectedSpans":1}}' });
+  const tracing = await startTracing(decisionFor(TRACED_ENV));
+  const [start, end] = [new Date(0), new Date(1000)];
+  const request = { outcome: 'saved', characters: 10, reportedCharacterCost: null, sentAt: start, endedAt: end } as const;
+  tracing?.recordVoice(null, { outcome: 'ok', model: 'eleven_v3', usdPer1000Characters: 0.08, approvedRequests: 1, startedAt: start, endedAt: end, requests: [request] });
+  assert.equal(
+    await flushTracing(),
+    'The cost of this voice run is incomplete in the trace: 1 of its 2 records could not be sent to http://localhost:3000 (the server rejected them). The voice run itself is not affected.',
+  );
+});
 
 for (const body of [
   // The shape of Langfuse's own answer: the job it queued.

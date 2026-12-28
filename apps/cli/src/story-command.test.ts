@@ -1,10 +1,15 @@
 // The `story` command through runCli. Its work is tested in story-folder.test.ts; these tests are
 // about the arguments and the printed words.
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { createFakeAnthropicFetch } from '../../orchestrator/gateway/testing/fake-anthropic.ts';
 import { exampleMaterial, exampleReply, verdictsFor } from '../../orchestrator/story/testing/example-story.ts';
 import { runCli } from './cli.ts';
@@ -14,6 +19,7 @@ import { STORY_USAGE_LINE } from './story-command.ts';
 const scratch = await mkdtemp(join(tmpdir(), 'briefrender-story-command-'));
 after(() => rm(scratch, { recursive: true, force: true }));
 
+const MAIN_SCRIPT = fileURLToPath(new URL('./main.ts', import.meta.url));
 const REQUEST = ['--audience', 'client', '--outcome', 'order the "right" bread'];
 const NO_KEY: PlanEnvironment = {
   env: {},
@@ -93,6 +99,30 @@ test('Ctrl-C stops a paid run and says that money may have been spent', async ()
   assert.equal(stopped.exitCode, 130);
   assert.match(stopped.stderr, /\nCost of this run: /);
   assert.ok(!(await readdir(folder)).includes('story.json'));
+});
+
+// A server that takes the records and never answers, and a signal that comes while it is waited for.
+test('Ctrl-C while the trace is sent ends the waiting, and the story and its price are still printed', async (t) => {
+  const server = createServer();
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.closeAllConnections());
+  t.after(() => server.close());
+  const { port } = server.address() as AddressInfo;
+  const folder = await sourceFolder();
+  const env = { PATH: process.env.PATH, HOME: folder, LANGFUSE_PUBLIC_KEY: 'public-not-real', LANGFUSE_SECRET_KEY: 'secret-not-real', LANGFUSE_BASE_URL: `http://127.0.0.1:${port}` };
+  const command = spawn(process.execPath, [MAIN_SCRIPT, 'story', folder, ...REQUEST, '--stand-in'], { env });
+  let printed = '';
+  command.stdout.on('data', (chunk) => (printed += chunk));
+  const ended = once(command, 'exit');
+  await once(server, 'request');
+  assert.ok((await readdir(folder)).includes('story.json'));
+  const signalledAt = performance.now();
+  command.kill('SIGINT');
+  assert.deepEqual(await ended, [0, null]);
+  // Without the signal it would have waited for 10 seconds.
+  assert.ok(performance.now() - signalledAt < 4_000);
+  assert.match(printed, /\nStopped waiting for the trace to be sent or saved, so it may be incomplete\. /);
+  assert.match(printed, /Copied by the free stand-in/);
 });
 
 test('a refusal that --replace lifts says so', async () => {

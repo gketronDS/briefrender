@@ -28,8 +28,8 @@ import { withSomethingToSay } from '../../orchestrator/director/stand-in-words.t
 import { createAnthropicGateway } from '../../orchestrator/gateway/anthropic-gateway.ts';
 import { withBudgetGuard } from '../../orchestrator/gateway/budget-guard.ts';
 import type { BudgetGuardCount, BudgetGuardedGateway } from '../../orchestrator/gateway/budget-guard.ts';
-import type { RunFacts, RunTracing } from '../../orchestrator/gateway/langfuse-run.ts';
-import { NOT_RECORDED_LINE, readTracingSettings, startTracing } from '../../orchestrator/gateway/langfuse-setup.ts';
+import type { ExperimentAttempt, RunFacts, RunTracing } from '../../orchestrator/gateway/langfuse-run.ts';
+import { NOT_RECORDED_LINE, findStoreRefusal, readTracingSettings, startTracing } from '../../orchestrator/gateway/langfuse-setup.ts';
 import type { TracingDecision } from '../../orchestrator/gateway/langfuse-setup.ts';
 import { GatewayError } from '../../orchestrator/gateway/model-gateway.ts';
 import type { ModelGateway } from '../../orchestrator/gateway/model-gateway.ts';
@@ -44,6 +44,8 @@ import {
 } from '../../orchestrator/gateway/usage-ledger.ts';
 import type { ModelCallRecord } from '../../orchestrator/gateway/usage-ledger.ts';
 import type { CliIo } from './cli.ts';
+import { forgetDraft, rememberDraft } from './draft-record.ts';
+import { RECORDING_NOT_STARTED, forgetWrittenTrace, readAttemptForRun, rememberWrittenTrace, runFactsOf } from './experiment-files.ts';
 import { firstProblem } from './input-problem.ts';
 import { PLAN_USAGE_LINE, firstUnpricedModel, parsePlanArguments } from './plan-arguments.ts';
 import type { PlanArguments } from './plan-arguments.ts';
@@ -63,7 +65,6 @@ import {
 } from './plan-files.ts';
 import type { ApprovedRun } from './plan-files.ts';
 import { withPlanLock } from './plan-lock.ts';
-import { traceSessionId } from './trace-session.ts';
 import { readTrackingChoice } from './tracking-choice.ts';
 import { whyNotReplacePlan, writtenPlansJson } from './written-plan.ts';
 
@@ -85,6 +86,10 @@ export interface PlanEnvironment {
   // main.ts passes one built on `process`; tests pass a fake and fire it themselves.
   // Without it a paid run cannot be interrupted cleanly, as before.
   onInterrupt?: (listener: (signal: InterruptSignal) => void) => () => void;
+  // Called once a paid plan is complete, right before it takes the place of plan.json and with
+  // the folder still locked. The web app keeps the earlier plan here. If it fails to write, the
+  // earlier plan.json stays.
+  beforeReplacingPlan?: () => Promise<void>;
   // Where a traced run's spans go instead of the Langfuse server named in `env`. Only
   // tests set it, to keep them in memory. The caller sends the spans with flushTracing().
   traceExporter?: SpanExporter;
@@ -227,12 +232,12 @@ function costLines(records: ModelCallRecord[], approved: ApprovedRun, counted: B
 // Writes a file (or, with 'append', adds one line to it) and reports a failure as one
 // plain line. Returns false if it failed.
 async function writeOutputFile(io: CliIo, path: string, value: unknown, how: 'replace' | 'append' = 'replace'): Promise<boolean> {
+  return reportingWriteErrors(io, path, () => (how === 'append' ? appendJsonLine(path, value) : writeJsonFile(path, value)));
+}
+
+async function reportingWriteErrors(io: CliIo, path: string, write: () => Promise<void>): Promise<boolean> {
   try {
-    if (how === 'append') {
-      await appendJsonLine(path, value);
-    } else {
-      await writeJsonFile(path, value);
-    }
+    await write();
     return true;
   } catch (error) {
     const fileError = fileSystemError(error);
@@ -257,29 +262,48 @@ function printFactProblems(deck: Deck, io: CliIo): void {
 
 // ── Tracing ──────────────────────────────────────────────────────────────────
 
+interface RunTracingPlan {
+  decision: TracingDecision;
+  // Null for an ordinary run.
+  experimentAttempt: ExperimentAttempt | null;
+}
+
 // Starts tracing this run and says so. Returns null when tracking is turned off (nothing is
-// printed) or not set up (one line says that nothing is recorded).
+// printed) or not set up (one line says that nothing is recorded). Returns 'not-started' when the run
+// should be recorded and cannot be; the sentence is printed, and the run must stop.
 async function startRunTracing(
   io: CliIo,
-  decision: TracingDecision,
+  { decision, experimentAttempt }: RunTracingPlan,
   folder: string,
   runKind: RunFacts['environment'],
   exporter?: SpanExporter,
-): Promise<RunTracing | null> {
+): Promise<RunTracing | null | 'not-started'> {
   if (decision.kind === 'not-set-up') {
     io.stdout.write(`${NOT_RECORDED_LINE}\n`);
   }
-  if (decision.kind !== 'on') {
+  if (decision.kind !== 'on' && decision.kind !== 'save') {
     return null;
   }
   // A function, because it may write a file into the folder: startTracing calls it only when the
   // tracing libraries could be loaded.
-  const readRunFacts = async (): Promise<RunFacts> => ({ environment: runKind, sessionId: await traceSessionId(folder) });
-  const tracing = await startTracing(decision, exporter, readRunFacts);
-  if (tracing !== null) {
-    io.stdout.write(`${tracing.startLine}\n`);
+  const readRunFacts = () => runFactsOf(folder, runKind, experimentAttempt);
+  try {
+    const tracing = await startTracing(decision, exporter, readRunFacts);
+    if (tracing !== null) {
+      io.stdout.write(`${tracing.startLine}\n`);
+    }
+    return tracing;
+  } catch {
+    io.stderr.write(`${RECORDING_NOT_STARTED}\n`);
+    return 'not-started';
   }
-  return tracing;
+}
+
+async function nameWrittenTrace(io: CliIo, folder: string, tracing: RunTracing | null): Promise<void> {
+  const problem = await rememberWrittenTrace(folder, tracing);
+  if (problem !== null) {
+    io.stderr.write(`${problem}\n`);
+  }
 }
 
 // Outermost, so replies from the cache are traced too (see gateway/tracing.ts).
@@ -288,16 +312,27 @@ function tracedGateway(gateway: ModelGateway, tracing: RunTracing | null): Model
 }
 
 // Writes plan.json, and first what is needed to notice later that a person changed it. Looks once
-// more, because the lock keeps our own commands out during the run, but not a text editor.
-async function writePlan(io: CliIo, { folder, replace }: PlanArguments, plan: VideoPlan): Promise<boolean> {
+// more, because the lock keeps our own commands out during the run, but not a text editor. After a
+// traced run it also keeps what `check` and `render` need to add to this run's trace; the plan lock
+// is held, so both files belong to the same run.
+async function writePlan(io: CliIo, { folder, replace }: PlanArguments, plan: VideoPlan, tracing: RunTracing | null, beforeReplacing?: () => Promise<void>): Promise<boolean> {
   const reason = replace ? null : await whyNotReplacePlan(folder);
   if (reason !== null) {
     io.stderr.write(`${printableSentence(reason)} That happened during this run, so the new plan was not written. ${AFTER_A_LATE_CHANGE}\n`);
     return false;
   }
+  if (beforeReplacing !== undefined && !(await reportingWriteErrors(io, folder, beforeReplacing))) {
+    return false;
+  }
   // If this fails it says so, and the plan is still worth writing.
   await writeOutputFile(io, join(folder, PLAN_FINGERPRINT_FILE), await writtenPlansJson(folder, plan));
-  return writeOutputFile(io, planJsonPath(folder), plan);
+  await forgetDraft(folder);
+  const wrotePlan = await writeOutputFile(io, planJsonPath(folder), plan);
+  const planTrace = tracing?.planTrace() ?? null;
+  if (wrotePlan && planTrace !== null) {
+    await rememberDraft(folder, plan, planTrace);
+  }
+  return wrotePlan;
 }
 
 const AFTER_A_LATE_CHANGE = 'To replace it, run again with --replace; replies that a model already gave are saved and cost nothing again.';
@@ -327,10 +362,13 @@ async function runStandInMode(
   settings: PlanSettings,
   io: CliIo,
   environment: PlanEnvironment,
-  tracingDecision: TracingDecision,
+  tracingPlan: RunTracingPlan,
 ): Promise<number> {
   const ledger = createUsageLedger();
-  const tracing = await startRunTracing(io, tracingDecision, args.folder, 'stand-in', environment.traceExporter);
+  const tracing = await startRunTracing(io, tracingPlan, args.folder, 'stand-in', environment.traceExporter);
+  if (tracing === 'not-started') {
+    return EXIT_FAILED;
+  }
   const gateway = tracedGateway(withUsageLedger(createFreeStandInGateway(), ledger), tracing);
 
   let plan: VideoPlan;
@@ -340,11 +378,13 @@ async function runStandInMode(
   } catch (error) {
     io.stderr.write(`Plan failed: ${messageOf(error)}\n`);
     return EXIT_FAILED;
+  } finally {
+    await nameWrittenTrace(io, args.folder, tracing);
   }
 
   // The note travels with the plan, so nobody mistakes it for a model's work later.
   const labelledPlan: VideoPlan = { ...plan, notes: [...planNotes(plan), FREE_STAND_IN_NOTE] };
-  const wrotePlan = await writePlan(io, args, labelledPlan);
+  const wrotePlan = await writePlan(io, args, labelledPlan, tracing);
   if (!wrotePlan) {
     return EXIT_FAILED;
   }
@@ -370,7 +410,7 @@ async function runConfirmedMode(
   settings: PlanSettings,
   io: CliIo,
   environment: PlanEnvironment,
-  tracingDecision: TracingDecision,
+  tracingPlan: RunTracingPlan,
 ): Promise<number> {
   // environmentRefusal has already checked that the key is set.
   const apiKey = environment.env.ANTHROPIC_API_KEY ?? '';
@@ -403,13 +443,16 @@ async function runConfirmedMode(
   // tracing, when it is on.
   const approved: ApprovedRun = { digest: preview.digest, maxRequests: preview.maxRequests, maxCostUsd: preview.maxCostUsd };
   const ledger = createUsageLedger();
-  const tracing = await startRunTracing(io, tracingDecision, args.folder, 'paid', environment.traceExporter);
+  const tracing = await startRunTracing(io, tracingPlan, args.folder, 'paid', environment.traceExporter);
+  if (tracing === 'not-started') {
+    return EXIT_FAILED;
+  }
   const anthropic = createAnthropicGateway({ apiKey, fetch: environment.fetch });
   const guarded = withBudgetGuard(anthropic, { maxRequests: approved.maxRequests, maxCostUsd: approved.maxCostUsd });
   const cached = withReplyCache(guarded, join(args.folder, REPLY_CACHE_FOLDER));
   const gateway = tracedGateway(withUsageLedger(cached, ledger), tracing);
 
-  // The listener stays registered until both cost files are written, so a second signal
+  // The listener stays registered until both cost files and the trace's id are written, so a second signal
   // arriving with the first (a closed terminal often sends SIGHUP and SIGTERM together)
   // cannot end the process halfway through the record. It is removed right after the
   // writes, which take milliseconds, so a person's second Ctrl-C still ends the process
@@ -431,6 +474,7 @@ async function runConfirmedMode(
     const wroteCostFile = await writeOutputFile(io, planCostJsonPath(args.folder), costFile);
     const wroteHistory = await writeOutputFile(io, planCostHistoryPath(args.folder), { ...costFile, outcome: outcome.kind }, 'append');
     const wroteCost = wroteCostFile && wroteHistory;
+    await nameWrittenTrace(io, args.folder, tracing);
     interruptions.stopListening();
 
     if (outcome.kind === 'interrupted') {
@@ -448,7 +492,7 @@ async function runConfirmedMode(
     }
 
     const plan = outcome.plan;
-    const wrotePlan = await writePlan(io, args, plan);
+    const wrotePlan = await writePlan(io, args, plan, tracing, environment.beforeReplacingPlan);
     printLines(io.stdout, [planLine(plan), ...(wrotePlan ? [`Wrote ${planJsonPath(args.folder)}`] : []), ...costLines(settledRecords, approved, counted)]);
     return wroteCost && wrotePlan ? EXIT_OK : EXIT_FAILED;
   } finally {
@@ -533,6 +577,11 @@ export async function runPlanCommand(argv: string[], io: CliIo, environment: Pla
     io.stderr.write(`${refusal}\n`);
     return EXIT_FAILED;
   }
+  const storeRefusal = args.mode.kind === 'preview' ? null : await findStoreRefusal(tracingDecision);
+  if (storeRefusal !== null) {
+    io.stderr.write(`${printableSentence(storeRefusal.message)}\n`);
+    return EXIT_FAILED;
+  }
 
   const deck = await readDeckFolder(args.folder);
   if (typeof deck === 'string') {
@@ -554,9 +603,21 @@ export async function runPlanCommand(argv: string[], io: CliIo, environment: Pla
     io.stderr.write(`${outsideLinkRefusal(outsideLink, 'sent or written')}\n`);
     return EXIT_FAILED;
   }
+  const attemptReading = await readAttemptForRun(args.folder, mode.kind === 'confirm-cost');
+  if (attemptReading.kind === 'problem') {
+    io.stderr.write(`${attemptReading.message}\n`);
+    return EXIT_FAILED;
+  }
+  const experimentAttempt = attemptReading.kind === 'attempt' ? attemptReading.attempt : null;
+  const tracingPlan: RunTracingPlan = { decision: tracingDecision, experimentAttempt };
   // The lock is taken before the first request, so a run is refused while it still costs
   // nothing, and held until everything is written.
   const locked = await withPlanLock(args.folder, async () => {
+    const oldTraceRefusal = experimentAttempt === null ? null : await forgetWrittenTrace(args.folder);
+    if (oldTraceRefusal !== null) {
+      io.stderr.write(`${oldTraceRefusal}\n`);
+      return EXIT_FAILED;
+    }
     // Looked at under the lock, so that `edit` and `check` cannot come in between.
     const reason = args.replace ? null : await whyNotReplacePlan(args.folder);
     if (reason !== null) {
@@ -564,8 +625,8 @@ export async function runPlanCommand(argv: string[], io: CliIo, environment: Pla
       return EXIT_FAILED;
     }
     return mode.kind === 'stand-in'
-      ? runStandInMode(args, deck, settings, io, environment, tracingDecision)
-      : runConfirmedMode(args, mode.digest, deck, settings, io, environment, tracingDecision);
+      ? runStandInMode(args, deck, settings, io, environment, tracingPlan)
+      : runConfirmedMode(args, mode.digest, deck, settings, io, environment, tracingPlan);
   });
   if (!locked.ok) {
     io.stderr.write(`${locked.issue.message}\n`);

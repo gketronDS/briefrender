@@ -4,6 +4,7 @@
 import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { CliIo } from '../../cli/src/cli.ts';
+import { forgetDraft, moveDraft } from '../../cli/src/draft-record.ts';
 import { readDeckFile } from '../../cli/src/edit-files.ts';
 import { PLAN_FINGERPRINT_FILE, fileSystemError } from '../../cli/src/plan-files.ts';
 import { withPlanLock } from '../../cli/src/plan-lock.ts';
@@ -155,11 +156,13 @@ export async function makeFromStory(tools: MakingTools, folder: string): Promise
 // The earlier plan goes first and the new one comes last. If the computer stops in between, the
 // project is a draft with an approved story, from which the video can be made again.
 async function putInPlace(workFolder: string, folder: string): Promise<void> {
+  await forgetDraft(folder);
   await setAside(folder, 'plan');
   await setAside(folder, 'deck');
   for (const name of ['deck.json', 'plan-cost.json', PLAN_FINGERPRINT_FILE, 'plan.json']) {
     await rename(join(workFolder, name), join(folder, name));
   }
+  await moveDraft(workFolder, folder);
 }
 
 // As the `brief` command does with a deck that it replaces.
