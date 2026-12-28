@@ -1,5 +1,5 @@
 // The sentences of the `project` commands that more than one of them prints.
-import { quoted } from '../../../packages/contracts/src/printable-text.ts';
+import { LONG_TEXT, quoted } from '../../../packages/contracts/src/printable-text.ts';
 import type { CliIo } from './cli.ts';
 import { EARLIER_TRY_NOT_KNOWN, UNAVAILABLE } from './project-outcome.ts';
 import type { FailedSave, LeftLock, NotKnown } from './project-outcome.ts';
@@ -86,8 +86,8 @@ export function storedAgainLines(paths: readonly string[]): string[] {
   return paths.length === 0 ? [] : [`Missing from the objects folder, and now stored again from your folder: ${shortList(paths)}`];
 }
 
-// `canBeStoredAgain` is false for a folder whose own deck has changed: a save then stores the
-// pictures of the new deck.
+// `canBeStoredAgain` is false for a folder that does not hold those files any more, as after its
+// own deck or voice has changed.
 export function missingLines(paths: readonly string[], folder: string, canBeStoredAgain: boolean): string[] {
   if (paths.length === 0) {
     return [];
@@ -98,7 +98,8 @@ export function missingLines(paths: readonly string[], folder: string, canBeStor
 }
 
 export function notKeptLines(notKept: NotKept, folder: string): string[] {
-  const files = notKept.files.length === 0 ? [] : [`Not kept, so only in this folder: ${notKept.files.join(', ')}`];
+  const names = [...notKept.files, ...notKept.voiceFiles.map((path) => quoted(path, LONG_TEXT))];
+  const files = names.length === 0 ? [] : [`Not kept, so only in this folder: ${names.join(', ')}`];
   return notKept.original === 'not_kept' ? [...files, originalAdvice(folder)] : files;
 }
 

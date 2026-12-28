@@ -164,7 +164,7 @@ export async function compareWithProject(services: ProjectServices, principal: P
   }
   // Of the deck in the folder, which may come from another PowerPoint file than the saved one.
   const original = await readOriginalState(services, principal, projectId, job.deckJson);
-  const notKept = await whatIsNotKept(folder, job, original);
+  const notKept = await whatIsNotKept(folder, job, original, voice.leftBehind);
   const missingFiles = await findMissingFiles(services.objects, project.files);
   const { name: projectName, headVersion } = project;
   const savedDeck = JSON.parse(project.deckText) as { id: string };

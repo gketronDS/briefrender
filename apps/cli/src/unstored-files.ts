@@ -37,10 +37,13 @@ export function originalState(deckJson: unknown, hasOriginal: boolean): Original
 }
 
 export interface NotKept {
+  // Names from the list of files that no project keeps.
   files: string[];
+  // What lies in the places of a voice and is not part of what is kept, by its path.
+  voiceFiles: string[];
   original: OriginalState;
 }
 
-export async function whatIsNotKept(folder: string, job: { planJson: unknown | null }, original: OriginalState): Promise<NotKept> {
-  return { files: await unstoredFiles(folder, job.planJson), original };
+export async function whatIsNotKept(folder: string, job: { planJson: unknown | null }, original: OriginalState, voiceFiles: string[]): Promise<NotKept> {
+  return { files: await unstoredFiles(folder, job.planJson), voiceFiles, original };
 }

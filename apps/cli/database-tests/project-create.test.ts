@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { cp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { after, before, beforeEach, test } from 'node:test';
 import { LOCAL_PRINCIPAL } from '../../../packages/server/src/ports.ts';
@@ -47,9 +47,11 @@ function created(result: Awaited<ReturnType<typeof create>>): CreatedProject {
 }
 
 test('create saves the folder under its own name, links it, and names what is not kept', async () => {
-  await writeFile(join(folder, 'voice.json'), '{}');
+  await writeFile(join(folder, 'video.mp4'), 'x');
+  await mkdir(join(folder, 'voice'));
+  await writeFile(join(folder, 'voice/unused.wav'), 'x');
   const result = created(await create());
-  assert.deepEqual(result.notKept, { files: ['voice.json'], original: 'not_kept' });
+  assert.deepEqual(result.notKept, { files: ['video.mp4'], voiceFiles: ['voice/unused.wav'], original: 'not_kept' });
   assert.deepEqual([result.alreadyAtVersion, result.linkProblem], [null, null]);
   const { projectId, versionId } = result.version;
   assert.deepEqual(await readProjectLink(folder), { status: 'linked', link: { projectId, versionNumber: 1, versionId, voiceTrackId: null, pending: null } });

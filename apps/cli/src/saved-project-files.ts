@@ -5,11 +5,11 @@ import { VOICE_FILE } from '../../media-executor/src/voice/voice-file.ts';
 import { REPLY_CACHE_FOLDER } from './plan-files.ts';
 import { VOICE_COST_FILE, VOICE_COST_HISTORY_FILE } from './voice-cost.ts';
 
-export const KEPT_NAMES = ['deck.json', 'plan.json', 'assets/'];
+// Of voice/ only the files that voice.json names and the paid clips are kept; what else lies there is
+// named to the person one by one.
+export const KEPT_NAMES = ['deck.json', 'plan.json', 'assets/', VOICE_FILE, 'voice/'];
 
 export const UNSTORED_NAMES = [
-  VOICE_FILE,
-  'voice/',
   // What `render` writes.
   'video.mp4', 'manifest.json', 'captions.vtt', 'captions.srt', 'render-report.json',
   'plan-cost.json', 'plan-cost-history.jsonl', VOICE_COST_FILE, VOICE_COST_HISTORY_FILE,

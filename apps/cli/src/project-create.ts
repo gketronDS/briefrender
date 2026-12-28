@@ -95,7 +95,7 @@ async function createFromLockedFolder(services: ProjectServices, principal: Prin
     alreadyAtVersion: outcome.replayed ? (newest?.headVersion ?? versionNumber) : null,
     storedAgain,
     voice,
-    notKept: await whatIsNotKept(folder, job, newest?.original ?? originalState(job.deckJson, original !== null)),
+    notKept: await whatIsNotKept(folder, job, newest?.original ?? originalState(job.deckJson, original !== null), folderVoice.leftBehind),
     linkProblem,
   };
 }

@@ -41,9 +41,9 @@ test('an earlier save that was found is named with its version, whatever happene
 });
 
 test('what is not kept is named, and the command to add the original can be copied', () => {
-  assert.deepEqual(notKeptLines({ files: [], original: 'none' }, 'job'), []);
-  assert.deepEqual(notKeptLines({ files: ['voice.json', 'voice/'], original: 'not_kept' }, "Ann's job"), [
-    'Not kept, so only in this folder: voice.json, voice/',
+  assert.deepEqual(notKeptLines({ files: [], voiceFiles: [], original: 'none' }, 'job'), []);
+  assert.deepEqual(notKeptLines({ files: ['video.mp4', 'plan-cost.json'], voiceFiles: ['voice/old take.wav'], original: 'not_kept' }, "Ann's job"), [
+    'Not kept, so only in this folder: video.mp4, plan-cost.json, "voice/old take.wav"',
     String.raw`The original PowerPoint file of this deck is not kept; to add it, run: npm run cli -- project save 'Ann'\''s job' --original <deck.pptx>`,
   ]);
 });
