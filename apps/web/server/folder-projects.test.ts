@@ -13,7 +13,6 @@ import { createJobFileList } from '../../script-editor/job-file-list.ts';
 import { readScriptView } from '../../script-editor/script-view.ts';
 import { createFolderProjects } from './folder-projects.ts';
 import { ProjectStoreProblem } from './project-store.ts';
-import { shellWord } from './shell-word.ts';
 import { LOCAL_PRINCIPAL } from './web-app.ts';
 
 const scratch = await mkdtemp(join(tmpdir(), 'briefrender-folder-projects-'));
@@ -82,13 +81,15 @@ test('a folder that is no video is not listed; one that cannot be opened is, wit
   const listed = await store.list(LOCAL_PRINCIPAL);
   const problems = Object.fromEntries(listed.map(({ title, problem }) => [title, problem]));
   assert.equal(listed.length, 5);
-  assert.equal(problems['no-plan'], `No script yet. This command makes a free one:\nnpm run cli -- plan ${join(root, 'no-plan')} --stand-in`);
+  assert.equal(problems['no-plan'], null);
+  assert.deepEqual(listed.filter(({ state }) => state === 'draft').map(({ title }) => title).sort(), ['no-plan']);
   assert.match(problems['no-deck'] ?? '', /deck\.json is missing/);
   assert.match(problems['bad-plan'] ?? '', /^Cannot read plan: plan\.json is not a video plan/);
   assert.match(problems['other-deck'] ?? '', /made from deck/);
   assert.match(problems['deck-folder'] ?? '', /deck\.json is not a readable file/);
-  for (const project of listed.filter(({ title }) => ['no-plan', 'no-deck', 'deck-folder'].includes(title))) {
+  for (const project of listed.filter(({ title }) => ['no-deck', 'deck-folder'].includes(title))) {
     assert.equal(await store.open(LOCAL_PRINCIPAL, project.id), null, project.title);
+    await assert.rejects(store.change(LOCAL_PRINCIPAL, project.id, async () => 1), ProjectStoreProblem);
   }
 });
 
@@ -106,20 +107,6 @@ test('any folder name is shown safely, and its id is an address', async () => {
   assert.ok(listed.some(({ title }) => title === '<img src=x onerror=alert(1)>'));
   const opened = await Promise.all(listed.map(({ id }) => store.open(LOCAL_PRINCIPAL, id)));
   assert.deepEqual(new Set(opened.map((project) => project?.folder)), new Set(names.map((name) => join(root, name))));
-
-  // Without a script the path becomes part of a command.
-  for (const name of names) {
-    await rm(join(root, name, 'plan.json'));
-  }
-  const problems = (await store.list(LOCAL_PRINCIPAL)).map(({ problem }) => problem ?? '');
-  assert.equal(problems.filter((problem) => /ordinary letters/.test(problem)).length, 1);
-  assert.ok(problems.some((problem) => problem.includes("it'\\''s $(mine)' --stand-in")), problems.join('\n'));
-});
-
-test('a path is one word for a shell', () => {
-  assert.equal(shellWord('/videos/first-one'), '/videos/first-one');
-  assert.equal(shellWord('/my videos/$(x)'), "'/my videos/$(x)'");
-  assert.equal(shellWord("a'b"), "'a'\\''b'");
 });
 
 test('links are not followed: neither a folder nor its files can lead out', async () => {
@@ -136,13 +123,23 @@ test('links are not followed: neither a folder nor its files can lead out', asyn
 
   // Looked up again on each open: the folder has become a link since the list.
   const inside = listed.find(({ title }) => title === 'inside')?.id ?? '';
-  assert.deepEqual(await store.open(LOCAL_PRINCIPAL, inside), { folder: join(root, 'inside') });
+  assert.deepEqual(await store.open(LOCAL_PRINCIPAL, inside), { folder: join(root, 'inside'), title: 'inside', state: 'video' });
   await rename(join(root, 'inside'), join(scratch, 'moved-away'));
   await symlink(join(scratch, 'moved-away'), join(root, 'inside'));
   assert.equal(await store.open(LOCAL_PRINCIPAL, inside), null);
   for (const id of ['', 'inside', '../marker', '0'.repeat(32)]) {
     assert.equal(await store.open(LOCAL_PRINCIPAL, id), null, id);
   }
+});
+
+test('work on a project gets its folder, and what it throws comes out as it is', async () => {
+  const root = await videosFolder(['one']);
+  const store = await createFolderProjects(root);
+  const id = (await store.list(LOCAL_PRINCIPAL))[0]?.id ?? '';
+  assert.equal(await store.change(LOCAL_PRINCIPAL, id, async (folder) => folder), join(root, 'one'));
+  const failure = new Error('no luck');
+  await assert.rejects(store.change(LOCAL_PRINCIPAL, id, () => Promise.reject(failure)), failure);
+  await assert.rejects(store.change(LOCAL_PRINCIPAL, '0'.repeat(32), async () => 1), /not there any more/);
 });
 
 test('too much audio is not read: the video stays, without its length', async () => {
@@ -162,16 +159,20 @@ test('too much audio is not read: the video stays, without its length', async ()
   assert.ok((byTitle.normal?.totalSeconds ?? 0) > 0);
 });
 
-test('without a plan, the deck decides what is said', async () => {
+test('without a plan it is a draft that opens, unless its deck cannot be read', async () => {
   const root = await videosFolder(['fine', 'broken', 'huge']);
   for (const name of ['fine', 'broken', 'huge']) {
     await rm(join(root, name, 'plan.json'));
   }
   await writeFile(join(root, 'broken', 'deck.json'), '{');
   await truncate(join(root, 'huge', 'deck.json'), 500_000_000);
-  const listed = await (await createFolderProjects(root)).list(LOCAL_PRINCIPAL);
+  const store = await createFolderProjects(root);
+  const listed = await store.list(LOCAL_PRINCIPAL);
   const problems = Object.fromEntries(listed.map(({ title, problem }) => [title, problem]));
-  assert.match(problems.fine ?? '', /^No script yet/);
+  assert.equal(problems.fine, null);
+  for (const { id, title } of listed) {
+    assert.equal((await store.open(LOCAL_PRINCIPAL, id))?.state, title === 'fine' ? 'draft' : undefined);
+  }
   assert.match(problems.broken ?? '', /^Cannot read deck: deck\.json is not a deck/);
   assert.equal(problems.huge, 'Cannot read deck: deck.json is larger than 100 MB');
 });
@@ -220,5 +221,5 @@ test('a folder that is gone, or no folder of videos, is said in a sentence', asy
   await cp(markerJob, join(root, 'made-later'), { recursive: true });
   const [made] = await patient.list(LOCAL_PRINCIPAL);
   assert.equal(made?.title, 'made-later');
-  assert.deepEqual(await patient.open(LOCAL_PRINCIPAL, made?.id ?? ''), { folder: join(root, 'made-later') });
+  assert.deepEqual(await patient.open(LOCAL_PRINCIPAL, made?.id ?? ''), { folder: join(root, 'made-later'), title: 'made-later', state: 'video' });
 });

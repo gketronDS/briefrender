@@ -79,8 +79,19 @@ test('an edited file is refused by name', async () => {
   assert.ok('problem' in result && result.problem.includes(FIRST));
 });
 
-test('a database ahead of the code is refused', async () => {
+test('a database one migration ahead of the code is used as it is', async () => {
   const migrations = await migrationsFrom(BOTH_FILES);
+  await migrate(testDatabase.database, migrations, clock);
+  const olderCode = migrations.slice(0, 1);
+  assert.deepEqual(await schemaState(testDatabase.database, olderCode), { status: 'current' });
+  assert.deepEqual(await migrate(testDatabase.database, olderCode, clock), { applied: [] });
+  assert.deepEqual(await tableNames(), ['first', 'schema_migrations', 'second']);
+  const edited = await migrationsFrom({ [FIRST]: 'CREATE TABLE other (id integer);' });
+  assert.deepEqual(await schemaState(testDatabase.database, edited.slice(0, 1)), { status: 'edited', name: FIRST });
+});
+
+test('a database two migrations ahead of the code is refused', async () => {
+  const migrations = await migrationsFrom({ ...BOTH_FILES, '0003_third.sql': 'CREATE TABLE third (id integer);' });
   await migrate(testDatabase.database, migrations, clock);
   const olderCode = migrations.slice(0, 1);
   assert.deepEqual(await schemaState(testDatabase.database, olderCode), { status: 'ahead' });

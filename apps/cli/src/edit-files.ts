@@ -4,6 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { chmod, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { z } from 'zod';
 import { parseDeck } from '../../../packages/contracts/src/deck.ts';
 import type { Deck } from '../../../packages/contracts/src/deck.ts';
 import { parseVideoPlan } from '../../../packages/contracts/src/video-plan.ts';
@@ -95,6 +96,12 @@ export async function readPlanFingerprints(folder: string): Promise<string[]> {
 // Any JSON; applyPlanEdits checks its shape.
 export function readOpsFile(path: string): Promise<FileRead<unknown>> {
   return readDocument(path, 'ops', 'a list of edits', MAX_OPS_FILE_BYTES, (raw) => raw);
+}
+
+// The words a person wrote for some scenes: `{ "scn_05": "The new sentence." }`.
+export function readWordsFile(path: string): Promise<FileRead<Record<string, string>>> {
+  const parse = (raw: unknown) => z.record(z.string(), z.string()).parse(raw);
+  return readDocument(path, 'words', 'an object of scene ids and texts', MAX_OPS_FILE_BYTES, parse);
 }
 
 // Another file of the job folder, as JSON; null when it is missing or cannot be read. For files

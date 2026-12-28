@@ -2,10 +2,9 @@
 // the wrapper that shows each model request under its step.
 //
 // Everything the tracing libraries could otherwise take from the environment, and that
-// decides where data goes, whether it is sent, how long the end of a run takes or what is
-// printed, is set here on purpose.
-import type { BaseCallbackHandler } from '@langchain/core/callbacks/base';
-import { LogLevel, configureGlobalLogger } from '@langfuse/core';
+// decides where data goes, what is in it, whether it is sent, how long the end of a run
+// takes or what is printed, is set or hidden here on purpose.
+import { LangfuseOtelSpanAttributes, LogLevel, configureGlobalLogger } from '@langfuse/core';
 import { CallbackHandler } from '@langfuse/langchain';
 import { LangfuseSpanProcessor } from '@langfuse/otel';
 import { createObservationAttributes, setLangfuseTracerProvider } from '@langfuse/tracing';
@@ -14,7 +13,9 @@ import type { Context } from '@opentelemetry/api';
 import { defaultResource, resourceFromAttributes } from '@opentelemetry/resources';
 import { AlwaysOnSampler, NodeTracerProvider } from '@opentelemetry/sdk-trace-node';
 import type { ReadableSpan, Span, SpanExporter, SpanProcessor } from '@opentelemetry/sdk-trace-node';
+import type { DirectorStep, DirectorTracing } from '../director/director-graph.ts';
 import { PlanError } from '../director/plan-errors.ts';
+import { checkedStepFacts } from '../director/step-facts.ts';
 import { CountingExporter, NotRecordedError, createLangfuseExporter } from './langfuse-exporter.ts';
 import { OPT_OUT_HINT } from './langfuse-setup.ts';
 import type { LangfuseSettings } from './langfuse-setup.ts';
@@ -22,14 +23,21 @@ import { GatewayError } from './model-gateway.ts';
 import type { ModelGateway } from './model-gateway.ts';
 import { SPAN_ATTRIBUTE, withTracing } from './tracing.ts';
 
-// What the plan command needs to trace its run.
-export interface RunTracing {
+// What the plan command needs to trace its run. The part in DirectorTracing is for
+// runDirector: it shows the graph, its steps and what each step did.
+export interface RunTracing extends DirectorTracing {
   // Printed when the run starts: where the traces go, whether they carry
   // content, and how to turn tracking off.
   startLine: string;
-  // For runDirector: shows the graph and its steps.
-  callbacks: BaseCallbackHandler[];
   traceGateway(gateway: ModelGateway): ModelGateway;
+}
+
+// What Langfuse can filter whole runs by. Both are written on every span of the run, because
+// Langfuse filters only on what each span carries.
+export interface RunFacts {
+  environment: 'stand-in' | 'paid';
+  // Groups the runs of one output folder; a random UUID.
+  sessionId: string;
 }
 
 export interface LangfuseRun extends RunTracing {
@@ -45,9 +53,13 @@ export const FLUSH_LIMIT_MS = 10_000;
 const SPANS_PER_BATCH = 512;
 const BATCH_INTERVAL_SECONDS = 5;
 
-// Variables the libraries read when they are set up and give no option to override. They
-// are hidden for that moment, which leaves the libraries' own defaults.
-const VARIABLES_WITHOUT_AN_OPTION = [
+// Variables the libraries read when they are set up, and that no option given below always
+// overrides. They are hidden for that moment, which leaves the libraries' own defaults.
+const HIDDEN_VARIABLES = [
+  // Text the library would write on every span. It is meant for another program's traces, and
+  // may name a person, a customer or a branch.
+  'LANGFUSE_RELEASE',
+  'LANGFUSE_TRACING_ENVIRONMENT',
   // How many spans may wait in memory; 0 drops every one.
   'OTEL_BSP_MAX_QUEUE_SIZE',
   // How long to wait for a batch; too short a time reports a delivered batch as lost.
@@ -59,18 +71,20 @@ const REQUEST_TRACER_NAME = 'briefrender-gateway';
 
 const HIDDEN_LANGGRAPH_TAG = 'langsmith:hidden';
 
-export function startLangfuseRun(settings: LangfuseSettings, exporter?: SpanExporter): LangfuseRun {
+export function startLangfuseRun(settings: LangfuseSettings, exporter?: SpanExporter, runFacts?: RunFacts): LangfuseRun {
   // At its debug level, which LANGFUSE_DEBUG can turn on, the library prints the public key
   // and every span to the terminal.
   configureGlobalLogger({ level: LogLevel.ERROR });
 
-  const runSpans = new RunSpanProcessor();
+  const runSpans = new RunSpanProcessor(runFacts?.sessionId);
   const countingExporter = new CountingExporter(exporter ?? createLangfuseExporter(settings));
   const createLangfuseProcessor = () =>
     new LangfuseSpanProcessor({
       baseUrl: settings.baseUrl,
       publicKey: settings.publicKey,
       secretKey: settings.secretKey,
+      // The library writes it on every span.
+      environment: runFacts?.environment,
       flushAt: SPANS_PER_BATCH,
       flushInterval: BATCH_INTERVAL_SECONDS,
       // Media found in a prompt would be uploaded to an address the server chooses, which
@@ -80,7 +94,7 @@ export function startLangfuseRun(settings: LangfuseSettings, exporter?: SpanExpo
       shouldExportSpan: () => true,
       exporter: countingExporter,
     });
-  const langfuseProcessor = withVariablesHidden(VARIABLES_WITHOUT_AN_OPTION, createLangfuseProcessor);
+  const langfuseProcessor = withVariablesHidden(HIDDEN_VARIABLES, createLangfuseProcessor);
   // Order matters: runSpans writes the attributes Langfuse reads before the span is queued.
   const provider = new NodeTracerProvider({
     // The default service name holds the path Node was started from, and so perhaps a user name.
@@ -120,6 +134,7 @@ export function startLangfuseRun(settings: LangfuseSettings, exporter?: SpanExpo
   return {
     startLine: `Tracing this run to ${settings.baseUrl} (prompt and reply text are ${contentWords}). ${OPT_OUT_HINT}`,
     callbacks: [new StepHandler()],
+    recordStepFacts: (step, facts) => runSpans.addStepFacts(step, checkedStepFacts(step, facts)),
     traceGateway: (gateway) =>
       withTracing(gateway, provider.getTracer(REQUEST_TRACER_NAME), {
         includeContent: settings.includeContent,
@@ -229,8 +244,19 @@ class RunSpanProcessor implements SpanProcessor {
   #openSpans = new Map<string, Span>();
   // How many spans have ended, and so should reach the server.
   endedCount = 0;
+  #sessionId: string | undefined;
+
+  constructor(sessionId: string | undefined) {
+    this.#sessionId = sessionId;
+  }
 
   onStart(span: Span): void {
+    if (this.#sessionId !== undefined) {
+      // @langfuse/core has two names for it: the one its own library writes, and one it keeps
+      // for compatibility. Both are set, so it does not matter which one a server reads.
+      span.setAttribute(LangfuseOtelSpanAttributes.TRACE_SESSION_ID, this.#sessionId);
+      span.setAttribute(LangfuseOtelSpanAttributes.TRACE_COMPAT_SESSION_ID, this.#sessionId);
+    }
     this.#openSpans.set(span.spanContext().spanId, span);
   }
 
@@ -249,6 +275,15 @@ class RunSpanProcessor implements SpanProcessor {
     const openSteps = [...this.#openSpans.values()].filter((span) => !isRequestSpan(span));
     const currentStep = openSteps.at(-1);
     return currentStep === undefined ? ROOT_CONTEXT : trace.setSpan(ROOT_CONTEXT, currentStep);
+  }
+
+  // Written straight onto the step's open span, so that the handler which ends the step
+  // still never sees anything the step produced. After an interruption the span may be
+  // closed already; the facts then have nowhere to go.
+  addStepFacts(step: DirectorStep, facts: Record<string, number>): void {
+    const stepSpan = [...this.#openSpans.values()].find((span) => !isRequestSpan(span) && span.name === step);
+    // One attribute per fact, because Langfuse filters on top-level metadata keys only.
+    stepSpan?.setAttributes(createObservationAttributes('span', { metadata: facts }));
   }
 
   // An interrupted run leaves its steps and the requests in flight open, and an open span
@@ -300,6 +335,8 @@ function describeForLangfuse(span: ReadableSpan): void {
       gateway: attributes[SPAN_ATTRIBUTE.gateway],
       stage: attributes[SPAN_ATTRIBUTE.stage],
       label: attributes[SPAN_ATTRIBUTE.label],
+      prompt_id: attributes[SPAN_ATTRIBUTE.promptId],
+      prompt_version: attributes[SPAN_ATTRIBUTE.promptVersion],
       from_cache: attributes[SPAN_ATTRIBUTE.fromCache],
       outcome: attributes[SPAN_ATTRIBUTE.outcome],
     },

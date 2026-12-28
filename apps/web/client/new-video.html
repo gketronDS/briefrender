@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta name="script-token" content="{{token}}">
+  <title>New video – briefrender</title>
+  <link rel="icon" href="/page/icon.svg">
+  <link rel="stylesheet" href="/app/app.css">
+  <link rel="stylesheet" href="/app/new-video.css">
+  <script type="module" src="/app/new-video.ts"></script>
+</head>
+<body>
+  <header>
+    <p class="brand">briefrender</p>
+    <p id="place" class="place">Make a new video</p>
+    <p class="note">On this computer</p>
+  </header>
+  <nav aria-label="Projects">
+    <a class="button" href="/">All projects</a>
+    <a class="button" href="/new" aria-current="page">New video</a>
+    <div id="side-source" class="side-source" hidden>
+      <p id="side-title" class="side-title"></p>
+      <p class="small-heading">SOURCE</p>
+      <p id="side-name"></p>
+    </div>
+  </nav>
+  <main>
+    <section id="start" hidden>
+      <h1 tabindex="-1">What would you like to explain?</h1>
+      <p class="intro">Start with your material. You can change every word of the narration before anyone sees the video.</p>
+      <div id="drop-place" class="card">
+        <h2>Turn your slides into a video.</h2>
+        <p id="kinds" class="quiet"></p>
+        <p id="start-problem" class="problem" role="alert" hidden></p>
+        <input id="file" type="file" aria-label="The file to make a video from" hidden>
+        <div class="actions">
+          <button id="choose-file" type="button" class="button primary">Choose a file</button>
+          <button id="use-sample" type="button" class="button">Try the sample</button>
+        </div>
+        <p class="hint">Or drop the file here. The sample is a week of pull requests of an invented team.</p>
+      </div>
+      <p class="hint">Reading it costs nothing and sends nothing. Nothing is sent or paid later without your approval.</p>
+    </section>
+
+    <section id="name" hidden>
+      <h1 tabindex="-1">What is your video called?</h1>
+      <p id="what-next" class="intro"></p>
+      <form id="name-form" class="card">
+        <div>
+          <p class="small-heading">YOUR SOURCE</p>
+          <p id="source-name" class="source-name"></p>
+        </div>
+        <div class="field">
+          <label for="title">Name of the video</label>
+          <input id="title" type="text" required autocomplete="off">
+        </div>
+        <p id="name-problem" class="problem" role="alert" hidden></p>
+        <div class="actions">
+          <button id="make" type="submit" class="button primary">Make my first video</button>
+          <button id="change-source" type="button" class="button">Change source</button>
+        </div>
+      </form>
+    </section>
+
+    <section id="making" hidden>
+      <h1 id="making-heading" tabindex="-1">Your walkthrough is taking shape.</h1>
+      <p id="making-intro" class="intro"></p>
+      <div class="card">
+        <ol id="making-steps" class="steps"></ol>
+        <div id="making-result" class="result" role="status"></div>
+      </div>
+    </section>
+  </main>
+  <noscript>This page needs JavaScript.</noscript>
+</body>
+</html>

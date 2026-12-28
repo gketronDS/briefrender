@@ -12,10 +12,12 @@ import { fileURLToPath } from 'node:url';
 import { makeStoredZip, rezipWith } from '../../media-executor/src/testing/stored-zip.ts';
 import type { StoredZipEntry } from '../../media-executor/src/testing/stored-zip.ts';
 import { openPptxPackage } from '../../media-executor/src/pptx/zip.ts';
+import { codeCell, markdownCell, notebookBytes, PNG_BASE64, shown } from '../../media-executor/src/testing/notebook.ts';
+import { pdfBytes } from '../../media-executor/src/testing/pdf.ts';
 import { fixtureDeckPath, readFixtureDeck, readReferenceDeckJson } from '../../media-executor/src/testing/fixture-decks.ts';
 
 const MAIN_TS_PATH = fileURLToPath(new URL('./main.ts', import.meta.url));
-const USAGE_LINE = 'Usage: npm run cli -- decompose <deck.pptx> --out <folder> [--skip-slide-images]';
+const USAGE_LINE = 'Usage: npm run cli -- decompose <deck.pptx | file.pdf | notebook.ipynb> --out <folder> [--skip-slide-images] [--isolated]';
 
 interface CliRun {
   exitCode: number;
@@ -188,7 +190,7 @@ test('a temporary folder that cannot be used does not stop the deck being writte
   });
 });
 
-test('a damaged zip exits 1 with a plain message and no output folder; a PDF exits 2', async () => {
+test('a damaged file exits 1 with a plain message and no output folder; an unknown one exits 2', async () => {
   await withTempDir(async (tempDir) => {
     const basicShapes = await readFixtureDeck('basic-shapes');
     const damagedPath = join(tempDir, 'cut.pptx');
@@ -217,8 +219,61 @@ test('a damaged zip exits 1 with a plain message and no output folder; a PDF exi
     const pdfPath = join(tempDir, 'doc.pdf');
     await writeFile(pdfPath, '%PDF-1.7\n');
     const pdfRun = await runCommand(['decompose', pdfPath, '--out', join(tempDir, 'pdf-out')]);
-    assert.equal(pdfRun.exitCode, 2);
-    assert.match(pdfRun.stderr, /\(detected: pdf\)/);
+    assert.equal(pdfRun.exitCode, 1);
+    assert.match(pdfRun.stderr, /^Cannot read deck: the PDF is damaged/);
+
+    const textPath = join(tempDir, 'notes.txt');
+    await writeFile(textPath, 'just words');
+    const textRun = await runCommand(['decompose', textPath, '--out', join(tempDir, 'text-out')]);
+    assert.equal(textRun.exitCode, 2);
+    assert.equal(textRun.stderr, `Cannot use ${textPath}: it is not a PowerPoint deck (.pptx), a PDF or a Jupyter notebook (.ipynb).\n`);
+  });
+});
+
+test('a notebook becomes a deck: no picture line, and what is missing is listed', async () => {
+  await withTempDir(async (tempDir) => {
+    const notebookPath = join(tempDir, 'sales.ipynb');
+    const chart = shown({ 'image/png': PNG_BASE64 });
+    await writeFile(notebookPath, notebookBytes([markdownCell('# Sales'), codeCell('plt.plot(x)', 1, [chart]), codeCell('later()', null)]));
+    const outputDir = join(tempDir, 'out');
+    const run = await runCommand(['decompose', notebookPath, '--out', outputDir]);
+
+    assert.equal(run.exitCode, 0, run.stderr);
+    const lines = run.stdout.split('\n');
+    assert.match(lines[0] ?? '', /^Deck deck_[0-9a-f]{16}: 2 parts, 2 elements$/);
+    assert.equal(lines[1], `Wrote ${join(outputDir, 'deck.json')}`);
+    assert.equal(lines[2], 'Left out or unsure, 1 case:');
+    assert.match(lines[3] ?? '', /^  .*cell 3/);
+    assert.equal(lines[4], '');
+    const deck = JSON.parse(await readFile(join(outputDir, 'deck.json'), 'utf8')) as WrittenDeck;
+    assert.ok(existsSync(join(outputDir, deck.units[1]?.background?.path ?? 'none')));
+  });
+});
+
+test('a PDF becomes a deck; of many gaps the first twenty are listed', async () => {
+  await withTempDir(async (tempDir) => {
+    const pdfPath = join(tempDir, 'report.pdf');
+    await writeFile(pdfPath, pdfBytes([{ texts: [{ text: 'Hello', x: 100, y: 500 }] }, ...Array.from({ length: 22 }, () => ({}))]));
+    const run = await runCommand(['decompose', pdfPath, '--out', join(tempDir, 'out'), '--skip-slide-images']);
+
+    assert.equal(run.exitCode, 0, run.stderr);
+    const lines = run.stdout.split('\n');
+    assert.match(lines[0] ?? '', /^Deck deck_[0-9a-f]{16}: 23 pages, 1 element$/);
+    assert.equal(lines[2], 'Page images: skipped');
+    assert.equal(lines[3], 'Left out or unsure, 22 cases:');
+    assert.match(lines[4] ?? '', /^  page 2 has no text/);
+    assert.deepEqual(lines.slice(24), ['  … and 2 more (all are in deck.json, under source.gaps)', '']);
+  });
+});
+
+test('a notebook that was never run is refused with what to do, and nothing is written', async () => {
+  await withTempDir(async (tempDir) => {
+    const notebookPath = join(tempDir, 'new.ipynb');
+    await writeFile(notebookPath, notebookBytes([codeCell('1 + 1', null)]));
+    const run = await runCommand(['decompose', notebookPath, '--out', join(tempDir, 'out')]);
+    assert.equal(run.exitCode, 1);
+    assert.match(run.stderr, /^Cannot read deck: .*run all its cells/);
+    assert.equal(existsSync(join(tempDir, 'out')), false);
   });
 });
 
@@ -369,7 +424,7 @@ test('usage errors exit 2 and print the usage line', async () => {
     assert.ok(unknownCommand.stderr.startsWith(USAGE_LINE), unknownCommand.stderr);
     // The usage text shows every command, in the order a user meets them.
     const commandNames = [...unknownCommand.stderr.matchAll(/npm run cli -- (\w+)/g)].map(([, name]) => name);
-    assert.deepEqual(commandNames, ['decompose', 'collect', 'draft', 'brief', 'facts', 'plan', 'edit', 'inspect', 'check', 'voice', 'script', 'app', 'render', 'tracking']);
+    assert.deepEqual(commandNames, ['decompose', 'story', 'collect', 'draft', 'brief', 'facts', 'plan', 'edit', 'update', 'inspect', 'check', 'voice', 'script', 'app', 'render', 'tracking']);
     assert.equal(unknownCommand.stderr.match(/Usage: /g)?.length, 1, unknownCommand.stderr);
 
     // An empty or blank --out (an unset shell variable, say) is bad usage too.
@@ -499,4 +554,26 @@ test('brief is a command of its own and is listed in the usage', async () => {
   assert.deepEqual([run.exitCode, run.stderr], [2, 'Usage: npm run cli -- brief <brief.json> --out <folder> [--brand <brand.json>]\n']);
   const general = await runCommand([], { PATH: process.env.PATH });
   assert.ok(general.stderr.includes('npm run cli -- brief <brief.json> --out <folder>'), general.stderr);
+});
+
+test('a document with more parts than a video can have scenes says so', async () => {
+  await withTempDir(async (tempDir) => {
+    const notebookPath = join(tempDir, 'long.ipynb');
+    await writeFile(notebookPath, notebookBytes(Array.from({ length: 61 }, () => markdownCell('text'))));
+    const run = await runCommand(['decompose', notebookPath, '--out', join(tempDir, 'out')]);
+    assert.equal(run.exitCode, 0, run.stderr);
+    assert.match(run.stdout, /\nTake care: a video can have at most 60 scenes, and this has 61 parts\. Use a shorter file if render refuses it\.\n$/);
+  });
+});
+
+test('decompose --isolated without Docker stops, and does not open the deck directly instead', async () => {
+  await withTempDir(async (tempDir) => {
+    const outputDir = join(tempDir, 'out');
+    // PATH holds one empty folder, so no Docker is found.
+    const args = ['decompose', fixtureDeckPath('basic-shapes'), '--out', outputDir, '--skip-slide-images', '--isolated'];
+    const run = await runCommand(args, { PATH: tempDir });
+    assert.equal(run.exitCode, 1);
+    assert.match(run.stderr, /^Cannot read deck: Docker was not found/);
+    assert.equal(existsSync(outputDir), false);
+  });
 });

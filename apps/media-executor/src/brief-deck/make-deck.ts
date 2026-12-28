@@ -80,7 +80,7 @@ function slideElements(slide: BriefSlide, slideNumber: number, subtitle: string 
   return layOutSlide(slide, subtitle, fontFamily).map((placed, index) => elementOf(placed, slideNumber, index));
 }
 
-function elementOf(placed: PlacedElement, slideNumber: number, index: number): VisualElement {
+export function elementOf(placed: PlacedElement, slideNumber: number, index: number): VisualElement {
   const base = {
     id: `el_${slideNumber}_${index + 1}`,
     role: placed.role,
@@ -115,8 +115,8 @@ function elementOf(placed: PlacedElement, slideNumber: number, index: number): V
 }
 
 // The slide is drawn once here, for its refusals only, so a brief that cannot be drawn never
-// becomes a deck.
-function drawingIssues(elements: VisualElement[], slideNumber: number, brand: DeckBrand): DeckIssue[] {
+// becomes a deck. The `update` command asks the same of a slide it has changed.
+export function drawingIssues(elements: VisualElement[], slideNumber: number, brand: DeckBrand): DeckIssue[] {
   const result = drawUnit(elements, brand);
   if (result.status === 'drawn') {
     return [];

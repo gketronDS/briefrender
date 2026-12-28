@@ -8,7 +8,8 @@ import { join, resolve } from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { writeMarkerJob } from '../../media-executor/src/testing/marker-job.ts';
-import { APP_USAGE_LINE, firstVideoAdvice, parseAppArguments, runAppCommand } from './app-command.ts';
+import { APP_USAGE_LINE, environmentForNewVideos, parseAppArguments, runAppCommand } from './app-command.ts';
+import { runCli } from './cli.ts';
 
 const MAIN_TS_PATH = fileURLToPath(new URL('./main.ts', import.meta.url));
 const scratch = await realpath(await mkdtemp(join(tmpdir(), 'briefrender-app-command-')));
@@ -22,11 +23,12 @@ test('the arguments are a folder and a port, and both have a default', () => {
   }
 });
 
-test('the commands for a first video hold the real folder, as one word', () => {
-  const { sentence, commands } = firstVideoAdvice('/my videos');
-  assert.match(sentence, /There is no video in \/my videos yet/);
-  assert.match(commands[0] ?? '', /^npm run cli -- brief apps\/\S+\.brief\.json --out '\/my videos\/first-video'$/);
-  assert.equal(commands[1], "npm run cli -- plan '/my videos/first-video' --stand-in");
+test('a new video is made without a key, and LangSmith is still noticed', async () => {
+  const given = { ANTHROPIC_API_KEY: 'a', ELEVENLABS_API_KEY: 'b', LANGFUSE_SECRET_KEY: 'c', LANGSMITH_TRACING: 'true' };
+  const { env, fetch: noNetwork, onInterrupt } = environmentForNewVideos(given);
+  assert.deepEqual(Object.entries(env).filter(([, value]) => value !== undefined), [['LANGSMITH_TRACING', 'true']]);
+  assert.equal(onInterrupt, undefined);
+  await assert.rejects(noNetwork('http://127.0.0.1/'), /without the network/);
 });
 
 test('bad usage, a missing folder and a file end the command at once, with one sentence', async () => {
@@ -34,7 +36,7 @@ test('bad usage, a missing folder and a file end the command at once, with one s
   async function errorOf(argv: string[]): Promise<[number, string]> {
     let stderr = '';
     const io = { stdout: { write: () => true }, stderr: { write: (text: string) => (stderr += text) } };
-    return [await runAppCommand(argv, io, environment), stderr];
+    return [await runAppCommand(argv, io, environment, runCli), stderr];
   }
   assert.deepEqual(await errorOf(['a', 'b']), [2, `${APP_USAGE_LINE}\n`]);
   const missing = join(scratch, 'nowhere');
@@ -61,12 +63,11 @@ test('it prints its address, lists the videos of the home folder once there are 
   });
   const address = /open (http:\/\/127\.0\.0\.1:\d+\/) in your browser\. Press Ctrl-C here to end it\./.exec(stdout)?.[1] ?? assert.fail(stdout);
   assert.match(await (await fetch(address)).text(), /<h1>Your videos<\/h1>/);
-  const list = async () => (await (await fetch(`${address}api/projects`)).json()) as { projects: { id: string; title: string }[]; firstVideo: { commands: string[] } };
-  // The default folder is not there yet: the page says how to make a first video in it.
+  const list = async () => (await (await fetch(`${address}api/projects`)).json()) as { projects: { id: string; title: string }[] };
+  // The default folder is not there yet, and looking at the list does not make it.
   const videos = join(scratch, 'briefrender-videos');
   const empty = await list();
   assert.deepEqual(empty.projects, []);
-  assert.ok(empty.firstVideo.commands[0]?.endsWith(` --out ${join(videos, 'first-video')}`));
   await assert.rejects(access(videos), /ENOENT/);
   await mkdir(videos);
   await writeMarkerJob(join(videos, 'my-video'));

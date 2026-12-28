@@ -1,20 +1,21 @@
 // One video in the list. Every text from the server goes in as text, never as HTML.
 import { makeElement } from '../../script-editor/page/make-element.ts';
-import type { ProjectSummary } from '../server/project-store.ts';
+import type { ProjectState, ProjectSummary } from '../server/project-store.ts';
 import { lengthLine, savedLine } from './project-words.ts';
 
-function openLink(project: ProjectSummary): HTMLAnchorElement {
-  const link = makeElement('a', 'button primary', 'Open video');
-  link.href = `/projects/${encodeURIComponent(project.id)}/`;
-  // Otherwise every link in the list would sound the same.
-  link.setAttribute('aria-label', `Open video ${project.title}`);
-  return link;
-}
+// The words on the button of each kind of project, and what follows its address.
+const WAYS_IN: Record<ProjectState, { label: string; path: string }> = {
+  draft: { label: 'Go on with the story', path: 'story' },
+  video: { label: 'Open video', path: '' },
+};
 
-// The sentence, and under it the command that the store may have added on a line of its own.
-function problemElements(problem: string): HTMLElement[] {
-  const [sentence = '', ...commands] = problem.split('\n');
-  return [makeElement('p', '', sentence), ...commands.map((command) => makeElement('code', '', command))];
+function openLink(project: ProjectSummary): HTMLAnchorElement {
+  const { label, path } = WAYS_IN[project.state];
+  const link = makeElement('a', 'button primary', label);
+  link.href = `/projects/${encodeURIComponent(project.id)}/${path}`;
+  // Otherwise every link in the list would sound the same.
+  link.setAttribute('aria-label', `${label}: ${project.title}`);
+  return link;
 }
 
 export function makeProjectCard(project: ProjectSummary): HTMLElement {
@@ -25,10 +26,13 @@ export function makeProjectCard(project: ProjectSummary): HTMLElement {
     card.append(makeElement('p', 'quiet', length));
   }
   card.append(makeElement('p', '', savedLine(project.changedAt)));
-  if (project.problem === null) {
-    card.append(openLink(project));
-  } else {
-    card.append(...problemElements(project.problem));
+  if (project.problem !== null) {
+    card.append(makeElement('p', '', project.problem));
+    return card;
   }
+  if (project.state === 'draft') {
+    card.append(makeElement('p', 'quiet', 'Not a video yet: the source is read, the story comes next.'));
+  }
+  card.append(openLink(project));
   return card;
 }

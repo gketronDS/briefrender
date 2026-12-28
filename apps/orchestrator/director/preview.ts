@@ -281,7 +281,7 @@ function totalRow(preview: RunPreview): string {
 // takes every character literally (a quote inside is written as '\'').
 const PLAIN_SHELL_WORD = /^[A-Za-z0-9_./:@%+=,-]+$/;
 
-function shellWord(text: string): string {
+export function shellWord(text: string): string {
   if (PLAIN_SHELL_WORD.test(text)) {
     return text;
   }

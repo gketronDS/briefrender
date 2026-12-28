@@ -15,11 +15,14 @@ import type { VideoPlan } from '../../../packages/contracts/src/video-plan.ts';
 import type { ModelGateway } from '../gateway/model-gateway.ts';
 import { annotateDeck } from './annotate.ts';
 import { assembleVideoPlan } from './assemble.ts';
-import type { SceneGroup, SceneNarration } from './assemble.ts';
+import type { SceneGroup } from './assemble.ts';
 import { narrateScenes } from './narrate.ts';
+import type { NarratedScene } from './narrate.ts';
 import { normalizeSceneGroups, requestOutline } from './outline.ts';
 import { checkPlanInputs } from './plan-deck.ts';
 import type { PlanSettings } from './plan-settings.ts';
+import { annotateFacts, assembleFacts, narrateFacts, outlineFacts } from './step-facts.ts';
+import type { StepFacts } from './step-facts.ts';
 
 // LangChain sends traces to LangSmith, a third-party service, when any of these is set
 // (read in @langchain/core/dist/utils/callbacks.js). A trace would carry the deck's text,
@@ -41,6 +44,14 @@ export function tracingVariablesSet(env: Readonly<Record<string, string | undefi
 
 export type DirectorStep = 'annotate' | 'outline' | 'narrate' | 'assemble';
 
+// How a traced run watches the graph.
+export interface DirectorTracing {
+  // LangChain handlers told when the graph and each node start and end.
+  callbacks: BaseCallbackHandler[];
+  // Told what a step did, just before the step ends.
+  recordStepFacts<Step extends DirectorStep>(step: Step, facts: StepFacts<Step>): void;
+}
+
 // What a trace calls the whole graph; without it LangGraph's default name is 'LangGraph'.
 const DIRECTOR_RUN_NAME = 'briefrender.plan';
 
@@ -59,7 +70,7 @@ const DirectorState = Annotation.Root({
   // has it: LangGraph refuses a state field with the same name as a node.
   outlineText: Annotation<string | null>(),
   groups: Annotation<SceneGroup[] | null>(),
-  narrations: Annotation<SceneNarration[] | null>(),
+  narrations: Annotation<NarratedScene[] | null>(),
   plan: Annotation<VideoPlan | null>(),
 });
 
@@ -74,9 +85,22 @@ function filled<T>(value: T | null, field: string): T {
   return value;
 }
 
-export function buildDirectorGraph(gateway: ModelGateway, settings: PlanSettings) {
+export function buildDirectorGraph(gateway: ModelGateway, settings: PlanSettings, tracing: DirectorTracing | null = null) {
+  // The facts are worked out only for a traced run.
+  function reportFacts<Step extends DirectorStep>(step: Step, countFacts: () => StepFacts<Step>): void {
+    if (tracing === null) {
+      return;
+    }
+    try {
+      tracing.recordStepFacts(step, countFacts());
+    } catch {
+      // A trace without its counts is no reason to lose the plan.
+    }
+  }
+
   async function annotateNode(state: DirectorStateValue) {
     const annotatedDeck = await annotateDeck(state.deck, gateway, settings.annotate, settings.factBackedElementIds);
+    reportFacts('annotate', () => annotateFacts(annotatedDeck));
     return { annotatedDeck };
   }
 
@@ -85,6 +109,7 @@ export function buildDirectorGraph(gateway: ModelGateway, settings: PlanSettings
     const annotatedDeck = filled(state.annotatedDeck, 'annotatedDeck');
     const outlineReply = await requestOutline(annotatedDeck, gateway, settings.outline);
     const groups = normalizeSceneGroups(annotatedDeck, outlineReply);
+    reportFacts('outline', () => outlineFacts(annotatedDeck, outlineReply, groups));
     return { outlineText: outlineReply.outline, groups };
   }
 
@@ -93,6 +118,7 @@ export function buildDirectorGraph(gateway: ModelGateway, settings: PlanSettings
     const groups = filled(state.groups, 'groups');
     const outlineText = filled(state.outlineText, 'outlineText');
     const narrations = await narrateScenes(gateway, annotatedDeck, groups, outlineText, settings);
+    reportFacts('narrate', () => narrateFacts(narrations));
     return { narrations };
   }
 
@@ -106,6 +132,7 @@ export function buildDirectorGraph(gateway: ModelGateway, settings: PlanSettings
       // Voice is chosen in a later step.
       voiceId: null,
     });
+    reportFacts('assemble', () => assembleFacts(plan));
     return { plan };
   }
 
@@ -123,19 +150,20 @@ export function buildDirectorGraph(gateway: ModelGateway, settings: PlanSettings
 }
 
 // Runs the graph and returns the plan. `onStepDone` is called with each step's name as it
-// finishes, in order. A stage's error reaches the caller as it was thrown. `callbacks` are
-// LangChain handlers told when the graph and each node start and end (used for tracing).
+// finishes, in order. A stage's error reaches the caller as it was thrown. `tracing`
+// is null for an untraced run.
 export async function runDirector(
   deck: Deck,
   gateway: ModelGateway,
   settings: PlanSettings,
   onStepDone?: (step: DirectorStep) => void,
-  callbacks: BaseCallbackHandler[] = [],
+  tracing: DirectorTracing | null = null,
 ): Promise<VideoPlan> {
   // The same checks planDeck makes, before any node runs, so a bad deck or setting costs nothing.
   checkPlanInputs(deck, settings);
 
-  const graph = buildDirectorGraph(gateway, settings);
+  const graph = buildDirectorGraph(gateway, settings, tracing);
+  const callbacks = tracing?.callbacks ?? [];
   const input = { deck, annotatedDeck: null, outlineText: null, groups: null, narrations: null, plan: null };
   // 'updates' yields one chunk per finished node: { <node name>: <the fields it returned> }.
   const updates = await graph.stream(input, { streamMode: 'updates', runName: DIRECTOR_RUN_NAME, callbacks });
