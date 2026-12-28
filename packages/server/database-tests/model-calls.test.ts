@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { after, before, beforeEach, test } from 'node:test';
+import { ConnectionLostError, StatementRefusedError } from '../src/db/database.ts';
 import type { Database } from '../src/db/database.ts';
 import { endJob } from '../src/jobs/end-job.ts';
 import type { JobView } from '../src/jobs/job-types.ts';
@@ -55,16 +56,48 @@ test('a request that a dead worker left without an answer is not sent again unti
   assert.deepEqual(await openCall(database, next, callToOpen('outline')), { kind: 'uncertain' });
   assert.equal(await endJob(database, next, FAILED), 'needs_input');
   const asking = await read();
-  assert.deepEqual([asking.problem?.code, asking.resend], ['answer_missing', { requests: 1, atMostUsd: 0.3 }]);
+  assert.deepEqual([asking.problem?.code, asking.resend], ['answer_missing', { attempt: 2, requests: 1, atMostUsd: 0.3 }]);
 
-  for (const wrong of [{ requests: 0, atMostUsd: 0 }, { requests: 1, atMostUsd: 0.2 }]) {
-    assert.equal(refusalOf(await resumeJob(database, LOCAL_PRINCIPAL, jobId, wrong)), 'resend_price_changed');
+  for (const wrong of [{ requests: 0 }, { atMostUsd: 0.2 }, { attempt: 1 }]) {
+    assert.equal(refusalOf(await resumeJob(database, LOCAL_PRINCIPAL, jobId, { ...asking.resend, ...wrong })), 'resend_price_changed');
   }
   const resumed = viewOf(await resumeJob(database, LOCAL_PRINCIPAL, jobId, asking.resend));
   assert.deepEqual([resumed.state, resumed.budget], ['queued', { maxCostUsd: 1.3, maxRequests: 5 }]);
   // Pressed twice: agreed to once.
   assert.deepEqual(viewOf(await resumeJob(database, LOCAL_PRINCIPAL, jobId, asking.resend)).budget, resumed.budget);
   assert.deepEqual(await openCall(database, await claimSampleJob(database), callToOpen('outline')), { kind: 'send' });
+});
+
+test('one yes pays for one more try, also when it arrives again after the same failure', async () => {
+  const failOnce = async (): Promise<void> => {
+    const job = await claimSampleJob(database);
+    const call = callToOpen('outline');
+    assert.equal((await openCall(database, job, call)).kind, 'send');
+    await settleCall(database, job, call.callId, { kind: 'failed', costUsd: null, answer: { code: 'provider_error' } });
+    await endJob(database, job, FAILED);
+  };
+  await failOnce();
+  const { resend } = await read();
+  viewOf(await resumeJob(database, LOCAL_PRINCIPAL, jobId, resend));
+  await failOnce();
+  assert.equal(refusalOf(await resumeJob(database, LOCAL_PRINCIPAL, jobId, resend)), 'resend_price_changed');
+  assert.deepEqual((await read()).budget, { maxCostUsd: 1.3, maxRequests: 5 });
+});
+
+test('an answer is kept although the database cannot take it at first', async () => {
+  const job = await claimSampleJob(database);
+  const call = callToOpen('outline');
+  await openCall(database, job, call);
+  const errors = [new StatementRefusedError('55P03', null, null), new ConnectionLostError('down', true), new StatementRefusedError('57014', null, null)];
+  const troubled: Database = {
+    ...database,
+    write: (work) => {
+      const error = errors.shift();
+      return error === undefined ? database.write(work) : Promise.reject(error);
+    },
+  };
+  await settleCall(troubled, job, call.callId, { kind: 'answered', costUsd: 0.1, answer: 'kept' }, [0, 1, 1, 1]);
+  assert.deepEqual(await openCall(database, job, callToOpen('outline')), { kind: 'answered', answer: 'kept' });
 });
 
 test('an answer that comes after the job was lost is still kept', async () => {
@@ -132,7 +165,7 @@ test('a failure is given again instead of sent again, until a person agrees', as
   assert.deepEqual(await openCall(database, job, callToOpen('outline')), { kind: 'failed', answer: { code: 'refused' } });
   assert.equal(await endJob(database, job, FAILED), 'failed');
   const failed = await read();
-  assert.deepEqual([failed.cost.knownUsd, failed.resend], [0.02, { requests: 1, atMostUsd: 0.3 }]);
+  assert.deepEqual([failed.cost.knownUsd, failed.resend], [0.02, { attempt: 1, requests: 1, atMostUsd: 0.3 }]);
   await resumeJob(database, LOCAL_PRINCIPAL, jobId, failed.resend);
   assert.equal((await openCall(database, await claimSampleJob(database), callToOpen('outline'))).kind, 'send');
 });

@@ -4,7 +4,7 @@
 // No record can make "send" and "write down" one step. When a worker dies between the two, nobody
 // can know whether the request was paid for. Such a request is never sent again by itself.
 import type { Database, SqlRunner } from '../db/database.ts';
-import { withReconnects } from '../db/reconnecting.ts';
+import { withPatience, withReconnects } from '../db/reconnecting.ts';
 import { COST_NOISE_USD } from './job-types.ts';
 import type { JobClaim } from './job-types.ts';
 
@@ -43,7 +43,7 @@ export interface CallRecord {
   settle(callId: string, outcome: CallOutcome): Promise<void>;
 }
 
-const WAITS_TO_SETTLE_MS = [0, 200, 1_000, 5_000, 15_000, 40_000];
+const WAITS_TO_SETTLE_MS = [0, 200, 1_000, 5_000, 20_000, 30_000, 30_000];
 
 interface CallRow {
   id: string;
@@ -117,11 +117,12 @@ async function findEarlier(sql: SqlRunner, key: string[], call: CallToOpen): Pro
 }
 
 // Not checked against the attempt number: an answer that was paid for is worth keeping, also when
-// it reaches a worker that has lost the job. A database that is starting again gets about a minute.
+// it reaches a worker that has lost the job. A database that is starting again, or a lock
+// that somebody holds, gets about a minute.
 // After that this throws, and the row still says 'sent', so the request counts as uncertain.
 export async function settleCall(database: Database, { principal, jobId }: JobClaim, callId: string, outcome: CallOutcome, waitsMs = WAITS_TO_SETTLE_MS): Promise<void> {
   const key = [principal.workspaceId, jobId, callId];
-  await withReconnects(() => database.write(async (sql) => {
+  await withPatience(waitsMs, () => database.write(async (sql) => {
     if (outcome.kind === 'not_sent') {
       await sql.query("DELETE FROM job_model_calls WHERE workspace_id = $1 AND job_id = $2 AND id = $3 AND state = 'sent'", key);
       return;
@@ -139,5 +140,5 @@ export async function settleCall(database: Database, { principal, jobId }: JobCl
        WHERE workspace_id = $1 AND job_id = $2 AND id = $3 AND state = 'sent'`,
       [...key, outcome.kind, isOver ? null : JSON.stringify(outcome.answer), outcome.costUsd],
     );
-  }), waitsMs);
+  }));
 }
