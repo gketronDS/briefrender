@@ -21,6 +21,7 @@ export const EXPERIMENT_USAGE = [
   '       npm run experiment -- run <experiment folder> (--stand-in | --confirm-cost <digest>) [--candidate]',
   '       npm run experiment -- review <run folder> [--reviewer <name>]',
   '       npm run experiment -- show <run folder>',
+  '       npm run experiment -- langfuse <run folder>',
 ];
 
 export interface ExperimentEnvironment {

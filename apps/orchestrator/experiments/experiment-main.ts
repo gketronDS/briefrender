@@ -6,7 +6,9 @@ import type { Interface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { ignoreReaderGone } from '../../cli/src/output-drain.ts';
+import { readTrackingChoice } from '../../cli/src/tracking-choice.ts';
 import { experimentCommand } from './experiment-command.ts';
+import { langfuseCommand } from './langfuse/langfuse-command.ts';
 import type { Conversation } from './review-run.ts';
 import type { CommandRunner } from './run-attempt.ts';
 import type { CodeVersion } from './run-experiment.ts';
@@ -108,5 +110,8 @@ if (argv[0] === 'run' || argv[0] === 'review') {
   }
 }
 
-process.exitCode = await experimentCommand(argv, { readCode, hasKey: Boolean(process.env.ANTHROPIC_API_KEY), runCommand, isStopped: () => isStopped, conversation });
+process.exitCode =
+  argv[0] === 'langfuse'
+    ? await langfuseCommand(argv.slice(1), process, { env: process.env, trackingChoice: await readTrackingChoice(process.env), fetch })
+    : await experimentCommand(argv, { readCode, hasKey: Boolean(process.env.ANTHROPIC_API_KEY), runCommand, isStopped: () => isStopped, conversation });
 answers.close();
