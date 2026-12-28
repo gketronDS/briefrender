@@ -19,6 +19,8 @@ import type { DirectorStep, DirectorTracing } from '../director/director-graph.t
 import { PlanError } from '../director/plan-errors.ts';
 import { checkedStepFacts } from '../director/step-facts.ts';
 import { TextPermission } from '../evaluation/text-permission.ts';
+import { checkedStoryFacts } from '../story/story-facts.ts';
+import type { StoryEnding } from '../story/story-facts.ts';
 import { createSavingExporter } from '../trace-store/saving-exporter.ts';
 import { TraceStoreError } from '../trace-store/trace-store.ts';
 import { CountingExporter, NotRecordedError, createLangfuseExporter } from './langfuse-exporter.ts';
@@ -46,6 +48,22 @@ export interface RunTracing extends DirectorTracing {
   // Adds a paid voice run and each request it sent: to the trace of an earlier plan run, or as a
   // trace of its own when `plan` is null.
   recordVoice(plan: PlanTrace | null, voiceRun: VoiceRunFacts): void;
+}
+
+// A story run on its own. It uses nothing that the whole process shares, so several can go on at
+// once, also beside a plan or voice run.
+export interface StoryRun extends Pick<RunTracing, 'startLine' | 'planTrace'> {
+  // Starts the root of the story, which has no graph. Call it once, before the first request.
+  traceStory(): StoryTracing;
+  // Ends whatever is unfinished and sends everything, as flushTracing does for the other runs.
+  finish(): Promise<string | null>;
+}
+
+export interface StoryTracing {
+  // Puts every request under the story's root, also one that is sent after the root has ended.
+  traceGateway(gateway: ModelGateway): ModelGateway;
+  // Ends the root and writes on it how the run went.
+  finish(ending: StoryEnding): void;
 }
 
 // What Langfuse can filter whole runs by. Both are written on every span of the run, because
@@ -149,13 +167,45 @@ const OUTCOME_TRACER_NAME = 'briefrender-outcome';
 // What a trace calls the whole of one evaluation case. The plan is a step under it.
 const CASE_SPAN_NAME = 'briefrender.evaluation_case';
 
+const STORY_TRACER_NAME = 'briefrender-story';
+
 const HIDDEN_LANGGRAPH_TAG = 'langsmith:hidden';
 
 // What Langfuse's library is told when the records are saved: there is no server. Left out, it
 // would take these from the environment, or name Langfuse's cloud. It sends nothing itself.
 const NO_SERVER = { baseUrl: '', publicKey: '', secretKey: '' };
 
+// Langfuse's handler, which shows the graph of a plan run or an evaluation case, finds the provider
+// in one place for the whole process. So only one such run can go on at a time.
 export function startLangfuseRun(recording: Recording, exporter?: SpanExporter, runFacts?: RunFacts | EvaluationFacts, codeVersion: string | null = null): LangfuseRun {
+  const { provider, run } = createRun(recording, exporter, runFacts, codeVersion);
+  // Not registered as the process-wide provider of OpenTelemetry: another library that makes
+  // spans must not have them sent along. Only Langfuse's handler is pointed at it.
+  setLangfuseTracerProvider(provider);
+  return {
+    ...run,
+    finish: async () => {
+      const problem = await run.finish();
+      setLangfuseTracerProvider(null);
+      return problem;
+    },
+  };
+}
+
+// A story makes its spans itself, so Langfuse's handler is left as it is.
+export function startStoryRun(recording: Recording, exporter?: SpanExporter, runFacts?: RunFacts, codeVersion: string | null = null): StoryRun {
+  const { startLine, planTrace, traceStory, finish } = createRun(recording, exporter, runFacts, codeVersion).run;
+  return { startLine, planTrace, traceStory, finish };
+}
+
+interface CreatedRun {
+  provider: NodeTracerProvider;
+  run: LangfuseRun & StoryRun;
+}
+
+// Nothing here may change what another run in this process uses. The one setting for the whole
+// process is the log level, which is the same for every run.
+function createRun(recording: Recording, exporter: SpanExporter | undefined, runFacts: RunFacts | EvaluationFacts | undefined, codeVersion: string | null): CreatedRun {
   // At its debug level, which LANGFUSE_DEBUG can turn on, the library prints the public key
   // and every span to the terminal.
   configureGlobalLogger({ level: LogLevel.ERROR });
@@ -194,15 +244,15 @@ export function startLangfuseRun(recording: Recording, exporter?: SpanExporter, 
     spanLimits: { attributeCountLimit: 128, attributeValueLengthLimit: Infinity },
     spanProcessors: [runSpans, langfuseProcessor],
   });
-  // Not registered as the process-wide provider: another library that makes OpenTelemetry
-  // spans must not have them sent along. Only Langfuse's handler is pointed at it.
-  setLangfuseTracerProvider(provider);
 
   // Set once something was recorded after a command's own work; nothing else is recorded then.
   let lateRecord: OutcomeName | 'briefrender.voice' | null = null;
 
   async function finish(): Promise<string | null> {
     runSpans.endUnfinished();
+    // Counted now: a stopped story may still try to send, and what it does from here on is no
+    // longer part of the trace.
+    const recordCount = runSpans.endedCount;
     // A failed last batch ends the shutdown early, so the batches still on their way are
     // waited for as well. Why a batch failed is remembered by the exporter.
     const everythingSent = provider
@@ -210,11 +260,11 @@ export function startLangfuseRun(recording: Recording, exporter?: SpanExporter, 
       .catch(() => {})
       .then(() => countingExporter.forceFlush());
     const endedInTime = await finishesInTime(everythingSent);
-    setLangfuseTracerProvider(null);
 
     const { deliveredCount, lastFailure } = countingExporter;
-    const lostCount = runSpans.endedCount - deliveredCount;
-    if (lostCount === 0) {
+    const lostCount = recordCount - deliveredCount;
+    // Below 0 when a late record still got into the last batch.
+    if (lostCount <= 0) {
       return null;
     }
     const isTimeUp = !endedInTime && lastFailure === undefined;
@@ -223,18 +273,15 @@ export function startLangfuseRun(recording: Recording, exporter?: SpanExporter, 
         ? `sent to ${recording.settings.baseUrl} (${isTimeUp ? 'no answer in time' : whyNotSent(lastFailure?.error)}).`
         : `saved. ${isTimeUp ? `The trace storage ${recording.store.address} did not answer in time.` : whyNotSaved(lastFailure?.error)}`;
     if (lateRecord === null) {
-      return lostSentence(lostCount, runSpans.endedCount, whatHappened);
+      return lostSentence(lostCount, recordCount, whatHappened);
     }
     return lateRecord === 'briefrender.voice'
-      ? lostVoiceCostSentence(lostCount, runSpans.endedCount, whatHappened)
+      ? lostVoiceCostSentence(lostCount, recordCount, whatHappened)
       : lostCountsSentence(COMMAND_OF_OUTCOME[lateRecord], whatHappened);
   }
 
-  const traceRequests = (gateway: ModelGateway, includeContent: boolean) =>
-    withTracing(gateway, provider.getTracer(REQUEST_TRACER_NAME), {
-      includeContent,
-      parentContext: () => runSpans.currentStepContext(),
-    });
+  const traceRequests = (gateway: ModelGateway, includeContent: boolean, parentContext = () => runSpans.currentStepContext()) =>
+    withTracing(gateway, provider.getTracer(REQUEST_TRACER_NAME), { includeContent, parentContext });
   const recordStepFacts: DirectorTracing['recordStepFacts'] = (step, facts) =>
     runSpans.addMetadata(step, checkedStepFacts(step, facts));
 
@@ -255,6 +302,25 @@ export function startLangfuseRun(recording: Recording, exporter?: SpanExporter, 
     };
   }
 
+  function traceStory(): StoryTracing {
+    const root = provider.getTracer(STORY_TRACER_NAME).startSpan('briefrender.story', {}, ROOT_CONTEXT);
+    const { traceId, spanId } = root.spanContext();
+    // Fixed, and not looked up at each request: a stopped run ends its root while the proposal may
+    // still try to send.
+    const underRoot = contextUnder(traceId, spanId);
+    return {
+      traceGateway: (gateway) => traceRequests(gateway, includeContent, () => underRoot),
+      finish: (ending) => {
+        const description =
+          ending.status === 'proposed'
+            ? { metadata: checkedStoryFacts(ending.facts) }
+            : { level: 'ERROR' as const, statusMessage: ending.code };
+        root.setAttributes(createObservationAttributes('span', description));
+        root.end();
+      },
+    };
+  }
+
   // Cases answered by the stand-in take milliseconds, so a large dataset could make records
   // faster than they are sent, and what does not fit in the queue is lost.
   let endedAtLastFlush = 0;
@@ -267,11 +333,12 @@ export function startLangfuseRun(recording: Recording, exporter?: SpanExporter, 
 
   const whatIsDone = recording.kind === 'on' ? `Tracing this run to ${recording.settings.baseUrl}` : `Saving the trace of this run to ${recording.store.address}`;
   const contentWords = includeContent ? 'included' : 'not included';
-  return {
+  const run: LangfuseRun & StoryRun = {
     startLine: printableSentence(`${whatIsDone} (prompt and reply text are ${contentWords}). ${OPT_OUT_HINT}`),
     callbacks: [new StepHandler()],
     recordStepFacts,
     traceGateway: (gateway) => traceRequests(gateway, includeContent),
+    traceStory,
     traceCase,
     planTrace: () => {
       const { rootSpan } = runSpans;
@@ -301,15 +368,21 @@ export function startLangfuseRun(recording: Recording, exporter?: SpanExporter, 
     },
     finish,
   };
+  return { provider, run };
 }
 
 // The earlier run's root span as a parent, although that span ended in another process.
 function contextOfPlanRun(plan: PlanTrace): Context {
-  const parent = { traceId: plan.traceId, spanId: plan.rootSpanId, traceFlags: TraceFlags.SAMPLED, isRemote: true };
+  return contextUnder(plan.traceId, plan.rootSpanId, true);
+}
+
+// `isRemote` says that the parent was made by another process.
+function contextUnder(traceId: string, spanId: string, isRemote = false): Context {
+  const parent = { traceId, spanId, traceFlags: TraceFlags.SAMPLED, isRemote };
   const context = trace.setSpanContext(ROOT_CONTEXT, parent);
   // Langfuse's processor marks a span whose parent it has not seen as the root of the trace,
   // unless the context says that the trace has one already.
-  return setLangfuseTraceIdInBaggage(context, plan.traceId);
+  return setLangfuseTraceIdInBaggage(context, traceId);
 }
 
 function createExporter(recording: Recording): SpanExporter {
@@ -484,7 +557,7 @@ class RunSpanProcessor implements SpanProcessor {
   #openSpans = new Map<string, Span>();
   // How many spans have ended, and so should reach the server.
   endedCount = 0;
-  // The graph's own span: the first of the run, with no parent.
+  // The span of the graph or the story: the first of the run, with no parent.
   rootSpan: SpanContext | null = null;
   // The version of each prompt the run used, by prompt id.
   #promptVersions = new Map<string, string>();

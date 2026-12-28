@@ -1,5 +1,5 @@
 // Sends what paid voice runs cost, one recording after another. gateway/langfuse-setup.ts knows of
-// one traced run at a time in the whole process, but the web app has many editors in one process,
+// one such run at a time in the whole process (a story has its own), but the web app has many editors in one process,
 // and their paid runs can end at the same moment.
 import { flushTracing } from '../orchestrator/gateway/langfuse-setup.ts';
 import type { CliIo } from '../cli/src/cli.ts';

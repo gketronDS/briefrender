@@ -14,7 +14,7 @@ import { openTraceStore } from '../trace-store/store-location.ts';
 import { TraceStoreError } from '../trace-store/trace-store.ts';
 import type { TraceStore } from '../trace-store/trace-store.ts';
 import { codeVersion } from './code-version.ts';
-import type { EvaluationFacts, EvaluationTracing, LangfuseRun, RunFacts, RunTracing } from './langfuse-run.ts';
+import type { EvaluationFacts, EvaluationTracing, LangfuseRun, RunFacts, RunTracing, StoryRun } from './langfuse-run.ts';
 
 type Environment = Readonly<Record<string, string | undefined>>;
 
@@ -219,7 +219,8 @@ function normalisedAddress(url: URL): string {
 }
 
 // The traced run whose spans may still be in memory, or null. Kept here so that main.ts
-// can flush it before the process ends without knowing whether there was one.
+// can flush it before the process ends without knowing whether there was one. A story run is never
+// here: it has a trace of its own beside this one, and whoever starts it finishes it.
 let activeRun: LangfuseRun | null = null;
 
 // Starts tracing one run as readTracingSettings decided, or returns null when tracking is turned
@@ -248,11 +249,29 @@ export async function startEvaluationTracing(
   return startRun(withoutContent(decision), exporter, readFacts);
 }
 
+// A story run neither ends the active run nor becomes it, so several stories can be traced at once,
+// whatever else this process records. flushTracing() does not know of it: call its finish().
+export async function startStoryTracing(decision: TracingDecision, exporter?: SpanExporter, readRunFacts?: () => Promise<RunFacts>): Promise<StoryRun | null> {
+  if (!isToBeRecorded(decision)) {
+    return null;
+  }
+  const [{ startStoryRun }, version] = await Promise.all([import('./langfuse-run.ts'), codeVersion()]);
+  return startStoryRun(decision, exporter, await readRunFacts?.(), version);
+}
+
 function withoutContent(decision: TracingDecision): TracingDecision {
   if (decision.kind === 'on') {
     return { kind: 'on', settings: { ...decision.settings, includeContent: false } };
   }
   return decision.kind === 'save' ? { ...decision, includeContent: false } : decision;
+}
+
+function isToBeRecorded(decision: TracingDecision): decision is Recording {
+  if (decision.kind === 'refused') {
+    // The command checks this first and prints the sentence; this is a backstop.
+    throw new Error(decision.refusal.message);
+  }
+  return isRecorded(decision);
 }
 
 async function startRun(
@@ -261,12 +280,8 @@ async function startRun(
   readRunFacts?: () => Promise<RunFacts | EvaluationFacts>,
   givenUp?: AbortSignal,
 ): Promise<LangfuseRun | null> {
-  if (decision.kind === 'off' || decision.kind === 'not-set-up') {
+  if (!isToBeRecorded(decision)) {
     return null;
-  }
-  if (decision.kind === 'refused') {
-    // The command checks this first and prints the sentence; this is a backstop.
-    throw new Error(decision.refusal.message);
   }
   await flushTracing();
   const [{ startLangfuseRun }, version] = await Promise.all([import('./langfuse-run.ts'), codeVersion()]);

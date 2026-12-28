@@ -23,7 +23,7 @@ function makeFirstVideoCard(): HTMLElement {
   link.href = '/new';
   card.append(
     makeElement('h2', '', 'Make your first video'),
-    makeElement('p', 'quiet', 'Start with a PowerPoint, a brief or our sample. It is free, and nothing leaves this computer.'),
+    makeElement('p', 'quiet', 'Start with a PowerPoint, a brief or our sample. Nothing is sent or paid without your approval.'),
     link,
   );
   return card;

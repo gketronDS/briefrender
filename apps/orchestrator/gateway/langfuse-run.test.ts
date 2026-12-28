@@ -20,9 +20,9 @@ import { defaultPlanSettings } from '../director/plan-settings.ts';
 import { readInputDeck } from '../director/testing/reference-runs.ts';
 import { createLangfuseExporter } from './langfuse-exporter.ts';
 import { codeVersion } from './code-version.ts';
-import { flushTracing, readTracingSettings, startTracing } from './langfuse-setup.ts';
+import { flushTracing, readTracingSettings, startStoryTracing, startTracing } from './langfuse-setup.ts';
 import type { TracingDecision } from './langfuse-setup.ts';
-import type { RunTracing } from './langfuse-run.ts';
+import type { RunTracing, StoryRun } from './langfuse-run.ts';
 import { GatewayError } from './model-gateway.ts';
 import type { ModelGateway, ModelReply } from './model-gateway.ts';
 import { MemoryTraceExporter } from './testing/memory-trace-exporter.ts';
@@ -51,6 +51,12 @@ async function start(exporter: SpanExporter, extraEnv: Record<string, string> = 
   const tracing = await startTracing(decisionFor({ ...TRACED_ENV, ...extraEnv }), exporter);
   assert.ok(tracing !== null);
   return tracing;
+}
+
+async function startStory(exporter: SpanExporter): Promise<StoryRun> {
+  const storyRun = await startStoryTracing(decisionFor(TRACED_ENV), exporter);
+  assert.ok(storyRun !== null);
+  return storyRun;
 }
 
 function runTraced(deck: Deck, tracing: RunTracing, gateway: ModelGateway = createFreeStandInGateway()) {
@@ -280,6 +286,106 @@ for (const ending of ['done', 'failed', 'interrupted']) {
     }
   });
 }
+
+const STORY_REQUEST = { stage: 'story.select', label: 'part 1', model: 'claude-haiku-5-5', maxTokens: 10, prompt: 'x' } as const;
+
+// Every span of a story, once it is known that all of them are directly under its root.
+function storyRootOf(spans: ReadableSpan[]): ReadableSpan {
+  const root = spanNamed(spans, 'briefrender.story');
+  for (const span of spans.filter((other) => other !== root)) {
+    assert.equal(span.parentSpanContext?.spanId, root.spanContext().spanId);
+    assert.equal(span.spanContext().traceId, root.spanContext().traceId);
+    assert.equal(span.attributes['langfuse.internal.is_app_root'], undefined);
+  }
+  assert.equal(root.attributes['langfuse.internal.is_app_root'], true);
+  return root;
+}
+
+test("a story's requests are all under its root, also at the same time and after the root has ended", async () => {
+  const exporter = new MemoryTraceExporter();
+  const storyRun = await startStory(exporter);
+  const story = storyRun.traceStory();
+  const release: (() => void)[] = [];
+  const slowGateway: ModelGateway = {
+    ...createFreeStandInGateway(),
+    async sendText() {
+      await new Promise<void>((resolve) => release.push(resolve));
+      throw new GatewayError('provider_error', 'Secret message');
+    },
+  };
+  const gateway = story.traceGateway(slowGateway);
+  const send = (label: string) => gateway.sendText({ ...STORY_REQUEST, label }).catch(() => {});
+  const together = [send('part 1'), send('part 2')];
+  // The later one ends first.
+  release[1]!();
+  await together[1];
+  story.finish({ status: 'failed', code: 'stopped' });
+  const afterwards = send('part 3');
+  release.forEach((end) => end());
+  await Promise.all([...together, afterwards]);
+  assert.equal(await storyRun.finish(), null);
+
+  const spans = exporter.getFinishedSpans();
+  storyRootOf(spans);
+  assert.equal(spans.length, 4);
+  assert.ok(!everythingIn(spans).includes('Secret'));
+});
+
+test('a request that a stopped story sends while its records are leaving is not counted as lost', async () => {
+  let confirmArrival = () => {};
+  class SlowExporter extends MemoryTraceExporter {
+    override export(...[spans, done]: Parameters<SpanExporter['export']>): void {
+      super.export(spans, () => {});
+      confirmArrival = () => done({ code: 0 });
+    }
+  }
+  const storyRun = await startStory(new SlowExporter());
+  const story = storyRun.traceStory();
+  const gateway = story.traceGateway(createFreeStandInGateway());
+  story.finish({ status: 'failed', code: 'stopped' });
+  const finishing = storyRun.finish();
+  await new Promise(setImmediate);
+  await gateway.sendText(STORY_REQUEST);
+  confirmArrival();
+  assert.equal(await finishing, null);
+});
+
+test('a story that starts and ends during a plan run leaves the plan its whole trace, and has its own', async () => {
+  const deck = await readInputDeck('charts');
+  const planExporter = new MemoryTraceExporter();
+  const storyExporter = new MemoryTraceExporter();
+  const planTracing = await start(planExporter);
+  const standIn = createFreeStandInGateway();
+  let storiesTold = 0;
+  async function tellStory(): Promise<void> {
+    storiesTold += 1;
+    const storyRun = await startStory(storyExporter);
+    const story = storyRun.traceStory();
+    await story.traceGateway(createFreeStandInGateway()).sendText(STORY_REQUEST);
+    story.finish({ status: 'failed', code: 'stopped' });
+    assert.equal(await storyRun.finish(), null);
+  }
+  // The outline is asked for in the second of the plan's four steps.
+  const gateway: ModelGateway = {
+    ...standIn,
+    async sendJson(request) {
+      if (storiesTold === 0) await tellStory();
+      return standIn.sendJson(request);
+    },
+  };
+  await runTraced(deck, planTracing, gateway);
+  assert.equal(await flushTracing(), null);
+
+  const planSpans = planExporter.getFinishedSpans();
+  const plan = spanNamed(planSpans, 'briefrender.plan');
+  for (const step of STEP_NAMES) {
+    assert.equal(spanNamed(planSpans, step).parentSpanContext?.spanId, plan.spanContext().spanId, step);
+  }
+  assert.deepEqual([...new Set(planSpans.map((span) => span.spanContext().traceId))], [plan.spanContext().traceId]);
+  assert.ok(planSpans.every((span) => span.attributes['langfuse.observation.level'] === undefined));
+  assert.equal(storyExporter.getFinishedSpans().length, 2);
+  storyRootOf(storyExporter.getFinishedSpans());
+});
 
 const EXPERIMENT_ATTEMPT = {
   experiment_id: RUN_FACTS.sessionId,

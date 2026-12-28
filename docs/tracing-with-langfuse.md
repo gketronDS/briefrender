@@ -1,6 +1,6 @@
-# Tracking of plan runs
+# Tracking of plan and story runs
 
-The `plan` command keeps a record ("trace") of each run in [Langfuse](https://langfuse.com), an open-source tool for looking at model requests. A trace shows the four planning steps and, under each step, the model requests it made: which model, how many tokens, what it cost, how long it took and whether it failed.
+The `plan` command keeps a record ("trace") of each run in [Langfuse](https://langfuse.com), an open-source tool for looking at model requests. A trace shows the four planning steps and, under each step, the model requests it made: which model, how many tokens, what it cost, how long it took and whether it failed. The [`story`](story-from-a-source.md) command keeps one too, described [below](#a-story-run); what this page says about turning tracking off, about the settings and about when something is wrong holds for both, except the check for LangSmith, which only `plan` needs.
 
 Tracking is on by default, and it goes to a Langfuse server of your own: this machine (`http://localhost:3000`), unless you name another address. Nothing goes to Briefrender's authors, and nothing goes to Langfuse's cloud unless you allow that on purpose. A run on a machine that cannot reach your server can save its records in a storage of yours instead; see [collecting-traces.md](collecting-traces.md). If you have set up neither, nothing is recorded or sent; the run goes on and prints one line that says so.
 
@@ -48,6 +48,14 @@ Each record also names the program (`briefrender`) and the tracing libraries wit
 Langfuse's `version` field says which version of Briefrender's code ran: the git commit, with `-changed` after it when tracked files differed from that commit. It is missing where git or its data is not there, as in a zip download or a Docker image. `check`, `render` and a paid voice run look it up before their work begins. Branch, tag, folder and user names are not recorded.
 
 A reply from the cache is shown with the tokens it used when it was first fetched, and a cost of 0. `--preview` sends nothing and is not recorded.
+
+### A story run
+
+A run of `story` that proposes a story (`--stand-in` or `--confirm-cost`) is a trace of its own, named `briefrender.story`, with every model request under it: `briefrender.story.select` for each part of a long source, `briefrender.story.propose` (twice when it was asked again) and `briefrender.story.check`. The environment, the session of the output folder and what is recorded of a request are the same as for `plan`. The other uses of `story` send nothing and are not recorded.
+
+When a story was made, `briefrender.story` has these numbers as metadata: `passages` (of the source), `passages_read` (by the writer), `points`, `statements`, `dropped` (texts taken out because the source does not support them) and `left_out` (topics the writer says it left out). Otherwise it has an error code instead: that of the request that failed, `nothing_supported` when nothing could be proven, or `stopped` after Ctrl-C. The source, its title, the audience, the outcome and the story are not on it.
+
+Each story has a trace of its own, also when the app records the cost of a voice run at the same time. The trace is sent or saved when the story and its cost are written, which takes at most 10 seconds. If some of it does not arrive, a line says so; the story is not affected. Ctrl-C in that time ends only the waiting.
 
 ### What the check matched, and how much was changed
 
@@ -121,7 +129,7 @@ The characters are usage of a kind of their own, `characters`. They are not toke
 
 ### Runs of an experiment
 
-A program that compares two versions can label the `plan` runs it starts, so that you find them together in Langfuse. It makes a new output folder for each attempt and puts `experiment-attempt.json` into it before the run. Without that file nothing here applies.
+A program that compares two versions can label the `plan` and `story` runs it starts, so that you find them together in Langfuse. It makes a new output folder for each attempt and puts `experiment-attempt.json` into it before the run. Without that file nothing here applies.
 
 | Field | Meaning |
 | --- | --- |
@@ -135,19 +143,23 @@ All seven are copied onto every record of the run as metadata of the trace, unde
 
 To see an experiment in Langfuse, open the session with its id, or filter the traces by the metadata key `experiment_id`. Add `variant` or `case_id` to narrow it down. Leave out the environment `stand-in` to see only paid runs.
 
-`plan` reads the file before anything is sent, also when tracking is off, and stops with one sentence when:
+`plan` and `story` read the file before anything is sent, also when tracking is off, and stop with one sentence when:
 
 - the file is damaged, too large or a link, or has a field missing or one too many;
 - its `kind` does not fit the run;
 - `trace-session.json` is there but is damaged or holds another id than `experiment_id`.
 
-After a recorded run with this file, `trace-written.json` holds the id of its trace, as `{"trace_id": "…"}`, also when planning failed or a paid run was interrupted. **It names the trace that the run started. It does not prove that the server received it**: the last records are sent after the file is written. An earlier `trace-written.json` is removed when the run starts, so if there is none afterwards, no trace is known. If the file cannot be written, one line says so and the run is not affected.
+They also stop before anything is sent when tracking is set up but the recording of a `real` attempt cannot be started, for example after a broken installation. (`plan` then stops for every other run too; `story` goes on without a trace and says so.) With tracking off or not set up, a `real` attempt runs, costs money and is not recorded.
+
+After a recorded run with this file, `trace-written.json` holds the id of its trace, as `{"trace_id": "…"}`, also when the run failed or a paid run was interrupted. **It names the trace that the run started. It does not prove that the server received it**: the last records are sent after the file is written. An earlier `trace-written.json` is removed once the run has accepted `experiment-attempt.json`. A run that was refused before it started may leave the earlier one in place, so trust the file only after a run that was not refused, or use a new folder for each attempt. If there is none after such a run, no trace is known. If the file cannot be written, one line says so and the run is not affected.
+
+Run one command at a time in a folder. A `plan` and a `story` that run together write the same `trace-written.json`, and it names only one of the two traces.
 
 A copy of the folder has the same labels. Delete `experiment-attempt.json`, `trace-session.json` and `trace-written.json` from it before you use it for something else.
 
 ## What is not recorded
 
-- The deck, the plan, the prompts and the replies, unless you set `BRIEFRENDER_TRACE_CONTENT=1`. Evaluation runs are different; see the next section.
+- The deck, the source, the story, the plan, the prompts and the replies, unless you set `BRIEFRENDER_TRACE_CONTENT=1`. Evaluation runs are different; see the next section.
 - Any sentence of the narration, or a fingerprint of one, with the numbers of `check` and `render`.
 - Of a paid voice run: the spoken text or a hash of it, scene ids, file names, the voice id (the id of a cloned voice can point to a person), your ElevenLabs key, and the reason why a request failed. `BRIEFRENDER_TRACE_CONTENT=1` changes none of this.
 - What a step read or produced, whatever the settings. Its numbers are the only thing recorded about it.
@@ -156,7 +168,7 @@ A copy of the folder has the same labels. Delete `experiment-attempt.json`, `tra
 - Your model provider's key.
 - Text from variables meant for other programs' traces, such as `LANGFUSE_RELEASE`, `LANGFUSE_TRACING_ENVIRONMENT` and `OTEL_RESOURCE_ATTRIBUTES`. They are ignored.
 
-With `BRIEFRENDER_TRACE_CONTENT=1` each request's full prompt and reply are recorded as well. The prompts contain the deck's text, so everyone who can open the Langfuse project can then read the deck. The steps never carry text; look at the requests under them.
+With `BRIEFRENDER_TRACE_CONTENT=1` each request's full prompt and reply are recorded as well. The prompts contain the deck's text, or for `story` the source's, the audience and the outcome, so everyone who can open the Langfuse project can then read them. The steps and `briefrender.story` never carry text; look at the requests under them.
 
 ## Evaluation runs
 
@@ -235,7 +247,7 @@ Whether runs are recorded at all is chosen with `npm run cli -- tracking on` or 
 | `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` | The project's keys. With neither set, nothing is sent. |
 | `LANGFUSE_BASE_URL` | The address of your server. Unset means `http://localhost:3000`. |
 | `BRIEFRENDER_TRACE_STORE` | A folder or `s3://bucket/folder` in which runs save their records when no keys are set. See [collecting-traces.md](collecting-traces.md), also for the settings that belong to it. |
-| `BRIEFRENDER_TRACE_CONTENT` | `1` also records the prompt and reply text of `plan` runs. Any other value leaves it out. |
+| `BRIEFRENDER_TRACE_CONTENT` | `1` also records the prompt and reply text of `plan` and `story` runs. Any other value leaves it out. |
 | `BRIEFRENDER_TRACING_ALLOW_CLOUD` | `1` allows an address at `langfuse.com`. Without it such an address is refused. |
 
 ## When something is wrong

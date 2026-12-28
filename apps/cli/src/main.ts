@@ -10,9 +10,10 @@ ignoreReaderGone(process.stderr);
 
 const INTERRUPT_SIGNALS: readonly InterruptSignal[] = ['SIGINT', 'SIGTERM', 'SIGHUP'];
 
-// Set when the plan or voice command heard an interruption during a paid run, the render command
+// Set when the plan, story or voice command heard an interruption during a paid run, the render command
 // during an export, or the script or app command while its page was open. Also when check, render or
-// voice heard one after its work, while its counts or its cost were recorded or sent.
+// voice heard one after its work, while its counts or its cost were recorded or sent, or story while
+// its trace was sent.
 let heardInterruption = false;
 
 // Listens for the three signals on the real process until the returned function is
@@ -40,11 +41,11 @@ function onInterrupt(listener: (signal: InterruptSignal) => void): () => void {
 }
 
 // The only place the real environment and the real fetch enter the program: the plan
-// command reads ANTHROPIC_API_KEY from `env`; the plan, check, render, voice, script and app
-// commands read the tracing variables, and `tracking collect` reads those and the ones of the trace storage; all
-// of these and the other tracking commands find the user's configuration folder in it (tracking-choice.ts);
-// the voice, script and app commands also use ELEVENLABS_API_KEY, and the collect command reads
-// GITHUB_TOKEN or GH_TOKEN.
+// command reads ANTHROPIC_API_KEY from `env` (the story command and the app's story page do too);
+// these and the check, render, voice and script commands read the tracing variables, and `tracking
+// collect` reads those and the ones of the trace storage; all of them and the other tracking
+// commands find the user's configuration folder in it (tracking-choice.ts); the voice, script and
+// app commands use ELEVENLABS_API_KEY, and the collect command reads GITHUB_TOKEN or GH_TOKEN.
 const io = { stdout: process.stdout, stderr: process.stderr };
 const planEnvironment: PlanEnvironment = { env: process.env, fetch: globalThis.fetch, onInterrupt };
 process.exitCode = await runCommand();
@@ -90,6 +91,7 @@ async function flushUntilInterrupted(): Promise<string | null> {
 // also after an interruption, because their trace shows what was paid for. check and render only
 // add a few counts after their work is done, which is not worth holding anybody up. A signal during
 // the wait itself ends it for voice too: its files are written.
+// A story run has sent its trace itself by now, so for it nothing is left here.
 async function sendTraces(): Promise<string | null> {
   switch (command) {
     case 'check':
@@ -107,7 +109,9 @@ if (traceProblem !== null) {
   process.stderr.write(`${traceProblem}\n`);
 }
 
-if (heardInterruption || traceProblem !== null) {
+// The story command waits for its own trace and says in its output what was lost.
+const mayStillBeSending = traceProblem !== null || command === 'story';
+if (heardInterruption || mayStillBeSending) {
   // An interrupted run returns without waiting for the requests still in flight, and traces
   // that could not be sent may still be waiting for a slow server. Their open connections and
   // timeout timers would keep Node running until each reply arrived or timed out, so the

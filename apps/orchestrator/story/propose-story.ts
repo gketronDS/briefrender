@@ -19,7 +19,9 @@ import { MAX_GAPS_BYTES, MAX_PREVIOUS_STORY_BYTES, MAX_PROBLEMS_BYTES, clippedTo
 import type { StorySettings } from './story-limits.ts';
 import {
   AUDIENCE_DESCRIPTIONS,
+  STORY_PROPOSE_PROMPT_ID,
   STORY_PROPOSE_PROMPT_TEMPLATE,
+  STORY_PROPOSE_PROMPT_VERSION,
   STORY_PROPOSE_RETRY_SUFFIX_TEMPLATE,
   StoryProposeReplySchema,
 } from './story-prompts.ts';
@@ -94,6 +96,7 @@ export function proposeRequest(prompt: string, settings: StageSettings, isRetry:
   return {
     stage: 'story.propose',
     label: isRetry ? 'story retry' : 'story',
+    promptTemplate: { id: STORY_PROPOSE_PROMPT_ID, version: STORY_PROPOSE_PROMPT_VERSION },
     model: settings.model,
     maxTokens: settings.maxTokens,
     prompt,

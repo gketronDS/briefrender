@@ -17,6 +17,8 @@ export const STORY_USAGE_LINE =
   `Usage: npm run cli -- story <folder> [--audience ${AUDIENCES.join('|')} --outcome "<text>" (--preview | --stand-in | --confirm-cost <digest>)] ` +
   '[--remove <id>] [--reword "<id>=<text>"] [--approve] [--replace]';
 
+const STOPPED_SENDING = 'Stopped waiting for the trace to be sent or saved, so it may be incomplete. The run itself had ended.';
+
 const EXIT_OK = 0;
 const EXIT_FAILED = 1;
 const EXIT_USAGE = 2;
@@ -166,14 +168,32 @@ async function propose(folder: string, request: StoryRequest, mode: StoryMode, r
           controller.abort();
         })
       : undefined;
+  // From here on a signal, also the second one of a stopped run, ends only the waiting.
+  const waitForTrace = (sending: Promise<string | null>) => {
+    stopListening?.();
+    return untilInterrupted(sending, environment.onInterrupt);
+  };
   try {
     const { env, fetch, traceExporter } = environment;
-    const result = await proposeStory(folder, request, mode, { env, fetch, signal: controller.signal, traceExporter }, { replace });
+    const result = await proposeStory(folder, request, mode, { env, fetch, signal: controller.signal, traceExporter, waitForTrace }, { replace });
     if (result.status === 'refused') {
       refuse(io, result);
       return heardSignal === null ? EXIT_FAILED : interruptedExitCode(heardSignal);
     }
     return print(io, [...result.notes, ...storyLines(result), ...(mode.kind === 'paid' ? [costLine(result.cost)] : [])]);
+  } finally {
+    stopListening?.();
+  }
+}
+
+// The files are written by now, so nobody has to wait for a slow tracking server.
+async function untilInterrupted(sending: Promise<string | null>, onInterrupt: PlanEnvironment['onInterrupt']): Promise<string | null> {
+  let stopListening: (() => void) | undefined;
+  const interrupted = new Promise<string>((resolve) => {
+    stopListening = onInterrupt?.(() => resolve(STOPPED_SENDING));
+  });
+  try {
+    return await Promise.race([sending, interrupted]);
   } finally {
     stopListening?.();
   }

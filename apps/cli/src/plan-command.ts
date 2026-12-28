@@ -45,7 +45,7 @@ import {
 import type { ModelCallRecord } from '../../orchestrator/gateway/usage-ledger.ts';
 import type { CliIo } from './cli.ts';
 import { forgetDraft, rememberDraft } from './draft-record.ts';
-import { forgetWrittenTrace, readAttemptForRun, rememberWrittenTrace } from './experiment-files.ts';
+import { RECORDING_NOT_STARTED, forgetWrittenTrace, readAttemptForRun, rememberWrittenTrace, runFactsOf } from './experiment-files.ts';
 import { firstProblem } from './input-problem.ts';
 import { PLAN_USAGE_LINE, firstUnpricedModel, parsePlanArguments } from './plan-arguments.ts';
 import type { PlanArguments } from './plan-arguments.ts';
@@ -64,7 +64,6 @@ import {
 } from './plan-files.ts';
 import type { ApprovedRun } from './plan-files.ts';
 import { withPlanLock } from './plan-lock.ts';
-import { traceSessionId } from './trace-session.ts';
 import { readTrackingChoice } from './tracking-choice.ts';
 
 // The signals that interrupt a paid run.
@@ -264,14 +263,15 @@ interface RunTracingPlan {
 }
 
 // Starts tracing this run and says so. Returns null when tracking is turned off (nothing is
-// printed) or not set up (one line says that nothing is recorded).
+// printed) or not set up (one line says that nothing is recorded). Returns 'not-started' when the run
+// should be recorded and cannot be; the sentence is printed, and the run must stop.
 async function startRunTracing(
   io: CliIo,
   { decision, experimentAttempt }: RunTracingPlan,
   folder: string,
   runKind: RunFacts['environment'],
   exporter?: SpanExporter,
-): Promise<RunTracing | null> {
+): Promise<RunTracing | null | 'not-started'> {
   if (decision.kind === 'not-set-up') {
     io.stdout.write(`${NOT_RECORDED_LINE}\n`);
   }
@@ -280,18 +280,24 @@ async function startRunTracing(
   }
   // A function, because it may write a file into the folder: startTracing calls it only when the
   // tracing libraries could be loaded.
-  const readRunFacts = async (): Promise<RunFacts> => {
-    if (experimentAttempt === null) {
-      return { environment: runKind, sessionId: await traceSessionId(folder) };
+  const readRunFacts = () => runFactsOf(folder, runKind, experimentAttempt);
+  try {
+    const tracing = await startTracing(decision, exporter, readRunFacts);
+    if (tracing !== null) {
+      io.stdout.write(`${tracing.startLine}\n`);
     }
-    const sessionId = await traceSessionId(folder, experimentAttempt.experiment_id);
-    return { environment: runKind, sessionId, experimentAttempt };
-  };
-  const tracing = await startTracing(decision, exporter, readRunFacts);
-  if (tracing !== null) {
-    io.stdout.write(`${tracing.startLine}\n`);
+    return tracing;
+  } catch {
+    io.stderr.write(`${RECORDING_NOT_STARTED}\n`);
+    return 'not-started';
   }
-  return tracing;
+}
+
+async function nameWrittenTrace(io: CliIo, folder: string, tracing: RunTracing | null): Promise<void> {
+  const problem = await rememberWrittenTrace(folder, tracing);
+  if (problem !== null) {
+    io.stderr.write(`${problem}\n`);
+  }
 }
 
 // Outermost, so replies from the cache are traced too (see gateway/tracing.ts).
@@ -333,6 +339,9 @@ async function runStandInMode(
 ): Promise<number> {
   const ledger = createUsageLedger();
   const tracing = await startRunTracing(io, tracingPlan, args.folder, 'stand-in', environment.traceExporter);
+  if (tracing === 'not-started') {
+    return EXIT_FAILED;
+  }
   const gateway = tracedGateway(withUsageLedger(createFreeStandInGateway(), ledger), tracing);
 
   let plan: VideoPlan;
@@ -343,7 +352,7 @@ async function runStandInMode(
     io.stderr.write(`Plan failed: ${messageOf(error)}\n`);
     return EXIT_FAILED;
   } finally {
-    await rememberWrittenTrace(io, args.folder, tracing);
+    await nameWrittenTrace(io, args.folder, tracing);
   }
 
   // The note travels with the plan, so nobody mistakes it for a model's work later.
@@ -408,6 +417,9 @@ async function runConfirmedMode(
   const approved: ApprovedRun = { digest: preview.digest, maxRequests: preview.maxRequests, maxCostUsd: preview.maxCostUsd };
   const ledger = createUsageLedger();
   const tracing = await startRunTracing(io, tracingPlan, args.folder, 'paid', environment.traceExporter);
+  if (tracing === 'not-started') {
+    return EXIT_FAILED;
+  }
   const anthropic = createAnthropicGateway({ apiKey, fetch: environment.fetch });
   const guarded = withBudgetGuard(anthropic, { maxRequests: approved.maxRequests, maxCostUsd: approved.maxCostUsd });
   const cached = withReplyCache(guarded, join(args.folder, REPLY_CACHE_FOLDER));
@@ -435,7 +447,7 @@ async function runConfirmedMode(
     const wroteCostFile = await writeOutputFile(io, planCostJsonPath(args.folder), costFile);
     const wroteHistory = await writeOutputFile(io, planCostHistoryPath(args.folder), { ...costFile, outcome: outcome.kind }, 'append');
     const wroteCost = wroteCostFile && wroteHistory;
-    await rememberWrittenTrace(io, args.folder, tracing);
+    await nameWrittenTrace(io, args.folder, tracing);
     interruptions.stopListening();
 
     if (outcome.kind === 'interrupted') {

@@ -24,7 +24,6 @@
       <p id="side-title" class="side-title"></p>
       <p class="small-heading">SOURCE</p>
       <p id="side-name"></p>
-      <p class="hint">Your source stays on this computer.</p>
     </div>
   </nav>
   <main>
@@ -42,13 +41,13 @@
         </div>
         <p class="hint">Or drop the file here. The sample is a week of pull requests of an invented team.</p>
       </div>
-      <p class="hint">Nothing leaves this computer, and it costs nothing.</p>
+      <p class="hint">Reading it costs nothing and sends nothing. Nothing is sent or paid later without your approval.</p>
     </section>
 
-    <section id="goal" hidden>
-      <h1 tabindex="-1">What should your viewer be able to do?</h1>
-      <p class="intro">A useful first cut starts with a clear outcome.</p>
-      <form id="goal-form" class="card">
+    <section id="name" hidden>
+      <h1 tabindex="-1">What is your video called?</h1>
+      <p id="what-next" class="intro"></p>
+      <form id="name-form" class="card">
         <div>
           <p class="small-heading">YOUR SOURCE</p>
           <p id="source-name" class="source-name"></p>
@@ -57,22 +56,12 @@
           <label for="title">Name of the video</label>
           <input id="title" type="text" required autocomplete="off">
         </div>
-        <div class="field">
-          <label for="outcome">Viewer outcome</label>
-          <textarea id="outcome" rows="2" required aria-describedby="outcome-hint"></textarea>
-        </div>
-        <div class="actions" role="group" aria-label="Fill in an example">
-          <button id="example-onboarding" type="button" class="button">Customer onboarding</button>
-          <button id="example-feature" type="button" class="button">Feature overview</button>
-        </div>
-        <p id="outcome-hint" class="hint">For now the words are free stand-ins, taken from your source. Your outcome is kept with the video, but these words do not follow it yet.</p>
-        <p id="goal-problem" class="problem" role="alert" hidden></p>
+        <p id="name-problem" class="problem" role="alert" hidden></p>
         <div class="actions">
           <button id="make" type="submit" class="button primary">Make my first video</button>
           <button id="change-source" type="button" class="button">Change source</button>
         </div>
       </form>
-      <p class="hint">You can change the wording after watching.</p>
     </section>
 
     <section id="making" hidden>
