@@ -17,7 +17,7 @@ docker compose -f infra/postgres/docker-compose.yml up --detach --wait
 export BRIEFRENDER_DATABASE_URL=postgresql://briefrender:local-password@127.0.0.1:5433/briefrender
 ```
 
-This downloads the server the first time, starts it, and makes an empty database in it. It starts again together with Docker. Only this computer can reach it, so its password is no secret. `down` in the place of `up --detach --wait` stops it and keeps your projects; `down --volumes` deletes them all. The tests check this file, but nobody has started this container yet. If it does not start, `logs` in the same place says why.
+This downloads the server the first time, starts it, and makes an empty database in it. It starts again together with Docker, unless you stopped it. Only this computer can reach it, so its password is no secret. `down` in the place of `up --detach --wait` stops it and keeps your projects; `down --volumes` deletes them all. On a Mac, [`npm run on`](try-on-your-mac.md) starts the same container and makes the tables. The tests check this file, but nobody has started this container yet. If it does not start, `logs` in the same place says why.
 
 **With Homebrew**, on a Mac without Docker. [Homebrew](https://brew.sh) installs the server, starts it now and at every login, and the third line makes its programs available in this terminal. Then you make an empty database:
 

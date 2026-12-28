@@ -13,7 +13,8 @@ services:
     # The newest 16.x when it is first downloaded; Docker keeps that copy until you run
     # `docker compose pull`. Every 16.x reads the same data. Version 17 would not start with it.
     image: docker.io/postgres:16
-    restart: always
+    # Comes back with Docker, except after `npm run off` or `docker compose stop`.
+    restart: unless-stopped
     ports:
       - 127.0.0.1:5433:5432
     environment:
