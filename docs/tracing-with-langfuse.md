@@ -41,7 +41,7 @@ For each step: its name, its times, the error code if it failed, LangGraph's own
 
 They are metadata of the step in Langfuse, so you can filter by them. A step that failed or was interrupted has none.
 
-On every record of a run: the environment, `stand-in` or `paid`, and a session id, which groups the runs of one output folder. The id is random and says nothing about the deck, the folder or you. The first recorded run writes it to `trace-session.json` in the output folder; a run that is not recorded writes no such file. A copy of the folder has the same id, so its runs are grouped with those of the original. Delete the file to start a new session. If it is damaged, is a link or cannot be written, the run goes on with an id of its own.
+On every record of a run: the environment, `stand-in` or `paid`, and a session id, which groups the runs of one output folder. The id is random and says nothing about the deck, the folder or you. The first recorded run writes it to `trace-session.json` in the output folder; a run that is not recorded writes no such file. A copy of the folder has the same id, so its runs are grouped with those of the original. Delete the file to start a new session. If it is damaged, is a link or cannot be written, the run goes on with an id of its own (a run of an [experiment](#runs-of-an-experiment) is stricter).
 
 Each record also names the program (`briefrender`) and the tracing libraries with their versions.
 
@@ -118,6 +118,32 @@ The characters are usage of a kind of their own, `characters`. They are not toke
 - The cost is sent after the audio and `voice-cost.json` are written. The command waits at most 10 seconds to start recording and 10 more to send, and Ctrl-C ends the wait. The script editor page does not wait; only ending `script` or `app` does, for at most about 20 seconds. The process itself can stay longer in one case: [a trace folder on a drive that does not answer](collecting-traces.md#when-the-drive-of-the-trace-folder-does-not-answer). What there is to say about the recording is then in the terminal, not on the page.
 - In the web app, paid runs of several videos can go on at once. Each cost goes into the trace of its own video.
 - The choice about tracking works as for `check` and `render`: where `plan` would refuse, the voice run goes on unrecorded and one line says why.
+
+### Runs of an experiment
+
+A program that compares two versions can label the `plan` runs it starts, so that you find them together in Langfuse. It makes a new output folder for each attempt and puts `experiment-attempt.json` into it before the run. Without that file nothing here applies.
+
+| Field | Meaning |
+| --- | --- |
+| `experiment_id` | a random id (UUID version 4), the same for all runs of the experiment; it is also the session id |
+| `variant` | `baseline` or `candidate` |
+| `case_id`, `case_version`, `case_sha256` | which test case, by name, version and hash; the name has at most 80 letters, digits and `_ . : / -` |
+| `attempt` | 1 to 100 |
+| `kind` | `real` for a paid run, `rehearsal` for the free stand-in |
+
+All seven are copied onto every record of the run as metadata of the trace, under the same names. `check`, `render` and a paid voice run add them to their records too, when they add to the trace of such a run. They take them from `trace-draft.json`, not from this file.
+
+To see an experiment in Langfuse, open the session with its id, or filter the traces by the metadata key `experiment_id`. Add `variant` or `case_id` to narrow it down. Leave out the environment `stand-in` to see only paid runs.
+
+`plan` reads the file before anything is sent, also when tracking is off, and stops with one sentence when:
+
+- the file is damaged, too large or a link, or has a field missing or one too many;
+- its `kind` does not fit the run;
+- `trace-session.json` is there but is damaged or holds another id than `experiment_id`.
+
+After a recorded run with this file, `trace-written.json` holds the id of its trace, as `{"trace_id": "…"}`, also when planning failed or a paid run was interrupted. **It names the trace that the run started. It does not prove that the server received it**: the last records are sent after the file is written. An earlier `trace-written.json` is removed when the run starts, so if there is none afterwards, no trace is known. If the file cannot be written, one line says so and the run is not affected.
+
+A copy of the folder has the same labels. Delete `experiment-attempt.json`, `trace-session.json` and `trace-written.json` from it before you use it for something else.
 
 ## What is not recorded
 
@@ -245,4 +271,4 @@ LangSmith is a different service, run by a third party. The command refuses to p
 
 ## Not built yet
 
-Experiments and scores in Langfuse come later. An evaluation's traces are not linked to the dataset that `--push` makes; look for the case by its `case_id`.
+Langfuse's own experiments and scores come later; until then, runs of an experiment are only [labelled](#runs-of-an-experiment). An evaluation's traces are not linked to the dataset that `--push` makes; look for the case by its `case_id`.
