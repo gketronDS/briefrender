@@ -28,15 +28,20 @@ export interface StartOptions {
   cwd: string;
   env: NodeJS.ProcessEnv;
   isKillable: boolean;
+  // Given to the program on its standard input.
+  input?: string;
 }
 
 export function startInOwnGroup(program: string, args: string[], options: StartOptions): ChildProcess {
   const child = spawn(program, args, {
     cwd: options.cwd,
     env: options.env,
-    stdio: ['ignore', 'pipe', 'pipe'],
+    stdio: [options.input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
     detached: true,
   });
+  // An error here means that the program has ended without reading; its exit code tells.
+  child.stdin?.on('error', () => {});
+  child.stdin?.end(options.input);
   const groupId = child.pid;
   if (groupId !== undefined && options.isKillable) {
     killableGroups.add(groupId);

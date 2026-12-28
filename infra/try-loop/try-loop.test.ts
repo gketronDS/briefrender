@@ -1,19 +1,22 @@
 // Runs the real command against a local "GitHub"; see testing/try-world.ts.
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { access, chmod, mkdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { after, describe, test } from 'node:test';
 import { setTimeout as wait } from 'node:timers/promises';
+import { promisify } from 'node:util';
 import { FIX_BRANCH } from './arguments.ts';
 import { BRANCH, git, isRunning, makeWorld, pageCode, removeTemplate, until } from './testing/try-world.ts';
 
+const run = promisify(execFile);
 const WAITS = 'is not put in place';
 // Several times the interval of the tests: time for a loop to do something it should not.
 const SEVERAL_ROUNDS_MS = 700;
 
 after(removeTemplate);
 
-describe('npm run try', { concurrency: 6, timeout: 90_000 }, () => {
+describe('npm run try', { concurrency: 6, timeout: 180_000 }, () => {
   test('starts, follows pushes and a force-push, and leaves the user\'s checkout alone', async (t) => {
     const world = await makeWorld(t);
     const before = [await git(world.checkout, 'rev-parse', 'HEAD'), await git(world.checkout, 'branch', '-a'), await git(world.checkout, 'status', '--porcelain')];
@@ -45,6 +48,56 @@ describe('npm run try', { concurrency: 6, timeout: 90_000 }, () => {
     assert.equal(await world.installCount(), 1);
   });
 
+  test('runs the web app when the version has it, else the script editor, at the same address', async (t) => {
+    const world = await makeWorld(t);
+    const loop = world.start();
+    assert.equal((await world.pageIs('v1')).command, 'script');
+    await loop.says(`The page shows the video ${world.jobFolder}.`);
+
+    await world.pushFiles('page v2', { 'apps/cli/src/app-command.ts': '', 'apps/cli/src/main.ts': pageCode('v2') });
+    const app = await world.pageIs('v2');
+    assert.deepEqual([app.command, app.jobFolder], ['app', dirname(world.jobFolder)]);
+    await loop.says(`The page lists the videos in ${dirname(world.jobFolder)}; yours is first.`);
+
+    await git(world.author, 'rm', '--quiet', 'apps/cli/src/app-command.ts');
+    await world.pushPage('v3');
+    assert.equal((await world.pageIs('v3')).command, 'script');
+  });
+
+  test('says once per version that it brings newer commands, unless the user has them', async (t) => {
+    const world = await makeWorld(t);
+    const NEWER = 'These commands (on, off, try) have a newer version.';
+    const loop = world.start();
+    await world.pageIs('v1');
+    await world.pushFiles('page v2', { 'infra/local/x.ts': 'new', 'apps/cli/src/main.ts': pageCode('v2') });
+    await world.pageIs('v2');
+    await loop.says('Running ', 2);
+    await wait(SEVERAL_ROUNDS_MS);
+    assert.equal(loop.count(`${NEWER} When it is merged into main`), 1);
+    await loop.stop();
+
+    // The user pulled that, and has commits of their own, so the version is not newer than theirs.
+    await world.push('main');
+    await git(world.checkout, 'pull', '--quiet', world.github, 'main');
+    await writeFile(join(world.checkout, 'infra/local/x.ts'), 'newer still');
+    await git(world.checkout, 'commit', '--quiet', '-m', 'mine', 'infra/local/x.ts');
+    const again = world.start();
+    await world.pageIs('v2');
+    await again.says('Running ');
+    assert.equal(again.count(NEWER), 0);
+    // The same files by way of another commit, as after a squash merge.
+    await world.pushFiles('page v2b', { 'infra/local/x.ts': 'newer still', 'apps/cli/src/main.ts': pageCode('v2b') });
+    await world.pageIs('v2b');
+    await again.says('Running ', 2);
+    assert.equal(again.count(NEWER), 0);
+    await again.stop();
+
+    await world.pushFiles('page v3', { 'infra/try-loop/y.ts': 'new', 'apps/cli/src/main.ts': pageCode('v3') });
+    await world.push('main');
+    const onMain = world.start(['--branch', 'main']);
+    await onMain.says(`${NEWER} Get it with: npm run off, then git pull, then npm run on.`);
+  });
+
   test('changed files hold the update until they are undone', async (t) => {
     const world = await makeWorld(t);
     const loop = world.start();
@@ -72,6 +125,7 @@ describe('npm run try', { concurrency: 6, timeout: 90_000 }, () => {
     const mine = await git(world.trying, 'rev-parse', 'HEAD');
     await world.pushPage('v2');
     await loop.says(`did not put there: ${mine.slice(0, 7)}`);
+    await loop.says('git branch <name>');
     await wait(SEVERAL_ROUNDS_MS);
     assert.equal(await git(world.trying, 'rev-parse', 'HEAD'), mine);
 
@@ -224,6 +278,28 @@ describe('npm run try', { concurrency: 6, timeout: 90_000 }, () => {
     assert.equal(await git(other, 'status', '--porcelain'), 'A  staged.txt');
   });
 
+  test('a folder that comes back while its record is removed is not deleted', async (t) => {
+    const world = await makeWorld(t);
+    const earlier = world.start();
+    await world.pageIs('v1');
+    await earlier.stop();
+    const mine = join(world.trying, 'mine.txt');
+    await writeFile(mine, 'mine');
+    const away = `${world.trying}.away`;
+    await rename(world.trying, away);
+    // In place of Git: puts the folder back just before its record is removed.
+    const programs = join(world.folder, 'programs');
+    const { stdout: realGit } = await run('sh', ['-c', 'command -v git']);
+    await mkdir(programs);
+    await writeFile(join(programs, 'git'), `#!/bin/sh\ncase "$*" in *"worktree remove"*) mv '${away}' '${world.trying}';; esac\nexec '${realGit.trim()}' "$@"\n`);
+    await chmod(join(programs, 'git'), 0o755);
+
+    world.start(undefined, { PATH: `${programs}:${process.env.PATH}` });
+    await until('the folder is back', () => access(world.trying).then(() => true, () => false));
+    await world.pageIs('v1');
+    assert.equal(await readFile(mine, 'utf8'), 'mine');
+  });
+
   test('hooks of the repository do not run', async (t) => {
     const world = await makeWorld(t);
     const hook = join(world.checkout, '.git/hooks/post-checkout');
@@ -240,10 +316,12 @@ describe('npm run try', { concurrency: 6, timeout: 90_000 }, () => {
 
   test('refuses to start when the Git settings send the address elsewhere', async (t) => {
     const world = await makeWorld(t);
-    await git(world.checkout, 'config', `url.${world.author}.insteadOf`, world.github);
+    await git(world.checkout, 'config', 'url.https://me:SECRET@example.com/.insteadOf', world.github);
     const loop = world.start();
     assert.equal(await loop.ended, 1);
-    assert.match(loop.output, /^Stopped: your Git settings replace the address/m);
+    assert.match(loop.output, /^Stopped: your Git settings send the address .* to another place/m);
+    // Such a setting is a usual way to store a GitHub token.
+    assert.ok(!loop.output.includes('SECRET'), loop.output);
   });
 
   test('without --branch, follows main and the fix branch, whichever is newer', async (t) => {
