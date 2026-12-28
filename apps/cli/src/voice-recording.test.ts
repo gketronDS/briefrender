@@ -260,7 +260,8 @@ async function fakeFetchModule(delayMs: number, crashAfterwards: boolean): Promi
 
 async function startProgram(t: TestContext, argv: string[], env: Record<string, string>, { delayMs = 0, refuseLibraries = false, crashAfterwards = false } = {}) {
   const imports = ['--import', await fakeFetchModule(delayMs, crashAfterwards), ...(refuseLibraries ? ['--import', REFUSE_LANGFUSE] : [])];
-  const child = spawn(process.execPath, [...imports, MAIN, ...argv], { env: { PATH: process.env.PATH, ELEVENLABS_API_KEY: FAKE_KEY, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+  // A test machine at AWS (some of GitHub's are) would otherwise tell the program its region.
+  const child = spawn(process.execPath, [...imports, MAIN, ...argv], { env: { PATH: process.env.PATH, AWS_EC2_METADATA_DISABLED: 'true', ELEVENLABS_API_KEY: FAKE_KEY, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
   t.after(() => child.kill('SIGKILL'));
   const printed = { stdout: '', stderr: '' };
   child.stdout.setEncoding('utf8').on('data', (text: string) => (printed.stdout += text));
