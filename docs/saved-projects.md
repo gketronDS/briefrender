@@ -96,13 +96,19 @@ When `open` is interrupted, for example with Ctrl-C, it removes what it had writ
 
 ## Change it and save
 
-Change the folder with any command, such as [`script`](script-editor.md) or [`edit`](editing-a-plan.md):
+Change the folder with any command, such as [`script`](script-editor.md) or [`edit`](editing-a-plan.md). For `edit`, first ask for the fingerprint of the plan. It can differ from computer to computer, because the slide pictures can:
 
 ```sh
-cat > ops.json <<'END'
+npm run cli -- inspect reopened
+```
+
+The line that begins with `For the next edit:` holds it. Put it in the place of `<fingerprint>`:
+
+```sh
+cat > ops.json <<END
 {
   "base_revision": 0,
-  "base_fingerprint": "4c20e8911638e8a6bcef2a9f237f9c3f393042ad1e51eb025ca055ce5a3f092f",
+  "base_fingerprint": "<fingerprint>",
   "ops": [{ "op": "replace", "path": "/scenes/scn_02/duration", "value": 7 }]
 }
 END
