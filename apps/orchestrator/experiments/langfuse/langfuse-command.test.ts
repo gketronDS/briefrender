@@ -392,16 +392,18 @@ test('a wrong command line prints the usage', async () => {
 // ── The real commands ────────────────────────────────────────────────────────
 
 const CLAIM = { dimension: 'factual_accuracy', capability: 'obeys_source' };
+const CASE = {
+  version: 1, family: 'charts', split: 'trial', approved: false, content_in_traces: false, input: 'charts-input',
+  claims: [{ ...CLAIM, id: 'says-zebra', statement: 'A zebra is in the chart', wanted: 'present', critical: false, exact: [['zebra']] }],
+};
 const EXPERIMENT = {
   schema_version: 1,
   experiment_id: '6a1f0a2e-6f0b-4c1e-9d55-0d8a4f6f2b11',
   question: { text: 'Is anything made up?', decides: 'factual_accuracy', smallest_change_that_matters: 0.1 },
   repeats: 2,
   cases: [
-    {
-      id: 'charts', version: 1, family: 'charts', split: 'trial', approved: false, content_in_traces: false, command: 'plan', input: 'charts-input',
-      claims: [{ ...CLAIM, id: 'says-zebra', statement: 'A zebra is in the chart', wanted: 'present', critical: false, exact: [['zebra']] }],
-    },
+    { ...CASE, id: 'charts', command: { name: 'plan' } },
+    { ...CASE, id: 'charts-story', command: { name: 'story', audience: 'executive', outcome: 'decide what to do next' } },
   ],
 };
 
@@ -425,7 +427,7 @@ test('a rehearsal and then this command put the scores on the traces that the re
   const run = await runMain(['run', folder, '--stand-in'], env);
   assert.equal(run.exitCode, 0, run.stdout + run.stderr);
   const traces = new Set([...server.spans.values()].map((span) => span.traceId));
-  assert.equal(traces.size, 2);
+  assert.equal(traces.size, 4);
   const [runId] = await readdir(join(folder, 'runs'));
   const runFolder = join(folder, 'runs', runId!);
 
@@ -437,11 +439,15 @@ test('a rehearsal and then this command put the scores on the traces that the re
   const sent = await runMain(['langfuse', runFolder], env);
   assert.equal(sent.exitCode, 0, sent.stderr);
   assert.deepEqual(new Set([...server.scores.values()].map((score) => score.traceId)), traces);
-  // What the command says to filter by is on the traces that "plan" sent.
-  const planSpan = [...server.spans.values()].find((span) => span.name === 'briefrender.plan')!;
-  const labels = attributesOf(planSpan);
-  assert.equal(labels['session.id'], EXPERIMENT.experiment_id);
-  assert.equal(labels['langfuse.trace.metadata.variant'], '"baseline"');
-  assert.equal(labels['langfuse.environment'], 'stand-in');
+  // What the command says to filter by is on the traces that "plan" and "story" sent.
+  for (const name of ['briefrender.plan', 'briefrender.story']) {
+    const spans = [...server.spans.values()].filter((span) => span.name === name);
+    assert.equal(spans.length, 2, name);
+    for (const labels of spans.map(attributesOf)) {
+      assert.equal(labels['session.id'], EXPERIMENT.experiment_id);
+      assert.equal(labels['langfuse.trace.metadata.variant'], '"baseline"');
+      assert.equal(labels['langfuse.environment'], 'stand-in');
+    }
+  }
   assert.ok(sent.stdout.includes(`session ${EXPERIMENT.experiment_id}`) && sent.stdout.includes('variant = baseline') && sent.stdout.includes('environment = stand-in'), sent.stdout);
 });
