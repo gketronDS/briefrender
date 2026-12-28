@@ -245,6 +245,9 @@ test('a planned deck is replaced only by a deck from the same brief', async () =
     await writeFile(join(folder, 'plan.json'), plan);
     await refusedWith(/cannot be read as a plan/);
   }
+  await writePlanFor(folder, deckId);
+  await writeFile(deckPath, 'not json');
+  await refusedWith(/cannot be read as a deck/);
   await writeFile(deckPath, '{"id": "deck_of_a_pptx"}');
   await writePlanFor(folder, 'deck_of_a_pptx');
   await refusedWith(/holds a plan for another deck; choose another folder/);
@@ -256,15 +259,22 @@ test('after an update that stopped halfway, neither brief writes over the kept f
   await brief(SAMPLE_BRIEF, '--out', folder);
   const deckId = await deckIdIn(folder);
   const keptPath = join(folder, 'deck.previous.json');
-  await writeFile(keptPath, 'the old deck with changes by hand');
-  // First as the old brief finds the folder, then as the new one does.
-  for (const [idInDeck, idInPlan] of [['deck_other', deckId], [deckId, 'deck_other']] as const) {
+  // First as the old brief finds the folder, then as the new one does. In the last one the kept
+  // deck is from an earlier update, so copying it back would not help.
+  const cases = [
+    { idInDeck: 'deck_other', idInPlan: deckId, keptId: deckId, advice: /deck\.previous\.json is the deck of that plan: copy it over deck\.json/ },
+    { idInDeck: deckId, idInPlan: 'deck_other', keptId: 'deck_other', advice: /deck\.previous\.json is the deck of that plan/ },
+    { idInDeck: 'deck_other', idInPlan: deckId, keptId: 'deck_older', advice: /do not belong together; choose another folder/ },
+  ];
+  for (const { idInDeck, idInPlan, keptId, advice } of cases) {
+    const kept = JSON.stringify({ id: keptId, note: 'changed by hand' });
+    await writeFile(keptPath, kept);
     await writeFile(deckPath, JSON.stringify({ id: idInDeck }));
     await writePlanFor(folder, idInPlan);
     const run = await brief(SAMPLE_BRIEF, '--out', folder);
     assert.equal(run.exitCode, 1);
-    assert.match(run.stderr, /do not belong together\. If an update stopped halfway, copy deck\.previous\.json over deck\.json/);
-    assert.equal(await readFile(keptPath, 'utf8'), 'the old deck with changes by hand');
+    assert.match(run.stderr, advice);
+    assert.equal(await readFile(keptPath, 'utf8'), kept);
   }
 });
 

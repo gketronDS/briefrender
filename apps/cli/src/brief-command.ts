@@ -126,13 +126,20 @@ async function planInTheWay(folder: string, deckId: string): Promise<string | nu
   }
   const plannedId = await textFieldIn(planPath, 'deck_id');
   if (plannedId === null) {
-    return `${planPath} cannot be read as a plan; choose another folder, or move that file away first`;
+    return `${planPath} cannot be read as a plan; choose another folder`;
   }
-  if ((await textFieldIn(deckPath, 'id')) !== plannedId) {
-    return `the deck.json and plan.json in ${folder} do not belong together. If an update stopped halfway, copy deck.previous.json over deck.json and plan.previous.json over plan.json. Otherwise choose another folder`;
+  const currentId = await textFieldIn(deckPath, 'id');
+  if (currentId === null) {
+    return `${deckPath} cannot be read as a deck, and there is a plan beside it; correct that file, or choose another folder`;
+  }
+  if (currentId !== plannedId) {
+    // Only the deck is ever copied back, so this advice cannot cost anybody the words in the plan.
+    const isKeptDeckOfPlan = (await textFieldIn(join(folder, 'deck.previous.json'), 'id')) === plannedId;
+    const advice = isKeptDeckOfPlan ? 'deck.previous.json is the deck of that plan: copy it over deck.json, or choose another folder' : 'choose another folder';
+    return `the deck.json and plan.json in ${folder} do not belong together; ${advice}`;
   }
   if (plannedId !== deckId) {
-    return `${folder} holds a plan for another deck; choose another folder for a new video. If that video was made from an earlier version of this brief or its pictures, the update command can take the change into it`;
+    return `${folder} holds a plan for another deck; choose another folder for a new video. If that video was made from an earlier version of this brief, with the same number of slides and points, the update command can take the change into it`;
   }
   return null;
 }

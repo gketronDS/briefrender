@@ -69,7 +69,9 @@ The facts behind a slide always come from the brief, and so does the file name a
 
 A finished fact check is removed from the plan, because it was about the old words. Run `check` again.
 
-The files as they were are kept as `deck.previous.json` and `plan.previous.json`. There is one backup of each. To go back, copy both over `deck.json` and `plan.json`, never only one. Do the same when the computer stopped in the middle of an update and a command then says that `plan.json` and `deck.json` are not from the same deck. **Do not run `plan`**, even if the message suggests it: it writes a new plan over the words you have.
+The files as they were are kept as `deck.previous.json` and `plan.previous.json`. There is one backup of each. To go back, copy both over `deck.json` and `plan.json`, never only one. Whatever you changed after the update is then gone.
+
+If the computer stopped in the middle of an update, a command may say that `plan.json` and `deck.json` are not from the same deck. Then copy only `deck.previous.json` over `deck.json`, and run the update again. **Do not run `plan`**, even if the message suggests it: it writes a new plan over the words you have.
 
 ## When it refuses
 
