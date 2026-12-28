@@ -86,6 +86,30 @@ export const SlideDrawingSchema = z.strictObject({
 
 export const DrawingFontSchema = z.strictObject({ file_name: fontFileName, sha256: z.string().regex(HEX_SHA256) });
 
+// The largest camera picture: the recording is made smaller to fit it, never larger.
+export const MAX_PRESENTER_WIDTH_PX = 1280;
+export const MAX_PRESENTER_HEIGHT_PX = 720;
+// A camera file is as long as its take's sound to within one picture, so it may last one more.
+export const MAX_PRESENTER_MS = MAX_SCENE_AUDIO_MS + Math.ceil(1000 / RENDER_FPS);
+
+// H.264 at 4:2:0 stores one colour value for 2 x 2 pixels, so both sizes are even.
+const evenSize = (max: number) => z.number().int().min(2).max(max).multipleOf(2);
+
+// The speaker's face in a corner: a video with no sound at 30 pictures a second, recorded with
+// the scene's audio. Scene frame k shows its picture k, and its last picture is held.
+export const ScenePresenterSchema = z.strictObject({
+  // Relative to the job folder, with '/' separators.
+  path: z.string(),
+  sha256: z.string().regex(HEX_SHA256),
+  duration_ms: z.number().int().min(1).max(MAX_PRESENTER_MS),
+  width_px: evenSize(MAX_PRESENTER_WIDTH_PX),
+  height_px: evenSize(MAX_PRESENTER_HEIGHT_PX),
+  // The part of the camera picture that is shown, in fractions of that picture.
+  crop: InnerRectSchema,
+  // Where it goes, in fractions of the frame. The scene's camera moves do not move it.
+  rect: InnerRectSchema,
+});
+
 export const ManifestSceneSchema = z.strictObject({
   id: z.string(),
   source_unit_id: z.string(),
@@ -106,6 +130,8 @@ export const ManifestSceneSchema = z.strictObject({
   }),
   // Absent for a silent scene, and in every manifest written before audio existed.
   audio: SceneAudioSchema.optional(),
+  // Only for a scene whose audio was recorded together with a camera picture.
+  presenter: ScenePresenterSchema.optional(),
 });
 
 // width_em: the sum of the font's advance widths for the line, divided by its units per em.
@@ -199,6 +225,7 @@ export type Viewport = z.output<typeof ViewportSchema>;
 export type CameraSegment = z.output<typeof CameraSegmentSchema>;
 export type ScenePicture = z.output<typeof ScenePictureSchema>;
 export type SceneAudio = z.output<typeof SceneAudioSchema>;
+export type ScenePresenter = z.output<typeof ScenePresenterSchema>;
 export type AudioTrack = z.output<typeof AudioTrackSchema>;
 export type DrawnRectangle = z.output<typeof DrawnRectangleSchema>;
 export type DrawnText = z.output<typeof DrawnTextSchema>;
@@ -312,15 +339,60 @@ function checkAudio(manifest: RenderManifest): void {
   }
 }
 
+// Where the caption band starts when a cue has every line it may have, as a fraction of the
+// frame height. The watermark is always below the band.
+export function largestCaptionBandTop(style: CaptionStyle): number {
+  const heightEm = style.max_lines * style.line_height + 2 * style.padding_y_em;
+  return 1 - style.safe_margin - heightEm * style.font_size;
+}
+
+// Room for the rounding of sums such as x + w, far below a pixel.
+const FRACTION_TOLERANCE = 1e-9;
+// Two shapes (width over height) this close look the same: 1 pixel in 100.
+const SHAPE_TOLERANCE = 0.01;
+
+function isInsideWhole(rect: Rect): boolean {
+  const right = rect.x + rect.w;
+  const bottom = rect.y + rect.h;
+  return rect.w > 0 && rect.h > 0 && right <= 1 + FRACTION_TOLERANCE && bottom <= 1 + FRACTION_TOLERANCE;
+}
+
+function checkPresenters(manifest: RenderManifest): void {
+  const bandTop = largestCaptionBandTop(manifest.captions.style);
+  for (const scene of manifest.scenes) {
+    const presenter = scene.presenter;
+    if (presenter === undefined) {
+      continue;
+    }
+    if (scene.audio === undefined) {
+      broken(`scene ${scene.id} has a presenter but no audio, so its lips match nothing`);
+    }
+    const { crop, rect } = presenter;
+    if (!isInsideWhole(crop) || !isInsideWhole(rect)) {
+      broken(`scene ${scene.id}'s presenter is empty, or reaches outside its picture or the frame`);
+    }
+    const shownShape = (crop.w * presenter.width_px) / (crop.h * presenter.height_px);
+    const drawnShape = (rect.w * manifest.aspect.width) / (rect.h * manifest.aspect.height);
+    if (Math.abs(shownShape - drawnShape) > SHAPE_TOLERANCE * shownShape) {
+      broken(`scene ${scene.id}'s presenter would be squashed`);
+    }
+    // Also when captions are not drawn, so that switching them does not move the face.
+    if (rect.y + rect.h > bandTop + FRACTION_TOLERANCE) {
+      broken(`scene ${scene.id}'s presenter reaches into the caption band`);
+    }
+  }
+}
+
 // The rules a schema cannot say: spans fill the video exactly, and each scene has
 // one thing to show. Throws Error('manifest: <rule>')
-// for the first broken rule, checking scenes, then what they show, then camera segments, then cues, then audio.
+// for the first broken rule, checking scenes, then what they show, then camera segments, then cues, then audio, then presenters.
 export function checkManifestSpans(manifest: RenderManifest): void {
   checkSceneSpans(manifest);
   checkScenePictures(manifest);
   checkCameraSpans(manifest);
   checkCueSpans(manifest);
   checkAudio(manifest);
+  checkPresenters(manifest);
 }
 
 export function parseRenderManifest(raw: unknown): RenderManifest {

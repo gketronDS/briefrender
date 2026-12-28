@@ -13,7 +13,7 @@ function makeStory(isApproved: boolean): StoryView {
 }
 
 function makePage(files: Partial<StoryFiles> | null, more: Partial<StoryPage> = {}): StoryPage {
-  const all: StoryFiles = { sourceName: 'a.pptx', sourceProblem: null, story: null, storyProblem: null, video: 'none', canKeepSlides: true, slidesHavePictures: true, hasVoice: false };
+  const all: StoryFiles = { sourceName: 'a.pptx', sourceProblem: null, story: null, storyProblem: null, video: 'none', canKeepSlides: true, slideWord: 'slides', slidesHavePictures: true, hasVoice: false };
   return { title: 'A', files: files === null ? null : { ...all, ...files }, run: { state: 'none' }, making: { state: 'none' }, turn: 0, noPaidReason: null, ...more };
 }
 
@@ -33,7 +33,7 @@ test('the page shows where the project stands', () => {
 });
 
 test('how a first cut ended is told first, also beside a story that is not approved', () => {
-  const words = { title: 'A', sourceName: 'a.pptx', noPictures: null };
+  const words = { title: 'A', sourceName: 'a.pptx', noPictures: null, doing: null };
   const story = makeStory(false);
   const ready = makePage({ story, video: 'other' }, { making: { ...words, steps: ['scenes', 'words'], state: 'ready', projectId: 'p', made: 'video', sceneTitles: [] } });
   assert.deepEqual(partsToShow(ready, THIS_TAB), ['making', 'story']);

@@ -91,7 +91,7 @@ test('a PowerPoint deck with its original', { timeout: 120_000 }, async () => {
   await run('decompose', deckPath, '--out', job);
   const { created } = await roundTrip(job, ['--name', 'Quarterly results', '--original', deckPath]);
   assert.doesNotMatch(created, /original/);
-  assert.match(created, /^Not kept, so only in this folder: plan-cost\.json$/m);
+  assert.match(created, /^Not kept, so only in this folder: plan-cost\.json, plan-written\.json$/m);
   assert.match(await run('project', 'list'), /version 2, .+, 3 scenes, .+, original kept {2}"Quarterly results"/);
 });
 

@@ -11,7 +11,7 @@ import { parseVideoPlan } from '../../../packages/contracts/src/video-plan.ts';
 import type { VideoPlan } from '../../../packages/contracts/src/video-plan.ts';
 import { firstProblem } from './input-problem.ts';
 import { printableLine } from '../../../packages/contracts/src/printable-text.ts';
-import { fileSystemError, planJsonPath } from './plan-files.ts';
+import { PLAN_FINGERPRINT_FILE, fileSystemError, planJsonPath } from './plan-files.ts';
 
 export const MAX_OPS_FILE_BYTES = 1_000_000;
 // A deck full of large charts is some tens of megabytes; a plan is far smaller.
@@ -84,6 +84,13 @@ export function readDeckFile(folder: string): Promise<FileRead<Deck>> {
 
 export function readPlanFile(folder: string): Promise<FileRead<VideoPlan>> {
   return readDocument(planJsonPath(folder), 'plan', 'a video plan', MAX_JOB_FILE_BYTES, parseVideoPlan);
+}
+
+// The fingerprints that `plan` left beside its plan, or none (see written-plan.ts).
+export async function readPlanFingerprints(folder: string): Promise<string[]> {
+  const raw = await readOptionalJson(join(folder, PLAN_FINGERPRINT_FILE));
+  const listed = typeof raw === 'object' && raw !== null && 'sha256' in raw && Array.isArray(raw.sha256) ? raw.sha256 : [];
+  return listed.filter((item) => typeof item === 'string');
 }
 
 // Any JSON; applyPlanEdits checks its shape.

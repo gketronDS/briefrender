@@ -2,19 +2,30 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { mayUseByItself } from './page/recording/take-flow.ts';
-import type { SavedTake } from './page/recording/take-flow.ts';
-import { microphoneProblem, saveProblem, takeSentence, useProblem, whyNotRecorded } from './page/recording/take-sentences.ts';
+import type { SavedTake, TakeState } from './page/recording/take-flow.ts';
+import { cannotStart, lostSentence, openButtonText, openingProblem, saveProblem, statusSentence, takeSentence, tooLargeProblem, useProblem, whyNotRecorded } from './page/recording/take-sentences.ts';
 
 const named = (name: string): Error => Object.assign(new Error('Requested device not found'), { name });
 
 test('each cause has its own sentence', () => {
-  const sentences = ['NotAllowedError', 'NotFoundError', 'NotReadableError', 'SomethingElse'].map((name) => microphoneProblem(named(name)));
+  const sentences = ['NotAllowedError', 'NotFoundError', 'NotReadableError', 'SomethingElse'].map((name) => openingProblem(named(name), false));
   assert.match(sentences[0] ?? '', /may not use the microphone\. Allow it/);
   assert.match(sentences[1] ?? '', /No microphone was found/);
-  assert.match(sentences[2] ?? '', /another program.*choose another microphone/i);
+  assert.match(sentences[2] ?? '', /another program.*another microphone, you can choose/i);
   assert.match(sentences[3] ?? '', /could not be opened \(SomethingElse\)/);
   assert.equal(new Set(sentences).size, 4);
-  assert.match(microphoneProblem('no error at all'), /unknown error/);
+  assert.match(openingProblem('no error at all', false), /unknown error/);
+});
+
+test('a device that does not start can be replaced by another from the list', () => {
+  for (const name of ['NotReadableError', 'AbortError']) {
+    assert.match(openingProblem(named(name), true), /If you have another camera or microphone, you can choose that one from its list instead\.$/);
+    assert.match(openingProblem(named(name), false), /If you have another microphone, you can choose that one from its list instead\.$/);
+  }
+  // Without permission or without a device there is no list to choose from.
+  for (const name of ['NotAllowedError', 'NotFoundError']) {
+    assert.doesNotMatch(openingProblem(named(name), true), /from its list/);
+  }
 });
 
 test('a scene that cannot be recorded says why', () => {
@@ -53,7 +64,7 @@ test('only a whole take with sound and for the words of the plan is put in use b
 });
 
 test('the sentence about a saved take says whether it is used, and why not', () => {
-  const saved: SavedTake = { number: 3, sceneId: 'scn_01', sceneName: 'Scene 1', url: null, end: 'done', isSilent: false, isForTheseWords: true, notes: [] };
+  const saved: SavedTake = { number: 3, sceneId: 'scn_01', sceneName: 'Scene 1', url: null, end: 'done', isSilent: false, isForTheseWords: true, face: 'none', videoUrl: null, notes: [] };
   const sentenceOf = (change: Partial<SavedTake>, use: 'used' | 'not_used') => takeSentence({ kind: 'saved', saved: { ...saved, ...change }, use, problem: null });
   assert.equal(sentenceOf({}, 'used'), 'Take 3 saved and used. Earlier takes are kept.');
   assert.equal(sentenceOf({ number: 1 }, 'used'), 'Take 1 saved and used.');
@@ -69,4 +80,61 @@ test('the sentence about a saved take says whether it is used, and why not', () 
   assert.equal(takeSentence({ kind: 'recording' }), '');
   assert.equal(takeSentence({ kind: 'saving', isSlow: false }), '');
   assert.match(takeSentence({ kind: 'saving', isSlow: true }), /not answered yet.*download/i);
+});
+
+test('without a camera the person is told how to go on, also with the voice alone', () => {
+  const sentences = ['NotAllowedError', 'NotFoundError', 'NotReadableError', 'SomethingElse'].map((name) => openingProblem(named(name), true));
+  assert.match(sentences[0] ?? '', /may not use the camera or the microphone\. Allow both/);
+  assert.match(sentences[1] ?? '', /No camera or no microphone was found/);
+  assert.match(sentences[2] ?? '', /another program/i);
+  assert.match(sentences[3] ?? '', /could not be opened \(SomethingElse\)/);
+  sentences.push(cannotStart(named('SomethingElse'), true), lostSentence('camera', true));
+  for (const sentence of sentences) {
+    assert.ok(sentence.includes(`press “${openButtonText(true)}”`), sentence);
+    assert.match(sentence, /“Record my voice”, which needs no camera/);
+  }
+  // Who records the voice alone reads nothing about a camera.
+  for (const sentence of [openingProblem(named('NotFoundError'), false), cannotStart(named('x'), false), lostSentence('microphone', false)]) {
+    assert.doesNotMatch(sentence, /camera/);
+    assert.ok(sentence.includes(`press “${openButtonText(false)}”`), sentence);
+  }
+});
+
+test('a long save of a face is explained and does not alarm', () => {
+  const microphone = { kind: 'on', withCamera: true } as const;
+  const saving = { kind: 'saving', isSlow: true } as const;
+  assert.match(statusSentence({ microphone, take: saving }, 'ended', null, false), /making the video of your take.*half a minute/);
+  assert.equal(statusSentence({ microphone: { kind: 'on', withCamera: false }, take: saving }, 'ended', null, false), 'Saving the recording…');
+  assert.match(takeSentence(saving, true), /^This is normal.*download.*eleven minutes/i);
+  assert.match(takeSentence(saving, false), /not answered yet.*five minutes/i);
+  assert.match(statusSentence({ microphone, take: { kind: 'none' } }, 'ready', null, false), /^The camera and the microphone are on\./);
+  assert.match(statusSentence({ microphone: { kind: 'asking', withCamera: true }, take: { kind: 'none' } }, 'ready', null, false), /camera and the microphone.*allow both/);
+});
+
+test('closing during a save is confirmed, and the devices are said to be off', () => {
+  const sentenceOf = (take: TakeState, withCamera: boolean, isClosing: boolean) => statusSentence({ microphone: { kind: 'released', withCamera }, take }, 'ended', null, isClosing);
+  for (const withCamera of [true, false]) {
+    assert.match(sentenceOf({ kind: 'saving', isSlow: false }, withCamera, true), /^Saving the recording.* The teleprompter closes when the take is saved\.$/);
+    assert.doesNotMatch(sentenceOf({ kind: 'saving', isSlow: false }, withCamera, false), /closes/);
+  }
+  // Nothing can be opened before the take is saved or thrown away.
+  const unsaved: TakeState = { kind: 'unsaved', problem: { lines: ['No.'], remedy: 'try_again' } };
+  assert.equal(sentenceOf(unsaved, true, false), 'The camera and the microphone are off.');
+  assert.equal(sentenceOf(unsaved, false, false), 'The microphone is off.');
+  assert.equal(sentenceOf({ kind: 'none' }, false, false), 'The microphone is off. To record, press “Open the microphone”.');
+});
+
+test('a saved face take says whether the face is shown', () => {
+  const saved: SavedTake = { number: 2, sceneId: 'scn_01', sceneName: 'Scene 1', url: null, end: 'done', isSilent: false, isForTheseWords: true, face: 'shown', videoUrl: null, notes: [] };
+  const sentenceOf = (change: Partial<SavedTake>, use: 'used' | 'not_used') => takeSentence({ kind: 'saved', saved: { ...saved, ...change }, use, problem: null });
+  assert.equal(sentenceOf({}, 'used'), 'Take 2 saved and used, with your face. Earlier takes are kept.');
+  assert.equal(sentenceOf({ face: 'not_shown' }, 'used'), 'Take 2 saved and used, but without your face. Earlier takes are kept.');
+  assert.match(sentenceOf({ end: 'camera_lost' }, 'not_used'), /not used, because the camera stopped/);
+});
+
+test('a recording that is too large is not sent, and can only be downloaded', () => {
+  assert.equal(tooLargeProblem({ size: 300_000_000 }, true), null);
+  const problem = tooLargeProblem({ size: 300_000_001 }, true);
+  assert.equal(problem?.remedy, 'only_download');
+  assert.match(problem?.lines[0] ?? '', /300 MB/);
 });

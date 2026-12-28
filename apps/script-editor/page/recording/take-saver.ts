@@ -4,7 +4,7 @@ import type { Refusal, ScriptView } from '../../script-types.ts';
 import { sendTake, useTake } from '../server-calls.ts';
 import { mayUseByItself } from './take-flow.ts';
 import type { FlowEvent, Problem, SavedTake, TakeEnd } from './take-flow.ts';
-import { saveProblem, SCENE_IS_GONE, useProblem } from './take-sentences.ts';
+import { saveProblem, SCENE_IS_GONE, tooLargeProblem, useProblem } from './take-sentences.ts';
 import type { TeleprompterScene } from './teleprompter-types.ts';
 import type { Recording } from './voice-recorder.ts';
 
@@ -50,13 +50,19 @@ export interface TakeSaver {
   useAgain(saved: SavedTake, problem: Problem | null): Promise<void>;
 }
 
-// Saving a take of two minutes lasts a few seconds.
+// Saving a take of two minutes lasts a few seconds without a picture, and half a minute or more with
+// one. The sentence that then appears says which it is.
 const SLOW_SAVE_MS = 10_000;
 
 export function makeTakeSaver(host: TakeRecorderHost, happen: (event: FlowEvent) => void): TakeSaver {
   async function save({ id, scene, wordsSha256, end, isSilent }: RecordedTake, recording: Recording): Promise<void> {
     if (host.sceneToRecord(scene.id) === null) {
       happen({ kind: 'save_failed', problem: SCENE_IS_GONE });
+      return;
+    }
+    const tooLarge = tooLargeProblem(recording.content, recording.hasPicture);
+    if (tooLarge !== null) {
+      happen({ kind: 'save_failed', problem: tooLarge });
       return;
     }
     const reply = await sendTake({ ...recording, id, sceneId: scene.id, wordsSha256, fingerprint: host.fingerprint() });
@@ -74,6 +80,8 @@ export function makeTakeSaver(host: TakeRecorderHost, happen: (event: FlowEvent)
       end,
       isSilent,
       isForTheseWords: takeNow?.forTheseWords ?? false,
+      face: recording.hasPicture ? 'not_shown' : 'none',
+      videoUrl: takeNow?.video?.url ?? null,
       notes: reply.notes,
     };
     happen({ kind: 'saved', saved });
@@ -84,14 +92,16 @@ export function makeTakeSaver(host: TakeRecorderHost, happen: (event: FlowEvent)
     }
   }
 
-  async function putInUse({ sceneId, number }: SavedTake): Promise<void> {
-    const reply = await useTake({ base_fingerprint: host.fingerprint(), scene_id: sceneId, take: number, accept_other_words: false });
+  async function putInUse({ sceneId, number, face }: SavedTake): Promise<void> {
+    const reply = await useTake({ base_fingerprint: host.fingerprint(), scene_id: sceneId, take: number, accept_other_words: false, show_face: true });
     if (!reply.ok) {
       happen({ kind: 'use_failed', problem: useProblem(reply) });
       return;
     }
     host.showView(reply.view);
-    happen({ kind: 'used' });
+    const isShown = reply.view.scenes.find(({ id }) => id === sceneId)?.face === 'shown';
+    const faceNow = face === 'none' || !isShown ? face : 'shown';
+    happen({ kind: 'used', face: faceNow, notes: reply.notes });
   }
 
   // The person must be able to keep the recording also when no answer comes.

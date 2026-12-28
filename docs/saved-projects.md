@@ -58,7 +58,7 @@ npm run cli -- project create my-job --name "Quarterly results" --original apps/
 
 ```text
 Created project 0d9c4e1a-7a52-4c1e-9f0b-3b1f6c2d8e47. my-job is saved as its version 1.
-Not kept, so only in this folder: plan-cost.json
+Not kept, so only in this folder: plan-cost.json, plan-written.json
 ```
 
 The long id names the project. `project list` shows it again. `--name` is the folder's name if you leave it out. `--original` is the PowerPoint file; it is stored once, beside the project, and only for you to have back. If you leave it out you can add it later:
@@ -174,11 +174,12 @@ The commands exit with 0 when they did what you asked, with 1 when they did not 
 A project keeps `deck.json`, `plan.json`, the pictures in `assets/` that the deck names (a brand's logo too), `voice.json`, the files in `voice/` that it names or that were paid for (in the job folder itself these are called `paid-voice-…`) and, if you gave it, the original PowerPoint file. An original belongs to the deck that was read from it: after you save a deck from another PowerPoint file, `save` says that its original is not kept until you add that file too. It does not keep these yet, so they exist only in your folder:
 
 - the fact check in `plan.json`; run `check` again after opening;
-- other files in the voice folder, such as a recording that `voice.json` does not name, and `takes.json` with the takes in `voice/takes/` that you recorded in the script editor. The take that a scene uses is kept, when the voice was made with it;
+- other files in the voice folder, such as a recording that `voice.json` does not name, and `takes.json` with the takes in `voice/takes/` that you recorded in the script editor, camera videos too. The take that a scene uses is kept, when the voice was made with it;
+- which faces are shown, and where: `presenter.json`. An opened project has the sound of a take without the face;
 - the video and its files: `video.mp4`, `manifest.json`, `captions.vtt`, `captions.srt`, `render-report.json`;
 - the cost records: `plan-cost.json`, `plan-cost-history.jsonl`, `voice-cost.json`, `voice-cost-history.jsonl`;
 - the paid replies of the models in `model-replies/`;
-- `repository-evidence.json`, `repository-evidence.partial.json`, `deck.previous.json`, `plan.previous.json`, `facts-check.json` and `trace-session.json`;
+- `repository-evidence.json`, `repository-evidence.partial.json`, `deck.previous.json`, `plan.previous.json`, `facts-check.json`, `plan-written.json` and `trace-session.json`;
 - the files of the story step: `source.json`, `story.json`, `brief.json`, `story-cost.json` and `story-cost-history.jsonl`.
 
 `create`, `save` and `status` name those that are in your folder. Copy them somewhere before you delete it.

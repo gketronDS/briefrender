@@ -1,14 +1,16 @@
-// The videos in a folder on this computer: each direct subfolder with a deck.json or a plan.json is
-// one. A subfolder that is a link is left out, wherever it leads: it could lead out of the folder, or
+// The videos in a folder on this computer: each direct subfolder with a deck.json, a plan.json or a
+// source.json is one. A subfolder that is a link is left out, wherever it leads: it could lead out of the folder, or
 // show one video twice. An editor that is already open does not ask here again before each change.
 import { createHash } from 'node:crypto';
 import { lstat, mkdir, opendir, realpath, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { printableSentence } from '../../../packages/contracts/src/printable-text.ts';
 import { isSafeRelativePath } from '../../../packages/contracts/src/safe-path.ts';
+import { SOURCE_MATERIAL_FILE } from '../../../packages/contracts/src/source-material.ts';
 import { STORY_FILE } from '../../../packages/contracts/src/story.ts';
 import { readDeckFile } from '../../cli/src/edit-files.ts';
 import { fileSystemError } from '../../cli/src/plan-files.ts';
+import { readFolderSource } from '../../cli/src/story-files.ts';
 import { resolveJobFile } from '../../media-executor/src/job-files.ts';
 import { readVoiceEntries, VOICE_FILE } from '../../media-executor/src/voice/voice-file.ts';
 import { readVideoLength } from '../../script-editor/script-view.ts';
@@ -29,9 +31,10 @@ interface VideoFolder {
   id: string;
   name: string;
   folder: string;
-  // The newest of deck.json, plan.json, voice.json and story.json.
+  // The newest of deck.json, plan.json, voice.json, story.json and source.json.
   changedAt: Date | null;
   hasPlan: boolean;
+  hasDeck: boolean;
   // What is known without reading a file.
   problem: string | null;
 }
@@ -65,15 +68,14 @@ async function findJobFile(realFolder: string, name: string): Promise<JobFile> {
   }
 }
 
-function findProblem(deck: JobFile, plan: JobFile): string | null {
-  if (deck.state === 'absent') {
+function findProblem(deck: JobFile, plan: JobFile, source: JobFile): string | null {
+  // A page or a document has no deck until its first cut is made.
+  if (deck.state === 'absent' && plan.state !== 'absent') {
     return 'This video cannot be opened, because its deck.json is missing.';
   }
-  const unusable = deck.state === 'unusable' ? 'deck.json' : 'plan.json';
-  if (deck.state === 'unusable' || plan.state === 'unusable') {
-    return `This video cannot be opened, because its ${unusable} is not a readable file inside its folder.`;
-  }
-  return null;
+  const files: [string, JobFile][] = [['deck.json', deck], ['plan.json', plan], ...(deck.state === 'absent' ? [[SOURCE_MATERIAL_FILE, source] as [string, JobFile]] : [])];
+  const unusable = files.find(([, file]) => file.state === 'unusable')?.[0];
+  return unusable === undefined ? null : `This video cannot be opened, because its ${unusable} is not a readable file inside its folder.`;
 }
 
 // Null when the folder is no video.
@@ -83,10 +85,11 @@ async function lookAt(root: string, name: string): Promise<VideoFolder | null> {
   const plan = await findJobFile(folder, 'plan.json');
   const voice = await findJobFile(folder, VOICE_FILE);
   const story = await findJobFile(folder, STORY_FILE);
-  if (deck.state === 'absent' && plan.state === 'absent') {
+  const source = await findJobFile(folder, SOURCE_MATERIAL_FILE);
+  if ([deck, plan, source].every((file) => file.state === 'absent')) {
     return null;
   }
-  const usable = [deck, plan, voice, story].filter((file) => file.state === 'usable');
+  const usable = [deck, plan, voice, story, source].filter((file) => file.state === 'usable');
   const newest = Math.max(...usable.map((file) => file.changedAt.getTime()));
   return {
     id: idOf(name),
@@ -94,7 +97,8 @@ async function lookAt(root: string, name: string): Promise<VideoFolder | null> {
     folder,
     changedAt: usable.length === 0 ? null : new Date(newest),
     hasPlan: plan.state !== 'absent',
-    problem: findProblem(deck, plan),
+    hasDeck: deck.state !== 'absent',
+    problem: findProblem(deck, plan, source),
   };
 }
 
@@ -121,8 +125,12 @@ function summaryOf(video: VideoFolder): ProjectSummary {
   };
 }
 
-// Nothing can be made from a draft whose deck cannot be read.
-async function deckProblem(folder: string): Promise<string | null> {
+// Nothing can be made from a draft whose source cannot be read.
+async function draftProblem({ folder, hasDeck }: VideoFolder): Promise<string | null> {
+  if (!hasDeck) {
+    const source = await readFolderSource(folder);
+    return 'material' in source ? null : sentenceWithoutFolder(source.message, folder);
+  }
   const deck = await readDeckFile(folder);
   return deck.ok ? null : sentenceWithoutFolder(deck.issue.message, folder);
 }
@@ -135,7 +143,7 @@ async function readSummary(video: VideoFolder, audioBytesLeft: number): Promise<
     return withProblem(video.problem);
   }
   if (!video.hasPlan) {
-    const problem = await deckProblem(video.folder);
+    const problem = await draftProblem(video);
     return problem === null ? { summary, audioBytesRead: 0 } : withProblem(problem);
   }
   const audioBytes = await audioBytesOf(video.folder);
@@ -240,7 +248,7 @@ export async function createFolderProjects(videosFolder: string, { mayBeMissing 
       return null;
     }
     const { title, state } = summaryOf(video);
-    const canOpen = state === 'video' || (await deckProblem(video.folder)) === null;
+    const canOpen = state === 'video' || (await draftProblem(video)) === null;
     return canOpen ? { folder: video.folder, title, state } : null;
   }
 

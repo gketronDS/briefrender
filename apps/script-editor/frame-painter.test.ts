@@ -8,16 +8,16 @@ import { paintFrame } from './page/player/frame-painter.ts';
 import { VIDEO_SIZE } from './page/player/slide-canvas.ts';
 
 // Writes down what is drawn, in order.
-function paintedOn(manifest: RenderManifest, frame: number): unknown[][] {
+function paintedOn(manifest: RenderManifest, frame: number, face: CanvasImageSource | null = null): unknown[][] {
   const calls: unknown[][] = [];
   const context = {
-    drawImage: (_slide: unknown, ...place: number[]) => calls.push(['slide', ...place]),
+    drawImage: (picture: unknown, ...place: number[]) => calls.push([picture === face ? 'face' : 'slide', ...place]),
     fillRect: (...box: number[]) => calls.push(['band', ...box]),
     // Every line is 101 pixels wide here.
     measureText: () => ({ width: 101 }),
     fillText: (...text: unknown[]) => calls.push(['text', ...text]),
   };
-  paintFrame(context as unknown as CanvasRenderingContext2D, manifest, frame, {} as CanvasImageSource);
+  paintFrame(context as unknown as CanvasRenderingContext2D, manifest, frame, {} as CanvasImageSource, face);
   return calls;
 }
 
@@ -58,4 +58,30 @@ test('the camera window is the shown part of the slide, with no shift of its own
   const camera = { interpolation: 'linear' as const, segments: [{ scene_start_frame: 0, scene_end_frame: scene.frame_count, from: still, to: still }] };
   const [slide] = paintedOn({ ...manifest, scenes: [{ ...scene, camera }, ...manifest.scenes.slice(1)] }, 0);
   assert.deepEqual(slide, ['slide', 480, 540, 480, 270, 0, 0, 1920, 1080]);
+});
+
+test('the face is over the slide and under the caption, on the pixels that FFmpeg gets, and only in its scene', () => {
+  const [scene, ...others] = manifest.scenes;
+  assert.ok(scene !== undefined && cue !== undefined);
+  const presenter = {
+    path: 'take.mp4',
+    sha256: 'd'.repeat(64),
+    duration_ms: 1000,
+    width_px: 1280,
+    height_px: 720,
+    crop: { x: 0.21875, y: 0, w: 0.5625, h: 1 },
+    rect: { x: 0.05, y: 0.05, w: 0.16875, h: 0.3 },
+  };
+  const withFace = { ...manifest, scenes: [{ ...scene, presenter }, ...others] };
+  const face = {} as CanvasImageSource;
+  const drawn = paintedOn(withFace, cue.start_frame, face);
+  assert.deepEqual(drawn.slice(0, 3).map(([kind]) => kind), ['slide', 'face', 'band']);
+  const step = lowerManifest(withFace, VIDEO_SIZE).scenes[0]?.presenter;
+  assert.ok(step !== undefined);
+  const inOrder = ({ x, y, width, height }: typeof step.source) => [x, y, width, height];
+  assert.deepEqual(drawn[1]?.slice(1), [...inOrder(step.source), ...inOrder(step.target)]);
+
+  const kinds = (frame: number, picture: CanvasImageSource | null) => paintedOn(withFace, frame, picture).map(([kind]) => kind);
+  assert.ok(!kinds(scene.frame_count, face).includes('face'), 'the next scene has none');
+  assert.ok(!kinds(cue.start_frame, null).includes('face'), 'it could not be loaded');
 });
