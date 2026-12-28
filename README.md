@@ -232,6 +232,14 @@ npm run cli -- edit <folder> --ops <file.json> [--reassemble]
 
 `inspect` lists the slides, elements, evidence and scenes in a job folder, and writes nothing. `edit` applies a list of changes to `plan.json`, all of them or none. With `--reassemble` it also works out the changed scenes' length and camera moves again. Neither calls a model. See [Edit a plan](docs/editing-a-plan.md).
 
+## Update one changed fact (optional)
+
+```
+npm run cli -- update <folder> --brief <brief.json> [--words <file.json>] [--apply <digest>]
+```
+
+When a fact in the brief changes, this updates only the slides and scenes the change reaches. It first shows the old and new words and a digest, and writes nothing; with `--apply` and that digest it makes exactly that update. Other scenes, your own edits and their audio stay. It calls no model. It works for videos made from a brief. See [Update one changed fact](docs/updating-a-fact.md).
+
 ## Edit the script in a browser (optional)
 
 ```
