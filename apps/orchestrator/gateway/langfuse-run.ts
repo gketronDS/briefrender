@@ -54,6 +54,21 @@ export interface RunFacts {
   environment: 'stand-in' | 'paid';
   // Groups the runs of one output folder; a random UUID.
   sessionId: string;
+  // Only for a run that belongs to an experiment.
+  experimentAttempt?: ExperimentAttempt;
+}
+
+// Which attempt of an experiment a run is. The names are those of experiment-attempt.json (see
+// apps/cli/src/experiment-files.ts) and of the metadata in Langfuse. Names and numbers only, never
+// text of a case.
+export interface ExperimentAttempt {
+  experiment_id: string;
+  variant: 'baseline' | 'candidate';
+  case_id: string;
+  case_version: number;
+  case_sha256: string;
+  attempt: number;
+  kind: 'real' | 'rehearsal';
 }
 
 // Where a plan run's trace is, and what its later observations have in common with it.
@@ -145,7 +160,9 @@ export function startLangfuseRun(recording: Recording, exporter?: SpanExporter, 
   // and every span to the terminal.
   configureGlobalLogger({ level: LogLevel.ERROR });
 
-  const runSpans = new RunSpanProcessor(runFacts?.sessionId, codeVersion);
+  const experimentAttempt = runFacts?.environment === 'evaluation' ? undefined : runFacts?.experimentAttempt;
+  const experimentLabels = experimentAttempt === undefined ? {} : experimentAttributes(experimentAttempt);
+  const runSpans = new RunSpanProcessor(runFacts?.sessionId, codeVersion, experimentLabels);
   const countingExporter = new CountingExporter(exporter ?? createExporter(recording));
   const server = recording.kind === 'on' ? recording.settings : NO_SERVER;
   const includeContent = recording.kind === 'on' ? recording.settings.includeContent : recording.includeContent;
@@ -450,6 +467,16 @@ class CaseHandler extends StepHandler {
   }
 }
 
+// The labels as metadata of the whole trace. Each is named here, so nothing else can reach the
+// trace. Langfuse's library writes metadata as JSON text, one attribute per key, and leaves out a
+// value of more than 200 characters; the longest here has 82.
+function experimentAttributes(attempt: ExperimentAttempt): Record<string, string> {
+  const { experiment_id, variant, case_id, case_version, case_sha256, attempt: attemptNumber, kind } = attempt;
+  const labels = { experiment_id, variant, case_id, case_version, case_sha256, attempt: attemptNumber, kind };
+  const attributes = Object.entries(labels).map(([key, value]) => [`${LangfuseOtelSpanAttributes.TRACE_METADATA}.${key}`, JSON.stringify(value)]);
+  return Object.fromEntries(attributes);
+}
+
 // Knows which spans of the run are open, and writes the attributes Langfuse reads onto the
 // request spans.
 class RunSpanProcessor implements SpanProcessor {
@@ -463,10 +490,12 @@ class RunSpanProcessor implements SpanProcessor {
   #promptVersions = new Map<string, string>();
   #sessionId: string | undefined;
   #codeVersion: string | null;
+  #experimentLabels: Record<string, string>;
 
-  constructor(sessionId: string | undefined, codeVersion: string | null) {
+  constructor(sessionId: string | undefined, codeVersion: string | null, experimentLabels: Record<string, string>) {
     this.#sessionId = sessionId;
     this.#codeVersion = codeVersion;
+    this.#experimentLabels = experimentLabels;
   }
 
   onStart(span: Span): void {
@@ -480,6 +509,8 @@ class RunSpanProcessor implements SpanProcessor {
       // Langfuse's own field for the version of the program. The libraries leave it empty.
       span.setAttribute(LangfuseOtelSpanAttributes.VERSION, this.#codeVersion);
     }
+    // Trace metadata has one name only, unlike the session.
+    span.setAttributes(this.#experimentLabels);
     this.#openSpans.set(span.spanContext().spanId, span);
     if (span.parentSpanContext === undefined) {
       this.rootSpan ??= span.spanContext();

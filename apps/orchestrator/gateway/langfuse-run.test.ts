@@ -281,6 +281,38 @@ for (const ending of ['done', 'failed', 'interrupted']) {
   });
 }
 
+const EXPERIMENT_ATTEMPT = {
+  experiment_id: RUN_FACTS.sessionId,
+  variant: 'candidate',
+  case_id: 'charts:3',
+  case_version: 2,
+  case_sha256: 'ab'.repeat(32),
+  attempt: 7,
+  kind: 'rehearsal',
+} as const;
+
+test("every span of an experiment's run carries its labels as metadata of the trace, and other runs carry none", async () => {
+  const deck = await readInputDeck('charts');
+  const labelsSeen: string[] = [];
+  for (const facts of [{ ...RUN_FACTS, experimentAttempt: EXPERIMENT_ATTEMPT }, RUN_FACTS]) {
+    const exporter = new MemoryTraceExporter();
+    const tracing = await startTracing(decisionFor(TRACED_ENV), exporter, async () => facts);
+    assert.ok(tracing !== null);
+    await runTraced(deck, tracing);
+    await flushTracing();
+    const labelsOfSpans = exporter.getFinishedSpans().map(({ attributes }) => {
+      const labels = Object.entries(attributes).filter(([name]) => /^langfuse\.trace\.metadata\..*(experiment|variant|case|attempt|kind)/.test(name));
+      return JSON.stringify(Object.fromEntries(labels.sort()));
+    });
+    assert.ok(labelsOfSpans.length > STEP_NAMES.length);
+    // One entry, because no span differs from the others.
+    labelsSeen.push(...new Set(labelsOfSpans));
+  }
+  // Langfuse's library writes metadata as JSON text, so a text keeps its quotes.
+  const expected = Object.entries(EXPERIMENT_ATTEMPT).map(([key, value]) => [`langfuse.trace.metadata.${key}`, JSON.stringify(value)]);
+  assert.deepEqual(labelsSeen, [JSON.stringify(Object.fromEntries(expected.sort())), '{}']);
+});
+
 test('facts that cannot be recorded do not fail the run', async () => {
   const deck = await readInputDeck('charts');
   const brokenTracing = {
