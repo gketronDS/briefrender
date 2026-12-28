@@ -56,6 +56,19 @@ const PRICE_CHANGED = {
   message: 'The deck, the prompts or the prices have changed since the price was shown. Nothing was sent. Look at the new price first.',
 } as const;
 
+export const PLAN_WAS_EDITED = {
+  code: 'plan_was_edited',
+  message: 'This plan holds changes that a person made, and a new plan would replace them. Nothing was sent.',
+} as const;
+
+// Failures that come back however often the job is resumed. Only a new job can help.
+export const NEEDS_NEW_JOB: ReadonlySet<string> = new Set([PLAN_WAS_EDITED.code, PRICE_CHANGED.code, 'stale_version']);
+
+// A page should ask this before it shows a price; the job itself refuses such a plan too.
+export function hasEditedPlan({ planText }: Pick<OpenedProject, 'planText'>): boolean {
+  return planText !== null && parseVideoPlan(JSON.parse(planText)).revision > 0;
+}
+
 // The most it can cost to plan this version. Sends nothing.
 export async function previewPlanJob(deckText: string): Promise<RunPreview> {
   const deck = parseDeck(JSON.parse(deckText));
@@ -129,8 +142,8 @@ async function openForPlanning(services: ProjectServices, job: ClaimedJob): Prom
   if (project.headVersion !== versionNumber) {
     throw new JobFailure('stale_version', ['The project was changed after this was started, so no plan was written for the older version.']);
   }
-  if (project.planText !== null && parseVideoPlan(JSON.parse(project.planText)).revision > 0) {
-    throw new JobFailure('plan_was_edited', ['This plan holds changes that a person made, and a new plan would replace them. Nothing was sent.']);
+  if (hasEditedPlan(project)) {
+    throw new JobFailure(PLAN_WAS_EDITED.code, [PLAN_WAS_EDITED.message]);
   }
   return project;
 }

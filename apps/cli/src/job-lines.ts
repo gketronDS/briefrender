@@ -1,10 +1,11 @@
 // What the `job` commands say about a job.
 import type { JobProgress, JobState, JobView } from '../../../packages/server/src/jobs/job-types.ts';
+import { NEEDS_NEW_JOB } from '../../orchestrator/jobs/plan-job.ts';
 import { PRACTICE_PLAN_JOB } from '../../orchestrator/jobs/practice-plan-job.ts';
+import { NextVersionRefSchema } from '../../../packages/server/src/projects/version-ref.ts';
 import { resendCode } from './job-approval.ts';
 
 export const JOB_COMMAND = 'npm run cli -- job';
-export const WORKER_ADVICE = `A worker has to be running. To start one, in another terminal: ${JOB_COMMAND} work`;
 
 const STATE_WORDS: Readonly<Record<JobState, string>> = {
   queued: 'waiting for a worker',
@@ -20,12 +21,28 @@ export function usd(amount: number): string {
   return `$${amount.toFixed(4)}`;
 }
 
+// For what a person approves: never shown lower than it is. The small part taken off first keeps
+// 0.3 from becoming 0.3001, because a computer holds it as slightly more.
+export function atMostUsd(amount: number): string {
+  return usd(Math.ceil(amount * 10_000 - 1e-6) / 10_000);
+}
+
 export function countOf(count: number, thing: string): string {
   return `${count} ${thing}${count === 1 ? '' : 's'}`;
 }
 
-export function isUnfinished({ state }: JobView): boolean {
-  return state === 'queued' || state === 'running' || state === 'needs_input';
+export function isGoingOn({ state }: JobView): boolean {
+  return state === 'queued' || state === 'running';
+}
+
+// Whether `resume` can help.
+export function canGoOn({ state, problem }: JobView): boolean {
+  return state === 'needs_input' || (state === 'failed' && !NEEDS_NEW_JOB.has(problem?.code ?? ''));
+}
+
+export function workerAdvice({ kind }: JobView): string {
+  const worker = kind === PRACTICE_PLAN_JOB ? 'A worker' : 'A worker that has ANTHROPIC_API_KEY set';
+  return `${worker} has to be running. To start one, in another terminal: ${JOB_COMMAND} work`;
 }
 
 export function statusLines(job: JobView): string[] {
@@ -40,6 +57,9 @@ export function statusLines(job: JobView): string[] {
 
 function stateLine(job: JobView): string {
   const name = job.kind === PRACTICE_PLAN_JOB ? 'Plan (free practice run)' : 'Plan';
+  if (job.isAbandoned) {
+    return `${name}: begun, but its worker has gone silent.`;
+  }
   return `${name}: ${job.isStopping ? 'stopping' : STATE_WORDS[job.state]}.`;
 }
 
@@ -59,7 +79,9 @@ function costLines({ cost, budget }: JobView): string[] {
 function nextLines(job: JobView): string[] {
   switch (job.state) {
     case 'queued':
-      return [WORKER_ADVICE];
+      return [workerAdvice(job)];
+    case 'running':
+      return job.isAbandoned ? [workerAdvice(job)] : [];
     case 'succeeded':
       return savedLines(job);
     case 'failed':
@@ -71,19 +93,26 @@ function nextLines(job: JobView): string[] {
 }
 
 function savedLines({ projectId, result }: JobView): string[] {
-  const { versionNumber } = result as { versionNumber: number };
-  return [`The plan is saved as version ${versionNumber}. To open it: npm run cli -- project open ${projectId} --out <new folder>`];
+  const { versionNumber } = NextVersionRefSchema.parse(result);
+  return [`The plan is saved as version ${versionNumber}. To open it: npm run cli -- project open ${projectId} --version ${versionNumber} --out <new folder>`];
 }
 
 export function resumeLines(job: JobView): string[] {
-  const { projectId, resend } = job;
+  const { projectId, resend, cost } = job;
+  if (!canGoOn(job)) {
+    return [`Going on cannot help. To start again: ${JOB_COMMAND} plan ${projectId}`];
+  }
   const resume = `${JOB_COMMAND} resume ${projectId}`;
+  if (cost.requestsSent === 0) {
+    return [`To try again: ${resume}`];
+  }
+  const giveUp = `To give up, also what was already answered: ${JOB_COMMAND} stop ${projectId}`;
   if (resend.requests === 0) {
-    return [`To go on from what was already answered: ${resume}`];
+    return [`To go on from what was already answered: ${resume}`, giveUp];
   }
   return [
-    `Going on sends ${countOf(resend.requests, 'request')} again, for up to ${usd(resend.atMostUsd)} more than you have approved.`,
+    `Going on sends ${countOf(resend.requests, 'request')} again, for up to ${atMostUsd(resend.atMostUsd)} more than you have approved.`,
     `To agree and go on: ${resume} --confirm-cost ${resendCode(job)}`,
-    `To give up: ${JOB_COMMAND} stop ${projectId}`,
+    giveUp,
   ];
 }
