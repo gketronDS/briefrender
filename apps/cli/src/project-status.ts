@@ -9,6 +9,7 @@ import type { ProjectServices } from '../../../packages/server/src/projects/proj
 import { settleVoiceTrack } from '../../../packages/server/src/projects/record-voice-track.ts';
 import { settleSave } from '../../../packages/server/src/projects/save-version.ts';
 import type { SettledSave } from '../../../packages/server/src/projects/save-version.ts';
+import { withoutKeptCopies } from './newest-copies.ts';
 import { prepareFolder } from './project-folder.ts';
 import { readProjectLink, tryToLink } from './project-link.ts';
 import type { PendingRequest, ProjectLink } from './project-link.ts';
@@ -186,8 +187,9 @@ export async function compareWithProject(services: ProjectServices, principal: P
   }
   // Of the deck in the folder, which may come from another PowerPoint file than the saved one.
   const original = await readOriginalState(services, principal, projectId, job.deckJson);
-  const notKept = await whatIsNotKept(folder, job, original, folderVoice.leftBehind);
   const savedVoice = await findVoiceTracks(services, principal, { projectId, startedFrom: link.voiceTrackId });
+  const voiceFilesNotKept = await withoutKeptCopies(folder, folderVoice.leftBehind, savedVoice.paidClips);
+  const notKept = await whatIsNotKept(folder, job, original, voiceFilesNotKept);
   const voice = compareVoice(folderVoice, savedVoice);
   const voiceFiles = [voice.track, voice.newerTrack].flatMap((track) => track?.files ?? []);
   const missing = await findMissingFiles(services.objects, [...project.files, ...voiceFiles, ...savedVoice.paidClips]);

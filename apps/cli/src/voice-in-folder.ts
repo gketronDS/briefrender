@@ -100,7 +100,8 @@ function pathsNamedBy(voiceText: string): string[] {
   return [...sounds, ...times];
 }
 
-async function readInside(realFolder: string, path: string, readFile: typeof readLocalFile): Promise<LocalFile | Refused | null> {
+// Null when there is no such file.
+export async function readInside(realFolder: string, path: string, readFile: typeof readLocalFile = readLocalFile): Promise<LocalFile | Refused | null> {
   const found = await resolveJobFile(realFolder, path);
   if (found === 'outside') {
     return refused('unsafe_file_path', `The file ${quoted(path)} is a link that leads outside the job folder, so it is not read.`);
