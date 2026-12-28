@@ -49,5 +49,6 @@ test('a damaged link is one sentence', async () => {
     assert.ok(result.status === 'refused', text);
     assert.equal(result.refusal.code, 'link_damaged');
     assert.match(result.refusal.message, /^project\.json cannot be used \(.+\), so it is not known which project this folder belongs to\. Open the project into a new folder instead\.$/);
+    assert.doesNotMatch(result.refusal.message, /pattern|\^/);
   }
 });

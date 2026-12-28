@@ -18,10 +18,11 @@ const MAX_BYTES = 10_000;
 // and then the note could never be settled.
 const SAVE_REQUEST_ID = /^saveVersion:[0-9a-f]{64}$/;
 const VOICE_REQUEST_ID = /^recordVoiceTrack:[0-9a-f]{64}$/;
+const NOT_A_REQUEST_ID = 'this is not a note that a project command wrote';
 
 const PendingSchema = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('version'), mutation_id: z.string().regex(SAVE_REQUEST_ID) }),
-  z.strictObject({ kind: z.literal('voice'), mutation_id: z.string().regex(VOICE_REQUEST_ID) }),
+  z.strictObject({ kind: z.literal('version'), mutation_id: z.string().regex(SAVE_REQUEST_ID, NOT_A_REQUEST_ID) }),
+  z.strictObject({ kind: z.literal('voice'), mutation_id: z.string().regex(VOICE_REQUEST_ID, NOT_A_REQUEST_ID) }),
 ]);
 
 const ProjectFileSchema = z.strictObject({
