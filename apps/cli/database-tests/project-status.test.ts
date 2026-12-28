@@ -7,10 +7,12 @@ import { LOCAL_PRINCIPAL } from '../../../packages/server/src/ports.ts';
 import { saveVersion } from '../../../packages/server/src/projects/save-version.ts';
 import { prepareFolder } from '../src/project-folder.ts';
 import { readProjectLink, writeProjectLink } from '../src/project-link.ts';
-import { folderState } from '../src/project-status.ts';
+import { folderState, readSettledLink } from '../src/project-status.ts';
 import type { FolderState } from '../src/project-status.ts';
+import { keepVoice } from '../src/project-voice.ts';
 import { openCopy, useSavedJob } from '../src/testing/project-fixture.ts';
-import { changeJson, changePlan, unreachable } from '../src/testing/project-jobs.ts';
+import { changeJson, changePlan, changeVoice, losingAnswers, unreachable } from '../src/testing/project-jobs.ts';
+import { readFolderVoice } from '../src/voice-in-folder.ts';
 
 const job = useSavedJob();
 
@@ -76,4 +78,20 @@ test('a save that was interrupted is settled first, and stays noted while the da
 
   assert.deepEqual((await stateOf(job.folder)).changed, ['plan.json']);
   assert.deepEqual(await readProjectLink(job.folder), { status: 'linked', link: { projectId, versionNumber: 1, versionId, voiceTrackId: null, pending: null } });
+});
+
+test('a voice whose answer was lost is found, and stays noted while the database is silent', async () => {
+  await changeVoice(job.folder, 'Ann');
+  const link = { ...job.first, voiceTrackId: null, pending: null };
+  const lost = await keepVoice(losingAnswers(job.services), LOCAL_PRINCIPAL, { folder: job.folder, link, voice: await readFolderVoice(job.folder) });
+  assert.equal(lost.track.status, 'unknown');
+  const silent = await folderState(unreachable(job.services), LOCAL_PRINCIPAL, job.folder);
+  assert.ok(silent.status === 'unknown');
+  assert.match(silent.message, /so it is still not known whether the voice of the earlier save was kept\. /);
+
+  const settled = await readSettledLink(job.services, LOCAL_PRINCIPAL, job.folder);
+  assert.ok(settled.status === 'linked');
+  assert.deepEqual([settled.wasRecovered, settled.recoveredTrack, settled.link.versionId], [false, 1, job.first.versionId]);
+  assert.notEqual(settled.link.voiceTrackId, null);
+  assert.deepEqual(await readProjectLink(job.folder), { status: 'linked', link: settled.link });
 });

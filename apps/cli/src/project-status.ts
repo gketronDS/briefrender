@@ -3,10 +3,12 @@ import type { Principal } from '../../../packages/server/src/ports.ts';
 import { openProject } from '../../../packages/server/src/projects/open-project.ts';
 import type { PreparedVersion } from '../../../packages/server/src/projects/prepare-version.ts';
 import type { ProjectServices } from '../../../packages/server/src/projects/project-services.ts';
+import { settleVoiceTrack } from '../../../packages/server/src/projects/record-voice-track.ts';
 import { settleSave } from '../../../packages/server/src/projects/save-version.ts';
+import type { SettledSave } from '../../../packages/server/src/projects/save-version.ts';
 import { prepareFolder } from './project-folder.ts';
 import { readProjectLink, tryToLink } from './project-link.ts';
-import type { ProjectLink } from './project-link.ts';
+import type { PendingRequest, ProjectLink } from './project-link.ts';
 import { folderProblem, withJobFolder } from './project-outcome.ts';
 import type { NotKnown } from './project-outcome.ts';
 import { refusalForError, refused } from './project-refusal.ts';
@@ -48,6 +50,8 @@ export type LinkedFolder = {
   link: ProjectLink;
   // Whether an interrupted save turned out to have worked. `link` then names what it saved.
   wasRecovered: boolean;
+  // The same for an interrupted voice: the number of its track, or null.
+  recoveredTrack: number | null;
   // Why project.json could not be written after that, or null. The answer is known all the same.
   linkProblem: string | null;
 };
@@ -70,10 +74,10 @@ export async function readLink(folder: string): Promise<LinkedFolder | Refused> 
   if (found.status === 'none') {
     return refused('not_linked', 'This folder does not belong to a saved project yet. To save it, use project create.');
   }
-  return found.status === 'refused' ? found : { ...found, wasRecovered: false, linkProblem: null };
+  return found.status === 'refused' ? found : { ...found, wasRecovered: false, recoveredTrack: null, linkProblem: null };
 }
 
-// Finds out first what became of a save whose answer never arrived. Without that, the next save
+// Finds out first what became of a save, or of its voice, whose answer never arrived. Without that, the next save
 // would be told that somebody else had made a newer version. The caller holds the plan lock.
 export async function readSettledLink(services: ProjectServices, principal: Principal, folder: string): Promise<LinkedFolder | Refused | NotKnown> {
   const found = await readLink(folder);
@@ -81,20 +85,48 @@ export async function readSettledLink(services: ProjectServices, principal: Prin
     return found;
   }
   const { projectId, pending } = found.link;
-  const settled = await settleSave(services, principal, { projectId, mutationId: pending.mutationId });
+  const settled = await settlePending(services, principal, projectId, pending);
   if (settled.status === 'unavailable') {
-    return { status: 'unknown', message: 'The database cannot be reached, so it is still not known whether the earlier save worked. Run the same command again; it cannot save twice.' };
+    return { status: 'unknown', message: `The database cannot be reached, so it is still not known whether ${EARLIER_REQUEST[pending.kind]}. Run the same command again; it cannot save twice.` };
   }
   if (settled.status === 'refused') {
     const isBusy = settled.refusal.code === 'project_busy';
-    return isBusy ? { status: 'unknown', message: 'Another save is still running, so it is not known yet whether the earlier save worked. Run the same command again.' } : settled;
+    return isBusy ? { status: 'unknown', message: `Another save is still running, so it is not known yet whether ${EARLIER_REQUEST[pending.kind]}. Run the same command again.` } : settled;
   }
-  const wasRecovered = settled.status === 'saved';
-  const { versionNumber, versionId } = wasRecovered ? settled.version : found.link;
-  const link: ProjectLink = { ...found.link, versionNumber, versionId, pending: null };
+  const wasSaved = settled.status === 'saved';
+  const link: ProjectLink = { ...found.link, ...(wasSaved ? settled.changes : {}), pending: null };
   const problem = await tryToLink(folder, link);
   // When nothing had been saved, the note that stays behind is only looked up once more.
-  return { status: 'linked', link, wasRecovered, linkProblem: wasRecovered ? problem : null };
+  return {
+    status: 'linked',
+    link,
+    wasRecovered: wasSaved && pending.kind === 'version',
+    recoveredTrack: wasSaved ? settled.trackNumber : null,
+    linkProblem: wasSaved ? problem : null,
+  };
+}
+
+const EARLIER_REQUEST: Record<PendingRequest['kind'], string> = {
+  version: 'the earlier save worked',
+  voice: 'the voice of the earlier save was kept',
+};
+
+type Settled =
+  // What the folder now is, for project.json. The number is set for a voice.
+  | { status: 'saved'; changes: Partial<ProjectLink>; trackNumber: number | null }
+  | Exclude<SettledSave, { status: 'saved' }>;
+
+async function settlePending(services: ProjectServices, principal: Principal, projectId: string, { kind, mutationId }: PendingRequest): Promise<Settled> {
+  if (kind === 'voice') {
+    const settled = await settleVoiceTrack(services, principal, { projectId, mutationId });
+    return settled.status === 'saved' ? { status: 'saved', changes: { voiceTrackId: settled.track.id }, trackNumber: settled.track.number } : settled;
+  }
+  const settled = await settleSave(services, principal, { projectId, mutationId });
+  if (settled.status !== 'saved') {
+    return settled;
+  }
+  const { versionNumber, versionId } = settled.version;
+  return { status: 'saved', changes: { versionNumber, versionId }, trackNumber: null };
 }
 
 export interface ComparedFolder {
