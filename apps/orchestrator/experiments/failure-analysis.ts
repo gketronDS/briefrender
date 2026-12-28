@@ -56,6 +56,10 @@ function changeOf(caseId: string, ask: Ask, before: Mark[], after: Mark[]): Clai
   if (difference === 0) {
     return null;
   }
+  // While attempts of the candidate are open, fewer known failures do not mean a better claim.
+  if (difference < 0 && tally(after).undecided > 0) {
+    return null;
+  }
   const change = difference > 0 ? 'worse' : 'better';
   const failing = (change === 'worse' ? after : before).filter((mark) => mark.outcome === 'not_met');
   return { caseId, ask, change, before: tally(before), after: tally(after), blamed: blamed(failing, ask), why: failing[0]?.why ?? null };

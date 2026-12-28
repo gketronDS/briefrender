@@ -9,7 +9,7 @@ const VERDICTS: Record<Comparison['verdict'], string> = {
   about_the_same: 'The two versions are about the same.',
   not_enough_evidence: 'Not enough evidence to tell the versions apart. This does not mean that nothing got worse.',
   blocked: 'Blocked: a critical claim fails, and no such failure is on record from before.',
-  incomplete: 'No verdict: some attempts were not run or are not decided yet.',
+  incomplete: 'No verdict: something was not run, or is not decided yet.',
   not_asked: 'No verdict: no case asks about this.',
 };
 
@@ -18,7 +18,7 @@ const points = (share: number) => `${share > 0 ? '+' : ''}${(share * 100).toFixe
 const usd = (amount: number | null) => (amount === null ? 'not known' : `$${amount.toFixed(4)}`);
 
 export function reportLines(comparison: Comparison): string[] {
-  const { isRehearsal, verdict, decides, blockedBy, openCritical, alsoWorse, versionDifferences, dimensions, changes, crashes, capabilities, spending } = comparison;
+  const { isRehearsal, verdict, decides, smallestChange, blockedBy, worseCritical, openCritical, markedOnOneSide, alsoWorse, versionDifferences, dimensions, changes, crashes, capabilities, spending } = comparison;
   const worse = changes.filter((change) => change.change === 'worse');
   const better = changes.filter((change) => change.change === 'better');
   return [
@@ -26,9 +26,11 @@ export function reportLines(comparison: Comparison): string[] {
     VERDICTS[verdict],
     ...(alsoWorse.length === 0 ? [] : [`But the candidate is worse in ${alsoWorse.map(plain).join(' and ')}.`]),
     ...(worse.length === 0 ? [] : [`${worse.length} ${worse.length === 1 ? 'claim' : 'claims'} got worse and ${better.length} got better: see below.`]),
-    `The question decided before the run was about ${plain(decides)}.`,
+    ...worseCritical.map(({ caseId, ask, before, after }) => `A critical claim fails more often: ${caseId}, ${ask.id}: ${timesOf(before)} before, ${timesOf(after)} after`),
+    `The question decided before the run was about ${plain(decides)}. A change of less than ${points(smallestChange).slice(1)} points counts as none.`,
     ...blockedBy.map(({ caseId, ask, before, after }) => `  ${caseId}, ${ask.id}: ${timesOf(before)} before, ${timesOf(after)} after`),
     ...openCritical.map((claim) => `  ${claim}: critical, and not decided yet`),
+    ...markedOnOneSide.map((claim) => `  ${claim}: people marked it in one of the two runs only`),
     `Different between the versions: ${versionDifferences.join('; ')}`,
     '',
     'Per dimension, in points from 0 to 100',

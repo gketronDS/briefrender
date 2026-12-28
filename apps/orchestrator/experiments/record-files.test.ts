@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { appendFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -43,6 +43,12 @@ test('a record is written once and read back, and any change to it or its files 
   assert.match(JSON.stringify(await readRunRecord(folder)), /changed after it was written/);
 });
 
+test('the changes that were not committed have to be there too', async () => {
+  const record = sampleRun('baseline');
+  record.version_tested.uncommitted_changes = { path: 'files/changes.diff', sha256: 'a'.repeat(64) };
+  await assert.rejects(saved(record), /changes.diff is missing/);
+});
+
 test('a record with a right fingerprint and a wrong shape is refused', async () => {
   const folder = join(results, 'made-by-hand');
   await mkdir(folder);
@@ -58,6 +64,7 @@ test('a mark by a person overrules the automatic one, and the record stays as it
   const before = structuredClone(record);
   const result = reviewed(record, [reviewOf(record, [{}, { attempt: 2 }, { attempt: 3, outcome: 'met' }, { case_id: 'case-2', outcome: 'met' }])]);
   assert.deepEqual(record, before);
+  assert.equal(result.record.attempts[0]?.marks[0]?.evaluator, 'person');
   assert.deepEqual(result.record.attempts.slice(0, 4).map((attempt) => attempt.marks[0]?.outcome), ['not_met', 'not_met', 'met', 'met']);
   assert.deepEqual(result.disagreements.map((item) => `${item.attempt} ${item.automatic} ${item.person}`), ['1 met not_met', '3 not_met met']);
   const { wrong, wrongFlagged, right, rightFlagged, notLooked } = result.evaluatorQuality['claim_words']!;
@@ -71,6 +78,13 @@ test('the opinions of a judge that may not decide yet are compared with people',
   const result = reviewed(record, [reviewOf(record, [{}, { attempt: 2, outcome: 'met' }, { attempt: 3 }])]);
   assert.deepEqual(result.disagreements.map((item) => `${item.attempt} ${item.automatic} ${item.person}`), ['1 met not_met']);
   assert.deepEqual([result.evaluatorQuality['claim_words']?.wrong, result.evaluatorQuality['claim_words']?.notLooked], [1, 0]);
+});
+
+test('marks by people who saw the other marks count, but do not vouch for an evaluator', () => {
+  const record = sampleRun('baseline');
+  const result = reviewed(record, [{ ...reviewOf(record, [{}]), was_blind: false }]);
+  assert.equal(result.record.attempts[0]?.marks[0]?.outcome, 'not_met');
+  assert.deepEqual(result.evaluatorQuality, {});
 });
 
 test('two people who differ leave a mark open, and a mark for nothing is refused', () => {
@@ -99,6 +113,17 @@ test('the command compares two saved runs, with the reviews beside them', async 
   assert.match(text, /^Blocked/m);
   assert.match(text, /case-1 attempt 1, csv_default: claim_words says met, a person says not met/);
 
+  const refusal = async (marks: Parameters<typeof reviewOf>[1]) => {
+    await writeFile(reviewPath, JSON.stringify(reviewOf(records[1]!, marks, reading.sha256)));
+    return (await compareCommand(folders)).lines.join();
+  };
+  assert.match(await refusal([{}, { outcome: 'met' }]), /marks something twice/);
+  assert.match(await refusal([{ claim_id: 'x\u001b[2J' }]), /x\\u001b\[2J/);
+  await writeFile(reviewPath, '{}');
+  assert.match((await compareCommand(folders)).lines.join(), /is not valid/);
+  await rename(reviewPath, `${reviewPath}.txt`);
+  assert.match((await compareCommand(folders)).lines.join(), /is not a .json file/);
+  await rm(`${reviewPath}.txt`);
   await writeFile(reviewPath, JSON.stringify(reviewOf(records[1]!, [{}])));
   assert.match((await compareCommand(folders)).lines.join(), /is about another run/);
 });

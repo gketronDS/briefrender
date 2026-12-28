@@ -65,9 +65,9 @@ async function fileProblems(folder: string, { version_tested, attempts }: RunRec
     files.map(async ({ path, sha256 }) => {
       const content = await readFile(join(folder, path)).catch(() => null);
       if (content === null) {
-        return [`${path} is missing from ${folder}`];
+        return [printableSentence(`${path} is missing from ${folder}`)];
       }
-      return sha256Of(content) === sha256 ? [] : [`${path} in ${folder} is not the file that the run made`];
+      return sha256Of(content) === sha256 ? [] : [printableSentence(`${path} in ${folder} is not the file that the run made`)];
     }),
   );
   return problems.flat();

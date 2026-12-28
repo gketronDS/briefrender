@@ -4,8 +4,8 @@ import type { CasePair, DifferenceRange, Finding } from './compare.ts';
 import { attemptScore, claimChanges, failuresByCapability, marksOf, tally } from './failure-analysis.ts';
 import type { CapabilityFailures, ClaimChange } from './failure-analysis.ts';
 import { groupedBy } from './grouped-by.ts';
-import { DIMENSIONS } from './run-record.ts';
-import type { Ask, Attempt, Dimension, RunRecord } from './run-record.ts';
+import { DIMENSIONS, PERSON } from './run-record.ts';
+import type { Ask, Attempt, Dimension, Mark, RunRecord } from './run-record.ts';
 
 export interface DimensionResult {
   dimension: Dimension;
@@ -38,13 +38,19 @@ export interface Spending {
 export interface Comparison {
   isRehearsal: boolean;
   decides: Dimension;
+  smallestChange: number;
   // The verdict on the question that was written down before the run.
   verdict: DimensionResult['finding'] | 'blocked';
   // Critical claims that fail now and have no failure on record from before. One is enough to block:
   // it may be luck, but for these claims a person should look before the version is used.
   blockedBy: ClaimChange[];
-  // Critical claims of the candidate that nobody has decided yet. Until then there is no verdict.
+  // Critical claims that failed before already and fail more often now.
+  worseCritical: ClaimChange[];
+  // Critical claims of the candidate that nobody has decided yet, or whose case never finished.
+  // Until then the candidate can be worse, but not better.
   openCritical: string[];
+  // Claims that people marked in one of the two runs only. Until they marked both, no verdict.
+  markedOnOneSide: string[];
   // Dimensions other than the decisive one in which the candidate lost.
   alsoWorse: Dimension[];
   // What differs between the versions, as far as the records say.
@@ -69,13 +75,18 @@ export function compareRuns(baseline: RunRecord, candidate: RunRecord): Comparis
   const blockedBy = changes.filter(({ ask, before, after }) => ask.critical && before.notMet === 0 && after.notMet > 0);
   const openCritical = openCriticalClaims(candidate);
   const decisive = dimensions.find((result) => result.dimension === decides)?.finding ?? 'not_asked';
-  const verdictWithoutBlock = openCritical.length > 0 ? 'incomplete' : decisive;
+  const markedOnOneSide = claimsMarkedOnOneSide(baseline, candidate);
+  // What is still open cannot make a worse version better.
+  const isOpen = markedOnOneSide.length > 0 || (openCritical.length > 0 && decisive !== 'worse');
   const comparison: Comparison = {
     isRehearsal: baseline.kind === 'rehearsal',
     decides,
-    verdict: blockedBy.length > 0 ? 'blocked' : verdictWithoutBlock,
+    smallestChange: smallest_change_that_matters,
+    verdict: blockedBy.length > 0 ? 'blocked' : isOpen ? 'incomplete' : decisive,
     blockedBy,
+    worseCritical: changes.filter((change) => change.ask.critical && change.change === 'worse' && !blockedBy.includes(change)),
     openCritical,
+    markedOnOneSide,
     alsoWorse: dimensions.filter((result) => result.dimension !== decides && result.finding === 'worse').map((result) => result.dimension),
     versionDifferences: versionDifferences(baseline, candidate),
     dimensions,
@@ -89,7 +100,30 @@ export function compareRuns(baseline: RunRecord, candidate: RunRecord): Comparis
 
 function openCriticalClaims(record: RunRecord): string[] {
   return record.exam.cases.flatMap(({ id, asks }) =>
-    asks.filter((ask) => ask.critical && tally(marksOf(record, id, ask.id)).undecided > 0).map((ask) => `${id}, ${ask.id}`),
+    asks
+      .filter((ask) => ask.critical)
+      .filter((ask) => {
+        const { undecided, marked } = tally(marksOf(record, id, ask.id));
+        const wasNotRun = record.attempts.some((attempt) => attempt.case_id === id && attempt.status === 'not_run');
+        return undecided > 0 || marked === 0 || wasNotRun;
+      })
+      .map((ask) => `${id}, ${ask.id}`),
+  );
+}
+
+// People see more, or are stricter, than code. If they looked at one version only, the difference
+// may be theirs and not the version's.
+function claimsMarkedOnOneSide(baseline: RunRecord, candidate: RunRecord): string[] {
+  const { decides } = baseline.question;
+  return baseline.exam.cases.flatMap(({ id, asks }) =>
+    asks
+      .filter((ask) => ask.critical || ask.dimension === decides)
+      .filter((ask) => {
+        const [before, after] = [marksOf(baseline, id, ask.id), marksOf(candidate, id, ask.id)];
+        const byPerson = (marks: Mark[]) => marks.some((mark) => mark.evaluator === PERSON);
+        return before.length > 0 && after.length > 0 && byPerson(before) !== byPerson(after);
+      })
+      .map((ask) => `${id}, ${ask.id}`),
   );
 }
 
@@ -102,12 +136,14 @@ function versionDifferences(baseline: RunRecord, candidate: RunRecord): string[]
     const changed = keys.filter((key) => differs(first.filter((item) => keyOf(item) === key), second.filter((item) => keyOf(item) === key)));
     return changed.length === 0 ? [] : [`${what}: ${changed.join(', ')}`];
   };
+  const answering = (record: RunRecord) => [...new Set(record.attempts.flatMap((attempt) => attempt.models_that_answered))].toSorted();
   const differences = [
     ...(before.commit === after.commit ? [] : [`commit: ${before.commit.slice(0, 7)} and ${after.commit.slice(0, 7)}`]),
     ...(differs(before.uncommitted_changes, after.uncommitted_changes) ? ['changes that were not committed'] : []),
     ...listed('prompts', before.prompts, after.prompts, (prompt) => prompt.name),
     ...listed('models', before.models, after.models, (model) => model.step),
     ...listed('components', before.components, after.components, (component) => component.name),
+    ...(differs(answering(baseline), answering(candidate)) ? [`models that answered: ${answering(baseline).join(', ') || 'none'} and ${answering(candidate).join(', ') || 'none'}`] : []),
   ];
   return differences.length === 0 ? ['nothing: both runs tested the same version'] : differences;
 }

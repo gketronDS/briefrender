@@ -1,11 +1,11 @@
 // The `compare-runs` command: reads two run records with the reviews beside them and prints their
 // comparison.
-import { likelyShare } from './checker-quality.ts';
 import { compareRuns } from './compare-runs.ts';
 import { reportLines } from './comparison-report.ts';
 import { readReviews, withReviews } from './person-review.ts';
 import type { ReviewedRun } from './person-review.ts';
 import { readRunRecord } from './record-files.ts';
+import { PERSON } from './run-record.ts';
 
 export interface CommandOutput {
   exitCode: number;
@@ -39,18 +39,18 @@ async function readRun(folder: string): Promise<ReviewedRun | { message: string 
   return reviews.status === 'refused' ? reviews : withReviews(reading.record, reviews.reviews);
 }
 
-function reviewLines(variant: string, { disagreements, evaluatorQuality }: ReviewedRun): string[] {
-  const evaluators = Object.entries(evaluatorQuality);
-  if (evaluators.length === 0) {
+function reviewLines(variant: string, { record, disagreements, evaluatorQuality }: ReviewedRun): string[] {
+  if (!record.attempts.some((attempt) => attempt.marks.some((mark) => mark.evaluator === PERSON))) {
     return [`People have not marked anything in the ${variant} run.`];
   }
-  const share = (count: number, total: number) => {
-    const likely = likelyShare(count, total);
-    return likely === null ? `${count} of ${total}` : `${count} of ${total} (probably ${Math.round(likely.lowest * 100)}% to ${Math.round(likely.highest * 100)}%)`;
-  };
+  // Without a range: the repeats of one case are not independent, so it would look too certain.
+  const qualityLines = Object.entries(evaluatorQuality).map(
+    ([name, { wrong, wrongFlagged, right, rightFlagged, notLooked, cases }]) =>
+      `  ${name}: caught ${wrongFlagged} of ${wrong} failures, stopped ${rightFlagged} of ${right} good ones, left ${notLooked} open (from ${cases} ${cases === 1 ? 'case' : 'cases'})`,
+  );
   return [
     `Against people's marks in the ${variant} run`,
-    ...evaluators.map(([name, quality]) => `  ${name}: caught ${share(quality.wrongFlagged, quality.wrong)} failures, stopped ${share(quality.rightFlagged, quality.right)} good ones, left ${quality.notLooked} open`),
+    ...(qualityLines.length === 0 ? ['  No blind marks, so nothing can be said about how good the evaluators are.'] : qualityLines),
     ...disagreements.map((item) => `  ${item.caseId} attempt ${item.attempt}, ${item.claimId}: ${item.evaluator} says ${item.automatic.replace('_', ' ')}, a person says ${item.person.replace('_', ' ')}`),
   ];
 }

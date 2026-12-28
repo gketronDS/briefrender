@@ -43,10 +43,10 @@ const outcomes = async (sourceCase: SourceCase, narration: string, judge: JudgeM
 test('words are found whole, in any case and spacing', () => {
   assert.ok(says('Costs rose\n by 20%.', 'rose by 20%'));
   assert.ok(says('It takes NODE 22.', 'Node 22'));
-  for (const [text, words] of [['It runs v1.2.', '1.2'], ['10\u201320 days', '10-20 days'], ['10-20 days', '20 days'], ['a rise of 20 percent', '20%'], ['no brea\u200bking changes', 'breaking'], ['It\u2019s in', "it's in"], ['unsafe and safe', 'safe']] as const) {
+  for (const [text, words] of [['It runs v1.2.', '1.2'], ['10\u201320 days', '10-20 days'], ['10-20 days', '20 days'], ['a rise of 20 percent', '20%'], ['no brea\u200bking changes', 'breaking'], ['It\u2019s in', "it's in"], ['unsafe and safe', 'safe'], ['3120 orders', '3,120'], ['a 20-percent rise', '20%'], ["JSON's default", 'JSON'], ['a non-JSON file and JSON', 'JSON']] as const) {
     assert.ok(says(text, words), `${words} in ${text}`);
   }
-  for (const [text, words] of [['a change of -5%', '5%'], ['120%', '20%'], ['1.25', '1.2'], ['11.2', '1.2'], ['3,120 orders', '120'], ['unsafe', 'safe']] as const) {
+  for (const [text, words] of [["You can't export.", 'you can'], ['non-JSON output', 'JSON'], ['json_default_v2', 'json_default'], ['written in C++', 'C'], ['ASP.NET', '.NET'], ['10-5%', '-5%'], ['anything', '\u200b'], ['a change of -5%', '5%'], ['120%', '20%'], ['1.25', '1.2'], ['11.2', '1.2'], ['3,120 orders', '120'], ['unsafe', 'safe']] as const) {
     assert.ok(!says(text, words), `${words} in ${text}`);
   }
 });

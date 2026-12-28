@@ -111,7 +111,12 @@ export const RunRecordSchema = z
     started_at: z.iso.datetime(),
     finished_at: z.iso.datetime(),
     // Written down before the run, so that nobody picks the question after seeing the answers.
-    question: z.strictObject({ text, decides: z.enum(DIMENSIONS), smallest_change_that_matters: z.number().gt(0).lt(1) }),
+    question: z.strictObject({
+      text,
+      decides: z.enum(DIMENSIONS),
+      // As a share. At most 20 points: with a larger one, a great loss would pass as "about the same".
+      smallest_change_that_matters: z.number().gt(0).max(0.2),
+    }),
     version_tested: z.strictObject({
       commit: COMMIT,
       branch: text.nullable(),
@@ -137,7 +142,8 @@ export const RunRecordSchema = z
     attempts: z.array(AttemptSchema).max(10_000),
   })
   .superRefine((record, context) => {
-    for (const problem of recordProblems(record)) {
+    const isBackwards = Date.parse(record.finished_at) < Date.parse(record.started_at);
+    for (const problem of [...recordProblems(record), ...(isBackwards ? ['the run ended before it began'] : [])]) {
       context.addIssue({ code: 'custom', message: problem });
     }
   });
@@ -155,21 +161,33 @@ function recordProblems({ version_tested, exam, attempts }: RecordParts): string
   const recorded = attempts.map(({ case_id, attempt }) => `${case_id} attempt ${attempt}`);
   const asksOf = new Map(exam.cases.map((item) => [item.id, item.asks]));
   const evaluators = exam.evaluators.map((evaluator) => evaluator.name);
+  const opinionOnly = exam.evaluators.filter((evaluator) => evaluator.kind === 'ai_judge' && evaluator.counts_as === 'opinion').map((evaluator) => evaluator.name);
   return [
     ...repeated(exam.cases.map((item) => item.id)).map((id) => `the case ${id} is there twice`),
     ...repeated(evaluators).map((evaluator) => `the evaluator ${evaluator} is there twice`),
+    ...(evaluators.includes(PERSON) ? ['what people think belongs in a review beside the record'] : []),
     ...exam.cases.flatMap(({ id, asks }) => repeated(asks.map((ask) => ask.id)).map((ask) => `${id} asks for ${ask} twice`)),
-    ...judgesOfThemselves({ version_tested, exam }),
+    ...judgesOfThemselves({ version_tested, exam, attempts }),
     ...expected.filter((item) => !recorded.includes(item)).map((item) => `${item} is missing`),
     ...recorded.filter((item) => !expected.includes(item)).map((item) => `${item} is not expected`),
     ...repeated(recorded).map((item) => `${item} is there twice`),
     ...attempts.flatMap((attempt) => attemptProblems(attempt, asksOf.get(attempt.case_id) ?? [], evaluators)),
+    ...attempts.flatMap(({ case_id, attempt, marks }) =>
+      marks
+        .filter((mark) => mark.evaluator !== null && opinionOnly.includes(mark.evaluator) && mark.outcome !== 'undecided')
+        .map((mark) => `${case_id} attempt ${attempt}: ${mark.evaluator} gives opinions only, so it may not decide ${mark.id}`),
+    ),
   ];
 }
 
-function judgesOfThemselves({ version_tested, exam }: Pick<RunRecord, 'version_tested' | 'exam'>): string[] {
+function judgesOfThemselves({ version_tested, exam, attempts }: RecordParts): string[] {
   const judges = exam.evaluators.flatMap((evaluator) => (evaluator.kind === 'ai_judge' ? [evaluator.model] : []));
-  const judging = judges.filter((judge) => version_tested.models.some(({ model }) => isSameModel(judge, model)));
+  if (judges.length > 0 && version_tested.models.length === 0) {
+    return ['with a judge, the tested models have to be named'];
+  }
+  // The provider may have used another model than the one that was asked for.
+  const tested = [...version_tested.models.map(({ model }) => model), ...attempts.flatMap((attempt) => attempt.models_that_answered)];
+  const judging = judges.filter((judge) => tested.some((model) => isSameModel(judge, model)));
   return judging.map((judge) => `${judge} is tested, so it may not judge`);
 }
 
@@ -206,8 +224,12 @@ function repeated(items: readonly string[]): string[] {
   return [...new Set(items.filter((item, index) => items.indexOf(item) !== index))];
 }
 
-// One model goes by several names: with its provider in front, or with a date behind.
+// One model goes by several names: with its provider in front, or with a date or a revision behind.
 export function isSameModel(first: string, second: string): boolean {
-  const plain = (model: string) => model.toLowerCase().split(/[/:]/).at(-1)!.replace(/^(?:[a-z]+\.)+/, '').replace(/-(?:\d{8}|latest)$/, '');
-  return plain(first) === plain(second);
+  return plainModelName(first) === plainModelName(second);
+}
+
+function plainModelName(model: string): string {
+  const withoutProvider = model.toLowerCase().split('/').at(-1)!.replace(/^(?:[a-z]+\.)+/, '');
+  return withoutProvider.replace(/:.*$/, '').replace(/-v\d+$/, '').replace(/-(?:\d{8}|\d{4}-\d{2}-\d{2}|latest)$/, '');
 }

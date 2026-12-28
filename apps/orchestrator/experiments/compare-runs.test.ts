@@ -95,6 +95,62 @@ test('no verdict while a critical claim is open, also when the question is about
   assert.deepEqual(comparison.dimensions[0]?.undecidedCases, ['case-4']);
 });
 
+test('a critical claim whose case did not run, or never finished, keeps a version from being better', () => {
+  for (const status of ['not_run', 'crashed'] as const) {
+    const [baseline, candidate] = twoRuns();
+    loseEverywhere(baseline);
+    // The first case asks for something else, so the question alone would not notice.
+    for (const record of [baseline, candidate]) {
+      record.question.decides = 'visual_quality';
+      record.exam.cases.slice(1).forEach((item) => (item.asks[0]!.dimension = 'visual_quality'));
+    }
+    candidate.attempts.slice(0, 3).forEach((attempt) => {
+      crash(attempt);
+      attempt.status = status;
+    });
+    const comparison = compared(baseline, candidate);
+    assert.deepEqual([comparison.verdict, comparison.openCritical], ['incomplete', ['case-1, csv_default']], status);
+    assert.match(reportLines(comparison).join('\n'), /case-1, csv_default: critical, and not decided yet/);
+  }
+});
+
+test('marks by people in one run only give no verdict', () => {
+  const [baseline, candidate] = twoRuns();
+  loseEverywhere(baseline);
+  baseline.attempts.forEach((attempt) => (attempt.marks[0]!.evaluator = 'person'));
+  const outcome = compareRuns(baseline, candidate);
+  assert.ok(outcome.status === 'compared');
+  assert.deepEqual([outcome.comparison.verdict, outcome.comparison.markedOnOneSide.length], ['incomplete', 8]);
+  candidate.attempts.forEach((attempt) => (attempt.marks[0]!.evaluator = 'person'));
+  const both = compareRuns(baseline, candidate);
+  assert.ok(both.status === 'compared' && both.comparison.verdict === 'better');
+});
+
+test('a critical claim that fails more often is named under a good verdict', () => {
+  const [baseline, candidate] = twoRuns();
+  loseEverywhere(baseline);
+  changeMarks(baseline, 'case-1', [1], 'csv_default', PICKED_WRONGLY);
+  changeMarks(candidate, 'case-1', EVERY_ATTEMPT, 'csv_default', PICKED_WRONGLY);
+  const comparison = compared(baseline, candidate);
+  assert.equal(comparison.verdict, 'better');
+  assert.match(reportLines(comparison).slice(0, 5).join('\n'), /A critical claim fails more often: case-1, csv_default/);
+});
+
+test('a claim that nobody decided did not get better', () => {
+  const [baseline, candidate] = twoRuns();
+  changeMarks(baseline, 'case-1', EVERY_ATTEMPT, 'json_default', LOST_IN_PLAN);
+  changeMarks(candidate, 'case-1', EVERY_ATTEMPT, 'json_default', { outcome: 'undecided' });
+  assert.deepEqual(compared(baseline, candidate).changes, []);
+});
+
+test('another model that answered is a difference between the versions', () => {
+  const [baseline, candidate] = twoRuns();
+  candidate.version_tested = baseline.version_tested;
+  assert.match(compared(baseline, candidate).versionDifferences.join(), /nothing/);
+  candidate.attempts[0]!.models_that_answered = ['newer'];
+  assert.deepEqual(compared(baseline, candidate).versionDifferences, ['models that answered: stand-in and newer, stand-in']);
+});
+
 test('a loss outside the question is said right after the verdict', () => {
   const [baseline, candidate] = twoRuns();
   loseEverywhere(baseline);
@@ -104,6 +160,8 @@ test('a loss outside the question is said right after the verdict', () => {
   }
   const comparison = compared(baseline, candidate);
   assert.deepEqual([comparison.verdict, comparison.alsoWorse], ['better', ['visual_quality']]);
+  [baseline.question.decides, candidate.question.decides] = ['visual_quality', 'visual_quality'];
+  assert.deepEqual(compared(baseline, candidate).alsoWorse, []);
   assert.match(reportLines(comparison)[3]!, /But the candidate is worse in visual quality/);
 });
 
@@ -148,6 +206,7 @@ test('runs that differ in anything but the version are not compared, nor in the 
     [/the cases/, (record) => (record.exam.cases[0]!.asks[1]!.critical = false)],
     [/the evaluators/, (record) => (record.exam.evaluators[0]!.version = '2')],
     [/the harness/, (record) => (record.exam.harness_commit = 'f'.repeat(40))],
+    [/the harness/, (record) => (record.exam.node_version = 'v24.0.0')],
     [/the question/, (record) => (record.question.decides = 'reliability')],
     [/the number of repeats/, (record) => (record.exam.repeats = 4)],
     [/the kind of run/, (record) => (record.kind = 'real')],
@@ -164,14 +223,16 @@ test('runs that differ in anything but the version are not compared, nor in the 
 });
 
 test('one model under several names is one model', () => {
-  for (const other of ['claude-opus-5-6-20261201', 'anthropic/claude-opus-5-6', 'us.anthropic.claude-opus-5-6', 'Claude-Opus-5-6-latest']) {
+  for (const other of ['claude-opus-5-6-20261201', 'anthropic/claude-opus-5-6', 'us.anthropic.claude-opus-5-6', 'anthropic.claude-opus-5-6-20261201-v1:0', 'claude-opus-5-6-2026-12-01', 'claude-opus-5-6:free', 'Claude-Opus-5-6-latest']) {
     assert.ok(isSameModel('claude-opus-5-6', other), other);
   }
   assert.ok(!isSameModel('claude-opus-5-6', 'claude-opus-5-5'));
+  assert.ok(!isSameModel('anthropic.claude-opus-5-6-v1:0', 'amazon.nova-pro-v1:0'));
 });
 
 test('a record that leaves something out or contradicts itself is refused', () => {
   const judge = { kind: 'ai_judge', name: 'claim_judge', version: '1', sha256: 'e'.repeat(64), provider: 'none', model: 'none/stand-in', settings: {}, counts_as: 'mark' } as const;
+  const otherJudge = { ...judge, model: 'judge' };
   const broken: [RegExp, (record: RunRecord) => void][] = [
     [/case-1 attempt 1 is missing/, (record) => void record.attempts.shift()],
     [/case-1 attempt 1 is there twice/, (record) => void record.attempts.push(record.attempts[0]!)],
@@ -186,6 +247,14 @@ test('a record that leaves something out or contradicts itself is refused', () =
     [/contradicts what was found/, (record) => (record.attempts[0]!.marks[0]!.found = { finished_video: false })],
     [/keeps no file/, (record) => (record.attempts[0]!.artifacts = [])],
     [/inside the folder/, (record) => (record.attempts[0]!.artifacts[0]!.path = '../plan.json')],
+    [/contradicts what was found/, (record) => (record.attempts[0]!.marks[1]!.found = { finished_video: true })],
+    [/ended before it began/, (record) => (record.finished_at = '2026-12-27T11:00:00Z')],
+    [/belongs in a review/, (record) => (record.exam.evaluators[0]!.name = 'person')],
+    [/claim_words is there twice/, (record) => void record.exam.evaluators.push(record.exam.evaluators[0]!)],
+    [/have to be named/, (record) => ((record.version_tested.models = []), void record.exam.evaluators.push(otherJudge))],
+    [/judge is tested/, (record) => ((record.attempts[0]!.models_that_answered = ['judge']), void record.exam.evaluators.push(otherJudge))],
+    [/stand-in is tested/, (record) => void record.exam.evaluators.push({ ...otherJudge, name: 'first_judge' }, judge)],
+    [/gives opinions only/, (record) => ((record.attempts[0]!.marks[0]!.evaluator = 'claim_judge'), void record.exam.evaluators.push({ ...otherJudge, counts_as: 'opinion' }))],
     [/is tested, so it may not judge/, (record) => void record.exam.evaluators.push(judge)],
   ];
   for (const [expected, change] of broken) {
@@ -209,7 +278,7 @@ test('a whole report', () => {
     '',
     'Not enough evidence to tell the versions apart. This does not mean that nothing got worse.',
     '1 claim got worse and 1 got better: see below.',
-    'The question decided before the run was about factual accuracy.',
+    'The question decided before the run was about factual accuracy. A change of less than 5 points counts as none.',
     'Different between the versions: commit: aaaaaaa and bbbbbbb; prompts: narrate',
     '',
     'Per dimension, in points from 0 to 100',

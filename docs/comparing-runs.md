@@ -39,10 +39,10 @@ The first lines give the verdict on the one question that was written down befor
 | Verdict | Meaning |
 | --- | --- |
 | better, worse | the likely range of the change lies on one side of zero |
-| about the same | the likely range is smaller than the smallest change that matters |
+| about the same | the likely range is smaller than the smallest change that matters, at most 20 points |
 | not enough evidence | too few unrelated cases to tell. It does not mean that nothing changed |
 | blocked | a critical claim fails now, and no such failure is on record from before |
-| no verdict | an attempt did not run, or a critical claim is not decided yet |
+| no verdict | an attempt did not run, a critical claim of the candidate is still open, or people marked only one of the two runs |
 
 Below the verdict stand the losses in other dimensions, and what differs between the versions.
 
@@ -62,7 +62,8 @@ A run marked as a rehearsal used stand-in replies. It says nothing about quality
    missing, or a forbidden sentence that is there.
 2. **Meaning** (`claim-judge.ts`). Another model reads the narration. It may not be one that was
    tested, is not told which claims are wanted, and has to quote the narration. Each request holds
-   two claims with a known answer. If it gets one wrong, none of its answers count.
+   two claims with a known answer. If it gets one wrong, none of its answers count. These two are
+   easy: they stop a judge that answers at random, and do not show that a judge is good.
 3. **People.** Everything else stays `undecided`.
 
 Until the judge has been compared with people, its answers are opinions: they are written down as
@@ -95,6 +96,9 @@ Save a file in the `reviews` folder of the run:
 }
 ```
 
-A person's mark overrules the automatic one. If two people disagree, the claim is open again. The
-end of the report shows how often each evaluator agreed with people, and every mark on which they
-differed. `docs/checker-quality.md` explains these numbers.
+A person's mark overrules the automatic one. If two people disagree, the claim is open again. Mark
+the same claims in both runs, because people see more than code does.
+
+The end of the report shows how often each evaluator found what people found, and every mark on
+which they differed. Only blind marks count there: a person who saw the other marks may have followed
+them. Whoever sets a judge to `mark` in the record vouches for that comparison; code cannot check it. `docs/checker-quality.md` explains these numbers.

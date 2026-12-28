@@ -51,18 +51,22 @@ export function wordsToRead(sourceCase: SourceCase, narration: string): WordsToR
   );
 }
 
-const LETTER_OR_DIGIT = /[\p{L}\p{N}]/u;
+const LETTER_OR_DIGIT = /[\p{L}\p{N}_]/u;
 
 // Whole words, whatever their case and spacing, so that "20%" is not found in "120%" and "1.2"
 // not in "1.25" or "11.2".
 export function says(text: string, words: string): boolean {
   const searched = simplified(text);
   const wanted = simplified(words);
+  if (wanted === '') {
+    return false;
+  }
   for (let start = searched.indexOf(wanted); start !== -1; start = searched.indexOf(wanted, start + 1)) {
     const end = start + wanted.length;
     const goesOnBefore = goesOn(wanted.charAt(0), searched.charAt(start - 1), searched.charAt(start - 2), 'before');
     const goesOnAfter = goesOn(wanted.at(-1) ?? '', searched.charAt(end), searched.charAt(end + 1), 'after');
-    if (!goesOnBefore && !goesOnAfter) {
+    const isDenied = searched.slice(0, start).endsWith('non-');
+    if (!goesOnBefore && !goesOnAfter && !isDenied) {
       return true;
     }
   }
@@ -73,7 +77,12 @@ export function says(text: string, words: string): boolean {
 // beside the match and `afterNext` the one beyond that.
 function goesOn(edge: string, next: string, afterNext: string, side: 'before' | 'after'): boolean {
   if (!LETTER_OR_DIGIT.test(edge)) {
-    return false;
+    // "ASP.NET" does not say ".NET", and "10-5%" does not say "-5%".
+    return side === 'before' && /[.-]/.test(edge) && LETTER_OR_DIGIT.test(next);
+  }
+  if (side === 'after' && (`${next}${afterNext}` === "'t" || `${next}${afterNext}` === '++' || next === '#')) {
+    // "can't" is not "can", and "C++" and "C#" are not "C".
+    return true;
   }
   const isNumber = /\d/.test(edge);
   if (isNumber && side === 'before') {
@@ -89,7 +98,8 @@ function goesOn(edge: string, next: string, afterNext: string, side: 'before' | 
   return LETTER_OR_DIGIT.test(next) || isInsideNumber;
 }
 
-// One spelling for what sounds the same: dashes, apostrophes, spaces, and "20 percent" for "20%".
+// One spelling for what sounds the same: dashes, apostrophes, spaces, "20 percent" for
+// "20%" and "3120" for "3,120".
 // Characters that nobody sees or hears are dropped.
 function simplified(text: string): string {
   return text
@@ -98,7 +108,8 @@ function simplified(text: string): string {
     .toLowerCase()
     .replace(/[‘’]/g, "'")
     .replace(/[‐‑‒–−]/g, '-')
-    .replace(/(\d)\s*(?:%|percent\b|per cent\b)/g, '$1%')
+    .replace(/(?<=\d),(?=\d{3}(?!\d))/g, '')
+    .replace(/(\d)[\s-]*(?:%|percent\b|per cent\b)/g, '$1%')
     .replace(/\s+/g, ' ')
     .trim();
 }
