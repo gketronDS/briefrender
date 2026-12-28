@@ -30,9 +30,12 @@ const KEY_SHAPE = /^(?:sk|rk)_(test|live)_\w+$/;
 export function readStripeSettings(env: Record<string, string | undefined>, policy: CommercialPolicy): SettingsResult {
   const read = (name: string): string => env[name]?.trim() ?? '';
   const secretKey = read(KEY);
-  const webhookSecrets = read(WEBHOOK_SECRETS).split(',').map((secret) => secret.trim()).filter((secret) => secret !== '');
-  const prices = Object.entries(PRICE_SETTINGS).map(([planKey, name]) => ({ planKey, name, priceId: read(name) })).filter(({ priceId }) => priceId !== '');
-  if (secretKey === '' && webhookSecrets.length === 0 && prices.length === 0) {
+  const readList = (name: string): string[] => read(name).split(',').map((value) => value.trim()).filter((value) => value !== '');
+  const webhookSecrets = readList(WEBHOOK_SECRETS);
+  const plans = Object.entries(PRICE_SETTINGS)
+    .map(([planKey, name]) => ({ planKey, name, prices: readList(name) }))
+    .filter(({ prices }) => prices.length > 0);
+  if (secretKey === '' && webhookSecrets.length === 0 && plans.length === 0) {
     return { status: 'off' };
   }
   const mode = KEY_SHAPE.exec(secretKey)?.[1];
@@ -46,14 +49,15 @@ export function readStripeSettings(env: Record<string, string | undefined>, poli
   if (webhookSecrets.length === 0 || webhookSecrets.some((secret) => !secret.startsWith('whsec_'))) {
     return problem(`${WEBHOOK_SECRETS} must hold the signing secret of the webhook. It starts with whsec_. Two are separated by a comma.`);
   }
-  const wrongPrice = prices.find(({ priceId }) => !priceId.startsWith('price_'));
+  const wrongPrice = plans.find(({ prices }) => prices.some((price) => !price.startsWith('price_')));
   if (wrongPrice !== undefined) {
-    return problem(`${wrongPrice.name} must be the id of a price. It starts with price_.`);
+    return problem(`${wrongPrice.name} must be the id of a price. It starts with price_. Earlier prices follow after a comma.`);
   }
-  if (new Set(prices.map(({ priceId }) => priceId)).size < prices.length) {
-    return problem('Two plans have the same Stripe price, so a payment could not tell them apart.');
+  const allPrices = plans.flatMap(({ prices }) => prices);
+  if (new Set(allPrices).size < allPrices.length) {
+    return problem('The same Stripe price is named twice, so a payment could not tell which plan it is for.');
   }
-  return { status: 'ready', settings: { secretKey, mode, webhookSecrets, planPrices: Object.fromEntries(prices.map(({ planKey, priceId }) => [planKey, priceId])) } };
+  return { status: 'ready', settings: { secretKey, mode, webhookSecrets, planPrices: Object.fromEntries(plans.map(({ planKey, prices }) => [planKey, prices])) } };
 }
 
 function problem(message: string): SettingsResult {

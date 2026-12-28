@@ -61,6 +61,7 @@ export type WebhookOutcome = { kind: 'processed' } | { kind: 'ignored' } | { kin
 const CHANGES_A_SUBSCRIPTION = /^(customer\.subscription\.|checkout\.session\.|invoice\.(paid|payment_failed|payment_action_required)$)/;
 // Throws a PaymentServiceError when Stripe does not answer: the message is then tried again later.
 // `markProcessed` runs in the same transaction as the change, so that both are kept or neither.
+// When nothing changes it does not run, and the receiver notes the outcome that is returned.
 export async function applyStripeWebhook(services: BillingServices, body: string, markProcessed: (sql: SqlRunner) => Promise<void>): Promise<WebhookOutcome> {
   const event = parseEvent(body);
   if (event === null) {

@@ -13,7 +13,8 @@ export interface StripeOptions {
 }
 
 const ANSWER_LIMIT_MS = 20_000;
-// The library sends a request again when no answer came, always with the same key.
+// The library sends a request again when no answer came, with the same key, so that Stripe
+// carries it out once. Where we give no key it makes one up.
 const TRIES_AGAIN = 2;
 const PAGE_SIZE = 100;
 
@@ -32,7 +33,7 @@ export function openStripePayments({ secretKey, mode, returnUrl, server }: Strip
   return {
     mode,
     createCustomer: (workspaceId) => translatingErrors(async () => {
-      const customer = await stripe.customers.create({ metadata: { workspace_id: workspaceId } }, { idempotencyKey: `customer-${workspaceId}` });
+      const customer = await stripe.customers.create({ metadata: { workspace_id: workspaceId } });
       return customer.id;
     }),
     openPaymentPage: ({ checkoutId, workspaceId, customerId, priceId }) => translatingErrors(async () => {

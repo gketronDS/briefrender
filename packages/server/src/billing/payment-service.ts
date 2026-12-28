@@ -46,7 +46,7 @@ export interface PlanPrice {
 // Every method may throw a PaymentServiceError. None is called inside a database transaction.
 export interface PaymentService {
   mode: PaymentMode;
-  // Asking again for the same workspace gives the same customer, for a day at least.
+  // Makes a new one each time. One that is never used costs nothing.
   createCustomer(workspaceId: string): Promise<string>;
   openPaymentPage(request: PaymentPageRequest): Promise<PaymentPage>;
   readPaymentPage(id: string): Promise<PaymentPage>;

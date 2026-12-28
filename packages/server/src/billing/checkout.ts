@@ -9,7 +9,7 @@ import { isStillRunning } from './entitlement.ts';
 import type { KnownSubscription } from './entitlement.ts';
 import { findPlan } from './commercial-policy.ts';
 import { PaymentServiceError } from './payment-service.ts';
-import type { PaymentPage } from './payment-service.ts';
+import type { PaymentPage, PaymentPageRequest } from './payment-service.ts';
 
 export type AddressResult = { status: 'ready'; url: string } | Refused;
 
@@ -28,13 +28,17 @@ const MOST_ROUNDS = 4;
 const NOT_ALLOWED = refused('not_allowed', 'Only the owner of this workspace, or somebody they chose for it, can manage payments.');
 const WRONG_MODE = refused('wrong_mode', 'This workspace belongs to another payment setting (test or live). Nothing was bought.');
 const NO_ANSWER = refused('payments_unavailable', 'The payment service did not answer. If you have just paid, do not pay again. Otherwise try again in a moment.');
-const BEING_CONFIRMED = refused('payment_being_confirmed', 'Your payment is being confirmed. This can take a few minutes. Do not pay again.');
+const BEING_CONFIRMED = refused('payment_being_confirmed', 'Your payment is not confirmed yet. That usually takes a few minutes, and a day at most. Do not pay again meanwhile.');
 
-// Two presses, two tabs or a lost answer lead to the same page. Choosing another plan first
-// closes the page of the one before, so a workspace can never pay on both.
+// Two presses or two tabs lead to the same page. Choosing another plan first closes the page of
+// the one before, so a workspace can never pay on both. Each round looks at the open checkout:
+//   its page is open, for this plan      give its address
+//   its page is open, for another plan   close it, and go round again
+//   somebody has paid on it              ask Stripe; wait, or refuse a second plan
+//   its time is over                     go round again, which makes a new one
 export async function startCheckout(services: BillingServices, principal: BillingPrincipal, planKey: string): Promise<AddressResult> {
   const plan = findPlan(services.policy, planKey);
-  const priceId = plan === null ? undefined : services.planPrices[plan.key];
+  const priceId = plan === null ? undefined : services.planPrices[plan.key]?.[0];
   if (plan === null || priceId === undefined) {
     return refused('unknown_plan', 'This plan cannot be bought at the moment.');
   }
@@ -44,7 +48,8 @@ export async function startCheckout(services: BillingServices, principal: Billin
       return customer;
     }
     for (let round = 1; round <= MOST_ROUNDS; round += 1) {
-      const noted: NotedCheckout = await services.database.write((sql): Promise<NotedCheckout> => noteCheckout(sql, services, principal, { planKey: plan.key, priceId }));
+      const wanted: NewCheckout = { id: services.ids.newId(), planKey: plan.key, priceId, now: services.clock.now() };
+      const noted: NotedCheckout = await services.database.write((sql): Promise<NotedCheckout> => noteCheckout(sql, services, principal, wanted));
       if (noted.status === 'refused') {
         return noted;
       }
@@ -66,24 +71,33 @@ export async function startCheckout(services: BillingServices, principal: Billin
   });
 }
 
+interface NewCheckout {
+  id: string;
+  planKey: string;
+  priceId: string;
+  now: Date;
+}
+
 type NotedCheckout = { status: 'noted'; checkout: OpenCheckout } | Refused;
 
 // Finds the open checkout of this workspace, or writes a new one down before Stripe is asked.
 async function noteCheckout(
-  sql: SqlRunner, services: BillingServices, principal: BillingPrincipal, wanted: { planKey: string; priceId: string },
+  sql: SqlRunner, services: BillingServices, principal: BillingPrincipal, wanted: NewCheckout,
 ): Promise<NotedCheckout> {
   const { workspaceId, accountId } = principal;
+  const { id, now } = wanted;
   if (!(await services.mayManageBilling(sql, principal))) {
     return NOT_ALLOWED;
   }
-  const now = services.clock.now();
   await lockBillingAccount(sql, workspaceId, now);
-  const alreadyThere = refuseSecondSubscription(await readSubscriptions(sql, workspaceId));
+  const alreadyThere = refuseSecondSubscription(await readSubscriptions(sql, workspaceId, services.payments.mode));
   if (alreadyThere !== null) {
     return alreadyThere;
   }
+  // FOR UPDATE waits for a request that is noting its page at this moment. Without it that page
+  // would be taken for unanswered here, while its address is given to somebody.
   const [open] = await sql.query<{ id: string; stripe_price_id: string; stripe_session_id: string | null; created_at: Date }>(
-    "SELECT id, stripe_price_id, stripe_session_id, created_at FROM checkouts WHERE workspace_id = $1 AND state = 'open'",
+    "SELECT id, stripe_price_id, stripe_session_id, created_at FROM checkouts WHERE workspace_id = $1 AND state = 'open' FOR UPDATE",
     [workspaceId],
   );
   if (open !== undefined) {
@@ -95,7 +109,6 @@ async function noteCheckout(
     }
     await sql.query("UPDATE checkouts SET state = 'closed' WHERE id = $1", [open.id]);
   }
-  const id = services.ids.newId();
   await sql.query(
     `INSERT INTO checkouts (workspace_id, id, plan_key, stripe_price_id, state, started_by, created_at)
      VALUES ($1, $2, $3, $4, 'open', $5, $6)`,
@@ -129,15 +142,17 @@ async function findPage(services: BillingServices, workspaceId: string, customer
   return noted.length === 0 ? null : page;
 }
 
-// A request that Stripe refused made no page. Its key is given up, or every later try would be
-// refused with it.
-async function openPage(services: BillingServices, request: Parameters<BillingServices['payments']['openPaymentPage']>[0]): Promise<PaymentPage> {
+// Stripe answers a key as it did the first time, also when that was an error. So after any failure
+// the key is given up. A page that was made all the same is no danger: nobody knows its address.
+async function openPage(services: BillingServices, request: PaymentPageRequest): Promise<PaymentPage> {
   try {
     return await services.payments.openPaymentPage(request);
   } catch (error) {
-    if (error instanceof PaymentServiceError && error.code === 'refused') {
-      await closeCheckout(services, request.checkoutId);
-    }
+    // Another request with the same key may have had its answer. Then its page stays.
+    await services.database.write((sql) => sql.query(
+      "UPDATE checkouts SET state = 'closed' WHERE id = $1 AND stripe_session_id IS NULL",
+      [request.checkoutId],
+    ));
     throw error;
   }
 }
@@ -149,6 +164,7 @@ async function closePage(services: BillingServices, pageId: string): Promise<boo
     return true;
   } catch (error) {
     if (error instanceof PaymentServiceError && error.code === 'refused') {
+      services.reportProblem(error.message);
       return false;
     }
     throw error;

@@ -12,6 +12,7 @@ import { applyStripeWebhook } from '../src/billing/stripe-webhook.ts';
 import type { SqlRunner } from '../src/db/database.ts';
 import { createTestBilling, createWorkspace } from '../src/testing/billing-services.ts';
 import type { TestBilling } from '../src/testing/billing-services.ts';
+import { PaymentServiceError } from '../src/billing/payment-service.ts';
 import { startPretendStripe } from '../src/testing/pretend-stripe.ts';
 import type { PretendStripe } from '../src/testing/pretend-stripe.ts';
 import { createTestDatabase } from '../src/testing/test-database.ts';
@@ -147,6 +148,16 @@ test('presses at the same moment never leave two pages that could both be paid',
   assert.equal(openPages().length, 1);
 });
 
+test('different plans pressed at the same moment never leave two pages that somebody was given', async () => {
+  for (let run = 1; run <= 25; run += 1) {
+    const person = await createWorkspace(testDatabase.database);
+    const results = await Promise.all(['individual', 'team', 'individual', 'team'].map((plan) => startCheckout(services, person, plan)));
+    const given = new Set(results.filter(({ status }) => status === 'ready').map(pageOf));
+    const payable = openPages().filter((id) => given.has(id));
+    assert.ok(payable.length <= 1, `run ${run}: ${payable.length} pages can be paid`);
+  }
+});
+
 test('another plan closes the page of the first', async () => {
   const first = pageOf(await startCheckout(services, owner, 'individual'));
   const second = pageOf(await startCheckout(services, owner, 'team'));
@@ -214,16 +225,81 @@ test('a customer of the test side is never used on the live side', async () => {
 });
 
 test('a price Stripe does not know is reported, and a corrected one works afterwards', async () => {
-  const mistaken = { ...services, planPrices: { individual: 'wrong' } };
+  const mistaken = { ...services, planPrices: { individual: ['wrong'] } };
   assert.equal(codeOf(await startCheckout(mistaken, owner, 'individual')), 'payments_unavailable');
   assert.deepEqual(billing.problems, ['Stripe refused a request (400, resource_missing).']);
   pageOf(await startCheckout(services, owner, 'individual'));
 });
 
+test('an error of Stripe, which it repeats for the same key, does not block the next try', async () => {
+  for (let step = 1; step <= 2; step += 1) { // First the customer fails, then the page.
+    stripe.failNext(500);
+    assert.equal(codeOf(await startCheckout(services, owner, 'individual')), 'payments_unavailable');
+    stripe.failNext(400);
+    assert.equal(codeOf(await startCheckout(services, owner, 'individual')), 'payments_unavailable');
+    if (step === 1) {
+      const customer = await services.payments.createCustomer(owner.workspaceId);
+      await testDatabase.database.write((sql) => sql.query(
+        "UPDATE billing_accounts SET stripe_customer_id = $2, stripe_mode = 'test' WHERE workspace_id = $1", [owner.workspaceId, customer],
+      ));
+    }
+  }
+  pageOf(await startCheckout(services, owner, 'individual'));
+});
+
+test('a refused request leaves the page that another one just gave out', async () => {
+  await startCheckout(services, owner, 'individual');
+  const [given] = openPages();
+  // This request began before the page was noted, and is refused after.
+  await testDatabase.database.write((sql) => sql.query('UPDATE checkouts SET stripe_session_id = NULL'));
+  const refusing: BillingServices = { ...services, payments: { ...services.payments, async openPaymentPage() {
+    await testDatabase.database.write((sql) => sql.query('UPDATE checkouts SET stripe_session_id = $1', [given]));
+    throw new PaymentServiceError('refused', 'refused');
+  } } };
+  assert.equal(codeOf(await startCheckout(refusing, owner, 'individual')), 'payments_unavailable');
+  assert.equal(pageOf(await startCheckout(services, owner, 'individual')), given);
+});
+
+test('a page made for a checkout that was closed meanwhile is given to nobody', async () => {
+  // Stripe has made the page, and its answer waits while another tab chooses the other plan.
+  await startCheckout(services, owner, 'individual');
+  await testDatabase.database.write((sql) => sql.query("UPDATE checkouts SET state = 'closed'"));
+  let other = '';
+  stripe.beforeNextAnswer(async () => { other = pageOf(await startCheckout(services, owner, 'team')); });
+  const given = pageOf(await startCheckout(services, owner, 'individual'));
+  assert.equal(stripe.pages.get(other)?.status, 'expired');
+  const [open] = await testDatabase.database.readSnapshot((sql) => sql.query<{ stripe_session_id: string }>("SELECT stripe_session_id FROM checkouts WHERE state = 'open'"));
+  assert.equal(open.stripe_session_id, given);
+});
+
+test('whoever pays an earlier price of a plan keeps the plan', async () => {
+  const id = await pay('team');
+  const found = stripe.subscriptions.get(id);
+  assert.ok(found);
+  found.price = 'price_team_earlier';
+  await askStripe(services, owner.workspaceId);
+  assert.equal((await readBilling(services, owner)).plan?.key, 'team');
+});
+
+test('the days of grace count from the first time a payment is late, not from each message', async () => {
+  const id = await pay();
+  const found = stripe.subscriptions.get(id);
+  assert.ok(found);
+  found.status = 'past_due';
+  await applyStripeWebhook(services, message('invoice.payment_failed'), nothingMore);
+  assert.equal((await readBilling(services, owner)).plan?.isPaymentLate, true);
+  billing.setNow(new Date(NOW.getTime() + 6 * 24 * HOUR_MS));
+  await applyStripeWebhook(services, message('invoice.payment_failed'), nothingMore);
+  assert.equal(await stateNow(), 'plan');
+  billing.setNow(new Date(NOW.getTime() + 7 * 24 * HOUR_MS));
+  assert.equal(await stateNow(), 'payment_problem');
+  assert.equal(codeOf(await startCheckout(services, owner, 'team')), 'payment_problem');
+});
+
 test('a paid price that belongs to no plan allows nothing and is reported', async () => {
   await pay();
-  await askStripe({ ...services, planPrices: { team: 'price_team' } }, owner.workspaceId);
-  assert.equal(await stateNow(), 'none');
+  await askStripe({ ...services, planPrices: { team: ['price_team'] } }, owner.workspaceId);
+  assert.equal(await stateNow(), 'plan_not_recognised');
   assert.equal(billing.problems.length, 1);
 });
 

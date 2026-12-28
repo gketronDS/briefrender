@@ -16,7 +16,7 @@ export const TEST_POLICY: CommercialPolicy = {
   ],
   graceDays: 7,
 };
-export const PLAN_PRICES = { individual: 'price_individual', team: 'price_team' };
+export const PLAN_PRICES = { individual: ['price_individual'], team: ['price_team', 'price_team_earlier'] };
 
 export interface TestBilling {
   services: BillingServices;

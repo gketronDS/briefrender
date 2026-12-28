@@ -10,8 +10,9 @@ export interface BillingPrincipal extends Principal {
   accountId: string;
 }
 
-// Which price at Stripe belongs to which plan. A plan without one is not for sale.
-export type PlanPrices = Readonly<Partial<Record<PlanKey, string>>>;
+// Which prices at Stripe belong to which plan. The first is for sale. The others were sold
+// earlier: whoever still pays one of them keeps the plan. A plan without any is not for sale.
+export type PlanPrices = Readonly<Partial<Record<PlanKey, readonly string[]>>>;
 
 export interface BillingServices {
   database: Database;
@@ -32,6 +33,7 @@ export type BillingRefusalCode =
   | 'already_subscribed'
   | 'payment_being_confirmed'
   | 'payment_problem'
+  | 'plan_not_recognised'
   | 'plan_needed'
   | 'plan_limit_reached'
   | 'free_video_in_progress'
@@ -56,7 +58,7 @@ export function refused(code: BillingRefusalCode, message: string): Refused {
 }
 
 export function planKeyOfPrice(planPrices: PlanPrices, priceId: string | null): PlanKey | null {
-  const entry = Object.entries(planPrices).find(([, price]) => price === priceId);
+  const entry = Object.entries(planPrices).find(([, prices]) => prices.some((price) => price === priceId));
   return entry === undefined ? null : (entry[0] as PlanKey);
 }
 

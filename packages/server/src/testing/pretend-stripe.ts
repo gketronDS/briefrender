@@ -13,6 +13,9 @@ export interface PretendSubscription {
   periodStart: Date;
   periodEnd: Date;
   cancelAtPeriodEnd?: boolean;
+  cancelAt?: Date;
+  // A second thing in the same subscription, which none of our pages makes.
+  secondPrice?: string;
 }
 
 interface PretendPage {
@@ -38,6 +41,8 @@ export interface PretendStripe {
   pay(pageId: string, subscription: Omit<PretendSubscription, 'customer' | 'price'>): void;
   // Runs once, after the next request was carried out and before it is answered.
   beforeNextAnswer(work: (response: ServerResponse) => void | Promise<void>): void;
+  // The next request that makes something is not carried out. Stripe remembers that under its key.
+  failNext(status: number): void;
   close(): Promise<void>;
 }
 
@@ -51,6 +56,7 @@ export async function startPretendStripe(): Promise<PretendStripe> {
   // What each key was answered, as Stripe remembers it.
   const answered = new Map<string, { form: string; answer: Answer }>();
   let beforeAnswer: ((response: ServerResponse) => void | Promise<void>) | null = null;
+  let failure: number | null = null;
   let made = 0;
 
   function carryOut(method: string, path: string, form: URLSearchParams): Answer {
@@ -59,6 +65,9 @@ export async function startPretendStripe(): Promise<PretendStripe> {
       return { status: 200, body: { id: `cus_${made}`, object: 'customer' } };
     }
     if (method === 'POST' && path === '/v1/checkout/sessions') {
+      if (form.get('mode') !== 'subscription') {
+        return refusal(400, 'parameter_invalid');
+      }
       const price = form.get('line_items[0][price]') ?? '';
       if (!price.startsWith('price_')) {
         return refusal(400, 'resource_missing');
@@ -114,6 +123,12 @@ export async function startPretendStripe(): Promise<PretendStripe> {
     let result: Answer;
     if (earlier !== undefined) {
       result = earlier.form === form ? earlier.answer : refusal(400, 'idempotency_error');
+    } else if (failure !== null && method === 'POST') {
+      result = refusal(failure, 'api_error');
+      failure = null;
+      if (typeof key === 'string') {
+        answered.set(key, { form, answer: result });
+      }
     } else {
       result = method === 'GET' && pathname === '/v1/subscriptions' ? listSubscriptions(searchParams) : carryOut(method, pathname, new URLSearchParams(form));
       if (typeof key === 'string') {
@@ -147,6 +162,7 @@ export async function startPretendStripe(): Promise<PretendStripe> {
       subscriptions.set(subscription.id, { ...subscription, customer: page.customer, price: page.price });
     },
     beforeNextAnswer(work) { beforeAnswer = work; },
+    failNext(status) { failure = status; },
     close: () => new Promise((resolve) => {
       server.close(() => resolve());
       server.closeAllConnections();
@@ -158,11 +174,11 @@ function describePage({ id, status, subscription }: PretendPage): object {
   return { id, object: 'checkout.session', status, subscription, url: status === 'open' ? `https://checkout.example/${id}` : null };
 }
 
-function describeSubscription({ id, customer, status, price, periodStart, periodEnd, cancelAtPeriodEnd }: PretendSubscription): object {
+function describeSubscription({ id, customer, status, price, periodStart, periodEnd, cancelAtPeriodEnd, cancelAt, secondPrice }: PretendSubscription): object {
   const item = { id: `si_${id}`, price: { id: price }, current_period_start: seconds(periodStart), current_period_end: seconds(periodEnd) };
   return {
-    id, object: 'subscription', customer, status, items: { object: 'list', data: [item] },
-    cancel_at_period_end: cancelAtPeriodEnd ?? false, cancel_at: null, ended_at: status === 'canceled' ? seconds(periodEnd) : null,
+    id, object: 'subscription', customer, status, items: { object: 'list', data: secondPrice === undefined ? [item] : [item, { ...item, price: { id: secondPrice } }] },
+    cancel_at_period_end: cancelAtPeriodEnd ?? false, cancel_at: cancelAt === undefined ? null : seconds(cancelAt), ended_at: status === 'canceled' ? seconds(periodEnd) : null,
   };
 }
 

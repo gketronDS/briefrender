@@ -7,17 +7,17 @@ const POLICY = { ...COMMERCIAL_POLICY, isPlaceholder: true };
 const GOOD = {
   BRIEFRENDER_STRIPE_SECRET_KEY: 'sk_test_notreal',
   BRIEFRENDER_STRIPE_WEBHOOK_SECRETS: 'whsec_notreal1, whsec_notreal2',
-  BRIEFRENDER_STRIPE_PRICE_TEAM: 'price_team',
+  BRIEFRENDER_STRIPE_PRICE_TEAM: 'price_team, price_earlier',
 };
 
 test('without any setting payments are off', () => {
   assert.deepEqual(readStripeSettings({ BRIEFRENDER_STRIPE_SECRET_KEY: ' ' }, POLICY), { status: 'off' });
 });
 
-test('reads a test key, two secrets and the prices that are set', () => {
+test('reads a test key, two secrets, and a price with an earlier one', () => {
   assert.deepEqual(readStripeSettings(GOOD, POLICY), {
     status: 'ready',
-    settings: { secretKey: 'sk_test_notreal', mode: 'test', webhookSecrets: ['whsec_notreal1', 'whsec_notreal2'], planPrices: { team: 'price_team' } },
+    settings: { secretKey: 'sk_test_notreal', mode: 'test', webhookSecrets: ['whsec_notreal1', 'whsec_notreal2'], planPrices: { team: ['price_team', 'price_earlier'] } },
   });
 });
 

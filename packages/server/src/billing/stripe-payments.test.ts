@@ -36,6 +36,24 @@ test('reads every subscription, also ended ones and those on a later page', asyn
   assert.deepEqual(found[2], { id: 'sub_3', status: 'active', priceId: 'price_team', periodStart: START, periodEnd: END, endsAt: END });
 });
 
+test('reads when a subscription ends, and names no price when it holds two', async () => {
+  const common = { customer: 'cus_c', price: 'price_team', periodStart: START, periodEnd: END };
+  const later = new Date('2027-06-01T00:00:00Z');
+  stripe.subscriptions.set('sub_later', { ...common, id: 'sub_later', status: 'active', cancelAt: later, secondPrice: 'price_other' });
+  stripe.subscriptions.set('sub_ended', { ...common, id: 'sub_ended', status: 'canceled' });
+  const [first, second] = await payments.listSubscriptions('cus_c');
+  assert.deepEqual([first.endsAt, first.priceId], [later, null]);
+  assert.deepEqual([second.endsAt, second.priceId], [END, 'price_team']);
+});
+
+test('409 and 429 do not count as refused', async () => {
+  for (const status of [409, 429]) {
+    const request = { checkoutId: `status-${status}`, workspaceId: 'w', customerId: 'cus_a', priceId: 'price_team' };
+    stripe.failNext(status);
+    await assert.rejects(payments.openPaymentPage(request), (error) => error instanceof PaymentServiceError && error.code === 'no_answer');
+  }
+});
+
 test('a closed page cannot be closed again', async () => {
   const page = await payments.openPaymentPage({ checkoutId: 'two', workspaceId: 'w', customerId: 'cus_a', priceId: 'price_team' });
   await payments.closePaymentPage(page.id);
