@@ -259,5 +259,5 @@ test('usage errors exit 2', async () => {
     const bad = await voice(argv);
     assert.deepStrictEqual([bad.exitCode, bad.stderr], [2, `${VOICE_USAGE_LINE}\n`], JSON.stringify(argv));
   }
-  assert.ok(RENDER_USAGE_LINE.endsWith(' [--no-voice]'));
+  assert.ok(RENDER_USAGE_LINE.includes(' [--no-voice]'));
 });

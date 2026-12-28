@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { parseDeck } from '../../../packages/contracts/src/deck.ts';
 import type { Deck } from '../../../packages/contracts/src/deck.ts';
 import { parseVideoPlan } from '../../../packages/contracts/src/video-plan.ts';
+import type { VideoPlan } from '../../../packages/contracts/src/video-plan.ts';
 import { ConnectionLostError } from '../../../packages/server/src/db/database.ts';
 import { findReceipt } from '../../../packages/server/src/db/run-mutation.ts';
 import type { ClaimedJob, JobProgress, JobResult } from '../../../packages/server/src/jobs/job-types.ts';
@@ -25,6 +26,7 @@ import { runDirector, tracingVariablesSet } from '../director/director-graph.ts'
 import type { DirectorStep } from '../director/director-graph.ts';
 import { PlanError } from '../director/plan-errors.ts';
 import { defaultPlanSettings } from '../director/plan-settings.ts';
+import type { PlanSettings } from '../director/plan-settings.ts';
 import { previewPlanRun } from '../director/preview.ts';
 import type { RunPreview } from '../director/preview.ts';
 import { withBudgetGuard } from '../gateway/budget-guard.ts';
@@ -34,8 +36,8 @@ import type { ModelGateway } from '../gateway/model-gateway.ts';
 
 export const PLAN_JOB = 'plan';
 
-const PlanJobInputSchema = z.object({
-  versionNumber: z.number().int().positive(),
+const PlannedVersionSchema = z.object({ versionNumber: z.number().int().positive() });
+const PlanJobInputSchema = PlannedVersionSchema.extend({
   // Of the preview that the person approved. It covers the deck, the prompts and the prices.
   previewDigest: z.string(),
 });
@@ -53,6 +55,19 @@ const PRICE_CHANGED = {
   code: 'price_changed',
   message: 'The deck, the prompts or the prices have changed since the price was shown. Nothing was sent. Look at the new price first.',
 } as const;
+
+export const PLAN_WAS_EDITED = {
+  code: 'plan_was_edited',
+  message: 'This plan holds changes that a person made, and a new plan would replace them. Nothing was sent.',
+} as const;
+
+// Failures that come back however often the job is resumed. Only a new job can help.
+export const NEEDS_NEW_JOB: ReadonlySet<string> = new Set([PLAN_WAS_EDITED.code, PRICE_CHANGED.code, 'stale_version']);
+
+// A page should ask this before it shows a price; the job itself refuses such a plan too.
+export function hasEditedPlan({ planText }: Pick<OpenedProject, 'planText'>): boolean {
+  return planText !== null && parseVideoPlan(JSON.parse(planText)).revision > 0;
+}
 
 // The most it can cost to plan this version. Sends nothing.
 export async function previewPlanJob(deckText: string): Promise<RunPreview> {
@@ -79,6 +94,19 @@ export async function startPlanJob(services: ProjectServices, principal: Princip
 
 // `openGateway` gives the paid model service. It is asked for only when a job needs it.
 export function planJobHandler(services: ProjectServices, openGateway: () => ModelGateway): JobHandler {
+  return planningHandler(services, async (job, tools, deck) => {
+    const { previewDigest } = PlanJobInputSchema.parse(job.input);
+    if ((await previewPlanRun(deck, defaultPlanSettings(deck))).digest !== previewDigest) {
+      throw new JobFailure(PRICE_CHANGED.code, [PRICE_CHANGED.message]);
+    }
+    return writePaidPlan(job, tools, deck, openGateway());
+  });
+}
+
+type PlanWriter = (job: ClaimedJob, tools: JobTools, deck: Deck) => Promise<VideoPlan>;
+
+// What is the same for every kind of plan: which version it is for, and saving it only once.
+export function planningHandler(services: ProjectServices, write: PlanWriter): JobHandler {
   return async (job, tools) => {
     refuseForeignTracing();
     const mutationId = `job:${job.jobId}`;
@@ -88,10 +116,10 @@ export function planJobHandler(services: ProjectServices, openGateway: () => Mod
       return NextVersionRefSchema.parse(earlier.result);
     }
     const project = await openForPlanning(services, job);
-    const planJson = await writePlan(job, tools, project.deckText, openGateway());
+    const plan = await write(job, tools, parseDeck(JSON.parse(project.deckText)));
     // Another worker may have the job by now. The answers are kept, so stopping here costs nothing.
     tools.signal.throwIfAborted();
-    return savePlan(services, job, project, planJson, mutationId);
+    return savePlan(services, job, project, plan, mutationId);
   };
 }
 
@@ -105,7 +133,7 @@ function refuseForeignTracing(): void {
 
 // Everything that could make a paid plan useless is checked before the first request.
 async function openForPlanning(services: ProjectServices, job: ClaimedJob): Promise<OpenedProject> {
-  const { versionNumber, previewDigest } = PlanJobInputSchema.parse(job.input);
+  const { versionNumber } = PlannedVersionSchema.parse(job.input);
   const opened = await openProject(services, job.principal, { projectId: job.projectId ?? '', versionNumber });
   if (opened.status === 'refused') {
     throw new JobFailure(opened.refusal.code, [opened.refusal.message]);
@@ -114,25 +142,29 @@ async function openForPlanning(services: ProjectServices, job: ClaimedJob): Prom
   if (project.headVersion !== versionNumber) {
     throw new JobFailure('stale_version', ['The project was changed after this was started, so no plan was written for the older version.']);
   }
-  if (project.planText !== null && parseVideoPlan(JSON.parse(project.planText)).revision > 0) {
-    throw new JobFailure('plan_was_edited', ['This plan holds changes that a person made, and a new plan would replace them. Nothing was sent.']);
-  }
-  const preview = await previewPlanJob(project.deckText);
-  if (preview.digest !== previewDigest) {
-    throw new JobFailure(PRICE_CHANGED.code, [PRICE_CHANGED.message]);
+  if (hasEditedPlan(project)) {
+    throw new JobFailure(PLAN_WAS_EDITED.code, [PLAN_WAS_EDITED.message]);
   }
   return project;
 }
 
-async function writePlan(job: ClaimedJob, { signal, calls, report }: JobTools, deckText: string, paid: ModelGateway): Promise<unknown> {
-  const deck: Deck = parseDeck(JSON.parse(deckText));
+async function writePaidPlan(job: ClaimedJob, tools: JobTools, deck: Deck, paid: ModelGateway): Promise<VideoPlan> {
   // The record counts what every attempt has spent. The guard inside it stops a run whose
   // replies cost more than was thought possible, and refuses a request that is too large.
-  const gateway = withDurableCalls(withBudgetGuard(paid, job.budget), calls, signal);
+  const gateway = withDurableCalls(withBudgetGuard(paid, job.budget), tools.calls, tools.signal);
+  try {
+    return await directWithProgress(deck, gateway, defaultPlanSettings(deck), tools);
+  } finally {
+    await gateway.allSettled();
+  }
+}
+
+// Runs the planner, shows its steps, and turns its refusals into sentences for the person.
+export async function directWithProgress(deck: Deck, gateway: ModelGateway, settings: PlanSettings, { report }: JobTools): Promise<VideoPlan> {
   const done: DirectorStep[] = [];
   report(progressAfter(done));
   try {
-    return await runDirector(deck, gateway, defaultPlanSettings(deck), (step) => {
+    return await runDirector(deck, gateway, settings, (step) => {
       done.push(step);
       report(progressAfter(done));
     });
@@ -142,8 +174,6 @@ async function writePlan(job: ClaimedJob, { signal, calls, report }: JobTools, d
       throw error;
     }
     throw new JobFailure(error.code, [error.message]);
-  } finally {
-    await gateway.allSettled();
   }
 }
 
@@ -168,11 +198,11 @@ function progressAfter(done: readonly DirectorStep[]): JobProgress {
   return { steps, detail: null };
 }
 
-async function savePlan(services: ProjectServices, job: ClaimedJob, project: OpenedProject, planJson: unknown, mutationId: string): Promise<NextVersionRef> {
+async function savePlan(services: ProjectServices, job: ClaimedJob, project: OpenedProject, plan: VideoPlan, mutationId: string): Promise<NextVersionRef> {
   const { projectId, versionId: expectedVersionId } = project.version;
   const deck = parseDeck(JSON.parse(project.deckText));
   const saved = { deckText: project.deckText, deckSha256: sha256Hex(project.deckText), deckId: deck.id, sourceSha256: pptxSourceSha256(deck.source) };
-  const next = prepareNextPlan(saved, planJson);
+  const next = prepareNextPlan(saved, plan);
   if (next.status === 'refused') {
     throw new JobFailure(next.refusal.code, [next.refusal.message]);
   }
@@ -181,6 +211,10 @@ async function savePlan(services: ProjectServices, job: ClaimedJob, project: Ope
     case 'committed':
       return outcome.value;
     case 'refused':
+      if (outcome.refusal.code === 'nothing_changed') {
+        // The project has this very plan already, which is what was asked for.
+        return { ...project.version, planRevision: next.prepared.planRevision };
+      }
       throw new JobFailure(outcome.refusal.code, [outcome.refusal.message]);
     case 'unavailable':
     case 'unknown':

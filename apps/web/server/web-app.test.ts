@@ -9,10 +9,14 @@ import type { TestContext } from 'node:test';
 import ts from 'typescript';
 import type { VoiceEnvironment } from '../../cli/src/voice-elevenlabs.ts';
 import { runCli } from '../../cli/src/cli.ts';
-import { FAKE_KEY, fakeElevenLabs, neverAnswers } from '../../media-executor/src/testing/fake-elevenlabs.ts';
+import { rememberDraft } from '../../cli/src/draft-record.ts';
+import type { OutcomeTracking } from '../../cli/src/outcome-recording.ts';
+import { parseVideoPlan } from '../../../packages/contracts/src/video-plan.ts';
+import { FAKE_KEY, fakeElevenLabs, neverAnswers, speechReply, toneMp3 } from '../../media-executor/src/testing/fake-elevenlabs.ts';
 import { runTestFfmpeg } from '../../media-executor/src/testing/audio.ts';
 import { writeCameraRecording } from '../../media-executor/src/testing/camera-recording.ts';
 import { writeMarkerJob } from '../../media-executor/src/testing/marker-job.ts';
+import { MemoryTraceExporter } from '../../orchestrator/gateway/testing/memory-trace-exporter.ts';
 import { loadPageFiles } from '../../script-editor/page-files.ts';
 import type { ScriptServer } from '../../script-editor/server.ts';
 import { connectEditor, NO_NETWORK, saveBody } from '../../script-editor/testing/editor-client.ts';
@@ -37,6 +41,8 @@ interface TestApp {
   // Where recordings lie until they are takes.
   uploadsFolder: string;
   server: ScriptServer;
+  // What the server wrote to the terminal so far.
+  terminal(): string;
   list(): Promise<ProjectListReply>;
   // What stands before every address of this video.
   prefixOf(title: string): Promise<string>;
@@ -45,7 +51,7 @@ interface TestApp {
 }
 
 let appCount = 0;
-async function openApp(t: TestContext, names: string[], voice: Partial<VoiceEnvironment> = {}): Promise<TestApp> {
+async function openApp(t: TestContext, names: string[], voice: Partial<VoiceEnvironment> = {}, tracking?: OutcomeTracking): Promise<TestApp> {
   appCount += 1;
   const root = join(scratch, `videos-${appCount}`);
   const uploadsFolder = join(scratch, `uploads-${appCount}`);
@@ -54,12 +60,15 @@ async function openApp(t: TestContext, names: string[], voice: Partial<VoiceEnvi
   for (const name of names) {
     await cp(markerJob, join(root, name), { recursive: true });
   }
+  let printed = '';
+  const stream = { write: (text: string) => (printed += text) };
   const started = await startWebApp({
     store: await createFolderProjects(root),
     runCommand: runCli,
     port: 0,
     links: { fetch: NO_NETWORK }, story: { env: {}, fetch: NO_NETWORK }, voice: { elevenLabsApiKey: undefined, fetch: NO_NETWORK, ...voice },
-    terminal: quiet,
+    tracking,
+    terminal: { stdout: stream, stderr: stream },
     hasSay: false,
     uploadsFolder,
   });
@@ -73,7 +82,7 @@ async function openApp(t: TestContext, names: string[], voice: Partial<VoiceEnvi
     const project = reply.ok ? reply.projects.find((one) => one.title === title) : undefined;
     return `/projects/${project?.id ?? assert.fail(`${title} is not listed`)}`;
   }
-  return { root, uploadsFolder, server, list, prefixOf, open: async (title) => connectEditor(server, await prefixOf(title), () => ''), get };
+  return { root, uploadsFolder, server, terminal: () => printed, list, prefixOf, open: async (title) => connectEditor(server, await prefixOf(title), () => ''), get };
 }
 
 // ── The list ─────────────────────────────────────────────────────────────────
@@ -100,7 +109,7 @@ test('every script of the pages finds what it imports, and the pages run nothing
     const imported = ts.preProcessFile(source).importedFiles.map(({ fileName }) => new URL(fileName, `http://app${address}`).pathname);
     pending.push(...imported.filter((path) => !pending.includes(path)));
   }
-  assert.equal(pending.length, 19);
+  assert.equal(pending.length, 20);
   const html = `${String(files.get('/')?.content)}${String((await loadNewVideoPage('token')).content)}${String((await loadStoryPage())('token', '/projects/1f').content)}`;
   assert.ok(!html.includes('{{'));
   assert.doesNotMatch(html, /<script(?![^>]*\ssrc="\/)|<style|\sstyle=|\son\w+=|(src|href)="(?!\/)/);
@@ -378,15 +387,19 @@ test('the store is asked for the one local person each time', async (t) => {
   assert.deepEqual(asked, [['list', principal], ['open', principal, 'a b']]);
 });
 
+async function startPaidRun(editor: EditorClient): Promise<void> {
+  const choice = { base_fingerprint: (await editor.view()).fingerprint, voice: 'voice123', model: 'eleven_multilingual_v2' };
+  const { digest } = JSON.parse((await editor.change('/api/voice/preview', choice)).text);
+  assert.equal((await editor.change('/api/voice/send', { ...choice, digest })).status, 200);
+}
+
 // ── Ending ───────────────────────────────────────────────────────────────────
 
 test('Ctrl-C stops a paid run in one of several videos and keeps its exit code and record', async (t) => {
   const service = fakeElevenLabs(neverAnswers);
   const app = await openApp(t, ['one', 'two'], { elevenLabsApiKey: FAKE_KEY, fetch: service.fetch, lastReplyWaitMs: 50 });
   const [idle, editor] = [await app.open('one'), await app.open('two')];
-  const choice = { base_fingerprint: (await editor.view()).fingerprint, voice: 'voice123', model: 'eleven_multilingual_v2' };
-  const { digest } = JSON.parse((await editor.change('/api/voice/preview', choice)).text);
-  assert.equal((await editor.change('/api/voice/send', { ...choice, digest })).status, 200);
+  await startPaidRun(editor);
   // The work of one video does not stop the other.
   assert.equal((await editor.change('/api/save', saveBody(await editor.view(), { scn_01: 'No.' }))).status, 409);
   assert.equal((await idle.change('/api/save', saveBody(await idle.view(), { scn_01: 'Yes.' }))).status, 200);
@@ -398,6 +411,63 @@ test('Ctrl-C stops a paid run in one of several videos and keeps its exit code a
   const cost = JSON.parse(await readFile(join(app.root, 'two', 'voice-cost.json'), 'utf8'));
   assert.deepEqual([cost.outcome, cost.requests[0].outcome], ['interrupted', 'uncertain']);
   await assert.rejects(idle.send('GET', '/'), /ECONNREFUSED/);
+});
+
+test('paid runs that end at the same moment are each recorded once, in the trace of their own plan run, before the app ends', async (t) => {
+  const titles = ['one', 'two', 'three', 'four'];
+  const mp3 = await toneMp3(2);
+  // Every reply waits until all the runs wait for their last one, so that they end together.
+  const answerLast: (() => void)[] = [];
+  const service = fakeElevenLabs(async (request) => {
+    if (request.text.startsWith('Last')) {
+      await new Promise<void>((resolve) => answerLast.push(resolve));
+    }
+    return new Response(JSON.stringify(speechReply(request.text, mp3, 2)));
+  });
+  const traceExporter = new MemoryTraceExporter();
+  const env = { HOME: scratch, LANGFUSE_PUBLIC_KEY: 'public-not-real', LANGFUSE_SECRET_KEY: 'secret-not-real' };
+  const app = await openApp(t, titles, { elevenLabsApiKey: FAKE_KEY, fetch: service.fetch }, { env, traceExporter });
+
+  // As after a recorded plan run: then nothing is written between the start of two recordings, which
+  // is when they get in each other's way most easily.
+  const traceIds = titles.map((_, index) => `${index + 1}`.repeat(32));
+  const plan = parseVideoPlan(JSON.parse(await readFile(join(markerJob, 'plan.json'), 'utf8')));
+  for (const [index, title] of titles.entries()) {
+    const planTrace = { environment: 'paid' as const, sessionId: '6f1c1f5e-0f0e-4f53-9d0c-0b7a1f6d2c11', traceId: traceIds[index] ?? '', rootSpanId: 'b7ad6b7169203331', prompts: [] };
+    await rememberDraft(join(app.root, title), plan, planTrace);
+  }
+  // Another number of characters in each video tells the runs apart.
+  const lastWords = titles.map((_, index) => `Last${'!'.repeat(index)}`);
+  for (const [index, title] of titles.entries()) {
+    const editor = await app.open(title);
+    assert.equal((await editor.change('/api/save', saveBody(await editor.view(), { scn_01: 'First.', scn_02: lastWords[index] ?? '' }))).status, 200);
+    await startPaidRun(editor);
+  }
+  while (answerLast.length < titles.length) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  answerLast.forEach((answer) => answer());
+  // Waits for the runs themselves, but not for their traces: close() has to do that.
+  for (const title of titles) {
+    const editor = await app.open(title);
+    const path = `${await app.prefixOf(title)}/api/voice/run`;
+    while (JSON.parse((await editor.send('GET', path)).text).state !== 'finished') {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+  }
+  assert.equal(await app.server.close('SIGINT'), 0);
+
+  const spans = traceExporter.getFinishedSpans();
+  const runs = spans.filter((span) => span.name === 'briefrender.voice');
+  assert.deepEqual(runs.map((run) => run.spanContext().traceId).sort(), traceIds, app.terminal());
+  for (const run of runs) {
+    const { traceId, spanId } = run.spanContext();
+    const requests = spans.filter((span) => span.parentSpanContext?.spanId === spanId && span.spanContext().traceId === traceId);
+    const characters = requests.map((request) => JSON.parse(String(request.attributes['langfuse.observation.usage_details'])).characters);
+    assert.deepEqual(characters, ['First.'.length, lastWords[traceIds.indexOf(traceId)]?.length]);
+  }
+  assert.equal(spans.length, titles.length * 3);
+  assert.doesNotMatch(app.terminal(), /could not be|not recorded/);
 });
 
 test('ending the app cuts off a recording that is still being sent, and leaves nothing of it', { timeout: 20_000 }, async (t) => {

@@ -15,6 +15,12 @@ import { Retry } from './retry.ts';
 import { checkOutCopy, findReasonToWait, lookAtCopy, readCopyBranch, readSubject } from './tried-copy.ts';
 import type { TriedCopy } from './tried-copy.ts';
 
+// A version whose packages are installed.
+export interface InstalledVersion {
+  folder: string;
+  commit: string;
+}
+
 export interface TryLoopOptions {
   copy: TriedCopy;
   // Where the branches are fetched from.
@@ -30,6 +36,11 @@ export interface TryLoopOptions {
   onOutput: (chunk: Buffer) => void;
   // Called when the state of the page changes, for other commands to read.
   onPage: (page: LoopStatus['page']) => void;
+  // Given to the page besides what environment.ts lets through.
+  pageVariables: Record<string, string>;
+  // Called before a version's page starts, and again in every round while it runs. It must return
+  // soon, because nothing else happens meanwhile, and it must not throw.
+  prepareVersion: (version: InstalledVersion) => Promise<void>;
   // How the user starts the loop again, as in "<restart> try this version again".
   restart: string;
   stop: AbortSignal;
@@ -71,6 +82,7 @@ class TryLoop {
   // The version whose newer commands were last looked for.
   private lastComparedCommit = '';
   private isWaitingForVideo = false;
+  private installed: InstalledVersion | null = null;
 
   constructor(options: TryLoopOptions) {
     this.options = options;
@@ -143,6 +155,9 @@ class TryLoop {
     }
     if (this.isWaitingForVideo && !this.options.stop.aborted) {
       await this.runWhatIsThere();
+    }
+    if (this.installed !== null && this.page?.isRunning() && !this.options.stop.aborted) {
+      await this.options.prepareVersion(this.installed);
     }
   }
 
@@ -387,12 +402,17 @@ class TryLoop {
       say(chosen.shows);
     }
 
+    this.installed = { folder: copy.path, commit: found.commit };
+    await this.options.prepareVersion(this.installed);
+    if (stop.aborted) {
+      return;
+    }
     const isUpdate = this.page !== null;
     const onUnexpectedEnd = () => {
       say(`The page has ended by itself. The output above is what to send to Claude. ${waiting}`);
       this.notePage();
     };
-    const started = await startPage({ folder: copy.path, command: chosen.args, port, stop, say, onOutput, onUnexpectedEnd });
+    const started = await startPage({ folder: copy.path, command: chosen.args, variables: this.options.pageVariables, port, stop, say, onOutput, onUnexpectedEnd });
     if (stop.aborted) {
       // Remembered so that `endPage` ends it.
       this.page = started.ok ? started.page : null;

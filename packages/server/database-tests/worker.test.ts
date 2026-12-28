@@ -194,7 +194,7 @@ test('shutting down puts the job back and ends the loop', async () => {
 test('the loop goes on after the database was away or refused a statement', async () => {
   const { id } = await startSampleJob(database);
   const stop = new AbortController();
-  const errors = [new ConnectionLostError('down', false), new StatementRefusedError('55P03', null, null)];
+  const errors = [new ConnectionLostError('down', false), new ConnectionLostError('down', false), new StatementRefusedError('55P03', null, null)];
   const failing: Database = {
     ...database,
     write: (work) => {
@@ -207,5 +207,7 @@ test('the loop goes on after the database was away or refused a statement', asyn
     return 'done';
   }, { database: failing, stop: stop.signal }));
   assert.equal((await read(id)).result, 'done');
+  // One line for each new trouble, and not for each try.
   assert.equal(logged.filter((line) => line.includes('Trying again')).length, 2);
+  assert.match(logged.slice(2).join('\n'), /^The database answers again\.\nJob .*: started\.\n/);
 });

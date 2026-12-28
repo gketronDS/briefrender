@@ -21,6 +21,7 @@ test('boxes of a drawing that touch still touch, and none is empty', () => {
       { x: 0, y: 0, w: 100.4 / 1920, h: 0, color: '#112233' },
       { x: 100.4 / 1920, y: 0, w: 0.4 / 1920, h: 0.5, color: '#445566' },
     ],
+    pictures: [{ picture: { path: 'page.png', sha256: '1'.repeat(64), width_px: 3, height_px: 1 }, rect: { x: 0.1, y: 0.2, w: 0.3, h: 0.1004 } }],
     texts: [{ text: 'Hi', font_file: 'A.ttf', font_size: 0.05, color: '#000000', align: 'center', x: 0.5, baseline_y: 0.1004 }],
     logo: { picture: { path: 'logo.png', sha256: '0'.repeat(64), width_px: 2, height_px: 1 }, rect: { x: 0.9, y: 0.9, w: 0.1, h: 0.05 } },
   };
@@ -31,6 +32,7 @@ test('boxes of a drawing that touch still touch, and none is empty', () => {
       { x: 100, y: 0, width: 1, height: 540, color: '#445566' },
     ],
     texts: [{ text: 'Hi', fontFile: 'A.ttf', fontSizePx: 54, color: '#000000', align: 'center', x: 960, baselineY: 108 }],
+    pictures: [{ x: 192, y: 216, width: 576, height: 108 }],
     logo: { x: 1728, y: 972, width: 192, height: 54 },
   });
 });

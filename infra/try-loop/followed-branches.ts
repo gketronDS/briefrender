@@ -5,6 +5,9 @@ import { runGit, gitProblem } from './git.ts';
 
 const LOOK_LIMIT_MS = 30_000;
 const FETCHED_BRANCHES = 'refs/try/branches/';
+// Where this repository keeps main: as the loop fetched it, which it does only while it follows
+// main, and as the user's own last `git fetch` or `git pull` left it.
+export const MAIN_REFS = [`${FETCHED_BRANCHES}${MAIN_BRANCH}`, 'refs/remotes/origin/main'];
 
 // True when Git accepts the name exactly as it was typed.
 export async function isBranchName(folder: string, name: string): Promise<boolean> {

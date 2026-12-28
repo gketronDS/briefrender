@@ -157,6 +157,20 @@ for (const [name, brandPath] of [['default', undefined], ['night-shift', nightBr
   });
 }
 
+test('a picture beside code is drawn in its box, with the code as sharp text next to it', async () => {
+  const { folder, manifest } = await renderedJob(join(SAMPLES, 'code-beside-picture.brief.json'), nightBrand);
+  const scene = manifest.scenes[1]!;
+  const drawing = drawingOf(scene);
+  const frame = await decodeVideoFrame(join(folder, 'video.mp4'), SIZE, scene.first_frame + 1);
+  const picture = pixelArea(drawing.pictures![0]!.rect);
+  // The green bar (#0b3d2e) at the top of the sample picture.
+  const [red = 0, green = 0, blue = 0] = pixelAt(frame, picture.x + picture.width - 20, picture.y + 8);
+  assert.ok(Math.abs(red - 0x0b) < 12 && Math.abs(green - 0x3d) < 12 && Math.abs(blue - 0x2e) < 12, String([red, green, blue]));
+  assert.ok(drawing.texts.some(({ text }) => text === 'const key = `order-${order.id}`;'));
+  const captionArea = { x: 0, y: SIZE.height * 0.8 + 4, width: SIZE.width, height: SIZE.height * 0.2 - 4 };
+  assert.equal(inkBounds(frame, drawing.background_color, captionArea), null);
+});
+
 test('the bars of a chart have the heights of its values, in the accent colour', async () => {
   const { folder, manifest } = await renderedJob(WEEK);
   const scene = manifest.scenes[2]!;

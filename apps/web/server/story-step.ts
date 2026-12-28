@@ -12,14 +12,14 @@ import type { Quote, StoryCost, StoryPoint, StoryRefusal, StoryState } from '../
 import { readTrackingChoice } from '../../cli/src/tracking-choice.ts';
 import { resolveJobFile } from '../../media-executor/src/job-files.ts';
 import { VOICE_FILE } from '../../media-executor/src/voice/voice-file.ts';
-import { flushTracing, NOT_RECORDED_LINE, readTracingSettings } from '../../orchestrator/gateway/langfuse-setup.ts';
+import { isRecorded, NOT_RECORDED_LINE, readTracingSettings } from '../../orchestrator/gateway/langfuse-setup.ts';
 import { sentenceWithoutFolder } from './problem-sentence.ts';
 import type { ProjectState } from './project-store.ts';
 import type { PointView, ProposeBody, QuoteView, RunCost, StoryFiles, StoryPrice, StoryQuestion, StoryRefusalReply, StoryRunView, StoryView } from './story-types.ts';
 
 export type StoryTools = Pick<StoryEnvironment, 'env' | 'fetch'>;
 
-const NO_KEY = 'No Anthropic key is set, so a story cannot be written by a model here. The key is set where the app is started, as the environment variable ANTHROPIC_API_KEY.';
+const NO_KEY = 'No Anthropic key is set, so a model cannot write anything here. The key is set where the app is started, as the environment variable ANTHROPIC_API_KEY.';
 // Codes of the story step that the page answers with more than the sentence.
 const CODES_FOR_PAGE = ['busy', 'stale_revision', 'would_replace_changes', 'would_replace_brief', 'approval_does_not_fit'] as const;
 
@@ -74,7 +74,7 @@ function nameOf({ kind, title, origin }: SourceMaterial): string {
   return isWebPage ? title : (origin.filename ?? title);
 }
 
-export async function readStoryFiles(folder: string, state: ProjectState): Promise<StoryFiles> {
+export async function readStoryFiles(folder: string, state: ProjectState): Promise<Omit<StoryFiles, 'words'>> {
   const [reading, source, deckRead] = [await readStory(folder), await readFolderSource(folder), await readDeckFile(folder)];
   const hasStory = reading.status === 'proposed' || reading.status === 'approved';
   const deck = deckRead.ok ? deckRead.value : null;
@@ -124,14 +124,19 @@ export async function noPaidReason(tools: StoryTools): Promise<string | null> {
   return paidRunRefusal(tools.env) ?? (tracking.kind === 'refused' ? tracking.refusal.message : null);
 }
 
-// The person's own server may record a paid run. That is told with the price, before they approve.
-async function trackingLine(tools: StoryTools): Promise<string | null> {
+// The person's own server or trace storage may record a paid run. That is told with the price, before they approve.
+export async function trackingLine(tools: StoryTools): Promise<string | null> {
   const decision = await readTracking(tools);
-  if (decision.kind !== 'on') {
+  if (!isRecorded(decision)) {
     return null;
   }
-  const what = decision.settings.includeContent ? 'the same text and the answers' : 'the cost and the times of the run, but not the text';
-  return `Tracking is turned on: your Langfuse server at ${decision.settings.baseUrl} also gets ${what}.`;
+  const includesText = decision.kind === 'on' ? decision.settings.includeContent : decision.includeContent;
+  const what = includesText ? 'the same text and the answers' : 'the cost and the times of the run, but not the text';
+  if (decision.kind === 'on') {
+    return `Tracking is turned on: your Langfuse server at ${decision.settings.baseUrl} also gets ${what}.`;
+  }
+  const savedWhat = includesText ? what : `${what},`;
+  return printableSentence(`Tracking is turned on: ${savedWhat} are also saved at ${decision.store.address}.`);
 }
 
 export async function priceStory(folder: string, question: StoryQuestion, tools: StoryTools): Promise<Omit<StoryPrice, 'turn'> | StoryRefusalReply> {
@@ -184,18 +189,22 @@ export async function runProposal(folder: string, title: string, body: ProposeBo
   // Without any setting nothing is traced, so the free run sends nothing at all.
   const environment = isPaid ? { ...tools, signal } : { env: {}, fetch: refuseNetwork, signal };
   const result = await proposeStory(folder, questionOf(body), mode, environment, { replace: body.replace, freeTitle: title });
-  // Only after a paid run: this ends the one traced run of the whole app, and another project may
-  // have one that is still going on.
-  const traceProblem = isPaid ? await flushTracing() : null;
   const cost = result.cost === null || !isPaid ? null : costView(result.cost);
   if (result.status === 'refused') {
     const ending = result.code === 'stopped' ? 'stopped' : 'failed';
-    return { state: 'ended', isPaid, result: ending, messages: [sentenceWithoutFolder(result.message, folder)], cost };
+    return { state: 'ended', what: 'story', isPaid, result: ending, messages: [sentenceWithoutFolder(result.message, folder)], cost };
   }
-  const notes = isPaid ? [...result.notes, ...(traceProblem === null ? [] : [traceProblem])] : [];
-  // The page said beside the price whether the run is tracked.
-  const messages = notes.filter((note) => note !== NOT_RECORDED_LINE && !note.startsWith('Tracing this run to ')).map((note) => sentenceWithoutFolder(note, folder));
-  return { state: 'ended', isPaid, result: 'proposed', messages, cost };
+  const notes = isPaid ? result.notes : [];
+  // The page said beside the price whether the run is tracked, and where.
+  const messages = notes.filter((note) => !saysWhetherTracked(note)).map((note) => sentenceWithoutFolder(note, folder));
+  return { state: 'ended', what: 'story', isPaid, result: 'written', messages, cost };
+}
+
+// How the line begins that says where a trace goes (startLine in langfuse-run.ts).
+const START_OF_TRACKING_LINES = ['Tracing this run to ', 'Saving the trace of this run to '];
+
+function saysWhetherTracked(note: string): boolean {
+  return note === NOT_RECORDED_LINE || START_OF_TRACKING_LINES.some((start) => note.startsWith(start));
 }
 
 const refuseNetwork = (async () => {

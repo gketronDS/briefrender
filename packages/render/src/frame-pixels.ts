@@ -69,7 +69,7 @@ export function presenterPixels(view: PresenterView, size: PixelSize): Presenter
 
 export interface DrawingPixels {
   backgroundColor: string;
-  // Drawn first, then the texts, then the logo.
+  // Drawn first, then the texts, then the pictures, then the logo.
   boxes: (PixelBox & { color: string })[];
   texts: {
     text: string;
@@ -82,6 +82,7 @@ export interface DrawingPixels {
     baselineY: number;
     color: string;
   }[];
+  pictures: PixelBox[];
   logo: PixelBox | null;
 }
 
@@ -98,6 +99,7 @@ export function drawingPixels(drawing: SlideDrawing, size: PixelSize): DrawingPi
       baselineY: Math.round(text.baseline_y * size.height),
       color: text.color,
     })),
+    pictures: (drawing.pictures ?? []).map((placed) => touchingBox(placed.rect, size)),
     logo: drawing.logo === null ? null : touchingBox(drawing.logo.rect, size),
   };
 }

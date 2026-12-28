@@ -44,8 +44,8 @@ export interface VersionInput {
 
 export type PrepareResult = { status: 'ready'; prepared: PreparedVersion } | { status: 'refused'; refusal: ProjectRefusal };
 
-// Thrown inside this file to stop at the first problem; prepareVersion turns it into a result.
-class Refused extends Error {
+// Thrown to stop at the first problem; refusingWith turns it into a result.
+export class Refused extends Error {
   readonly refusal: ProjectRefusal;
 
   constructor(code: ProjectRefusalCode, message: string) {
@@ -75,7 +75,7 @@ export function prepareEditRequest(edits: unknown, reassemble: boolean): { statu
   return result.status === 'refused' ? result : { status: 'ready', text: result.prepared };
 }
 
-function refusingWith<T>(work: () => T): { status: 'ready'; prepared: T } | { status: 'refused'; refusal: ProjectRefusal } {
+export function refusingWith<T>(work: () => T): { status: 'ready'; prepared: T } | { status: 'refused'; refusal: ProjectRefusal } {
   try {
     return { status: 'ready', prepared: work() };
   } catch (error) {
@@ -104,7 +104,7 @@ function preparePlan(planJson: unknown, deckId: string): PreparedPlan {
   return { planText, planSha256: sha256Hex(planText), planRevision: plan.revision };
 }
 
-function readDocument<T>(fileName: string, json: unknown, parse: (raw: unknown) => T): T {
+export function readDocument<T>(fileName: string, json: unknown, parse: (raw: unknown) => T): T {
   // First, because parsing and writing JSON both go one call deeper for each level.
   if (isNestedTooDeeply(json)) {
     throw new Refused('invalid_document', `${fileName} is nested more than ${MAX_NESTING} levels deep, so it cannot be saved.`);

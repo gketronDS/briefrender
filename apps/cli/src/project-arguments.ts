@@ -21,7 +21,7 @@ export type ProjectArguments =
 
 const VERSION_NUMBER = /^[1-9]\d{0,9}$/;
 
-interface Words {
+export interface Words {
   // What stands alone, such as the folder.
   alone: string[];
   options: Record<string, string | undefined>;
@@ -72,7 +72,8 @@ function readOpen(words: Words | null): ProjectArguments | null {
   return { command: 'open', projectId: words.alone[0], folder: out, versionNumber: version === undefined ? undefined : Number(version), withOriginal };
 }
 
-function readWords(argv: string[], aloneCount: number, optionNames: string[], flagNames: string[] = []): Words | null {
+// Also for the `job` commands. Null for bad usage.
+export function readWords(argv: string[], aloneCount: number, optionNames: string[], flagNames: string[] = []): Words | null {
   try {
     const withValue = optionNames.map((name) => [name, { type: 'string' }] as const);
     const withoutValue = flagNames.map((name) => [name, { type: 'boolean' }] as const);

@@ -10,14 +10,14 @@ npm run cli -- render <folder>
 
 The preview is free and prints how to start the run that costs money; `plan <folder> --stand-in` makes a free plan with stand-in words, to see the whole way. [The README](../README.md) describes `plan` and `render`.
 
-`brief` needs no network, no key and no other program. It creates the folder if it is missing and writes `deck.json` into it, and the brand's logo as `assets/<sha256>.png`. Use one folder per video.
+`brief` needs no network, no key and no other program. It creates the folder if it is missing and writes `deck.json` into it, and the brand's logo and the pictures its slides name as `assets/<sha256>.png`. Use one folder per video.
 
 The exit code is 0 when the files were written, 1 when the brief, the brand or the output cannot be used, and 2 for bad usage. A refused brief writes nothing, and each problem is printed as one sentence with a code.
 
 What `brief` replaces:
 
-- It never replaces a file it reads: the brief, the brand file or the logo. The files are compared, not their names, so a link to the brief's folder is noticed too.
-- A `deck.json` already in the folder is replaced. If its content is different, for example because you edited it, the old one is first kept as `deck.previous.json`, and one line says so. **There is one backup**: the next different `deck.json` takes its place, so copy edits you want to keep. The one exception: when a `plan.json` is there too and that `deck.json` is not from this same brief, nothing is written, because the plan belongs to the other deck. Changing only the brand keeps the plan usable.
+- It never replaces a file it reads: the brief, the brand file, the logo or a picture. The files are compared, not their names, so a link to the brief's folder is noticed too.
+- A `deck.json` already in the folder is replaced. If its content is different, for example because you edited it, the old one is first kept as `deck.previous.json`, and one line says so. **There is one backup**: the next different `deck.json` takes its place, so copy edits you want to keep. The one exception: when a `plan.json` is there too and the two are not from this same brief with these same pictures of an app, nothing is written. [`update`](updating-a-fact.md) takes a change into such a folder. Changing only the brand keeps the plan usable.
 
 ## The brief
 
@@ -45,9 +45,10 @@ The command records sources; it does not check that they are true. Facts may use
 | `points` | optional `kicker`, 1 to 3 `points`, each with `text` (up to 90 characters) and `fact_ids` |
 | `chart` | optional `kicker`, `chart`: 2 to 6 `categories` (up to 30 characters) and as many `values` (zero or more), optional `unit`, `fact_ids` |
 | `code` | optional `kicker`, `code`: `text` (up to 12 lines of 80 columns, no tabs), optional `language`, `fact_ids` |
+| `code_beside_picture` | optional `kicker`, `picture`: `path` (a PNG beside the brief), `shows` (up to 80 characters), `fact_ids`; and `code`: `text` (up to 14 lines of 56 columns), `fact_ids`. See [Code beside the app](code-beside-the-app.md) |
 | `closing` | optional `points` |
 
-Every point, chart and code block must cite at least one fact. Headings, kickers and the subtitle cite none, so keep claims out of them or repeat the claim in a point.
+Every point, chart, picture and code block must cite at least one fact. Headings, kickers and the subtitle cite none, so keep claims out of them or repeat the claim in a point.
 
 Numbers are shown in their shortest form, without grouping: `2.50` is shown as `2.5`, `1250000` as `1250000`, and `0.0000001` as `1e-7`. Chart values are always numbers, so put a rounded or formatted figure in a point's text. A fact's `value` may be text, which is kept as written (`"2.50"`). A number that cannot be kept exactly is refused: one with more than about 15 digits, or a whole number beyond 9007199254740991.
 
@@ -164,27 +165,29 @@ Without `--brand` a plain blue-on-white look is used. A brand file:
 
 ## What is in deck.json
 
-One unit per slide, with no picture, and one element per thing on it:
+One unit per slide, with no picture of the whole slide, and one element per thing on it:
 
 | `role` | What it holds |
 | --- | --- |
 | `title`, `heading`, `kicker`, `subtitle`, `point` | its words in `text` |
 | `chart` | `native_chart`: `categories`, one series of `values`, and the unit as the label of `y_axis` |
 | `code` | the code in `text`, and the language in `code_language` |
+| `picture` | what it shows in `text`, and the file in `raster` |
+| `side_code` | the code beside a picture in `text`, and its file and lines in `code_language` |
 
-Each element also has its box (`bbox`, as fractions of the slide) and, for a point, chart or code block, its `fact_ids`. The facts with their sources are in `source.facts`, and the look is stored once, in `brand`.
+Each element also has its box (`bbox`, as fractions of the slide) and, for a point, chart, picture or code block, its `fact_ids`. The facts with their sources are in `source.facts`, and the look is stored once, in `brand`.
 
 The elements are the only place these things are stored. Change a text, a chart value or a box in `deck.json`, and `render` draws the change. Run `plan` again after changing a text: the narration of an earlier plan was written for the old one. A text that no longer fits its box is refused with a sentence that names the scene and the element; it is never shrunk or cut. The contrast of colours is checked in a brand file, but not again when `brand` is edited in `deck.json`.
 
 ## How a slide is drawn
 
-`render` turns each slide into drawing instructions in `manifest.json`: a background colour, rectangles, lines of text that are already broken and placed, and the logo. A scene has either such a `drawing` or a `picture`, never both. FFmpeg draws the instructions in the same run that makes the video. No picture of a slide is written to disk.
+`render` turns each slide into drawing instructions in `manifest.json`: a background colour, rectangles, lines of text that are already broken and placed, pictures (`pictures`, only when there are any) and the logo. A scene has either such a `drawing` or a `picture`, never both. FFmpeg draws the instructions in the same run that makes the video. No picture of a slide is written to disk.
 
 Lines are broken by the measured widths of the committed fonts, with a reserve of 3 %, so a line may end a word earlier than another program would end it.
 
 ## Which facts the narration can cite
 
-`plan` offers every element that cites a fact to the narration as evidence, however small it is. A chart brings its unit, all its categories and all its values; a code block brings its code and its language. Only what the slide shows can be cited, never the wording of a fact that is on no slide. `evidence_refs` in `plan.json` lead to elements in `deck.json`, and those to the facts.
+`plan` offers every element that cites a fact to the narration as evidence, however small it is. A chart brings its unit, all its categories and all its values; a code block brings its code and its language; a picture brings the sentence that says what it shows. Only what the slide shows can be cited, never the wording of a fact that is on no slide. `evidence_refs` in `plan.json` lead to elements in `deck.json`, and those to the facts.
 
 A real `plan` run asks the model for one sentence about each chart, as it does for a chart in a PowerPoint deck. The preview counts it.
 
@@ -193,4 +196,4 @@ What does not work yet:
 - Headings, kickers and the subtitle carry no fact ids. A title slide therefore shows no fact. Its heading can still be cited when it runs to about three lines, because `plan` offers any text that large as evidence; that evidence leads to no fact.
 - `plan` makes facts citable; it does not make the narration cite all of them, and it does not check the facts themselves. It also cannot notice that a fact's wording was changed inside `deck.json`; for that, compare `source.sha256` with the sha256 of the brief.
 - `plan.json` holds evidence ids, not fact ids. No command prints the whole chain from a sentence to its sources yet.
-- The camera does not move closer on a slide made from a brief, because its texts, charts and code blocks are nearly as wide as the slide.
+- The camera moves closer only on a slide with code beside a picture. On the others the texts, charts and code blocks are nearly as wide as the slide.

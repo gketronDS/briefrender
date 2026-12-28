@@ -4,6 +4,7 @@ import { basename } from 'node:path';
 import type { Principal } from '../../../packages/server/src/ports.ts';
 import { keepOriginal } from '../../../packages/server/src/projects/keep-original.ts';
 import type { OriginalFile } from '../../../packages/server/src/projects/original-file.ts';
+import { storeMissingFiles } from '../../../packages/server/src/projects/project-services.ts';
 import type { ProjectServices } from '../../../packages/server/src/projects/project-services.ts';
 import { readLocalFile } from './project-folder.ts';
 import { folderProblem, reportOutcome } from './project-outcome.ts';
@@ -11,7 +12,6 @@ import type { NotKnown } from './project-outcome.ts';
 import { refusalForError } from './project-refusal.ts';
 import type { Refused } from './project-refusal.ts';
 import { readLink } from './project-status.ts';
-import { storeMissingFiles } from './stored-files.ts';
 
 export async function readOriginal(path: string): Promise<OriginalFile | Refused> {
   const fileName = basename(path);

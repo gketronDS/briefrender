@@ -1,19 +1,19 @@
 // What the page shows for a scene's slide: the deck's picture, or for a brief's slide the same
 // drawing instructions that `render` gives FFmpeg, in the same whole pixels of a 1080p frame.
 import type { Deck, SourceUnit } from '../../packages/contracts/src/deck.ts';
-import type { SlideDrawing } from '../../packages/contracts/src/render-manifest.ts';
+import type { PlacedPicture, SlideDrawing } from '../../packages/contracts/src/render-manifest.ts';
 import type { Scene } from '../../packages/contracts/src/video-plan.ts';
 import type { PictureSize } from '../../packages/render/src/compile-manifest.ts';
-import { lowerDrawing } from '../../packages/render/src/ffmpeg/drawing-steps.ts';
-import type { TextFile } from '../../packages/render/src/ffmpeg/drawing-steps.ts';
 import { OUTPUT_SIZES } from '../../packages/render/src/ffmpeg/run-plan.ts';
+import { drawingPixels } from '../../packages/render/src/frame-pixels.ts';
+import type { PixelBox } from '../../packages/render/src/frame-pixels.ts';
 import { missingSlidePicture, pictureUnreadable, unknownUnit } from '../../packages/render/src/render-issues.ts';
 import type { RenderIssue } from '../../packages/render/src/render-issues.ts';
 import { drawScene, isDrawnUnit, usableBrand } from '../../packages/render/src/scene-drawing.ts';
 import type { UsableBrand } from '../../packages/render/src/scene-drawing.ts';
 import type { JobFileList } from './job-file-list.ts';
 import { fontAddress } from './page-files.ts';
-import type { DrawnSlideView, SlideView } from './script-types.ts';
+import type { DrawnSlideView, PictureOnSlide, SlideView } from './script-types.ts';
 
 export interface SlideSource {
   deck: Deck;
@@ -22,32 +22,20 @@ export interface SlideSource {
   files: JobFileList;
 }
 
-// FFmpeg writes a colour as '0xRRGGBB', a page as '#RRGGBB'.
-function pageColor(ffmpegColor: string): string {
-  return `#${ffmpegColor.slice(2)}`;
-}
-
 export function drawnSlideView(drawing: SlideDrawing, files: JobFileList): DrawnSlideView {
   const size = OUTPUT_SIZES['1080p'];
-  const textFiles: TextFile[] = [];
-  const steps = lowerDrawing(drawing, 0, 0, size, textFiles);
-  const logoPicture = drawing.logo?.picture;
-  const logo = steps.logo === null || logoPicture === undefined ? null : { ...steps.logo, url: files.addPicture(logoPicture.path, logoPicture.sha256) };
+  const { backgroundColor, boxes, texts, pictures, logo } = drawingPixels(drawing, size);
+  const onSlide = (placed: PlacedPicture | undefined | null, box: PixelBox | null | undefined): PictureOnSlide[] => {
+    return placed == null || box == null ? [] : [{ url: files.addPicture(placed.picture.path, placed.picture.sha256), ...box }];
+  };
   return {
     ...size,
-    backgroundColor: pageColor(steps.backgroundColor),
-    boxes: steps.boxes.map((box) => ({ ...box, color: pageColor(box.color) })),
-    // lowerDrawing puts one entry in textFiles for each text, in the same order.
-    texts: steps.texts.map(({ fontFile, fontSizePx, align, x, baselineY, color }, index) => ({
-      text: textFiles[index]?.text ?? '',
-      fontUrl: fontAddress(fontFile),
-      fontSizePx,
-      color: pageColor(color),
-      align,
-      x,
-      baselineY,
-    })),
-    logo: logo === null ? null : { url: logo.url, x: logo.x, y: logo.y, width: logo.width, height: logo.height },
+    backgroundColor,
+    boxes,
+    texts: texts.map(({ fontFile, ...text }) => ({ ...text, fontUrl: fontAddress(fontFile) })),
+    // drawingPixels gives one box for each placed picture, in the same order.
+    pictures: pictures.flatMap((box, index) => onSlide(drawing.pictures?.[index], box)),
+    logo: onSlide(drawing.logo, logo)[0] ?? null,
   };
 }
 
@@ -79,7 +67,7 @@ export function slideReader(source: SlideSource): (scene: Scene, unit: SourceUni
       return pictureView(scene, unit, source);
     }
     const found = [...brandIssues];
-    const drawn = usable === null ? null : drawScene(scene, unit, deck, usable, found);
+    const drawn = usable === null ? null : drawScene(scene, unit, deck, usable, pictureSizes, found);
     return drawn === null ? withoutPicture(found) : { kind: 'drawing', drawing: drawnSlideView(drawn.drawing, files) };
   };
 }

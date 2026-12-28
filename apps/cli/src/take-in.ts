@@ -14,8 +14,12 @@ import { SOURCE_MATERIAL_FILE } from '../../../packages/contracts/src/source-mat
 import type { SourceMaterial } from '../../../packages/contracts/src/source-material.ts';
 import { sourceGaps } from '../../../packages/contracts/src/source-gaps.ts';
 import { decomposeFile } from '../../media-executor/src/decompose-file.ts';
+import { DeckReadError } from '../../media-executor/src/errors.ts';
+import type { DeckReadErrorCode } from '../../media-executor/src/errors.ts';
 import { documentFormat, readDocument } from '../../media-executor/src/document/read-document.ts';
 import type { DocumentFormat } from '../../media-executor/src/document/read-document.ts';
+import { readUntrustedSource } from '../../media-executor/src/isolation/read-untrusted-file.ts';
+import type { Isolation } from '../../media-executor/src/isolation/read-untrusted-file.ts';
 import { writeFileAtomically } from '../../media-executor/src/job-files.ts';
 import { sniffDeckFormat } from '../../media-executor/src/sniff.ts';
 import type { DeckFormat } from '../../media-executor/src/sniff.ts';
@@ -29,7 +33,7 @@ import { recogniseLink } from '../../orchestrator/sources/intake/recognise-link.
 import { fileNotSupported } from '../../orchestrator/sources/intake/refused-file.ts';
 import { safeFetch } from '../../orchestrator/sources/intake/safe-fetch.ts';
 import type { SafeFetch } from '../../orchestrator/sources/intake/safe-fetch.ts';
-import { asIntakeError, githubSentence } from './reading-refusal.ts';
+import { asIntakeError, githubSentence, isolatedReadError } from './reading-refusal.ts';
 
 const DECK_FILE = 'deck.json';
 
@@ -46,6 +50,9 @@ export interface TakeInOptions {
   // One short sentence for each step, when it starts.
   onProgress?: (sentence: string) => void;
   now?: () => Date;
+  // Open the file only inside a container (docs/untrusted-files.md). Needed wherever people other
+  // than the one who runs this program can give a file or a link.
+  isolation?: Isolation | undefined;
   // For tests, which reach no network.
   safeFetch?: SafeFetch;
   readRepository?: typeof readRepository;
@@ -126,6 +133,9 @@ async function readFileGiven(file: GivenFile, options: TakeInOptions): Promise<I
   if (file.bytes.length === 0) {
     throw new IntakeError('nothing_to_read', 'There is nothing in that file.');
   }
+  if (options.isolation !== undefined) {
+    return readFileIsolated(file, options.isolation, options);
+  }
   const deckFormat = await sniffDeckFormat(file.bytes, file.filename);
   if (deckFormat !== null) {
     return readDeckGiven(file, deckFormat, options);
@@ -137,10 +147,30 @@ async function readFileGiven(file: GivenFile, options: TakeInOptions): Promise<I
   return readDocumentGiven(file, format, options);
 }
 
+// Nothing of the file is looked at here, so its kind is known only afterwards.
+async function readFileIsolated(file: GivenFile, isolation: Isolation, options: TakeInOptions): Promise<IntakeResult> {
+  options.onProgress?.('Reading the file');
+  const source = { filename: file.filename, contentType: file.contentType, url: file.url, readAt: readingTime(options) };
+  const read = await readUntrustedSource(file.bytes, source, { ...isolation, outputDir: options.outputDir, signal: options.signal });
+  switch (read.status) {
+    case 'read':
+      return writeDeck(read.deck, read.format, file, options);
+    case 'document':
+      return writeMaterial(read.material, options);
+    case 'refused':
+      throw read.format === null ? fileNotSupported(file.filename, file.bytes) : asIntakeError(new DeckReadError(read.code as DeckReadErrorCode, read.message), read.format);
+    case 'failed':
+      throw isolatedReadError(read.code);
+  }
+}
+
+function readingTime(options: TakeInOptions): string {
+  return (options.now ?? (() => new Date()))().toISOString();
+}
+
 async function readDocumentGiven(file: GivenFile, format: DocumentFormat, options: TakeInOptions): Promise<IntakeResult> {
   options.onProgress?.(format === 'html' ? 'Reading the page' : 'Reading the document');
-  const readAt = (options.now ?? (() => new Date()))().toISOString();
-  const origin = { filename: file.filename, readAt, ...(file.url === undefined ? {} : { url: file.url }) };
+  const origin = { filename: file.filename, readAt: readingTime(options), ...(file.url === undefined ? {} : { url: file.url }) };
   let material: SourceMaterial;
   try {
     material = await readDocument(file.bytes, format, origin, file.contentType);
@@ -161,6 +191,10 @@ async function readDeckGiven(file: GivenFile, format: DeckFormat, options: TakeI
   } catch (error) {
     throw asIntakeError(error, format);
   }
+  return writeDeck(deck, format, file, options);
+}
+
+async function writeDeck(deck: Deck, format: DeckFormat, file: GivenFile, options: TakeInOptions): Promise<TakenIn> {
   // So that people can open the original.
   const withAddress = file.url?.startsWith('https://') ? { ...deck, source: { ...deck.source, url: file.url } } : deck;
   await mkdir(options.outputDir, { recursive: true });

@@ -1,4 +1,4 @@
-// Only `project` may need the database driver: every other command must work where it is missing.
+// Only `project` and `job` may need the database driver: every other command must work where it is missing.
 // Each command runs in a process of its own, in which nothing can load `pg`.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -35,6 +35,8 @@ test('the folder commands work when pg cannot be loaded', async (t) => {
   const usage = runWithoutPg([]);
   assert.equal(usage.status, 2);
   assert.match(usage.stderr, /project create <folder>/);
+  assert.match(usage.stderr, /job work/);
   // The proof that pg really is out of reach here.
   assert.match(runWithoutPg(['project', 'list']).stderr, /pg was asked for/);
+  assert.match(runWithoutPg(['job', 'work']).stderr, /pg was asked for/);
 });

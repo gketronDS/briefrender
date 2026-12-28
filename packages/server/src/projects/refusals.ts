@@ -7,6 +7,7 @@ export type ProjectRefusalCode =
   | 'project_busy'
   | 'version_not_found'
   | 'stale_version'
+  | 'stale_voice'
   | 'mutation_reused'
   | 'invalid_mutation_id'
   | 'nothing_changed'
@@ -31,6 +32,8 @@ export interface ProjectRefusal {
   // shows what changed. Every place is listed here; the sentence names only the first few.
   newest?: { number: number; id: string };
   changedPaths?: string[];
+  // With 'stale_voice': the project's newest voice track, or null when it has none.
+  newestVoice?: { number: number; id: string } | null;
   // With 'edit_refused': one sentence for each problem, when the rules of editing found any.
   reasons?: string[];
 }
@@ -59,6 +62,15 @@ export function staleVersion(newest: { number: number; id: string }, changedPath
   const shownChanges = hiddenCount > 0 ? `${shownPaths} and ${hiddenCount} more` : shownPaths;
   const message = `Not saved: the project is now at version ${newest.number} (changed: ${shownChanges}), and your copy started from version ${startedFrom}.`;
   return { code: 'stale_version', message, newest, changedPaths };
+}
+
+// `startedFromKnown` is false when the caller's folder holds a track that is not in the project:
+// after a backup is restored, a folder can be ahead of its project.
+export function staleVoice(newestVoice: { number: number; id: string } | null, startedFromKnown: boolean): ProjectRefusal {
+  const reason = startedFromKnown
+    ? 'the project has a newer voice track than your folder'
+    : 'your folder started from a voice track that this project does not have';
+  return { code: 'stale_voice', message: `The voice was not saved: ${reason}.`, newestVoice };
 }
 
 export function editRefused(reasons: string[]): ProjectRefusal {

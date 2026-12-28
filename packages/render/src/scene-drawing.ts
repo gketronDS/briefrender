@@ -6,7 +6,8 @@ import type { Scene } from '../../contracts/src/video-plan.ts';
 import * as issues from './render-issues.ts';
 import type { RenderIssue } from './render-issues.ts';
 import { drawingFontPin } from './slide/drawing-fonts.ts';
-import { drawUnit, frameRect, MAX_ELEMENTS } from './slide/draw-unit.ts';
+import { drawUnit, frameRect, MAX_ELEMENTS, MAX_PICTURE_SIDE_PX } from './slide/draw-unit.ts';
+import type { PictureSizes } from './slide/draw-unit.ts';
 import { logoBox } from './slide/layout.ts';
 import { isSupportedFamily } from './slide/text-fit.ts';
 import type { FontFace } from './slide/text-fit.ts';
@@ -22,13 +23,10 @@ export interface UsableBrand {
   logo: SlideDrawing['logo'];
 }
 
-// A small file can unpack to an enormous picture; FFmpeg would have to hold it in memory.
-const MAX_LOGO_SIDE_PX = 4000;
-
 // Null when the font or the logo cannot be used; the reason is added to `found`.
 export function usableBrand(
   brand: DeckBrand,
-  pictureSizes: ReadonlyMap<string, { width: number; height: number }>,
+  pictureSizes: PictureSizes,
   found: RenderIssue[],
 ): UsableBrand | null {
   if (!isSupportedFamily(brand.font_family)) {
@@ -41,13 +39,26 @@ export function usableBrand(
   const { path, sha256 } = brand.logo;
   // The command measures only paths inside the job folder, so an unsafe path has no size here.
   const size = path === null ? undefined : pictureSizes.get(path);
-  const isUsable = size !== undefined && [size.width, size.height].every((side) => Number.isInteger(side) && side >= 1 && side <= MAX_LOGO_SIDE_PX);
+  const isUsable = size !== undefined && [size.width, size.height].every((side) => Number.isInteger(side) && side >= 1 && side <= MAX_PICTURE_SIDE_PX);
   if (path === null || size === undefined || !isUsable || !/^[0-9a-f]{64}$/.test(sha256)) {
-    found.push(issues.logoUnreadable(path ?? '', MAX_LOGO_SIDE_PX));
+    found.push(issues.logoUnreadable(path ?? '', MAX_PICTURE_SIDE_PX));
     return null;
   }
   const picture = { path, sha256, width_px: size.width, height_px: size.height };
   return { brand, logo: { picture, rect: frameRect(logoBox(size.width, size.height)) } };
+}
+
+// The paths of the pictures placed on a drawn slide, as deck.json gives them.
+export function placedPicturePaths(deck: Deck, unit: SourceUnit): string[] {
+  if (!isDrawnUnit(deck, unit)) {
+    return [];
+  }
+  // A unit that lists more elements is refused when it is drawn (drawScene).
+  return unit.element_ids.slice(0, MAX_ELEMENTS).flatMap((elementId) => {
+    const element = Object.hasOwn(deck.elements, elementId) ? deck.elements[elementId] : undefined;
+    const path = element?.role === 'picture' ? element.raster?.path : null;
+    return path === null || path === undefined ? [] : [path];
+  });
 }
 
 export interface SceneDrawing {
@@ -55,7 +66,7 @@ export interface SceneDrawing {
   faces: Set<FontFace>;
 }
 
-export function drawScene(scene: Scene, unit: SourceUnit, deck: Deck, usable: UsableBrand, found: RenderIssue[]): SceneDrawing | null {
+export function drawScene(scene: Scene, unit: SourceUnit, deck: Deck, usable: UsableBrand, pictureSizes: PictureSizes, found: RenderIssue[]): SceneDrawing | null {
   // Counted before the ids are looked up, so a hostile list of ids is one problem, not thousands.
   const elementCount = unit.element_ids.length;
   if (elementCount > MAX_ELEMENTS) {
@@ -73,7 +84,7 @@ export function drawScene(scene: Scene, unit: SourceUnit, deck: Deck, usable: Us
   if (elements.length < elementCount) {
     return null;
   }
-  const result = drawUnit(elements, usable.brand);
+  const result = drawUnit(elements, usable.brand, pictureSizes);
   if (result.status === 'refused') {
     found.push(...result.problems.map((problem) => issues.elementNotDrawable(scene.id, problem)));
     return null;

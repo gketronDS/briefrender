@@ -5,6 +5,7 @@ import { execFile, spawn } from 'node:child_process';
 import { access, mkdir, readdir, readFile, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { closeSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { createServer as createSocketServer } from 'node:net';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -17,7 +18,8 @@ import { askLoopToEnd, lookAtLoop, takeLoopLock } from '../try-loop/loop-lock.ts
 import { BRANCH, isRunning, makeWorld, pageCode, removeTemplate, until } from '../try-loop/testing/try-world.ts';
 import type { Loop, World } from '../try-loop/testing/try-world.ts';
 import { keepLogSmall, openNewLog } from './log-file.ts';
-import { LOCAL_SERVICES } from './services.ts';
+import { answers } from './answers.ts';
+import { LOCAL_DATABASE_URL, LOCAL_SERVICES, POSTGRES } from './services.ts';
 import { readValue } from './sign-in.ts';
 
 const ON = fileURLToPath(new URL('./testing/on-for-tests.ts', import.meta.url));
@@ -71,6 +73,9 @@ class LocalWorld {
   readonly videos: string;
   // Where the stand-in for Langfuse answers.
   address = '';
+  // Where the stand-in for PostgreSQL answers; nowhere until `addDatabase`.
+  databaseAddress = '127.0.0.1:1';
+  private hasDatabase = false;
 
   constructor(world: World) {
     this.world = world;
@@ -105,6 +110,37 @@ class LocalWorld {
     this.address = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   }
 
+  // Puts PostgreSQL on the list of services. It answers while there is the file `postgres-answers`.
+  async addDatabase(t: TestContext): Promise<void> {
+    this.hasDatabase = true;
+    await mkdir(join(this.world.checkout, POSTGRES.folder), { recursive: true });
+    const server = createSocketServer((socket) => {
+      socket.on('error', () => {});
+      socket.once('data', () => void this.isMarked('postgres-answers').then((isUp) => (isUp ? socket.end('N') : socket.destroy())));
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    t.after(() => server.close());
+    this.databaseAddress = `127.0.0.1:${(server.address() as AddressInfo).port}`;
+  }
+
+  // Pushes a version that saves projects. Its `project migrate` writes down its environment and
+  // fails while there is the file `migrate-fails` or `starting-up`, or hangs while there is
+  // `migrate-hangs`.
+  async pushProjectVersion(version: string): Promise<void> {
+    const file = (name: string) => JSON.stringify(join(this.world.folder, name));
+    const migrate = `
+import { appendFileSync, existsSync } from 'node:fs';
+if (process.argv[2] === 'project') {
+  appendFileSync(${file('migrate.log')}, '${version} ' + process.argv.slice(3).join(' ') + ' ' + process.env.BRIEFRENDER_DATABASE_URL + '\\n');
+  if (existsSync(${file('migrate-hangs')})) { console.error('Waiting for the database ...'); await new Promise((resolve) => setTimeout(resolve, 600_000)); }
+  if (existsSync(${file('starting-up')})) { console.error('The database cannot be reached (57P03).'); process.exit(1); }
+  if (existsSync(${file('migrate-fails')})) { console.error('The tables are in the way.'); process.exit(1); }
+  console.log('Applied 0001_first.sql');
+  process.exit(0);
+}`;
+    await this.world.pushFiles(`page ${version}`, { 'apps/cli/src/project-command.ts': '', 'apps/cli/src/main.ts': migrate + pageCode(version) });
+  }
+
   async mark(name: string): Promise<void> {
     await writeFile(join(this.world.folder, name), '');
   }
@@ -137,8 +173,11 @@ class LocalWorld {
     // Long, so that a busy computer does not turn a slow step into a failed test. No test waits
     // for one of these to pass unless it sets a shorter one itself.
     const limitMs = more.limitMs ?? PATIENT_MS;
+    const database = { ...POSTGRES, address: this.databaseAddress };
     return {
-      services: [{ ...LOCAL_SERVICES[0], address: this.address }],
+      services: [{ ...LOCAL_SERVICES[0], address: this.address }, ...(this.hasDatabase ? [database] : [])],
+      database: { service: database, url: LOCAL_DATABASE_URL, limitMs: more.migrateLimitMs ?? PATIENT_MS },
+      objectsFolder: join(this.world.home, 'briefrender-objects'),
       platform: more.platform ?? 'linux',
       times: { lookEveryMs: 50, sayEveryMs: 300, dockerLimitMs: limitMs, answerLimitMs: limitMs },
       logPath: this.logPath,
@@ -178,6 +217,7 @@ interface More {
   servicesWaitMs?: number;
   endWaitMs?: number;
   startLimitMs?: number;
+  migrateLimitMs?: number;
   env?: NodeJS.ProcessEnv;
 }
 
@@ -637,6 +677,149 @@ describe('npm run on and npm run off', { concurrency: 6, timeout: 180_000 }, () 
     assert.deepEqual([(await local.world.page())?.command, (await local.world.page())?.jobFolder], ['app', null]);
   });
 
+  test('starts and stops PostgreSQL too, and tells the page where it is', async (t) => {
+    const local = await makeLocalWorld(t);
+    await local.addDatabase(t);
+    await local.mark('langfuse-answers');
+    await local.mark('postgres-answers');
+    await local.pushProjectVersion('v2');
+    const on = local.on(undefined, { env: { BRIEFRENDER_DATABASE_URL: 'postgresql://elsewhere/mine' } });
+    assert.equal(await on.ended, 0, on.output);
+    assert.equal(on.count(`PostgreSQL is on: ${local.databaseAddress}\n`), 1, on.output);
+    assert.equal(on.count('Langfuse is on'), 1);
+
+    const environment = JSON.parse(await readFile(join(local.world.jobFolder, 'page-environment.json'), 'utf8'));
+    assert.equal(environment.BRIEFRENDER_DATABASE_URL, LOCAL_DATABASE_URL);
+    assert.equal(environment.BRIEFRENDER_OBJECTS_FOLDER, join(local.world.home, 'briefrender-objects'));
+    assert.equal(await local.log('migrate.log'), `v2 migrate ${LOCAL_DATABASE_URL}\n`);
+
+    const off = local.off();
+    assert.equal(await off.ended, 0, off.output);
+    assert.match(off.output, /^Langfuse is stopped\. Its data is kept\.$[^]*^PostgreSQL is stopped\. Its data is kept\.$/m);
+    const compose = `compose --project-directory ${join(local.world.checkout, 'infra/postgres')}`;
+    const calls = (await local.log('docker.log')).split('\n').filter((line) => line.startsWith(compose));
+    assert.deepEqual(calls, [`${compose} up -d --wait`, `${compose} stop`]);
+  });
+
+  test('makes the tables once the database answers, once for each version, and tries again after a fault', async (t) => {
+    const local = await makeLocalWorld(t);
+    await local.addDatabase(t);
+    await local.mark('langfuse-answers');
+    await local.pushProjectVersion('v2');
+    // The page runs before the database does.
+    const on = local.on(undefined, { servicesWaitMs: 1 });
+    assert.equal(await on.ended, 0, on.output);
+    await local.world.pageIs('v2');
+    assert.equal(await local.log('migrate.log'), '');
+    await local.mark('starting-up');
+    await local.mark('postgres-answers');
+    const triesOf = async (version: string) => (await local.log('migrate.log')).split('\n').filter((line) => line.startsWith(version)).length;
+    await until('two tries', async () => (await triesOf('v2')) >= 2);
+    assert.doesNotMatch(await local.readLog(), /57P03/);
+    await local.mark('migrate-fails');
+    await local.unmark('starting-up');
+    const logSays = (text: string) => until(text, async () => (await local.readLog()).includes(text));
+    await logSays('could not be made to fit this version');
+    const triesSoFar = await triesOf('v2');
+    await until('another try', async () => (await triesOf('v2')) > triesSoFar);
+    await local.unmark('migrate-fails');
+    await logSays('The database has the tables that this version needs.');
+    const log = await local.readLog();
+    assert.equal(log.split('The tables are in the way.').length - 1, 1, log);
+
+    await local.pushProjectVersion('v3');
+    await local.world.pageIs('v3');
+    // Done before the page starts, and not again in the rounds after it.
+    assert.equal(await triesOf('v3'), 1);
+    // A version that saves no projects is not asked.
+    await local.world.commit('no projects', { 'apps/cli/src/main.ts': pageCode('v4') });
+    await run('git', ['rm', '--quiet', 'apps/cli/src/project-command.ts'], { cwd: local.world.author });
+    await local.world.pushFiles('page v4', { 'notes.txt': 'v4' });
+    await local.world.pageIs('v4');
+    assert.equal(await triesOf('v3'), 1);
+    assert.doesNotMatch(await local.log('migrate.log'), /^v4/m);
+  });
+
+  test('without Docker the page runs, and a PostgreSQL that runs anyway is used', async (t) => {
+    const local = await makeLocalWorld(t, { installed: false });
+    await local.addDatabase(t);
+    await local.mark('postgres-answers');
+    await local.pushProjectVersion('v2');
+    const on = local.on();
+    assert.equal(await on.ended, 0, on.output);
+    await local.world.pageIs('v2');
+    assert.ok(on.count('PostgreSQL is not started. Docker is not installed') > 0, on.output);
+    assert.equal(await local.log('migrate.log'), `v2 migrate ${LOCAL_DATABASE_URL}\n`);
+  });
+
+  test('a migration that is not in main yet does not touch the database', async (t) => {
+    const local = await makeLocalWorld(t);
+    await local.addDatabase(t);
+    await local.mark('langfuse-answers');
+    await local.mark('postgres-answers');
+    await local.world.commit('a migration', { 'packages/server/migrations/0002_second.sql': 'SELECT 1;' });
+    await local.pushProjectVersion('v2');
+    const on = local.on();
+    assert.equal(await on.ended, 0, on.output);
+    await local.world.pageIs('v2');
+    assert.equal(on.count('is not in main yet'), 1, on.output);
+    assert.equal(await local.log('migrate.log'), '');
+
+    // Merged now; the user's `git fetch` is enough, without a new version.
+    await local.world.push('main');
+    await run('git', ['fetch', '--quiet', local.world.github, '+main:refs/remotes/origin/main'], { cwd: local.world.checkout });
+    await until('the migration', async () => (await local.log('migrate.log')) !== '');
+
+    // The same file, changed after it was merged.
+    await local.world.commit('an edit', { 'packages/server/migrations/0002_second.sql': 'SELECT 2;' });
+    await local.pushProjectVersion('v3');
+    await local.world.pageIs('v3');
+    await until('the second message', async () => (await local.readLog()).split('is not in main yet').length > 2);
+    assert.doesNotMatch(await local.log('migrate.log'), /^v3/m);
+  });
+
+  test('a migration that the user wrote or edited in trying does not touch the database', async (t) => {
+    const local = await makeLocalWorld(t);
+    await local.addDatabase(t);
+    await local.mark('langfuse-answers');
+    await local.pushProjectVersion('v2');
+    assert.equal(await local.on(undefined, { servicesWaitMs: 1 }).ended, 0);
+    await local.world.pageIs('v2');
+    const migrations = join(local.world.trying, 'packages/server/migrations');
+    const draft = join(migrations, '0002_draft.sql');
+    const merged = join(migrations, '0001_first.sql');
+    await writeFile(draft, 'SELECT 3;');
+    await local.mark('postgres-answers');
+    await until('the message', async () => (await local.readLog()).includes('is not in main yet'));
+    await writeFile(merged, 'SELECT 4;');
+    await rm(draft);
+    // Several rounds of the loop.
+    await new Promise((resolve) => setTimeout(resolve, 1_500));
+    assert.equal(await local.log('migrate.log'), '');
+    await writeFile(merged, 'SELECT 1;');
+    await until('the migration', async () => (await local.log('migrate.log')) !== '');
+  });
+
+  test('a migration that hangs holds up neither the page nor off', async (t) => {
+    const local = await makeLocalWorld(t);
+    await local.addDatabase(t);
+    await local.mark('langfuse-answers');
+    await local.mark('postgres-answers');
+    await local.mark('migrate-hangs');
+    await local.pushProjectVersion('v2');
+    const on = local.on(undefined, { migrateLimitMs: 1_000 });
+    assert.equal(await on.ended, 0, on.output);
+    await local.world.pageIs('v2');
+    assert.equal(on.count('The command did not end within 1 seconds.'), 1, on.output);
+    assert.equal(await local.off().ended, 0);
+
+    const before = (await local.log('migrate.log')).length;
+    const again = local.on();
+    await until('the migration', async () => (await local.log('migrate.log')).length > before);
+    assert.equal(await local.off().ended, 0);
+    assert.equal(await again.ended, 1);
+  });
+
   test('bad usage shows the usage line', async (t) => {
     const local = await makeLocalWorld(t);
     for (const args of [['a', 'b'], ['--force'], ['--port', '0']]) {
@@ -677,7 +860,7 @@ test('no variable of the shell can replace a value of the real compose file', as
   for (const service of LOCAL_SERVICES) {
     const compose = await readFile(join(REPOSITORY, service.folder, 'docker-compose.yml'), 'utf8');
     const names = [...compose.matchAll(/\$\{(\w+)/g)].map((match) => match[1] as string);
-    assert.ok(names.length > 0);
+    assert.equal(names.length > 0, service.secrets !== null);
     const shell = Object.fromEntries(names.map((name) => [name, 'from the shell']));
     assert.deepEqual(dockerEnvironment(shell), {});
   }
@@ -685,17 +868,35 @@ test('no variable of the shell can replace a value of the real compose file', as
 
 test('the real Langfuse entry fits its compose file', async () => {
   const [langfuse] = LOCAL_SERVICES;
-  assert.ok(langfuse !== undefined);
+  assert.ok(langfuse !== undefined && langfuse.secrets !== null);
   const compose = await readFile(join(REPOSITORY, langfuse.folder, 'docker-compose.yml'), 'utf8');
-  for (const name of Object.values(langfuse.signIn)) assert.ok(compose.includes(`\${${name}`), name);
+  for (const name of Object.values(langfuse.secrets.signIn)) assert.ok(compose.includes(`\${${name}`), name);
   assert.ok(compose.includes(`127.0.0.1:${new URL(langfuse.address).port}:`));
 });
 
-test('no container of the real Langfuse comes back after it was stopped', async () => {
-  const compose = await readFile(join(REPOSITORY, 'infra/langfuse/docker-compose.yml'), 'utf8');
-  const policies = [...compose.matchAll(/^ {4}restart: (.*)$/gm)].map((match) => match[1]);
-  const images = [...compose.matchAll(/^ {4}image: /gm)];
-  assert.deepEqual(policies, images.map(() => 'unless-stopped'));
+test('no container of a real service comes back after it was stopped', async () => {
+  for (const { folder } of LOCAL_SERVICES) {
+    const compose = await readFile(join(REPOSITORY, folder, 'docker-compose.yml'), 'utf8');
+    const policies = [...compose.matchAll(/^ {4}restart: (.*)$/gm)].map((match) => match[1]);
+    const images = [...compose.matchAll(/^ {4}image: /gm)];
+    assert.deepEqual(policies, images.map(() => 'unless-stopped'), folder);
+  }
+});
+
+test('the real PostgreSQL entry fits its compose file and the guide', async () => {
+  const compose = await readFile(join(REPOSITORY, POSTGRES.folder, 'docker-compose.yml'), 'utf8');
+  assert.ok(compose.includes(`- ${POSTGRES.address}:5432`));
+  const guide = await readFile(join(REPOSITORY, 'docs/saved-projects.md'), 'utf8');
+  assert.ok(guide.includes(`export BRIEFRENDER_DATABASE_URL=${LOCAL_DATABASE_URL}\n`));
+});
+
+test('an open port alone does not count as a PostgreSQL that answers', async (t) => {
+  // What Docker does while the server in the container does not listen yet.
+  const server = createSocketServer((socket) => socket.on('error', () => {}).end());
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const { port } = server.address() as AddressInfo;
+  assert.equal(await answers({ address: `127.0.0.1:${port}`, speaks: 'postgresql' }, new AbortController().signal), false);
 });
 
 test('a loop that ends just before it is asked to is no error', async (t) => {

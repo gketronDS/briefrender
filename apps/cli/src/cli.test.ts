@@ -15,6 +15,7 @@ import { openPptxPackage } from '../../media-executor/src/pptx/zip.ts';
 import { codeCell, markdownCell, notebookBytes, PNG_BASE64, shown } from '../../media-executor/src/testing/notebook.ts';
 import { pdfBytes } from '../../media-executor/src/testing/pdf.ts';
 import { fixtureDeckPath, readFixtureDeck, readReferenceDeckJson } from '../../media-executor/src/testing/fixture-decks.ts';
+import { JOB_USAGE_LINES } from './job-arguments.ts';
 import { PROJECT_USAGE_LINES } from './project-arguments.ts';
 
 const MAIN_TS_PATH = fileURLToPath(new URL('./main.ts', import.meta.url));
@@ -425,8 +426,8 @@ test('usage errors exit 2 and print the usage line', async () => {
     assert.ok(unknownCommand.stderr.startsWith(USAGE_LINE), unknownCommand.stderr);
     // The usage text shows every command, in the order a user meets them.
     const commandNames = [...unknownCommand.stderr.matchAll(/npm run cli -- (\w+)/g)].map(([, name]) => name);
-    const projectCommands = PROJECT_USAGE_LINES.map(() => 'project');
-    assert.deepEqual(commandNames, ['decompose', 'take', 'read', 'story', 'collect', 'draft', 'brief', 'facts', 'plan', 'edit', 'update', 'inspect', 'check', 'voice', 'script', 'app', 'render', 'tracking', ...projectCommands]);
+    const databaseCommands = [...PROJECT_USAGE_LINES.map(() => 'project'), ...JOB_USAGE_LINES.map(() => 'job')];
+    assert.deepEqual(commandNames, ['decompose', 'take', 'read', 'story', 'collect', 'draft', 'code', 'brief', 'facts', 'plan', 'edit', 'update', 'inspect', 'check', 'voice', 'script', 'app', 'render', 'tracking', 'tracking', ...databaseCommands]);
     assert.equal(unknownCommand.stderr.match(/Usage: /g)?.length, 1, unknownCommand.stderr);
 
     // An empty or blank --out (an unset shell variable, say) is bad usage too.
@@ -497,6 +498,7 @@ test('plan with no mode prints the usage and exits 2', async () => {
 // Each command answers with its own usage line, which also shows that its name reaches it.
 const COMMAND_USAGE_LINES = {
   brief: 'Usage: npm run cli -- brief <brief.json> --out <folder> [--brand <brand.json>]',
+  code: 'Usage: npm run cli -- code <source folder> [--exclude <path>]... [--pick <file>:<first>-<last>]... [--out <file.json>]',
   collect: 'Usage: npm run cli -- collect github <owner>/<repo> --out <folder> [--since <date>] [--until <date>] [--pulls <n,n,...>]',
   draft: 'Usage: npm run cli -- draft <folder> [--replace]',
   facts: 'Usage: npm run cli -- facts <folder>',
@@ -505,7 +507,7 @@ const COMMAND_USAGE_LINES = {
   check: 'Usage: npm run cli -- check <folder> [--strict]',
   voice: 'Usage: npm run cli -- voice <folder> (--driver say|files|silence [--voice <name>] | --driver elevenlabs --voice <voice id> [--model <id>] [--confirm-cost <digest>])',
   script: 'Usage: npm run cli -- script <folder> [--port <n>]',
-  render: 'Usage: npm run cli -- render <folder> [--size 1080p|720p] [--no-burned-captions] [--watermark <text>] [--no-voice]',
+  render: 'Usage: npm run cli -- render <folder> [--size 1080p|720p] [--no-burned-captions] [--watermark <text>] [--no-voice] [--isolated]',
 };
 
 for (const [name, usageLine] of Object.entries(COMMAND_USAGE_LINES)) {

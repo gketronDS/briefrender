@@ -10,14 +10,18 @@ import { applyEdit } from '../src/projects/apply-edit.ts';
 import type { EditPlan } from '../src/projects/apply-edit.ts';
 import { createProject } from '../src/projects/create-project.ts';
 import { keepOriginal } from '../src/projects/keep-original.ts';
+import { keepPaidClips } from '../src/projects/keep-paid-clips.ts';
 import type { OriginalFile } from '../src/projects/original-file.ts';
 import type { PreparedVersion } from '../src/projects/prepare-version.ts';
+import type { PreparedVoice } from '../src/projects/prepare-voice.ts';
 import type { ProjectServices } from '../src/projects/project-services.ts';
+import { recordVoiceTrack } from '../src/projects/record-voice-track.ts';
 import { saveVersion } from '../src/projects/save-version.ts';
 import type { VersionRef } from '../src/projects/version-ref.ts';
 import { countRows } from '../src/testing/saved-rows.ts';
 import { createSampleProject, sampleVersion, writeLocalFile, writeOriginal } from '../src/testing/sample-project.ts';
 import type { SampleProject } from '../src/testing/sample-project.ts';
+import { sampleVoice } from '../src/testing/sample-voice.ts';
 import { createTestDatabase } from '../src/testing/test-database.ts';
 import type { TestDatabase } from '../src/testing/test-database.ts';
 
@@ -28,6 +32,7 @@ let sample: SampleProject;
 let version: VersionRef;
 let original: OriginalFile;
 let nextDeck: PreparedVersion;
+let voice: PreparedVoice;
 
 before(async () => {
   testDatabase = await createTestDatabase({ migrated: true });
@@ -41,6 +46,7 @@ beforeEach(async () => {
   const written = await writeOriginal(sample.folder, `${randomUUID()}.pptx`);
   original = written.original;
   nextDeck = sampleVersion(await writeLocalFile(sample.folder, 'assets/next.png', randomUUID()));
+  voice = await sampleVoice(sample.folder, randomUUID());
   const prepared = sampleVersion(sample.picture, { deck: { source: written.source } });
   const outcome = await createProject(sample.services, LOCAL_PRINCIPAL, { name: randomUUID(), prepared, original: null });
   assert.ok(outcome.status === 'committed');
@@ -52,8 +58,11 @@ const OPERATIONS: Record<string, (services: ProjectServices) => Promise<Mutation
   saveVersion: (services) => saveVersion(services, LOCAL_PRINCIPAL, { ...from(), prepared: nextDeck }),
   applyEdit: (services) => applyEdit(services, LOCAL_PRINCIPAL, raiseRevision, { ...from(), edits: {}, reassemble: false }),
   keepOriginal: (services) => keepOriginal(services, LOCAL_PRINCIPAL, { projectId: version.projectId, original }),
+  recordVoiceTrack: (services) => recordVoiceTrack(services, LOCAL_PRINCIPAL, {
+    projectId: version.projectId, versionId: version.versionId, prepared: voice, replaces: null }),
+  keepPaidClips: (services) => keepPaidClips(services, LOCAL_PRINCIPAL, { projectId: version.projectId, files: voice.files }),
 };
-const rows = () => countRows(testDatabase.database, ['project_versions', 'project_originals', 'decks', 'objects', 'mutation_receipts']);
+const rows = () => countRows(testDatabase.database, ['project_versions', 'project_originals', 'voice_tracks', 'voice_files', 'paid_clips', 'decks', 'objects', 'mutation_receipts']);
 const withDatabase = (changes: Partial<Database>): ProjectServices => ({ ...sample.services, database: { ...testDatabase.database, ...changes } });
 
 const savesThenGoesSilent: Database['write'] = async (work) => {
@@ -86,7 +95,7 @@ for (const [name, run] of Object.entries(OPERATIONS)) {
   });
 }
 
-for (const name of ['saveVersion', 'keepOriginal']) {
+for (const name of ['saveVersion', 'keepOriginal', 'recordVoiceTrack', 'keepPaidClips']) {
   test(`${name}: a failed upload leaves no row`, async () => {
     const before = await rows();
     const failing = { ...sample.services.objects, putFile: async () => { throw new Error('disk full'); } };
@@ -94,3 +103,17 @@ for (const name of ['saveVersion', 'keepOriginal']) {
     assert.deepEqual(await rows(), before);
   });
 }
+
+test('a voice whose reply was lost once is not taken for a newer one of somebody else', async () => {
+  let isFirst = true;
+  const losesOneReply: Database['write'] = async (work) => {
+    const result = await testDatabase.database.write(work);
+    if (isFirst) {
+      isFirst = false;
+      throw new ConnectionLostError('lost', true);
+    }
+    return result;
+  };
+  const outcome = await OPERATIONS.recordVoiceTrack(withDatabase({ write: losesOneReply }));
+  assert.ok(outcome.status === 'committed' && outcome.replayed, JSON.stringify(outcome));
+});

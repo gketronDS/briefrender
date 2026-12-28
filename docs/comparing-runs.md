@@ -7,8 +7,8 @@ of the same experiment can be compared:
 npm run compare-runs -- <folder of the baseline run> <folder of the candidate run>
 ```
 
-There is no command yet that runs both versions and writes the records. The claim judge has been
-tried with stand-in replies only, never with a real model.
+`docs/running-an-experiment.md` shows how to make such a record. The claim judge has been tried with
+stand-in replies only, never with a real model, and no command calls it yet.
 
 ## Three things that are kept apart
 

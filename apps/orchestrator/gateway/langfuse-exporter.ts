@@ -33,10 +33,9 @@ export class NotRecordedError extends Error {
   }
 }
 
-// Every option is given here, so no OTEL_EXPORTER_… variable is read: they may hold another
-// service's address, key or certificates. The address and headers are the same as those of
+// Where a batch of traces is posted, and with which headers. They are the same as those of
 // Langfuse's own exporter (@langfuse/otel 6.2.0); compare them when that package is updated.
-export function createLangfuseExporter(settings: LangfuseSettings): SpanExporter {
+export function langfuseTraceEndpoint(settings: LangfuseSettings): { url: string; headers: Record<string, string> } {
   const keyPair = Buffer.from(`${settings.publicKey}:${settings.secretKey}`).toString('base64');
   const headers = {
     'Content-Type': 'application/json',
@@ -46,8 +45,15 @@ export function createLangfuseExporter(settings: LangfuseSettings): SpanExporter
     'x-langfuse-public-key': settings.publicKey,
     'x-langfuse-ingestion-version': '4',
   };
+  return { url: `${settings.baseUrl}/api/public/otel/v1/traces`, headers };
+}
+
+// Every option is given here, so no OTEL_EXPORTER_… variable is read: they may hold another
+// service's address, key or certificates.
+export function createLangfuseExporter(settings: LangfuseSettings): SpanExporter {
+  const { url, headers } = langfuseTraceEndpoint(settings);
   const connection = {
-    url: `${settings.baseUrl}/api/public/otel/v1/traces`,
+    url,
     headers: async () => headers,
     agentFactory: httpAgentFactoryFromOptions({ keepAlive: true }),
     compression: 'none' as const,
@@ -88,7 +94,7 @@ class LangfuseExporter implements SpanExporter {
       const answer = this.#latestAnswer;
       this.#latestAnswer = undefined;
       // 0 is OpenTelemetry's ExportResultCode.SUCCESS, 1 is FAILED.
-      const problem = result.code === 0 ? findProblem(answer, spans.length) : undefined;
+      const problem = result.code === 0 ? findAnswerProblem(answer, spans.length) : undefined;
       done(problem === undefined ? result : { code: 1, error: problem });
     });
   }
@@ -105,7 +111,7 @@ class LangfuseExporter implements SpanExporter {
 // What a server's answer to a batch says was lost, or undefined when it took everything.
 // Langfuse answers with a JSON object. Another program that also answers with a JSON object
 // cannot be told apart. The library stops reading an answer after 4 MB.
-function findProblem(answer: Uint8Array | undefined, sentCount: number): NotRecordedError | undefined {
+export function findAnswerProblem(answer: Uint8Array | undefined, sentCount: number): NotRecordedError | undefined {
   const reply = parseObject(new TextDecoder().decode(answer));
   if (reply === undefined) {
     return new NotRecordedError('not-langfuse', sentCount);

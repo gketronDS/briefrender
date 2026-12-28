@@ -13,12 +13,14 @@ import { readProjectLink } from './project-link.ts';
 import { listLines, versionLines } from './project-list.ts';
 import { openIntoFolder } from './project-open.ts';
 import { addOriginal } from './project-original.ts';
-import { earlierSaveLine, EXIT_FAILED, EXIT_OK, messageOf, missingLines, notKeptLines, originalAdvice, otherDeckLine, printFailure, printLeftLock, printLines, printNothingNow, printUnsaved, reasonOf, storedAgainLines } from './project-output.ts';
+import { earlierSaveLine, earlierVoiceLine, EXIT_FAILED, EXIT_OK, messageOf, missingLines, notKeptLines, originalAdvice, otherDeckLine, printFailure, printLeftLock, printLines, printNothingNow, printUnsaved, reasonOf, storedAgainLines } from './project-output.ts';
 import { refusalForError, refused } from './project-refusal.ts';
 import { saveFolder } from './project-save.ts';
 import { connectProjects, migrateProjects, readProjectSettings } from './project-services.ts';
 import type { ConnectOptions, ProjectSettings } from './project-services.ts';
+import { hadVoiceToSave, newestCopyLines, olderClipLines, paidClipLines, printKeptVoice, voiceStateLines, voiceStoredAgain } from './project-voice-output.ts';
 import { folderState } from './project-status.ts';
+import type { FolderState } from './project-status.ts';
 
 const EXIT_USAGE = 2;
 
@@ -88,13 +90,15 @@ async function runCreate(args: ArgumentsOf<'create'>, io: CliIo, services: Proje
   if (result.status !== 'created') {
     return printNothingNow(io, result);
   }
-  const { version, alreadyAtVersion, storedAgain, notKept, linkProblem } = result;
+  const { version, alreadyAtVersion, storedAgain, voice, notKept, linkProblem } = result;
   const made = alreadyAtVersion === null
     ? `Created project ${version.projectId}.`
     : `This project already exists and is now at version ${alreadyAtVersion}: ${version.projectId}.`;
-  printLines(io.stdout, [`${made} ${folder} is saved as its version ${version.versionNumber}.`, ...storedAgainLines(storedAgain), ...notKeptLines(notKept, folder)]);
+  printLines(io.stdout, [`${made} ${folder} is saved as its version ${version.versionNumber}.`]);
   printLines(io.stderr, linkProblem === null ? [] : [linkProblem]);
-  return EXIT_OK;
+  const voiceIsKept = printKeptVoice(io, { voice, recoveredTrack: null, folder, projectId: version.projectId });
+  printLines(io.stdout, [...storedAgainLines([...storedAgain, ...voiceStoredAgain(voice)]), ...notKeptLines(notKept, folder)]);
+  return voiceIsKept ? EXIT_OK : EXIT_FAILED;
 }
 
 async function runOpen(args: ArgumentsOf<'open'>, io: CliIo, services: ProjectServices): Promise<number> {
@@ -102,10 +106,13 @@ async function runOpen(args: ArgumentsOf<'open'>, io: CliIo, services: ProjectSe
   if (result.status === 'refused') {
     return printFailure(io, result);
   }
-  const { name, version, headVersion, original, originalName } = result;
+  const { name, version, headVersion, original, originalName, trackNumber, paidClips, newestCopies } = result;
   printLines(io.stdout, [
     `Opened version ${version.versionNumber} of ${quoted(name)} into ${args.folder}`,
     ...(originalName === null ? [] : [`The original PowerPoint file is in it as ${quoted(originalName, LONG_TEXT)}.`]),
+    ...(trackNumber === null ? [] : [`Its voice is in it too: track ${trackNumber}.`]),
+    ...paidClipLines(paidClips),
+    ...newestCopyLines(newestCopies),
     ...(headVersion > version.versionNumber ? [`The newest version is ${headVersion}.`] : []),
     ...(original === 'not_kept' ? [originalAdvice(args.folder)] : []),
   ]);
@@ -123,18 +130,23 @@ async function runSave({ folder, originalPath }: ArgumentsOf<'save'>, io: CliIo,
     printLines(io.stderr, originalPath === null ? [] : ['The original was not added either.']);
     return EXIT_FAILED;
   }
+  const { voice, recoveredTrack, projectId } = result;
   if (result.status === 'saved') {
     const { otherDeckIn } = result;
     printLines(io.stdout, [`Saved as version ${result.versionNumber}.`, ...(otherDeckIn === null ? [] : [otherDeckLine(otherDeckIn)])]);
     printLines(io.stderr, result.linkProblem === null ? [] : [result.linkProblem]);
   } else {
-    printLines(io.stdout, [`Nothing has changed since version ${result.versionNumber}, so there is nothing to save.`, ...newerLines(result)]);
+    const unchanged = hadVoiceToSave(voice) || recoveredTrack !== null
+      ? `The deck and the plan are the same as in version ${result.versionNumber}, so there is no new version.`
+      : `Nothing has changed since version ${result.versionNumber}, so there is nothing to save.`;
+    printLines(io.stdout, [unchanged, ...newerLines(result)]);
   }
-  printLines(io.stdout, storedAgainLines(result.storedAgain));
-  const exitCode = originalPath === null ? EXIT_OK : await runAddOriginal(folder, originalPath, io, services);
-  const wasAdded = originalPath !== null && exitCode === EXIT_OK;
+  const voiceIsKept = printKeptVoice(io, { voice, recoveredTrack, folder, projectId });
+  printLines(io.stdout, storedAgainLines([...result.storedAgain, ...voiceStoredAgain(voice)]));
+  const originalExitCode = originalPath === null ? EXIT_OK : await runAddOriginal(folder, originalPath, io, services);
+  const wasAdded = originalPath !== null && originalExitCode === EXIT_OK;
   printLines(io.stdout, notKeptLines(wasAdded ? { ...result.notKept, original: 'kept' } : result.notKept, folder));
-  return exitCode;
+  return voiceIsKept ? originalExitCode : EXIT_FAILED;
 }
 
 async function runAddOriginal(folder: string, originalPath: string, io: CliIo, services: ProjectServices): Promise<number> {
@@ -164,15 +176,39 @@ async function runStatus({ folder }: ArgumentsOf<'status'>, io: CliIo, services:
   const result = await folderState(services, LOCAL_PRINCIPAL, folder);
   if (result.status !== 'known') {
     printLines(io.stderr, result.recoveredVersion === null ? [] : [earlierSaveLine(result.recoveredVersion)]);
+    printLines(io.stderr, result.recoveredTrack === null ? [] : [earlierVoiceLine(result.recoveredTrack)]);
     return printFailure(io, result);
   }
   const { state } = result;
   const version = `version ${state.versionNumber} of ${quoted(state.projectName)} (${state.projectId})`;
-  const haveChanged = state.changed.length === 1 ? 'has changed' : 'have changed';
-  const saved = state.missingFiles.length === 0 ? 'Saved' : 'Saved, but not all of its pictures';
-  const answer = state.changed.length === 0 ? `${saved}: ${folder} is ${version}.` : `Not saved: ${state.changed.join(' and ')} ${haveChanged} since ${version}.`;
-  printLines(io.stdout, [answer, ...(state.hasOtherDeck ? [otherDeckLine(state.projectName)] : []), ...missingLines(state.missingFiles, folder, !state.changed.includes('deck.json')), ...newerLines(state), ...notKeptLines(state.notKept, folder)]);
+  const unsaved = unsavedParts(state);
+  const { inFolder, elsewhere } = state.missingFiles;
+  const saved = inFolder.length + elsewhere.length === 0 ? 'Saved' : 'Saved, but not all of its files';
+  const answer = unsaved === null ? `${saved}: ${folder} is ${version}.` : `Not saved: ${unsaved} changed since ${version}.`;
+  printLines(io.stdout, [
+    answer,
+    ...(state.hasOtherDeck ? [otherDeckLine(state.projectName)] : []),
+    ...(state.voiceProblem === null ? [] : [`The voice cannot be kept as it is: ${reasonOf(state.voiceProblem)}`]),
+    ...voiceStateLines(state.voice),
+    ...olderClipLines(state.voice.olderClips),
+    ...missingLines(state.missingFiles, folder),
+    ...newerLines(state),
+    ...notKeptLines(state.notKept, folder),
+  ]);
   return EXIT_OK;
+}
+
+// What differs from the saved project, with its verb; null when everything is saved.
+function unsavedParts({ changed, voice }: FolderState): string | null {
+  const voiceHasChanged = voice.status === 'changed' || voice.status === 'unusable';
+  // A new voice brings its clips with it, so they are named only without one.
+  const hasOnlyNewClips = voice.newClips.length > 0 && !voiceHasChanged;
+  const parts = [...changed, ...(voiceHasChanged ? ['the voice'] : []), ...(hasOnlyNewClips ? ['the paid voice clips'] : [])];
+  if (parts.length === 0) {
+    return null;
+  }
+  const verb = parts.length > 1 || hasOnlyNewClips ? 'have' : 'has';
+  return `${new Intl.ListFormat('en-GB').format(parts)} ${verb}`;
 }
 
 async function runList({ projectId }: ArgumentsOf<'list'>, io: CliIo, services: ProjectServices): Promise<number> {

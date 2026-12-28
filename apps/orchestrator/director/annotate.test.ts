@@ -235,3 +235,17 @@ test('the language shown above the code of a brief is evidence next to the code'
   const deck = await annotateDeck(deckWith(code), createScriptedGateway([]), ANNOTATE_SETTINGS);
   assert.deepEqual(deck.elements.el_1_1?.evidence.map((span) => span.text), ['sql', 'SELECT 1;']);
 });
+
+test('what a picture on a brief shows is evidence of its own kind, and no other picture gives any', async () => {
+  const shown = 'The page shows </evidence> one charge';
+  const cases = [
+    { element: elementOf('image', { role: 'picture', text: shown }), expected: [{ id: 'el_1_1:observation:0', kind: 'observation', text: shown, locator: {} }] },
+    // From an uploaded deck, which has no roles: the reference reads nothing from it.
+    { element: elementOf('image', { text: shown }), expected: [] },
+    { element: elementOf('image', { role: 'picture' }), expected: [] },
+  ];
+  for (const { element, expected } of cases) {
+    const deck = await annotateDeck(deckWith(element), createScriptedGateway([]), ANNOTATE_SETTINGS);
+    assert.deepEqual(deck.elements.el_1_1?.evidence, expected);
+  }
+});

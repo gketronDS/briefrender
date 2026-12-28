@@ -6,7 +6,7 @@ This is a word-matching check ported from the older pipeline. It does not compar
 npm run cli -- check <folder> [--strict]
 ```
 
-`check` reads `deck.json` and `plan.json` in the folder, compares the narration with the evidence, and writes the result into `plan.json` under `fact_check`. No model is asked and nothing is sent over the network.
+`check` reads `deck.json` and `plan.json` in the folder, compares the narration with the evidence, and writes the result into `plan.json` under `fact_check`. No model is asked and no text is sent over the network. If the plan run was recorded and tracking is set up when you check, `check` adds its counts on your own tracking server or in your trace storage, which can be a bucket; see [Tracking of plan runs](tracing-with-langfuse.md#what-the-check-matched-and-how-much-was-changed).
 
 **What a pass means:** in the scenes that were compared, every sentence that was audited repeats words of the deck, and at least 70% of the facts of the featured tables and charts appear somewhere in the narration. **It does not mean that the narration is correct.** In a review of 23 wrong narrations, comparing them caught 3, lowered a count for 2, and left no trace of the other 18. The command fails 9 of the 23: those 3, and 6 where it had nothing to compare. The other 14 exit with code 0.
 
@@ -33,11 +33,13 @@ At least 70% of the questions must be answered.
 
 **2. Does narration without evidence make claims?** When a scene cites no evidence that exists in the plan, each of its sentences of three words or more is a claim. A claim is supported when it contains a piece of evidence, is contained in one, or shares at least 70% of its different words with one. Any evidence in the plan counts, not only the scene's own.
 
-**3. Is the evidence the deck's?** The copy in `plan.json` must be what the plan step takes from `deck.json`: the same text, table, chart values and content hash for each element, and the same evidence. Evidence on an element that the plan step takes none from, such as a picture, counts as a difference too. So does an element that a scene features and `plan.json` holds no copy of. If any element differs, the check does not pass.
+**3. Is the evidence the deck's?** The copy in `plan.json` must be what the plan step takes from `deck.json`: the same text, table, chart values and content hash for each element, and the same evidence. Evidence on an element that the plan step takes none from, such as a picture in an uploaded deck, counts as a difference too. So does an element that a scene features and `plan.json` holds no copy of. If any element differs, the check does not pass.
 
 The check passes when there is no unsupported claim, enough questions are answered, the evidence is the deck's, and at least one thing was compared.
 
 ## Reading the output
+
+`Only code cited: …` names the scenes whose narration cites nothing but code from a brief. It does not change the result or the exit code. Code does not show what the app did, so read those scenes yourself.
 
 ```
 Scene   Claims checked      Unsupported  Facts stated

@@ -9,7 +9,7 @@ import { AUDIENCE_DESCRIPTIONS } from '../director/viewer.ts';
 import type { StageSettings } from '../director/plan-settings.ts';
 import type { JsonRequest, ModelGateway } from '../gateway/model-gateway.ts';
 import { MAX_MATERIAL_BYTES, MAX_SELECTED_PASSAGES, byteLength } from './story-limits.ts';
-import { STORY_SELECT_PROMPT_TEMPLATE, StorySelectReplySchema } from './story-prompts.ts';
+import { STORY_SELECT_PROMPT_ID, STORY_SELECT_PROMPT_TEMPLATE, STORY_SELECT_PROMPT_VERSION, StorySelectReplySchema } from './story-prompts.ts';
 
 // A heading or path inside a tag's attribute cannot end the attribute or the tag.
 function attributeText(text: string): string {
@@ -50,6 +50,7 @@ export function selectRequests(
   return parts.map((part, index) => ({
     stage: 'story.select',
     label: `part ${index + 1}`,
+    promptTemplate: { id: STORY_SELECT_PROMPT_ID, version: STORY_SELECT_PROMPT_VERSION },
     model: settings.model,
     maxTokens: settings.maxTokens,
     prompt: fillPromptTemplate(STORY_SELECT_PROMPT_TEMPLATE, {

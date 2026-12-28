@@ -51,7 +51,7 @@ export function exportTimeoutMs(totalFrames: number): number {
   return 60_000 + 2_000 * Math.ceil(totalFrames / 30);
 }
 
-function probeTimeoutMs(totalFrames: number): number {
+export function probeTimeoutMs(totalFrames: number): number {
   return 30_000 + 500 * Math.ceil(totalFrames / 30);
 }
 
@@ -203,7 +203,7 @@ export async function findPresenterProblem(jobFolder: string, manifest: RenderMa
 }
 
 // The first way the file differs from what the manifest asks for, or null when it matches.
-function describeMismatch(probe: VideoProbe, manifest: RenderManifest, size: { width: number; height: number }): string | null {
+export function describeMismatch(probe: VideoProbe, manifest: RenderManifest, size: { width: number; height: number }): string | null {
   const checks: [actual: string, expected: string][] = [
     [probe.codec, 'h264'],
     [`${probe.width}x${probe.height}`, `${size.width}x${size.height}`],
@@ -220,7 +220,7 @@ function describeMismatch(probe: VideoProbe, manifest: RenderManifest, size: { w
 }
 
 // The same for the audio stream, whose length must equal the video's within one frame.
-function describeAudioMismatch(probe: AudioProbe, track: AudioTrack, totalFrames: number): string | null {
+export function describeAudioMismatch(probe: AudioProbe, track: AudioTrack, totalFrames: number): string | null {
   const videoSeconds = totalFrames / 30;
   const lengthMatches = Math.abs(probe.durationSeconds - videoSeconds) <= 1 / 30;
   const wantedLength = `${videoSeconds.toFixed(2)} s of audio`;
@@ -313,14 +313,14 @@ interface FileSystemError {
   dest?: string;
 }
 
-function asFileSystemError(error: unknown): FileSystemError | null {
+export function asFileSystemError(error: unknown): FileSystemError | null {
   if (error instanceof Error && 'code' in error && typeof error.code === 'string' && /^E[A-Z0-9]+$/.test(error.code)) {
     return error as Error & FileSystemError;
   }
   return null;
 }
 
-function exportWriteFailed(problem: FileSystemError, outputFileName: string): ExportFailure {
+export function exportWriteFailed(problem: FileSystemError, outputFileName: string): ExportFailure {
   // For a rename, the destination is the file the user cares about.
   const target = problem.dest ?? problem.path;
   const operation = problem.syscall === 'rename' ? 'rename to' : (problem.syscall ?? 'use');
@@ -356,7 +356,7 @@ export async function exportVideo(request: ExportRequest, options: ExportOptions
 
 // The partial file's name: '.<output name>.<12 hex digits>.partial'. The random part keeps two
 // exports in the same folder from writing the same partial file.
-function partialFileName(outputFileName: string): string {
+export function partialFileName(outputFileName: string): string {
   return `.${outputFileName}.${randomBytes(6).toString('hex')}.partial`;
 }
 
@@ -374,7 +374,7 @@ function isPartialFileName(name: string, outputFileName: string): boolean {
 // partial video can stay in the job folder. Such files are ours by name, and the next export removes them first. (Two
 // renders of one folder at the same time are not supported: the later one would remove the
 // earlier one's partial file.) Only plain files are removed.
-async function removeLeftoverPartialFiles(jobFolder: string, outputFileName: string): Promise<void> {
+export async function removeLeftoverPartialFiles(jobFolder: string, outputFileName: string): Promise<void> {
   const entries = await readdir(jobFolder, { withFileTypes: true });
   for (const entry of entries) {
     if (entry.isFile() && isPartialFileName(entry.name, outputFileName)) {
@@ -383,16 +383,20 @@ async function removeLeftoverPartialFiles(jobFolder: string, outputFileName: str
   }
 }
 
+// Which filters and encoders FFmpeg needs besides the ones for every video.
+export function specialNeeds(manifest: RenderManifest): { withAudio: boolean; withPresenter: boolean } {
+  return {
+    withAudio: manifest.audio_track !== undefined,
+    withPresenter: manifest.scenes.some((scene) => scene.presenter !== undefined),
+  };
+}
+
 async function checkAndExport(request: ExportRequest, options: ExportOptions): Promise<ExportResult> {
   await removeLeftoverPartialFiles(request.jobFolder, request.outputFileName);
   const startedAt = performance.now();
   const tools: FfmpegTools = { ...DEFAULT_FFMPEG_TOOLS, ...options.tools };
 
-  const needs = {
-    withAudio: request.manifest.audio_track !== undefined,
-    withPresenter: request.manifest.scenes.some((scene) => scene.presenter !== undefined),
-  };
-  const checked = await checkFfmpeg(tools, request.encoder.encoder, { ...needs, signal: options.signal });
+  const checked = await checkFfmpeg(tools, request.encoder.encoder, { ...specialNeeds(request.manifest), signal: options.signal });
   if (checked.status === 'failed') {
     return checked;
   }

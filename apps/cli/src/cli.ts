@@ -3,7 +3,8 @@
 // (unless skipped) one picture per slide or page into a folder. Every other command has a file of its own,
 // <name>-command.ts: `brief` makes such a folder from a brief, with no .pptx, `plan`
 // (step 2) turns the folder's deck.json into plan.json, `render` (step 3a) turns both into
-// the manifest and the video, and `project` saves the folder in a database.
+// the manifest and the video, `project` saves the folder in a database, and `job` works on
+// what was saved there, in the background.
 import { mkdir, readFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -17,12 +18,14 @@ import type { UntrustedReadResult } from '../../media-executor/src/isolation/rea
 import { APP_USAGE_LINE, runAppCommand } from './app-command.ts';
 import { BRIEF_USAGE_LINE, runBriefCommand } from './brief-command.ts';
 import { CHECK_USAGE_LINE, runCheckCommand } from './check-command.ts';
+import { CODE_USAGE_LINE, runCodeCommand } from './code-command.ts';
 import { COLLECT_USAGE_LINE, runCollectCommand } from './collect-command.ts';
 import { decomposeReport } from './decompose-report.ts';
 import { DRAFT_USAGE_LINE, runDraftCommand } from './draft-command.ts';
 import { EDIT_USAGE_LINE, runEditCommand } from './edit-command.ts';
 import { FACTS_USAGE_LINE, runFactsCommand } from './facts-command.ts';
 import { INSPECT_USAGE_LINE, runInspectCommand } from './inspect-command.ts';
+import { JOB_USAGE_LINES } from './job-arguments.ts';
 import { PLAN_USAGE_LINE } from './plan-arguments.ts';
 import { interruptedExitCode, runPlanCommand } from './plan-command.ts';
 import type { InterruptSignal, PlanEnvironment } from './plan-command.ts';
@@ -32,7 +35,7 @@ import { RENDER_USAGE_LINE, runRenderCommand } from './render-command.ts';
 import { SCRIPT_USAGE_LINE, runScriptCommand } from './script-command.ts';
 import { STORY_USAGE_LINE, runStoryCommand } from './story-command.ts';
 import { TAKE_USAGE_LINE, runTakeCommand } from './take-command.ts';
-import { TRACKING_USAGE_LINE, runTrackingCommand } from './tracking-command.ts';
+import { TRACKING_COLLECT_USAGE_LINE, TRACKING_USAGE_LINE, runTrackingCommand } from './tracking-command.ts';
 import { UPDATE_USAGE_LINE, runUpdateCommand } from './update-command.ts';
 import { VOICE_USAGE_LINE, runVoiceCommand } from './voice-command.ts';
 
@@ -52,6 +55,7 @@ const USAGE_LINES = [
   STORY_USAGE_LINE,
   COLLECT_USAGE_LINE,
   DRAFT_USAGE_LINE,
+  CODE_USAGE_LINE,
   BRIEF_USAGE_LINE,
   FACTS_USAGE_LINE,
   PLAN_USAGE_LINE,
@@ -64,7 +68,9 @@ const USAGE_LINES = [
   APP_USAGE_LINE,
   RENDER_USAGE_LINE,
   TRACKING_USAGE_LINE,
+  TRACKING_COLLECT_USAGE_LINE,
   ...PROJECT_USAGE_LINES,
+  ...JOB_USAGE_LINES,
 ];
 
 // Only the first line keeps its 'Usage: '; the others are lined up under it. (The plan
@@ -181,6 +187,8 @@ export async function runCli(argv: string[], io: CliIo, planEnvironment?: PlanEn
   switch (argv[0]) {
     case 'brief':
       return runBriefCommand(commandArguments, io);
+    case 'code':
+      return runCodeCommand(commandArguments, io);
     case 'collect':
       return runCollectCommand(commandArguments, io, environment);
     case 'read':
@@ -199,11 +207,12 @@ export async function runCli(argv: string[], io: CliIo, planEnvironment?: PlanEn
     case 'inspect':
       return runInspectCommand(commandArguments, io);
     case 'check':
-      return runCheckCommand(commandArguments, io);
+      return runCheckCommand(commandArguments, io, { tracking: environment });
     case 'voice':
-      // The voice command gets its own key and nothing else of the environment.
+      // Its paid part gets its own key and nothing else of the environment.
       return runVoiceCommand(commandArguments, io, {
         environment: { elevenLabsApiKey: environment.env.ELEVENLABS_API_KEY, fetch: environment.fetch, onInterrupt: environment.onInterrupt },
+        tracking: environment,
       });
     case 'script':
       return runScriptCommand(commandArguments, io, environment);
@@ -212,15 +221,20 @@ export async function runCli(argv: string[], io: CliIo, planEnvironment?: PlanEn
     case 'story':
       return runStoryCommand(commandArguments, io, environment);
     case 'render':
-      return runRenderCommand(commandArguments, io, { onInterrupt: environment.onInterrupt });
+      return runRenderCommand(commandArguments, io, { isolation: { image: environment.env.BRIEFRENDER_READER_IMAGE }, onInterrupt: environment.onInterrupt, tracking: environment });
     case 'take':
-      return runTakeCommand(commandArguments, io, { fetch: environment.fetch });
+      return runTakeCommand(commandArguments, io, { fetch: environment.fetch, isolation: { image: environment.env.BRIEFRENDER_READER_IMAGE }, onInterrupt: environment.onInterrupt });
     case 'tracking':
-      return runTrackingCommand(commandArguments, io, environment.env);
+      return runTrackingCommand(commandArguments, io, environment);
     case 'project': {
-      // Loaded only here: it brings the database driver, which no other command needs.
+      // Loaded only here: it brings the database driver, which only `project` and `job` need.
       const { runProjectCommand } = await import('./project-command.ts');
       return runProjectCommand(commandArguments, io, environment.env);
+    }
+    case 'job': {
+      // Loaded only here, for the same reason.
+      const { runJobCommand } = await import('./job-command.ts');
+      return runJobCommand(commandArguments, io, environment);
     }
   }
 

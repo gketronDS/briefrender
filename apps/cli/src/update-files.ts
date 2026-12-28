@@ -1,10 +1,11 @@
 // Reads the brief of an update, and replaces deck.json and plan.json together.
-import { readFile, rm } from 'node:fs/promises';
-import { basename, join } from 'node:path';
+import { mkdir, readFile, rm } from 'node:fs/promises';
+import { basename, dirname, join } from 'node:path';
 import { MAX_BRIEF_BYTES, readBrief } from '../../../packages/contracts/src/brief.ts';
 import type { Brief } from '../../../packages/contracts/src/brief.ts';
 import type { Deck } from '../../../packages/contracts/src/deck.ts';
 import type { VideoPlan } from '../../../packages/contracts/src/video-plan.ts';
+import type { PictureFile } from '../../media-executor/src/brief-deck/make-deck.ts';
 import { readFileSafely } from '../../media-executor/src/brief-deck/safe-file.ts';
 import { findOutsideLink, outsideLinkRefusal, writeFileAtomically } from '../../media-executor/src/job-files.ts';
 import { readDeckFile, readPlanFile, replacePlanFile } from './edit-files.ts';
@@ -62,14 +63,18 @@ const PREVIOUS_PLAN = 'plan.previous.json';
 export interface NewTexts {
   newDeckText: string;
   newPlanText: string;
+  // The pictures the new deck.json names, each at a path made from its content.
+  pictureFiles: PictureFile[];
 }
 
 // Both old files are kept first. Then deck.json is replaced, then plan.json. If the second fails,
-// the first is put back. If the computer stops between them, every command refuses the pair,
-// because the plan names another deck, and the kept files bring it back.
+// the first is put back. If the computer stops between them, no video is made from the
+// pair, because the plan names another deck, and the kept deck brings it back.
+// Pictures are written before both, so deck.json never names one that is not there. They replace
+// no other picture, so they may stay when the update stops.
 // Returns null when both were written.
-export async function writeUpdate(folder: string, files: JobFiles, { newDeckText, newPlanText }: NewTexts, beforePlanReplace?: () => Promise<void>): Promise<Refusal | null> {
-  const outsideLink = await findOutsideLink(folder, ['deck.json', 'plan.json', PREVIOUS_DECK, PREVIOUS_PLAN]);
+export async function writeUpdate(folder: string, files: JobFiles, { newDeckText, newPlanText, pictureFiles }: NewTexts, beforePlanReplace?: () => Promise<void>): Promise<Refusal | null> {
+  const outsideLink = await findOutsideLink(folder, ['deck.json', 'plan.json', PREVIOUS_DECK, PREVIOUS_PLAN, ...pictureFiles.flatMap(({ path }) => [dirname(path), path])]);
   if (outsideLink !== null) {
     return refused(outsideLinkRefusal(outsideLink, 'changed'));
   }
@@ -80,6 +85,10 @@ export async function writeUpdate(folder: string, files: JobFiles, { newDeckText
     // The plan lock keeps this program's other commands out, but not a text editor.
     if (await hasChanged(folder, files)) {
       return refused(`deck.json or plan.json in ${folder} was changed by another program during this update; run the preview again.`);
+    }
+    for (const { path, png } of pictureFiles) {
+      await mkdir(dirname(join(folder, path)), { recursive: true });
+      await writeFileAtomically(join(folder, path), png);
     }
     const earlierBackups = await Promise.all(backups.map(readIfThere));
     await writeFileAtomically(backups[0], files.deckText);
