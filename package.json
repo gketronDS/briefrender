@@ -12,6 +12,7 @@
     "demo:scene": "node apps/web/demo/server.ts",
     "cli": "node apps/cli/src/main.ts",
     "evaluate": "node apps/orchestrator/evaluation/main.ts",
+    "cases": "node apps/orchestrator/source-cases/main.ts",
     "try": "node --disable-warning=ExperimentalWarning infra/try-loop/main.ts",
     "on": "node --disable-warning=ExperimentalWarning infra/local/on.ts",
     "off": "node --disable-warning=ExperimentalWarning infra/local/off.ts",
