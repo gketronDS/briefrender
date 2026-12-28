@@ -16,6 +16,8 @@ export interface FileCheckLimits {
   maxFiles: number;
   // No further file is begun once this many bytes were read. One large file may pass the limit.
   maxBytes: number;
+  // Aborted when the program is ending: no further file is begun.
+  stop?: AbortSignal;
 }
 
 export interface FileProblem extends FilePlace {
@@ -53,7 +55,7 @@ export async function checkStoredFiles(services: CheckServices, after: FilePlace
   const rows = await readObjectsAfter(services, after, limits.maxFiles);
   const report: FileCheckReport = { checkedFiles: 0, checkedBytes: 0, problems: [], next: null };
   for (const row of rows) {
-    if (report.checkedBytes >= limits.maxBytes) {
+    if (report.checkedBytes >= limits.maxBytes || limits.stop?.aborted) {
       return report;
     }
     const problem = await checkOne(services, row);

@@ -6,8 +6,9 @@ export interface UpkeepTask {
   // For the log.
   name: string;
   // Does a limited amount of work, and gives how long to wait before the next step. Two workers
-  // may do the same step at the same time, so that has to do no harm.
-  step(): Promise<{ waitMs: number }>;
+  // may do the same step at the same time, so that has to do no harm. `stop` is aborted when the
+  // program is ending, and waits only for this step.
+  step(stop: AbortSignal): Promise<{ waitMs: number }>;
 }
 
 export interface UpkeepOptions {
@@ -28,7 +29,7 @@ async function repeat(task: UpkeepTask, { stop, log, retryMs = RETRY_MS }: Upkee
   while (!stop.aborted) {
     let waitMs = retryMs;
     try {
-      ({ waitMs } = await task.step());
+      ({ waitMs } = await task.step(stop));
     } catch (error) {
       // Whatever it was, the jobs must go on. Only its kind is logged: the message may hold a
       // customer's words.

@@ -10,6 +10,8 @@ import { createTestDatabase } from '../src/testing/test-database.ts';
 import type { TestDatabase } from '../src/testing/test-database.ts';
 import { fileCheckTask } from '../src/upkeep/file-check-task.ts';
 
+const NEVER = new AbortController().signal;
+
 let testDatabase: TestDatabase;
 let sample: SampleProject;
 before(async () => {
@@ -34,7 +36,7 @@ test('the check goes on where it was, rests a day after the last file, and then 
   const task = fileCheckTask(sample.services, (line) => lines.push(line), { maxFiles: 1, maxBytes: 1_000_000 });
   const waits = [];
   for (let step = 0; step < 4; step += 1) {
-    waits.push((await task.step()).waitMs);
+    waits.push((await task.step(NEVER)).waitMs);
   }
   const [firstFile, secondFile] = [...projectOf.keys()].sort();
   const lineOf = (sha256: string) => `Stored file ${sha256} is missing (used by ${projectOf.get(sha256)}).`;

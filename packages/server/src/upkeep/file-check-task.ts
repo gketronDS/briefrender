@@ -8,21 +8,20 @@ import type { UpkeepTask } from './run-upkeep.ts';
 const LIMITS: FileCheckLimits = { maxFiles: 100, maxBytes: 200_000_000 };
 const BETWEEN_STEPS_MS = 60_000;
 const BETWEEN_ROUNDS_MS = 24 * 60 * 60_000;
-// When the storage itself is away, every file has a problem.
-const LOGGED_PROBLEMS = 5;
+// When the storage itself is away, every file has a problem, and naming them all helps nobody.
+const MIN_FILES_TO_BLAME_STORAGE = 5;
 
 export function fileCheckTask(services: Pick<ProjectServices, 'database' | 'objects'>, log: (line: string) => void, limits = LIMITS): UpkeepTask {
   let place: FilePlace | null = null;
   return {
     name: 'The check of stored files',
-    step: async () => {
-      const { problems, next } = await checkStoredFiles(services, place, limits);
+    step: async (stop) => {
+      const { problems, checkedFiles, next } = await checkStoredFiles(services, place, { ...limits, stop });
       place = next;
-      for (const problem of problems.slice(0, LOGGED_PROBLEMS)) {
-        log(problemLine(problem));
-      }
-      if (problems.length > LOGGED_PROBLEMS) {
-        log(`${problems.length - LOGGED_PROBLEMS} more stored files have a problem. If it is nearly all of them, look at the storage first.`);
+      if (problems.length === checkedFiles && checkedFiles >= MIN_FILES_TO_BLAME_STORAGE) {
+        log(`All ${checkedFiles} stored files that were just checked have a problem. Look first whether the storage is there.`);
+      } else {
+        problems.forEach((problem) => log(problemLine(problem)));
       }
       return { waitMs: next === null ? BETWEEN_ROUNDS_MS : BETWEEN_STEPS_MS };
     },
