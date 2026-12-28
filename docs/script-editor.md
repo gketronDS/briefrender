@@ -64,7 +64,7 @@ When the plan no longer has a scene that was recorded with a camera, the player 
 
 When a scene's file could not be fetched, that scene is silent too; Play asks for it again. When the browser does not start the sound at all, the video stops after a few seconds and says so, because the picture follows the sound.
 
-When `render` would refuse the video for another reason, such as a slide or a camera file that was changed, there is no picture but the same message that `render` gives. When the editor does not answer, the video you have stays, with a note that it may be out of date.
+When `render` would refuse the video for another reason, such as a slide or a camera file that was changed, there is no picture but the same message that `render` gives. One case the player does not notice: a camera file that was made anew by hand, with its new `sha256` in `presenter.json`, but not with 30 pictures a second. Only `render` looks into the file. When the editor does not answer, the video you have stays, with a note that it may be out of date.
 
 ## What a scene shows
 
