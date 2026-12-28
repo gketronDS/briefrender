@@ -1,43 +1,27 @@
 // Records takes in the teleprompter. It joins the parts: the teleprompter says when the words move,
-// voice-recorder.ts has the microphone, take-flow.ts knows what may follow what, recorder-panel.ts
+// voice-recorder.ts has the microphone and the camera, take-flow.ts knows what may follow what, recorder-panel.ts
 // shows it, and take-saver.ts brings the take to the server.
 //
 // Until the server has a recording it is only here, in `recorded`. As long as that is so, this file
 // lets the teleprompter neither close nor go on, and the browser asks before the page is left.
+import { makeFacePreview } from './face-preview.ts';
 import { makeRecorderPanel } from './recorder-panel.ts';
+import { makeRememberedDevices } from './remembered-devices.ts';
 import { makeSilenceWatch, makeTakeClock, QUIETEST_VOICE, secondsLeft, TAKE_LIMITS } from './take-clock.ts';
-import { FIRST_STATE, mayGoOnByItself, mayRecord, nextState, takeIsAtRisk } from './take-flow.ts';
+import { FIRST_STATE, isBusy, isWithCamera, mayGoOnByItself, mayRecord, nextState, takeIsAtRisk } from './take-flow.ts';
 import type { FlowEvent, FlowState } from './take-flow.ts';
 import { makeTakeSaver } from './take-saver.ts';
 import type { RecordedTake, TakeRecorderHost } from './take-saver.ts';
-import { CANNOT_RECORD, cannotStart, GO_ON_SPEAKING, MICROPHONE_LOST, microphoneProblem, takeSentence, whyNotRecorded } from './take-sentences.ts';
-import type { Phase, RunEnd, Teleprompter, TeleprompterScene } from './teleprompter-types.ts';
-import { browserCanRecord, listMicrophones, makeVoiceRecorder } from './voice-recorder.ts';
-import type { Recording } from './voice-recorder.ts';
+import { cannotRecord, cannotStart, GO_ON_SPEAKING, lostSentence, openingProblem, takeSentence, whyNotRecorded } from './take-sentences.ts';
+import type { LeaveWish, Phase, RunEnd, Teleprompter, TeleprompterScene } from './teleprompter-types.ts';
+import { browserCanRecord, listDevices, makeVoiceRecorder } from './voice-recorder.ts';
+import type { Device, Recording } from './voice-recorder.ts';
 
-const MICROPHONE_KEY = 'teleprompter-microphone';
 const LOOK_AT_CLOCK_MS = 200;
 const PATIENCE_WITH_SILENCE_MS = 4_000;
 
-// A browser may refuse to store anything. Then the browser's own choice of microphone counts.
-function rememberedMicrophone(): string {
-  try {
-    return window.localStorage.getItem(MICROPHONE_KEY) ?? '';
-  } catch {
-    return '';
-  }
-}
-
-function rememberMicrophone(id: string): void {
-  try {
-    window.localStorage.setItem(MICROPHONE_KEY, id);
-  } catch {
-    // It is asked for again next time.
-  }
-}
-
-function download({ sound, extension }: Recording, sceneId: string): void {
-  const address = URL.createObjectURL(sound);
+function download({ content, extension }: Recording, sceneId: string): void {
+  const address = URL.createObjectURL(content);
   const link = document.createElement('a');
   link.href = address;
   link.download = `${sceneId}-recording.${extension}`;
@@ -47,13 +31,16 @@ function download({ sound, extension }: Recording, sceneId: string): void {
 }
 
 export function recordTakes(teleprompter: Teleprompter, host: TakeRecorderHost, limits = TAKE_LIMITS): void {
-  const recorder = makeVoiceRecorder(loseMicrophone);
+  const recorder = makeVoiceRecorder(loseDevice);
+  const remembered = makeRememberedDevices(() => window.localStorage);
   const saver = makeTakeSaver(host, happen);
   const panel = makeRecorderPanel(
-    { practise, record: openMicrophone, tryAgain, download: downloadTake, throwAway, useSaved, recordAgain: teleprompter.start, goToNext: teleprompter.goToNext },
+    { practise, record: openDevices, chooseDevice: remembered.write, tryAgain, download: downloadTake, throwAway, useSaved, recordAgain: teleprompter.start, goToNext: teleprompter.goToNext },
     teleprompter.focus,
   );
+  const preview = makeFacePreview();
   teleprompter.slot.append(panel.root);
+  teleprompter.besideWords.append(preview.root);
 
   let state: FlowState = FIRST_STATE;
   let phase: Phase = 'ready';
@@ -68,10 +55,15 @@ export function recordTakes(teleprompter: Teleprompter, host: TakeRecorderHost, 
   let highestLevel = 0;
   // Saving a take or putting it in use, while that is going on.
   let inProgress: Promise<void> | null = null;
+  // The person wants to close the teleprompter, which waits for the take.
+  let isClosing = false;
+  // The recorder is about to hand over the recording, and needs the devices until then.
+  let isEndingRecording = false;
 
   function show(): void {
+    preview.show(state.microphone.kind === 'on' ? recorder.picture() : null);
     const whyNot = whyNotRecorded(host.sceneToRecord(shownSceneId));
-    panel.show({ state, phase, whyNot, sceneId: shownSceneId, hasNext: teleprompter.hasNext() });
+    panel.show({ state, phase, whyNot, sceneId: shownSceneId, hasNext: teleprompter.hasNext(), isClosing });
   }
 
   function happen(event: FlowEvent): void {
@@ -79,34 +71,29 @@ export function recordTakes(teleprompter: Teleprompter, host: TakeRecorderHost, 
     show();
   }
 
-  // ── The microphone ─────────────────────────────────────────────────────────
+  // ── The microphone and the camera ──────────────────────────────────────────
 
-  // Empty when the person has never chosen one.
-  function microphoneToOpen(): string {
-    const chosen = panel.chosenMicrophone();
-    return chosen === '' ? rememberedMicrophone() : chosen;
-  }
-
-  async function openMicrophone(): Promise<void> {
-    happen({ kind: 'microphone_asked' });
-    if (!browserCanRecord()) {
-      happen({ kind: 'microphone_failed', problem: CANNOT_RECORD });
+  // Whatever is on goes off first, so the camera does not stay on for a recording of the voice alone.
+  async function openDevices(withCamera: boolean): Promise<void> {
+    recorder.close();
+    happen({ kind: 'microphone_asked', withCamera });
+    if (!browserCanRecord(withCamera)) {
+      happen({ kind: 'microphone_failed', problem: cannotRecord(withCamera) });
       return;
     }
-    const wanted = panel.chosenMicrophone();
-    const opened = await recorder.open(microphoneToOpen());
+    // Not what the lists show: when the chosen device is not connected, that is another one, and the
+    // chosen one is to be used again as soon as it is back.
+    const opened = await recorder.open({ microphoneId: remembered.read('microphone'), withCamera, cameraId: remembered.read('camera') });
     if (opened === null) {
-      // The person has gone back to practising, or has chosen another microphone meanwhile.
+      // The person has gone back to practising, or has chosen another device meanwhile.
       return;
     }
     if (!opened.ok) {
-      happen({ kind: 'microphone_failed', problem: microphoneProblem(opened.error) });
-      // The choice is remembered, so without the list a reload would not help either.
-      await showMicrophones();
+      happen({ kind: 'microphone_failed', problem: openingProblem(opened.error, withCamera) });
+      // So that another one can be chosen. The one that does not start is remembered, and would be
+      // asked for again and again.
+      await showDevices();
       return;
-    }
-    if (wanted !== '') {
-      rememberMicrophone(wanted);
     }
     happen({ kind: 'microphone_opened' });
     if (panel.root.contains(document.activeElement)) {
@@ -114,30 +101,25 @@ export function recordTakes(teleprompter: Teleprompter, host: TakeRecorderHost, 
       teleprompter.focus();
     }
     followLevel();
-    await showMicrophones();
+    await showDevices();
   }
 
-  // The one that is on, or the one that could not be opened. Null when there is nothing to choose.
-  function microphoneToShow(): string | null {
-    switch (state.microphone.kind) {
-      case 'on':
-        return recorder.microphoneId();
-      case 'failed':
-        return microphoneToOpen();
-      default:
-        return null;
-    }
-  }
-
-  async function showMicrophones(): Promise<void> {
-    if (microphoneToShow() === null) {
+  async function showDevices(): Promise<void> {
+    const { microphone } = state;
+    if (microphone.kind !== 'on' && microphone.kind !== 'failed') {
       return;
     }
-    const microphones = await listMicrophones();
-    // Asked again: the person may have gone back to practising meanwhile.
-    const shownId = microphoneToShow();
-    if (shownId !== null) {
-      panel.showMicrophones(microphones, shownId);
+    const { microphones, cameras } = await listDevices();
+    if (state.microphone !== microphone) {
+      // Turned off, or opened anew, meanwhile.
+      return;
+    }
+    const isOn = microphone.kind === 'on';
+    // After a failure nothing is in use, and the lists show what was asked for.
+    panel.showDevices('microphone', microphones, isOn ? recorder.microphoneId() : remembered.read('microphone'));
+    if (microphone.withCamera) {
+      // Without a camera its list is not on the screen, and the last choice stays in it.
+      panel.showDevices('camera', cameras, isOn ? recorder.cameraId() : remembered.read('camera'));
     }
   }
 
@@ -167,12 +149,18 @@ export function recordTakes(teleprompter: Teleprompter, host: TakeRecorderHost, 
     happen({ kind: 'practice_chosen' });
   }
 
-  function loseMicrophone(): void {
+  // Saving can last minutes, and the light of the camera must not stay on for that.
+  function releaseDevices(): void {
+    recorder.close();
+    happen({ kind: 'devices_released' });
+  }
+
+  function loseDevice(lost: Device): void {
     if (state.microphone.kind !== 'on') {
       return;
     }
-    happen({ kind: 'microphone_failed', problem: MICROPHONE_LOST });
-    endTake('lost');
+    happen({ kind: 'microphone_failed', problem: lostSentence(lost, isWithCamera(state)) });
+    endTake(lost === 'camera' ? 'camera_lost' : 'lost');
     recorder.close();
   }
 
@@ -203,7 +191,7 @@ export function recordTakes(teleprompter: Teleprompter, host: TakeRecorderHost, 
       recorder.start();
     } catch (error) {
       recorder.close();
-      happen({ kind: 'microphone_failed', problem: cannotStart(error) });
+      happen({ kind: 'microphone_failed', problem: cannotStart(error, isWithCamera(state)) });
       return false;
     }
     recorded = { id: crypto.randomUUID(), scene, wordsSha256: planScene.wordsSha256, end: 'done', isSilent: false, recording: null };
@@ -247,7 +235,7 @@ export function recordTakes(teleprompter: Teleprompter, host: TakeRecorderHost, 
   }
 
   // Ends a take that the person has not ended.
-  function endTake(end: 'limit' | 'lost'): void {
+  function endTake(end: 'left' | 'limit' | 'lost' | 'camera_lost'): void {
     if (state.take.kind === 'recording' && recorded !== null) {
       recorded.end = end;
       teleprompter.stop();
@@ -285,14 +273,26 @@ export function recordTakes(teleprompter: Teleprompter, host: TakeRecorderHost, 
     inProgress = thisWork;
   }
 
+  async function endRecording(): Promise<{ recording: Recording; isWhole: boolean }> {
+    isEndingRecording = true;
+    try {
+      return await recorder.stop(limits.tailMs);
+    } finally {
+      isEndingRecording = false;
+      if (isClosing) {
+        releaseDevices();
+      }
+    }
+  }
+
   async function finishTake(take: RecordedTake, spokenMs: number): Promise<void> {
-    const { recording, isWhole } = await recorder.stop(limits.tailMs);
+    const { recording, isWhole } = await endRecording();
     take.recording = recording;
     take.isSilent = highestLevel < QUIETEST_VOICE;
     if (!isWhole && take.end === 'done') {
       take.end = 'cut_short';
     }
-    if (recording.sound.size === 0) {
+    if (recording.content.size === 0) {
       happen({ kind: 'nothing_recorded', why: 'empty' });
     } else if (spokenMs < limits.shortestMs) {
       happen({ kind: 'nothing_recorded', why: 'too_short' });
@@ -333,12 +333,20 @@ export function recordTakes(teleprompter: Teleprompter, host: TakeRecorderHost, 
 
   // ── The teleprompter ───────────────────────────────────────────────────────
 
-  function mayLeave(byItself: boolean): boolean | Promise<boolean> {
+  function mayLeave(wish: LeaveWish): boolean | Promise<boolean> {
+    isClosing = wish === 'close';
+    if (isClosing && !isEndingRecording) {
+      releaseDevices();
+    }
+    show();
     function answer(): boolean {
+      // Either it closes now, or it stays open because the take could not be saved.
+      isClosing = false;
+      show();
       if (takeIsAtRisk(state)) {
         panel.callAttention();
       }
-      return byItself ? mayGoOnByItself(state) : !takeIsAtRisk(state);
+      return wish === 'next_by_itself' ? mayGoOnByItself(state) : !takeIsAtRisk(state);
     }
     return inProgress === null ? answer() : inProgress.then(answer);
   }
@@ -388,7 +396,18 @@ export function recordTakes(teleprompter: Teleprompter, host: TakeRecorderHost, 
       event.preventDefault();
     }
   });
-  if (browserCanRecord()) {
-    navigator.mediaDevices.addEventListener('devicechange', () => void showMicrophones());
+  // The browser may keep the page to come back to it; its camera must not stay on meanwhile, and the
+  // page must not say then that it is on.
+  window.addEventListener('pagehide', () => {
+    // While its devices are on: a take cannot end without them.
+    endTake('left');
+    if (takeIsAtRisk(state) || isBusy(state)) {
+      releaseDevices();
+    } else {
+      practise();
+    }
+  });
+  if (browserCanRecord(false)) {
+    navigator.mediaDevices.addEventListener('devicechange', () => void showDevices());
   }
 }

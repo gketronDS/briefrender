@@ -11,11 +11,13 @@ import type { VoiceEnvironment } from '../../cli/src/voice-elevenlabs.ts';
 import { runCli } from '../../cli/src/cli.ts';
 import { FAKE_KEY, fakeElevenLabs, neverAnswers } from '../../media-executor/src/testing/fake-elevenlabs.ts';
 import { runTestFfmpeg } from '../../media-executor/src/testing/audio.ts';
+import { writeCameraRecording } from '../../media-executor/src/testing/camera-recording.ts';
 import { writeMarkerJob } from '../../media-executor/src/testing/marker-job.ts';
 import { loadPageFiles } from '../../script-editor/page-files.ts';
 import type { ScriptServer } from '../../script-editor/server.ts';
 import { connectEditor, NO_NETWORK, saveBody } from '../../script-editor/testing/editor-client.ts';
 import type { EditorClient } from '../../script-editor/testing/editor-client.ts';
+import { MAX_CLIP_BYTES } from '../../media-executor/src/voice/voice-file.ts';
 import { MAX_REQUEST_BYTES } from '../../script-editor/request-guard.ts';
 import { createFolderProjects } from './folder-projects.ts';
 import { loadListPageFiles, loadNewVideoPage, loadStoryPage } from './list-page-files.ts';
@@ -56,7 +58,7 @@ async function openApp(t: TestContext, names: string[], voice: Partial<VoiceEnvi
     store: await createFolderProjects(root),
     runCommand: runCli,
     port: 0,
-    story: { env: {}, fetch: NO_NETWORK }, voice: { elevenLabsApiKey: undefined, fetch: NO_NETWORK, ...voice },
+    links: { fetch: NO_NETWORK }, story: { env: {}, fetch: NO_NETWORK }, voice: { elevenLabsApiKey: undefined, fetch: NO_NETWORK, ...voice },
     terminal: quiet,
     hasSay: false,
     uploadsFolder,
@@ -98,7 +100,7 @@ test('every script of the pages finds what it imports, and the pages run nothing
     const imported = ts.preProcessFile(source).importedFiles.map(({ fileName }) => new URL(fileName, `http://app${address}`).pathname);
     pending.push(...imported.filter((path) => !pending.includes(path)));
   }
-  assert.equal(pending.length, 18);
+  assert.equal(pending.length, 19);
   const html = `${String(files.get('/')?.content)}${String((await loadNewVideoPage('token')).content)}${String((await loadStoryPage())('token', '/projects/1f').content)}`;
   assert.ok(!html.includes('{{'));
   assert.doesNotMatch(html, /<script(?![^>]*\ssrc="\/)|<style|\sstyle=|\son\w+=|(src|href)="(?!\/)/);
@@ -183,13 +185,13 @@ async function makeRecording(): Promise<Buffer> {
   return readFile(path);
 }
 
-test('the page of a video may use the microphone and gets what it needs to record', async (t) => {
+test('the page of a video may use the microphone and the camera, and gets what it needs to record', async (t) => {
   const app = await openApp(t, ['one']);
   const page = await app.get(`${await app.prefixOf('one')}/`);
-  assert.match(page.headers.get('permissions-policy') ?? '', /^microphone=\(self\), camera=\(\)/);
+  assert.match(page.headers.get('permissions-policy') ?? '', /^microphone=\(self\), camera=\(self\)/);
   const html = await page.text();
   assert.ok(html.includes('href="/page/recording/recording.css"'));
-  for (const address of ['/page/recording/recording.css', '/page/recording/teleprompter.ts', '/page/recording/voice-recorder.ts']) {
+  for (const address of ['/page/recording/recording.css', '/page/recording/teleprompter.ts', '/page/recording/voice-recorder.ts', '/page/recording/face-preview.ts']) {
     assert.equal((await app.get(address)).status, 200, address);
   }
 });
@@ -221,12 +223,44 @@ test('a take lands in the video it was recorded for, and is used, heard and take
   assert.equal((await two.view()).scenes[0]?.usesRecording, false);
 });
 
+const CAMERA_TYPE = { 'content-type': 'video/webm;codecs=vp8,opus' };
+
+test('a take with a face, its corner and its size belong to one video', async (t) => {
+  const app = await openApp(t, ['one', 'two']);
+  const two = await app.open('two');
+  const twoPrefix = await app.prefixOf('two');
+  const path = join(scratch, 'camera.webm');
+  await writeCameraRecording(path);
+  const saved = await two.record('scn_01', await readFile(path), CAMERA_TYPE);
+  assert.equal(saved.status, 200, saved.text);
+
+  const { fingerprint } = await two.view();
+  const choice = { base_fingerprint: fingerprint, scene_id: 'scn_01', take: 1, accept_other_words: false, show_face: true };
+  assert.equal((await two.change('/api/take/use', choice)).status, 200);
+  assert.equal((await two.change('/api/presenter', { base_fingerprint: fingerprint, corner: 'top_left', size: 'large' })).status, 200);
+  const { presenter, scenes: [scene] } = await two.view();
+  assert.deepEqual([scene?.face, presenter.corner, presenter.size], ['shown', 'top_left', 'large']);
+  assert.ok(!(await readdir(join(app.root, 'one'))).includes('presenter.json'));
+
+  const player = (await (await app.get(`${twoPrefix}/api/player`)).json()) as any;
+  const urls = [scene?.takes[0]?.video?.url ?? '', ...player.video.presenters.map((file: any) => file.url)];
+  assert.equal(urls.length, 2);
+  for (const url of urls) {
+    assert.ok(url.startsWith(`${twoPrefix}/files/`), url);
+    assert.equal((await app.get(url, { range: 'bytes=0-3' })).status, 206, url);
+  }
+});
+
 test('a recording may be larger than any other request', async (t) => {
   const app = await openApp(t, ['one']);
   const editor = await app.open('one');
   // It is no sound, so it is refused, but only after all of it was read.
   const answer = await editor.record('scn_01', Buffer.alloc(MAX_REQUEST_BYTES + 1));
   assert.equal(answer.status, 422, answer.text);
+  // One with a picture may be larger still.
+  const tooLargeForSound = Buffer.alloc(MAX_CLIP_BYTES + 1);
+  assert.equal((await editor.record('scn_01', tooLargeForSound)).status, 413);
+  assert.equal((await editor.record('scn_01', tooLargeForSound, CAMERA_TYPE)).status, 422);
   assert.deepEqual(await readdir(app.uploadsFolder), []);
 });
 
@@ -335,7 +369,7 @@ test('the store is asked for the one local person each time', async (t) => {
     create: async () => assert.fail('nothing is made here'),
     change: async () => assert.fail('nothing is changed here'),
   };
-  const started = await startWebApp({ store, runCommand: runCli, port: 0, story: { env: {}, fetch: NO_NETWORK }, voice: { elevenLabsApiKey: undefined, fetch: NO_NETWORK }, terminal: quiet, hasSay: false });
+  const started = await startWebApp({ store, runCommand: runCli, port: 0, links: { fetch: NO_NETWORK }, story: { env: {}, fetch: NO_NETWORK }, voice: { elevenLabsApiKey: undefined, fetch: NO_NETWORK }, terminal: quiet, hasSay: false });
   assert.ok(started.status === 'listening');
   t.after(() => started.server.close('SIGTERM'));
   await fetch(new URL('/api/projects', started.server.address));

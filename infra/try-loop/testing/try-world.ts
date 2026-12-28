@@ -3,9 +3,9 @@
 // process of its own.
 import { execFile, spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
+import { randomInt } from 'node:crypto';
 import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
-import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { TestContext } from 'node:test';
@@ -64,12 +64,24 @@ if (existsSync(${JSON.stringify(join(world, 'install-hangs'))})) setInterval(() 
 `;
 }
 
+// Below the ports that Linux and macOS hand out by themselves (from 32768 and 49152). One of those
+// could be given to another program between this look and the moment the page starts to listen.
+const LOWEST_PORT = 20_000;
+const PORT_COUNT = 12_000;
+
 async function freePort(): Promise<number> {
+  while (true) {
+    const port = LOWEST_PORT + randomInt(PORT_COUNT);
+    if (await isFree(port)) return port;
+  }
+}
+
+async function isFree(port: number): Promise<boolean> {
   const server = createServer();
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const { port } = server.address() as AddressInfo;
-  await new Promise((resolve) => server.close(resolve));
-  return port;
+  return await new Promise((resolve) => {
+    server.once('error', () => resolve(false));
+    server.listen(port, '127.0.0.1', () => server.close(() => resolve(true)));
+  });
 }
 
 export async function until<T>(what: string, look: () => Promise<T | null | false> | T | null | false): Promise<T> {
