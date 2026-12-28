@@ -95,6 +95,14 @@ const EvaluatorSchema = z.discriminatedUnion('kind', [
   }),
 ]);
 
+// Written down before the run, so that nobody picks the question that fits the results.
+export const QuestionSchema = z.strictObject({
+  text,
+  decides: z.enum(DIMENSIONS),
+  // As a share. At most 20 points: with a larger one, a great loss would pass as "about the same".
+  smallest_change_that_matters: z.number().gt(0).max(0.2),
+});
+
 // The evaluator of a mark that a person gave: see person-review.ts. It is never in the record
 // itself, because the record is written before anybody reads the results.
 export const PERSON = 'person';
@@ -111,12 +119,7 @@ export const RunRecordSchema = z
     started_at: z.iso.datetime(),
     finished_at: z.iso.datetime(),
     // Written down before the run, so that nobody picks the question after seeing the answers.
-    question: z.strictObject({
-      text,
-      decides: z.enum(DIMENSIONS),
-      // As a share. At most 20 points: with a larger one, a great loss would pass as "about the same".
-      smallest_change_that_matters: z.number().gt(0).max(0.2),
-    }),
+    question: QuestionSchema,
     version_tested: z.strictObject({
       commit: COMMIT,
       branch: text.nullable(),
@@ -133,8 +136,10 @@ export const RunRecordSchema = z
       node_version: name,
       repeats: z.int().min(1).max(100),
       // Cases of one family come from the same material and count as one.
+      // `approved`: a person approved the expected results of this version. A draft may run too, but
+      // then the run is a trial and no benchmark.
       cases: z
-        .array(z.strictObject({ id: name, version: z.int().min(1), sha256: SHA256, family: name, split: name, asks: z.array(AskSchema).min(1).max(200) }))
+        .array(z.strictObject({ id: name, version: z.int().min(1), sha256: SHA256, family: name, split: name, approved: z.boolean(), asks: z.array(AskSchema).min(1).max(200) }))
         .min(1)
         .max(500),
       evaluators: z.array(EvaluatorSchema).min(1).max(50),

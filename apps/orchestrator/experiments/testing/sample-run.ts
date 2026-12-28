@@ -47,6 +47,7 @@ export function sampleRun(variant: RunRecord['variant']): RunRecord {
     sha256: String(index).repeat(64),
     family: `family-${index + 1}`,
     split: 'development',
+    approved: true,
     asks: structuredClone(ASKS),
   }));
   return {

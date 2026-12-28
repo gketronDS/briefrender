@@ -37,6 +37,8 @@ export interface Spending {
 
 export interface Comparison {
   isRehearsal: boolean;
+  // Cases whose expected results no person approved.
+  draftCases: string[];
   decides: Dimension;
   smallestChange: number;
   // The verdict on the question that was written down before the run.
@@ -80,6 +82,7 @@ export function compareRuns(baseline: RunRecord, candidate: RunRecord): Comparis
   const isOpen = markedOnOneSide.length > 0 || (openCritical.length > 0 && decisive !== 'worse');
   const comparison: Comparison = {
     isRehearsal: baseline.kind === 'rehearsal',
+    draftCases: baseline.exam.cases.filter((item) => !item.approved).map((item) => item.id),
     decides,
     smallestChange: smallest_change_that_matters,
     verdict: blockedBy.length > 0 ? 'blocked' : isOpen ? 'incomplete' : decisive,
