@@ -59,7 +59,7 @@ test('a newer version is known, and the folder is compared with its own', async 
 
 test('a folder with no project, or with a version of another history, is refused', async () => {
   const { projectId } = job.first;
-  await writeProjectLink(job.folder, { projectId, versionNumber: 1, versionId: randomUUID(), pending: null });
+  await writeProjectLink(job.folder, { projectId, versionNumber: 1, versionId: randomUUID(), voiceTrackId: null, pending: null });
   assert.equal(await refusalCode(job.folder), 'version_not_found');
   await rm(join(job.folder, 'project.json'));
   assert.equal(await refusalCode(job.folder), 'not_linked');
@@ -69,11 +69,11 @@ test('a folder with no project, or with a version of another history, is refused
 test('a save that was interrupted is settled first, and stays noted while the database is silent', async () => {
   await changePlan(job.folder, 'Changed');
   const { projectId, versionId } = job.first;
-  await writeProjectLink(job.folder, { projectId, versionNumber: 1, versionId, pending: { kind: 'version', mutationId: `saveVersion:${'0'.repeat(64)}` } });
+  await writeProjectLink(job.folder, { projectId, versionNumber: 1, versionId, voiceTrackId: null, pending: { kind: 'version', mutationId: `saveVersion:${'0'.repeat(64)}` } });
   const noted = await readFile(join(job.folder, 'project.json'), 'utf8');
   assert.equal((await folderState(unreachable(job.services), LOCAL_PRINCIPAL, job.folder)).status, 'unknown');
   assert.equal(await readFile(join(job.folder, 'project.json'), 'utf8'), noted);
 
   assert.deepEqual((await stateOf(job.folder)).changed, ['plan.json']);
-  assert.deepEqual(await readProjectLink(job.folder), { status: 'linked', link: { projectId, versionNumber: 1, versionId, pending: null } });
+  assert.deepEqual(await readProjectLink(job.folder), { status: 'linked', link: { projectId, versionNumber: 1, versionId, voiceTrackId: null, pending: null } });
 });

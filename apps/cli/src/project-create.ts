@@ -72,7 +72,7 @@ async function createFromLockedFolder(services: ProjectServices, principal: Prin
   }
   const { projectId, versionNumber, versionId } = outcome.value;
   // The version this folder really holds, also when the project has gone on since.
-  const linkProblem = await tryToLink(folder, { projectId, versionNumber, versionId, pending: null });
+  const linkProblem = await tryToLink(folder, { projectId, versionNumber, versionId, voiceTrackId: null, pending: null });
   // A repeated request copies nothing, and stored files may have gone missing since.
   const files = original === null ? prepared.files : [...prepared.files, original];
   const storedAgain = outcome.replayed ? await storeEarlierFiles(services, principal, outcome.value, files) : [];

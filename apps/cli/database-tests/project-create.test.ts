@@ -52,7 +52,7 @@ test('create saves the folder under its own name, links it, and names what is no
   assert.deepEqual(result.notKept, { files: ['voice.json'], original: 'not_kept' });
   assert.deepEqual([result.alreadyAtVersion, result.linkProblem], [null, null]);
   const { projectId, versionId } = result.version;
-  assert.deepEqual(await readProjectLink(folder), { status: 'linked', link: { projectId, versionNumber: 1, versionId, pending: null } });
+  assert.deepEqual(await readProjectLink(folder), { status: 'linked', link: { projectId, versionNumber: 1, versionId, voiceTrackId: null, pending: null } });
   const opened = await openProject(sample.services, LOCAL_PRINCIPAL, { projectId });
   assert.ok(opened.status === 'opened');
   assert.equal(opened.project.name, folder.split('/').at(-1));

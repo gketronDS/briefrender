@@ -188,6 +188,6 @@ async function writeProject(objects: ObjectStore, project: OpenedProject, folder
     await writeFile(join(folder, 'plan.json'), project.planText);
   }
   const { projectId, versionNumber, versionId } = project.version;
-  await writeProjectLink(folder, { projectId, versionNumber, versionId, pending: null });
+  await writeProjectLink(folder, { projectId, versionNumber, versionId, voiceTrackId: null, pending: null });
   return null;
 }

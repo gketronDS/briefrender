@@ -80,7 +80,7 @@ async function saveSettledFolder(services: ProjectServices, principal: Principal
     return sent;
   }
   const { versionId } = sent.value;
-  const problem = await tryToLink(folder, { projectId, versionNumber: sent.value.versionNumber, versionId, pending: null });
+  const problem = await tryToLink(folder, { ...link, versionNumber: sent.value.versionNumber, versionId, pending: null });
   const otherDeckIn = compared.state.hasOtherDeck ? compared.state.projectName : null;
   return { status: 'saved', projectId, versionNumber: sent.value.versionNumber, otherDeckIn, storedAgain, notKept, linkProblem: problem };
 }

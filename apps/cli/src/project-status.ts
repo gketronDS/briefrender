@@ -93,7 +93,7 @@ export async function readSettledLink(services: ProjectServices, principal: Prin
   }
   const wasRecovered = settled.status === 'saved';
   const { versionNumber, versionId } = wasRecovered ? settled.version : found.link;
-  const link: ProjectLink = { projectId, versionNumber, versionId, pending: null };
+  const link: ProjectLink = { ...found.link, versionNumber, versionId, pending: null };
   const problem = await tryToLink(folder, link);
   // When nothing had been saved, the note that stays behind is only looked up once more.
   return { status: 'linked', link, wasRecovered, linkProblem: wasRecovered ? problem : null };
