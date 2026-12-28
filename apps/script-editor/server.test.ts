@@ -67,10 +67,19 @@ test('a change without the token, the Origin or JSON is refused and changes noth
     [{ ...good, 'content-type': 'text/plain' }, 415],
     [{ ...good, 'content-type': 'application/x-www-form-urlencoded' }, 415],
   ];
-  for (const path of ['/api/save', '/api/check', '/api/voice/preview', '/api/voice/send', '/api/voice/free']) {
-    for (const [headers, status] of cases) {
+  const audio: [Record<string, string>, number] = [{ ...good, 'content-type': 'audio/webm' }, 415];
+  for (const path of ['/api/save', '/api/check', '/api/voice/preview', '/api/voice/send', '/api/voice/free', '/api/take/use', '/api/take/clear']) {
+    for (const [headers, status] of [...cases, audio]) {
       assert.equal((await editor.send('POST', path, headers, body)).status, status, `${path} ${JSON.stringify(headers)}`);
     }
+  }
+  // The address for recordings refuses the same, and JSON too.
+  for (const [headers, status] of cases) {
+    const type = status === 415 ? headers['content-type'] : 'audio/webm';
+    assert.equal((await editor.send('POST', '/api/take', { ...headers, 'content-type': type ?? '' }, body)).status, status, JSON.stringify(headers));
+  }
+  for (const type of ['application/json', 'audio/wav', 'audio/webmx', 'video/webm', '']) {
+    assert.equal((await editor.send('POST', '/api/take', { ...good, 'content-type': type }, body)).status, 415, type);
   }
   assert.equal((await editor.send('PUT', '/api/save', good, body)).status, 405);
   assert.equal(await readFile(join(folder, 'plan.json'), 'utf8'), before);
@@ -98,6 +107,11 @@ test('every answer forbids inline scripts and anything from outside', async (t) 
     assert.ok(!policy.includes('unsafe') && !policy.includes('http') && !policy.includes('*'));
     assert.equal(headers['x-content-type-options'], 'nosniff');
     assert.equal(headers['cross-origin-resource-policy'], 'same-origin');
+    // The microphone for this page itself, and no other device for anyone.
+    const devices = String(headers['permissions-policy']).split(', ');
+    assert.ok(devices.includes('microphone=(self)'));
+    assert.ok(devices.includes('camera=()'));
+    assert.deepEqual(devices.filter((device) => !device.endsWith('=()')), ['microphone=(self)']);
   }
   const html = (await editor.send('GET', '/')).text;
   assert.doesNotMatch(html, /<script(?![^>]*\ssrc="\/)|<style|\sstyle=|\son\w+=|(src|href)="(?!\/)/);
@@ -119,7 +133,19 @@ test('the page code is served without its types, and loads only files of its own
       pending.push(new URL(imported as string, `${editor.origin}${path}`).pathname);
     }
   }
-  assert.equal(seen.size, 34);
+  assert.equal(seen.size, 52);
+});
+
+test('every style file that the page names is served', async (t) => {
+  const editor = await openEditor(t, markerJob);
+  const html = (await editor.send('GET', '/')).text;
+  const styles = [...html.matchAll(/<link rel="stylesheet" href="([^"]+)">/g)].map(([, address]) => address as string);
+  assert.deepEqual(styles, ['/page/page.css', '/page/layout.css', '/page/download.css', '/page/player/player.css', '/page/recording/recording.css']);
+  for (const address of styles) {
+    const answer = await editor.send('GET', address);
+    assert.equal(answer.status, 200, address);
+    assert.equal(answer.headers['content-type'], 'text/css; charset=utf-8');
+  }
 });
 
 // ── Files ────────────────────────────────────────────────────────────────────
@@ -201,7 +227,7 @@ test('a save changes the words, times the scene again, and marks the audio', asy
   assert.deepEqual(reply.view.scenes[0].length, { seconds: 5, from: 'plan' });
   // The earlier audio can still be played.
   assert.equal((await editor.send('GET', reply.view.scenes[0].audio.clip.url)).status, 200);
-  assert.deepEqual(reply.notes, ['Scene 1: the audio in voice.json speaks the earlier words; use “Remake voice” under “Narration”.']);
+  assert.deepEqual(reply.notes, ['Scene 1: the audio in voice.json speaks the earlier words; record it again or use “Remake voice” under “Narration”.']);
   const plan = await readPlan(folder);
   assert.deepEqual(plan.scenes.map((scene: any) => scene.narration.text).filter((_: string, index: number) => index !== 1), ['One two three four five six seven eight nine ten eleven twelve thirteen.', 'Now with words.']);
   // Unlike the marker job's own moves, these fill the new length.

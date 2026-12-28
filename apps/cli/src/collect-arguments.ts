@@ -52,7 +52,7 @@ function splitWords(argv: string[]) {
   }
 }
 
-function parseRepository(text: string): RepositoryName | null {
+export function parseRepository(text: string): RepositoryName | null {
   const [owner, name, ...rest] = text.split('/');
   const isValid = rest.length === 0 && OwnerNameSchema.safeParse(owner).success && RepositoryNameSchema.safeParse(name).success;
   return isValid && owner !== undefined && name !== undefined ? { owner, name } : null;

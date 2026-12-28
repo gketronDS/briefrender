@@ -35,6 +35,13 @@ export function openFolderObjectStore(rootFolder: string): ObjectStore {
       const found = await stat(pathOf(rootFolder, object)).catch(nullIfMissing);
       return found !== null && found.isFile() && found.size === object.sizeBytes;
     }),
+    checkFile: (object) => reportingFailures(async () => {
+      const stored = await openStored(pathOf(rootFolder, object));
+      const isIntact = await readWhileHashing(stored, object).finally(() => stored.close());
+      if (!isIntact) {
+        throw new ObjectStoreError('object_damaged', 'The stored file is damaged.');
+      }
+    }),
   };
 }
 
@@ -73,22 +80,37 @@ async function copyChecked(source: FileHandle, path: string, object: StoredObjec
 }
 
 async function copyWhileHashing(source: FileHandle, partialPath: string, object: StoredObject): Promise<boolean> {
+  const content = createContentCheck(object);
+  // `flush` sends the bytes to the disk itself before the file is closed.
+  const partial = createWriteStream(partialPath, { flags: 'wx', flush: true });
+  await pipeline(source.createReadStream({ autoClose: false }), content.passOn, partial);
+  return content.isIntact();
+}
+
+async function readWhileHashing(source: FileHandle, object: StoredObject): Promise<boolean> {
+  const content = createContentCheck(object);
+  for await (const _piece of content.passOn(source.createReadStream({ autoClose: false }))) {
+    // Nothing to do with a piece: passOn has already counted and hashed it.
+  }
+  return content.isIntact();
+}
+
+// Compares bytes that pass through with the object's size and hash. Ask isIntact at the end.
+function createContentCheck(object: StoredObject) {
   const hash = createHash('sha256');
   let sizeBytes = 0;
-  const hashedPieces = async function* (pieces: AsyncIterable<Buffer>) {
+  const passOn = async function* (pieces: AsyncIterable<Buffer>) {
     for await (const piece of pieces) {
       sizeBytes += piece.length;
       if (sizeBytes > object.sizeBytes) {
-        return; // Already too long: do not copy the rest of a file that may still be growing.
+        return; // Already too long: do not read the rest of a file that may still be growing.
       }
       hash.update(piece);
       yield piece;
     }
   };
-  // `flush` sends the bytes to the disk itself before the file is closed.
-  const partial = createWriteStream(partialPath, { flags: 'wx', flush: true });
-  await pipeline(source.createReadStream({ autoClose: false }), hashedPieces, partial);
-  return sizeBytes === object.sizeBytes && hash.digest('hex') === object.sha256;
+  const isIntact = (): boolean => sizeBytes === object.sizeBytes && hash.digest('hex') === object.sha256;
+  return { passOn, isIntact };
 }
 
 // Creates the folder, and flushes the parent of every folder that is new.
@@ -123,6 +145,6 @@ async function reportingFailures<T>(work: () => Promise<T>): Promise<T> {
       throw error;
     }
     const code = (error as NodeJS.ErrnoException).code ?? 'unknown reason';
-    throw new ObjectStoreError('storage_failed', `The file could not be copied (${code}).`);
+    throw new ObjectStoreError('storage_failed', `The file could not be read or copied (${code}).`);
   }
 }
