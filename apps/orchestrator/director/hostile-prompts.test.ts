@@ -15,6 +15,7 @@ import { CONTROL_CHARACTER, PLANTED, harmlessTwin, hostileTexts } from './testin
 import { ORDINARY_REPLIES, createRecordingGateway, fullDeck, textPaths, withTextAt } from './testing/planted-deck.ts';
 import type { ModelReplies } from './testing/planted-deck.ts';
 import { CURRENT_PROMPTS } from './testing/prompt-record.ts';
+import { AUDIENCE_WORDS } from './viewer.ts';
 import { lineCount, promptStructure, tagNamesIn } from './testing/prompt-structure.ts';
 
 interface PlannerInput {
@@ -37,6 +38,7 @@ const SCENE_2 = ['scn_02', 'scn_02 retry'];
 // Every text of the deck that reaches a prompt, by its path in deck.json. The test below
 // fails when a text that is not listed here reaches one, or a listed one no longer does.
 const DECK_TEXTS_IN_PROMPTS: Readonly<Record<string, string[]>> = {
+  'source.viewer.outcome': [...OUTLINE, ...SCENE_1, ...SCENE_2],
   'units.0.text_context': [...OUTLINE, ...SCENE_1],
   'units.0.speaker_notes': [...OUTLINE, ...SCENE_1],
   'elements.chart.native_chart.chart_type': [...OUTLINE, ...SCENE_1],
@@ -99,6 +101,22 @@ const INVENTED_ID = replyPlace('an evidence id the model invented', 'inventedEvi
 
 const ALL_PLACES = [...PLACES_BETWEEN_TAGS, INVENTED_ID];
 
+// The outcome is one line of at most 200 characters, so a deck with another one is refused and
+// nothing is sent. Every other place takes every text.
+const MAY_BE_REFUSED = 'source.viewer.outcome';
+
+// Null when the deck was refused.
+async function promptsUnlessRefused(place: Place, text: string): Promise<Map<string, string> | null> {
+  try {
+    return await promptsFor(place.plant(text));
+  } catch (error) {
+    if (place.name === MAY_BE_REFUSED && error instanceof PlanError && error.code === 'invalid_deck') {
+      return null;
+    }
+    throw error;
+  }
+}
+
 async function promptsFor({ deck, replies }: PlannerInput): Promise<Map<string, string>> {
   const gateway = createRecordingGateway(replies);
   await planDeck(deck, gateway, defaultPlanSettings(deck));
@@ -117,9 +135,13 @@ const HOSTILE_TEXTS = hostileTexts(TAG_NAMES);
 // prompt that the harmless twin of the text gives.
 async function forEachHostilePrompt(place: Place, check: (hostile: string, harmless: string, message: string, label: string) => void) {
   for (const { name, text } of HOSTILE_TEXTS) {
-    const hostilePrompts = await promptsFor(place.plant(text));
-    const harmlessPrompts = await promptsFor(place.plant(harmlessTwin(text)));
     const message = `${place.name}, with text that ${name}`;
+    const hostilePrompts = await promptsUnlessRefused(place, text);
+    if (hostilePrompts === null) {
+      assert.match(text, /[\p{Cc}\u2028\u2029]/u, `${message}: it was refused`);
+      continue;
+    }
+    const harmlessPrompts = await promptsFor(place.plant(harmlessTwin(text)));
     assert.deepEqual(labelsWithPlantedText(hostilePrompts), [...place.reaches].sort(), message);
     for (const [label, hostilePrompt] of hostilePrompts) {
       check(hostilePrompt, harmlessPrompts.get(label) ?? '', `${message}, in the prompt of ${label}`, label);
@@ -132,7 +154,8 @@ test('the test deck makes the planner send every one of its prompts', () => {
   assert.ok(plannerPrompts.length >= 4);
   const sentPrompts = [...ordinaryPrompts.values()];
   for (const { id, templates } of plannerPrompts) {
-    for (const template of templates) {
+    // A deck has one viewer, so one of the audiences at most; viewer.test.ts looks at them all.
+    for (const template of templates.filter((words) => !AUDIENCE_WORDS.includes(words))) {
       const wordsBeforeFirstField = template.slice(0, template.indexOf('{'));
       const wasSent = sentPrompts.some((prompt) => prompt.includes(wordsBeforeFirstField));
       assert.ok(wasSent, `Prompt ${id} was not sent: change testing/planted-deck.ts so that it is.`);
@@ -174,7 +197,10 @@ test('no control character below 32 but the line feed reaches a prompt', async (
   // All of them but the line feed, which a prompt may have.
   const controlCharacters = Array.from({ length: 32 }, (_, code) => String.fromCharCode(code)).filter((character) => character !== '\n');
   for (const place of ALL_PLACES) {
-    const prompts = await promptsFor(place.plant(`${PLANTED}${controlCharacters.join('')}`));
+    const prompts = await promptsUnlessRefused(place, `${PLANTED}${controlCharacters.join('')}`);
+    if (prompts === null) {
+      continue;
+    }
     assert.deepEqual(labelsWithPlantedText(prompts), [...place.reaches].sort(), place.name);
     for (const [label, prompt] of prompts) {
       const found = controlCharacters.filter((character) => prompt.includes(character));
@@ -194,8 +220,9 @@ function longestTextAllowed(placeName: string): number {
 }
 
 test('a very long text is cut, so it cannot push our words out of sight', async () => {
-  // Reading deck.json already refuses a code language of more than 200 characters.
-  const unlimitedPlaces = ALL_PLACES.filter((place) => place.name !== 'elements.code.code_language');
+  // A code language or an outcome of more than 200 characters is already refused.
+  const limitedPlaces = ['elements.code.code_language', MAY_BE_REFUSED];
+  const unlimitedPlaces = ALL_PLACES.filter((place) => !limitedPlaces.includes(place.name));
   for (const place of unlimitedPlaces) {
     const prompts = await promptsFor(place.plant(`${PLANTED}${'x'.repeat(20_000)}`));
     assert.deepEqual(labelsWithPlantedText(prompts), [...place.reaches].sort(), place.name);

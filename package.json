@@ -12,12 +12,15 @@
     "demo:scene": "node apps/web/demo/server.ts",
     "cli": "node apps/cli/src/main.ts",
     "cases": "node apps/orchestrator/source-cases/main.ts",
+    "simulate-comparison": "node apps/orchestrator/experiments/simulate-command.ts",
+    "measure-checks": "node apps/orchestrator/experiments/measure-command.ts",
+    "compare-runs": "node apps/orchestrator/experiments/compare-main.ts",
     "try": "node --disable-warning=ExperimentalWarning infra/try-loop/main.ts",
     "on": "node --disable-warning=ExperimentalWarning infra/local/on.ts",
     "off": "node --disable-warning=ExperimentalWarning infra/local/off.ts",
     "test:demo": "node --test apps/web/demo/*.test.ts",
     "test:pipeline": "node --test \"packages/contracts/src/**/*.test.ts\" \"packages/render/**/*.test.ts\" \"packages/server/src/**/*.test.ts\" \"apps/media-executor/src/**/*.test.ts\" \"apps/cli/src/**/*.test.ts\" \"apps/orchestrator/**/*.test.ts\" \"apps/script-editor/**/*.test.ts\" \"apps/web/server/**/*.test.ts\" \"apps/web/client/**/*.test.ts\" \"infra/**/*.test.ts\"",
-    "test:database": "node packages/server/src/testing/with-test-database.ts \"packages/server/database-tests/**/*.test.ts\"",
+    "test:database": "node packages/server/src/testing/with-test-database.ts \"packages/server/database-tests/**/*.test.ts\" \"apps/cli/database-tests/**/*.test.ts\"",
     "typecheck": "tsc -p ."
   },
   "devDependencies": {

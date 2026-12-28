@@ -4,7 +4,9 @@
 import type { ScriptView } from '../script-types.ts';
 import { findElement } from './make-element.ts';
 import { makeSceneBlock } from './scene-block.ts';
-import type { SceneBlock } from './scene-block.ts';
+import type { SceneActions, SceneBlock } from './scene-block.ts';
+import type { RecordableScene } from './recording/take-saver.ts';
+import type { TeleprompterScene } from './recording/teleprompter-types.ts';
 
 export interface SceneList {
   show(view: ScriptView): void;
@@ -12,10 +14,17 @@ export interface SceneList {
   unsavedBlocks(): SceneBlock[];
   // Whether there is unsaved text in a scene that is gone but still being typed in.
   hasUnsavedGoneText(): boolean;
+  // The scenes of the plan, with the words as they stand in the text boxes.
+  toPractise(): TeleprompterScene[];
+  // Null when the plan has no such scene.
+  toRecord(sceneId: string): RecordableScene | null;
   // Whether a scene that is gone is still on the page, because a person is in its text box.
   hasGoneBlock(): boolean;
   // Hides every block but this one, and gives its name. Hidden blocks keep their text.
   showOnly(sceneId: string | null): string;
+  // Whether this scene is the one that is not hidden.
+  isShown(sceneId: string): boolean;
+  focusTeleprompterButton(sceneId: string): void;
 }
 
 // Puts the blocks in this order without touching the one that has the focus.
@@ -70,7 +79,11 @@ window.addEventListener('pointercancel', () => (isPointerDown = false), true);
 
 // `onChange` is called when there is more or less unsaved text. `keepText` gets the unsaved text of a
 // scene that is gone, when its block leaves the page.
-export function makeSceneList(onChange: () => void, keepText: (sceneName: string, text: string) => void): SceneList {
+export function makeSceneList(
+  onChange: () => void,
+  keepText: (sceneName: string, text: string) => void,
+  actions: SceneActions,
+): SceneList {
   const place = findElement('scenes', HTMLElement);
   let blocks: SceneBlock[] = [];
   // A scene the plan no longer has, for as long as a person is in its text box.
@@ -111,7 +124,7 @@ export function makeSceneList(onChange: () => void, keepText: (sceneName: string
     blocks = view.scenes.map((scene, index) => {
       const block = earlierById.get(scene.id);
       if (block === undefined) {
-        return makeSceneBlock(scene, index + 1, view.wordsPerSecond, onChange);
+        return makeSceneBlock(scene, index + 1, view.wordsPerSecond, onChange, actions);
       }
       block.setNumber(index + 1);
       block.update(scene);
@@ -144,11 +157,17 @@ export function makeSceneList(onChange: () => void, keepText: (sceneName: string
     return all.find((block) => block.id === sceneId)?.fullName() ?? '';
   }
 
+  const blockOf = (sceneId: string) => blocks.find((block) => block.id === sceneId);
+
   return {
     show,
     showOnly,
+    isShown: (sceneId) => blockOf(sceneId)?.root.hidden === false,
+    focusTeleprompterButton: (sceneId) => blockOf(sceneId)?.focusTeleprompterButton(),
     hasGoneBlock: () => goneBlock !== null,
     unsavedBlocks: () => blocks.filter((block) => block.hasUnsavedText()),
     hasUnsavedGoneText: () => goneBlock !== null && goneBlock.hasUnsavedText(),
+    toPractise: () => blocks.map((block) => block.toPractise()),
+    toRecord: (sceneId) => blockOf(sceneId)?.toRecord() ?? null,
   };
 }

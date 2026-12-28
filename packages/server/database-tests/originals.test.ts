@@ -6,6 +6,7 @@ import { after, before, beforeEach, test } from 'node:test';
 import { LOCAL_PRINCIPAL } from '../src/ports.ts';
 import type { Principal } from '../src/ports.ts';
 import { createProject } from '../src/projects/create-project.ts';
+import { findOriginal } from '../src/projects/find-original.ts';
 import { getOriginal } from '../src/projects/get-original.ts';
 import { keepOriginal } from '../src/projects/keep-original.ts';
 import { listProjects } from '../src/projects/list-projects.ts';
@@ -156,4 +157,17 @@ test('another workspace can neither keep nor download, and is told what an unkno
   assert.deepEqual(notDownloaded, { result: unknown, content: null });
   assert.deepEqual(await download(STRANGER), notDownloaded);
   assert.deepEqual(await rows(), before);
+});
+
+test('a kept original is found by its hash, also for a deck that is not the newest any more', async () => {
+  const find = (sha256: string, principal = LOCAL_PRINCIPAL, projectId = version.projectId) => findOriginal(sample.services, principal, { projectId, sha256 });
+  assert.equal(await find(original.sha256), null);
+  await keep(original);
+  const newer = await saveDeckFrom('newer.pptx');
+  const expected = { fileName: original.fileName, object: storedObject(LOCAL_PRINCIPAL, { ...original, mediaType: ORIGINAL_MEDIA_TYPE }) };
+  assert.deepEqual(await find(original.sha256), expected);
+  assert.deepEqual(await find(original.sha256, LOCAL_PRINCIPAL, version.projectId.toUpperCase()), expected);
+  assert.equal(await find(newer.sha256), null);
+  assert.equal(await find(original.sha256, STRANGER), null);
+  assert.equal(await find(original.sha256, LOCAL_PRINCIPAL, 'not an id'), null);
 });

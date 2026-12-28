@@ -58,6 +58,6 @@ Two requests for a usual source: one to write and one to check. A second try to 
 | `source.json` | the source as this step read it, kept because `brief` writes new slides into `deck.json` |
 | `story.json` | the story, with its quotes, what was taken out, and your changes |
 | `story-cost.json`, `story-cost-history.jsonl` | what the last run cost, and a line for each paid run |
-| `brief.json` | the approved story as a [brief](brief-to-deck.md): a fact for each statement |
+| `brief.json` | the approved story as a [brief](brief-to-deck.md): a fact for each statement, and the viewer, so that `plan` writes the spoken words for them too |
 
 The web app uses the same functions, in `apps/cli/src/story-folder.ts`.

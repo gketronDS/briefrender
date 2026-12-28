@@ -19,7 +19,7 @@ export function storyToBrief(story: Story): Brief {
     });
     slides.push({ kind: 'points', heading: point.heading, points });
   }
-  const reading = parseBrief({ schema_version: BRIEF_SCHEMA_VERSION, title: story.title, facts, slides });
+  const reading = parseBrief({ schema_version: BRIEF_SCHEMA_VERSION, title: story.title, viewer: story.request, facts, slides });
   if (reading.status === 'refused') {
     throw new StoryError('cannot_be_a_brief', `The story cannot become a brief: ${reading.issues[0]?.message ?? 'its shape is wrong.'}`);
   }

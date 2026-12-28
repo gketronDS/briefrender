@@ -13,6 +13,9 @@ import { measuredFaces } from '../../packages/render/src/slide/text-fit.ts';
 
 const PAGE_FOLDER = fileURLToPath(new URL('./page/', import.meta.url));
 const PAGE_SCRIPTS = ['download-panel.ts', 'download-words.ts', 'inspector.ts', 'leftover-text.ts', 'main.ts', 'make-element.ts', 'plan-changes.ts', 'press-guard.ts', 'scene-block.ts', 'scene-captions.ts', 'scene-list.ts', 'scene-selection.ts', 'scene-strip.ts', 'scene-times.ts', 'server-calls.ts', 'slide-picture.ts', 'voice-panel.ts', 'workbench.ts'];
+// The teleprompter and its recorder, in a folder of their own.
+const RECORDING_SCRIPTS = ['moving-words.ts', 'reading-lines.ts', 'reading-options.ts', 'reading-pace.ts', 'record-takes.ts', 'recorder-panel.ts', 'take-clock.ts', 'take-flow.ts', 'take-list.ts', 'take-result.ts', 'take-saver.ts', 'take-sentences.ts', 'teleprompter-controls.ts', 'teleprompter-keys.ts', 'teleprompter-notice.ts', 'teleprompter-settings.ts', 'teleprompter.ts', 'voice-recorder.ts'].map((name) => `recording/${name}`);
+const PAGE_STYLES = ['page.css', 'layout.css', 'download.css', 'player/player.css', 'recording/recording.css'];
 const PLAYER_SCRIPTS = ['frame-painter.ts', 'newest-answer.ts', 'playback.ts', 'player-clock.ts', 'player-elements.ts', 'player.ts', 'scene-media.ts', 'scene-window.ts', 'slide-canvas.ts', 'sound-start.ts', 'web-sound.ts'];
 // The code that decides what a frame of the video shows. The browser runs it too, under its path in
 // this repository, so that a page file imports it by the same relative path here and there. None of
@@ -90,11 +93,11 @@ export async function loadEditorHtml(token: string, prefix: string): Promise<(st
 // By address: everything that is the same for every video.
 export async function loadPageFiles(): Promise<ReadonlyMap<string, PageFile>> {
   const files = new Map<string, PageFile>();
-  for (const name of ['page.css', 'layout.css', 'download.css', 'player/player.css']) {
+  for (const name of PAGE_STYLES) {
     files.set(`/page/${name}`, { contentType: 'text/css; charset=utf-8', content: await readFile(join(PAGE_FOLDER, name)) });
   }
   files.set('/page/icon.svg', { contentType: 'image/svg+xml', content: await readFile(join(PAGE_FOLDER, 'icon.svg')) });
-  for (const name of [...PAGE_SCRIPTS, ...PLAYER_SCRIPTS.map((script) => `player/${script}`)]) {
+  for (const name of [...PAGE_SCRIPTS, ...RECORDING_SCRIPTS, ...PLAYER_SCRIPTS.map((script) => `player/${script}`)]) {
     files.set(`/page/${name}`, await loadScript(join(PAGE_FOLDER, name)));
   }
   for (const path of SHARED_SCRIPTS) {

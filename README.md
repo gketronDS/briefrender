@@ -33,6 +33,14 @@ Use Node 22.18+ and run `npm ci`. Extract `preview.json` from [preview run 46117
 
 Run `npm run demo:scene -- /path/to/preview.json /path/to/results.json` and open <http://localhost:4173/scene#batch-replay>. Choose the proposal, the evidence request or the deliberate mismatch. Expand the details to inspect the stored request and trial IDs. Replay uses the downloaded replies and needs no API key.
 
+## Start from a link or a file
+
+```
+npm run cli -- take <link or file> --out <new folder> [--whole-folder]
+```
+
+This reads a public web page, a file on GitHub, or a Word, Markdown, text, PDF, PowerPoint or notebook file into a new folder, without AI and at no cost. [Start from a link or a file](docs/links-and-files.md) says what it accepts and how it opens a link safely.
+
 ## Start from a brief (no deck needed)
 
 ```
@@ -40,6 +48,14 @@ npm run cli -- brief <brief.json> --out <folder> [--brand <brand.json>]
 ```
 
 If you have no deck, write a brief instead: a JSON file of facts, each with its source, and the slides that use them. This command turns it into a job folder that `plan` and `render` read, in the place of `decompose`. No `.pptx` is made at any point: the slides are drawn when the video is rendered, and the narration can cite the facts. It needs no key and no network. See [From a brief to a video](docs/brief-to-deck.md).
+
+## Gather what explains a repository (optional)
+
+```
+npm run cli -- read github <owner>/<repo> --out <folder> [--ref <branch, tag or commit>] [--path <folder in the repository>]
+```
+
+This copies the passages that say what a project does, for whom, what its main parts are and how it is used into `source.json`, each with its file, commit and lines. It also says what it could not find. It only reads from GitHub, uses no model and never runs anything it reads. See [Reading a repository](docs/reading-a-repository.md).
 
 ## Turn a source into a short story (optional)
 
@@ -210,6 +226,7 @@ The Python reference is `aacc` `dev` at 6b93724. This step keeps its rules, cons
 - (h) Scenes are narrated several at a time (`narrationConcurrency`, default 4), and all are allowed to finish before a failure is reported. The reference narrates one after another and stops at the first failure.
 - (i) The reference's pinned-duration budget (`compute_scene_budgets`, the `target_duration` argument) is not ported. The reference's own production path never used it.
 - (j) Each stage has its own reply limit here (the table above: 256, 4096 and 2048 tokens), where the reference uses 4096 for every call. A reply cut off at its limit fails the run. The reference would keep a cut-off annotation sentence; a cut-off outline or narration reply fails there too, as invalid JSON.
+- (k) When the brief names a [viewer](docs/brief-to-deck.md), the outline and narration prompts end with words about who is watching and what they should be able to do afterwards. Without one nothing is added.
 
 ### Known reference quirks (step 2)
 
@@ -254,7 +271,7 @@ When a fact in the brief changes, this updates only the slides and scenes the ch
 npm run cli -- script <folder> [--port <n>]
 ```
 
-This prints the address of a page on your own computer. The page shows each scene with its slide, words, sources, audio and fact check. You can change the words, save, check, and remake the voice; a paid voice first shows its highest cost and is sent only after a second click. See [the script editor](docs/script-editor.md).
+This prints the address of a page on your own computer. The page shows each scene with its slide, words, sources, audio and fact check. You can change the words, save, check, practise with a teleprompter, record your own voice, and remake the voice; a paid voice first shows its highest cost and is sent only after a second click. See [the script editor](docs/script-editor.md).
 
 ## Open all your videos in a browser (optional)
 
@@ -262,7 +279,7 @@ This prints the address of a page on your own computer. The page shows each scen
 npm run cli -- app [<videos folder>] [--port <n>]
 ```
 
-This prints the address of a page on your own computer, by default `http://127.0.0.1:4181/`. It lists the videos in the folder, by default `briefrender-videos` in your home folder, opens each one in the script editor, and makes new ones: from a brief at once, and from a PowerPoint with a story that you approve first. See [the web app](docs/web-app.md).
+This prints the address of a page on your own computer, by default `http://127.0.0.1:4181/`. It lists the videos in the folder, by default `briefrender-videos` in your home folder, opens each one in the script editor, and makes new ones: from a brief at once, and from a link, a PowerPoint, PDF, Word, notebook, text or web page file with a story that you approve first. See [the web app](docs/web-app.md).
 
 ## Try new versions on your Mac (optional)
 
@@ -275,6 +292,16 @@ npm run try -- <folder> [--branch <name>] [--port <n>]
 `on` starts everything in the background: Langfuse in Docker, if you have set it up, and the page with your videos. `off` ends it and keeps the data. `try` runs the page alone, in the terminal. See [the steps](docs/try-on-your-mac.md).
 
 `on` and `try` keep the page at the newest version of `main` or of the branch fixes are pushed to: a pushed fix runs on your computer about 15 seconds later. With `--branch` they follow that branch alone. They run what is pushed without asking, so read [who can put code on your Mac this way](docs/try-on-your-mac.md#who-can-put-code-on-your-mac-this-way) first.
+
+## Save a project (optional)
+
+```
+npm run cli -- project create <folder> [--name <name>] [--original <deck.pptx>]
+npm run cli -- project save <folder>
+npm run cli -- project open <project-id> --out <folder> [--with-original]
+```
+
+These keep a job folder, with every version you save, in a PostgreSQL database on your own computer, and write it back into a folder. No other command needs the database. The voice and the video are not kept yet. See [Save a project](docs/saved-projects.md).
 
 ## Check the narration against the deck (optional)
 
@@ -293,7 +320,7 @@ npm run cli -- voice <folder> --driver say|files|silence [--voice <name>]
 npm run cli -- voice <folder> --driver elevenlabs --voice <voice id> [--model <id>] [--confirm-cost <digest>]
 ```
 
-This makes one audio file per scene with the `say` program of macOS, takes your own recordings (`files`), or writes silence to try the audio path. It records them in `voice.json`, and `render` then times the scenes from the audio and adds it to the video. Those three make no network call and cost nothing. `elevenlabs` makes the voice with ElevenLabs, which costs money: without `--confirm-cost` it only shows what would be sent and what it would cost, and the captions follow the words as they are spoken. See [A voice for the video](docs/voice.md).
+This makes one audio file per scene with the `say` program of macOS, takes your own recordings (`files`; the [script editor](docs/script-editor.md#record-your-voice) can make them), or writes silence to try the audio path. It records them in `voice.json`, and `render` then times the scenes from the audio and adds it to the video. Those three make no network call and cost nothing. `elevenlabs` makes the voice with ElevenLabs, which costs money: without `--confirm-cost` it only shows what would be sent and what it would cost, and the captions follow the words as they are spoken. See [A voice for the video](docs/voice.md).
 
 ## Render a video (pipeline step 3a)
 

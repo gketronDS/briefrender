@@ -9,22 +9,26 @@ import { realpath } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
 import { printableSentence } from '../../packages/contracts/src/printable-text.ts';
 import type { CliIo } from '../cli/src/cli.ts';
 import type { InterruptSignal } from '../cli/src/plan-command.ts';
 import { fileSystemError } from '../cli/src/plan-files.ts';
-import type { VoiceTools } from '../cli/src/voice-command.ts';
 import type { VoiceEnvironment } from '../cli/src/voice-elevenlabs.ts';
 import { createJobFileList } from './job-file-list.ts';
+import { findOtherJob } from './job-id.ts';
 import { loadEditorHtml, loadPageFiles } from './page-files.ts';
 import type { PageFile } from './page-files.ts';
 import { notesForPage, sentencesForPage } from './page-sentences.ts';
 import { checkNarration, refusal, saveNarration } from './plan-actions.ts';
 import { readPlayerVideo } from './player-view.ts';
-import { findChangeProblem, findHostProblem, readJsonBody } from './request-guard.ts';
-import type { DownloadReply, DownloadView, Refusal, ViewReply, VoiceRunView } from './script-types.ts';
+import { findChangeProblem, findHostProblem, JSON_TYPES, readJsonBody, RECORDING_TYPES } from './request-guard.ts';
+import type { GuardProblem } from './request-guard.ts';
+import type { DownloadReply, DownloadView, Refusal, TakeSavedReply, ViewReply, VoiceRunView } from './script-types.ts';
 import { readScriptView } from './script-view.ts';
 import type { VoiceSetup } from './script-view.ts';
+import { clearTake, saveTake, useTake } from './take-actions.ts';
+import type { EditorTools, TakeContext } from './take-actions.ts';
 import { prepareFreeVoice, preparePaidVoice, previewPaidVoice } from './voice-actions.ts';
 import type { ReadyRun, VoiceContext } from './voice-actions.ts';
 import { createVideoExport } from './video-export.ts';
@@ -39,11 +43,13 @@ export interface FolderEditorOptions {
   voice: Omit<VoiceEnvironment, 'onInterrupt' | 'onPreview'>;
   terminal: CliIo;
   // The programs a test replaces.
-  tools?: VoiceTools;
+  tools?: EditorTools;
   // For the video file: a test also takes a smaller size, which is quicker.
   video?: Pick<VideoExportOptions, 'tools' | 'size'>;
   // Whether this computer has the `say` program of macOS.
   hasSay: boolean;
+  // Where a recording lies until it is a take. The system's folder for temporary files when left out.
+  uploadsFolder?: string | undefined;
   // Saves the changed words. Left out, they go into the folder's plan.json.
   save?: SaveWords;
   // The address of the page with the video's story, or null when it has none. Asked each time the
@@ -74,7 +80,7 @@ export interface FolderEditor {
   // Runs work of someone else on this folder in the place of the editor's one piece of work, or
   // refuses while the editor has work of its own.
   alone<Result>(work: () => Promise<Result>): Promise<Result | Refusal>;
-  // As ScriptServer.close, for this folder.
+  // As ScriptServer.close, for this folder: also a recording for it is cut off.
   close(signal: InterruptSignal): Promise<number>;
 }
 
@@ -83,8 +89,9 @@ export type FolderEditorStart = { status: 'ready'; editor: FolderEditor } | { st
 export interface ScriptServer {
   address: string;
   // Ends the editor because of this signal: it answers no new request, tells a paid run to send
-  // nothing more, stops a video that is being made, and waits for work that has begun. Gives the
-  // exit code of the command that was still going, or 0.
+  // nothing more, stops a video that is being made, cuts off a recording that is still being sent,
+  // and waits for other work that has begun. Gives the exit code of the command that was still
+  // going, or 0.
   close(signal: InterruptSignal): Promise<number>;
 }
 
@@ -107,8 +114,13 @@ const CONTENT_SECURITY_POLICY = [
   "trusted-types 'none'",
 ].join('; ');
 
+// Only the microphone, and only for this page itself. A browser has no way to say "nothing else", so
+// the other devices that a page can ask for are named.
+const PERMISSIONS_POLICY = ['microphone=(self)', 'camera=()', 'display-capture=()', 'geolocation=()', 'hid=()', 'midi=()', 'payment=()', 'serial=()', 'usb=()'].join(', ');
+
 const SECURITY_HEADERS = {
   'content-security-policy': CONTENT_SECURITY_POLICY,
+  'permissions-policy': PERMISSIONS_POLICY,
   'x-content-type-options': 'nosniff',
   'x-frame-options': 'DENY',
   'referrer-policy': 'same-origin',
@@ -135,6 +147,9 @@ function sendReply(response: ServerResponse, reply: { ok: true } | Refusal): voi
   const refusedStatus = !reply.ok && reply.reason !== 'refused' ? 409 : 422;
   sendJson(response, reply.ok ? 200 : refusedStatus, reply);
 }
+
+// The one address whose body is not JSON but a recording.
+const RECORDING_ADDRESS = '/api/take';
 
 const BUSY = refusal('busy', ['The editor is still working on something else. Wait for it to end, then try again. Nothing was done.']);
 
@@ -179,6 +194,9 @@ export async function openFolderEditor(options: FolderEditorOptions): Promise<Fo
   let forPage = sentencesForPage([]);
   const voiceContext: VoiceContext = { folder, environment: { ...options.voice, onInterrupt }, tools: options.tools, terminal: options.terminal, forPage: (line) => forPage(line), latestPreview: null };
 
+  const ending = new AbortController();
+  const takeContext: TakeContext = { folder, tools: options.tools, uploadsFolder: options.uploadsFolder ?? tmpdir(), ending: ending.signal, savedRecordings: new Map() };
+
   // The work that is going on, or null. It is set before anything is awaited, so of two requests
   // that arrive together only one gets to work: a double click cannot send twice.
   let currentWork: Promise<unknown> | null = null;
@@ -219,6 +237,25 @@ export async function openFolderEditor(options: FolderEditorOptions): Promise<Fo
     const { notes, ...extra } = done;
     const reply = await currentView(notes);
     return reply.ok ? { ...extra, ...reply } : reply;
+  }
+
+  // Within `alone` from the first byte: another change is refused before its recording is sent.
+  async function keepRecording(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    const reply = await alone(async (): Promise<TakeSavedReply | GuardProblem> => {
+      const saved = await saveTake(takeContext, request);
+      if ('status' in saved) {
+        return saved;
+      }
+      if ('ok' in saved) {
+        return { ...saved, messages: saved.messages.map(forPage) };
+      }
+      const shown = await currentView(saved.notes);
+      return shown.ok ? { ...shown, take: saved.take } : shown;
+    });
+    if ('status' in reply) {
+      return sendRefusal(response, reply.status, reply.message);
+    }
+    sendReply(response, reply);
   }
 
   const videoExport = createVideoExport({
@@ -277,6 +314,8 @@ export async function openFolderEditor(options: FolderEditorOptions): Promise<Fo
   const changes: ReadonlyMap<string, (body: unknown) => Promise<ChangeReply>> = new Map([
     ['/api/save', (body: unknown) => changePlan(() => save(body))],
     ['/api/check', (body: unknown) => changePlan(() => checkNarration(folder, body))],
+    ['/api/take/use', (body: unknown) => changePlan(() => useTake(takeContext, body))],
+    ['/api/take/clear', (body: unknown) => changePlan(() => clearTake(takeContext, body))],
     ['/api/voice/preview', (body: unknown) => previewPaidVoice(voiceContext, body)],
     ['/api/voice/send', (body: unknown) => startVoiceRun(() => preparePaidVoice(voiceContext, body))],
     ['/api/voice/free', (body: unknown) => startVoiceRun(() => prepareFreeVoice(voiceContext, body, voiceSetup.freeDrivers))],
@@ -309,9 +348,17 @@ export async function openFolderEditor(options: FolderEditorOptions): Promise<Fo
   }
 
   async function answerChange(request: IncomingMessage, response: ServerResponse, path: string, host: string): Promise<void> {
-    const problem = findChangeProblem(request, host, token);
+    const isRecording = path === RECORDING_ADDRESS;
+    const problem = findChangeProblem(request, host, token, isRecording ? RECORDING_TYPES : JSON_TYPES);
     if (problem !== null) {
       return sendRefusal(response, problem.status, problem.message);
+    }
+    const otherJob = findOtherJob(request, folder);
+    if (otherJob !== null) {
+      return sendRefusal(response, 422, otherJob);
+    }
+    if (isRecording) {
+      return keepRecording(request, response);
     }
     const change = changes.get(path);
     if (change === undefined && path !== STOP_VIDEO) {
@@ -346,6 +393,7 @@ export async function openFolderEditor(options: FolderEditorOptions): Promise<Fo
 
   async function close(signal: InterruptSignal): Promise<number> {
     endedBy = signal;
+    ending.abort();
     interruptListeners.forEach((listener) => listener(signal));
     let exitCode = 0;
     // Again after the first: a request that was accepted may just have started a voice run.

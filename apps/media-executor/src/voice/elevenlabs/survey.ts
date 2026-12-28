@@ -7,6 +7,7 @@ import type { Scene, VideoPlan } from '../../../../../packages/contracts/src/vid
 import { movesFitAudio } from '../../../../../packages/render/src/scene-timing.ts';
 import { filesDriver } from '../files-driver.ts';
 import { ffprobeProblem } from '../measure-clip.ts';
+import { findRecordingsForOtherWords } from '../other-words.ts';
 import { checkPlan, earlierEntries, sceneEntry } from '../produce-voice.ts';
 import type { ClipWork } from '../produce-voice.ts';
 import type { VoiceDriver } from '../voice-driver.ts';
@@ -93,7 +94,7 @@ export async function surveyVoice(request: SurveyRequest): Promise<{ survey: Voi
   const entries = new Map<string, VoiceEntry>();
   const toSend: SceneToSend[] = [];
   const editedClips: VoiceEntry[] = [];
-  const found: VoiceIssue[] = [];
+  const found: VoiceIssue[] = await findRecordingsForOtherWords(work.realJobFolder, request.plan);
   for (const scene of narrated) {
     const before = earlier.get(scene.id);
     const driver = await freeDriver(scene, before, saved, work.realJobFolder);

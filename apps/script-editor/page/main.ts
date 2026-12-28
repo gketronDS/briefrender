@@ -6,8 +6,10 @@ import { makeLeftoverText } from './leftover-text.ts';
 import { findElement, makeElement, showLines } from './make-element.ts';
 import { changesInPlan, otherWordsLines } from './plan-changes.ts';
 import { makePlayer } from './player/player.ts';
+import { recordTakes } from './recording/record-takes.ts';
+import { makeTeleprompter } from './recording/teleprompter.ts';
 import { makeSceneList } from './scene-list.ts';
-import { checkScenes, readScript, saveScenes } from './server-calls.ts';
+import { checkScenes, clearTake, isOfThisPage, readScript, readScriptSoon, saveScenes, useTake } from './server-calls.ts';
 import { makeVoicePanel } from './voice-panel.ts';
 import type { VoicePanelHost } from './voice-panel.ts';
 import { makeWorkbench } from './workbench.ts';
@@ -22,7 +24,8 @@ const notes = findElement('notes', HTMLElement);
 const checkResult = findElement('check-result', HTMLElement);
 const conflict = findElement('conflict', HTMLElement);
 const leftoverText = makeLeftoverText(showButtons);
-const sceneList = makeSceneList(showChangedText, keepTextOfGoneScene);
+const teleprompter = makeTeleprompter(() => sceneList.toPractise());
+const sceneList = makeSceneList(showChangedText, keepTextOfGoneScene, { openTeleprompter, useTake: putTakeInUse, stopUsingRecording });
 const player = makePlayer((manifest, sceneId) => workbench.showPlace(manifest, sceneId));
 const workbench = makeWorkbench(sceneList, player.goToScene);
 
@@ -31,7 +34,32 @@ const workbench = makeWorkbench(sceneList, player.goToScene);
 let currentView: ScriptView | null = null;
 let isWorking = false;
 
+// showButtons leaves these alone. #approve spends money: voice-panel.ts turns it off, in a way that
+// still notices a press. Those of the player and those that only show something ask nothing of the
+// server, and a voice run can last minutes. Preparing the video file has its own rule in
+// download-panel.ts, and it can be stopped at any time. The buttons of a dialog, and the one that
+// opens the teleprompter, belong to page/recording: a person who is speaking must be able to stop
+// also while work is going on.
+const BUTTONS_LEFT_ALONE = '#approve, #player button, #strip button, #tools button, #inspector-close, #voice-back, #open-download, #prepare-download, #stop-download, dialog button, .open-prompter';
+
 const TEXT_WAS_MOVED = 'Some of your text is for a scene that is gone: it is at the top of the page.';
+
+// The teleprompter stops the page's audio elements itself, but the player's sound has no element. A
+// microphone would record it.
+function openTeleprompter(sceneId: string, opener: HTMLElement): void {
+  player.pause();
+  teleprompter.open(sceneId, opener);
+}
+
+// Afterwards the page shows the scene that was read last, which need not be the one that was opened.
+function showLastRead(sceneId: string): void {
+  if (sceneList.isShown(sceneId)) {
+    return;
+  }
+  if (workbench.select(sceneId)) {
+    sceneList.focusTeleprompterButton(sceneId);
+  }
+}
 
 // ── What the page shows ──────────────────────────────────────────────────────
 
@@ -52,10 +80,7 @@ function showButtons(): void {
   const unit = makeElement('span', 'save-unit', unsavedCount === 1 ? '\u00a0scene' : '\u00a0scenes');
   saveButton.replaceChildren(...(unsavedCount === 0 ? ['Save'] : [`Save ${unsavedCount}`, unit]));
   // Every button that asks something of the server. The text boxes stay usable.
-  // The one that spends money is turned off in voice-panel.ts, in a way that still notices a press.
-  // Preparing the video file has its own rule in download-panel.ts, and it can be stopped at any time.
-  // Those of the player and those that only show something ask nothing, and a voice run can last minutes.
-  const buttons = document.querySelectorAll<HTMLButtonElement>('button:not(#approve, #player button, #strip button, #tools button, #inspector-close, #voice-back, #open-download, #prepare-download, #stop-download)');
+  const buttons = document.querySelectorAll<HTMLButtonElement>(`button:not(${BUTTONS_LEFT_ALONE})`);
   buttons.forEach((button) => (button.disabled = isWorking || currentView === null));
   saveButton.disabled ||= unsavedCount === 0;
   voiceButton.disabled = currentView === null;
@@ -108,6 +133,7 @@ function showView(view: ScriptView): void {
   document.title = `${view.folderName} – script editor`;
   sceneList.show(view);
   workbench.showPlan(view);
+  teleprompter.planChanged();
   voicePanel.update(view);
   downloadPanel.update(view);
   player.refresh();
@@ -233,6 +259,46 @@ async function check(): Promise<void> {
     return outcome;
   });
 }
+
+// ── Recordings ───────────────────────────────────────────────────────────────
+
+async function putTakeInUse(scene_id: string, take: number, accept_other_words: boolean): Promise<void> {
+  const base_fingerprint = currentView?.fingerprint ?? '';
+  await work('Putting the take in use…', async () => showReply(await useTake({ base_fingerprint, scene_id, take, accept_other_words }), () => `Take ${take} is the audio of its scene now.`));
+}
+
+async function stopUsingRecording(scene_id: string): Promise<void> {
+  const base_fingerprint = currentView?.fingerprint ?? '';
+  await work('Taking the recording off the scene…', async () => showReply(await clearTake({ base_fingerprint, scene_id }), () => 'The scene no longer uses your recording. It is kept as a take.'));
+}
+
+// For a take that waits to be saved, so nothing is said at the top of the page.
+async function loadPlanForTake(): Promise<Refusal | null> {
+  const reply = await readScriptSoon();
+  if (!reply.ok) {
+    return reply;
+  }
+  if (!isOfThisPage(reply.view)) {
+    return { ok: false, reason: 'refused', messages: ['The editor in the terminal now has another job folder, so the recording was not saved there. Download it, or start the editor with the earlier folder again.'] };
+  }
+  showView(reply.view);
+  showButtons();
+  return null;
+}
+
+recordTakes(teleprompter, {
+  fingerprint: () => currentView?.fingerprint ?? '',
+  sceneToRecord: (sceneId) => sceneList.toRecord(sceneId),
+  // Not through `work`: a take is saved also while the page is doing something else.
+  showView: (view) => {
+    showView(view);
+    showButtons();
+  },
+  loadPlan: loadPlanForTake,
+  say: (sentence) => (status.textContent = sentence),
+});
+
+teleprompter.listen({ closed: showLastRead });
 
 const panelHost: Omit<VoicePanelHost, 'reload'> = {
   work,
