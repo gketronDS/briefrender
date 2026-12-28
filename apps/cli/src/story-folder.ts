@@ -54,6 +54,7 @@ import type {
   StoryState,
 } from './story-results.ts';
 import { planStoryTracing, startStoryRecording } from './story-tracing.ts';
+import type { StoryRecording } from './story-tracing.ts';
 
 const BRIEF_FILE = 'brief.json';
 const COST_FILE = 'story-cost.json';
@@ -68,10 +69,12 @@ export interface StoryEnvironment {
   fetch: typeof fetch;
   // Stops the run: nothing more is sent, and the call returns with the code 'stopped'.
   signal?: AbortSignal;
-  // Only tests set it, to keep the traces in memory. The caller of a traced run ends its work
-  // with flushTracing() (langfuse-setup.ts), as main.ts does. That ends whatever run is recorded in
-  // this process, so a caller with several runs has to give each its turn, up to and including it.
+  // Only tests set it, to keep the traces in memory.
   traceExporter?: SpanExporter;
+  // How the caller waits for the trace to be sent or saved, which takes at most 10 seconds and begins
+  // when the story and its cost are on disk. `sending` never rejects; it gives the sentence that says
+  // what did not arrive, or null. Without this function, `sending` is waited for to its end.
+  waitForTrace?: (sending: Promise<string | null>) => Promise<string | null>;
 }
 
 export interface ProposeOptions {
@@ -133,6 +136,8 @@ function readRequest(raw: unknown): StoryRequest | StoryRefusal {
 
 // ── Proposing ────────────────────────────────────────────────────────────────
 
+// Each run has a trace of its own and sends it before this returns, so several can go on at once in
+// one process. What did not arrive is said in the last note, or at the end of a refusal's message.
 export async function proposeStory(
   folder: string,
   rawRequest: unknown,
@@ -148,6 +153,38 @@ export async function proposeStory(
   if (outsideLink !== null) {
     return refusal('cannot_write', outsideLinkRefusal(outsideLink, 'sent or written'));
   }
+  // The trace is sent when the folder is free again: that may take a while.
+  let sendTrace: StoryRecording['send'] = async () => null;
+  const onRecording = (recording: StoryRecording): void => {
+    sendTrace = recording.send;
+  };
+  const waitForTrace = environment.waitForTrace ?? ((sending) => sending);
+  let traceProblem: string | null = null;
+  let result: ProposeStoryResult;
+  try {
+    result = await proposeInFolder(folder, request, mode, environment, options, onRecording);
+  } finally {
+    // Also after an error in this program: the trace shows what was paid for.
+    traceProblem = await waitForTrace(sendTrace());
+  }
+  return traceProblem === null ? result : withTraceProblem(result, traceProblem);
+}
+
+function withTraceProblem(result: ProposeStoryResult, traceProblem: string): ProposeStoryResult {
+  if (result.status === 'refused') {
+    return { ...result, message: `${result.message} ${traceProblem}` };
+  }
+  return { ...result, notes: [...result.notes, traceProblem] };
+}
+
+async function proposeInFolder(
+  folder: string,
+  request: StoryRequest,
+  mode: StoryMode,
+  environment: StoryEnvironment,
+  options: ProposeOptions,
+  onRecording: (recording: StoryRecording) => void,
+): Promise<ProposeStoryResult> {
   return underStoryLock(folder, async () => {
     const source = await readFolderSource(folder);
     if ('status' in source) {
@@ -159,7 +196,7 @@ export async function proposeStory(
     if (holdsWork && options.replace !== true) {
       return refusal('would_replace_changes', 'The story in this folder was changed or approved by a person, or cannot be read. A new proposal would replace it.');
     }
-    return propose(folder, request, source.material, 'story' in earlier ? earlier.story : null, mode, environment);
+    return propose(folder, request, source.material, 'story' in earlier ? earlier.story : null, mode, environment, onRecording);
   });
 }
 
@@ -170,6 +207,7 @@ async function propose(
   earlier: Story | null,
   mode: StoryMode,
   environment: StoryEnvironment,
+  onRecording: (recording: StoryRecording) => void,
 ): Promise<ProposeStoryResult> {
   const settings = defaultStorySettings();
   const tracingPlan = await planStoryTracing(folder, mode, environment.env);
@@ -200,7 +238,9 @@ async function propose(
   const guard = approved === null ? null : withBudgetGuard(createAnthropicGateway({ apiKey: environment.env.ANTHROPIC_API_KEY ?? '', fetch: environment.fetch }), approved);
   const model = guard === null ? createStoryStandInGateway() : withReplyCache(guard, join(folder, REPLY_CACHE_FOLDER));
   const recorded: ModelGateway = withUsageLedger(model, ledger);
-  const { tracing, notes, finish } = await startStoryRecording(folder, mode, tracingPlan, environment.traceExporter);
+  const recording = await startStoryRecording(folder, mode, tracingPlan, environment.traceExporter);
+  onRecording(recording);
+  const { tracing, notes, finish } = recording;
   const gateway = tracing === null ? recorded : tracing.traceGateway(recorded);
 
   let outcome: ProposalOutcome;

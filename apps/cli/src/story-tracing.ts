@@ -1,8 +1,8 @@
 // The tracking of one story run, for story-folder.ts: what stops the run before anything is sent,
 // the start of its trace, and its end.
 import type { SpanExporter } from '@opentelemetry/sdk-trace-node';
-import type { ExperimentAttempt, RunTracing, StoryTracing } from '../../orchestrator/gateway/langfuse-run.ts';
-import { NOT_RECORDED_LINE, findStoreRefusal, isRecorded, readTracingSettings, startTracing } from '../../orchestrator/gateway/langfuse-setup.ts';
+import type { ExperimentAttempt, StoryRun, StoryTracing } from '../../orchestrator/gateway/langfuse-run.ts';
+import { NOT_RECORDED_LINE, findStoreRefusal, isRecorded, readTracingSettings, startStoryTracing } from '../../orchestrator/gateway/langfuse-setup.ts';
 import type { TracingDecision } from '../../orchestrator/gateway/langfuse-setup.ts';
 import type { StoryEnding } from '../../orchestrator/story/story-facts.ts';
 import { forgetWrittenTrace, readAttemptForRun, rememberWrittenTrace, runFactsOf } from './experiment-files.ts';
@@ -24,14 +24,12 @@ export interface StoryRecording {
   // Ends the trace and names it for the program that runs an experiment. Returns the sentence that
   // says why the name could not be written, or null.
   finish(ending: StoryEnding): Promise<string | null>;
+  // Sends or saves the trace, once, after finish(). Waits at most 10 seconds and never rejects.
+  // Returns the sentence that says what did not arrive, or null.
+  send(): Promise<string | null>;
 }
 
-// langfuse-setup.ts knows of one traced run at a time in the whole process, and starting another
-// ends the one before. A program that proposes several stories at once must not cut one's trace
-// short with another's, so only the first of them is recorded.
-let isStoryBeingRecorded = false;
-
-const OTHER_STORY_LINE = 'Nothing is recorded about this run: another story is being recorded in this program at the same time.';
+const NOT_RECORDED_ERROR = 'The trace of this run is not recorded, because of an error in this program. The run itself is not affected.';
 
 // Called under the story lock, before anything is sent, so that an old trace file cannot be taken for
 // this run's.
@@ -55,33 +53,33 @@ export async function planStoryTracing(folder: string, mode: StoryMode, env: Rea
   return oldTraceRefusal === null ? { decision, experimentAttempt: reading.attempt } : refusal('cannot_write', oldTraceRefusal);
 }
 
+// Never rejects: a problem in tracing does not stop a story.
 export async function startStoryRecording(folder: string, mode: StoryMode, { decision, experimentAttempt }: StoryTracingPlan, exporter?: SpanExporter): Promise<StoryRecording> {
   if (!isRecorded(decision)) {
     return notRecorded(decision.kind === 'not-set-up' ? [NOT_RECORDED_LINE] : []);
   }
-  if (isStoryBeingRecorded) {
-    return notRecorded([OTHER_STORY_LINE]);
-  }
-  isStoryBeingRecorded = true;
-  let run: RunTracing | null = null;
+  const runKind = mode.kind === 'paid' ? 'paid' : 'stand-in';
   try {
-    const runKind = mode.kind === 'paid' ? 'paid' : 'stand-in';
-    run = await startTracing(decision, exporter, () => runFactsOf(folder, runKind, experimentAttempt));
-  } finally {
-    isStoryBeingRecorded = run !== null;
+    const run = await startStoryTracing(decision, exporter, () => runFactsOf(folder, runKind, experimentAttempt));
+    return run === null ? notRecorded([]) : recordingOf(folder, run);
+  } catch {
+    return notRecorded([NOT_RECORDED_ERROR]);
   }
-  if (run === null) {
-    return notRecorded([]);
-  }
+}
+
+function recordingOf(folder: string, run: StoryRun): StoryRecording {
   const tracing = run.traceStory();
-  const finish = async (ending: StoryEnding): Promise<string | null> => {
-    tracing.finish(ending);
-    isStoryBeingRecorded = false;
-    return rememberWrittenTrace(folder, run);
+  return {
+    tracing,
+    notes: [run.startLine],
+    finish: async (ending) => {
+      tracing.finish(ending);
+      return rememberWrittenTrace(folder, run);
+    },
+    send: () => run.finish().catch(() => NOT_RECORDED_ERROR),
   };
-  return { tracing, notes: [run.startLine], finish };
 }
 
 function notRecorded(notes: string[]): StoryRecording {
-  return { tracing: null, notes, finish: async () => null };
+  return { tracing: null, notes, finish: async () => null, send: async () => null };
 }

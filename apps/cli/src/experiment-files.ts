@@ -117,7 +117,7 @@ export async function forgetWrittenTrace(folder: string): Promise<string | null>
 // Called when an attempt has ended, whether or not it made anything. Without an attempt, or when no
 // trace has begun, it does nothing. Returns the sentence to show when the file cannot be written;
 // that is no reason to fail the run.
-export async function rememberWrittenTrace(folder: string, tracing: RunTracing | null): Promise<string | null> {
+export async function rememberWrittenTrace(folder: string, tracing: Pick<RunTracing, 'planTrace'> | null): Promise<string | null> {
   const planTrace = tracing?.planTrace() ?? null;
   if (planTrace?.experimentAttempt === undefined) {
     return null;

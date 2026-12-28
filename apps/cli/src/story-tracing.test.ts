@@ -10,12 +10,13 @@ import type { TestContext } from 'node:test';
 import { JsonTraceSerializer } from '@opentelemetry/otlp-transformer';
 import type { ReadableSpan } from '@opentelemetry/sdk-trace-node';
 import type { SourceMaterial } from '../../../packages/contracts/src/source-material.ts';
-import { flushTracing } from '../../orchestrator/gateway/langfuse-setup.ts';
+import { flushTracing, readTracingSettings, startTracing } from '../../orchestrator/gateway/langfuse-setup.ts';
 import type { MessagesRequestBody } from '../../orchestrator/gateway/model-gateway.ts';
 import { createFakeAnthropicFetch } from '../../orchestrator/gateway/testing/fake-anthropic.ts';
 import type { FakeAnswer } from '../../orchestrator/gateway/testing/fake-anthropic.ts';
 import { MemoryTraceExporter } from '../../orchestrator/gateway/testing/memory-trace-exporter.ts';
 import { EXAMPLE_REQUEST, exampleMaterial, examplePassage, exampleReply, verdictsFor } from '../../orchestrator/story/testing/example-story.ts';
+import { recordInTurn } from '../../script-editor/voice-traces.ts';
 import { EXPERIMENT_ATTEMPT_FILE, TRACE_WRITTEN_FILE } from './experiment-files.ts';
 import { previewStory, proposeStory } from './story-folder.ts';
 import type { StoryEnvironment } from './story-folder.ts';
@@ -59,18 +60,19 @@ interface TracedResult {
 async function standIn(folder: string, env: Record<string, string> = TRACED): Promise<TracedResult> {
   const traceExporter = new MemoryTraceExporter();
   const result = await proposeStory(folder, EXAMPLE_REQUEST, { kind: 'stand_in' }, { env: { HOME: folder, ...env }, fetch: refusingFetch, traceExporter });
-  await flushTracing();
   return { result, spans: traceExporter.getFinishedSpans() };
 }
 
-async function paid(folder: string, more: Partial<StoryEnvironment>, env: Record<string, string> = {}): Promise<TracedResult> {
+async function digestOf(folder: string): Promise<string> {
   const preview = await previewStory(folder, EXAMPLE_REQUEST);
-  assert.equal(preview.status, 'ready');
-  const digest = preview.status === 'ready' ? preview.digest : '';
+  return preview.status === 'ready' ? preview.digest : assert.fail(preview.message);
+}
+
+async function paid(folder: string, more: Partial<StoryEnvironment>, env: Record<string, string> = {}): Promise<TracedResult> {
+  const digest = await digestOf(folder);
   const traceExporter = new MemoryTraceExporter();
   const environment = { env: { HOME: folder, ...TRACED, ...PAID, ...env }, fetch: refusingFetch, traceExporter, ...more };
   const result = await proposeStory(folder, EXAMPLE_REQUEST, { kind: 'paid', digest }, environment);
-  await flushTracing();
   return { result, spans: traceExporter.getFinishedSpans() };
 }
 
@@ -200,26 +202,24 @@ test('a run that fails still names its trace, whose root carries the code and no
   }
 });
 
-test('a stopped run keeps its late requests under the root and names its trace', async (t) => {
+test('a stopped run marks the request under way as unfinished and names its trace', async (t) => {
   const folder = await sourceFolder(t, REAL);
   const controller = new AbortController();
   const traceExporter = new MemoryTraceExporter();
-  const { fetch } = createFakeAnthropicFetch((body) => {
+  // The answer never comes, as when Ctrl-C arrives while the model still writes.
+  const fetch: typeof globalThis.fetch = () => {
     controller.abort();
-    return goodAnswer(body);
-  });
-  const preview = await previewStory(folder, EXAMPLE_REQUEST);
-  const digest = preview.status === 'ready' ? preview.digest : '';
+    return new Promise(() => {});
+  };
+  const digest = await digestOf(folder);
   const environment = { env: { HOME: folder, ...TRACED, ...PAID }, fetch, traceExporter, signal: controller.signal };
   const result = await proposeStory(folder, EXAMPLE_REQUEST, { kind: 'paid', digest }, environment);
   assert.equal(result.status === 'refused' ? result.code : '', 'stopped');
-  // The reply still arrives, and the guard then refuses the next request.
-  await new Promise((resolve) => setTimeout(resolve, 50));
-  await flushTracing();
+  assert.doesNotMatch(messageOf(result), /trace/);
   const spans = traceExporter.getFinishedSpans();
   const root = rootOf(spans);
   assert.deepEqual(statusOf(root), ['ERROR', 'stopped']);
-  assert.ok(spans.some((span) => span.name === 'briefrender.story.check' && span.attributes['briefrender.outcome'] === 'failed'));
+  assert.deepEqual(spans.filter((span) => span !== root).map((span) => [span.name, span.attributes['briefrender.outcome']]), [['briefrender.story.propose', 'unfinished']]);
   assert.deepEqual(await readJson(folder, TRACE_WRITTEN_FILE), { trace_id: root.spanContext().traceId });
 });
 
@@ -234,7 +234,6 @@ test('an error in this program ends the trace with a code of its own, and the ne
   const traceExporter = new MemoryTraceExporter();
   const environment = { env: { HOME: folder, ...TRACED }, fetch: refusingFetch, traceExporter, signal };
   await assert.rejects(proposeStory(folder, EXAMPLE_REQUEST, { kind: 'stand_in' }, environment), /Secretzorb/);
-  await flushTracing();
   const spans = traceExporter.getFinishedSpans();
   const root = rootOf(spans);
   assert.deepEqual(statusOf(root), ['ERROR', 'unexpected_error']);
@@ -257,21 +256,111 @@ test('a trace storage that can never take the records stops the run', async (t) 
   assert.deepEqual(await readdir(folder), ['source.json']);
 });
 
-test('a second story at the same time goes on unrecorded and leaves the first its trace', async (t) => {
-  const folders = [await sourceFolder(t, REHEARSAL), await sourceFolder(t)];
-  const traceExporter = new MemoryTraceExporter();
-  const results = await Promise.all(
-    folders.map((folder) => proposeStory(folder, EXAMPLE_REQUEST, { kind: 'stand_in' }, { env: { HOME: folder, ...TRACED }, fetch: refusingFetch, traceExporter })),
+// Records a paid voice run with one request, as an editor of the web app does.
+async function recordVoiceRun(exporter: MemoryTraceExporter): Promise<string> {
+  let printed = '';
+  const stream = { write: (text: string) => (printed += text) };
+  const now = new Date();
+  const request = { outcome: 'saved' as const, characters: 10, reportedCharacterCost: null, sentAt: now, endedAt: now };
+  const voiceRun = { outcome: 'ok' as const, model: 'eleven_v3', usdPer1000Characters: 0.08, approvedRequests: 1, startedAt: now, endedAt: now, requests: [request] };
+  await recordInTurn({ stdout: stream, stderr: stream }, async () => {
+    const tracing = await startTracing(readTracingSettings(TRACED, { kind: 'on' }), exporter);
+    tracing?.recordVoice(null, voiceRun);
+  });
+  return printed;
+}
+
+test('two paid stories at once and a voice run recorded meanwhile each have their whole trace', async (t) => {
+  const folders = [await sourceFolder(t, REAL), await sourceFolder(t)];
+  const voiceExporter = new MemoryTraceExporter();
+  let voicePrinted: string | null = null;
+  let waiting = 0;
+  let letGo = () => {};
+  const bothAreAsked = new Promise<void>((resolve) => (letGo = resolve));
+  // Neither gets its first answer before both have asked and the voice run was recorded and sent.
+  async function waitForTheOthers(): Promise<void> {
+    waiting += 1;
+    if (waiting === 2) {
+      voicePrinted = await recordVoiceRun(voiceExporter);
+      letGo();
+    }
+    await bothAreAsked;
+  }
+  const runs = await Promise.all(
+    folders.map((folder) => {
+      const fake = createFakeAnthropicFetch(goodAnswer);
+      const heldFetch: typeof fetch = async (...given) => {
+        await waitForTheOthers();
+        return fake.fetch(...given);
+      };
+      return paid(folder, { fetch: heldFetch });
+    }),
   );
-  await flushTracing();
-  assert.deepEqual(results.map((result) => result.status), ['proposed', 'proposed']);
-  const spans = traceExporter.getFinishedSpans();
-  assert.equal(spans.length, 3);
-  assert.deepEqual(statusOf(rootOf(spans)), [undefined, undefined]);
-  const notes = results.map((result) => (result.status === 'refused' ? '' : result.notes.join('\n')));
-  assert.deepEqual(notes.map((note) => note.includes('another story')).sort(), [false, true]);
-  // The turn was given back.
-  assert.equal((await standIn(folders[1]!)).spans.length, 3);
+
+  const traceIds = runs.map(({ result, spans }) => {
+    assert.ok(result.status !== 'refused', JSON.stringify(result));
+    assert.doesNotMatch(result.notes.join(), /another story|could not be|incomplete/);
+    const root = rootOf(spans);
+    assert.deepEqual(statusOf(root), [undefined, undefined]);
+    assert.deepEqual(spans.map((span) => span.name).sort(), ['briefrender.story', 'briefrender.story.check', 'briefrender.story.propose']);
+    return root.spanContext().traceId;
+  });
+  assert.notEqual(traceIds[0], traceIds[1]);
+  assert.deepEqual(await readJson(folders[0]!, TRACE_WRITTEN_FILE), { trace_id: traceIds[0] });
+  assert.equal(voicePrinted, '');
+  assert.deepEqual(voiceExporter.getFinishedSpans().map((span) => span.name).sort(), ['briefrender.voice', 'briefrender.voice_request']);
+  // A story leaves nothing for the flush of the other commands.
+  assert.equal(await flushTracing(), null);
+});
+
+class RefusingExporter extends MemoryTraceExporter {
+  override export(...[, done]: Parameters<MemoryTraceExporter['export']>): void {
+    done({ code: 1, error: Object.assign(new Error('Secretzorb'), { code: 401 }) });
+  }
+}
+
+test('a trace that does not arrive is said with the result, which stays what it was', async (t) => {
+  const sentence = 'The trace of this run could not be sent to http://localhost:3000 (HTTP 401). The run itself is not affected.';
+  const good = await sourceFolder(t);
+  const { result } = await paid(good, { fetch: createFakeAnthropicFetch(goodAnswer).fetch, traceExporter: new RefusingExporter() });
+  assert.ok(result.status !== 'refused', JSON.stringify(result));
+  assert.equal(result.notes.at(-1), sentence);
+  assert.match(await readFile(join(good, 'story-cost.json'), 'utf8'), /"requests_sent": 2,/);
+
+  const failed = (await paid(await sourceFolder(t), { fetch: createFakeAnthropicFetch(() => ({ status: 400 })).fetch, traceExporter: new RefusingExporter() })).result;
+  assert.equal(failed.status === 'refused' ? failed.code : '', 'model_failed');
+  assert.ok(messageOf(failed).endsWith(` ${sentence}`), messageOf(failed));
+  assert.ok(failed.cost !== null);
+});
+
+test('the story and its cost are on disk, and the folder is free, before the trace is waited for', async (t) => {
+  const folder = await sourceFolder(t);
+  let filesWhileSending: string[] = [];
+  const waitForTrace = async (sending: Promise<string | null>) => {
+    filesWhileSending = await readdir(folder);
+    await sending;
+    return 'Nobody waited.';
+  };
+  const { result } = await paid(folder, { fetch: createFakeAnthropicFetch(goodAnswer).fetch, waitForTrace });
+  assert.ok(result.status !== 'refused' && result.notes.at(-1) === 'Nobody waited.', JSON.stringify(result));
+  for (const name of ['story.json', 'story-cost.json']) {
+    assert.ok(filesWhileSending.includes(name), name);
+  }
+  assert.ok(!filesWhileSending.some((name) => name.endsWith('.lock')), filesWhileSending.join());
+});
+
+test('a trace that cannot be started or ended does not stop the story', async (t) => {
+  class ThrowingExporter extends MemoryTraceExporter {
+    override export(): void {
+      throw new Error('Secretzorb');
+    }
+  }
+  const folder = await sourceFolder(t);
+  const { result } = await paid(folder, { fetch: createFakeAnthropicFetch(goodAnswer).fetch, traceExporter: new ThrowingExporter() });
+  assert.ok(result.status !== 'refused', JSON.stringify(result));
+  assert.ok(existsSync(join(folder, 'story.json')));
+  assert.match(result.notes.at(-1)!, /could not be sent/);
+  assert.doesNotMatch(result.notes.join(), /zorb/);
 });
 
 function sentJson(spans: ReadableSpan[]): string {
@@ -300,8 +389,7 @@ test("the source's text, the viewer, the outcome and the story are on no record,
     const env = { HOME: folder, ...TRACED, ...PAID, BRIEFRENDER_TRACE_CONTENT: content };
     const result = await proposeStory(folder, request, { kind: 'paid', digest }, { env, fetch, traceExporter });
     assert.equal(result.status, 'proposed', JSON.stringify(result));
-    await flushTracing();
-    const spans = traceExporter.getFinishedSpans();
+      const spans = traceExporter.getFinishedSpans();
     const root = rootOf(spans);
     const requests = spans.filter((span) => span !== root);
     assert.doesNotMatch(sentJson([root]), /zorb|executive|client/);
