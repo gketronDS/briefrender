@@ -148,9 +148,9 @@ const questionOf = ({ audience, outcome }: StoryQuestion): StoryQuestion => ({ a
 // page hears of it at once, and nothing counts as a run that has begun.
 export async function findProposalProblem(folder: string, body: ProposeBody, tools: StoryTools): Promise<StoryRefusalReply | null> {
   const reading = await readStory(folder);
-  const holdsWork = reading.status === 'refused' || (reading.status !== 'not_proposed' && reading.story.changed_by_person);
+  const holdsWork = ['refused', 'approved'].includes(reading.status) || ('story' in reading && reading.story.changed_by_person);
   if (holdsWork && !body.replace) {
-    return refusalReply('would_replace_changes', 'You have changed this story, or it cannot be read. A new one takes its place, and your changes are lost.');
+    return refusalReply('would_replace_changes', 'You have changed or approved this story, or it cannot be read. A new one takes its place, and this one is lost.');
   }
   const preview = await previewStory(folder, questionOf(body));
   if (preview.status === 'refused') {

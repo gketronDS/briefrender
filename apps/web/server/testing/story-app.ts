@@ -29,7 +29,7 @@ assert.equal(await runCli(['decompose', fixtureDeckPath('charts'), '--out', draf
 // Answers as a model would: two points with the source's own words, and "supported" for each claim.
 export function goodAnswer({ messages }: MessagesRequestBody): FakeAnswer {
   const prompt = messages[0].content[0].text;
-  const claims = [...prompt.matchAll(/<claim id="([a-z0-9_]+)"/g)].map(([, id]) => ({ claim_id: id, supported: true, reason: 'It says so.' }));
+  const claims = [...prompt.matchAll(/<claim id="([a-z0-9_]+)"/g)].map(([, id]) => ({ claim_id: id, supported: true, proved_by: [], reason: 'It says so.' }));
   const passages = [...prompt.matchAll(/<passage id="(p[0-9a-z_]+)"[^>]*>\n([^\n]+)/g)].slice(0, 2);
   const points = passages.map(([, id, line], index) => ({
     heading: `Point ${'one two'.split(' ')[index]}`,
