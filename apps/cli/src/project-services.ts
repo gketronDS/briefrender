@@ -46,6 +46,22 @@ export async function connectProjects(settings: ProjectSettings, options: Connec
   if (problem !== null) {
     return problem;
   }
+  const connected = await connectDatabase(settings, options);
+  if (connected.status === 'refused') {
+    return connected;
+  }
+  const services: ProjectServices = { ...connected.services, objects: openFolderObjectStore(settings.objectsFolder) };
+  return { ...connected, services };
+}
+
+export type ConnectedDatabase = { status: 'connected'; services: Pick<ProjectServices, 'database' | 'clock' | 'ids'>; close(): Promise<void> };
+
+// For what needs the database and no stored files, such as accounts.
+export async function connectDatabase(settings: Pick<ProjectSettings, 'databaseUrl'>, options: ConnectOptions = {}): Promise<ConnectedDatabase | Refused> {
+  const problem = databaseSettingProblem(settings);
+  if (problem !== null) {
+    return problem;
+  }
   const opened = openDatabase(settings.databaseUrl, options);
   const refusal = await schemaProblem(opened);
   if (refusal !== null) {
@@ -53,8 +69,7 @@ export async function connectProjects(settings: ProjectSettings, options: Connec
     return refusal;
   }
   const database = options.wrapDatabase?.(opened) ?? opened;
-  const services: ProjectServices = { database, objects: openFolderObjectStore(settings.objectsFolder), clock, ids: { newId: randomUUID } };
-  return { status: 'connected', services, close: () => opened.close() };
+  return { status: 'connected', services: { database, clock, ids: { newId: randomUUID } }, close: () => opened.close() };
 }
 
 // Makes the tables that are missing. No other command does it on its way. It stores no files, so

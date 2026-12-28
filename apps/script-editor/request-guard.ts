@@ -48,7 +48,8 @@ export function mediaTypeOf(request: IncomingMessage): string {
 }
 
 export function findChangeProblem(request: IncomingMessage, host: string, token: string, allowedTypes = JSON_TYPES): GuardProblem | null {
-  if (request.headers.origin !== `http://${host}`) {
+  // https is for a server that is reached through a public address. The host is exact either way.
+  if (request.headers.origin !== `http://${host}` && request.headers.origin !== `https://${host}`) {
     return { status: 403, message: 'This request did not come from the editor page, so nothing was done.' };
   }
   if (!isSameToken(request.headers[TOKEN_HEADER], token)) {

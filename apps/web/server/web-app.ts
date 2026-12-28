@@ -6,6 +6,7 @@ import { randomBytes } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { InterruptSignal } from '../../cli/src/plan-command.ts';
 import { loadPageFiles } from '../../script-editor/page-files.ts';
+import type { PageFile } from '../../script-editor/page-files.ts';
 import type { Refusal } from '../../script-editor/script-types.ts';
 import { listenLocally, openFolderEditor, sendJson, sendPageFile, sendRefusal } from '../../script-editor/server.ts';
 import type { Answer, FolderEditorOptions, FolderEditorStart, ScriptServerStart } from '../../script-editor/server.ts';
@@ -29,13 +30,31 @@ export interface WebAppOptions extends Omit<FolderEditorOptions, 'folder' | 'pre
   links: LinkTools;
   // For a story that is paid for. The Anthropic key in it goes to the story step and nowhere else.
   story: StoryTools;
+  // For whom this app is: every question to the store is asked for them. A server with accounts has
+  // one app for each workspace; see accounts/signed-in-app.ts.
+  principal: Principal;
+  // What loadSharedFiles gives, read once for all apps of a server.
+  sharedFiles: ReadonlyMap<string, PageFile>;
+  // HTML in the place of "On this computer" at the top of the pages.
+  placeNote?: string | undefined;
+}
+
+export interface StartWebAppOptions extends Omit<WebAppOptions, 'principal' | 'sharedFiles' | 'placeNote'> {
   // 0 takes any free port.
   port: number;
 }
 
-// The app has no sign-in: whoever sits at this computer is the only person there is. Everything that
-// asks the store passes this value, so there is one place to change when that is no longer so.
+export interface WebApp {
+  // Every address of the app, its pages and scripts too.
+  answer: Answer;
+  // Ends all its editors and work; see ScriptServer.close. The server itself goes on.
+  close(signal: InterruptSignal): Promise<number>;
+}
+
+// Without accounts there is no sign-in: whoever sits at this computer is the only person there is.
 export const LOCAL_PRINCIPAL: Principal = { workspaceId: 'local', actor: 'local' };
+
+const LOCAL_NOTE = '<p class="note">On this computer</p>';
 
 const PROJECT_PATH = /^\/projects\/([^/]+)(\/.*)$/;
 // An address typed or copied without its last slash leads to the one with it. Only for a plain id, as
@@ -56,22 +75,34 @@ function readId(written: string): string | null {
   }
 }
 
-export async function startWebApp(options: WebAppOptions): Promise<ScriptServerStart> {
-  const { store, runCommand, links, story, port, ...editorOptions } = options;
+// By address: everything that is the same for everyone, and holds nothing of anyone.
+export async function loadSharedFiles(): Promise<ReadonlyMap<string, PageFile>> {
+  return new Map([...(await loadPageFiles()), ...(await loadListPageFiles())]);
+}
+
+export async function createWebApp(options: WebAppOptions): Promise<WebApp> {
+  const { store, runCommand, links, story, principal, sharedFiles, placeNote = LOCAL_NOTE, ...editorOptions } = options;
+  const withPlace = (file: PageFile): PageFile => ({ ...file, content: String(file.content).replace(LOCAL_NOTE, () => placeNote) });
   // Of the page /new. The list changes nothing, so it has none.
   const token = randomBytes(32).toString('hex');
-  const files = new Map([...(await loadPageFiles()), ...(await loadListPageFiles()), ['/new', await loadNewVideoPage(token)]]);
-  const newVideos = createNewVideos({ store, principal: LOCAL_PRINCIPAL, runCommand, links, sample: await loadSampleBrief(), token, terminal: options.terminal });
+  const listPage = sharedFiles.get('/');
+  if (listPage === undefined) {
+    throw new Error('The page with the list of videos is missing.');
+  }
+  const files = new Map([...sharedFiles, ['/', withPlace(listPage)], ['/new', withPlace(await loadNewVideoPage(token))]]);
+  const newVideos = createNewVideos({ store, principal, runCommand, links, sample: await loadSampleBrief(), token, terminal: options.terminal });
+  const storyPage = await loadStoryPage();
   const stories = createStoryPages({
     store,
-    principal: LOCAL_PRINCIPAL,
+    principal,
     runCommand,
     tools: story,
     terminal: options.terminal,
-    html: await loadStoryPage(),
+    html: (storyToken, prefix) => withPlace(storyPage(storyToken, prefix)),
     inEditorTurn: (id) => (work) => inEditorTurn(id, work),
   });
-  const notOpenedPage = await loadNotOpenedPage();
+  const loadedNotOpenedPage = await loadNotOpenedPage();
+  const notOpenedPage = (reasons: string[]) => withPlace(loadedNotOpenedPage(reasons));
   // By id. An editor stays until the app ends, so a voice run goes on when its tab is closed.
   const editors = new Map<string, Promise<FolderEditorStart>>();
   let isEnding = false;
@@ -79,7 +110,7 @@ export async function startWebApp(options: WebAppOptions): Promise<ScriptServerS
   // When the store itself cannot be read, whyNotOpened hears of it again.
   async function findProject(id: string): Promise<OpenProject | null> {
     try {
-      return await store.open(LOCAL_PRINCIPAL, id);
+      return await store.open(principal, id);
     } catch (error) {
       if (!(error instanceof ProjectStoreProblem)) throw error;
       return null;
@@ -89,7 +120,7 @@ export async function startWebApp(options: WebAppOptions): Promise<ScriptServerS
   // open() does not say why it gives nothing; the list does, for every video.
   async function whyNotOpened(id: string): Promise<string> {
     try {
-      const project = (await store.list(LOCAL_PRINCIPAL)).find((one) => one.id === id);
+      const project = (await store.list(principal)).find((one) => one.id === id);
       return project === undefined ? NO_SUCH_VIDEO : (project.problem ?? JUST_CHANGED);
     } catch (error) {
       if (!(error instanceof ProjectStoreProblem)) throw error;
@@ -141,7 +172,7 @@ export async function startWebApp(options: WebAppOptions): Promise<ScriptServerS
 
   async function answerList(response: ServerResponse): Promise<void> {
     try {
-      const reply: ProjectListReply = { ok: true, projects: await store.list(LOCAL_PRINCIPAL) };
+      const reply: ProjectListReply = { ok: true, projects: await store.list(principal) };
       sendJson(response, 200, reply);
     } catch (error) {
       if (!(error instanceof ProjectStoreProblem)) throw error;
@@ -177,6 +208,10 @@ export async function startWebApp(options: WebAppOptions): Promise<ScriptServerS
   }
 
   const answer: Answer = async (request, response, path, host) => {
+    const file = request.method === 'GET' ? files.get(path) : undefined;
+    if (file !== undefined) {
+      return sendPageFile(response, 200, file);
+    }
     const [, writtenId = '', editorPath = ''] = PROJECT_PATH.exec(path) ?? [];
     const id = readId(writtenId);
     if (id !== null && editorPath !== '') {
@@ -204,12 +239,6 @@ export async function startWebApp(options: WebAppOptions): Promise<ScriptServerS
     sendRefusal(response, 404, NOTHING_HERE);
   };
 
-  const listening = await listenLocally({ port, terminal: options.terminal, files, answer });
-  if (listening.status === 'failed') {
-    return listening;
-  }
-  const { address, endAfter } = listening.listener;
-
   async function closeEditor(opening: Promise<FolderEditorStart>, signal: InterruptSignal): Promise<number> {
     const opened = await opening.catch(() => null);
     return opened?.status === 'ready' ? opened.editor.close(signal) : 0;
@@ -223,5 +252,15 @@ export async function startWebApp(options: WebAppOptions): Promise<ScriptServerS
     await newVideoEnded;
     return exitCodes.find((exitCode) => exitCode !== 0) ?? 0;
   }
-  return { status: 'listening', server: { address, close: (signal) => endAfter(closeAll(signal)) } };
+  return { answer, close: closeAll };
+}
+
+export async function startWebApp({ port, ...options }: StartWebAppOptions): Promise<ScriptServerStart> {
+  const app = await createWebApp({ ...options, principal: LOCAL_PRINCIPAL, sharedFiles: await loadSharedFiles() });
+  const listening = await listenLocally({ port, terminal: options.terminal, files: new Map(), answer: app.answer });
+  if (listening.status === 'failed') {
+    return listening;
+  }
+  const { address, endAfter } = listening.listener;
+  return { status: 'listening', server: { address, close: (signal) => endAfter(app.close(signal)) } };
 }
