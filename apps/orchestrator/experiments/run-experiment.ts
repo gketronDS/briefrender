@@ -98,6 +98,10 @@ async function runAttempts(order: ExperimentOrder, runFolder: string): Promise<A
       }
       const casePrice = price === null ? null : price.cases[index]!;
       let result = await runAttempt(runFolder, { item, attempt, price: casePrice, experimentId: experiment.experiment_id, variant, isStopped }, runCommand);
+      if (result.status === 'crashed' && isStopped()) {
+        // An attempt that ended because somebody stopped it says nothing about the version.
+        result = { ...result, status: 'not_run' };
+      }
       const now = await order.readCode().catch(() => null);
       if (now === null) {
         // Nothing shows that the code changed, so what was paid for still counts.
@@ -105,9 +109,6 @@ async function runAttempts(order: ExperimentOrder, runFolder: string): Promise<A
       } else if (!isSameCode(now, order.code)) {
         whyStopped = 'The code changed during the run.';
         result = { ...result, status: 'not_run', marks: [], failure: { step: null, code: 'code_changed', message: whyStopped } };
-      } else if (result.status === 'crashed' && isStopped()) {
-        // An attempt that ended because somebody stopped it says nothing about the version.
-        result = { ...result, status: 'not_run' };
       }
       failuresInARow = result.status === 'finished' ? 0 : failuresInARow + 1;
       if (failuresInARow >= FAILURES_THAT_END_A_RUN) {

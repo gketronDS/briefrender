@@ -40,7 +40,7 @@ export async function experimentCommand(argv: readonly string[], environment: Ex
   const { say } = environment.conversation;
   const [task, folder, ...flags] = argv;
   try {
-    if (folder !== undefined && folder !== '' && !folder.startsWith('--')) {
+    if (folder !== undefined && folder !== '' && !folder.startsWith('-')) {
       if (task === 'run') {
         const how = readRunFlags(flags);
         if (how !== null) {

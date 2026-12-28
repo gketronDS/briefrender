@@ -10,10 +10,12 @@ import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 import { runPlanCommand } from '../../cli/src/plan-command.ts';
 import { runStoryCommand } from '../../cli/src/story-command.ts';
+import { previewStory } from '../../cli/src/story-folder.ts';
 import { FIXTURE_DECKS_DIR } from '../../media-executor/src/testing/fixture-decks.ts';
 import { readReferenceRun } from '../director/testing/reference-runs.ts';
 import { createFakeAnthropicFetch } from '../gateway/testing/fake-anthropic.ts';
 import { compareCommand } from './compare-command.ts';
+import { EXAMPLE_REQUEST, exampleMaterial, exampleReply, verdictsFor } from '../story/testing/example-story.ts';
 import { experimentCommand } from './experiment-command.ts';
 import type { ExperimentEnvironment } from './experiment-command.ts';
 import { readReviews } from './person-review.ts';
@@ -475,4 +477,25 @@ test('a failed paid story counts at its highest price', async (t) => {
   assert.deepEqual(record.attempts.map((attempt) => [attempt.status, attempt.failure?.step]), [['crashed', 'pick_evidence'], ['crashed', 'pick_evidence']]);
   assert.ok(record.attempts[0]!.costs.model_at_most_usd > 0);
   assert.ok(record.version_tested.models.every((model) => model.step.startsWith('story.')));
+});
+
+test('a paid story is recorded with its cost, at the price that the command itself shows', async (t) => {
+  const fake = createFakeAnthropicFetch((body) => {
+    const isSecondReading = body.messages[0].content[0].text.startsWith('You check the claims');
+    const reply = isSecondReading ? verdictsFor(['title', 's1', 's1_1', 's2', 's2_1']) : exampleReply();
+    return { text: JSON.stringify(reply), usage: { input_tokens: 1_000, output_tokens: 200 } };
+  });
+  const table = await bench(t, inThisProcess(fake.fetch));
+  const input = join(table.folder, 'charts-input');
+  await rm(join(input, 'deck.json'));
+  await writeFile(join(input, 'source.json'), JSON.stringify(exampleMaterial()));
+  await table.change({ ...EXPERIMENT, cases: [{ ...EXPERIMENT.cases[0], command: { name: 'story', ...EXAMPLE_REQUEST } }] });
+  assert.equal(await table.run('run', table.folder, '--confirm-cost', await digestOf(table)), 0, table.lines.join('\n'));
+  const { record } = await table.record();
+  for (const { status, tokens, costs } of record.attempts) {
+    assert.deepEqual([status, tokens], ['finished', { input: 2_000, output: 400 }]);
+    assert.ok(costs.model_estimated_usd > 0 && costs.model_at_most_usd >= costs.model_estimated_usd);
+  }
+  const preview = await previewStory(input, EXAMPLE_REQUEST);
+  assert.equal(preview.status === 'ready' && preview.digest, table.started[0]?.at(-1));
 });

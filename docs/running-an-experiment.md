@@ -26,7 +26,7 @@ it. A rehearsal is allowed. It keeps the changes in `changes.diff`, but of new f
 
 Ctrl-C ends the attempt under way and writes the record. A stopped run cannot be continued: a new one
 pays for every attempt again. The run also ends when three attempts in a
-row failed, or when the code changes while it goes on: leave the folder of Briefrender alone until it
+row failed, or when the code changes, or git cannot tell, while it goes on: leave the folder of Briefrender alone until it
 is done, and the experiment folder too. An attempt that takes longer than 15 minutes is ended and counts as crashed.
 
 A crash counts against the version, whatever caused it. If the provider was down, look at the reason
@@ -35,7 +35,8 @@ of each crash before you believe a comparison.
 ## The experiment folder
 
 `experiment.json` holds the question and the cases; `experiment-file.ts` describes each field. Each
-case names a folder beside it with `deck.json`, and `source.json` and `assets` if there are any.
+case names a folder beside it with the input: `deck.json` for `plan`, and either `deck.json` or
+`source.json` for `story`, with `assets` if there are any.
 Nothing else may be in there: an earlier plan or a saved reply would make each repeat a copy.
 
 - `command` is `{"name": "plan"}`, or `{"name": "story", "audience": …, "outcome": …}`.
@@ -54,7 +55,7 @@ committed by mistake.
 ## What a run leaves
 
 `runs/<run id>/` in the experiment folder holds `record.json` with its fingerprint, a copy of
-`experiment.json`, and one folder per attempt: the input, the plan or story, its costs, and what the command
+`experiment.json`, and one folder per attempt: the input, the plan or story, the costs of a paid attempt, and what the command
 printed. The command never sees what the case expects. `attempts.jsonl` is written as the run goes on,
 in case the program is killed before it can write the record.
 
