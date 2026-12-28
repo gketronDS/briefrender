@@ -28,6 +28,12 @@ export function clipsToAdd(clips: readonly LocalFile[], newest: readonly PaidCli
   return clips.filter((clip) => newestHashes.get(clip.path) !== clip.sha256);
 }
 
+// Those of the clips to add that take the place of another file.
+export function pathsToReplace(added: readonly LocalFile[], newest: readonly PaidClipRow[]): string[] {
+  const keptPaths = new Set(newest.map((row) => row.path));
+  return added.map((clip) => clip.path).filter((path) => keptPaths.has(path));
+}
+
 // Only under the project lock: it gives out the next number.
 export async function insertPaidClips(
   sql: SqlRunner, principal: Principal, input: { projectId: string; clips: LocalFile[]; newest: readonly PaidClipRow[]; createdAt: Date },

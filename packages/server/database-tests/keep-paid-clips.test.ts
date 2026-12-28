@@ -58,12 +58,12 @@ test('clips are kept without a voice.json, and keeping them again changes nothin
   const files = [await clip('sound'), await clip('no record at all', 'paid-voice-s2-0b.json')];
   const tooDeep = await clip('sound', 'voice/elevenlabs/old/s1.mp3');
   const first = await keep([...files, tooDeep, sample.picture]);
-  assert.deepEqual(first, { status: 'committed', value: { projectId, added: 2, leftOut: [tooDeep.path], storedAgain: [] }, replayed: false });
+  assert.deepEqual(first, { status: 'committed', value: { projectId, added: 2, replaced: [], leftOut: [tooDeep.path], storedAgain: [] }, replayed: false });
   for (const file of files) {
     assert.ok(await sample.services.objects.has(storedObject(LOCAL_PRINCIPAL, file)));
   }
   const before = await rows();
-  assert.deepEqual(await keep([...files].reverse()), { status: 'committed', value: { projectId, added: 0, leftOut: [], storedAgain: [] }, replayed: true });
+  assert.deepEqual(await keep([...files].reverse()), { status: 'committed', value: { projectId, added: 0, replaced: [], leftOut: [], storedAgain: [] }, replayed: true });
   assert.deepEqual(await rows(), before);
   // Only what is new is kept once more.
   assert.equal(added(await keep([...files, await clip('more', 'voice/elevenlabs/s3-0c.mp3')])), 1);
@@ -100,6 +100,24 @@ test('a kept clip whose stored file is missing is stored again, whether or not a
   await assert.rejects(keep([paid]), /^ObjectStoreError: The file "voice\/elevenlabs\/s1-0a\.mp3" is missing from the objects folder and could not be stored again: /);
 });
 
+test('a clip that takes the place of another file is named, also when it is the older one', async () => {
+  const other = await clip('other', 'paid-voice-b.mp3');
+  const replacedBy = async (files: LocalFile[], mutationId?: string) => {
+    const outcome = await keep(files, { mutationId });
+    assert.ok(outcome.status === 'committed');
+    return outcome.value.replaced;
+  };
+  const older = await clip('older');
+  assert.deepEqual(await replacedBy([older, other]), []);
+  assert.deepEqual(await replacedBy([await clip('newer'), other]), [PATH]);
+  // As a folder that was opened before the clip was edited hands it in.
+  await clip('older');
+  assert.deepEqual(await replacedBy([older, other], `${projectId}-older`), [PATH]);
+  assert.equal(await newestContent(), older.sha256);
+  assert.deepEqual(await replacedBy([older, other]), []);
+  assert.deepEqual(await replacedBy([older, other], `${projectId}-older`), [PATH], 'a repeated request gives its first answer');
+});
+
 test('a clip that cannot be read is named', async () => {
   const [good, gone] = [await clip('good', 'paid-voice-a.mp3'), await clip('gone')];
   await rm(gone.sourcePath);
@@ -127,7 +145,7 @@ test('an unknown project and one of another workspace are refused alike; an id i
   assert.deepEqual(await keep([file], { projectId: 'not-an-id' }), unknown);
   assert.deepEqual(await keep([file], {}, STRANGER), unknown);
   assert.equal(await sample.services.objects.has(storedObject(STRANGER, file)), false);
-  assert.deepEqual(await keep([file], { projectId: projectId.toUpperCase() }), { status: 'committed', value: { projectId, added: 1, leftOut: [], storedAgain: [] }, replayed: false });
+  assert.deepEqual(await keep([file], { projectId: projectId.toUpperCase() }), { status: 'committed', value: { projectId, added: 1, replaced: [], leftOut: [], storedAgain: [] }, replayed: false });
   const twice = await keep([file, file]);
   assert.ok(twice.status === 'refused' && twice.refusal.code === 'invalid_document');
 });

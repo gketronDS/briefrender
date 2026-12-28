@@ -10,7 +10,7 @@ import type { Principal } from '../ports.ts';
 import { refuseListedTwice } from './deck-files.ts';
 import type { LocalFile } from './deck-files.ts';
 import { choosePaidClips } from './paid-clip-files.ts';
-import { clipsToAdd, insertPaidClips, readNewestPaidClips } from './paid-clip-rows.ts';
+import { clipsToAdd, insertPaidClips, pathsToReplace, readNewestPaidClips } from './paid-clip-rows.ts';
 import type { PaidClipRow } from './paid-clip-rows.ts';
 import { storeMissingFiles, uploadFiles, withStoredAgain } from './project-services.ts';
 import type { ProjectServices, WithStoredAgain } from './project-services.ts';
@@ -22,6 +22,10 @@ const KeptPaidClipsSchema = z.object({
   projectId: z.string(),
   // How many files were not kept before.
   added: z.number().int(),
+  // Paths whose newest file was another one until now. That one stays in the database, but
+  // openProject gives only the newest. The caller names these: a folder that was opened before a
+  // clip was edited puts the earlier file back in this way.
+  replaced: z.array(z.string()),
   // See choosePaidClips: the caller names these to the person.
   leftOut: z.array(z.string()),
 });
@@ -67,7 +71,7 @@ export async function keepPaidClips(services: ProjectServices, principal: Princi
   const storedAgain = await storeMissingFiles(services, principal, keptBefore);
   // An id that the caller chose must leave a receipt, so that it cannot be used for something else.
   if (newClips.length === 0 && input.mutationId === undefined) {
-    return { status: 'committed', value: { projectId, added: 0, leftOut, storedAgain }, replayed: true };
+    return { status: 'committed', value: { projectId, added: 0, replaced: [], leftOut, storedAgain }, replayed: true };
   }
   const createdAt = services.clock.now();
   await uploadFiles(services, principal, newClips);
@@ -79,7 +83,8 @@ export async function keepPaidClips(services: ProjectServices, principal: Princi
       const newest = await readNewestPaidClips(sql, principal, projectId);
       const added = clipsToAdd(clips, newest);
       await insertPaidClips(sql, principal, { projectId, clips: added, newest, createdAt });
-      return { status: 'done', projectId, value: { projectId, added: added.length, leftOut } };
+      const replaced = pathsToReplace(added, newest);
+      return { status: 'done', projectId, value: { projectId, added: added.length, replaced, leftOut } };
     },
   });
   return withStoredAgain(outcome, storedAgain);
