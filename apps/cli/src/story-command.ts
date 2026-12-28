@@ -3,7 +3,8 @@
 // uses too; this file reads the arguments and prints.
 import { parseArgs } from 'node:util';
 import { LONG_TEXT, printableLine, printableSentence } from '../../../packages/contracts/src/printable-text.ts';
-import { AUDIENCES, placeOfSource } from '../../../packages/contracts/src/story.ts';
+import { AUDIENCES } from '../../../packages/contracts/src/brief.ts';
+import { placeOfSource } from '../../../packages/contracts/src/story.ts';
 import type { Story, StoryChange } from '../../../packages/contracts/src/story.ts';
 import { shellWord } from '../../orchestrator/director/preview.ts';
 import { dollarsRoundedUp } from '../../orchestrator/gateway/usage-ledger.ts';

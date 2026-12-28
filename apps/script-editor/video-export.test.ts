@@ -8,6 +8,7 @@ import { after, test } from 'node:test';
 import type { TestContext } from 'node:test';
 import { runCli } from '../cli/src/cli.ts';
 import { DEFAULT_FFMPEG_TOOLS, probeAudio, probeVideo } from '../media-executor/src/ffmpeg-tools.ts';
+import { runTestFfmpeg } from '../media-executor/src/testing/audio.ts';
 import { writeFakeFfmpeg } from '../media-executor/src/testing/fake-ffmpeg.ts';
 import { writeMarkerJob } from '../media-executor/src/testing/marker-job.ts';
 import type { DownloadReply, DownloadView, VideoRunView } from './script-types.ts';
@@ -20,6 +21,10 @@ const scratch = await mkdtemp(join(tmpdir(), 'briefrender-script-download-'));
 after(() => rm(scratch, { recursive: true, force: true }));
 const markerJob = join(scratch, 'marker');
 await writeMarkerJob(markerJob);
+// As a browser records it.
+const recordingPath = join(scratch, 'recording.webm');
+await runTestFfmpeg(['-f', 'lavfi', '-i', 'sine=frequency=440:duration=1', '-c:a', 'libopus', '-live', '1', `file:${recordingPath}`]);
+const recording = await readFile(recordingPath);
 const silentIo = { stdout: { write: () => true }, stderr: { write: () => true } };
 
 let copyCount = 0;
@@ -165,6 +170,8 @@ test('of two requests one prepares; a save waits its turn, reading goes on, and 
 
   assert.equal((await editor.change('/api/save', saveBody(view, { scn_01: 'Too early.' }))).status, 409);
   assert.equal((await editor.change('/api/voice/free', { base_fingerprint: view.fingerprint, driver: 'silence' })).status, 409);
+  assert.equal((await editor.record('scn_01', recording)).status, 409);
+  assert.equal((await editor.change('/api/take/use', { base_fingerprint: view.fingerprint, scene_id: 'scn_01', take: 1, accept_other_words: false })).status, 409);
   assert.equal((await editor.view()).fingerprint, view.fingerprint);
   assert.equal((await editor.send('GET', '/api/player')).status, 200);
   assert.equal((await editor.send('GET', '/download/video.mp4')).status, 404);
@@ -174,6 +181,51 @@ test('of two requests one prepares; a save waits its turn, reading goes on, and 
   await assertNoHalfFile(folder);
   assert.equal((await editor.change('/api/download/stop', {})).status, 422);
   assert.equal((await editor.change('/api/save', saveBody(view, { scn_01: 'Now it can.' }))).status, 200);
+});
+
+test('while a recording is being saved no video is started, and the recording is kept', async (t) => {
+  const folder = await copyOf(markerJob);
+  // Converts only when the test lets it.
+  const goOn = join(folder, 'go-on');
+  const slowFfmpeg = await writeFakeFfmpeg(`while [ ! -e "${goOn}" ]; do sleep 0.02; done; exec ffmpeg "$@"`);
+  t.after(() => rm(dirname(slowFfmpeg), { recursive: true, force: true }));
+  const editor = await openEditor(t, folder, { tools: { ffmpeg: slowFfmpeg }, video: { size: '720p' } });
+  const { fingerprint } = await editor.view();
+  const saving = editor.record('scn_01', recording);
+  let refused = await editor.change('/api/save', {});
+  // The recording may not have arrived yet; a save of nothing changes nothing.
+  while (refused.status !== 409) {
+    refused = await editor.change('/api/save', {});
+  }
+  assert.equal((await editor.change('/api/download/prepare', { base_fingerprint: fingerprint, without_sound: false })).status, 409);
+  assert.equal((await editor.change('/api/download/stop', {})).status, 422);
+  assert.deepEqual(await latestRun(editor), { state: 'none' });
+  await writeFile(goOn, '');
+  assert.equal((await saving).status, 200);
+  assert.equal((await editor.view()).scenes[0]?.takes.length, 1);
+});
+
+test('takes in use are the sound of the video, and another take makes the file older than the page', async (t) => {
+  const folder = await copyOf(markerJob);
+  const editor = await open(t, folder);
+  const { fingerprint } = await editor.view();
+  const use = (sceneId: string, take: number) => editor.change('/api/take/use', { base_fingerprint: fingerprint, scene_id: sceneId, take, accept_other_words: false });
+  await editor.record('scn_01', recording);
+  assert.equal((await use('scn_01', 1)).status, 200);
+  assert.equal((await download(editor)).next.state, 'only_without_sound');
+  await editor.record('scn_02', recording);
+  assert.equal((await use('scn_02', 1)).status, 200);
+  assert.deepEqual((await download(editor)).next, { state: 'ready', hasSound: true });
+
+  await prepare(editor);
+  assert.deepEqual(await finishedRun(editor), { state: 'finished', result: 'done', lines: [] });
+  const { file } = await download(editor);
+  assert.deepEqual([file?.hasSound, file?.isCurrent], [true, true]);
+
+  await editor.record('scn_01', recording.subarray(0, Math.floor(recording.length * 0.7)));
+  assert.equal((await download(editor)).file?.isCurrent, true);
+  assert.equal((await use('scn_01', 2)).status, 200);
+  assert.equal((await download(editor)).file?.isCurrent, false);
 });
 
 test('a stop right after the start is heard', async (t) => {

@@ -247,8 +247,8 @@ test('each request says which prompt it used, in which version', async () => {
   assert.deepEqual([...new Set(requests.map(promptOf))].toSorted(), [
     'briefrender.annotate annotate.chart_oneliner 1',
     'briefrender.annotate annotate.table_summary 1',
-    'briefrender.narration plan.narration 1.0.0',
-    'briefrender.outline plan.outline 1.0.0',
+    'briefrender.narration plan.narration 1.1.0',
+    'briefrender.outline plan.outline 1.1.0',
   ]);
   assert.ok(requests.some((span) => metadataOf(span).label === 'scn_01 retry'));
 });

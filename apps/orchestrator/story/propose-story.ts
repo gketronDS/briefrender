@@ -6,6 +6,7 @@ import type { DroppedText, Story, StoryPoint, StoryRequest } from '../../../pack
 import { UNSUPPORTED_CHARACTER } from '../../../packages/contracts/src/brief.ts';
 import { neutralizePromptTags } from '../director/prompt-safety.ts';
 import { fillPromptTemplate } from '../director/python-text.ts';
+import { AUDIENCE_DESCRIPTIONS } from '../director/viewer.ts';
 import type { StageSettings } from '../director/plan-settings.ts';
 import type { JsonRequest, ModelGateway } from '../gateway/model-gateway.ts';
 import { checkProposal, numberProblem, slideTextProblem } from './check-proposal.ts';
@@ -18,7 +19,6 @@ import { StoryError } from './story-error.ts';
 import { MAX_GAPS_BYTES, MAX_PREVIOUS_STORY_BYTES, MAX_PROBLEMS_BYTES, clippedToBytes } from './story-limits.ts';
 import type { StorySettings } from './story-limits.ts';
 import {
-  AUDIENCE_DESCRIPTIONS,
   STORY_PROPOSE_PROMPT_ID,
   STORY_PROPOSE_PROMPT_TEMPLATE,
   STORY_PROPOSE_PROMPT_VERSION,

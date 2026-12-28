@@ -66,8 +66,11 @@ export interface StoryFiles {
   storyProblem: string | null;
   // 'other': there is a video, but not one of this approved story.
   video: 'none' | 'other' | 'of this story';
-  // Whether a first cut can be made of the slides as they are, without a story.
+  // Whether a first cut can be made of the slides as they are, without a story. A document has none,
+  // and the cells of a notebook have no picture to show.
   canKeepSlides: boolean;
+  // What they are called.
+  slideWord: 'slides' | 'pages';
   // False when the slides could not be drawn here: a video of them can then not be played.
   slidesHavePictures: boolean;
   hasVoice: boolean;

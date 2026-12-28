@@ -16,6 +16,8 @@ import { parseVideoPlan } from '../../../packages/contracts/src/video-plan.ts';
 import type { VideoPlan } from '../../../packages/contracts/src/video-plan.ts';
 import { writeMarkerJob } from '../../media-executor/src/testing/marker-job.ts';
 import { draftScenes } from '../../orchestrator/director/draft-comparison.ts';
+import { NARRATION_PROMPT_VERSION } from '../../orchestrator/director/narrate.ts';
+import { OUTLINE_PROMPT_VERSION } from '../../orchestrator/director/outline.ts';
 import { planFingerprint } from '../../orchestrator/director/plan-fingerprint.ts';
 import { readInputDeck } from '../../orchestrator/director/testing/reference-runs.ts';
 import type { PlanTrace } from '../../orchestrator/gateway/langfuse-run.ts';
@@ -158,8 +160,8 @@ test('check adds its counts to the trace of the plan run, and is otherwise the s
     elements_differing: summary.elements_differing.length,
     elements_not_compared: summary.elements_not_compared.length,
     annotate_chart_oneliner_version: '1',
-    plan_narration_version: '1.0.0',
-    plan_outline_version: '1.0.0',
+    plan_narration_version: NARRATION_PROMPT_VERSION,
+    plan_outline_version: OUTLINE_PROMPT_VERSION,
   });
 
   const line = 'Adding counts of this check, and no text, to the trace of its plan run at http://localhost:3000. To turn tracking off, run: npm run cli -- tracking off\n';

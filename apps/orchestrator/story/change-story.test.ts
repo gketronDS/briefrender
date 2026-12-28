@@ -71,3 +71,8 @@ test('the brief makes a deck', () => {
   const made = makeDeck({ brief, briefBytes: Buffer.from(JSON.stringify(brief)), briefFileName: 'brief.json', brand: DEFAULT_BRAND });
   assert.equal(made.status, 'made');
 });
+
+test('the brief says who is watching and what they should be able to do', () => {
+  const story = exampleStory();
+  assert.deepEqual(storyToBrief(story).viewer, story.request);
+});

@@ -79,3 +79,33 @@ test('it prints its address, lists the videos of the home folder once there are 
   assert.deepEqual(await once(child, 'exit'), [0, null]);
   assert.equal(stderr, '');
 });
+
+test('a link is asked for with the network, and without any key', async (t) => {
+  const asked: { address: string; headers: string }[] = [];
+  const github = (async (address: string | URL, init?: RequestInit) => {
+    asked.push({ address: String(address), headers: JSON.stringify([...new Headers(init?.headers)]) });
+    return Response.json([{ name: 'one.ipynb', type: 'file' }]);
+  }) as typeof fetch;
+  const videos = await mkdtemp(join(scratch, 'links-'));
+  let end = () => {};
+  const onInterrupt = (listener: (signal: 'SIGINT') => void) => ((end = () => listener('SIGINT')), () => {});
+  let started: (address: string) => void = () => {};
+  const isListening = new Promise<string>((resolveStarted) => (started = resolveStarted));
+  const io = { stdout: { write: (text: string) => started(/http:\S+/.exec(text)?.[0] ?? '') }, stderr: { write: (text: string) => assert.fail(text) } };
+  const env = { GITHUB_TOKEN: 'test-key-not-real', ANTHROPIC_API_KEY: 'test-key-not-real' };
+  const running = runAppCommand([videos, '--port', '0'], io, { env, fetch: github, onInterrupt }, runCli);
+  t.after(() => end());
+  const { origin } = new URL(await isListening);
+
+  const token = /name="script-token" content="([0-9a-f]{64})"/.exec(await (await fetch(`${origin}/new`)).text())?.[1] ?? '';
+  const words = { title: 'Notes', fileName: null, link: 'https://github.com/a/b/tree/main/notes', wholeFolder: false };
+  const headers = { origin, 'x-script-token': token, 'content-type': 'application/octet-stream', 'x-new-video': encodeURIComponent(JSON.stringify(words)) };
+  assert.equal((await fetch(`${origin}/api/new-video`, { method: 'POST', headers })).status, 202);
+  while (!(await (await fetch(`${origin}/api/new-video`)).text()).includes('one.ipynb')) {
+    await new Promise((resolveLater) => setTimeout(resolveLater, 20));
+  }
+  end();
+  assert.equal(await running, 0);
+  assert.deepEqual(asked.map(({ address }) => address), ['https://api.github.com/repos/a/b/contents/notes?ref=main']);
+  assert.ok(!asked[0]?.headers.includes('test-key-not-real'));
+});

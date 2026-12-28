@@ -99,6 +99,7 @@ export async function runAppCommand(argv: string[], io: CliIo, environment: Plan
   const started = await startWebApp({
     store,
     runCommand: (commandArguments, commandIo) => runCli(commandArguments, commandIo, newVideoEnvironment),
+    links: { fetch: environment.fetch },
     port: args.port,
     // Only a story that the person paid for uses these; see story-step.ts.
     story: { env: environment.env, fetch: environment.fetch },

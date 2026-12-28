@@ -109,7 +109,7 @@ export function openCollectorState(folder: string, store: string, server: string
   async function write(memory: CollectorMemory): Promise<void> {
     const content = { version: 1, store, server, files: [...memory.handled], failing: [...memory.failing] };
     try {
-      await writeFileAtomically(path, `${JSON.stringify(content)}\n`, { flush: true });
+      await writeFileAtomically(path, `${JSON.stringify(content)}\n`, { toDisk: true });
     } catch (error) {
       throw new CollectorStateError(`Cannot write the list of loaded traces ${path} (${errorCode(error)}), so nothing more is loaded.`);
     }

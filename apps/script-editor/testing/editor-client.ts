@@ -4,9 +4,9 @@ import { request as httpRequest } from 'node:http';
 import type { TestContext } from 'node:test';
 import type { CliIo } from '../../cli/src/cli.ts';
 import type { OutcomeTracking } from '../../cli/src/outcome-recording.ts';
-import type { VoiceTools } from '../../cli/src/voice-command.ts';
 import type { VoiceEnvironment } from '../../cli/src/voice-elevenlabs.ts';
 import type { ScriptView, ViewReply } from '../script-types.ts';
+import type { EditorTools } from '../take-actions.ts';
 import { startScriptServer } from '../server.ts';
 import type { ScriptServer, ScriptServerOptions } from '../server.ts';
 
@@ -23,9 +23,11 @@ export interface EditorClient {
   // What the server wrote to the terminal so far.
   terminal: () => string;
   // Any request at all. node:http, because fetch does not let a caller choose Host or Origin.
-  send(method: string, path: string, headers?: Record<string, string>, body?: string): Promise<Answer>;
+  send(method: string, path: string, headers?: Record<string, string>, body?: string | Buffer): Promise<Answer>;
   // A change as the page sends it.
   change(path: string, body: unknown): Promise<Answer>;
+  // A recording as the page sends it. `change` replaces headers.
+  record(sceneId: string, body: string | Buffer, change?: Record<string, string>): Promise<Answer>;
   view(): Promise<ScriptView>;
 }
 
@@ -35,13 +37,14 @@ export const NO_NETWORK = (async () => {
 
 export interface EditorOptions {
   voice?: Partial<VoiceEnvironment>;
-  tools?: VoiceTools;
+  tools?: EditorTools;
   video?: ScriptServerOptions['video'];
   hasSay?: boolean;
   tracking?: OutcomeTracking;
   tracesLimitMs?: number;
   // Takes the place of the terminal that `terminal()` reads.
   terminal?: CliIo;
+  uploadsFolder?: string;
 }
 
 export async function openEditor(t: TestContext, folder: string, options: EditorOptions = {}): Promise<EditorClient> {
@@ -56,6 +59,7 @@ export async function openEditor(t: TestContext, folder: string, options: Editor
     tracesLimitMs: options.tracesLimitMs,
     video: options.video,
     hasSay: options.hasSay ?? false,
+    uploadsFolder: options.uploadsFolder,
     terminal: options.terminal ?? { stdout: stream, stderr: stream },
   });
   assert.equal(started.status, 'listening', JSON.stringify(started));
@@ -68,7 +72,7 @@ export async function openEditor(t: TestContext, folder: string, options: Editor
 export async function connectEditor(server: ScriptServer, prefix: string, terminal: () => string): Promise<EditorClient> {
   const { origin, port } = new URL(server.address);
 
-  function send(method: string, path: string, headers: Record<string, string> = {}, body = ''): Promise<Answer> {
+  function send(method: string, path: string, headers: Record<string, string> = {}, body: string | Buffer = ''): Promise<Answer> {
     return new Promise((resolve, reject) => {
       const request = httpRequest({ host: '127.0.0.1', port, method, path, headers, agent: false }, (response) => {
         const chunks: Buffer[] = [];
@@ -83,6 +87,11 @@ export async function connectEditor(server: ScriptServer, prefix: string, termin
 
   const html = (await send('GET', `${prefix}/`)).text;
   const token = /name="script-token" content="([0-9a-f]{64})"/.exec(html)?.[1] ?? assert.fail(html);
+  async function view(): Promise<ScriptView> {
+    const reply = JSON.parse(Buffer.from((await send('GET', `${prefix}/api/script`)).text, 'latin1').toString('utf8')) as ViewReply;
+    assert.ok(reply.ok, JSON.stringify(reply));
+    return reply.view;
+  }
   return {
     server,
     origin,
@@ -90,11 +99,11 @@ export async function connectEditor(server: ScriptServer, prefix: string, termin
     terminal,
     send,
     change: (path, body) => send('POST', `${prefix}${path}`, { origin, 'x-script-token': token, 'content-type': 'application/json' }, JSON.stringify(body)),
-    view: async () => {
-      const reply = JSON.parse(Buffer.from((await send('GET', `${prefix}/api/script`)).text, 'latin1').toString('utf8')) as ViewReply;
-      assert.ok(reply.ok, JSON.stringify(reply));
-      return reply.view;
+    record: async (sceneId, body, change = {}) => {
+      const headers = { origin, 'x-script-token': token, 'content-type': 'audio/webm;codecs=opus', 'x-take-scene': sceneId, 'x-take-plan': (await view()).fingerprint };
+      return send('POST', `${prefix}/api/take`, { ...headers, ...change }, body);
     },
+    view,
   };
 }
 

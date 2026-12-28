@@ -13,26 +13,29 @@ import {
   NARRATION_PROMPT_TEMPLATE,
   NARRATION_PROMPT_VERSION,
   NARRATION_RETRY_SUFFIX_TEMPLATE,
+  NARRATION_VIEWER_TEMPLATE,
 } from '../narrate.ts';
-import { OUTLINE_PROMPT_ID, OUTLINE_PROMPT_TEMPLATE, OUTLINE_PROMPT_VERSION } from '../outline.ts';
+import { OUTLINE_PROMPT_ID, OUTLINE_PROMPT_TEMPLATE, OUTLINE_PROMPT_VERSION, OUTLINE_VIEWER_TEMPLATE } from '../outline.ts';
+import { AUDIENCE_WORDS } from '../viewer.ts';
 import { STORY_PROMPTS } from '../../story/story-prompts.ts';
 import type { ReleasedPrompt } from '../released-prompts.ts';
 
 export interface PromptWords {
   id: string;
   version: string;
-  // The prompt's templates: one, or for narration two (the prompt, then its retry suffix).
+  // The prompt's templates: the prompt, then the texts that can follow it. The first ones stay in
+  // the order of original-prompts.ts, which todays-wording.ts relies on.
   templates: readonly string[];
 }
 
 export const CURRENT_PROMPTS: readonly PromptWords[] = [
   { id: CHART_ONELINER_PROMPT_ID, version: CHART_ONELINER_PROMPT_VERSION, templates: [CHART_ONELINER_PROMPT_TEMPLATE] },
   { id: TABLE_SUMMARY_PROMPT_ID, version: TABLE_SUMMARY_PROMPT_VERSION, templates: [TABLE_SUMMARY_PROMPT_TEMPLATE] },
-  { id: OUTLINE_PROMPT_ID, version: OUTLINE_PROMPT_VERSION, templates: [OUTLINE_PROMPT_TEMPLATE] },
+  { id: OUTLINE_PROMPT_ID, version: OUTLINE_PROMPT_VERSION, templates: [OUTLINE_PROMPT_TEMPLATE, OUTLINE_VIEWER_TEMPLATE, ...AUDIENCE_WORDS] },
   {
     id: NARRATION_PROMPT_ID,
     version: NARRATION_PROMPT_VERSION,
-    templates: [NARRATION_PROMPT_TEMPLATE, NARRATION_RETRY_SUFFIX_TEMPLATE],
+    templates: [NARRATION_PROMPT_TEMPLATE, NARRATION_RETRY_SUFFIX_TEMPLATE, NARRATION_VIEWER_TEMPLATE, ...AUDIENCE_WORDS],
   },
   ...STORY_PROMPTS,
 ];

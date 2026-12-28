@@ -86,4 +86,15 @@ export function testObjectStoreContract(openStore: (emptyFolder: string) => Stor
     await assert.rejects(subject.store.getFile(object, destinationPath), { code: 'object_missing' });
     await assertNothingWasWritten();
   });
+
+  test('checking a file finds out whether it is intact, damaged or missing', async () => {
+    await assert.rejects(subject.store.checkFile(object), { code: 'object_missing' });
+    await subject.store.putFile(object, sourcePath);
+    await subject.store.checkFile(object);
+    await subject.damage(object);
+    // It still has the right size, so `has` cannot tell.
+    assert.equal(await subject.store.has(object), true);
+    await assert.rejects(subject.store.checkFile(object), { code: 'object_damaged' });
+    await assertNothingWasWritten();
+  });
 }
