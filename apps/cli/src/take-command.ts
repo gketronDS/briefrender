@@ -79,7 +79,7 @@ export async function runTakeCommand(argv: string[], io: CliIo, environment: Tak
   // One that came after the files were written changes nothing.
   if (interruptedBy !== undefined && result.status !== 'ready') {
     // Looked up, because writing may have begun and then failed.
-    const left = (await isEmptyOrMissing(args.folder)) ? 'Nothing was written.' : `What is in ${printableSentence(args.folder)} is not complete; delete it.`;
+    const left = (await isEmptyOrMissing(args.folder)) ? 'Nothing was written.' : `${printableSentence(args.folder)} is not empty: what this command left there is not complete.`;
     io.stderr.write(`Interrupted by ${interruptedBy}. ${left}\n`);
     return interruptedExitCode(interruptedBy);
   }

@@ -278,5 +278,5 @@ test('after Ctrl-C it does not say that nothing was written when something was',
     return () => clearInterval(timer);
   };
   const { code, stderr } = await run(['https://example.com/', '--out', output, '--isolated'], { safeFetch: site(PAGE, 'text/html'), isolation: { docker }, onInterrupt });
-  assert.deepEqual([code, stderr], [130, `Interrupted by SIGINT. What is in ${output} is not complete; delete it.\n`]);
+  assert.deepEqual([code, stderr], [130, `Interrupted by SIGINT. ${output} is not empty: what this command left there is not complete.\n`]);
 });
